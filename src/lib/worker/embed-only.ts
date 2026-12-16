@@ -112,8 +112,8 @@ async function decide(job: ClaimedJob, deps: EmbedDeps, spent: TokenUsage, signa
   if (deps.run.embedSetting) return hold("ai_config", 0);
 
   // The vector is stored scrambled with the account's key (USE-139), so the
-  // key is read before anything is paid for, even for a description stored
-  // readable, which opened without it. One that can't be had holds the job.
+  // key is read before anything is paid for. One that can't be had holds the
+  // job.
   let key: AccountKey;
   try {
     key = await deps.queue.accountKey(job);

@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 
 import { createServerClient } from "@supabase/ssr";
 import { NextRequest } from "next/server";
+import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, inject, it, vi } from "vitest";
 
 import { cookieOptions } from "@/lib/supabase/cookie-options";
@@ -10,6 +11,7 @@ import { JPEG_SAMPLE, WEBP_LOSSLESS_SAMPLE } from "@/lib/worker/enrichers/image-
 
 import { admin, createUserWithData, deleteUser, PNG, type TestUser } from "./helpers";
 import { accountKeyOf, openedItemRow } from "./opened";
+import { SEALED_SHAPE } from "./queue-helpers";
 import { openStoredImage, SEALED_LABEL, SEALED_OVERHEAD } from "./sealed-files";
 
 // These tests call the real route handlers, behind the real proxy, with real
@@ -31,6 +33,8 @@ vi.mock("next/headers", () => ({
 }));
 
 const local = inject("supabase");
+// As the database's owner, for the one test that needs an account with no key.
+const owner = postgres(local.dbUrl, { max: 1, onnotice: () => {} });
 process.env.NEXT_PUBLIC_SUPABASE_URL = local.url;
 process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = local.anonKey;
 // Capture must work with no service key in reach. If a capture module asked
@@ -129,23 +133,34 @@ type ItemRow = {
   skip_ai: boolean;
 };
 
-const ITEM_COLUMNS = "id, user_id, kind, status, source_url, source_url_sealed, file_path, user_note, user_note_sealed, skip_ai";
+// Sealed only since USE-143; read back opened, under the readable names.
+const ITEM_COLUMNS = "id, user_id, kind, status, source_url_sealed, file_path, user_note_sealed, skip_ai";
 
-async function itemsOf(user: TestUser): Promise<ItemRow[]> {
+/** A row as stored: its link and note sealed. */
+type StoredRow = Omit<ItemRow, "source_url" | "user_note"> & { source_url_sealed: string | null; user_note_sealed: string | null };
+
+/** A stored row with its link and note opened; null where none is stored. */
+async function openRow(row: StoredRow): Promise<ItemRow> {
+  // The sealed columns come back opened under the readable names, and gone.
+  const opened = (await openedItemRow(row)) as unknown as ItemRow;
+  return { ...opened, source_url: opened.source_url ?? null, user_note: opened.user_note ?? null };
+}
+
+async function itemsOf(user: TestUser): Promise<StoredRow[]> {
   const { data, error } = await admin.from("items").select(ITEM_COLUMNS).eq("user_id", user.id).order("created_at");
   if (error) throw new Error(`items: ${error.message}`);
-  return data as ItemRow[];
+  return data as StoredRow[];
 }
 
 /** The items a test added, opened: everything except the two each user starts with. */
 async function added(user: TestUser): Promise<ItemRow[]> {
-  return Promise.all((await itemsOf(user)).filter((item) => item.id !== user.itemId && item.id !== user.imageItemId).map(openedItemRow));
+  return Promise.all((await itemsOf(user)).filter((item) => item.id !== user.itemId && item.id !== user.imageItemId).map(openRow));
 }
 
 async function itemById(id: string): Promise<ItemRow | null> {
   const { data, error } = await admin.from("items").select(ITEM_COLUMNS).eq("id", id).maybeSingle();
   if (error) throw new Error(`item: ${error.message}`);
-  return data && openedItemRow(data as ItemRow);
+  return data && openRow(data as StoredRow);
 }
 
 async function jobsFor(itemId: string): Promise<{ status: string; kind: string; user_id: string }[]> {
@@ -215,6 +230,7 @@ afterAll(async () => {
   // The seeded items still have queued jobs; deleting the users removes them.
   await Promise.all([cleanUp(a), cleanUp(b)]);
   await Promise.all([deleteUser(a), deleteUser(b)]);
+  await owner.end();
 });
 
 describe("saving a link or a note", () => {
@@ -460,6 +476,10 @@ describe("saving an image", () => {
   ])("looks inside the file: %s sent as %s is refused with 415, nothing is stored, and no key is made (USE-140)", async (_name, contentType, bytes) => {
     const fresh = await signIn(await createUserWithData("capture-typed"));
     try {
+      // Its seed items are sealed (USE-143), which made its key; taken away
+      // here, as the database owner, so the upload starts from an account
+      // that has none. The seed items are not read.
+      await owner`delete from public.account_keys where user_id = ${fresh.id}`;
       expect(await accountKeyOf(fresh.id)).toBeNull();
       const response = await upload(fresh, bytes, contentType);
       expect(response.status).toBe(415);
@@ -726,7 +746,7 @@ describe("cross-account", () => {
     const taken = await capture(a, { kind: "note", note: "x", id: b.itemId });
     expect([unused.status, taken.status]).toEqual([201, 409]);
 
-    const direct = await a.client.from("items").insert({ id: b.itemId, kind: "note", user_note: "x" });
+    const direct = await a.client.from("items").insert({ id: b.itemId, kind: "note", user_note_sealed: SEALED_SHAPE });
     expect(direct.error?.code).toBe("23505");
   });
 
@@ -753,7 +773,7 @@ describe("cross-account", () => {
       await expect(mine.insertItem({ ...NO_WORDS, id, kind: "image", file_path, skip_ai: false })).rejects.toBeInstanceOf(CaptureBackendError);
     }
     // And the insert trigger, the grants and row-level security keep the owner and status out of reach.
-    const forged = { id, kind: "note", user_note: "x", skip_ai: false, user_id: b.id, status: "ready" } as never;
+    const forged = { id, kind: "note", user_note_sealed: SEALED_SHAPE, skip_ai: false, user_id: b.id, status: "ready" } as never;
     await expect(mine.insertItem(forged)).rejects.toBeInstanceOf(CaptureBackendError);
     expect(await added(a)).toEqual([]);
     expect(await snapshot(b)).toBe(before);

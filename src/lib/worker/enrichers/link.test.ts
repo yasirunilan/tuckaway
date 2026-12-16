@@ -9,7 +9,7 @@ import { createFakeWeb, type FakePage } from "@/lib/fetcher/testing";
 import { EnrichError } from "../errors";
 import type { ClaimedJob, JobFailure, JobResult, Queue, WorkerItem } from "../queue";
 import { runWorker } from "../run";
-import { madeUpKey } from "../testing";
+import { madeUpKey, storedItem } from "../testing";
 import { createLinkEnricher } from "./link";
 import { enrichNote } from "./note";
 import type { Enricher } from "./types";
@@ -322,7 +322,7 @@ describe("a link job through the worker", () => {
     const queue: Queue = {
       accountKey: madeUpKey,
       claimJobs: async () => pending.splice(0, 1),
-      loadItem: async () => link(url),
+      loadItem: async () => storedItem(link(url)),
       completeJob: async (_job, result) => {
         completed.push(result);
         return true;
@@ -365,7 +365,7 @@ describe("a link job through the worker", () => {
     function setup(change: (state: { skipAi: boolean; gone: boolean }) => void) {
       const state = { skipAi: false, gone: false };
       const { queue, completed, failures } = oneLinkJob("https://bread.test/");
-      queue.loadItem = async () => (state.gone ? null : { ...link("https://bread.test/"), skipAi: state.skipAi });
+      queue.loadItem = async () => (state.gone ? null : storedItem({ ...link("https://bread.test/"), skipAi: state.skipAi }));
       const calls = { describe: 0, embed: 0 };
       const ai: AiAdapter = {
         describe: async () => (calls.describe++, { status: "ok", model: "m", inputTokens: 5, outputTokens: 1, description: { title: "T", summary: "S", itemType: "article", tags: [], extractedText: "" } }),
@@ -418,7 +418,7 @@ describe("a link job through the worker", () => {
     expect(page.completed).toHaveLength(1);
 
     const note = oneLinkJob("https://unused.test/");
-    note.queue.loadItem = async () => ({ ...link(null), kind: "note", userNote: "my own words" });
+    note.queue.loadItem = async () => storedItem({ ...link(null), kind: "note", userNote: "my own words" });
     await runWorker({ queue: note.queue, createAi: () => ai, readBudget: () => FAR_CEILINGS, now: Date.now, log: () => {}, enrichers: { note: enrichNote } }, {});
     expect(note.completed).toHaveLength(1);
 

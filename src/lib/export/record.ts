@@ -9,24 +9,29 @@ import { finalAddress } from "@/lib/items/url";
 // worker state. The server turns a row into an `ExportRow`; the browser adds
 // where the item's image is, which only the plan knows.
 
-const contentSchema = z.object({
-  title: z.string().nullable(),
-  summary: z.string().nullable(),
-  item_type: z.string().nullable(),
-  tags: z.array(z.string()).nullable(),
-  extracted_text: z.string().nullable(),
+/** An item's content once its sealed values are opened (src/lib/export/read.ts). Not a row: no readable column is stored (USE-143). */
+type OpenedContent = {
+  title: string | null;
+  summary: string | null;
+  item_type: string | null;
+  tags: string[] | null;
+  extracted_text: string | null;
+  model: string | null;
+  updated_at: string;
+  /** The owner's corrections (USE-50). Null: not changed by the owner. */
+  owner_title: string | null;
+  owner_tags_added: string[] | null;
+  owner_tags_removed: string[] | null;
+  owner_changed_at: string | null;
+};
+
+// The content row as stored: every content column sealed (USE-136, USE-143).
+// The server opens them (src/lib/export/read.ts) before a row becomes a
+// record. A sealed column is absent only in rows made up by unit tests.
+const storedContentSchema = z.object({
   model: z.string().nullable(),
   updated_at: z.string(),
-  // The owner's corrections (USE-50). Null: not changed by the owner.
-  owner_title: z.string().nullable(),
-  owner_tags_added: z.array(z.string()).nullable(),
-  owner_tags_removed: z.array(z.string()).nullable(),
   owner_changed_at: z.string().nullable(),
-});
-
-// Each content column's sealed twin (USE-136, decision 125). The server
-// opens them (src/lib/export/read.ts) before a row becomes a record.
-const sealedContentSchema = contentSchema.extend({
   title_sealed: z.string().nullish(),
   summary_sealed: z.string().nullish(),
   item_type_sealed: z.string().nullish(),
@@ -39,59 +44,60 @@ const sealedContentSchema = contentSchema.extend({
 
 /** The columns the items endpoint reads. Named, so a new column is never exported by accident. */
 export const EXPORT_COLUMNS =
-  "id, kind, status, source_url, final_url, user_note, source_url_sealed, final_url_sealed, user_note_sealed, skip_ai, created_at, updated_at, " +
-  "item_content(title, summary, item_type, tags, extracted_text, model, updated_at, owner_title, owner_tags_added, owner_tags_removed, owner_changed_at, " +
+  "id, kind, status, source_url_sealed, final_url_sealed, user_note_sealed, skip_ai, created_at, updated_at, " +
+  "item_content(model, updated_at, owner_changed_at, " +
   "title_sealed, summary_sealed, item_type_sealed, tags_sealed, extracted_text_sealed, owner_title_sealed, owner_tags_added_sealed, owner_tags_removed_sealed)";
 
-const readableRowSchema = z.object({
+const rowBase = {
   id: z.string().refine(isUuid),
   kind: z.enum(["link", "image", "note"]),
   status: z.enum(["pending", "ready", "failed"]),
-  source_url: z.string().nullable(),
-  final_url: z.string().nullable(),
-  user_note: z.string().nullable(),
   skip_ai: z.boolean(),
   created_at: z.string().refine((value) => toCursorTime(value) !== null),
   updated_at: z.string().refine((value) => toCursorTime(value) !== null),
-  // One object or a list of at most one, depending on how the database API reads the relationship.
-  item_content: z.union([contentSchema, z.array(contentSchema).max(1)]).nullable(),
-});
+};
 
-export const exportRowSchema = readableRowSchema.extend({
+// No readable column is named: zod drops keys it does not know (USE-143).
+export const exportRowSchema = z.object({
+  ...rowBase,
   // Absent only in rows made up by unit tests.
   source_url_sealed: z.string().nullish(),
   final_url_sealed: z.string().nullish(),
   user_note_sealed: z.string().nullish(),
-  item_content: z.union([sealedContentSchema, z.array(sealedContentSchema).max(1)]).nullable(),
+  item_content: z.union([storedContentSchema, z.array(storedContentSchema).max(1)]).nullable(),
 });
 
-/** A row as stored: each content field in the form it is stored in, sealed or readable. */
+/** A row as stored, its content sealed. */
 export type StoredExportRow = z.infer<typeof exportRowSchema>;
-/** A row with every field the export writes in its one readable form, once its sealed values are opened. */
-export type ReadableExportRow = z.infer<typeof readableRowSchema>;
+/** A row with every field the export writes opened. The names are the opened fields', not columns. */
+export type ReadableExportRow = {
+  id: string;
+  kind: "link" | "image" | "note";
+  status: "pending" | "ready" | "failed";
+  source_url: string | null;
+  final_url: string | null;
+  user_note: string | null;
+  skip_ai: boolean;
+  created_at: string;
+  updated_at: string;
+  /** One object or a list of at most one, as the database API sends the relationship. */
+  item_content: OpenedContent | OpenedContent[] | null;
+};
 
 /** The content row of a stored row, or null. */
-export function storedContentOf(row: StoredExportRow): z.infer<typeof sealedContentSchema> | null {
+export function storedContentOf(row: StoredExportRow): z.infer<typeof storedContentSchema> | null {
   return (Array.isArray(row.item_content) ? row.item_content[0] : row.item_content) ?? null;
 }
 
 /**
- * Whether the content row holds a description, counting each field in
- * either form. A content row can hold the owner's corrections only, for an
- * item that was never described: that is no description.
+ * Whether the content row holds a description. A content row can hold the
+ * owner's corrections only, for an item that was never described: that is
+ * no description.
  */
-export function isDescribed(stored: z.infer<typeof sealedContentSchema> | null): boolean {
+export function isDescribed(stored: z.infer<typeof storedContentSchema> | null): boolean {
   if (stored === null) return false;
-  const set = (readable: unknown, sealed: unknown) => (readable !== null && readable !== undefined) || (sealed !== null && sealed !== undefined);
-  return (
-    set(stored.title, stored.title_sealed) ||
-    set(stored.summary, stored.summary_sealed) ||
-    set(stored.item_type, stored.item_type_sealed) ||
-    set(stored.extracted_text, stored.extracted_text_sealed) ||
-    stored.model !== null ||
-    (stored.tags ?? []).length > 0 ||
-    (stored.tags_sealed !== null && stored.tags_sealed !== undefined)
-  );
+  const set = (sealed: unknown) => sealed !== null && sealed !== undefined;
+  return set(stored.title_sealed) || set(stored.summary_sealed) || set(stored.item_type_sealed) || set(stored.extracted_text_sealed) || stored.model !== null || set(stored.tags_sealed);
 }
 
 export type Description = {

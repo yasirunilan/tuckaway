@@ -70,8 +70,11 @@ beforeAll(async () => {
   // The owner's picture as the app stores it since USE-140: sealed for its item.
   const sealed = await admin.storage.from("items").update(owner.filePath, await sealImage(owner.id, owner.imageItemId, PNG), { contentType: SEALED_LABEL });
   if (sealed.error) throw new Error(`seal: ${sealed.error.message}`);
-  // The other account has a key too; its own picture stays plain, as stored before USE-140.
+  // The other account has a key too; its own picture is replaced by plain bytes
+  // under the sealed label, the one way left round the app (threat 217).
   await fileKeyOf(other.id);
+  const plain = await admin.storage.from("items").update(other.filePath, PNG, { contentType: SEALED_LABEL });
+  if (plain.error) throw new Error(`plain: ${plain.error.message}`);
 }, 60_000);
 
 afterAll(async () => {
@@ -173,7 +176,7 @@ describe("sealed pictures on the built app (USE-140)", () => {
     expect((await admin.storage.from("items").info(`${owner.id}/${id}.png`)).error).not.toBeNull();
   });
 
-  it("answers a picture stored plain, as before USE-140, 404 unreadable as JSON that is never cached, with no bytes", async () => {
+  it("answers a picture stored plain under the sealed label, round the app, 404 unreadable as JSON that is never cached, with no bytes", async () => {
     const reply = await send(`/api/items/${other.imageItemId}/image`, { cookie: cookieHeader(other.jar), headers: AS_IMAGE });
     expect(reply.status).toBe(404);
     expect(one(reply, "content-type")).toMatch(/^application\/json/);

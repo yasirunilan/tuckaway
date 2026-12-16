@@ -9,7 +9,7 @@ import { createFakeEmbeddingModel, createFakeLanguageModel, createFakeMeter, typ
 import { createQueue, type ClaimedJob, type Queue } from "@/lib/worker/queue";
 import { runWorker } from "@/lib/worker/run";
 
-import { admin, anon, createUserWithData, deleteUser, parkQueuedJobs, type TestUser } from "./helpers";
+import { admin, anon, createUserWithData, deleteUser, parkQueuedJobs, sealedItem, type TestUser } from "./helpers";
 import { claim, deleteNotes, getJob, itemStatus, NOTES_ONLY, snapshot, usageTotal, type JobRow } from "./queue-helpers";
 
 // USE-37: release_job, the fourth function that changes a job.
@@ -37,7 +37,7 @@ type Running = { jobId: string; itemId: string; userId: string; lockToken: strin
 /** A pending note whose job a worker is holding, with `attempts` counted. Nothing else can claim it. */
 async function runningNote(user: TestUser, attempts = 1, maxAttempts = 5): Promise<Running> {
   // "Don't analyze" at insert queues no job; it is switched back off at once.
-  const item = await admin.from("items").insert({ user_id: user.id, kind: "note", user_note: "release test note", skip_ai: true }).select("id").single();
+  const item = await admin.from("items").insert(await sealedItem({ user_id: user.id, kind: "note", user_note: "release test note", skip_ai: true })).select("id").single();
   if (item.error) throw new Error(`note: ${item.error.message}`);
   const pending = await admin.from("items").update({ skip_ai: false, status: "pending" }).eq("id", item.data.id);
   if (pending.error) throw new Error(`pending: ${pending.error.message}`);

@@ -5,12 +5,13 @@ import { EnvelopeError } from "./envelope";
 import type { ContentField } from "./fields";
 
 // Saved content sealed with its account's own key (USE-136, decision 125;
-// USE-137 writes it). Each content column has a bytea twin, <column>_sealed,
-// and at most one of the two is set. A value is sealed with AccountKey.seal,
-// bound to the readable column's name, the account and the item, so a value
-// moved to another column, item or account does not open. Text is sealed as
-// its UTF-8; the three tag lists as a JSON array of strings. "No value" is
-// SQL null in both columns: nothing here seals it.
+// USE-137 writes it). Each content value is stored in a bytea column,
+// <name>_sealed, and nowhere readable since USE-143. A value is sealed with
+// AccountKey.seal, bound to the field's name (the readable column's, which
+// USE-143 dropped; the name stays, as every stored value is bound to it), the
+// account and the item, so a value moved to another column, item or account
+// does not open. Text is sealed as its UTF-8; the three tag lists as a JSON
+// array of strings. "No value" is SQL null: nothing here seals it.
 //
 // A value that does not open, is not UTF-8, or is not a list of the column's
 // shape is one fault, `SealedValueError`, whose message is fixed and holds

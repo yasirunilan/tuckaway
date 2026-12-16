@@ -178,10 +178,10 @@ describe("complete_enrich_job", () => {
 
     const content = await admin.from("item_content").select("*").eq("item_id", note.itemId).single();
     expect(content.data).toMatchObject({ user_id: a.id, ...SEALED_FIELDS, extracted_text_sealed: null, model: "test/describe", head_words: [2], text_words: [3], words_version: 2 });
-    // Nothing of it is stored readable (threat 217).
-    expect(content.data).toMatchObject({ title: null, summary: null, item_type: null, tags: [], extracted_text: null });
-    const item = await admin.from("items").select("own_words, words_version, final_url, final_url_sealed").eq("id", note.itemId).single();
-    expect(item.data).toEqual({ own_words: [1], words_version: 2, final_url: null, final_url_sealed: null });
+    // Nothing of it can be stored readable: there is no column for it (threat 217, USE-143).
+    for (const column of ["title", "summary", "item_type", "tags", "extracted_text"]) expect(content.data).not.toHaveProperty(column);
+    const item = await admin.from("items").select("own_words, words_version, final_url_sealed").eq("id", note.itemId).single();
+    expect(item.data).toEqual({ own_words: [1], words_version: 2, final_url_sealed: null });
     const vector = await admin.from("item_embeddings").select("user_id, model, dimensions, embedding").eq("item_id", note.itemId).single();
     expect(vector.data).toMatchObject({ user_id: a.id, model: "test/embed", dimensions: 2 });
     expect(JSON.parse(vector.data!.embedding)).toEqual([0.6, 0.8]);

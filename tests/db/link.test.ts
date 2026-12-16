@@ -6,8 +6,11 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { FAR_CEILINGS } from "@/lib/ai/budget-testing";
 import { createAiAdapter, createAiAdapterFromConfig, type AiAdapter } from "@/lib/ai/adapter";
 import { readAiConfig } from "@/lib/ai/config";
+import { openAccountKey } from "@/lib/crypto";
 import type { FetchLimits, FetchPage } from "@/lib/fetcher";
 import { createFakeWeb, type FakePage } from "@/lib/fetcher/testing";
+import { ownWords } from "@/lib/search/fingerprints";
+import { TOKENIZER_VERSION } from "@/lib/search/words";
 import { enrichers as realEnrichers, supportedItemKinds } from "@/lib/worker/enrich";
 import { createLinkEnricher } from "@/lib/worker/enrichers/link";
 import { enrichNote } from "@/lib/worker/enrichers/note";
@@ -15,8 +18,9 @@ import { createWorkerLogger } from "@/lib/worker/log";
 import { createQueue } from "@/lib/worker/queue";
 import { runWorker, type WorkerOptions } from "@/lib/worker/run";
 
-import { admin, createUserWithData, deleteUser, type TestUser } from "./helpers";
-import { foundByWords, openedContent, openedFinalUrl } from "./opened";
+import { wrapAccountKey } from "../sealed";
+import { admin, createUserWithData, deleteUser, keyOf, sealedItem, type TestUser } from "./helpers";
+import { foundByWords, openedContent, openedFinalUrl, openedItemRow } from "./opened";
 import { getJob, getJobForItem, itemStatus, makeDue, snapshot, usageTotal } from "./queue-helpers";
 
 // Saved links through the whole worker and the local database. The pages come
@@ -58,7 +62,12 @@ afterAll(async () => {
 
 /** Save a link for a user. The insert trigger queues its job. */
 async function addLink(user: TestUser, url: string, note: string | null = null) {
-  const item = await admin.from("items").insert({ user_id: user.id, kind: "link", source_url: url, user_note: note }).select("id").single();
+  // As the app saves it (USE-143): sealed with the account's own key, with
+  // the words that find it made with that key.
+  const app = openAccountKey(user.id, wrapAccountKey(await keyOf(user.id)));
+  const row = await sealedItem({ user_id: user.id, kind: "link", source_url: url, user_note: note });
+  const words = { own_words: ownWords(app, { note, sourceUrl: url, finalUrl: null }), words_version: TOKENIZER_VERSION };
+  const item = await admin.from("items").insert({ ...row, ...words }).select("id").single();
   if (item.error) throw new Error(`add link: ${item.error.message}`);
   added.push(item.data.id);
   const job = await getJobForItem(item.data.id);
@@ -352,19 +361,15 @@ describe("a saved link whose page cannot be fetched", () => {
     expect((await getJob(link.jobId)).attempts).toBe(1);
 
     // The owner still has the item, and finds it by the link as saved.
-    const byLink = await a.client.from("items").select("id, status, source_url, user_note").eq("source_url", url);
-    expect(byLink.data).toEqual([{ id: link.itemId, status: "failed", source_url: url, user_note: "why did I save this" }]);
-    // Through the search function, as the app searches (USE-20). A link is
-    // now indexed by its separate words, so the whole address is no longer one
-    // term of the column, and a plain text-search of the column by the whole
-    // address, which this test used before, no longer matches.
-    const bySearch = await a.client.rpc("search_items", { p_query: url, p_embedding: null, p_embedding_model: null, p_min_similarity: 1, p_limit: 51 });
-    expect(bySearch.error).toBeNull();
-    expect((bySearch.data as { id: string }[]).map((row) => row.id)).toContain(link.itemId);
-    const byWord = await a.client.from("items").select("id").textSearch("search_text", new URL(url).hostname.split(".")[0], { type: "plain", config: "english" });
-    expect(byWord.data!.map((row) => row.id)).toContain(link.itemId);
+    const own = await a.client.from("items").select("id, user_id, status, source_url_sealed, user_note_sealed").eq("id", link.itemId).single();
+    expect(await openedItemRow(own.data!)).toEqual({ id: link.itemId, user_id: a.id, status: "failed", source_url: url, user_note: "why did I save this" });
+    // Through the app's search, as the app searches (USE-20): by the whole
+    // address, and by a word of it.
+    expect((await foundByWords(a, url)).map((row) => row.id)).toContain(link.itemId);
+    expect((await foundByWords(a, new URL(url).hostname.split(".")[0])).map((row) => row.id)).toContain(link.itemId);
     // And only the owner.
-    expect((await b.client.from("items").select("id").eq("source_url", url)).data).toEqual([]);
+    expect((await b.client.from("items").select("id").eq("id", link.itemId)).data).toEqual([]);
+    expect((await foundByWords(b, url)).map((row) => row.id)).not.toContain(link.itemId);
   });
 
   it.each([

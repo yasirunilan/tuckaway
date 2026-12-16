@@ -12,8 +12,8 @@ import { createWorkerLogger } from "@/lib/worker/log";
 import { createQueue } from "@/lib/worker/queue";
 import { runWorker } from "@/lib/worker/run";
 
-import { admin, anon, createUserWithData, deleteUser, parkQueuedJobs, type TestUser } from "./helpers";
-import { addNote, deleteNotes, getJob, itemStatus, NOTES_ONLY, snapshot, usageTotal } from "./queue-helpers";
+import { admin, anon, createUserWithData, deleteUser, parkQueuedJobs, sealedItem, type TestUser } from "./helpers";
+import { addNote, deleteNotes, getJob, itemStatus, NOTES_ONLY, SEALED_SHAPE, snapshot, usageTotal } from "./queue-helpers";
 
 // USE-52: a saved item whose describe call keeps being answered "a setting is
 // wrong" fails on its own after five runs (threats 86 and 128 to 130).
@@ -67,7 +67,7 @@ type Running = { jobId: string; itemId: string; userId: string; lockToken: strin
 /** A pending note whose job a worker is holding, as a claim leaves it. Nothing else can claim it. */
 async function runningNote(user: TestUser, options: { attempts?: number; configAnswers?: number; runAfter?: string } = {}): Promise<Running> {
   // "Don't analyze" at insert queues no job; it is switched back off at once.
-  const item = await admin.from("items").insert({ user_id: user.id, kind: "note", user_note: "answers test note", skip_ai: true }).select("id").single();
+  const item = await admin.from("items").insert(await sealedItem({ user_id: user.id, kind: "note", user_note: "answers test note", skip_ai: true })).select("id").single();
   if (item.error) throw new Error(`note: ${item.error.message}`);
   const pending = await admin.from("items").update({ skip_ai: false, status: "pending" }).eq("id", item.data.id);
   if (pending.error) throw new Error(`pending: ${pending.error.message}`);
@@ -151,7 +151,8 @@ async function rolledBack(run: (tx: Tx) => Promise<void>) {
 
 /** A note of `user`'s whose job became due `secondsAgo` seconds ago (negative: not due yet). */
 async function txNote(tx: Tx, user: TestUser, secondsAgo: number): Promise<string> {
-  const [item] = await tx`insert into public.items (user_id, kind, user_note) values (${user.id}, 'note', 'answers claim note') returning id`;
+  // Only claimed, never opened: a value of the sealed shape is enough.
+  const [item] = await tx`insert into public.items (user_id, kind, user_note_sealed) values (${user.id}, 'note', ${SEALED_SHAPE}) returning id`;
   const [job] = await tx`update public.jobs set run_after = now() - make_interval(secs => ${secondsAgo}) where item_id = ${item.id} returning id`;
   return job.id;
 }

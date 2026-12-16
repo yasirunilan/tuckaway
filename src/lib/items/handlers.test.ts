@@ -5,6 +5,7 @@ import { RequestCountError } from "@/lib/limits/requests";
 import { allowEveryRequest, recordRequests } from "@/lib/limits/requests-testing";
 
 import { fetchAgain, fetchFirst, fetchMore } from "./client";
+import { keysTable, sealRow } from "./detail-testing";
 import { handleList, type ItemsDeps } from "./handlers";
 import { startList } from "./list-state";
 import type { ListItem } from "./summary";
@@ -31,7 +32,7 @@ function fakeDeps(rows: unknown[] | Error, signedIn = true, errorCode?: string):
       return rows instanceof Error ? { data: null, error: { message: "relation secret_note_text failed", code: errorCode } } : { data: rows, error: null };
     },
   };
-  const supabase = { from: () => query } as unknown as SupabaseClient;
+  const supabase = { from: (table: string) => (table === "account_keys" ? keysTable() : query) } as unknown as SupabaseClient;
   const deps: ItemsDeps = {
     authenticate: async () => (signedIn ? { userId: USER, supabase } : null),
     takeRequest: allowEveryRequest,
@@ -42,17 +43,19 @@ function fakeDeps(rows: unknown[] | Error, signedIn = true, errorCode?: string):
   return { deps, seen, lines };
 }
 
-const row = (n: number) => ({
-  id: `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`,
-  kind: "note",
-  status: "ready",
-  source_url: null,
-  user_note: `note ${n}`,
-  skip_ai: true,
-  created_at: `2026-12-05T09:00:${String(59 - n).padStart(2, "0")}.000000+00:00`,
-  file_path: null,
-  item_content: null,
-});
+// A note as the database stores it: sealed with the account's key (USE-143).
+const row = (n: number) =>
+  sealRow({
+    id: `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`,
+    kind: "note",
+    status: "ready",
+    source_url: null,
+    user_note: `note ${n}`,
+    skip_ai: true,
+    created_at: `2026-12-05T09:00:${String(59 - n).padStart(2, "0")}.000000+00:00`,
+    file_path: null,
+    item_content: null,
+  });
 
 const get = (query = "", headers: Record<string, string> = {}) => new Request(`https://tuckaway.example/api/items${query}`, { headers });
 

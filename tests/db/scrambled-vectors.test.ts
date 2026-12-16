@@ -20,8 +20,7 @@ import { runWorker } from "@/lib/worker/run";
 import { scrambleVector } from "../sealed";
 import { admin } from "./helpers";
 import { accountKeyOf } from "./opened";
-import { seedForApp, seedForBoth, wordArgs } from "./search-both";
-import { createSearchUser, deleteSearchUser, KEYWORD_ONLY, type Hit, type SearchUser, type Seed } from "./search-helpers";
+import { createSearchUser, deleteSearchUser, KEYWORD_ONLY, seedForApp, seedItems, wordArgs, type Hit, type SearchUser, type Seed } from "./search-helpers";
 
 // Search by meaning on vectors scrambled with each account's key (USE-139).
 // Every vector here is made up: the "model" turns text into 1,536 numbers
@@ -289,13 +288,13 @@ describe("search by meaning on a fixed set of made-up vectors", () => {
     const { seeds, queries } = library();
     // Before: as main stored and searched, every vector plain. After: as the
     // app stores them now, each scrambled with the account's own key.
-    const plainIds = await seedForBoth(a, seeds);
+    const plainIds = await seedItems(a, seeds);
     const scrambledIds = await seedForApp(b, seeds);
     const indexOf = (ids: string[], id: string) => ids.indexOf(id);
 
     for (const query of queries) {
       const { data, error } = await a.client.rpc("search_sealed_items", {
-        ...wordArgs("search_sealed_items", query.text),
+        ...wordArgs(query.text),
         ...KEYWORD_ONLY,
         p_embedding: query.vector,
         p_embedding_model: MODEL,
@@ -366,7 +365,7 @@ describe("across accounts (cross-account)", () => {
     const { theirs } = await twoLibraries();
     const [copied] = await storedVectors(theirs);
     const { data, error } = await a.client.rpc("search_sealed_items", {
-      ...wordArgs("search_sealed_items", "xenon"),
+      ...wordArgs("xenon"),
       ...KEYWORD_ONLY,
       p_embedding: copied.values,
       p_embedding_model: MODEL,
@@ -377,7 +376,7 @@ describe("across accounts (cross-account)", () => {
     expect(data).toEqual([]);
     // B finds its own with the same numbers: the vector itself was fine.
     const byB = await b.client.rpc("search_sealed_items", {
-      ...wordArgs("search_sealed_items", "xenon"),
+      ...wordArgs("xenon"),
       ...KEYWORD_ONLY,
       p_embedding: copied.values,
       p_embedding_model: MODEL,

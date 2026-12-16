@@ -12,7 +12,7 @@ import { processJob, createRunState } from "@/lib/worker/enrich";
 import { createQueue, type ClaimedJob, type Queue } from "@/lib/worker/queue";
 import { DEFAULT_WORKER_OPTIONS, runWorker } from "@/lib/worker/run";
 
-import { admin, anon, createAccount, createUserWithData, deleteUser, parkQueuedJobs, signInWithCode, type TestUser } from "./helpers";
+import { admin, anon, createAccount, createUserWithData, deleteUser, parkQueuedJobs, sealedFor, signInWithCode, type TestUser } from "./helpers";
 import { deleteNotes, getJob, getJobForItem, itemStatus, NOTES_ONLY } from "./queue-helpers";
 
 // USE-38: the daily AI ceiling, one for each user, in the database.
@@ -526,9 +526,10 @@ function fakeAi(failures: (FakeFailure | null)[] = []) {
 /** $1 per million tokens of every kind, and a user ceiling of `user` dollars. */
 const ceilings = (user: number): BudgetSettings => ({ userCeilingUsd: user, prices: { describeInput: 1, describeOutput: 1, embed: 1 }, appCeilingUsd: 1000, typicalImageTokens: { input: 6000, output: 2000, embed: 1000 } });
 
-/** A note saved by its owner, as the app saves it, and its job. */
+/** A note saved by its owner, as the app saves it (sealed with the account's key), and its job. */
 async function saveNote(user: TestUser, text = "budget test note about a red bicycle") {
-  const { data, error } = await user.client.from("items").insert({ kind: "note", user_note: text }).select("id").single();
+  const id = randomUUID();
+  const { data, error } = await user.client.from("items").insert({ id, kind: "note", user_note_sealed: await sealedFor(user.id, "items.user_note", id, text) }).select("id").single();
   if (error) throw new Error(`save: ${error.message}`);
   return { itemId: data.id as string, job: await getJobForItem(data.id) };
 }

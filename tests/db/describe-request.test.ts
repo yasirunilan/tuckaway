@@ -22,8 +22,8 @@ import { createWorkerLogger } from "@/lib/worker/log";
 import { createQueue, type ClaimedJob } from "@/lib/worker/queue";
 import { takeSessionRequest } from "@/lib/limits/requests";
 
-import { admin } from "./helpers";
-import { openedContent } from "./opened";
+import { admin, sealedItem } from "./helpers";
+import { openedContent, openedItemRow } from "./opened";
 import { SEALED_LABEL, sealImage } from "./sealed-files";
 import { createSearchUser, deleteSearchUser, type SearchUser } from "./search-helpers";
 
@@ -88,15 +88,18 @@ async function saveQuietly(user: SearchUser, saved: Saved): Promise<string> {
     if (uploaded.error) throw new Error(`upload: ${uploaded.error.message}`);
     addedFiles.push(filePath);
   }
-  const item = await admin.from("items").insert({
-    id: itemId,
-    user_id: user.id,
-    kind: saved.kind,
-    source_url: saved.kind === "link" ? saved.url : null,
-    file_path: filePath,
-    user_note: saved.kind === "note" ? saved.note : null,
-    skip_ai: true,
-  });
+  // The link or note sealed with the account's own key, as the app saves it (USE-143).
+  const item = await admin.from("items").insert(
+    await sealedItem({
+      id: itemId,
+      user_id: user.id,
+      kind: saved.kind,
+      source_url: saved.kind === "link" ? saved.url : null,
+      file_path: filePath,
+      user_note: saved.kind === "note" ? saved.note : null,
+      skip_ai: true,
+    }),
+  );
   if (item.error) throw new Error(`save item: ${item.error.message}`);
   addedItems.push(itemId);
   return itemId;
@@ -136,14 +139,20 @@ async function work(job: ClaimedJob, ai: AiAdapter, pages: Record<string, string
   return { outcome, line: JSON.parse(lines[0] ?? "{}") as Record<string, unknown> };
 }
 
-const itemOf = async (itemId: string) => (await admin.from("items").select("user_id, kind, status, user_note, source_url, skip_ai").eq("id", itemId).single()).data;
+/** The item's row, its link and note opened. */
+async function itemOf(itemId: string) {
+  const { data } = await admin.from("items").select("id, user_id, kind, status, user_note_sealed, source_url_sealed, skip_ai").eq("id", itemId).single();
+  const row: Record<string, unknown> = { user_note: null, source_url: null, ...(await openedItemRow(data!)) };
+  delete row.id;
+  return row;
+}
 const jobOf = async (jobId: string) => (await admin.from("jobs").select("status, attempts, last_error").eq("id", jobId).single()).data;
 
 /** Everything of one account's items and descriptions, to compare before and after. */
 async function snapshot(user: SearchUser) {
   const [items, content] = await Promise.all([
-    admin.from("items").select("id, kind, status, user_note, source_url, skip_ai, updated_at").eq("user_id", user.id).order("id"),
-    admin.from("item_content").select("item_id, title, summary, item_type, tags, extracted_text, updated_at").eq("user_id", user.id).order("item_id"),
+    admin.from("items").select("id, kind, status, user_note_sealed, source_url_sealed, skip_ai, updated_at").eq("user_id", user.id).order("id"),
+    admin.from("item_content").select("item_id, title_sealed, summary_sealed, item_type_sealed, tags_sealed, extracted_text_sealed, updated_at").eq("user_id", user.id).order("item_id"),
   ]);
   return { items: items.data, content: content.data };
 }
@@ -169,7 +178,7 @@ describe("text read out of a screenshot", () => {
 
     // The item page reads with the owner's own session.
     const row = await loadItem(a.client, a.id, job.itemId);
-    // Opened as the page opens it (USE-136); nothing here is sealed.
+    // Opened as the page opens it (USE-136).
     const opened = await openItem(row!, readKeyOnce(a.client, a.id), () => {});
     if (isUnreadable(opened)) throw new Error("the item should open");
     expect(readTextOf(opened)).toBe(terminal);

@@ -3,10 +3,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { fakeEmbedding } from "@/lib/ai/fake";
 import { FILM_HOME, PURCHASE_CAR_SATURDAY, RANKING_CASES, RANKING_FLOOR, RANKING_STRONG, type RankingCase } from "@/lib/search/ranking-cases";
 
-import { SEARCH_FUNCTIONS, searchWith, seedForBoth } from "./search-both";
-import { createSearchUser, deleteItems, deleteSearchUser, type Hit, type SearchUser, type Seed } from "./search-helpers";
+import { createSearchUser, deleteItems, deleteSearchUser, found, search, seedItems, type Hit, type SearchUser, type Seed } from "./search-helpers";
 
-// How search_items, and search_sealed_items by fingerprints (USE-138), order
+// How search_sealed_items, by fingerprints (USE-138), orders
 // keyword and meaning matches together (USE-42), through the user's own
 // session, with the fake model's vectors. The fixture
 // is in src/lib/search/ranking-cases.ts; its unit test pins the similarities
@@ -27,7 +26,7 @@ type Library = Map<RankingCase, Record<string, string>>;
 async function seedFixture(user: SearchUser): Promise<Library> {
   const library: Library = new Map();
   for (const c of RANKING_CASES) {
-    const ids = await seedForBoth(
+    const ids = await seedItems(
       user,
       // Each a minute older than the one before, for the order of two that match as well.
       c.items.map((item, n) => ({ note: item.note, vector: { model: MODEL, values: fakeEmbedding(item.note) }, createdAt: minutesAgo(n) })),
@@ -64,9 +63,7 @@ const WORDS = Array.from(
 
 const cosine = (x: number[], y: number[]) => x.reduce((sum, value, index) => sum + value * y[index], 0);
 
-describe.each(SEARCH_FUNCTIONS)("%s", (name) => {
-  const { search, found } = searchWith(name);
-
+describe("search_sealed_items", () => {
   describe.each(RANKING_CASES.map((c) => [c.query, c] as const))("the order for %j", (_query, c) => {
     it("puts a strong meaning match above items holding some of the words", async () => {
       const rows = await found(a.client, c.query, ranked(c.query));
@@ -127,7 +124,7 @@ describe.each(SEARCH_FUNCTIONS)("%s", (name) => {
         // EVERY holds all three words and has no vector (say its embed failed):
         // a score of 1. STRONG is a meaning-only match at 0.816, past the mark:
         // a score of 1 too. The words typed being there win the tie (threat 190).
-        const [every, strong] = await seedForBoth(t, [
+        const [every, strong] = await seedItems(t, [
           { note: "purchase car saturday" },
           { note: "buy automobile", vector: { model: MODEL, values: fakeEmbedding("buy automobile") } },
         ]);
@@ -165,7 +162,7 @@ describe.each(SEARCH_FUNCTIONS)("%s", (name) => {
       // A vector pointing exactly the query's way: distance 0, so it is on the
       // meaning list even at a floor of 1, where the strong mark can only be 1 too.
       const axis = Array.from({ length: 64 }, (_unused, n) => (n === 0 ? 1 : 0));
-      const exact = await seedForBoth(a, [{ note: "qqqexactqqq", vector: { model: MODEL, values: axis } }]);
+      const exact = await seedItems(a, [{ note: "qqqexactqqq", vector: { model: MODEL, values: axis } }]);
       try {
         for (const strong of [null, "NaN", 1, 0, -1, 2, "Infinity"]) {
           const { rows, error } = await search(a.client, "zzznothingzzz", { p_embedding: axis, p_embedding_model: MODEL, p_min_similarity: 1, p_strong_similarity: strong });
@@ -192,7 +189,7 @@ describe.each(SEARCH_FUNCTIONS)("%s", (name) => {
     it("gives A the same rows, order and reasons before and after B holds copies, the query's own vectors and 200 items with every word", async () => {
       const before = await snapshot(a);
       const bLib = await seedFixture(b);
-      const flood = await seedForBoth(b, [
+      const flood = await seedItems(b, [
         ...RANKING_CASES.flatMap((c) => Array.from({ length: 3 }, () => ({ note: c.query, vector: { model: MODEL, values: fakeEmbedding(c.query) } }))),
         ...Array.from({ length: 200 }, (_unused, n) => ({ note: `film home ${n}`, vector: { model: MODEL, values: fakeEmbedding("film home") } })),
       ]);
@@ -232,7 +229,7 @@ describe.each(SEARCH_FUNCTIONS)("%s", (name) => {
 
     /** The order of these items for `query`, as their places in the list. The first is the newest. */
     async function orderOf(query: string, seeds: Seed[], args: Record<string, unknown> = {}): Promise<number[]> {
-      const ids = await seedForBoth(t, seeds.map((seed, n) => ({ ...seed, createdAt: minutesAgo(n) })));
+      const ids = await seedItems(t, seeds.map((seed, n) => ({ ...seed, createdAt: minutesAgo(n) })));
       try {
         return idsOf(await found(t.client, query, args)).map((id) => ids.indexOf(id));
       } finally {
@@ -331,8 +328,8 @@ describe.each(SEARCH_FUNCTIONS)("%s", (name) => {
         extra.push({ note, vector: { model: MODEL, values: fakeEmbedding(note) } });
         ofCase.push(null);
       }
-      const ids = await seedForBoth(big, extra);
-      await seedForBoth(copy, extra);
+      const ids = await seedItems(big, extra);
+      await seedItems(copy, extra);
       for (const c of RANKING_CASES) distractors.set(c, new Set(ids.filter((_id, n) => ofCase[n] === c)));
       expect(ids.length + RANKING_CASES.reduce((sum, c) => sum + c.items.length, 0)).toBe(400);
     }, 120_000);

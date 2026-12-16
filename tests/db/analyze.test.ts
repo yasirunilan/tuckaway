@@ -17,7 +17,7 @@ import { createQueue } from "@/lib/worker/queue";
 import { runWorker } from "@/lib/worker/run";
 
 import { PAGE_HEADERS, signIn, withJar, type SessionUser } from "./app-session";
-import { admin, anon, createUserWithData, deleteUser, type TestUser } from "./helpers";
+import { admin, anon, createUserWithData, deleteUser, sealedItem, type TestUser } from "./helpers";
 import { correctAs, openedContent, openedFinalUrl } from "./opened";
 import { completeArgs } from "./queue-helpers";
 
@@ -129,11 +129,18 @@ async function makeDue(user: TestUser) {
 
 type Kind = "note" | "link" | "image";
 
+/** A row for `user`'s own session to insert, its link and note sealed with the account's key as the app saves them (USE-143). */
+async function ownRow(user: TestUser, row: Record<string, unknown>): Promise<Record<string, unknown>> {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- the session's insert names no user: the database fills it in
+  const { user_id, ...sealed } = await sealedItem({ ...row, user_id: user.id });
+  return sealed;
+}
+
 /** An item the owner saved with "Don't analyze" on, with their own session: ready, marked, no job. */
 async function markedAtSave(user: TestUser, kind: Kind = "note", extra: Record<string, unknown> = {}): Promise<string> {
   const id = randomUUID();
   const payload = kind === "note" ? { user_note: "a note kept from the AI" } : kind === "link" ? { source_url: "https://example.com/kept" } : { file_path: `${user.id}/${id}.png` };
-  const { error } = await user.client.from("items").insert({ id, kind, skip_ai: true, ...payload, ...extra });
+  const { error } = await user.client.from("items").insert(await ownRow(user, { id, kind, skip_ai: true, ...payload, ...extra }));
   if (error) throw new Error(`marked item: ${error.code} ${error.message}`);
   return id;
 }
@@ -141,7 +148,7 @@ async function markedAtSave(user: TestUser, kind: Kind = "note", extra: Record<s
 /** An item saved to be analyzed, then stopped while it waited when the owner turned the setting on (USE-54). The setting is left on. */
 async function stoppedBySetting(user: TestUser): Promise<string> {
   const id = randomUUID();
-  const { error } = await user.client.from("items").insert({ id, kind: "note", user_note: "stopped while waiting" });
+  const { error } = await user.client.from("items").insert(await ownRow(user, { id, kind: "note", user_note: "stopped while waiting" }));
   if (error) throw new Error(`stopped item: ${error.code} ${error.message}`);
   await park(user);
   await setSetting(user, true);
@@ -151,7 +158,7 @@ async function stoppedBySetting(user: TestUser): Promise<string> {
 /** A failed item with one failed job, written directly so no job is ever due. */
 async function failedItem(user: TestUser): Promise<string> {
   const id = randomUUID();
-  const inserted = await admin.from("items").insert({ id, user_id: user.id, kind: "note", user_note: "failed note", skip_ai: true });
+  const inserted = await admin.from("items").insert(await sealedItem({ id, user_id: user.id, kind: "note", user_note: "failed note", skip_ai: true }));
   if (inserted.error) throw new Error(`failed item: ${inserted.error.message}`);
   const failed = await admin.from("items").update({ status: "failed", skip_ai: false }).eq("id", id).eq("user_id", user.id);
   if (failed.error) throw new Error(`failed item: ${failed.error.message}`);
@@ -165,7 +172,7 @@ type Running = { itemId: string; jobId: string; lockToken: string };
 /** An item being read right now: pending, with a running job that holds `lockToken`. */
 async function runningItem(user: TestUser): Promise<Running> {
   const id = randomUUID();
-  const inserted = await admin.from("items").insert({ id, user_id: user.id, kind: "note", user_note: "being read", skip_ai: true });
+  const inserted = await admin.from("items").insert(await sealedItem({ id, user_id: user.id, kind: "note", user_note: "being read", skip_ai: true }));
   if (inserted.error) throw new Error(`running item: ${inserted.error.message}`);
   const pending = await admin.from("items").update({ status: "pending", skip_ai: false }).eq("id", id).eq("user_id", user.id);
   if (pending.error) throw new Error(`running item: ${pending.error.message}`);
@@ -181,7 +188,7 @@ async function runningItem(user: TestUser): Promise<Running> {
 }
 
 async function itemRow(id: string) {
-  const [row] = await sql`select id, user_id, status, skip_ai, final_url, updated_at from public.items where id = ${id}`;
+  const [row] = await sql`select id, user_id, status, skip_ai, final_url_sealed, updated_at from public.items where id = ${id}`;
   return row ? { ...row } : null;
 }
 
@@ -402,7 +409,7 @@ describe("analyze_item while \"Don't analyze new items\" is on", () => {
     expect(await everything(a)).toBe(before);
 
     // Positive case: B's note, waiting beside it, is read by the same run.
-    const { data: theirs } = await b.client.from("items").insert({ kind: "note", user_note: "B's note" }).select("id").single();
+    const { data: theirs } = await b.client.from("items").insert(await ownRow(b, { kind: "note", user_note: "B's note" })).select("id").single();
     await makeDue(b);
     const { ai, meter } = fakeAi();
     const { result } = runOnce(ai);
@@ -590,7 +597,7 @@ describe("an analyzed item and the worker", () => {
     const saved = `https://short.test/s${tag}`;
     const landing = `https://www.landing${tag}.test/article`;
     const id = await markedAtSave(a, "link", { source_url: saved });
-    expect(await itemRow(id)).toMatchObject({ status: "ready", skip_ai: true, final_url: null });
+    expect(await itemRow(id)).toMatchObject({ status: "ready", skip_ai: true, final_url_sealed: null });
     // The owner corrects the title and tags before analyzing (decision 92: they are kept).
     expect(await correctAs(a, id, { title: "Owner's title", added: ["owner-tag"] })).toBe("saved");
     const tokensBefore = await usageTokens(a);
@@ -601,7 +608,7 @@ describe("an analyzed item and the worker", () => {
     const result = await runWorker({ queue: createQueue(admin), createAi: FAKE_AI, readBudget: () => FAR_CEILINGS, now: Date.now, log: createWorkerLogger(() => {}), enrichers: { note: enrichNote, link: createLinkEnricher(web.fetchPage) } }, {});
     expect(result).toMatchObject({ claimed: 1, done: 1 });
 
-    expect(await itemRow(id)).toMatchObject({ status: "ready", skip_ai: false, final_url: null });
+    expect(await itemRow(id)).toMatchObject({ status: "ready", skip_ai: false });
     expect(await openedFinalUrl(id)).toBe(landing);
     const content = (await openedContent(id))!;
     expect(content.summary).toBeTruthy();

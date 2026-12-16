@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-import { bytesForDatabase, newWrappedCandidate, openAccountKey, type AccountKey, type WrappedKey } from "@/lib/crypto";
+import { bytesForDatabase, newWrappedCandidate, openAccountKey, sealText, type AccountKey, type WrappedKey } from "@/lib/crypto";
 
 // A stand-in for the user's database client in the search unit tests. It
 // answers the calls search makes (the account's key, the usage counter, the
@@ -129,24 +129,49 @@ export function stubClient(script: Script = {}): { client: SupabaseClient; calls
   return { client: client as unknown as SupabaseClient, calls };
 }
 
-/** A row as `search_sealed_items` returns it. */
-export function row(change: Record<string, unknown> = {}) {
+/** The account the search tests sign in as, whose key `row` seals with. */
+export const ROW_OWNER = "11111111-1111-4111-8111-111111111111";
+
+/**
+ * A row as `search_sealed_items` returns it since USE-143: sealed values
+ * only. A link's `source_url`, a note's `user_note`, `owner_title` and
+ * `ai_title` given in `change` are sealed with `stubKey(owner)` for the row's
+ * own id, as the app stores them; null leaves the sealed column null.
+ */
+export function row(change: Record<string, unknown> = {}, owner: string = ROW_OWNER) {
+  const { source_url = null, user_note = "a note", owner_title = null, ai_title = null, ...rest } = change;
+  const id = (rest.id as string | undefined) ?? crypto.randomUUID();
+  const key = stubKey(owner);
+  const seal = (field: "items.source_url" | "items.user_note" | "item_content.owner_title" | "item_content.title", value: unknown) =>
+    typeof value === "string" ? sealText(key, field, id, value) : null;
   return {
-    id: crypto.randomUUID(),
+    id,
     kind: "note",
     status: "ready",
-    source_url: null,
-    user_note: "a note",
     skip_ai: false,
     created_at: "2026-12-05T11:00:00+00:00",
     file_path: null,
     matched: ["note"],
-    source_url_sealed: null,
-    user_note_sealed: null,
-    owner_title: null,
-    owner_title_sealed: null,
-    ai_title: null,
-    title_sealed: null,
+    source_url_sealed: seal("items.source_url", source_url),
+    user_note_sealed: seal("items.user_note", user_note),
+    owner_title_sealed: seal("item_content.owner_title", owner_title),
+    title_sealed: seal("item_content.title", ai_title),
+    ...rest,
+  };
+}
+
+/**
+ * A row as `search_sealed_items` returned it before USE-143's push: the
+ * readable columns beside the sealed ones. Here the readable ones hold text
+ * and the sealed ones are null, as no row of the hosted project does.
+ */
+export function rowBeforePush(change: Record<string, unknown> = {}) {
+  return {
+    ...row({ user_note: null }),
+    source_url: "https://readable.example/before-push",
+    user_note: "readable note before the push",
+    owner_title: "readable owner title before the push",
+    ai_title: "readable title before the push",
     ...change,
   };
 }

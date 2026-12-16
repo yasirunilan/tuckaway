@@ -18,8 +18,10 @@ declare module "vitest" {
 /** The object every test run keeps at the top of the items bucket (see `keepBucketFolder`). */
 export const KEPT_OBJECT = "tuckaway-tests-keep.png";
 
-// The smallest valid PNG, one transparent pixel: the bucket takes images only.
-const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64");
+// Bytes of a sealed file's shape (a first byte of 1, then 28 more), with the
+// only label the bucket takes since USE-143. Its name is kept from when the
+// bucket took images, so a stack that has one keeps using it.
+const KEPT_BYTES = Buffer.concat([Buffer.from([1]), Buffer.alloc(28)]);
 
 /** Read the local stack's connection details from the Supabase CLI. */
 export default async function setup(project: TestProject) {
@@ -68,7 +70,7 @@ export default async function setup(project: TestProject) {
  */
 async function keepBucketFolder(url: string, serviceRoleKey: string): Promise<void> {
   const admin = createClient(url, serviceRoleKey, { auth: { persistSession: false, autoRefreshToken: false } });
-  const { error } = await admin.storage.from("items").upload(KEPT_OBJECT, PNG, { contentType: "image/png", upsert: false });
+  const { error } = await admin.storage.from("items").upload(KEPT_OBJECT, KEPT_BYTES, { contentType: "application/octet-stream", upsert: false });
   // "409": an earlier run made it, and it stays as it is.
   if (error && !("statusCode" in error && error.statusCode === "409")) {
     throw new Error(`Could not keep an object in the items bucket: ${error.message}`);

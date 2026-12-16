@@ -4,8 +4,8 @@ import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, inject, it, vi } from "vitest";
 
 import { PAGE_HEADERS, signIn, withJar, type SessionUser } from "./app-session";
-import { admin, createAccount, createUserWithData, deleteUser, parkQueuedJobs, PNG, signInWithCode, type TestUser } from "./helpers";
-import { claim, completeArgs, tokenSaveArgs, type Claimed } from "./queue-helpers";
+import { admin, createAccount, createUserWithData, deleteUser, parkQueuedJobs, PNG, sealedItem, signInWithCode, type TestUser } from "./helpers";
+import { claim, completeArgs, SEALED_SHAPE, tokenSaveArgs, type Claimed } from "./queue-helpers";
 import { storeSealedImage } from "./sealed-files";
 
 // Screenshot import (USE-24, threats 104 to 108): the imports table, an
@@ -155,7 +155,7 @@ async function makeDue(itemIds: string[], secondsAgo = 600) {
 }
 
 async function addNote(user: TestUser): Promise<string> {
-  const { data, error } = await admin.from("items").insert({ user_id: user.id, kind: "note", user_note: "saved during the import" }).select("id").single();
+  const { data, error } = await admin.from("items").insert(await sealedItem({ user_id: user.id, kind: "note", user_note: "saved during the import" })).select("id").single();
   if (error) throw new Error(`note: ${error.message}`);
   return data.id;
 }
@@ -517,8 +517,9 @@ describe("an import's own rules", () => {
 
   it("allows only images in an import", async () => {
     const own = await newImport(a);
-    const note = await a.client.from("items").insert({ id: randomUUID(), kind: "note", user_note: "n", import_id: own });
-    expect(note.error).not.toBeNull();
+    const note = await a.client.from("items").insert({ id: randomUUID(), kind: "note", user_note_sealed: SEALED_SHAPE, import_id: own });
+    // The import's own rule refuses it, not a missing column.
+    expect(note.error?.code).toBe("23514");
   });
 
   it("lets nobody move an item into an import, or out of one, after it is saved", async () => {

@@ -11,6 +11,7 @@ import { createQueue } from "@/lib/worker/queue";
 
 import { PAGE_HEADERS, signIn, withJar, type SessionUser } from "./app-session";
 import { admin, anon, createUserWithData, deleteUser, parkQueuedJobs, PNG, type TestUser } from "./helpers";
+import { SEALED_SHAPE } from "./queue-helpers";
 import { openStoredImage, SEALED_LABEL, SEALED_OVERHEAD, sealImage } from "./sealed-files";
 
 // The account's space for files (USE-101, threat 206): 25 MB per account,
@@ -90,7 +91,7 @@ const used = async (user: TestUser) => Number((await sql`select private.folder_b
 
 /** Plant a row of `size` bytes in `name`'s folder, with no bytes behind it. */
 async function plant(name: string, size: number) {
-  await sql`insert into storage.objects (bucket_id, name, metadata) values ('items', ${name}, ${sql.json({ size, mimetype: "image/png" })})`;
+  await sql`insert into storage.objects (bucket_id, name, metadata) values ('items', ${name}, ${sql.json({ size, mimetype: SEALED_LABEL })})`;
   ballast.push(name);
 }
 
@@ -132,7 +133,7 @@ async function appUpload(user: SessionUser, size: number, id: string = randomUUI
 
 /** An upload straight to storage with `user`'s own session, without the app. */
 const directUpload = (user: TestUser, size: number, path = newPath(user)) =>
-  once502(() => user.client.storage.from("items").upload(path, bytes(size), { contentType: "image/png" })).then((result) => ({ path, error: result.error }));
+  once502(() => user.client.storage.from("items").upload(path, bytes(size), { contentType: SEALED_LABEL })).then((result) => ({ path, error: result.error }));
 
 const rowExists = async (path: string) => (await sql`select 1 from storage.objects where bucket_id = 'items' and name = ${path}`).length === 1;
 
@@ -174,10 +175,10 @@ describe("uploads at the limit", () => {
   it("counts a file the service key stores in A's folder (a capture token's upload) for A only, and refuses it past the limit", async () => {
     await standAt(a, max - 100);
     const before = await used(b);
-    expect((await once502(() => admin.storage.from("items").upload(newPath(a), bytes(100), { contentType: "image/png" }))).error).toBeNull();
+    expect((await once502(() => admin.storage.from("items").upload(newPath(a), bytes(100), { contentType: SEALED_LABEL }))).error).toBeNull();
     expect(await used(a)).toBe(max);
     expect(await used(b)).toBe(before);
-    refusedForSpace((await once502(() => admin.storage.from("items").upload(newPath(a), bytes(1), { contentType: "image/png" }))).error);
+    refusedForSpace((await once502(() => admin.storage.from("items").upload(newPath(a), bytes(1), { contentType: SEALED_LABEL }))).error);
   });
 
   it("never counts B's files for A: A near its limit, B at its limit, and A's upload still fits", async () => {
@@ -250,7 +251,8 @@ describe("what counts", () => {
     });
     const response = await withJar(a.jar, () => deleteRoute(request, { params: Promise.resolve({ id: a.imageItemId }) }));
     expect(response.status).toBe(200);
-    expect(await used(a)).toBe(start - PNG.length);
+    // The file is stored sealed (USE-140), so it held the image and the sealing's bytes.
+    expect(await used(a)).toBe(start - PNG.length - SEALED_OVERHEAD);
   });
 
   it("lets in a row that records no size, and checks it when its size is set", async () => {
@@ -295,7 +297,7 @@ async function tusCreate(bearer: string, bucket: string, path: string, length: n
       authorization: `Bearer ${bearer}`,
       "tus-resumable": "1.0.0",
       "upload-length": String(length),
-      "upload-metadata": `bucketName ${b64(bucket)},objectName ${b64(path)},contentType ${b64("image/png")}`,
+      "upload-metadata": `bucketName ${b64(bucket)},objectName ${b64(path)},contentType ${b64(SEALED_LABEL)}`,
     },
   });
   return { status: response.status, location: response.headers.get("location"), body: await response.text() };
@@ -340,7 +342,7 @@ async function s3(user: TestUser, method: "POST" | "PUT", key: string, query: Re
   const signature = createHmac("sha256", signingKey).update(toSign).digest("hex");
   const response = await fetch(url, {
     method,
-    headers: { ...headers, "content-type": "image/png", authorization: `AWS4-HMAC-SHA256 Credential=stub/${scope}, SignedHeaders=${names.join(";")}, Signature=${signature}` },
+    headers: { ...headers, "content-type": SEALED_LABEL, authorization: `AWS4-HMAC-SHA256 Credential=stub/${scope}, SignedHeaders=${names.join(";")}, Signature=${signature}` },
     body: method === "PUT" ? new Uint8Array(body) : undefined,
   });
   return { status: response.status, body: await response.text() };
@@ -357,7 +359,7 @@ async function tusSignedCreate(token: string, path: string, length: number) {
       "x-signature": token,
       "tus-resumable": "1.0.0",
       "upload-length": String(length),
-      "upload-metadata": `bucketName ${b64("items")},objectName ${b64(path)},contentType ${b64("image/png")}`,
+      "upload-metadata": `bucketName ${b64("items")},objectName ${b64(path)},contentType ${b64(SEALED_LABEL)}`,
     },
   });
   return { status: response.status, body: await response.text() };
@@ -462,7 +464,7 @@ describe("the worker's clean copy, which replaces a file under the same name", (
     await standAt(a, max);
 
     const replace = (size: number) =>
-      once502(() => admin.storage.from("items").update(path, bytes(size), { contentType: "image/png" })).then((result) => result.error);
+      once502(() => admin.storage.from("items").update(path, bytes(size), { contentType: SEALED_LABEL })).then((result) => result.error);
     expect(await replace(4000)).toBeNull();
     expect(await replace(4001)).toBeNull();
     expect(await used(a)).toBe(max + 1);
@@ -481,7 +483,7 @@ describe("the worker's clean copy, which replaces a file under the same name", (
     const path = newPath(a);
     expect((await directUpload(a, 4000, path)).error).toBeNull();
     await standAt(a, max - 500);
-    const grown = await once502(() => admin.storage.from("items").update(path, bytes(4500), { contentType: "image/png" }));
+    const grown = await once502(() => admin.storage.from("items").update(path, bytes(4500), { contentType: SEALED_LABEL }));
     expect(grown.error).toBeNull();
     expect(await used(a)).toBe(max);
   });
@@ -518,7 +520,7 @@ describe("the worker's clean copy, which replaces a file under the same name", (
   it("does not let a user replace a file: there is no update policy, whatever the space", async () => {
     const path = newPath(a);
     expect((await directUpload(a, 100, path)).error).toBeNull();
-    const result = await a.client.storage.from("items").update(path, bytes(100), { contentType: "image/png" });
+    const result = await a.client.storage.from("items").update(path, bytes(100), { contentType: SEALED_LABEL });
     expect(result.error).not.toBeNull();
   });
 });
@@ -663,8 +665,9 @@ describe("the app's upload route", () => {
     await standAt(a, max);
     const response = await appUpload(a, 8);
     expect(response.status).toBe(429);
-    const { error } = await a.client.from("items").insert({ kind: "note", user_note: "still fits", skip_ai: true });
+    const id = randomUUID();
+    const { error } = await a.client.from("items").insert({ id, kind: "note", user_note_sealed: SEALED_SHAPE, skip_ai: true });
     expect(error).toBeNull();
-    await sql`delete from public.items where user_id = ${a.id} and user_note = 'still fits'`;
+    await sql`delete from public.items where id = ${id}`;
   });
 });

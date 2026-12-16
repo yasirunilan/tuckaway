@@ -55,10 +55,8 @@ const itemSchema = z.object({
   id: z.uuid(),
   user_id: z.uuid(),
   kind: z.enum(ITEM_KINDS),
-  source_url: z.string().nullable(),
   source_url_sealed: z.string().nullable(),
   file_path: z.string().nullable(),
-  user_note: z.string().nullable(),
   user_note_sealed: z.string().nullable(),
   skip_ai: z.boolean(),
 });
@@ -72,15 +70,10 @@ const embedItemSchema = z.object({
   kind: z.enum(ITEM_KINDS),
   status: z.enum(["pending", "ready", "failed"]),
   skip_ai: z.boolean(),
-  user_note: z.string().nullable(),
   user_note_sealed: z.string().nullable(),
 });
 
 const embedContentSchema = z.object({
-  title: z.string().nullable(),
-  summary: z.string().nullable(),
-  tags: z.array(z.string()),
-  extracted_text: z.string().nullable(),
   title_sealed: z.string().nullable(),
   summary_sealed: z.string().nullable(),
   tags_sealed: z.string().nullable(),
@@ -122,14 +115,12 @@ export type WorkerItem = {
   id: string;
   userId: string;
   kind: ItemKind;
+  /** The link and the note opened: null until `openItem` (sealed.ts) opens them, and when there is none. */
   sourceUrl: string | null;
   filePath: string | null;
   userNote: string | null;
   skipAi: boolean;
-  /**
-   * The link and the note as they are stored sealed (USE-137); the readable
-   * one above is then null. `openItem` (sealed.ts) opens them.
-   */
+  /** The link and the note as they are stored, sealed (USE-137, USE-143). */
   sourceUrlSealed?: string | null;
   userNoteSealed?: string | null;
 };
@@ -624,7 +615,7 @@ export function createQueue(
       const { data, error } = await bounded("load", timeoutMs, (signal) =>
         client
           .from("items")
-          .select("id, user_id, kind, source_url, source_url_sealed, file_path, user_note, user_note_sealed, skip_ai")
+          .select("id, user_id, kind, source_url_sealed, file_path, user_note_sealed, skip_ai")
           .eq("id", owner.itemId)
           .eq("user_id", owner.userId)
           .abortSignal(signal)
@@ -638,9 +629,9 @@ export function createQueue(
         id: row.data.id,
         userId: row.data.user_id,
         kind: row.data.kind,
-        sourceUrl: row.data.source_url,
+        sourceUrl: null,
         filePath: row.data.file_path,
-        userNote: row.data.user_note,
+        userNote: null,
         skipAi: row.data.skip_ai,
         sourceUrlSealed: row.data.source_url_sealed,
         userNoteSealed: row.data.user_note_sealed,
@@ -811,10 +802,10 @@ export function createQueue(
       // together finds nothing.
       const [item, content] = await Promise.all([
         bounded("load_embed", timeoutMs, (signal) =>
-          client.from("items").select("id, user_id, kind, status, skip_ai, user_note, user_note_sealed").eq("id", job.itemId).eq("user_id", job.userId).abortSignal(signal).maybeSingle(),
+          client.from("items").select("id, user_id, kind, status, skip_ai, user_note_sealed").eq("id", job.itemId).eq("user_id", job.userId).abortSignal(signal).maybeSingle(),
         ),
         bounded("load_embed", timeoutMs, (signal) =>
-          client.from("item_content").select("title, summary, tags, extracted_text, title_sealed, summary_sealed, tags_sealed, extracted_text_sealed, model").eq("item_id", job.itemId).eq("user_id", job.userId).abortSignal(signal).maybeSingle(),
+          client.from("item_content").select("title_sealed, summary_sealed, tags_sealed, extracted_text_sealed, model").eq("item_id", job.itemId).eq("user_id", job.userId).abortSignal(signal).maybeSingle(),
         ),
       ]);
       if (item.error || content.error) throw new QueueError("load_embed");
@@ -840,11 +831,11 @@ export function createQueue(
       const opened = await openFields(
         job.itemId,
         {
-          note: { field: "items.user_note", readable: row.data.user_note, sealed: row.data.user_note_sealed },
-          title: { field: "item_content.title", readable: columns.title, sealed: columns.title_sealed },
-          summary: { field: "item_content.summary", readable: columns.summary, sealed: columns.summary_sealed },
-          tags: { field: "item_content.tags", readable: columns.tags, sealed: columns.tags_sealed },
-          text: { field: "item_content.extracted_text", readable: columns.extracted_text, sealed: columns.extracted_text_sealed },
+          note: { field: "items.user_note", sealed: row.data.user_note_sealed },
+          title: { field: "item_content.title", sealed: columns.title_sealed },
+          summary: { field: "item_content.summary", sealed: columns.summary_sealed },
+          tags: { field: "item_content.tags", sealed: columns.tags_sealed },
+          text: { field: "item_content.extracted_text", sealed: columns.extracted_text_sealed },
         },
         key,
         () => {},

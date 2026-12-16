@@ -11,7 +11,7 @@ import { enrichNote } from "./enrichers/note";
 import { createWorkerLogger, type LogFields } from "./log";
 import type { ClaimedJob, Queue, WorkerItem } from "./queue";
 import { runWorker } from "./run";
-import { madeUpKey } from "./testing";
+import { madeUpKey, storedItem } from "./testing";
 
 // USE-37: what a worker run does with each kind of provider error. The
 // models are the fake ones, so the adapter's classification and the AI SDK's
@@ -83,7 +83,7 @@ function memoryQueue(count: number) {
     },
     async loadItem(job): Promise<WorkerItem | null> {
       const row = jobs.find((candidate) => candidate.id === job.jobId)!;
-      return { id: row.itemId, userId: USER, kind: "note", sourceUrl: null, filePath: null, userNote: row.note, skipAi: false };
+      return storedItem({ id: row.itemId, userId: USER, kind: "note", sourceUrl: null, filePath: null, userNote: row.note, skipAi: false });
     },
     async completeJob(job, result) {
       const row = find(job);

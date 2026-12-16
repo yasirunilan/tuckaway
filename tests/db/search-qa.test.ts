@@ -3,8 +3,7 @@ import { afterAll, beforeAll, describe, expect, it, inject } from "vitest";
 import { fakeEmbedding } from "@/lib/ai/fake";
 
 import { admin } from "./helpers";
-import { SEARCH_FUNCTIONS, searchWith, seedForBoth, wordArgs } from "./search-both";
-import { createSearchUser, deleteSearchUser, KEYWORD_ONLY, searchUsage, type SearchUser } from "./search-helpers";
+import { createSearchUser, deleteSearchUser, found, KEYWORD_ONLY, searchUsage, seedItems, wordArgs, type SearchUser } from "./search-helpers";
 
 // Added in QA for USE-20. Cases the first search tests did not try, each sent
 // straight to the database API with A's own session: similarity floors and
@@ -51,8 +50,8 @@ async function usageRows(user: SearchUser) {
 beforeAll(async () => {
   a = await createSearchUser("search-qa-alice");
   b = await createSearchUser("search-qa-bob");
-  aIds = await seedForBoth(a, library());
-  bIds = await seedForBoth(b, library());
+  aIds = await seedItems(a, library());
+  bIds = await seedItems(b, library());
 });
 
 afterAll(async () => {
@@ -60,9 +59,7 @@ afterAll(async () => {
   await deleteSearchUser(b);
 });
 
-describe.each(SEARCH_FUNCTIONS)("%s", (name) => {
-  const { found } = searchWith(name);
-
+describe("search_sealed_items", () => {
   describe("numbers that are not finite", () => {
     // PostgREST passes these strings on as the double precision values they name.
     it.each(["NaN", "Infinity", "-Infinity"])("stays inside A's rows with a similarity floor of %s", async (floor) => {
@@ -86,8 +83,8 @@ describe.each(SEARCH_FUNCTIONS)("%s", (name) => {
     it("do not move the search off the session's own user", async () => {
       const reply = await rawRpc(
         a,
-        name,
-        { ...wordArgs(name, "kumquat automobile"), ...KEYWORD_ONLY },
+        "search_sealed_items",
+        { ...wordArgs("kumquat automobile"), ...KEYWORD_ONLY },
         { "x-tuckaway-account": b.id, "x-user-id": b.id, "x-forwarded-user": b.id },
       );
       expect(reply.status).toBe(200);

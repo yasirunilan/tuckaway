@@ -10,8 +10,7 @@ import { PAGE_ACCOUNT_HEADER } from "@/lib/auth/page-account";
 import { cookieOptions } from "@/lib/supabase/cookie-options";
 
 import { admin } from "./helpers";
-import { seedForApp } from "./search-both";
-import { createSearchUser, deleteSearchUser, searchUsage, type SearchUser, type Seed } from "./search-helpers";
+import { createSearchUser, deleteSearchUser, searchUsage, seedForApp, type SearchUser, type Seed } from "./search-helpers";
 
 // Search the way the app runs it (USE-20): the real route handler behind the
 // real proxy, with real session cookies, against the local database, and with

@@ -13,7 +13,7 @@ import type { EnricherRegistry } from "./enrichers/types";
 import { createWorkerLogger, type LogFields } from "./log";
 import { MAX_SKIPPED_JOBS, QueueError, type ClaimedJob, type ClaimOptions, type ItemKind, type JobRelease, type Queue, type WorkerItem } from "./queue";
 import { runWorker, WORKER_LIMITS, type WorkerOptions } from "./run";
-import { madeUpKey } from "./testing";
+import { madeUpKey, storedItem } from "./testing";
 
 // USE-52: a saved item that keeps stopping the worker fails on its own after
 // five runs, while a setting that really is wrong still fails nothing. The
@@ -100,7 +100,7 @@ function memoryQueue(options: QueueOptions = {}) {
     async loadItem(job): Promise<WorkerItem | null> {
       const row = rows.find((candidate) => candidate.id === job.jobId)!;
       const nth = (loads[row.id] = (loads[row.id] ?? 0) + 1);
-      return {
+      return storedItem({
         id: row.itemId,
         userId: row.userId,
         kind: row.kind,
@@ -108,7 +108,7 @@ function memoryQueue(options: QueueOptions = {}) {
         filePath: row.kind === "image" ? row.content : null,
         userNote: row.kind === "note" ? row.content : null,
         skipAi: options.skipAi?.(row, nth) ?? false,
-      };
+      });
     },
     async completeJob(job, result) {
       const row = owned(job);
@@ -633,7 +633,11 @@ describe("the probe's limits", () => {
     const { ai, sent } = scripted((what) => (what === "probe:text" || isProblem(what) ? "model" : "ok"), { delayMs: (what) => delays[what] ?? 0 });
     const { lines } = await run(memory, ai, { runConcurrency: 3 });
 
-    expect(sent).toEqual(["problem A", "problem image D", "note B", "probe:text", "probe:image"]);
+    // The three jobs' calls start together; which goes first depends on how
+    // soon each item is opened (a note is sealed, the image's file is read
+    // later), so only the probes' order is the test's.
+    expect(sent.slice(0, 3).sort()).toEqual(["note B", "problem A", "problem image D"]);
+    expect(sent.slice(3)).toEqual(["probe:text", "probe:image"]);
     expect(settingLines(lines)).toEqual([{ event: "ai_settings_wrong", step: "describe", setting: "model", input: "text" }]);
     expect(countedIds(lines)).toEqual([d.id]);
   });

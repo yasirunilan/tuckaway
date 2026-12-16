@@ -39,11 +39,19 @@ export async function scrambledFor(userId: string, vector: readonly number[]): P
 
 type Row = Record<string, unknown>;
 
-/** A row with each sealed column opened under its readable column's name, and the sealed ones gone. */
+/**
+ * A row with each sealed column opened under its readable column's name, and
+ * the sealed ones gone. A null sealed column is null under that name, and no
+ * AI tags are an empty list, as the readable columns held them before
+ * USE-143 dropped them.
+ */
 async function opened(table: "items" | "item_content", itemId: string, row: Row): Promise<Row> {
   const result: Row = {};
   let key: TestAccountKey | null = null;
-  for (const [name, value] of Object.entries(row)) if (!name.endsWith("_sealed")) result[name] = value;
+  for (const [name, value] of Object.entries(row)) {
+    if (!name.endsWith("_sealed")) result[name] = value;
+    else if (value === null) result[name.slice(0, -"_sealed".length)] = table === "item_content" && name === "tags_sealed" ? [] : null;
+  }
   for (const [name, value] of Object.entries(row)) {
     if (!name.endsWith("_sealed") || value === null) continue;
     key ??= await accountKeyOf(row.user_id as string);
@@ -56,7 +64,7 @@ async function opened(table: "items" | "item_content", itemId: string, row: Row)
   return result;
 }
 
-/** The content row of an item, whichever form its columns are stored in, or null when it has none. Throws when a value does not open. */
+/** The content row of an item, its sealed columns opened under their readable names, or null when it has none. Throws when a value does not open. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the columns tests compare, as the database API types every row
 export async function openedContent(itemId: string): Promise<Record<string, any> | null> {
   const { data, error } = await admin.from("item_content").select("*").eq("item_id", itemId).maybeSingle();
@@ -64,7 +72,7 @@ export async function openedContent(itemId: string): Promise<Record<string, any>
   return data ? opened("item_content", itemId, data) : null;
 }
 
-/** An item's row, whichever form its link, note and final link are stored in. Throws when a value does not open. */
+/** An item's row, its sealed link, note and final link opened under their readable names. Throws when a value does not open. */
 export async function openedItemRow<Item extends { id: string; user_id: string }>(row: Item): Promise<Item> {
   return (await opened("items", row.id, row)) as Item;
 }
@@ -77,19 +85,28 @@ export async function openedItem(itemId: string): Promise<Record<string, any> | 
   return data ? opened("items", itemId, data) : null;
 }
 
-/** The address a link led to, whichever form it is stored in. */
+/** The address a link led to, opened. */
 export async function openedFinalUrl(itemId: string): Promise<string | null> {
-  const { data, error } = await admin.from("items").select("user_id, final_url, final_url_sealed").eq("id", itemId).single();
+  const { data, error } = await admin.from("items").select("user_id, final_url_sealed").eq("id", itemId).single();
   if (error) throw new Error(`final address: ${error.message}`);
   return (await opened("items", itemId, data)).final_url as string | null;
 }
 
-/** The readable columns of the item, its description and its corrections that hold something: none may, of an item the app saved (threat 217). */
+/**
+ * Where the item, its description or its corrections could hold anything
+ * readable: the readable content columns that exist, of `items` and
+ * `item_content`, none since USE-143 (threat 217). The item must exist, so a
+ * test that calls this with a wrong id fails rather than passes.
+ */
 export async function readableColumnsOf(itemId: string): Promise<string[]> {
-  const [item, content] = await Promise.all([admin.from("items").select("source_url, user_note, final_url").eq("id", itemId).single(), admin.from("item_content").select("title, summary, item_type, tags, extracted_text, owner_title, owner_tags_added, owner_tags_removed").eq("item_id", itemId).maybeSingle()]);
-  if (item.error || content.error) throw new Error("readable columns");
-  const held = Object.entries({ ...item.data, ...content.data }).filter(([name, value]) => (name === "tags" ? (value as string[]).length > 0 : value !== null));
-  return held.map(([name]) => name);
+  const [item] = await sql`select 1 from public.items where id = ${itemId}`;
+  if (!item) throw new Error("readable columns: no such item");
+  const columns = await sql<{ name: string }[]>`
+    select column_name as name from information_schema.columns
+     where table_schema = 'public' and table_name in ('items', 'item_content')
+       and column_name in ('source_url', 'final_url', 'user_note', 'title', 'summary', 'item_type', 'tags', 'extracted_text', 'owner_title', 'owner_tags_added', 'owner_tags_removed')
+     order by 1`;
+  return columns.map(({ name }) => name);
 }
 
 /** What the app's search finds for the account, by words alone. */

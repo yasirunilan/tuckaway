@@ -3,8 +3,8 @@ import { randomUUID } from "node:crypto";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 
-import { admin, createUserWithData, deleteUser, parkQueuedJobs, type TestUser } from "./helpers";
-import { completeArgs as resultArgs, completeIn } from "./queue-helpers";
+import { admin, createUserWithData, deleteUser, parkQueuedJobs, sealedItem, type TestUser } from "./helpers";
+import { completeArgs as resultArgs, completeIn, SEALED_SHAPE } from "./queue-helpers";
 
 // USE-30: the queue functions and the owner's delete never deadlock.
 //
@@ -74,7 +74,7 @@ type Running = { itemId: string; jobId: string; lockToken: string };
 /** A pending note whose job a worker that died in 2000 still holds. Nothing else can claim it. */
 async function expiredItem(maxAttempts: number, configAnswers = 0): Promise<Running> {
   // "Don't analyze" at insert queues no job; it is switched back off at once.
-  const item = await admin.from("items").insert({ user_id: a.id, kind: "note", user_note: "lock order note", skip_ai: true }).select("id").single();
+  const item = await admin.from("items").insert(await sealedItem({ user_id: a.id, kind: "note", user_note: "lock order note", skip_ai: true })).select("id").single();
   if (item.error) throw new Error(`item: ${item.error.message}`);
   const pending = await admin.from("items").update({ skip_ai: false, status: "pending" }).eq("id", item.data.id).eq("user_id", a.id);
   if (pending.error) throw new Error(`pending: ${pending.error.message}`);
@@ -461,7 +461,7 @@ describe("turning the setting on, against every other writer at once", () => {
   /** A failed note with one failed job that can pass, so a retry may queue it. */
   async function failedNote(): Promise<string> {
     const id = randomUUID();
-    const inserted = await admin.from("items").insert({ id, user_id: a.id, kind: "note", user_note: "lock order failed", skip_ai: true });
+    const inserted = await admin.from("items").insert(await sealedItem({ id, user_id: a.id, kind: "note", user_note: "lock order failed", skip_ai: true }));
     if (inserted.error) throw new Error(`failed note: ${inserted.error.message}`);
     const failed = await admin.from("items").update({ status: "failed", skip_ai: false }).eq("id", id).eq("user_id", a.id);
     if (failed.error) throw new Error(`failed note: ${failed.error.message}`);
@@ -534,7 +534,7 @@ describe('"Analyze this" against every other writer of the same item', () => {
 
   /** A ready note the owner saved "don't analyze": no job at all. */
   async function markedNote(): Promise<string> {
-    const item = await admin.from("items").insert({ user_id: a.id, kind: "note", user_note: "lock order kept", skip_ai: true }).select("id, status").single();
+    const item = await admin.from("items").insert(await sealedItem({ user_id: a.id, kind: "note", user_note: "lock order kept", skip_ai: true })).select("id, status").single();
     if (item.error) throw new Error(`marked note: ${item.error.message}`);
     expect(item.data.status).toBe("ready");
     return item.data.id;
@@ -663,10 +663,11 @@ describe("an embed-only job against every other writer of the same item", () => 
 
   /** A ready note with a description and no vector. */
   async function candidate(): Promise<string> {
-    const item = await admin.from("items").insert({ user_id: a.id, kind: "note", user_note: "lock order embed", skip_ai: true }).select("id").single();
+    const item = await admin.from("items").insert(await sealedItem({ user_id: a.id, kind: "note", user_note: "lock order embed", skip_ai: true })).select("id").single();
     if (item.error) throw new Error(`candidate: ${item.error.message}`);
     await sql`update public.items set skip_ai = false where id = ${item.data.id}`;
-    await sql`insert into public.item_content (item_id, user_id, title, summary, tags, model) values (${item.data.id}, ${a.id}, 't', 's', '{}', 'test/describe')`;
+    // Never opened by these races: values of the sealed shape are enough.
+    await sql`insert into public.item_content (item_id, user_id, title_sealed, summary_sealed, model) values (${item.data.id}, ${a.id}, ${SEALED_SHAPE}, ${SEALED_SHAPE}, 'test/describe')`;
     return item.data.id;
   }
 

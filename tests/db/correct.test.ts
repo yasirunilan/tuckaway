@@ -15,8 +15,8 @@ import { runWorker } from "@/lib/worker/run";
 import { OWNER_TAGS, REFUSED_TAGS } from "../tag-cases";
 import { PLAIN_TITLES, REFUSED_TITLES } from "../title-cases";
 import { cookieHeader, PAGE_HEADERS, signIn, withJar, type Jar, type SessionUser } from "./app-session";
-import { admin, anon, createUserWithData, deleteUser, parkQueuedJobs, type TestUser } from "./helpers";
-import { correctAs, describeAs, foundByWords, openedContent as contentOf, readableColumnsOf, type Change } from "./opened";
+import { admin, anon, createUserWithData, deleteUser, parkQueuedJobs, sealedContent, sealedItem, type TestUser } from "./helpers";
+import { correctAs, describeAs, foundByWords, openedContent, readableColumnsOf, type Change } from "./opened";
 import { NO_CORRECTION, NOTES_ONLY, SEALED_SHAPE } from "./queue-helpers";
 import { totp } from "./totp";
 
@@ -92,9 +92,25 @@ async function direct(client: SupabaseClient, itemId: string, args: Record<strin
 
 type Note = { status?: "pending" | "ready" | "failed"; skipAi?: boolean; content?: Record<string, unknown> | null; note?: string };
 
-/** A note of `user`'s, saved "don't analyze" (no job is queued), then set as a test needs. */
+/**
+ * An item's content row opened, under the readable names, as before USE-143:
+ * null for a field that holds nothing, and no AI tags as none.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- as openedContent
+async function contentOf(itemId: string): Promise<Record<string, any> | null> {
+  const row = await openedContent(itemId);
+  if (!row) return null;
+  const none = { title: null, summary: null, item_type: null, tags: [], extracted_text: null, owner_title: null, owner_tags_added: null, owner_tags_removed: null };
+  return { ...none, ...row };
+}
+
+/**
+ * A note of `user`'s, saved "don't analyze" (no job is queued), then set as a
+ * test needs. Its note and its content, written with their readable names,
+ * are stored sealed with the account's key, as the app stores them (USE-143).
+ */
 async function note(user: TestUser, options: Note = {}): Promise<string> {
-  const item = await admin.from("items").insert({ user_id: user.id, kind: "note", user_note: options.note ?? `note ${randomUUID()}`, skip_ai: true }).select("id").single();
+  const item = await admin.from("items").insert(await sealedItem({ user_id: user.id, kind: "note", user_note: options.note ?? `note ${randomUUID()}`, skip_ai: true })).select("id").single();
   if (item.error) throw new Error(`note: ${item.error.message}`);
   const id = item.data.id as string;
   const set = await admin
@@ -104,7 +120,7 @@ async function note(user: TestUser, options: Note = {}): Promise<string> {
     .eq("user_id", user.id);
   if (set.error) throw new Error(`note status: ${set.error.message}`);
   if (options.content !== null && options.content !== undefined) {
-    const content = await admin.from("item_content").insert({ item_id: id, user_id: user.id, ...options.content });
+    const content = await admin.from("item_content").insert(await sealedContent({ item_id: id, user_id: user.id, ...options.content }));
     if (content.error) throw new Error(`note content: ${content.error.message}`);
   }
   return id;
@@ -114,7 +130,7 @@ async function note(user: TestUser, options: Note = {}): Promise<string> {
 async function snapshot(user: TestUser): Promise<string> {
   return JSON.stringify({
     items: await sql`select * from public.items where user_id = ${user.id} order by id`,
-    item_content: await sql`select *, search_text::text as search_text from public.item_content where user_id = ${user.id} order by item_id`,
+    item_content: await sql`select * from public.item_content where user_id = ${user.id} order by item_id`,
     item_embeddings: await sql`select item_id, user_id, model, dimensions, embedding::text from public.item_embeddings where user_id = ${user.id} order by item_id`,
     jobs: await sql`select * from public.jobs where user_id = ${user.id} order by id`,
   });
@@ -204,16 +220,17 @@ describe("another account's items", () => {
     const fresh = await note(a);
     const before = [await snapshot(a), await snapshot(b)];
     for (const target of [own, b.itemId]) {
-      for (const column of ["owner_title", "owner_tags_added", "owner_tags_removed", "owner_changed_at", "title", "summary", "extracted_text", "tags"]) {
-        const value = column.startsWith("owner_tags") || column === "tags" ? ["forged"] : column === "owner_changed_at" ? new Date().toISOString() : "forged";
+      // Every content column is sealed since USE-143; the readable names are gone (tests/db/readable-gone.test.ts).
+      for (const column of ["owner_title_sealed", "owner_tags_added_sealed", "owner_tags_removed_sealed", "owner_changed_at", "title_sealed", "summary_sealed", "extracted_text_sealed", "tags_sealed"]) {
+        const value = column === "owner_changed_at" ? new Date().toISOString() : SEALED_SHAPE;
         const { error } = await a.client.from("item_content").update({ [column]: value }).eq("item_id", target);
         expect(error?.code, `${column} on ${target}`).toBe("42501");
       }
       expect((await a.client.from("item_content").delete().eq("item_id", target)).error?.code).toBe("42501");
     }
-    expect((await a.client.from("item_content").insert({ item_id: fresh, user_id: a.id, owner_title: "forged" })).error?.code).toBe("42501");
-    expect((await a.client.from("item_content").upsert({ item_id: own, user_id: a.id, owner_title: "forged" })).error?.code).toBe("42501");
-    expect((await a.client.from("item_content").upsert({ item_id: b.itemId, user_id: b.id, owner_title: "forged" })).error?.code).toBe("42501");
+    expect((await a.client.from("item_content").insert({ item_id: fresh, user_id: a.id, owner_title_sealed: SEALED_SHAPE })).error?.code).toBe("42501");
+    expect((await a.client.from("item_content").upsert({ item_id: own, user_id: a.id, owner_title_sealed: SEALED_SHAPE })).error?.code).toBe("42501");
+    expect((await a.client.from("item_content").upsert({ item_id: b.itemId, user_id: b.id, owner_title_sealed: SEALED_SHAPE })).error?.code).toBe("42501");
     expect([await snapshot(a), await snapshot(b)]).toEqual(before);
   });
 
@@ -221,8 +238,8 @@ describe("another account's items", () => {
     const before = await snapshot(b);
     expect(await direct(anon, b.itemId)).toBe("error:42501");
     expect(await direct(admin, b.itemId)).toBe("error:42501");
-    for (const column of ["owner_title", "owner_tags_added", "owner_tags_removed", "owner_changed_at", "owner_title_sealed", "owner_tags_added_sealed", "owner_tags_removed_sealed"]) {
-      const value = column.endsWith("_sealed") ? SEALED_SHAPE : column.startsWith("owner_tags") ? ["forged"] : column === "owner_changed_at" ? new Date().toISOString() : "forged";
+    for (const column of ["owner_changed_at", "owner_title_sealed", "owner_tags_added_sealed", "owner_tags_removed_sealed"]) {
+      const value = column.endsWith("_sealed") ? SEALED_SHAPE : new Date().toISOString();
       expect((await admin.from("item_content").update({ [column]: value }).eq("item_id", b.itemId)).error?.code, column).toBe("42501");
       const fresh = await note(b);
       expect((await admin.from("item_content").insert({ item_id: fresh, user_id: b.id, [column]: value })).error?.code, column).toBe("42501");
@@ -234,7 +251,8 @@ describe("another account's items", () => {
     expect((await admin.from("item_content").delete().eq("item_id", b.itemId)).error?.code).toBe("42501");
     // The AI's six columns stay writable for the worker's key.
     const own = await note(a, { content: { title: "AI before" } });
-    expect((await admin.from("item_content").update({ title: "AI after", summary: "s", item_type: "t", tags: ["x"], extracted_text: "e", model: "m" }).eq("item_id", own)).error).toBeNull();
+    const ai = await sealedContent({ title: "AI after", summary: "s", item_type: "t", tags: ["x"], extracted_text: "e", model: "m" }, { userId: a.id, itemId: own });
+    expect((await admin.from("item_content").update(ai).eq("item_id", own)).error).toBeNull();
     expect((await contentOf(own))?.title).toBe("AI after");
     // B's item that existed before is unchanged.
     expect(JSON.parse(await snapshot(b)).item_content.find((row: { item_id: string }) => row.item_id === b.itemId)).toEqual(JSON.parse(before).item_content.find((row: { item_id: string }) => row.item_id === b.itemId));
@@ -355,8 +373,8 @@ describe("the owner's corrections", () => {
     let row = await contentOf(id);
     expect(row).toMatchObject({ ...ai, owner_title: "Mine", owner_tags_added: null, owner_tags_removed: null });
     expect(row?.owner_changed_at).toEqual(expect.any(String));
-    // Nothing the owner wrote is stored readable (threat 217).
-    expect(await readableColumnsOf(id)).toEqual(["user_note", "title", "summary", "tags", "extracted_text"]);
+    // Nothing is stored readable: no column could hold it (threat 217, USE-143).
+    expect(await readableColumnsOf(id)).toEqual([]);
     // updated_at means "the AI last wrote here": a correction does not move it.
     expect(row?.updated_at).toEqual(before?.updated_at);
     expect(await correct(a, id, { added: ["three"], removed: ["one"] })).toBe("saved");
@@ -635,58 +653,31 @@ describe("search after a correction", () => {
 // The rules, shared with the app
 // ---------------------------------------------------------------------------
 
-describe("the title and tag rules agree with the app", () => {
-  it.each(PLAIN_TITLES)("accepts the title %s, in the rule, the table check and the route", async (_name, title) => {
-    const [{ ok }] = await sql`select private.is_plain_title(${title}) as ok`;
-    expect(ok).toBe(true);
+describe("the title and tag rules, in the route", () => {
+  // The database's twins of these rules (private.is_plain_title,
+  // private.is_owner_tag and the readable columns' checks) went with the
+  // readable columns in USE-143: the owner's values are sealed, so the route
+  // is the only judge (src/lib/items/corrections.ts).
+  it.each(PLAIN_TITLES)("accepts the title %s", async (_name, title) => {
     const id = await note(a);
     expect(await correct(a, id, { title })).toBe("saved");
   });
 
-  it.each(REFUSED_TITLES)("refuses the title %s, in the rule, the table check and the route", async (_name, title) => {
-    const [{ ok }] = await sql`select coalesce(private.is_plain_title(${title}), false) as ok`;
-    expect(ok).toBe(false);
+  it.each(REFUSED_TITLES)("refuses the title %s, and stores nothing", async (_name, title) => {
     const id = await note(a, { content: { title: "T" } });
     expect(await correct(a, id, { title })).toBe("invalid");
-    const code = await sql
-      .begin(async (tx) => {
-        await tx`update public.item_content set owner_title = ${title} where item_id = ${id}`;
-        throw new Error("rolled back");
-      })
-      .catch((error: { code?: string; message?: string }) => error.code ?? error.message);
-    expect(code).toBe("23514");
+    expect((await contentOf(id))?.owner_title).toBeNull();
   });
 
-  it.each(OWNER_TAGS)("accepts the tag %s, in the rule, the table check and the route", async (_name, tag) => {
-    const [{ ok }] = await sql`select private.is_owner_tag(${tag}) as ok`;
-    expect(ok).toBe(true);
+  it.each(OWNER_TAGS)("accepts the tag %s", async (_name, tag) => {
     const id = await note(a);
     expect(await correct(a, id, { added: [tag] })).toBe("saved");
   });
 
-  it.each(REFUSED_TAGS)("refuses the tag %s, in the rule, the table check and the route", async (_name, tag) => {
-    const [{ ok }] = await sql`select coalesce(private.is_owner_tag(${tag}), false) as ok`;
-    expect(ok).toBe(false);
+  it.each(REFUSED_TAGS)("refuses the tag %s, and stores nothing", async (_name, tag) => {
     const id = await note(a, { content: { title: "T" } });
     expect(await correct(a, id, { added: [tag] })).toBe("invalid");
-    const code = await sql
-      .begin(async (tx) => {
-        await tx`update public.item_content set owner_tags_added = ${[tag]}, owner_tags_removed = '{}' where item_id = ${id}`;
-        throw new Error("rolled back");
-      })
-      .catch((error: { code?: string; message?: string }) => error.code ?? error.message);
-    expect(code).toBe("23514");
-  });
-
-  it("keeps the added and removed lists apart in the table", async () => {
-    const id = await note(a, { content: { title: "T" } });
-    const code = await sql
-      .begin(async (tx) => {
-        await tx`update public.item_content set owner_tags_added = array['x'], owner_tags_removed = array['x'] where item_id = ${id}`;
-        throw new Error("rolled back");
-      })
-      .catch((error: { code?: string; message?: string }) => error.code ?? error.message);
-    expect(code).toBe("23514");
+    expect((await contentOf(id))?.owner_tags_added).toBeNull();
   });
 });
 
@@ -707,7 +698,7 @@ describe("the worker after a correction", () => {
   }
 
   it("describes a corrected pending note: the owner's title and tags stay, the AI's tags join, and B's rows are untouched", async () => {
-    const saved = await admin.from("items").insert({ user_id: a.id, kind: "note", user_note: "A note about baking bread at home" }).select("id").single();
+    const saved = await admin.from("items").insert(await sealedItem({ user_id: a.id, kind: "note", user_note: "A note about baking bread at home" })).select("id").single();
     const id = saved.data!.id as string;
     expect(await correct(a, id, { title: "My bread", added: ["mine"] })).toBe("saved");
     const before = await snapshot(b);

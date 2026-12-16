@@ -345,6 +345,9 @@ describe("cleanup_account_key (rule 2)", () => {
     const keyless = await createUserWithData("sealed-images-keyless");
     try {
       await parkQueuedJobs(keyless);
+      // The seed stores its content sealed since USE-143, which takes a key:
+      // it is removed here, for an account that has none.
+      await sql`delete from public.account_keys where user_id = ${keyless.id}`;
       expect(await keyRow(keyless.id)).toBeNull();
       const claim = await lease(keyless.imageItemId);
       const answer = await ask(claim.itemId, claim.userId, claim.lockToken);
@@ -377,10 +380,38 @@ describe("the USE-140 migration", () => {
   // The guard: the migration's first block, run as it is written.
   const guard = /^do \$\$\n[\s\S]*?\n\$\$;/m.exec(migration)?.[0];
 
-  it("lets the items bucket take the sealed label beside the three image types", async () => {
+  it("keeps versioning off; since USE-143 the bucket takes the sealed label only", async () => {
     const [bucket] = await sql`select allowed_mime_types::text[] as types, versioning_status::text as versioning from storage.buckets where id = 'items'`;
-    expect(bucket.types).toEqual(["image/jpeg", "image/png", "image/webp", "application/octet-stream"]);
+    expect(bucket.types).toEqual([SEALED_LABEL]);
     expect(bucket.versioning).toBe("DISABLED");
+  });
+
+  it.each(["image/jpeg", "image/png", "image/webp"])("refuses an upload labelled %s by the owner's session and by the service key, and stores nothing (USE-143)", async (label) => {
+    for (const [who, client] of [
+      ["session", a.client],
+      ["service key", admin],
+    ] as const) {
+      const name = `${randomUUID()}.png`;
+      const refused = await client.storage.from("items").upload(`${a.id}/${name}`, makePng(), { contentType: label });
+      expect(refused.error, who).not.toBeNull();
+      expect(String((refused.error as { statusCode?: unknown }).statusCode), who).toBe("415");
+      expect(((await admin.storage.from("items").list(a.id, { search: name })).data ?? []).map((entry) => entry.name), who).toEqual([]);
+      // The same bytes under the sealed label are taken: the label is what is refused.
+      const taken = await client.storage.from("items").upload(`${a.id}/${name}`, makePng(), { contentType: SEALED_LABEL });
+      expect(taken.error, who).toBeNull();
+      expect((await admin.storage.from("items").remove([`${a.id}/${name}`])).error, who).toBeNull();
+    }
+  });
+
+  it("refuses A's session an upload into B's folder under the sealed label, and stores nothing, while B's own goes in (USE-143)", async () => {
+    const name = `${randomUUID()}.png`;
+    const into = `${b.id}/${name}`;
+    const refused = await a.client.storage.from("items").upload(into, makePng(), { contentType: SEALED_LABEL });
+    expect(refused.error).not.toBeNull();
+    expect(((await admin.storage.from("items").list(b.id, { search: name })).data ?? []).map((entry) => entry.name)).toEqual([]);
+    expect((await b.client.storage.from("items").upload(into, makePng(), { contentType: SEALED_LABEL })).error).toBeNull();
+    expect(((await admin.storage.from("items").list(b.id, { search: name })).data ?? []).map((entry) => entry.name)).toEqual([name]);
+    expect((await admin.storage.from("items").remove([into])).error).toBeNull();
   });
 
   it("passes the guard with versioning off, the value hosted storage reported, and refuses to run with it on or paused", async () => {

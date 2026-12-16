@@ -2,7 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { describe, expect, it } from "vitest";
 
 import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
-import { bytesForDatabase, sealedFromDatabase } from "@/lib/crypto";
+import { bytesForDatabase, openAccountKey, sealedFromDatabase } from "@/lib/crypto";
 import { TOKENIZER_VERSION } from "@/lib/search/words";
 
 import { withMainKey, wrongMainKeys } from "../../../tests/content-key-env";
@@ -11,7 +11,7 @@ import { REFUSED_TAGS } from "../../../tests/tag-cases";
 import { REFUSED_TITLES } from "../../../tests/title-cases";
 import { CORRECT_BUDGET_MS, handleCorrect } from "./correct";
 import { MAX_CORRECTION_BYTES, type ItemEditDeps } from "./detail-handlers";
-import { ID, OTHER, storedRow, USER } from "./detail-testing";
+import { ID, OTHER, openedRow, sealRow, USER } from "./detail-testing";
 
 const ORIGIN = "https://tuckaway.example";
 const ACCOUNT = "x-tuckaway-account";
@@ -34,6 +34,8 @@ type FakeOptions = {
 // The account's made-up key, as the tests' own copy of the sealed format holds it.
 const account = madeUpAccountKey(USER);
 const keyRowOf = ({ kekId, wrapped }: ReturnType<typeof wrapAccountKey>) => ({ data: { kek_id: kekId, wrapped: bytesForDatabase(wrapped) }, error: null });
+/** An item as the database sends it: `openedRow(change)` sealed with the account's key, as the app stores it (USE-143). */
+const storedRow = (change: Record<string, unknown> = {}) => sealRow(openedRow(change), openAccountKey(USER, wrapAccountKey(account)));
 const sealed = (field: string, value: string) => asBytea(sealContent(account, `item_content.${field}`, ID, value));
 const sealedTags = (field: string, tags: string[]) => asBytea(sealTags(account, `item_content.${field}`, ID, tags));
 

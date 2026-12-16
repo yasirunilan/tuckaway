@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, inject, it, vi, type RunnerTestS
 
 import { skipFile } from "../stack-runner";
 import { createAccount, deleteAccount } from "./helpers";
+import { SEALED_SHAPE } from "./queue-helpers";
 import alone from "./stack-alone.json";
 import {
   localAddress,
@@ -289,8 +290,9 @@ type Seeded = { userId: string; due: string; running: string; parked: string; du
  */
 async function seedAccount(name: string): Promise<Seeded> {
   const userId = await createAccount(`${name}-${randomUUID()}@example.test`);
-  const note = async (text: string) => {
-    const [item] = await sql`insert into public.items (user_id, kind, user_note) values (${userId}, 'note', ${text}) returning id`;
+  // Never opened: a value of the sealed shape is enough.
+  const note = async () => {
+    const [item] = await sql`insert into public.items (user_id, kind, user_note_sealed) values (${userId}, 'note', ${SEALED_SHAPE}) returning id`;
     const [job] = await sql`select id from public.jobs where item_id = ${item.id}`;
     return job.id as string;
   };
@@ -299,13 +301,13 @@ async function seedAccount(name: string): Promise<Seeded> {
     await sql`insert into public.items (id, user_id, kind, file_path, skip_ai) values (${id}, ${userId}, 'image', ${`${userId}/${id}.png`}, true)`;
     return id;
   };
-  const seeded = { userId, due: await note("due"), running: await note("running"), parked: await note("parked"), dueImage: await image(), runningImage: await image() };
+  const seeded = { userId, due: await note(), running: await note(), parked: await note(), dueImage: await image(), runningImage: await image() };
   await sql`update public.jobs set status = 'running', attempts = 1, claimed_at = now(), locked_at = now(), lock_token = gen_random_uuid() where id = ${seeded.running}`;
   await sql`update public.jobs set run_after = now() + interval '2 years' where id = ${seeded.parked}`;
   await sql`update public.image_cleanups set status = 'running', attempts = 1, locked_at = now(), lock_token = gen_random_uuid() where item_id = ${seeded.runningImage}`;
   await sql`
-    insert into public.item_content (item_id, user_id, title, summary, tags, extracted_text)
-    select item_id, user_id, 'A kept title', 'A kept summary', '{kept}', 'Kept text' from public.jobs where id = ${seeded.due}`;
+    insert into public.item_content (item_id, user_id, title_sealed, summary_sealed, tags_sealed, extracted_text_sealed)
+    select item_id, user_id, ${SEALED_SHAPE}, ${SEALED_SHAPE}, ${SEALED_SHAPE}, ${SEALED_SHAPE} from public.jobs where id = ${seeded.due}`;
   return seeded;
 }
 

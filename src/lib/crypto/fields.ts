@@ -31,7 +31,9 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
  * Every place content is stored, as `<table>.<column>`, and the stored image
  * as `storage.items` (its bucket). Closed: a value can be sealed for these
  * and nothing else. The parts that encrypt content (USE-137 to USE-140) use
- * these names; adding one is a change to this list.
+ * these names; adding one is a change to this list. The names are the
+ * readable columns' that USE-143 dropped: each is stored in `<column>_sealed`
+ * now, but every stored value is bound to its name, so none is ever renamed.
  */
 export const CONTENT_FIELDS = [
   "items.source_url",

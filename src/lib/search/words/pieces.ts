@@ -4,8 +4,10 @@ import { toLexemes } from "./english";
  * The rules of the database's `private.search_words`
  * (20261211100000_search_words_stand_ins.sql) for cutting a text before its
  * words are made, applied in the app (USE-138): the same words come out, and
- * hostile text is read in small pieces. tests/db/words-parity.test.ts
- * compares the two; docs/ARCHITECTURE.md, section 4, says why each rule is
+ * hostile text is read in small pieces. USE-143 dropped the function;
+ * tests/db/words-parity.test.ts compares the app with the answers it gave,
+ * recorded in tests/fixtures/search-words-answers.json, and
+ * docs/ARCHITECTURE.md, section 4, says why each rule is
  * there. Two of the function's rules are left out: its comment rule, which
  * changes no word, and its byte budget, in whose place terms.ts limits what
  * is stored. Lengths are counted in code points, as Postgres counts them.

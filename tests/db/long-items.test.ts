@@ -25,7 +25,7 @@ import type { EnricherRegistry } from "@/lib/worker/enrichers/types";
 import { createWorkerLogger } from "@/lib/worker/log";
 import { createQueue, type ClaimedJob } from "@/lib/worker/queue";
 
-import { admin } from "./helpers";
+import { admin, sealedItem } from "./helpers";
 import { foundByWords, openedContent, scrambledFor } from "./opened";
 import { SEALED_LABEL, sealImage } from "./sealed-files";
 import { createSearchUser, deleteSearchUser, type SearchUser } from "./search-helpers";
@@ -95,15 +95,18 @@ async function saveAndClaim(user: SearchUser, saved: Saved): Promise<ClaimedJob>
     if (uploaded.error) throw new Error(`upload: ${uploaded.error.message}`);
     addedFiles.push(filePath);
   }
-  const item = await admin.from("items").insert({
-    id: itemId,
-    user_id: user.id,
-    kind: saved.kind,
-    source_url: saved.kind === "link" ? saved.url : null,
-    file_path: filePath,
-    user_note: saved.note ?? null,
-    skip_ai: true,
-  });
+  // Sealed with the account's own key, as the app saves it (USE-143).
+  const item = await admin.from("items").insert(
+    await sealedItem({
+      id: itemId,
+      user_id: user.id,
+      kind: saved.kind,
+      source_url: saved.kind === "link" ? saved.url : null,
+      file_path: filePath,
+      user_note: saved.note ?? null,
+      skip_ai: true,
+    }),
+  );
   if (item.error) throw new Error(`save item: ${item.error.message}`);
   addedItems.push(itemId);
   const pending = await admin.from("items").update({ skip_ai: false, status: "pending" }).eq("id", itemId);

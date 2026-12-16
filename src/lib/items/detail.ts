@@ -21,22 +21,10 @@ import { finalAddress } from "./url";
 /** The page arrives with this much of the read text; the rest is fetched when "Show all" is pressed. */
 export const TEXT_START_CODE_POINTS = 1200;
 
+// What the item's content row holds, all of it sealed (USE-143), and when
+// the row was last written (`contentStamps`). Absent only in rows made up by
+// unit tests.
 const contentSchema = z.object({
-  title: z.string().nullable(),
-  summary: z.string().nullable(),
-  tags: z.array(z.string()).nullable(),
-  extracted_text: z.string().nullable(),
-  // The owner's corrections (USE-50). Null: not changed by the owner. Always
-  // read (see COLUMNS); absent only in rows made up by unit tests.
-  owner_title: z.string().nullish(),
-  owner_tags_added: z.array(z.string()).nullish(),
-  owner_tags_removed: z.array(z.string()).nullish(),
-});
-
-// Each shown column's sealed twin (USE-136, decision 125), and when the row
-// was last written (`contentStamps`). Absent only in rows made up by unit
-// tests.
-const sealedContentSchema = contentSchema.extend({
   title_sealed: z.string().nullish(),
   summary_sealed: z.string().nullish(),
   tags_sealed: z.string().nullish(),
@@ -54,22 +42,22 @@ const sealedContentSchema = contentSchema.extend({
 // row is read through the caller's own session like the item, so row-level
 // security decides that it exists; the item can only name its owner's token.
 const COLUMNS =
-  "id, kind, status, source_url, final_url, user_note, source_url_sealed, final_url_sealed, user_note_sealed, skip_ai, created_at, file_path, " +
-  "item_content(title, summary, tags, extracted_text, owner_title, owner_tags_added, owner_tags_removed, " +
-  "title_sealed, summary_sealed, tags_sealed, extracted_text_sealed, owner_title_sealed, owner_tags_added_sealed, owner_tags_removed_sealed, updated_at, owner_changed_at), " +
+  "id, kind, status, source_url_sealed, final_url_sealed, user_note_sealed, skip_ai, created_at, file_path, " +
+  "item_content(title_sealed, summary_sealed, tags_sealed, extracted_text_sealed, owner_title_sealed, owner_tags_added_sealed, owner_tags_removed_sealed, updated_at, owner_changed_at), " +
   "capture_tokens(label)";
 
 const tokenSchema = z.object({ label: z.string().nullable() });
 
-const readableSchema = z.object({
+// No readable column is named: zod drops keys it does not know, so a row that
+// still carries one is read as if it did not (USE-143).
+const rowSchema = z.object({
   id: z.string().refine(isUuid),
   kind: z.enum(["link", "image", "note"]),
   status: z.enum(["pending", "ready", "failed"]),
-  source_url: z.string().nullable(),
-  // Where the link led when it was last read (USE-57). Absent only in rows
-  // made up by unit tests.
-  final_url: z.string().nullish(),
-  user_note: z.string().nullable(),
+  source_url_sealed: z.string().nullish(),
+  // Where the link led when it was last read (USE-57).
+  final_url_sealed: z.string().nullish(),
+  user_note_sealed: z.string().nullish(),
   skip_ai: z.boolean(),
   created_at: z.string().refine((value) => toCursorTime(value) !== null),
   file_path: z.string().nullable(),
@@ -79,27 +67,49 @@ const readableSchema = z.object({
   capture_tokens: z.union([tokenSchema, z.array(tokenSchema)]).nullable().optional(),
 });
 
-const rowSchema = readableSchema.extend({
-  source_url_sealed: z.string().nullish(),
-  final_url_sealed: z.string().nullish(),
-  user_note_sealed: z.string().nullish(),
-  item_content: z.union([sealedContentSchema, z.array(sealedContentSchema)]).nullable(),
-});
-
 /**
- * The item as stored, each content field in the form it is stored in. It
- * holds the file path, the whole read text and sealed values, so it never
- * leaves the server as it is, and it is opened (`openItem`) before anything
- * of its content is shown.
+ * The item as stored, its content sealed. It holds the file path and sealed
+ * values, so it never leaves the server as it is, and it is opened
+ * (`openItem`) before anything of its content is shown.
  */
 export type StoredItem = z.infer<typeof rowSchema>;
 
+type Token = z.infer<typeof tokenSchema>;
+
+/** An item's content, opened. Null: none (for the owner's fields, not changed by the owner, USE-50). */
+export type OpenedContent = {
+  title: string | null;
+  summary: string | null;
+  tags: string[] | null;
+  extracted_text: string | null;
+  owner_title?: string | null;
+  owner_tags_added?: string[] | null;
+  owner_tags_removed?: string[] | null;
+};
+
 /**
- * The item with every field the page shows in its one readable form: what
- * `openItem` gives. The sealed columns are gone, so a stored item that was
- * not opened is not one of these.
+ * The item with every field the page shows opened: what `openItem` gives.
+ * It has no sealed field, so a stored item that was not opened is not one of
+ * these. The names are the opened fields', not columns: none of them is
+ * stored readable.
  */
-export type ReadableItem = z.infer<typeof readableSchema> & { source_url_sealed?: never; final_url_sealed?: never; user_note_sealed?: never };
+export type ReadableItem = {
+  id: string;
+  kind: ItemKind;
+  status: "pending" | "ready" | "failed";
+  source_url: string | null;
+  /** Where the link led when it was last read (USE-57). Absent only in items made up by unit tests. */
+  final_url?: string | null;
+  user_note: string | null;
+  skip_ai: boolean;
+  created_at: string;
+  file_path: string | null;
+  item_content: OpenedContent | OpenedContent[] | null;
+  capture_tokens?: Token | Token[] | null;
+  source_url_sealed?: never;
+  final_url_sealed?: never;
+  user_note_sealed?: never;
+};
 
 export type ItemDetail = {
   id: string;
@@ -155,11 +165,11 @@ export function takeCodePoints(text: string, count: number): { start: string; mo
 }
 
 /** The item's opened content, or null when it has none. */
-export function rowContent(row: ReadableItem): z.infer<typeof contentSchema> | null {
+export function rowContent(row: ReadableItem): OpenedContent | null {
   return (Array.isArray(row.item_content) ? row.item_content[0] : row.item_content) ?? null;
 }
 
-function storedContent(row: StoredItem): z.infer<typeof sealedContentSchema> | null {
+function storedContent(row: StoredItem): z.infer<typeof contentSchema> | null {
   return (Array.isArray(row.item_content) ? row.item_content[0] : row.item_content) ?? null;
 }
 
@@ -232,7 +242,7 @@ export function contentStamps(row: StoredItem): { updatedAt: string | null; owne
 
 /**
  * The item with every field the page, its endpoints and a correction's reply
- * show in its one form (src/lib/items/sealed-read.ts), or `{ unreadable }`.
+ * show opened (src/lib/items/sealed-read.ts), or `{ unreadable }`.
  * The fields: a link's address and final address, the note, the owner's
  * title and tags, and, unless the item is marked "don't analyze", the AI's
  * title, summary, tags and read text. The type is not shown, and is not
@@ -248,16 +258,16 @@ export async function openItem(row: StoredItem, key: ReadKey, writeLine: (line: 
     opened = await openFields(
       row.id,
       {
-        sourceUrl: { field: "items.source_url", readable: link ? row.source_url : null, sealed: link ? row.source_url_sealed : null },
-        finalUrl: { field: "items.final_url", readable: link ? row.final_url : null, sealed: link ? row.final_url_sealed : null },
-        note: { field: "items.user_note", readable: row.user_note, sealed: row.user_note_sealed },
-        ownerTitle: { field: "item_content.owner_title", readable: content?.owner_title, sealed: content?.owner_title_sealed },
-        ownerTagsAdded: { field: "item_content.owner_tags_added", readable: content?.owner_tags_added, sealed: content?.owner_tags_added_sealed },
-        ownerTagsRemoved: { field: "item_content.owner_tags_removed", readable: content?.owner_tags_removed, sealed: content?.owner_tags_removed_sealed },
-        title: { field: "item_content.title", readable: described ? content?.title : null, sealed: described ? content?.title_sealed : null },
-        summary: { field: "item_content.summary", readable: described ? content?.summary : null, sealed: described ? content?.summary_sealed : null },
-        tags: { field: "item_content.tags", readable: described ? content?.tags : null, sealed: described ? content?.tags_sealed : null },
-        text: { field: "item_content.extracted_text", readable: described ? content?.extracted_text : null, sealed: described ? content?.extracted_text_sealed : null },
+        sourceUrl: { field: "items.source_url", sealed: link ? row.source_url_sealed : null },
+        finalUrl: { field: "items.final_url", sealed: link ? row.final_url_sealed : null },
+        note: { field: "items.user_note", sealed: row.user_note_sealed },
+        ownerTitle: { field: "item_content.owner_title", sealed: content?.owner_title_sealed },
+        ownerTagsAdded: { field: "item_content.owner_tags_added", sealed: content?.owner_tags_added_sealed },
+        ownerTagsRemoved: { field: "item_content.owner_tags_removed", sealed: content?.owner_tags_removed_sealed },
+        title: { field: "item_content.title", sealed: described ? content?.title_sealed : null },
+        summary: { field: "item_content.summary", sealed: described ? content?.summary_sealed : null },
+        tags: { field: "item_content.tags", sealed: described ? content?.tags_sealed : null },
+        text: { field: "item_content.extracted_text", sealed: described ? content?.extracted_text_sealed : null },
       },
       key,
       writeLine,

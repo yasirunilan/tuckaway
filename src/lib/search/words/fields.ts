@@ -1,9 +1,11 @@
 /*
- * The text of today's search columns, built in the app. Each function returns
- * the text of one field; toLexemes cuts it. tests/db/words-parity.test.ts
- * compares them with the expressions of the generated columns.
+ * The text of the database's search columns, which USE-143 dropped, built in
+ * the app. Each function returns the text of one field; toLexemes cuts it.
+ * The words must not change (TOKENIZER_VERSION): stored fingerprints were
+ * made from them. tests/db/words-parity.test.ts compares them with the same
+ * expressions, run on Postgres.
  *
- * Since USE-145 the columns pass each field's text, the link words excepted,
+ * Since USE-145 the columns passed each field's text, the link words excepted,
  * to private.search_words (20261210110000_bounded_search_words.sql), the note
  * cut to its cap of 10,000 characters first; each address is cut to its cap
  * of 2,048 characters before its words are made. Stored notes and addresses
@@ -31,13 +33,13 @@
 const SCHEME = /^https?:\/\/(www\.)?/i;
 const NOT_ASCII_ALNUM = /[^a-zA-Z0-9]+/g;
 
-/** One address as `items.search_text` cuts it: scheme and "www." off, then each run of letters and digits. */
+/** One address as `items.search_text` cut it: scheme and "www." off, then each run of letters and digits. */
 function addressWords(url: string | null): string {
   return (url ?? "").replace(SCHEME, "").replace(NOT_ASCII_ALNUM, " ");
 }
 
 /**
- * The words of a link's two addresses, weight D of `items.search_text`
+ * The words of a link's two addresses, weight D of `items.search_text` before USE-143
  * (20261208030000_final_address.sql): the saved address and the address
  * after redirects, each cut into its runs of ASCII letters and digits.
  */
@@ -46,7 +48,7 @@ export function linkWords(sourceUrl: string | null, finalUrl: string | null): st
 }
 
 /**
- * The summary and tags, weight B of `item_content.search_text`
+ * The summary and tags, weight B of `item_content.search_text` before USE-143
  * (20261207070000_owner_corrections.sql). `tags` are the tags as shown: the
  * AI's without those the owner removed, then those the owner added.
  */

@@ -6,7 +6,7 @@ Tuckaway is a private, open-source app for the things you want to keep: links, s
 
 ## Status
 
-Early development. The foundations are built: the data model with per-user access rules, the tests that prove users cannot reach each other's data, the AI adapter, and sign-in. Saving works: a capture endpoint for a signed-in session or a capture token, a background worker that describes notes, links and images, a home screen that lists what is saved, adds to it and searches it, a page for one saved item where its title and tags can be corrected, and a settings page that creates and revokes capture tokens. AI spending stops at a daily ceiling per user (Phase 2); a ceiling for the whole deployment is planned (USE-100). Someone who knows the owner's address cannot keep the owner from signing in by asking for codes (Phase 2; the hosted settings are in "On a hosted Supabase project"). The app installs from Chrome and appears in Android's share sheet (checked in desktop Chrome only; the phone check is on the post-deploy list). Deploying on free plans (Vercel Hobby and Supabase Free) is written down below and the code for it is in place, but it has not yet been tried on a live address. Checked once against a live model (Claude Haiku 5.5 and text-embedding-3-small through Vercel AI Gateway, 5 December 2026) on a local database. That check found that a long page in a script such as Sinhala and a screenshot full of text lost their descriptions, and that some billed tokens were not counted. The fixes were checked once against the same live model on the same day: the long Sinhala page ended ready with a title, summary, tags, page text and a vector from one describe and one embed request (5.1 s), the text-dense screenshot ended ready with a real description and about 12,700 characters of its text from one cut request that was kept (14.3 s, against 43 s and the placeholder title before), the gateway accepted the setting that switches reasoning off and reported 0 reasoning tokens on the 2 requests where that was recorded, the model kept the field order in the 2 replies whose key order was recorded, and the app's token counters equalled the gateway's numbers exactly (compared in total for the first of two runs and request by request for the second). Still unverified: an embedding refused by a live model and the shorter second embed request, the short second describe request, a hosted database, any other provider or model, a provider that answers "too many requests", and memory during a real call. The describe request was checked again with the same model and gateway on 7 December 2026, after saved content was kept apart from the app's instructions (USE-40), for $0.0119530 over two runs. Titles and summaries came in the item's own language, Sinhala included, with every tag in English, and none of six made-up hostile items was obeyed. Stored images now lose their location, time and device details in the background, whatever saved them, and an export holds clean copies only (USE-58). Each account now gets its own content key the first time it saves, stored only wrapped with a main key that the database never sees (USE-134). Since USE-137 every new item's link, note and description, and the owner's own title and tags for it, are stored encrypted with that key, whichever way the item was saved. Since USE-140 so is every new saved image, and the person who saved it sees it as before, through the app; images saved before USE-140 show "This item can't be shown". Since USE-139 each item's search-by-meaning vector is stored scrambled with that key, and search scrambles its query the same way, so it finds the same items as before. That hides the vectors but is weaker than encryption: it still shows which of one account's items are alike. Items described before USE-139 are found by their words only. `docs/ARCHITECTURE.md` has the exact state.
+Early development. The foundations are built: the data model with per-user access rules, the tests that prove users cannot reach each other's data, the AI adapter, and sign-in. Saving works: a capture endpoint for a signed-in session or a capture token, a background worker that describes notes, links and images, a home screen that lists what is saved, adds to it and searches it, a page for one saved item where its title and tags can be corrected, and a settings page that creates and revokes capture tokens. AI spending stops at a daily ceiling per user (Phase 2); a ceiling for the whole deployment is planned (USE-100). Someone who knows the owner's address cannot keep the owner from signing in by asking for codes (Phase 2; the hosted settings are in "On a hosted Supabase project"). The app installs from Chrome and appears in Android's share sheet (checked in desktop Chrome only; the phone check is on the post-deploy list). Deploying on free plans (Vercel Hobby and Supabase Free) is written down below and the code for it is in place, but it has not yet been tried on a live address. Checked once against a live model (Claude Haiku 5.5 and text-embedding-3-small through Vercel AI Gateway, 5 December 2026) on a local database. That check found that a long page in a script such as Sinhala and a screenshot full of text lost their descriptions, and that some billed tokens were not counted. The fixes were checked once against the same live model on the same day: the long Sinhala page ended ready with a title, summary, tags, page text and a vector from one describe and one embed request (5.1 s), the text-dense screenshot ended ready with a real description and about 12,700 characters of its text from one cut request that was kept (14.3 s, against 43 s and the placeholder title before), the gateway accepted the setting that switches reasoning off and reported 0 reasoning tokens on the 2 requests where that was recorded, the model kept the field order in the 2 replies whose key order was recorded, and the app's token counters equalled the gateway's numbers exactly (compared in total for the first of two runs and request by request for the second). Still unverified: an embedding refused by a live model and the shorter second embed request, the short second describe request, a hosted database, any other provider or model, a provider that answers "too many requests", and memory during a real call. The describe request was checked again with the same model and gateway on 7 December 2026, after saved content was kept apart from the app's instructions (USE-40), for $0.0119530 over two runs. Titles and summaries came in the item's own language, Sinhala included, with every tag in English, and none of six made-up hostile items was obeyed. Stored images now lose their location, time and device details in the background, whatever saved them, and an export holds clean copies only (USE-58). Each account now gets its own content key the first time it saves, stored only wrapped with a main key that the database never sees (USE-134). Since USE-137 every new item's link, note and description, and the owner's own title and tags for it, are stored encrypted with that key, whichever way the item was saved. Since USE-140 so is every new saved image, and the person who saved it sees it as before, through the app. Since USE-139 each item's search-by-meaning vector is stored scrambled with that key, and search scrambles its query the same way, so it finds the same items as before. That hides the vectors but is weaker than encryption: it still shows which of one account's items are alike. Since USE-143 no readable copy of saved content is left in the database or storage: the readable columns and the database's word index are gone, the image bucket takes only encrypted files, and the items saved before encryption was complete were deleted (see "USE-143" under "Upgrade notes" for when it reached the hosted project). `docs/ARCHITECTURE.md` has the exact state.
 
 ## Principles
 
@@ -796,9 +796,9 @@ Do these after the first deployment and after any change to the settings. Use on
     Then, with the `access_token` from your session cookie (as in step 11) and your account's id (`select id from auth.users where email = '<your address>';`), upload a small image straight to storage:
     ```sh
     curl -s -X POST "https://<project ref>.supabase.co/storage/v1/object/items/<your id>/$(uuidgen | tr A-Z a-z).png" \
-      -H "apikey: <publishable key>" -H "authorization: Bearer <access token>" -H "content-type: image/png" --data-binary @<a small png>
+      -H "apikey: <publishable key>" -H "authorization: Bearer <access token>" -H "content-type: application/octet-stream" --data-binary @<a small png>
     ```
-    It should be refused, with `TS001` in the answer, and in the app's add sheet an image should get "Couldn't save this image: there isn't enough space left for images (25 MB)". If the upload is accepted instead, the hosted storage writes files differently and the limit does not hold there: tell the team. Either way, remove the stand-in row straight away (and the uploaded file, if it was kept, under Storage > `items`):
+    Since USE-143 the bucket takes only the label `application/octet-stream`, so the upload carries it: with `image/png` it is refused before the limit is reached, with `415` and `invalid_mime_type`. It should be refused, with `TS001` in the answer, and in the app's add sheet an image should get "Couldn't save this image: there isn't enough space left for images (25 MB)". If the upload is accepted instead, the hosted storage writes files differently and the limit does not hold there: tell the team. Either way, remove the stand-in row straight away (and the uploaded file, if it was kept, under Storage > `items`):
     ```sql
     begin;
     select set_config('storage.allow_delete_query', 'true', true);
@@ -850,7 +850,7 @@ Do these after the first deployment and after any change to the settings. Use on
 
     Finally, save an image in the app's add sheet: it should save as before, since the app sends the image's bytes itself.
 21. **Stopping an account works at the hosted sign-in service** (USE-116, threats 94 and 207). It rests on the sign-in service refusing a banned account, which was checked on the local stack only. Use a test account, never your own: make one for a second address you own with `pnpm owner:create`, as in step A8, sign in with it in a private window, and save a note. In SQL Editor run `select * from private.stop_account('<the test address>');`. It should show at least 1 session ended. At its next click the private window should go to the sign-in page, and a new code for the test address should get "This account can't sign in. If you think this is a mistake, ask whoever runs this Tuckaway.". Then run `select private.restart_account('<the test address>');` and sign in again with a new code: it should work, with "Don't analyze new items" on in Settings. Delete the test account afterwards (see "Deleting an account"). If the stopped account can still sign in, tell the team: the hosted sign-in service then does not read the ban the way the local one does.
-22. **The hosted database cuts words as the local stack does** (USE-135). Nothing waits for it: since USE-137 the app's word cutter cuts saved text and queries alike, whatever the hosted database does. The app's cutter copies, from the local stack, which characters outside ASCII the database takes for letters and how it lower-cases them; they come from the database's locale. This query prints the hosted database's Postgres version, its locale, a fingerprint of those tables, and whether it keeps a word of exactly 2,047 bytes. It reads only Postgres's own text-search functions and the database's settings, no saved content, and changes nothing. It took 7.9 seconds on a laptop's local stack; its time on the hosted project is not known. If SQL Editor stops it with a timeout, tell the team and don't run it again. Paste it into SQL Editor and run it:
+22. **Retired by USE-143: no longer needed.** Since USE-143 the database cuts no words, and the app's cutter carries its own character tables. Kept for the record. **The hosted database cuts words as the local stack does** (USE-135). Nothing waits for it: since USE-137 the app's word cutter cuts saved text and queries alike, whatever the hosted database does. The app's cutter copies, from the local stack, which characters outside ASCII the database takes for letters and how it lower-cases them; they come from the database's locale. This query prints the hosted database's Postgres version, its locale, a fingerprint of those tables, and whether it keeps a word of exactly 2,047 bytes. It reads only Postgres's own text-search functions and the database's settings, no saved content, and changes nothing. It took 7.9 seconds on a laptop's local stack; its time on the hosted project is not known. If SQL Editor stops it with a timeout, tell the team and don't run it again. Paste it into SQL Editor and run it:
     ```sql
     with cps as (
       select c, pg_catalog.chr(c) as ch
@@ -899,7 +899,7 @@ Do these after the first deployment and after any change to the settings. Use on
     select kek_id, octet_length(wrapped), created_at from account_keys;
     ```
     Expect one row for each account that has saved since this version, each with `k1` and `61`, and nothing that reads as a key. In Vercel's logs, search for `content_key refused`: there should be no such line. If there is, see "The content key".
-24. **The hosted database makes search words in bounded time** (USE-145 and USE-157, threats 214 and 215). Run it once `20261211100000_search_words_stand_ins.sql` is applied (see "USE-157" under "Upgrade notes"). Both queries read only the database's own settings and functions, no saved content, and change nothing. First the statement timeouts of the roles that reach the database through its API:
+24. **Retired by USE-143: no longer needed, and its second query fails since then,** because `private.search_words` is gone (threats 214 and 215 closed). Kept for the record. **The hosted database makes search words in bounded time** (USE-145 and USE-157, threats 214 and 215). Run it once `20261211100000_search_words_stand_ins.sql` is applied (see "USE-157" under "Upgrade notes"). Both queries read only the database's own settings and functions, no saved content, and change nothing. First the statement timeouts of the roles that reach the database through its API:
     ```sql
     select rolname, rolconfig from pg_catalog.pg_roles where rolname in ('anon', 'authenticated', 'service_role', 'authenticator') order by 1;
     ```
@@ -911,18 +911,16 @@ Do these after the first deployment and after any change to the settings. Use on
 
     On the hosted project (11 Dec 2026, two read-only runs), the timeouts were as above, this query's text took 861 ms and 828 ms, and the slowest of the 44 known texts, 200,000 characters of `1.a_1_1.a_1_…`, took 940 ms and 938 ms: about 4 times a laptop's time, and well under 2.5 seconds. USE-145's slowest text, `1e@1e@…`, took 232 ms, where USE-145's function took 4.2 s (4,199 ms and 4,217 ms).
 
-25. **New items are stored encrypted, and found by their words** (USE-137, threat 217). Save two throwaway notes, one with "Don't analyze" on, and search at once for a word from each: both are found. If you use a capture token, save one with it too. When the first note is described, run this, which reads no content:
+25. **New items are stored encrypted, and found by their words** (USE-137, threat 217; rewritten by USE-143, which dropped the readable columns the first version read). Save two throwaway notes, one with "Don't analyze" on, and search at once for a word from each: both are found. If you use a capture token, save one with it too. When the first note is described, run this, which reads no content:
     ```sql
-    select i.source_url is null and i.user_note is null and i.final_url is null
-           and c.title is null and c.summary is null and c.item_type is null
-           and cardinality(c.tags) = 0 and c.extracted_text is null as nothing_readable,
-           encode(substring(i.user_note_sealed from 1 for 1), 'hex') as note_byte,
+    select encode(substring(i.user_note_sealed from 1 for 1), 'hex') as note_byte,
            encode(substring(c.title_sealed from 1 for 1), 'hex') as title_byte,
+           octet_length(i.user_note_sealed) >= 29 and octet_length(c.title_sealed) >= 29 as sealed_size,
            cardinality(i.own_words) > 0 and cardinality(c.head_words) > 0 as has_words
       from public.items i join public.item_content c on c.item_id = i.id and c.user_id = i.user_id
      where i.kind = 'note' order by i.created_at desc limit 1;
     ```
-    It should show `true`, `01`, `01` and `true`.
+    It should show `01`, `01`, `true` and `true`. Health check 28 shows that no readable column is left to hold the note.
 26. **Vectors are stored scrambled, and search by meaning still finds new items** (USE-139, threat 224). Needs an embedding model set. Save a throwaway note such as `Pick up the dry cleaning on Friday`. Wait until the new note shows its description in the app, and only then run this, which reads no content. It shows the newest note that already has a vector, so run before that it shows an older note:
     ```sql
     select e.model, e.dimensions
@@ -938,6 +936,11 @@ Do these after the first deployment and after any change to the settings. Use on
      order by created_at desc limit 1;
     ```
     Put your account's id in place of `<your account id>`: it is the folder name you opened in Storage, or the answer to `select id from auth.users where email = '<your address>';`. The folder keeps the query to your own files, so another account's newer upload can't answer for yours. It should show `application/octet-stream` and the size of the file you downloaded. A picture's own type, such as `image/webp`, means the file was stored as it came: tell the team. Then delete the picture in the app.
+28. **No readable copy of saved content is left** (USE-143, threats 217 and 237). In the SQL Editor run:
+    ```sql
+    select title from item_content limit 1;
+    ```
+    It should answer `column "title" does not exist`: the readable columns are gone. Any other answer, rows or none, means they are still there: tell the team. Then save a throwaway link, note and picture, and find each by a word it holds and by one it doesn't but means much the same (health checks 25, 26 and 27). In the dashboard, the Table Editor shows only bytes in the `*_sealed` columns of `items` and `item_content`, and Storage > `items` > your account's id holds files that don't open as pictures. Delete the three afterwards.
 
 ### Phones
 
@@ -956,6 +959,87 @@ Do these after the first deployment and after any change to the settings. Use on
 ## Upgrade notes
 
 Newest first.
+
+### USE-143: no readable copy of saved content is left in the database or storage
+
+**It can't be undone.** It deletes what was saved before encryption was complete, and drops the readable columns, the database's word index on them and `search_items`. From the push on, no earlier version of the app works. The migration is `20261216150000_no_readable_content.sql`. The app in this pull request reads only the encrypted columns, so it works on the hosted schema both before the push and after it: **merge first, then push.** About 20 minutes, with the coordinator. Do the steps in this order.
+
+1. **Delete the old items in the app,** after exporting anything you want to keep. "Old" is every item saved before USE-140 went live; the coordinator gives you the time and the count, and asks you right before, since this can't be undone. Delete them in the app, so each file goes with its item. Also delete any database download you made from the dashboard before today: it holds readable content. An export zip is your own copy on your own device, and it is readable.
+2. **The coordinator runs query A,** in SQL Editor. It reads counts, sizes and file numbers only, never content, and changes nothing. Put the time USE-140 went live in place of `<USE-140 live time>`, as a timestamp such as `2026-12-16 10:00:00+00`:
+   ```sql
+   select
+    (select count(*) from public.items where source_url is not null or final_url is not null or user_note is not null) as readable_items,
+    (select count(*) from public.item_content where title is not null or summary is not null or item_type is not null or cardinality(tags) > 0
+       or extracted_text is not null or owner_title is not null or owner_tags_added is not null or owner_tags_removed is not null) as readable_content,
+    (select count(*) from public.item_embeddings where dimensions <> 2048) as plain_vectors,
+    (select count(*) from storage.objects where bucket_id = 'items' and (metadata ->> 'mimetype') is distinct from 'application/octet-stream') as files_not_sealed,
+    (select count(*) from public.items where created_at < '<USE-140 live time>') as items_before_use_140,
+    (select count(*) from public.jobs where status in ('queued','running')) + (select count(*) from public.image_cleanups where status in ('queued','running')) as open_work,
+    (select pg_size_pretty(sum(pg_total_relation_size(r))) from unnest(array['public.items','public.item_content','public.item_embeddings']::regclass[]) r) as size,
+    (select string_agg(c.relname || '=' || pg_relation_filenode(c.oid) || '/' || coalesce(pg_relation_filenode(nullif(c.reltoastrelid, 0))::text, '-'), ' ' order by c.relname)
+       from pg_class c where c.oid in ('public.items'::regclass, 'public.item_content'::regclass, 'public.item_embeddings'::regclass)) as filenodes;
+   ```
+   The first six columns must each be `0`. If one isn't, delete what it points to in the app and run it again; if `open_work` isn't, wait a few minutes. Write down `size` and `filenodes`: step 6 compares them.
+3. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes. The database is unchanged, so rolling back to the earlier version still works until step 4.
+4. **Push, from `main`,** in the repository's folder on your computer. Run the first line, then the second:
+   ```sh
+   git fetch origin && git switch main && git pull --ff-only && pnpm install
+   pnpm exec supabase db push --remote
+   ```
+   It asks for the database password and should list exactly one migration to apply, `20261216150000_no_readable_content.sql`. Then answer yes.
+   - If it lists any other migration, answer no and tell the team. USE-106's `20261216100000_sign_ups.sql` is pushed before its own merge, as its note says, so it should already be on the hosted project.
+   - If it stops with one of these, nothing was applied. Delete what it names in the app if you can, run query A again, and tell the team:
+     - `readable content is left in items; nothing was changed; see USE-143`
+     - `readable content is left in item_content; nothing was changed; see USE-143`
+     - `a vector that is not scrambled is left; nothing was changed; see USE-143`
+     - `a file that is not encrypted is left; nothing was changed; see USE-143`
+   - If it stops with `Remote migration versions not found in local migrations directory`, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
+   - If it stops with anything else, tell the team.
+
+   From here on, no earlier version of the app works.
+5. **`VACUUM FULL`.** Dropping a column, or deleting a row, leaves its bytes in the table's files until the table is written out again. In SQL Editor, run this one statement in a run of its own, with nothing before or after it:
+   ```sql
+   vacuum (full, verbose) public.items, public.item_content, public.item_embeddings;
+   ```
+   It locks each table in turn while it writes it out again. While it runs, saves, home, search and the worker wait, and fail only if the wait passes 8 seconds. At today's size each lock lasts well under a second: on a laptop's local stack it took 72 ms for 2.6 MB, 126 ms for 25 MB and 400 ms for 140 MB, and the hosted project is about 4 times slower, so under 2 seconds even at 140 MB (query A's `size` is the real size). Run it when nothing is being saved. If SQL Editor refuses it because it is inside a transaction block, make sure it is the only statement in the run. If it still refuses, tell the team; don't wrap it in anything.
+6. **The check.** Run query B, which reads no content:
+   ```sql
+   select
+     (select coalesce(string_agg(table_name || '.' || column_name, ', ' order by table_name, column_name), '')
+        from information_schema.columns
+       where table_schema = 'public' and table_name in ('items', 'item_content', 'item_embeddings')
+         and data_type not in ('uuid', 'bytea', 'boolean', 'smallint', 'integer', 'timestamp with time zone', 'USER-DEFINED')
+         and not (data_type = 'ARRAY' and udt_name = '_int4')) as text_columns,
+     (select count(*) from public.items
+       where (kind = 'link') <> (source_url_sealed is not null)
+          or (kind = 'note' and user_note_sealed is null)
+          or substring(coalesce(source_url_sealed, final_url_sealed, user_note_sealed, '\x01') from 1 for 1) <> '\x01'
+          or substring(coalesce(final_url_sealed, '\x01') from 1 for 1) <> '\x01'
+          or substring(coalesce(user_note_sealed, '\x01') from 1 for 1) <> '\x01') as items_not_sealed,
+     (select count(*) from public.item_content
+       where exists (select 1 from unnest(array[title_sealed, summary_sealed, item_type_sealed, tags_sealed, extracted_text_sealed,
+                                                owner_title_sealed, owner_tags_added_sealed, owner_tags_removed_sealed]) v
+                      where v is not null and (octet_length(v) < 29 or substring(v from 1 for 1) <> '\x01'))) as content_not_sealed,
+     (select count(*) from public.item_embeddings where dimensions <> 2048) as plain_vectors,
+     (select count(*) from storage.objects where bucket_id = 'items'
+         and (metadata ->> 'mimetype') is distinct from 'application/octet-stream') as files_not_sealed,
+     (select allowed_mime_types::text from storage.buckets where id = 'items') as bucket_types,
+     to_regproc('public.search_items') is null and to_regproc('private.search_words') is null as old_search_gone,
+     (select string_agg(c.relname || '=' || pg_relation_filenode(c.oid) || '/' || coalesce(pg_relation_filenode(nullif(c.reltoastrelid, 0))::text, '-'), ' ' order by c.relname)
+        from pg_class c where c.oid in ('public.items'::regclass, 'public.item_content'::regclass, 'public.item_embeddings'::regclass)) as filenodes;
+   ```
+   It should show:
+   - `text_columns`: exactly `item_content.model, item_embeddings.model, items.file_path, items.kind, items.status`;
+   - `items_not_sealed`, `content_not_sealed`, `plain_vectors` and `files_not_sealed`: `0`;
+   - `bucket_types`: `{application/octet-stream}`;
+   - `old_search_gone`: `true`;
+   - `filenodes`: every number different from query A's.
+
+   Then run health check 28: `select title from item_content limit 1` must answer `column "title" does not exist`. Save a link, a note and a picture, and find each by a word and by meaning (health checks 25, 26 and 27). In the Storage browser, open the picture's file: it shows only bytes. Any other result: tell the team.
+
+   Last, the coordinator writes below when the hosted provider's backups from before the push were made and when they age out: until then they hold readable copies, which the app can't reach (threat 237).
+
+   - Backups from before the push: not yet recorded.
 
 ### USE-140: saved images are stored encrypted, and still show, export and get described as today
 
@@ -1242,7 +1326,7 @@ pnpm db:reset   # rebuild the local database from the migrations
 
 `pnpm test:live` runs the checks that call a real AI model (`tests/live/`), with the settings in `.env.local`. Nothing else runs them. Without `LIVE_SPEND_CAP_USD` it runs only the free dry run, which makes no AI call; with it, the paid part stops before its spend would pass that many US dollars (at most 0.05). The paid part runs only with `openai/text-embedding-3-small` through Vercel AI Gateway, the model its approval covers, with `AI_EMBED_PRICE_PER_MTOK` blank or at least 0.02, since the cap is worked out from that price; or with the built-in fake model, as a free rehearsal. Run it on a private local stack: it refuses the default port 54321, and it seeds 300 made-up items.
 
-Several test runs can share one local stack. Every database and built-app test file holds a lock on the stack while it runs. Most hold it shared and run beside other runs' files. The files in `tests/db/stack-alone.json` hold it alone: they claim from the job or clean-up queue, take the queue's claim lock, change the AI-credit record or time requests, and `pnpm lint` fails if a test file outside the list claims, takes the claim lock or changes that record. A file that has to wait prints "waiting for another test run on this stack", and `pg_stat_activity` names each file that holds the lock or waits for it, as in `tuckaway-tests-stack-lock exclusive db/queue`. When a file that runs alone starts, it sets aside the queued and running work of test accounts (addresses ending `@example.test`) left by runs that stopped, and it stops if any other account has work running or due within a day; the run's later files that run alone are then skipped, without waiting. In watch mode each re-run starts again without that stop, and `tests/stack-runner.test.ts` checks the skipping and the re-run in a vitest of its own. Every run keeps one object, `tuckaway-tests-keep.png`, at the top of the stack's `items` bucket, and no test deletes it: the local Storage service removes the folders that a delete leaves empty, so without it one run's last delete could remove the bucket's folder while another run uploads. The app's own worker, started by a dev server after a save or by `pnpm worker:run`, does not hold the lock, so running it on the same stack can still fail tests that claim.
+Several test runs can share one local stack. Every database and built-app test file holds a lock on the stack while it runs. Most hold it shared and run beside other runs' files. The files in `tests/db/stack-alone.json` hold it alone: they claim from the job or clean-up queue, take the queue's claim lock, change the AI-credit record or time requests, and `pnpm lint` fails if a test file outside the list claims, takes the claim lock or changes that record. A file that has to wait prints "waiting for another test run on this stack", and `pg_stat_activity` names each file that holds the lock or waits for it, as in `tuckaway-tests-stack-lock exclusive db/queue`. When a file that runs alone starts, it sets aside the queued and running work of test accounts (addresses ending `@example.test`) left by runs that stopped, and it stops if any other account has work running or due within a day; the run's later files that run alone are then skipped, without waiting. In watch mode each re-run starts again without that stop, and `tests/stack-runner.test.ts` checks the skipping and the re-run in a vitest of its own. Every run keeps one object, `tuckaway-tests-keep.png`, at the top of the stack's `items` bucket, and no test deletes it. Since USE-143 it holds 29 bytes shaped like a sealed file, labelled `application/octet-stream`, the only label the bucket takes; its name is kept from before. It is kept because the local Storage service removes the folders that a delete leaves empty, so without it one run's last delete could remove the bucket's folder while another run uploads. The app's own worker, started by a dev server after a save or by `pnpm worker:run`, does not hold the lock, so running it on the same stack can still fail tests that claim.
 
 Rarely, a test's save, update or database function call gets a 502 from the local stack's API gateway: "An invalid response was received from the upstream server". The gateway keeps an idle connection to the database API for 60 seconds, and the database API closes it after 30 to 60 seconds. When the gateway sends a request on a connection just as it closes, it sends a read or a delete again on a new connection, but not a save, an update or a function call. This comes from the local stack, not from sharing it; run the file again.
 

@@ -28,8 +28,9 @@ import {
 import { GUESS_UNITS, tsvectorLimitTexts } from "./fixtures/word-cases";
 
 // The texts of the database's search words (USE-145, USE-157). No stack: the
-// db test tests/db/search-words.test.ts checks them against Postgres. These
-// hold the fixture to what that test and USE-138 take from it.
+// db test tests/db/search-words.test.ts checked them against Postgres until
+// USE-143 dropped the function. These hold the fixture to what USE-138 and
+// tests/fixtures/search-words-answers.json take from it.
 
 /** Every code point of some ranges. */
 const pointsOf = (ranges: readonly (readonly [number, number])[]) => ranges.flatMap(([low, high]) => Array.from({ length: high - low + 1 }, (_, i) => low + i));
@@ -155,7 +156,7 @@ describe("the '@' rule's characters", () => {
     expect(STAND_INS).toEqual(["$", "*", "(", ")", "[", "]"]);
     expect(COMMENT_STAND_IN).toBe("^");
     // The characters the parser's tables name, as tests/db/search-words.test.ts
-    // relies on: parser.ts ports them state by state.
+    // relied on until USE-143: parser.ts ports them state by state.
     const source = readFileSync(new URL("../src/lib/search/words/parser.ts", import.meta.url), "utf8");
     const named = new Set([...source.matchAll(/p_iseqC, (?:"((?:[^"\\]|\\.)+)"|'((?:[^'\\]|\\.)+)')/g)].map((match) => JSON.parse(`"${(match[1] ?? match[2]).replace(/"/g, '\\"')}"`)));
     expect([...named]).toEqual(expect.arrayContaining(["@", "<", "/", ".", "-", "_", "'", '"', "\\"]));

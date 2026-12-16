@@ -10,15 +10,14 @@ import { openAccountKey, type AccountKey } from "@/lib/crypto";
 import { DEFAULT_SEARCH_SETTINGS } from "@/lib/search/config";
 import { headWords, ownWords, queryWords, textWords, type QueryWords } from "@/lib/search/fingerprints";
 import { SearchBackendError, searchItems, type Meaning } from "@/lib/search/search";
-import { queryForms, queryTerms, TOKENIZER_VERSION } from "@/lib/search/words";
+import { aboutText, linkWords, queryForms, queryTerms, TOKENIZER_VERSION } from "@/lib/search/words";
 
 import { madeUpContentKey } from "../../scripts/content-key.mjs";
 import { withMainKey } from "../content-key-env";
 import { corpusItems, corpusQueries } from "../fixtures/search-corpus";
 import { sealContent, sealTags, wrapAccountKey, type TestAccountKey } from "../sealed";
 import { anon } from "./helpers";
-import { searchWith, seedForBoth, type SearchFunction } from "./search-both";
-import { createSearchUser, deleteSearchUser, type SearchUser, type Seed } from "./search-helpers";
+import { createSearchUser, deleteSearchUser, found, seedItems, type SearchUser, type Seed } from "./search-helpers";
 
 // Word search on fingerprints (USE-138, decision 129, threats 65 and 223):
 // search_sealed_items, and the app's search, which calls it (USE-137). Every
@@ -266,7 +265,7 @@ describe("word beginnings of three and four letters", () => {
     .filter((word, n) => n % 40 === 0 || isShort(word.slice(0, 3)) || isShort(word.slice(0, 4)));
   const beginnings = [...new Set(words.flatMap((word) => [word.slice(0, 3), word.slice(0, 4)]))];
 
-  it("find what today's search finds, in every field but the page's text", async () => {
+  it("find what the word search before USE-143 found, in every field but the page's text", async () => {
     // 48 items, under the 51 a search gives, and each word in one field of one of them.
     const FIELDS = ["title", "description", "description", "note", "link"];
     const items = Array.from({ length: 48 }, () => FIELDS.map((): string[] => []));
@@ -276,19 +275,47 @@ describe("word beginnings of three and four letters", () => {
       note: note.join(" "),
       content: { title: title.join(" "), summary: summary.join(" "), tags: [tag.join(" ")] },
     }));
+    // What search_items found, before USE-143 dropped it, by its own rule on
+    // to_tsvector, which is still there: each field's words, and the query's
+    // terms (queryTerms, which words-parity.test.ts holds to the function's
+    // SQL) as prefix queries, any of them. These ordinary words got the same
+    // words from to_tsvector as from the dropped columns' private.search_words
+    // (tests/fixtures/search-words-answers.json).
+    const fields = seeds.flatMap((seed, item) => [
+      { item, field: "title", text: seed.content!.title! },
+      { item, field: "description", text: aboutText(seed.content!.summary!, seed.content!.tags!) },
+      { item, field: "note", text: seed.note! },
+      { item, field: "link", text: linkWords(seed.url!, null) },
+    ]);
+    const prefixQuery = (beginning: string) =>
+      queryTerms(beginning)
+        .map((term) => `'${term.replace(/\\/g, "\\\\").replace(/'/g, "''")}':*`)
+        .join(" | ");
+    const matches = await sql<{ b: number; item: number; field: string }[]>`
+      with f as (
+        select f.item, f.field, pg_catalog.to_tsvector('english', f.txt) as v
+          from unnest(${fields.map((f) => f.text)}::text[], ${fields.map((f) => f.item)}::int[], ${fields.map((f) => f.field)}::text[]) as f(txt, item, field)
+      )
+      select q.n::int as b, f.item, f.field
+        from unnest(${beginnings.map(prefixQuery)}::text[]) with ordinality as q(query, n)
+        join f on q.query <> '' and f.v @@ q.query::tsquery`;
+    const before = beginnings.map(() => new Set<string>());
+    for (const { b, item, field } of matches) before[b - 1].add(`${item} ${field}`);
+    // The rule finds something: the comparison below is not of empty sets.
+    expect(before.filter((places) => places.size > 0).length).toBeGreaterThan(1_000);
     const user = await createSearchUser("fingerprints-beginnings");
     try {
-      const ids = await seedForBoth(user, seeds);
+      const ids = await seedItems(user, seeds);
       // Each item found and each field it was found by.
-      const placesOf = async (name: SearchFunction, query: string) =>
-        new Set((await searchWith(name).found(user.client, query)).flatMap((row) => row.matched.map((field) => `${ids.indexOf(row.id)} ${field}`)));
+      const placesOf = async (query: string) => new Set((await found(user.client, query)).flatMap((row) => row.matched.map((field) => `${ids.indexOf(row.id)} ${field}`)));
       const wrong: string[] = [];
       let short = 0;
       for (let from = 0; from < beginnings.length; from += 20) {
         await Promise.all(
           beginnings.slice(from, from + 20).map(async (beginning) => {
-            const [today, ours] = await Promise.all([placesOf("search_items", beginning), placesOf("search_sealed_items", beginning)]);
-            // Today's search takes "ins" as "in", and so finds "indigo" too.
+            const today = before[beginnings.indexOf(beginning)];
+            const ours = await placesOf(beginning);
+            // The search before took "ins" as "in", and so found "indigo" too.
             const asked = [...today].filter((place) => {
               const [item, field] = place.split(" ");
               return !isShort(beginning) || items[Number(item)].some((held, n) => FIELDS[n] === field && held.some((word) => word.startsWith(beginning.slice(0, 3))));
@@ -400,8 +427,8 @@ describe("a search of the largest rows", () => {
     const numbers = (most: number) => sql`array(select k from generate_series(1, 24) as k union all select 1000 + k * 100 from generate_series(1, ${most - 24}::int) as k)`;
     await sql`
       with made as (
-        insert into public.items (user_id, kind, user_note, skip_ai, own_words, words_version)
-        select ${c.id}, 'note', 'a large one', true, ${numbers(8_192)}, 2 from generate_series(1, 40)
+        insert into public.items (user_id, kind, user_note_sealed, skip_ai, own_words, words_version)
+        select ${c.id}, 'note', pg_catalog.decode('01' || pg_catalog.repeat('00', 28), 'hex'), true, ${numbers(8_192)}, 2 from generate_series(1, 40)
         returning id
       )
       insert into public.item_content (item_id, user_id, head_words, text_words, words_version)

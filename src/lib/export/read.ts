@@ -138,7 +138,7 @@ export async function readExportWeek(supabase: SupabaseClient, userId: string, t
 export type ItemsPage = { items: ExportRow[]; nextCursor: string | null };
 
 /**
- * One row as the export writes it, each field it writes in its one form
+ * One row as the export writes it, each field it writes opened
  * (src/lib/items/sealed-read.ts): a link's address and final address, the
  * note; the AI's five fields when the item is described and not marked
  * "don't analyze"; the owner's three when the owner changed something, the
@@ -153,21 +153,17 @@ async function exportRow(row: StoredExportRow, key: ReadKey, writeLine: (line: s
   const opened = await openFields(
     row.id,
     {
-      sourceUrl: { field: "items.source_url", readable: link ? row.source_url : null, sealed: link ? row.source_url_sealed : null },
-      finalUrl: { field: "items.final_url", readable: link ? row.final_url : null, sealed: link ? row.final_url_sealed : null },
-      note: { field: "items.user_note", readable: row.user_note, sealed: row.user_note_sealed },
-      title: { field: "item_content.title", readable: ai ? stored?.title : null, sealed: ai ? stored?.title_sealed : null },
-      summary: { field: "item_content.summary", readable: ai ? stored?.summary : null, sealed: ai ? stored?.summary_sealed : null },
-      type: { field: "item_content.item_type", readable: ai ? stored?.item_type : null, sealed: ai ? stored?.item_type_sealed : null },
-      tags: { field: "item_content.tags", readable: ai ? stored?.tags : null, sealed: ai ? stored?.tags_sealed : null },
-      text: { field: "item_content.extracted_text", readable: ai ? stored?.extracted_text : null, sealed: ai ? stored?.extracted_text_sealed : null },
-      ownerTitle: { field: "item_content.owner_title", readable: edited ? stored?.owner_title : null, sealed: edited ? stored?.owner_title_sealed : null },
-      ownerTagsAdded: { field: "item_content.owner_tags_added", readable: edited ? stored?.owner_tags_added : null, sealed: edited ? stored?.owner_tags_added_sealed : null },
-      ownerTagsRemoved: {
-        field: "item_content.owner_tags_removed",
-        readable: edited && !row.skip_ai ? stored?.owner_tags_removed : null,
-        sealed: edited && !row.skip_ai ? stored?.owner_tags_removed_sealed : null,
-      },
+      sourceUrl: { field: "items.source_url", sealed: link ? row.source_url_sealed : null },
+      finalUrl: { field: "items.final_url", sealed: link ? row.final_url_sealed : null },
+      note: { field: "items.user_note", sealed: row.user_note_sealed },
+      title: { field: "item_content.title", sealed: ai ? stored?.title_sealed : null },
+      summary: { field: "item_content.summary", sealed: ai ? stored?.summary_sealed : null },
+      type: { field: "item_content.item_type", sealed: ai ? stored?.item_type_sealed : null },
+      tags: { field: "item_content.tags", sealed: ai ? stored?.tags_sealed : null },
+      text: { field: "item_content.extracted_text", sealed: ai ? stored?.extracted_text_sealed : null },
+      ownerTitle: { field: "item_content.owner_title", sealed: edited ? stored?.owner_title_sealed : null },
+      ownerTagsAdded: { field: "item_content.owner_tags_added", sealed: edited ? stored?.owner_tags_added_sealed : null },
+      ownerTagsRemoved: { field: "item_content.owner_tags_removed", sealed: edited && !row.skip_ai ? stored?.owner_tags_removed_sealed : null },
     },
     key,
     writeLine,

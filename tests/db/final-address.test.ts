@@ -8,15 +8,18 @@ import { FAR_CEILINGS } from "@/lib/ai/budget-testing";
 import { readAiConfig } from "@/lib/ai/config";
 import type { FetchPage } from "@/lib/fetcher";
 import { createFakeWeb, type FakePage } from "@/lib/fetcher/testing";
-import { fitsFinalUrlColumn } from "@/lib/items/url";
+import { ownWords } from "@/lib/search/fingerprints";
+import { TOKENIZER_VERSION } from "@/lib/search/words";
+import { openAccountKey } from "@/lib/crypto";
 import { createLinkEnricher } from "@/lib/worker/enrichers/link";
 import { enrichNote } from "@/lib/worker/enrichers/note";
 import { createWorkerLogger } from "@/lib/worker/log";
 import { createQueue } from "@/lib/worker/queue";
 import { runWorker } from "@/lib/worker/run";
 
-import { admin, anon, createUserWithData, deleteUser, type TestUser } from "./helpers";
-import { foundByWords, openedFinalUrl, readableColumnsOf } from "./opened";
+import { wrapAccountKey } from "../sealed";
+import { admin, anon, createUserWithData, deleteUser, keyOf, sealedFor, sealedItem, type TestUser } from "./helpers";
+import { foundByWords, openedFinalUrl, openedItemRow, readableColumnsOf } from "./opened";
 import { completeArgs, getJob, getJobForItem, itemStatus, SEALED_SHAPE, snapshot } from "./queue-helpers";
 
 // USE-57: a saved link keeps the address the fetcher finally reached. Links
@@ -62,13 +65,13 @@ afterAll(async () => {
   await sql.end();
 });
 
-/** Save a link for a user. The insert trigger queues its job. */
+/** Save a link for a user, sealed with the account's own key as the app saves it (USE-143). The insert trigger queues its job. */
 async function addLink(user: TestUser, url: string) {
-  const item = await admin.from("items").insert({ user_id: user.id, kind: "link", source_url: url }).select("id").single();
+  const item = await admin.from("items").insert(await sealedItem({ user_id: user.id, kind: "link", source_url: url })).select("id").single();
   if (item.error) throw new Error(`add link: ${item.error.message}`);
   added.push(item.data.id);
   const job = await getJobForItem(item.data.id);
-  return { itemId: item.data.id, jobId: job.id };
+  return { itemId: item.data.id, jobId: job.id, url };
 }
 
 const finalOf = openedFinalUrl;
@@ -118,11 +121,11 @@ describe("a link that redirects", () => {
     expect(await result).toMatchObject({ claimed: 1, done: 1 });
     expect(web.requested).toHaveLength(3);
 
-    const item = await admin.from("items").select("source_url, status").eq("id", link.itemId).single();
-    expect(item.data).toEqual({ source_url: saved, status: "ready" });
+    const item = await admin.from("items").select("id, user_id, source_url_sealed, status").eq("id", link.itemId).single();
+    expect(await openedItemRow(item.data!)).toEqual({ id: link.itemId, user_id: a.id, source_url: saved, status: "ready" });
     expect(await finalOf(link.itemId)).toBe(`https://www.landing${tag}.test/article?utm=${tag}`);
-    // Only the link, which this file stores as one saved before USE-137.
-    expect(await readableColumnsOf(link.itemId)).toEqual(["source_url"]);
+    // Nothing readable: no column could hold it (USE-143).
+    expect(await readableColumnsOf(link.itemId)).toEqual([]);
     // Not in the logs, the job or the stored error.
     const logged = lines.join("\n");
     for (const sentinel of [tag, "landing", "hop.test", "short.test"]) expect(logged).not.toContain(sentinel);
@@ -225,7 +228,7 @@ describe("a link read again", () => {
   it("writes nothing when \"don't analyze\" is switched on mid-fetch, and keeps an earlier address", async () => {
     const saved = "https://short.test/private";
     const link = await addLink(a, saved);
-    await admin.from("items").update({ final_url: "https://earlier.test/kept" }).eq("id", link.itemId);
+    await admin.from("items").update({ final_url_sealed: await sealedFor(a.id, "items.final_url", link.itemId, "https://earlier.test/kept") }).eq("id", link.itemId);
     const { result } = run(
       { [saved]: { status: 302, headers: { location: "https://later.test/new" } }, "https://later.test/new": PAGE("Later") },
       {
@@ -317,58 +320,43 @@ describe("complete_enrich_job and the final address", () => {
 });
 
 describe("the column's own rule", () => {
-  // The rule the worker applies (`fitsFinalUrlColumn`) and the database's
-  // check must agree on every value, or a value the worker hands over could
-  // fail a job on every retry.
-  const SAMPLES: [string, string][] = [
-    ["a plain address", "https://example.com/"],
-    ["http", "http://example.com/a?b=c#d"],
-    ["percent-encoding", "https://example.com/%E2%80%AE"],
-    ["2,048 characters", `https://example.com/${"a".repeat(2048 - 20)}`],
-    ["2,049 characters", `https://example.com/${"a".repeat(2049 - 20)}`],
-    ["another scheme", "ftp://example.com/"],
-    ["a scheme in capitals", "HTTPS://example.com/"],
-    ["a script address", "javascript:alert(1)"],
-    ["nothing after the scheme", "https://"],
-    ["a space", "https://example.com/a b"],
-    ["a tab", "https://example.com/a\tb"],
-    ["a line break", "https://example.com/a\nb"],
-    ["a delete character", "https://example.com/\u007f"],
-    ["a control character", "https://example.com/\u0001"],
-    ["a letter outside ASCII", "https://bücher.example/"],
-    ["a right-to-left override", "https://example.com/‮"],
-    ["an empty string", ""],
-  ];
-
-  it("takes exactly the values the worker's rule takes", async () => {
-    const link = await addLink(a, "https://example.com/rule");
-    const agreed: string[] = [];
-    for (const [what, value] of SAMPLES) {
-      const written = await admin.from("items").update({ final_url: value }).eq("id", link.itemId).select("final_url");
-      const takes = written.error === null;
-      if (!takes) expect(written.error?.code, what).toBe("23514");
-      expect(takes, what).toBe(fitsFinalUrlColumn(value));
-      if (takes) agreed.push(what);
-    }
-    // Both sides of the rule were met: the comparison is not of refusals only.
-    expect(agreed).toEqual(["a plain address", "http", "percent-encoding", "2,048 characters"]);
-  });
-
+  // The readable column's check on the address's form went with the column
+  // (USE-143): the worker's rule (`fitsFinalUrlColumn`, unit-tested) is the
+  // only one. The sealed column still takes an address for links only.
   it.each([
-    ["a note", () => ({ kind: "note", user_note: "a note" })],
+    ["a note", () => ({ kind: "note", user_note_sealed: SEALED_SHAPE })],
     ["an image", () => ({ kind: "image", file_path: `${a.id}/${randomUUID()}.png` })],
   ])("refuses an address on %s", async (_what, row) => {
-    const inserted = await admin.from("items").insert({ user_id: a.id, skip_ai: true, ...row(), final_url: "https://example.com/" }).select("id");
+    const inserted = await admin.from("items").insert({ user_id: a.id, skip_ai: true, ...row(), final_url_sealed: SEALED_SHAPE }).select("id");
     expect(inserted.error?.code).toBe("23514");
+  });
+
+  it("takes one on a link (so the refusals above mean something)", async () => {
+    const link = await addLink(a, "https://example.com/rule");
+    const written = await admin.from("items").update({ final_url_sealed: SEALED_SHAPE }).eq("id", link.itemId).select("id");
+    expect(written.error).toBeNull();
+    expect(written.data).toHaveLength(1);
   });
 });
 
 describe("another account", () => {
   /** A link of the user's that led elsewhere, written as the worker writes it. */
+  // Sealed with the account's own key, and the words that find the link made
+  // with it from both addresses, as the worker stores them (USE-137).
   async function ledElsewhere(user: TestUser, word: string) {
     const link = await addLink(user, `https://short.test/${randomUUID()}`);
     await sql`update public.jobs set run_after = now() + interval '1 year' where id = ${link.jobId}`;
-    const set = await admin.from("items").update({ final_url: `https://${word}.test/landing` }).eq("id", link.itemId).select("id");
+    const finalUrl = `https://${word}.test/landing`;
+    const app = openAccountKey(user.id, wrapAccountKey(await keyOf(user.id)));
+    const set = await admin
+      .from("items")
+      .update({
+        final_url_sealed: await sealedFor(user.id, "items.final_url", link.itemId, finalUrl),
+        own_words: ownWords(app, { note: null, sourceUrl: link.url, finalUrl }),
+        words_version: TOKENIZER_VERSION,
+      })
+      .eq("id", link.itemId)
+      .select("id");
     if (set.error) throw new Error(`led elsewhere: ${set.error.message}`);
     return link;
   }
@@ -377,23 +365,26 @@ describe("another account", () => {
     const word = `zb${randomUUID().replace(/-/g, "").slice(0, 10)}`;
     const theirs = await ledElsewhere(b, word);
     // B reads and finds their own.
-    expect((await b.client.from("items").select("final_url").eq("id", theirs.itemId)).data).toEqual([{ final_url: `https://${word}.test/landing` }]);
-    const byB = await b.client.rpc("search_items", { p_query: word, p_embedding: null, p_embedding_model: null, p_min_similarity: 1, p_limit: 51 });
-    expect((byB.data as { id: string }[]).map((row) => row.id)).toContain(theirs.itemId);
-    // A gets nothing of it.
-    expect((await a.client.from("items").select("final_url").eq("id", theirs.itemId)).data).toEqual([]);
-    expect((await a.client.from("items").select("id, final_url").eq("final_url", `https://${word}.test/landing`)).data).toEqual([]);
-    const byA = await a.client.rpc("search_items", { p_query: word, p_embedding: null, p_embedding_model: null, p_min_similarity: 1, p_limit: 51 });
-    expect(byA.error).toBeNull();
-    expect(byA.data).toEqual([]);
-    expect((await anon.from("items").select("final_url").eq("id", theirs.itemId)).data ?? []).toEqual([]);
+    const own = await b.client.from("items").select("id, user_id, final_url_sealed").eq("id", theirs.itemId);
+    expect(own.data).toHaveLength(1);
+    expect(((await openedItemRow(own.data![0])) as Record<string, unknown>).final_url).toBe(`https://${word}.test/landing`);
+    expect((await foundByWords(b, word)).map((row) => row.id)).toContain(theirs.itemId);
+    // A gets nothing of it, not even the sealed bytes, and A's search, made
+    // with A's key, finds nothing.
+    expect((await a.client.from("items").select("final_url_sealed").eq("id", theirs.itemId)).data).toEqual([]);
+    expect(await foundByWords(a, word)).toEqual([]);
+    expect((await anon.from("items").select("final_url_sealed").eq("id", theirs.itemId)).data ?? []).toEqual([]);
   });
 
-  it("lets a signed-in user change their own note (so the refusals below mean something)", async () => {
-    const mine = await ledElsewhere(a, "own");
-    const changed = await a.client.from("items").update({ user_note: "mine" }).eq("id", mine.itemId).select("id");
-    expect(changed.error).toBeNull();
-    expect(changed.data).toHaveLength(1);
+  it("lets a signed-in user save a link of their own (so the refusal of an insert below means something)", async () => {
+    // Until USE-143 the positive case was an update of the user's own note;
+    // that grant went with the readable column, and a session may update no
+    // column of items now, so the update refusals below hold for every column.
+    const id = randomUUID();
+    const saved = await a.client.from("items").insert({ id, kind: "link", source_url_sealed: await sealedFor(a.id, "items.source_url", id, "https://example.com/own") }).select("id");
+    expect(saved.error).toBeNull();
+    expect(saved.data).toHaveLength(1);
+    added.push(id);
   });
 
   it("cannot write a final address: not on a new item, not on their own, not on B's", async () => {
@@ -401,16 +392,23 @@ describe("another account", () => {
     const theirs = await ledElsewhere(b, "theirs");
     const [beforeA, beforeB] = [await finalOf(mine.itemId), await finalOf(theirs.itemId)];
 
-    const inserted = await a.client.from("items").insert({ kind: "link", source_url: "https://example.com/new", final_url: "https://planted.test/" }).select("id");
+    const id = randomUUID();
+    const planted = await sealedFor(a.id, "items.final_url", id, "https://planted.test/");
+    const inserted = await a.client.from("items").insert({ id, kind: "link", source_url_sealed: await sealedFor(a.id, "items.source_url", id, "https://example.com/new"), final_url_sealed: planted }).select("id");
     expect(inserted.error?.code).toBe("42501");
-    for (const id of [mine.itemId, theirs.itemId]) {
-      const updated = await a.client.from("items").update({ final_url: "https://planted.test/" }).eq("id", id).select("id");
+    // The readable column is gone (USE-143): naming it is refused before any row is read.
+    const readable = await a.client.from("items").insert({ id, kind: "link", source_url_sealed: SEALED_SHAPE, final_url: "https://planted.test/" }).select("id");
+    expect(readable.error?.code).toBe("PGRST204");
+    for (const item of [mine.itemId, theirs.itemId]) {
+      const updated = await a.client.from("items").update({ final_url_sealed: planted }).eq("id", item).select("id");
       expect(updated.error?.code).toBe("42501");
-      const cleared = await a.client.from("items").update({ final_url: null }).eq("id", id).select("id");
+      const cleared = await a.client.from("items").update({ final_url_sealed: null }).eq("id", item).select("id");
       expect(cleared.error?.code).toBe("42501");
+      const named = await a.client.from("items").update({ final_url: "https://planted.test/" }).eq("id", item).select("id");
+      expect(named.error?.code).toBe("PGRST204");
     }
     expect(await finalOf(mine.itemId)).toBe(beforeA);
     expect(await finalOf(theirs.itemId)).toBe(beforeB);
-    expect((await admin.from("items").select("id").eq("final_url", "https://planted.test/")).data).toEqual([]);
+    expect((await admin.from("items").select("id").eq("id", id)).data).toEqual([]);
   });
 });

@@ -1,7 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
 
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import postgres from "postgres";
 import { inject } from "vitest";
+
+import { asBytea, madeUpAccountKey, sealContent, sealTags, unwrapAccountKey, wrapAccountKey, type TestAccountKey } from "../sealed";
 
 const local = inject("supabase");
 const options = { auth: { persistSession: false, autoRefreshToken: false } };
@@ -11,6 +14,39 @@ export const admin = createClient(local.url, local.serviceRoleKey, options);
 
 /** A visitor who has not signed in. */
 export const anon = createClient(local.url, local.anonKey, options);
+
+// As the database's owner: no API role may read or write a key row.
+const owner = postgres(local.dbUrl, { max: 1, onnotice: () => {}, unref_sockets: true });
+
+/**
+ * The account's own key (tests/sealed.ts's copy of the format): the one it
+ * has, or a made-up one stored the way the account's first save would store
+ * it.
+ */
+export async function keyOf(userId: string): Promise<TestAccountKey> {
+  const read = async () => {
+    const [row] = await owner<{ kek_id: string; wrapped: Buffer }[]>`select kek_id, wrapped from public.account_keys where user_id = ${userId}`;
+    return row ? unwrapAccountKey(userId, { kekId: row.kek_id, wrapped: row.wrapped }) : null;
+  };
+  const existing = await read();
+  if (existing) return existing;
+  const made = wrapAccountKey(madeUpAccountKey(userId));
+  await owner`insert into public.account_keys (user_id, kek_id, wrapped) values (${userId}, ${made.kekId}, ${made.wrapped}) on conflict (user_id) do nothing`;
+  const kept = await read();
+  if (!kept) throw new Error("the account's key was not stored");
+  return kept;
+}
+
+/**
+ * `value` sealed with the account's own key for `field` (`<table>.<column>`,
+ * the readable column's name) of item `itemId`, in the form the database API
+ * takes a bytea: what the app stores since USE-137 and the only form since
+ * USE-143. A list is sealed as a tag list.
+ */
+export async function sealedFor(userId: string, field: string, itemId: string, value: string | readonly string[]): Promise<string> {
+  const key = await keyOf(userId);
+  return asBytea(typeof value === "string" ? sealContent(key, field, itemId, value) : sealTags(key, field, itemId, value));
+}
 
 export type TestUser = { id: string; client: SupabaseClient; itemId: string; imageItemId: string; tokenId: string; filePath: string };
 
@@ -51,18 +87,78 @@ export async function signInWithCode(email: string): Promise<SupabaseClient> {
   return client;
 }
 
+const ITEM_FIELDS = ["source_url", "final_url", "user_note"] as const;
+const CONTENT_FIELDS = ["title", "summary", "item_type", "tags", "extracted_text", "owner_title", "owner_tags_added", "owner_tags_removed"] as const;
+
+/**
+ * An `items` row to insert, written with its readable names, as the database
+ * stores it since USE-143: given an id when it has none, and each of
+ * `source_url`, `final_url` and `user_note` sealed with the account's own key
+ * under its `_sealed` name. Null or absent stays null. Needs `user_id`.
+ */
+export async function sealedItem<Row extends Record<string, unknown>>(row: Row): Promise<Record<string, unknown> & { id: string }> {
+  const id = (row.id as string | undefined) ?? randomUUID();
+  const out: Record<string, unknown> = { ...row, id };
+  for (const name of ITEM_FIELDS) {
+    if (!(name in row)) continue;
+    const value = row[name];
+    delete out[name];
+    out[`${name}_sealed`] = typeof value === "string" ? await sealedFor(String(row.user_id), `items.${name}`, id, value) : null;
+  }
+  return out as Record<string, unknown> & { id: string };
+}
+
+/**
+ * An `item_content` row to insert or an update to make, written with its
+ * readable names, as the database stores it since USE-143: each content field
+ * sealed with the account's own key for item `item_id`, under its `_sealed`
+ * name. Null or absent stays null, and so does an empty AI tag list. Needs
+ * `user_id` and `item_id`.
+ */
+export async function sealedContent<Row extends Record<string, unknown>>(row: Row, ids: { userId?: string; itemId?: string } = {}): Promise<Record<string, unknown>> {
+  const userId = ids.userId ?? String(row.user_id);
+  const itemId = ids.itemId ?? String(row.item_id);
+  const out: Record<string, unknown> = { ...row };
+  for (const name of CONTENT_FIELDS) {
+    if (!(name in row)) continue;
+    const value = row[name] as string | string[] | null | undefined;
+    delete out[name];
+    const none = value === null || value === undefined || (name === "tags" && Array.isArray(value) && value.length === 0);
+    out[`${name}_sealed`] = none ? null : await sealedFor(userId, `item_content.${name}`, itemId, value);
+  }
+  return out;
+}
+
 /** Create a signed-in user who owns one of everything. */
 export async function createUserWithData(name: string): Promise<TestUser> {
   const email = `${name}-${randomUUID()}@example.test`;
   const id = await createAccount(email);
   const client = await signInWithCode(email);
 
+  // Sealed with the account's own key, as the app stores them (USE-143).
+  const itemId = randomUUID();
+  const seal = (field: string, value: string | string[]) => sealedFor(id, field, itemId, value);
   const item = must(
-    await admin.from("items").insert({ user_id: id, kind: "link", source_url: `https://example.com/${name}`, user_note: `${name} secret note` }).select("id").single(),
+    await admin
+      .from("items")
+      .insert({ id: itemId, user_id: id, kind: "link", source_url_sealed: await seal("items.source_url", `https://example.com/${name}`), user_note_sealed: await seal("items.user_note", `${name} secret note`) })
+      .select("id")
+      .single(),
     "seed item",
   );
   must(
-    await admin.from("item_content").insert({ item_id: item.id, user_id: id, title: `${name} title`, summary: "s", tags: ["private"], extracted_text: `${name} secret text` }).select("item_id").single(),
+    await admin
+      .from("item_content")
+      .insert({
+        item_id: item.id,
+        user_id: id,
+        title_sealed: await seal("item_content.title", `${name} title`),
+        summary_sealed: await seal("item_content.summary", "s"),
+        tags_sealed: await seal("item_content.tags", ["private"]),
+        extracted_text_sealed: await seal("item_content.extracted_text", `${name} secret text`),
+      })
+      .select("item_id")
+      .single(),
     "seed content",
   );
   must(
@@ -77,7 +173,8 @@ export async function createUserWithData(name: string): Promise<TestUser> {
 
   const imageItemId = randomUUID();
   const filePath = `${id}/${imageItemId}.png`;
-  must(await admin.storage.from("items").upload(filePath, PNG, { contentType: "image/png" }), "seed file");
+  const file = sealContent(await keyOf(id), "storage.items", imageItemId, PNG);
+  must(await admin.storage.from("items").upload(filePath, file, { contentType: "application/octet-stream" }), "seed file");
   must(
     await admin.from("items").insert({ id: imageItemId, user_id: id, kind: "image", file_path: filePath }).select("id").single(),
     "seed image item",

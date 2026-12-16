@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { EXPORT_COLUMNS, exportRowReply, exportRowSchema, isDescribed, toExportRecord, toExportRow, unreadableExportRow, type StoredExportRow } from "./record";
+import { EXPORT_COLUMNS, exportRowReply, exportRowSchema, isDescribed, toExportRecord, toExportRow, unreadableExportRow, type ReadableExportRow } from "./record";
 
 const ID = "3f2b8c1e-5d4a-4b6f-9a7e-0c1d2e3f4a5b";
 const OWNER_NONE = { owner_title: null, owner_tags_added: null, owner_tags_removed: null, owner_changed_at: null };
 
-function row(change: Partial<StoredExportRow> = {}): StoredExportRow {
+/** An item with its content opened, as `toExportRow` takes it. */
+function row(change: Partial<ReadableExportRow> = {}): ReadableExportRow {
   return {
     id: ID,
     kind: "link",
@@ -50,7 +51,7 @@ describe("an item as the export writes it", () => {
   });
 
   it("reads the joined description as an object or a list of one", () => {
-    const content = row().item_content as Exclude<StoredExportRow["item_content"], null | unknown[]>;
+    const content = row().item_content as Exclude<ReadableExportRow["item_content"], null | unknown[]>;
     expect(toExportRow(row({ item_content: [content] })).description?.title).toBe("A title");
     expect(toExportRow(row({ item_content: [] })).description).toBeNull();
     expect(toExportRow(row({ item_content: null })).description).toBeNull();
@@ -64,7 +65,7 @@ describe("an item as the export writes it", () => {
     expect(toExportRow(row({ kind: "note", final_url: "https://www.example.com/landing" })).finalUrl).toBeNull();
     // Not a description: exported for an item marked "don't analyze" too.
     expect(toExportRow(row({ skip_ai: true, final_url: "https://www.example.com/landing" })).finalUrl).toBe("https://www.example.com/landing");
-    expect(EXPORT_COLUMNS.split(", ")).toContain("final_url");
+    expect(EXPORT_COLUMNS.split(", ")).toContain("final_url_sealed");
     expect(exportRowReply.safeParse({ ...toExportRow(row()), finalUrl: 7 }).success).toBe(false);
   });
 
@@ -76,7 +77,8 @@ describe("an item as the export writes it", () => {
   });
 
   it("refuses a database row that carries more, or the wrong shape", () => {
-    expect(exportRowSchema.safeParse({ ...row(), id: "not-a-uuid" }).success).toBe(false);
+    expect(exportRowSchema.safeParse({ ...row(), item_content: null, id: "not-a-uuid" }).success).toBe(false);
+    expect(exportRowSchema.safeParse({ ...row(), item_content: null }).success).toBe(true);
     // The browser accepts exactly the fields the server sends, so nothing more can ride along.
     expect(exportRowReply.safeParse({ ...toExportRow(row()), user_id: ID }).success).toBe(false);
     expect(exportRowReply.safeParse(toExportRow(row())).success).toBe(true);
@@ -155,13 +157,24 @@ describe("an item whose saved content can't be read (USE-136)", () => {
     }
   });
 
-  it("counts a description held in either form", () => {
-    const none = { title: null, summary: null, item_type: null, tags: [], extracted_text: null, model: null, updated_at: "2026-12-07T08:00:00+00:00", ...OWNER_NONE };
+  it("counts a description by its sealed columns and model only (USE-143)", () => {
+    const none = { model: null, updated_at: "2026-12-07T08:00:00+00:00", owner_changed_at: null };
     expect(isDescribed(null)).toBe(false);
     expect(isDescribed(none)).toBe(false);
     for (const sealed of ["title_sealed", "summary_sealed", "item_type_sealed", "tags_sealed", "extracted_text_sealed"]) expect(isDescribed({ ...none, [sealed]: "\\x01" }), sealed).toBe(true);
-    for (const readable of [{ title: "t" }, { summary: "s" }, { item_type: "x" }, { extracted_text: "x" }, { model: "m" }, { tags: ["a"] }]) expect(isDescribed({ ...none, ...readable })).toBe(true);
+    expect(isDescribed({ ...none, model: "m" })).toBe(true);
+    // A readable value is not a column: one a row still carries is not read.
+    for (const readable of [{ title: "t" }, { summary: "s" }, { item_type: "x" }, { extracted_text: "x" }, { tags: ["a"] }]) expect(isDescribed({ ...none, ...readable })).toBe(false);
     // The owner's own values are no description.
-    expect(isDescribed({ ...none, owner_title: "Mine", owner_title_sealed: "\\x01", owner_changed_at: "2026-12-07T08:00:00+00:00" })).toBe(false);
+    expect(isDescribed({ ...none, owner_title_sealed: "\\x01", owner_changed_at: "2026-12-07T08:00:00+00:00" })).toBe(false);
+  });
+
+  it("reads no readable column, and parses a row that still carries one as if it did not (USE-143)", () => {
+    const named = EXPORT_COLUMNS.split(/[\s,()]+/);
+    for (const column of ["source_url", "final_url", "user_note", "title", "summary", "item_type", "tags", "extracted_text", "owner_title", "owner_tags_added", "owner_tags_removed"]) {
+      expect(named).not.toContain(column);
+    }
+    const parsed = exportRowSchema.parse({ ...row(), item_content: { title: "readable", model: null, updated_at: "2026-12-07T08:00:00+00:00", owner_changed_at: null } });
+    expect(JSON.stringify(parsed)).not.toMatch(/readable|example\.com|my note/);
   });
 });

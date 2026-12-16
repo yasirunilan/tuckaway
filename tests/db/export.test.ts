@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, inject, it, vi } from "vitest";
 import { DEFAULT_WEEKLY_IMAGE_CAP } from "@/lib/export/limits";
 
 import { signIn, withJar, type SessionUser } from "./app-session";
-import { admin, anon, createUserWithData, deleteUser, PNG, type TestUser } from "./helpers";
+import { admin, anon, createUserWithData, deleteUser, PNG, sealedContent, sealedFor, sealedItem, type TestUser } from "./helpers";
 import { SEALED_LABEL, SEALED_OVERHEAD, sealImage } from "./sealed-files";
 
 // Full export (USE-46): the three endpoints, read the way the app reads them,
@@ -74,20 +74,20 @@ async function seed(name: string): Promise<Seeded> {
   const user: TestUser = await createUserWithData(name);
   const marker = `${name.toUpperCase()}-MARKER-${randomUUID()}`;
   const id = user.id;
-  const note = await must(admin.from("items").insert({ user_id: id, kind: "note", user_note: `${marker} note` }).select("id").single(), "note");
-  const skip = await must(admin.from("items").insert({ user_id: id, kind: "link", source_url: `https://example.com/${marker}/skip`, skip_ai: true }).select("id").single(), "skip");
-  await must(admin.from("item_content").insert({ item_id: skip.id, user_id: id, title: `${marker} hidden title`, extracted_text: `${marker} hidden text` }).select("item_id").single(), "skip content");
-  const failed = await must(admin.from("items").insert({ user_id: id, kind: "link", source_url: `https://example.com/${marker}/failed`, status: "failed" }).select("id").single(), "failed");
-  const deleted = await must(admin.from("items").insert({ user_id: id, kind: "link", source_url: `https://example.com/${marker}/deleted` }).select("id").single(), "deleted");
+  const note = await must(admin.from("items").insert(await sealedItem({ user_id: id, kind: "note", user_note: `${marker} note` })).select("id").single(), "note");
+  const skip = await must(admin.from("items").insert(await sealedItem({ user_id: id, kind: "link", source_url: `https://example.com/${marker}/skip`, skip_ai: true })).select("id").single(), "skip");
+  await must(admin.from("item_content").insert(await sealedContent({ item_id: skip.id, user_id: id, title: `${marker} hidden title`, extracted_text: `${marker} hidden text` })).select("item_id").single(), "skip content");
+  const failed = await must(admin.from("items").insert(await sealedItem({ user_id: id, kind: "link", source_url: `https://example.com/${marker}/failed`, status: "failed" })).select("id").single(), "failed");
+  const deleted = await must(admin.from("items").insert(await sealedItem({ user_id: id, kind: "link", source_url: `https://example.com/${marker}/deleted` })).select("id").single(), "deleted");
   const missingImageId = randomUUID();
   await must(admin.from("items").insert({ id: missingImageId, user_id: id, kind: "image", file_path: `${id}/${missingImageId}.png` }).select("id").single(), "missing image");
   // The picture as the app stores it since USE-140: sealed with the account's key for its item.
   await must(admin.storage.from("items").update(user.filePath, await sealImage(id, user.imageItemId, PNG), { contentType: SEALED_LABEL }), "sealed picture");
   const orphanPath = `${id}/${randomUUID()}.png`;
-  await must(admin.storage.from("items").upload(orphanPath, PNG, { contentType: "image/png" }), "orphan");
-  await must(admin.from("item_content").update({ title: `${marker} title`, extracted_text: `${marker} text` }).eq("item_id", user.itemId).select("item_id"), "marker content");
+  await must(admin.storage.from("items").upload(orphanPath, PNG, { contentType: SEALED_LABEL }), "orphan");
+  await must(admin.from("item_content").update(await sealedContent({ title: `${marker} title`, extracted_text: `${marker} text` }, { userId: id, itemId: user.itemId })).eq("item_id", user.itemId).select("item_id"), "marker content");
   // Where the described link led when it was read (USE-57).
-  await must(admin.from("items").update({ final_url: `https://landed.example/${marker}/final` }).eq("id", user.itemId).select("id"), "final address");
+  await must(admin.from("items").update({ final_url_sealed: await sealedFor(id, "items.final_url", user.itemId, `https://landed.example/${marker}/final`) }).eq("id", user.itemId).select("id"), "final address");
   // Nothing is left for another run's worker to claim.
   await must(admin.from("jobs").delete().eq("user_id", id).select("id"), "jobs");
   const session = await signIn(user);
@@ -255,7 +255,7 @@ describe("the items pages", () => {
 
   it("leave out what was saved after the plan", async () => {
     const plan: Plan = await json(await ask("plan", a));
-    const later = await must(admin.from("items").insert({ user_id: a.id, kind: "note", user_note: "later" }).select("id").single(), "later");
+    const later = await must(admin.from("items").insert(await sealedItem({ user_id: a.id, kind: "note", user_note: "later" })).select("id").single(), "later");
     await admin.from("jobs").delete().eq("user_id", a.id);
     try {
       const { items } = await allPages(a, plan.asOf);
@@ -268,10 +268,10 @@ describe("the items pages", () => {
   it("split long items across pages under the host's reply limit, losing and repeating none", async () => {
     const user = await createUserWithData("c");
     c = await signIn(user);
-    const rows = Array.from({ length: 30 }, () => ({ id: randomUUID(), user_id: user.id, kind: "note", user_note: "long", skip_ai: false }));
+    const rows = await Promise.all(Array.from({ length: 30 }, () => sealedItem({ user_id: user.id, kind: "note", user_note: "long", skip_ai: false })));
     await must(admin.from("items").insert(rows).select("id"), "long items");
     for (const row of rows) {
-      await must(admin.from("item_content").insert({ item_id: row.id, user_id: user.id, extracted_text: "x".repeat(LONG_TEXT) }).select("item_id"), "long text");
+      await must(admin.from("item_content").insert(await sealedContent({ item_id: row.id, user_id: user.id, extracted_text: "x".repeat(LONG_TEXT) })).select("item_id"), "long text");
     }
     await admin.from("jobs").delete().eq("user_id", user.id);
     const plan: Plan = await json(await ask("plan", c));

@@ -1,11 +1,13 @@
 // Texts for the database's search words (USE-145, USE-157): units that make
 // Postgres's parser slow, made-up prose in several scripts, and the rules'
-// numbers and characters. tests/db/search-words.test.ts stores them through
-// the app's own paths and compares private.search_words with to_tsvector.
-// tests/db/words-parity.test.ts compares the app's twin of the rules
-// (src/lib/search/words/pieces.ts) with the function on them. Every text is
-// made up. The units, RULE_TEXTS and the prose are frozen: they feed the "search" set of
-// src/lib/search/words/version.test.ts, so new ones go in a list of their own.
+// numbers and characters. USE-143 dropped private.search_words with the
+// readable columns, and tests/db/search-words.test.ts, which compared it with
+// to_tsvector, with it. tests/db/words-parity.test.ts compares the app's twin
+// of the rules (src/lib/search/words/pieces.ts) with the function's answers on
+// them, recorded before (tests/fixtures/search-words-answers.json). Every text
+// is made up. The units, RULE_TEXTS and the prose are frozen: they feed the
+// "search" set of src/lib/search/words/version.test.ts and the recorded
+// answers, so new ones go in a list of their own.
 
 import { readFileSync } from "node:fs";
 
@@ -98,8 +100,9 @@ export function unitName(unit: string): string {
  * The break characters of private.search_words, as ranges of code points:
  * ASCII white space, CJK and full-width punctuation, and general punctuation.
  * Each ends every guess of the parser that does not begin at "<", and none is
- * a letter, a digit or a joiner. tests/db/search-words.test.ts checks each
- * against ts_parse, and that the function's class is exactly these.
+ * a letter, a digit or a joiner. tests/db/search-words.test.ts checked each
+ * against ts_parse, and that the function's class was exactly these, until
+ * USE-143 dropped the function.
  */
 export const BREAK_RANGES: readonly (readonly [number, number])[] = [
   [0x09, 0x0d],

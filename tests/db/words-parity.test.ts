@@ -11,6 +11,11 @@
 // bytes, on which releases before 17.11 crash: that test checks the release
 // before it sends one.
 //
+// The rules of the database's own cutter, private.search_words, which USE-143
+// dropped with the readable columns, are compared with the answers it gave,
+// recorded at 747a2b4 in tests/fixtures/search-words-answers.json: stored
+// fingerprints depend on the app's cutter not changing (TOKENIZER_VERSION).
+//
 // Nothing here is stored: the texts go to Postgres's functions and back.
 
 import { createHash } from "node:crypto";
@@ -143,7 +148,7 @@ function wordList(): string[] {
 
 const SNIPPETS = randomSnippets(5000, 80, 135);
 
-/** Every field of the study's items, as today's search columns index them. */
+/** Every field of the study's items, as the search columns indexed them before USE-143. */
 const CORPUS_FIELDS = corpusItems.flatMap((item) => [item.title, aboutText(item.summary, item.tags), item.text, item.note ?? ""]);
 
 const LINK_PAIRS: [string | null, string | null][] = [
@@ -371,11 +376,11 @@ describe("the app's word cutter against to_tsvector('english', …)", () => {
     expect(await mismatches(SNIPPETS)).toEqual([]);
   }, 60_000);
 
-  it("cuts every field of the study's 40 items as today's search columns do", async () => {
+  it("cuts every field of the study's 40 items as the search columns did before USE-143", async () => {
     expect(await mismatches(CORPUS_FIELDS)).toEqual([]);
   });
 
-  it("builds a link's words as items.search_text does", async () => {
+  it("builds a link's words as items.search_text did before USE-143", async () => {
     const pairs = LINK_PAIRS;
     const expected = await sql`
       select pg_catalog.regexp_replace(pg_catalog.regexp_replace(coalesce(t.source_url, ''), '^https?://(www\\.)?', '', 'i'), '[^a-zA-Z0-9]+', ' ', 'g')
@@ -388,56 +393,11 @@ describe("the app's word cutter against to_tsvector('english', …)", () => {
     expect(await mismatches(ours)).toEqual([]);
   });
 
-  it("copies the expressions of today's search columns, which have not changed", async () => {
-    // fields.ts and the corpus test above follow these. When a migration
-    // changes one, change fields.ts with it and raise TOKENIZER_VERSION.
-    // Since USE-145 each field's text is cut by private.search_words before
-    // Postgres parses it: at most 200,000 characters, a space between an "@"
-    // and a "<", a space after every 255th character of a stretch with no
-    // break character, pieces of at most 2,048 characters, each after the
-    // first parsed after a space, and a budget of 1,000,000 bytes
-    // (20261210110000_bounded_search_words.sql); the note is cut to its cap
-    // of 10,000 characters before that, and each address to its cap of
-    // 2,048 before it is cut into words. Every stored note and address is
-    // within its cap, so those cuts change no words. Since USE-157
-    // (20261211100000_search_words_stand_ins.sql, which set these same
-    // expressions again) the function also reads every "@" that ASCII
-    // letters or digits, or none, and then another "@" follow as a stand-in,
-    // and the "<" of a "<!--" that nothing closes as "^"; neither changes a
-    // word, apart from one difference in link words that ordinary text can
-    // meet, though rarely (docs/ARCHITECTURE.md, section 4, "Differences on
-    // purpose"). Apart from it, text with no longer stretch and no piece end
-    // gets the same words as to_tsvector whole, which is what toLexemes is
-    // compared with above; tests/db/search-words.test.ts holds that, and the
-    // difference. USE-138's twin of the rules, pieces.ts, is compared with
-    // the function below.
-    const rows = await sql`
-      select c.relname as tbl, pg_catalog.pg_get_expr(d.adbin, d.adrelid) as expr
-        from pg_catalog.pg_attrdef d
-        join pg_catalog.pg_attribute a on a.attrelid = d.adrelid and a.attnum = d.adnum
-        join pg_catalog.pg_class c on c.oid = d.adrelid
-       where d.adrelid in ('public.items'::regclass, 'public.item_content'::regclass) and a.attname = 'search_text'
-       order by 1`;
-    expect(rows.map((r) => [r.tbl, r.expr])).toEqual([
-      [
-        "item_content",
-        "private.search_words(ARRAY[COALESCE(owner_title, title, ''::text), ((COALESCE(summary, ''::text) || ' '::text) || private.tags_to_text(private.effective_tags(tags, owner_tags_added, owner_tags_removed))), COALESCE(extracted_text, ''::text)])",
-      ],
-      [
-        "items",
-        "(private.search_words(ARRAY[\"left\"(COALESCE(user_note, ''::text), 10000)]) || setweight(to_tsvector('english'::regconfig, ((regexp_replace(regexp_replace(\"left\"(COALESCE(source_url, ''::text), 2048), '^https?://(www\\.)?'::text, ''::text, 'i'::text), '[^a-zA-Z0-9]+'::text, ' '::text, 'g'::text) || ' '::text) || regexp_replace(regexp_replace(\"left\"(COALESCE(final_url, ''::text), 2048), '^https?://(www\\.)?'::text, ''::text, 'i'::text), '[^a-zA-Z0-9]+'::text, ' '::text, 'g'::text))), 'D'::\"char\"))",
-      ],
-    ]);
-    const [fn] = await sql`
-      select pg_catalog.pg_get_functiondef('public.search_items(text, double precision[], text, double precision, integer, double precision)'::regprocedure) as def`;
-    for (const part of ["pg_catalog.left(coalesce(p_query, ''), 200)", "'[!-/:-@\\[-`{-~]+'", "order by first_at, u.lexeme", "limit 12"]) {
-      expect(fn.def).toContain(part);
-    }
-  });
-
-  it("cuts a text in pieces as private.search_words does: hostile text, prose in four scripts, and a text for each rule (USE-138)", async () => {
+  it("cuts a text in pieces as private.search_words did, by its answers recorded before USE-143: hostile text, prose in four scripts, and a text for each rule (USE-138)", async () => {
     // The words only: search keeps no positions. Short of the function's
-    // budget of 1,000,000 bytes, which pieces.ts doesn't have.
+    // budget of 1,000,000 bytes, which pieces.ts doesn't have. The function
+    // is gone (USE-143); tests/fixtures/search-words-answers.json holds its
+    // answer for each of these texts, in this order, recorded at 747a2b4.
     const texts = [
       ...RULE_TEXTS,
       ...INDEX_UNITS.map((unit) => repeatTo(unit, 10_000)),
@@ -445,23 +405,23 @@ describe("the app's word cutter against to_tsvector('english', …)", () => {
       ...randomSnippets(200, 6_000, 138),
       ...CORPUS_FIELDS,
     ];
-    const rows = await sql`
-      select pg_catalog.tsvector_to_array(private.search_words(array[t.txt])) as words
-        from unnest(${texts}::text[]) with ordinality as t(txt, i)
-       order by t.i`;
-    const different = rows
-      .map((row, i) => ({ text: texts[i], app: pieceLexemes(texts[i]).sort(), theirs: (row.words as string[]).sort() }))
+    const recorded = JSON.parse(read("tests/fixtures/search-words-answers.json")) as { recordedAt: string; postgres: string; answers: { text: string; words: string[] }[] };
+    expect(recorded.recordedAt).toBe("747a2b4");
+    // The same texts as were recorded, or the answers say nothing about them.
+    expect(texts.map((text) => createHash("sha256").update(text).digest("hex"))).toEqual(recorded.answers.map((answer) => answer.text));
+    const different = texts
+      .map((text, i) => ({ text, app: pieceLexemes(text).sort(), theirs: [...recorded.answers[i].words].sort() }))
       .filter(({ app, theirs }) => JSON.stringify(app) !== JSON.stringify(theirs))
       .map(({ text, app, theirs }) => `${JSON.stringify(shorten(text))}: ${difference(app.map((w) => `'${w}'`).join(" "), theirs.map((w) => `'${w}'`).join(" "))}`);
     expect(different).toEqual([]);
-    expect(rows.filter((row) => row.words.length > 0).length).toBeGreaterThan(200);
+    expect(recorded.answers.filter((answer) => answer.words.length > 0).length).toBeGreaterThan(200);
   }, 60_000);
 
-  it("makes the same query terms as search_items, for the study's 60 queries and 2,000 random ones", async () => {
+  it("makes the same query terms as search_items made them, for the study's 60 queries and 2,000 random ones", async () => {
     const queries = queryList();
     expect(queries).toHaveLength(2060);
-    // The term rule of search_items (20261208070000_search_ranking.sql), as
-    // the same SQL.
+    // The term rule of search_items (20261208070000_search_ranking.sql, dropped
+    // by USE-143), as the same SQL.
     const rows = await sql`
       select q.i::int as i,
              array(
