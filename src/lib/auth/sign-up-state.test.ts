@@ -37,6 +37,21 @@ describe("fullParagraph", () => {
     expect(plain(fullParagraph("full_month", "2027-01-01T00:00:00Z", Date.parse("2026-12-31T10:00:00Z"), COLOMBO))).toBe(`${FIRST} Try again after 5:30 tomorrow. ${LAST}`);
   });
 
+  // QA on PR #142: at 320px with 200% text "5:30" and "AM" fell on different
+  // lines, because Intl gave a plain space between them.
+  it("keeps the clock time on one line, and leaves the words around it as they are", () => {
+    const breaking = /[^\S\u00a0\u202f]/;
+    const day = fullParagraph("full_day", "2026-12-10T00:00:00Z", now, NEW_YORK);
+    const month = fullParagraph("full_month", "2027-01-01T00:00:00Z", now, NEW_YORK);
+    for (const [words, after] of [[day, " today."], [month, " on December 31."]] as const) {
+      const time = words.slice(words.indexOf("after ") + "after ".length, words.indexOf(after));
+      expect(plain(time)).toBe("7:00 PM");
+      expect(time).not.toMatch(breaking);
+    }
+    expect(plain(fullParagraph("full_day", "2026-12-10T00:00:00Z", now, COLOMBO))).toContain("after 5:30 tomorrow.");
+    expect(fullParagraph("full_day", "2026-12-10T00:00:00Z", now, COLOMBO)).toContain(" tomorrow.");
+  });
+
   // localTime says "tomorrow" for a time it cannot read, which would read "after tomorrow".
   it.each([
     ["missing", undefined],

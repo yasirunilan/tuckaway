@@ -74,8 +74,9 @@ describe("the sign-in server functions", () => {
   // An exported server function can be called by a direct POST even when no
   // page uses it. Asking for a code from the server would put every visitor's
   // request on the server's one address with the sign-in service (threat 145).
-  it("are exactly these five: none asks for a code", () => {
-    expect(Object.keys(actions).sort()).toEqual(["signInAgain", "signOut", "signOutEverywhere", "verifyAppCode", "verifyCode"]);
+  // deleteAccount (USE-105) checks a code; the page asks for it from the browser.
+  it("are exactly these six: none asks for a code", () => {
+    expect(Object.keys(actions).sort()).toEqual(["deleteAccount", "signInAgain", "signOut", "signOutEverywhere", "verifyAppCode", "verifyCode"]);
   });
 });
 

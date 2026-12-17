@@ -16,7 +16,9 @@
 --     account_limits(), changed with one line in the SQL Editor (README).
 --   * sign_up_state: gains full_month, full_day and full_hour after closed
 --     and full. Still a word, never a number, still the one function a
---     visitor may call.
+--     visitor may call. It replaces 20261216170000_capacity.sql's body, so
+--     USE-108's latch branch is copied here unchanged: a body without it
+--     would reopen sign-ups while the latch is set.
 --
 -- What is counted, and what is not. The sign-in service stamps
 -- recovery_sent_at when it has sent a code (or a reset email),
@@ -140,7 +142,8 @@ create trigger count_sign_in_email
 -- sign_up_state: whether the create-account step may make an account now
 --
 -- The first answer that applies wins:
---   1. closed      accounts_max is 0 (the owner's switch)
+--   1. closed      accounts_max is 0 (the owner's switch), then USE-108's
+--                  capacity latch (20261216170000_capacity.sql)
 --   2. full        the counted accounts reach accounts_max
 --   3. full_month  every sign-in email this UTC month reaches month_stop
 --   4. full_day    new-account emails this UTC day reach per_day
@@ -174,9 +177,14 @@ declare
   v_day        bigint;
   v_hour       bigint;
 begin
-  -- 1 and 2: the owner's switch and the cap on accounts (USE-106).
+  -- 1 and 2: the owner's switch, the capacity latch and the cap on accounts
+  -- (USE-106, USE-108).
   select l.accounts_max into v_max from private.account_limits() l;
   if v_max is null or v_max <= 0 then
+    return 'closed';
+  end if;
+  -- USE-108: closed by the latch, with the same word as the owner's cap of 0.
+  if private.signups_closed_by_capacity() then
     return 'closed';
   end if;
   if private.counted_accounts() >= v_max then

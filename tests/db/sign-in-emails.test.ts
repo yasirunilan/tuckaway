@@ -303,6 +303,30 @@ describe("sign_up_state, from the rows", () => {
     }
   });
 
+  // USE-108's capacity latch comes before every email answer: 20261216180000
+  // replaces 20261216170000's body, and a body without the latch's branch
+  // would reopen sign-ups while it is set.
+  it("answers closed while USE-108's capacity latch is set, whatever the emails and the cap, and the email answer once it is cleared", async () => {
+    await setEmailShare(sql, { per_hour: 1, per_day: 1, month_stop: 1 });
+    await insertRows(1, "now()");
+    expect(await state()).toBe("full_month");
+    try {
+      await sql`update private.capacity set closed_at = now(), closed_for = 'egress'`;
+      expect(await state()).toBe("closed");
+      expect(await askSignUpState()).toBe("closed");
+      await setAccountsMax(await counted());
+      expect(await state()).toBe("closed");
+      await setAccountsMax((await counted()) + 100);
+      await sql`delete from private.sign_in_emails`;
+      await setEmailShare(sql, NO_EMAIL_SHARE);
+      expect(await state()).toBe("closed");
+    } finally {
+      await sql`select private.reopen_signups()`;
+      await setAccountsMax((await counted()) + 100);
+    }
+    expect(await state()).toBe("open");
+  });
+
   it.each([
     ["per_hour", "full_hour"],
     ["per_day", "full_day"],

@@ -203,3 +203,26 @@ describe("the README's upgrade note for USE-140, the owner's push still to come"
     expect(sql).toContain("raise exception 'the items bucket keeps earlier versions of files; see USE-140'");
   });
 });
+
+// USE-104's push follows USE-105's and USE-108's, which are on the hosted
+// project first, so it lists its own migration alone.
+describe("the README's upgrade note for USE-104, the owner's push still to come", () => {
+  const { heading, migration } = NOTES.find((note) => note.issue === "USE-104")!;
+  const text = section(heading).join("\n");
+
+  it("has the push list exactly its own migration, with USE-105's and USE-108's applied first", () => {
+    expect(text).toContain(`should list exactly one migration to apply, \`${migration}\``);
+    expect(text).toContain("If it lists any other migration, answer no and tell the team.");
+    const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])].sort();
+    expect(named).toEqual(["20261216160000_delete_account.sql", "20261216170000_capacity.sql", migration]);
+    // Every migration after USE-108's up to this one would be listed by the push too.
+    const migrations = readdirSync(path.join(root, "supabase", "migrations")).filter((file) => file.endsWith(".sql")).sort();
+    expect(migrations.slice(migrations.indexOf("20261216170000_capacity.sql") + 1, migrations.indexOf(migration) + 1)).toEqual([migration]);
+  });
+
+  it("pushes from its own branch, only once that is up to date with main, and nothing from main until the merge", () => {
+    expect(shellBlocks(section(heading)).flat()[0]).toContain("git switch --detach origin/use-104-sign-up-email-limits &&");
+    expect(text).toContain("Push only when the pull request says its branch is up to date with `main`,");
+    expect(text).toContain("Until this pull request merges, push nothing from `main`.");
+  });
+});

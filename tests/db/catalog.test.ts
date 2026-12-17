@@ -304,6 +304,8 @@ describe("the rest of the schema", () => {
     // USE-134: the account's own content key, made once, for auth.uid() only (tests/db/account-keys.test.ts).
     { name: "create_account_key", arguments: "p_kek_id text, p_wrapped bytea", definer: true },
     { name: "delete_item", arguments: "p_item_id uuid", definer: true },
+    // USE-105: deletes the caller's own account, after an email code from the last 10 minutes (tests/db/delete-account.test.ts).
+    { name: "delete_own_account", arguments: "", definer: true },
     { name: "import_backlog", arguments: "", definer: false },
     { name: "my_limits", arguments: "", definer: true },
     { name: "record_export_images", arguments: "p_count integer, p_cap integer", definer: true },
@@ -395,11 +397,17 @@ describe("the rest of the schema", () => {
     "capture_token_limits",
     "capture_token_space",
     "capture_with_token",
+    // USE-108: the scheduled run's capacity check, tied to no account and
+    // answering four numbers (tests/db/capacity.test.ts).
+    "check_capacity",
     "claim_embed_jobs",
     "claim_image_cleanups",
     "claim_jobs",
     "cleanup_account_key",
     "complete_enrich_job",
+    // USE-108: the worker's file reads, for the egress estimate, one account
+    // a call (tests/db/capacity.test.ts).
+    "count_file_read",
     "create_capture_token",
     "fail_job",
     "finish_embed_job",
@@ -476,7 +484,10 @@ describe("the rest of the schema", () => {
 
   // USE-101: the account's space for files, held where storage records every
   // file it keeps (tests/db/file-limit.test.ts). The storage service's own
-  // triggers on the table are its business and not listed.
+  // triggers on the table are its business and not listed. USE-108 counts
+  // egress where Supabase sends bytes, never on a write to storage, so no
+  // capacity trigger belongs here (QA round 2 on PR #141;
+  // tests/db/capacity.test.ts).
   it("has exactly the reviewed trigger of ours on storage's files", async () => {
     const triggers = await sql`
       select t.tgname as name, p.oid::regprocedure::text as function, pg_get_triggerdef(t.oid) as definition

@@ -373,11 +373,11 @@ A pending or failed item with no title shows its raw link or note as the title. 
 
 **Skeleton row.** Same height as an item row. Two `sunken` bars (60% and 35% wide, 14px and 10px tall) and a `sunken` 56px square. No animation. On home's first load a skeleton block also stands in for the search box: 52px tall, full width, 6px radius, `sunken`.
 
-**Token row, Token box and Button, danger.** Specified under [Settings and capture tokens](#settings-and-capture-tokens-use-17). Button, danger is also the confirming button of [Delete an item](#delete-an-item-use-45) and of [Sign out everywhere](#sign-out-everywhere-use-48); it still never appears on a page itself, only inside a confirmation.
+**Token row, Token box and Button, danger.** Specified under [Settings and capture tokens](#settings-and-capture-tokens-use-17). Button, danger is also the confirming button of [Delete an item](#delete-an-item-use-45), of [Sign out everywhere](#sign-out-everywhere-use-48) and of [Delete your account](#delete-your-account-use-105), on its code view; it still never appears on a page itself, only inside a confirmation.
 
 **Checkbox.** Specified under [Create an account (USE-106)](#create-an-account-use-106), section 3.
 
-**Button, outlined danger.** The outlined button with its label and its 20px icon in `danger` instead of `accent`; border `border-strong`, transparent fill, 48px tall, `body-sm` weight 500, 6px radius. Hover and pressed: `sunken` fill. Focus: the usual 2px `accent` outline. Label contrast 6.9 to 1 light, 9.1 dark. It opens the confirmation of an action that cannot be undone, and is used once: "Delete item" at the end of the item page (USE-45).
+**Button, outlined danger.** The outlined button with its label and its 20px icon in `danger` instead of `accent`; border `border-strong`, transparent fill, 48px tall, `body-sm` weight 500, 6px radius. Hover and pressed: `sunken` fill. Focus: the usual 2px `accent` outline. Label contrast 6.9 to 1 light, 9.1 dark. It opens the confirmation of an action that cannot be undone, and is used twice: "Delete item" at the end of the item page (USE-45) and "Delete account" at the end of Settings (USE-105).
 
 ## Logo (USE-73)
 
@@ -972,7 +972,7 @@ Phone, 16px side margins. Top to bottom:
 | "Create a token" | 16px below. Outlined button, 48px tall, full width, 20px plus icon before the label |
 | Token list | 24px below. Token rows, hairline above the first row and between rows |
 | Section label "Account" | 40px below the list. Same style as the first label. An `h2` |
-| Account row | 16px below. "Signed in as" and the address in `body-sm`, colour `muted`, on the left. Outlined button "Sign out", 44px tall, on the right |
+| Account row | 16px below. "Signed in as" and the address in `body-sm`, colour `muted`, on the left. Outlined button "Sign out", 44px tall, on the right; then, after "Sign out everywhere", the delete block (USE-105) |
 | Bottom padding | 40px plus the safe area |
 
 Hairlines start and end where they do on home, so the two pages line up.
@@ -1244,7 +1244,7 @@ Stitch: Settings - Sign out everywhere, idle.
 | Button | Sign out everywhere |
 
 - **Not red on the page.** It is a safety control the owner should feel free to reach for, and it loses nothing saved. The danger colour is kept for the confirming button, as with "Revoke token".
-- **Tab order:** after "Sign out", last on the page.
+- **Tab order:** after "Sign out", then "Delete account" (USE-105).
 
 ### The confirmation
 
@@ -1306,6 +1306,8 @@ Stitch: Settings - Sign out everywhere, working, dark. The danger button reads "
 ### After signing out everywhere
 
 On this device: the same clean-up as "Sign out" (marker, import records, share inbox; architect's plan), then a full load of `/sign-in`.
+
+USE-105 puts two more lines in the same place: "Your account is deleted." and "You're signed out." (see [Delete your account](#delete-your-account-use-105)).
 
 **Done line on sign-in.** Stitch: Sign in - Signed out everywhere. 24px below the tagline and 24px above the "Sign in" heading, the sign-in column's side margins. No box, no close button, it does not fade:
 
@@ -3119,6 +3121,242 @@ Built as specified above, with these notes for review:
 - **Forward to a deleted item** shows "Page not found": the item page the router kept is replaced by it when shown again.
 - **Checked in a browser** in QA and in design review (PR 44, head e2b5228): every status, every kind of sheet, every answer, and home after a delete from home, from search and opened directly, at 375px, 320px, 200% text and 1280px, in light and dark, by keyboard.
 - **Decided by the owner on 6 December 2026** as above: the provider line (built as recommended) and "Choose the same images" skipping deleted imported images (unchanged behaviour: the device's record says they were saved).
+
+## Delete your account (USE-105)
+
+Designed on 16 December 2026 against main at `73d550e`. No Stitch render. Settings gains one block in the Account section. The flow is a page laid out as the export and import pages are, with USE-31's code field, and it ends on the sign-in page with a done line in USE-48's pattern. Every state is specified below in words, from the tokens in this file. Copy in tables and quotes is exact.
+
+### Decisions (USE-105)
+
+* **A page, not a sheet.**
+
+| Variant | What shows | Verdict |
+| -- | -- | -- |
+| A. A page, `/delete-account`, reached from Settings | The export offer, what goes, then the code, on one page with its own address | **Taken** (designer's recommendation). The public deletion page and the Play listing can link to it, and after sign-in `next` lands on it. The person switches to their email app and back for the code, which a page survives as the USE-49 sheet does. "Download everything" leaves and Back returns. At 200% text the list of what goes would be a long scroll inside a sheet |
+| B. A sheet over Settings, in views, as USE-49's turn-on | The same content in three views | Not taken. It has no address to link to, and the export link would close it |
+
+* **Two steps: read and ask for a code, then enter it.** The code is the confirmation the issue asks for. There is no third "Are you sure?" after it.
+* **The export comes first on the page.** It is the one thing that can't be done afterwards.
+* **What goes, and when, is said before the code is asked for.** It is in the same words the privacy policy uses (USE-99): "at once", and images "within about a day" (USE-89's sweep).
+* **"Delete account" in Settings is the outlined danger button,** as "Delete item" is at the end of an item page. It is the last control on the Settings page.
+* **The code is a new code from the email, every time.** Nothing typed before counts, and the session alone is not enough. A borrowed phone that is signed in can't delete the account without the person's email.
+
+### 1. Settings: the Account section
+
+After "Sign out everywhere", in the Account section, last on the page:
+
+| Element | Measurement and style | Text |
+| -- | -- | -- |
+| Paragraph | 32px below "Sign out everywhere". `body-sm`, `muted`, 16px side margins as the account row | Delete your account and everything in it. You can download a copy first. |
+| Button (a link to `/delete-account`) | 12px below. **Button, outlined danger**, 48px tall, with a 20px trash icon, as wide as its label plus 16px side padding, left aligned, at every width | Delete account |
+| Bottom padding | 40px plus the safe area, as before, now below this button |  |
+
+* It shows in every state of the page that shows the Account section: loaded, loading, and while the token list or the authenticator app's state couldn't be read. It is a link and reads nothing. It is gone with everything else when the tab is out of date.
+* **Tab order:** after "Sign out everywhere", last on the page.
+* **Accessible name:** "Delete account", unique on the page. The icon is hidden.
+
+### 2. The page
+
+`/delete-account`, a page of the signed-in app, laid out as the import page is: 16px side margins on a phone, the 640px column from 768px, and 40px plus the safe area at the bottom. Top bar: the wordmark, and "Back" on the right, a step back in history, or Settings when there is no history. Browser tab title: "Delete account · Tuckaway". A signed-out visitor is sent to sign-in and comes back here after it, through the app-code step when the authenticator app is on.
+
+**View 1, before the code.**
+
+| Element | Measurement and style | Text |
+| -- | -- | -- |
+| Heading, the `h1` | 24px below the top bar. `heading` | Delete your account |
+| Paragraph | 12px below. `body-sm`, `foreground` | This deletes your Tuckaway account and everything in it. It can't be undone, and nobody can bring it back. |
+| Section label | 32px below. `caps`, `muted`, hairline below. Not a heading | Keep a copy |
+| Export line | 16px below. `body-sm`, `muted` | Download everything you've saved first if you want to keep it. After your account is deleted, there is nothing to download. |
+| "Download everything" | 12px below. **Button, outlined**, 48px tall, with a 20px download icon. Full width on a phone, as wide as its label from 768px. A link to `/export`, as in Settings | Download everything |
+| Section label | 32px below. `caps`, `muted`, hairline below. Not a heading | What is deleted |
+| Lines | 16px below, 12px apart. Each has a 16px icon aligned with its first line, an 8px gap, and the text in `body-sm` `foreground`. A `ul` | See the lines table |
+| Code line | 24px below the last line. `meta`, `muted` | We'll email a code to {address}. Your account is deleted only when you enter it. |
+| Error area | Empty until a failure. 12px above the primary button. The shared error line: 16px error icon, `label`, `danger`. An alert region | See view 1's answers |
+| Primary button | 24px below the code line (or 12px below the error). **Button, primary**, full width on a phone | Email me a code / Sending… |
+| "Cancel" | 12px below. **Button, outlined**, 48px tall. A link to Settings | Cancel |
+
+| Line | Icon | Text |
+| -- | -- | -- |
+| Items | list | All {n} of your items, with their images, notes, titles, tags and summaries. One: "Your 1 item, with its image, note, title, tags and summary." None: "You have no saved items." Count not known: "All your items, with their images, notes, titles, tags and summaries." |
+| Tokens and settings | key | Your capture tokens and settings. A device that saves with a token stops at once. |
+| Sign-in | phone | Your sign-in. Every device is signed out, this one included. |
+| When | clock | Everything goes at once, except images, which are removed from storage within about a day. |
+| AI providers | info | Anything already sent to an AI provider to be read can't be called back. |
+| Backups, only while the deployment keeps backups (USE-47) | clock | Copies in backups are deleted as the backups expire, within {N} days. |
+
+* `{n}` is the account's item count from `my_limits()` (`items`), with thousands separators. `{address}` is the signed-in address, as page text in a `bdi`, as "Signed in as" shows it.
+* **The primary button is not the danger colour.** It sends a code, and nothing is deleted by it. The danger button comes in view 2, where deleting happens.
+* **"Download everything"** leaves for the export page. The browser's Back, or the export page's "Back", returns here to view 1.
+
+| Answer to "Email me a code" | What shows |
+| -- | -- |
+| Sent | View 2 |
+| A code was sent less than a minute ago, and this session signed in with an email code (`amr` `otp`) less than 60 seconds before the press | View 1 stays. The primary button is `aria-disabled` and reads "Email me a code in 0:48", counting down as m:ss in tabular figures from the seconds the sign-in service gave, then "Email me a code"; focus stays on it. The error area shows an info line, not an error (16px info-circle icon, 8px gap, `label` in `foreground`, as the text field's info answer): "You signed in with a code from your email less than a minute ago, and a code works only once. You can ask for a new one when the wait ends. Nothing was deleted." When the wait ends, a polite status region says once: "You can ask for a code now." Pressing the button after the wait works as "Sent" and leads to view 2 |
+| A code was sent less than a minute ago in any other case (from another tab, or before a reload) | View 2. "Send a new code" counts down what is left of the minute. That code is still usable, so "We sent" is true |
+| The email service is busy, or the hour's emails are used up | Error area: "Couldn't send a code right now. Nothing was deleted. Wait a few minutes, then try again." |
+| No usable answer | "Couldn't send a code. Nothing was deleted. Check your connection and try again." |
+| A server error | "Couldn't send a code. Nothing was deleted. Something went wrong on our side. Try again." |
+| Signed out | "You've been signed out, so nothing was deleted. Sign in again to continue." The text button "Sign in again" goes directly below the message, as elsewhere, and brings the person back here after sign-in |
+| Account changed | Home's out-of-date notice replaces everything below the top bar. Its paragraph gains "No account was deleted." |
+
+**View 2, the code.** It replaces everything below the top bar's hairline. The page does not change address. The browser's Back and the top bar's "Back" leave the page, as from view 1.
+
+| Element | Measurement and style | Text |
+| -- | -- | -- |
+| Heading, the `h1` | 24px below the top bar | Enter the code from your email |
+| Paragraph | 12px below. `body-sm`, `foreground` | We sent a 10-digit code to {address}, in an email called “Your Tuckaway sign-in code”. It works for 10 minutes. Enter it to delete your account and everything in it. With the authenticator app: We sent a 10-digit code to {address}, in an email called “Your Tuckaway sign-in code”. It works for 10 minutes. Enter it, and the code your authenticator app shows now, to delete your account and everything in it. |
+| Code field | 16px below. USE-31's code field, unchanged in every rule: one field in the `code` style, spaces and invisible characters removed, no `maxlength`, `inputmode="numeric"`, `autocomplete="one-time-code"` | Label "10-digit code" |
+| Warning line | 16px below the field (or its error). 20px warning-triangle icon, 8px gap, `body-sm` weight 500, `foreground`, as the token warning | This can't be undone. |
+| Error area | Empty until a request fails. 12px above the danger button. An alert region | See view 2's answers |
+| Danger button | 24px below the warning line. **Button, danger**, full width on a phone | Delete account / Deleting… |
+| "Send a new code" | 12px below. **Button, outlined**, 48px. The sign-in code step's wait and words: "Send a new code in 1:00" counting down as m:ss in tabular figures, then "Send a new code", then "Sending…" | Send a new code |
+| "Cancel" | 12px below. **Button, outlined**, 48px. A link to Settings | Cancel |
+
+| Answer to "Delete account" | What shows |
+| -- | -- |
+| Not 10 digits | Field error: "Enter the 10-digit code from the email." Focus goes to the field |
+| Wrong or expired | Field error: "That code is wrong or has expired. Your account wasn't deleted." Focus goes to the field |
+| Busy | The field's notice (clock icon, `pending`, the field not marked): "Sign-in is busy right now, so your code wasn't checked. Your account wasn't deleted. Wait a few minutes, then try the same code again." Focus goes to "Delete account" |
+| Deleted | A full load of the sign-in page with the done line (section 3) |
+| A server error | Error area: "Couldn't delete your account. Nothing was deleted. Something went wrong on our side. Send a new code, then try again." |
+| Signed out | Error area: "You've been signed out, so your account wasn't deleted. Sign in again to continue." The text button "Sign in again" goes below it, as in view 1 |
+| Account changed | Home's out-of-date notice, with "No account was deleted." |
+| No usable answer | The page asks for the session once, as USE-48 does. Still signed in: "Couldn't delete your account. Nothing was deleted. Check your connection, then try again." Signed out: the sign-in page loads with the unconfirmed line (section 3). Still not known: "Couldn't reach Tuckaway, so it isn't known whether your account was deleted. When you're back online, reload this page to see." |
+
+* **"Your account wasn't deleted." or "Nothing was deleted." is in every failure,** as "It is still saved." is in a failed item delete. Someone deleting an account must never believe it went when it didn't.
+* **While "Deleting…" shows,** all three buttons are `aria-disabled`, a second press sends nothing, the top bar's "Back" does nothing, and focus stays on the danger button. Leaving by the browser's Back can't be stopped. The server finishes or doesn't, and the next page load shows which.
+* **The code stays in the field** after a busy notice or a request that failed. When the field next takes focus, its text is selected.
+* **Switching to the email app and back** keeps the view, the code typed and the countdown. Nothing acts on the page becoming hidden.
+
+### 3. After deleting
+
+**This device.** The clean-up that "Sign out" does (the import records, the share inbox and the marker), then a full load of `/sign-in`.
+
+**The done line on sign-in.** USE-48's line, in its place (24px below the tagline and 24px above "Sign in"), with no box, no close button and no fading:
+
+| Part | Text and style |
+| -- | -- |
+| Line 1 | 16px check-circle icon, 8px gap, "Your account is deleted." in `label` weight 500, `foreground` |
+| Line 2 | "Its images are removed from storage within about a day. Every device is signed out." in `meta`, `muted` |
+
+**The unconfirmed line** (the reply was lost, and the session is gone):
+
+| Part | Text and style |
+| -- | -- |
+| Line 1 | 16px info-circle icon, 8px gap, "You're signed out." in `label` weight 500, `foreground` |
+| Line 2 | "Your account may have been deleted just before the connection was lost. If you sign in and it wasn't, Delete account is still in Settings." in `meta`, `muted` |
+
+* **Shown once, from a mark only the server can set.** Neither line comes from a parameter in the address. A link anyone can make must never show "Your account is deleted." (see assumption A6). It goes when "Send code" or "Continue with Google" is pressed, and a reload shows the plain page.
+* **Other tabs of this browser** follow the session signal to sign-in, without the line.
+* **Other devices** show USE-48's ended line at their next request. Signing in there finds no account.
+* **Signing in again with the same address** shows the sign-in code step's usual paragraph, and no code arrives. While sign-ups are open, "Create an account" makes a new, empty account (USE-106).
+
+### 4. The deletion email
+
+A code asked for on this page comes in its own email, so the email says what the code does.
+
+|  |  |
+| -- | -- |
+| Subject | Your code to delete your Tuckaway account |
+
+```text
+Your code to delete your Tuckaway account is
+
+{code}
+
+It works once and expires 10 minutes after it was sent. Entering it deletes your account and everything in it, and that can't be undone.
+
+If you didn't ask to delete your account, don't give this code to anyone. Your account is deleted only if this code is entered.
+```
+
+In HTML it is laid out as the sign-in email is: the code alone on its line, in the same monospace style, with no link, no image and no colour.
+
+### 5. The public page
+
+For Google Play's web link and the privacy policy. It goes at `usetuckaway.com/delete-account`, beside the privacy policy and the terms, in their template (USE-99): no scripts and no cookies, readable signed out, with the date it last changed.
+
+```text
+Delete your Tuckaway account
+Last changed: {date}
+
+You can delete your Tuckaway account and everything in it yourself, from the app.
+
+1. Sign in at app.usetuckaway.com, or open the Tuckaway app.
+2. Open Settings, and choose "Delete account" at the end of the page.
+3. If you want a copy, choose "Download everything" first.
+4. Choose “Email me a code”, then enter the code from your email and choose “Delete account”. The code comes in an email called “Your Tuckaway sign-in code”. If you use an authenticator app, enter the code it shows too.
+
+[Go to Delete account]  → https://app.usetuckaway.com/delete-account
+
+What is deleted
+- Your items, with their images, notes, titles, tags and summaries.
+- Your capture tokens, settings and sign-in. Every device is signed out.
+Everything goes at once, except images, which are removed from storage within about a day. Anything already sent to an AI provider to be read can't be called back.
+[Only while backups are kept: Copies in backups are deleted as the backups expire, within {N} days.]
+
+If you can't sign in
+Email hello@usetuckaway.com from the address your account uses, and ask us to delete the account. We reply to that address to confirm, and delete the account within 7 days of your reply. We act only on requests that come from the account's own address.
+```
+
+"Go to Delete account" is a plain link styled as that site's main button. The words match the privacy policy's "Delete your account" section. Where they differ on the day of publishing, change the policy to match the app.
+
+### 6. Focus and announcements
+
+* **Arriving** (view 1): focus goes where the app's pages put it. The `h1` is the first thing after the top bar.
+* **View 2 appearing:** focus goes to the code field (the keyboard comes up). The field is described by the paragraph, so a screen reader hears "10-digit code", then "We sent a 10-digit code to … Enter it to delete your account and everything in it." With an error or a notice, the field is described by that note first, then the paragraph.
+* **Errors and the busy notice** are announced from the alert regions, as on sign-in. Focus goes as in the answer tables. If a message pushes the button out of view, the page scrolls so the button is in view.
+* **"You can send a new code now."** is said once, when the wait ends, as on sign-in.
+* **The done line and the unconfirmed line** go in sign-in's polite status region and are announced once.
+* **Never in an announcement or an attribute:** the code, or anything saved. The address is page text only.
+
+### 7. Phone, desktop, 320px, 200% text and dark theme
+
+* **390px.** View 1 is about two screens. "Download everything" shows in the first screen, and "Email me a code" at the end, in thumb reach. View 2 fits in one screen with the keyboard up, field and danger button together. The page scrolls so both stay in view.
+* **320px.** The lines and the code line wrap, and icons stay 16px, aligned with the first line. The address wraps anywhere. Nothing scrolls sideways.
+* **200% text.** Everything grows and wraps. Buttons grow and never clip their labels. The 10-digit code scrolls inside the field, as on sign-in. Icons keep their size.
+* **Desktop.** The 640px column. The buttons sit side by side, as wide as their labels plus 20px side padding, 12px apart, left aligned. The primary or danger button comes first.
+* **Dark theme.** Tokens only. "Delete account" in Settings is `#F2A69E` on `#1A1714`, 9.1 to 1. The danger button is a `#F2A69E` fill with a `#1A1714` label, 9.1 to 1. The lines are `foreground`, 14.8 to 1.
+* **Not by colour alone.** "Delete account" has a trash icon and its words. The warning line has an icon and a sentence. Failures have an error icon and words. The done line has a check icon.
+
+### 8. Do not approximate
+
+* Settings' "Delete account" is outlined danger and last on the page, and the danger fill is used only for view 2's button.
+* The export is offered first, on the same page, before anything else is asked.
+* What goes and when is said before the code is asked for, in the privacy policy's words: "at once", and images "within about a day".
+* A new email code, every time. The session alone never deletes.
+* Every failure says "Nothing was deleted." or "Your account wasn't deleted."
+* The done line shows only after a confirmed deletion, from a mark only the server can set, never from the address.
+* No undo, no grace period and no "Are you sure?" after the code.
+
+### 9. For the architect and developer (USE-105): what the screens assume from the server
+
+* **A1.** One request sends the code (Supabase's reauthentication, or what the architect chooses) and answers: sent, within the minute (with the seconds left), email busy or used up, signed out, account changed, failed.
+* **A2.** One request checks the code and deletes the account in a single step, answering: deleted, not 10 digits (checked in the browser first), wrong or expired, busy, signed out, account changed, failed. A failure deletes nothing. If a failure uses up the code, the words already ask for a new one.
+* **A3.** The code is 10 digits and lives 10 minutes, as sign-in codes do. If the mechanism gives a different length or life, the numbers in the words follow it.
+* **A4.** The deletion email (section 4) is a template of its own. If the mechanism can only send the sign-in email, the screen's words still hold, and the email says "sign-in code". Recommended: its own template, so the email says what the code does.
+* **A5.** An account with the authenticator app on needs only the email code here. The session already passed both codes to reach Settings. If the architect wants the app code too, it is a second field on view 2, in USE-49's app code field.
+* **A6.** The done line comes from a one-time mark the server sets with the sign-out, as USE-48's ended marker is, never from a query parameter.
+* **A7.** The page is drawn with the address, the item count (`my_limits().items`, or none), and whether backups are kept and for how many days.
+* **A8.** Deleting signs out every session. Other devices show USE-48's ended line at their next request (approved by the designer on 17 December 2026; see "As built").
+* **A9.** The email path for people who can't sign in follows USE-118's identity check: act only on a request sent from the account's own address, and confirm it by replying to that address.
+
+### As built (USE-105), reviewed by the designer
+
+Where the build follows the assumptions above in a form the design left open. The designer approved all five on 17 December 2026 (USE-105, comment 27fb96eb), with the words below.
+
+* **A1 and A2.** "Email me a code" is sent from the browser, as on sign-in (threat 145), after the session check; the sign-in service's reply is read, since the address is the account's own. "Delete account" is one server function that checks the code and deletes.
+* **A1, within the minute of an email-code sign-in.** When the sign-in service answers "within the minute" and this session signed in with an email code less than 60 seconds before the press, view 1 stays, with the countdown on "Email me a code" and the info line, as in view 1's answer table. The sign-in time is the session's `amr` `otp` time, measured on the server's clock: the page is drawn with how long ago that was, and the browser adds the time since. Any other "within the minute" goes to view 2, as before.
+* **A4: the sign-in email.** The code comes in the sign-in email; the sign-in service has one template for every emailed code. Section 4's email is not built. View 2's paragraph names the email: “Your Tuckaway sign-in code”, and so does step 4 of the public page.
+* **A5: the app code is asked for too.** The database lets a session that has given only the email code reach nothing on an account with an authenticator app (USE-49), and the architect's plan keeps that rule for the deletion. So view 2 has a second field, below the code field, in USE-49's field style, labelled "6-digit code from your authenticator app", and its paragraph asks for both codes. Its words:
+  * format: "Enter the 6-digit code from your authenticator app."
+  * wrong (the email code is used up by then): "That app code is wrong or has expired. Your account wasn't deleted. The code from your email has now been used, so choose “Send a new code”, then enter the new email code and the code your app shows now."
+  * busy (the email code is used up too): "Sign-in is busy right now, so your app code wasn't checked. Your account wasn't deleted. The code from your email has now been used. Wait a few minutes, choose “Send a new code”, then enter the new email code and the code your app shows now."
+
+  After a wrong or busy app code the email code field is emptied, since that code can't be used again, and focus goes to the app code field. After a badly shaped app code, focus goes there too.
+* **A6: the marks.** The done line is a short-lived cookie set by the server function's reply. The unconfirmed line is the same cookie with another value, set by the page's own script after its session check; no address can set either.
+* **A7: backups.** The backups line is not shown: no deployment keeps backups yet (USE-47). When USE-47 turns backups on, the line returns on view 1 and on the public page.
+* **A8: other devices.** Other devices show USE-48's ended line ("You were signed out on this device."), not the plain page; its second line is still true and does no harm. The proxy cannot tell an ended session from a deleted account once the access token's hour has passed, and that marker is also what clears the device's import records (threat 106).
+* **Spacing.** The error area sits 12px above the primary or danger button, in both views; with the area empty, the button keeps its 24px.
 
 ## Export (USE-46)
 
@@ -5506,6 +5744,7 @@ Each item in this state is a record in `items.json` with `unreadable: true` (the
 - Every control is at least 44px tall and wide. The smallest are the 44px text buttons and the close button. Text links inside a sentence, such as "How" on home's empty state and "Settings" in a privacy line, are the one exception (WCAG 2.5.8 exempts inline links). Each is underlined, has the visible focus ring, and is the only control on its line.
 - At 200% text size: fields, buttons and rows grow taller and thumbnails keep their size. "Try again" drops below the text when the row is narrower than 320px. Buttons never clip their label, and a field never clips the height of its text.
 - Screen readers: each row reads kind, title, status, then time. The countdown button announces only when it becomes available. Errors are announced when they appear.
+- Deleting an account asks for a new code from the person's email, says what goes and when before it asks, offers the export first, and says in every failure that nothing was deleted (USE-105).
 - The disabled "Send a new code" label uses `muted`, not a lighter grey.
 - A field in error still shows focus: the `danger` border stays and the `accent` outline is added.
 - A button that shows a busy label, such as "Loading…" or "Checking…", keeps keyboard focus while busy and after. It is marked `aria-disabled`, never `disabled`.
@@ -5629,6 +5868,7 @@ Three looks were shown on the same home screen before Quiet Paper was taken.
 ## Not designed yet
 
 - Sign-up with Google, invite codes and a waiting list (out of scope in USE-106).
+- An undo or grace period for a deleted account, and deleting accounts in bulk (out of scope in USE-105).
 - Importing an export back in, scheduled exports, and an export of only some items (out of scope in USE-46).
 - Showing on an item that its stored file couldn't be cleaned and still holds whatever details it had. Since USE-58 the owner learns of such files only in the export, as counts.
 - Importing by drag and drop on desktop, and importing anything other than JPEG, PNG and WebP images.

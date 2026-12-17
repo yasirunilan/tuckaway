@@ -3,6 +3,8 @@
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 
+import { realDeleteDeps, runDeleteAccount } from "@/lib/account/delete";
+import type { DeleteAccountResult } from "@/lib/account/delete-state";
 import { createClient } from "@/lib/supabase/server";
 import { namesBearerScheme } from "@/lib/tokens/format";
 
@@ -231,4 +233,17 @@ export async function signOutEverywhere(owner: unknown): Promise<SignOutEverywhe
     logFailure("Sign-out everywhere", error);
     return { ok: false, error: "failed" };
   }
+}
+
+/**
+ * "Delete account" on its page (USE-105): checks a new email code (and, on
+ * an account with an authenticator app, the app's code) and deletes the
+ * signed-in account and everything in it. `owner` is the account the page
+ * was drawn for. The steps are in src/lib/account/delete.ts.
+ *
+ * It does not redirect: the page clears this device's import records after
+ * `ok` and before it leaves (threat 106).
+ */
+export async function deleteAccount(owner: unknown, code: unknown, appCode: unknown): Promise<DeleteAccountResult> {
+  return runDeleteAccount(owner, code, appCode, realDeleteDeps);
 }

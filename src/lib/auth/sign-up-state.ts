@@ -75,8 +75,21 @@ export function fullParagraph(reason: EmailShareReason, resetsAt: unknown, now: 
   let when: string;
   if (reason === "full_hour") when = "Try again in about an hour.";
   else if (!known) when = reason === "full_day" ? "Try again tomorrow." : "Try again next month.";
-  else when = `Try again after ${(reason === "full_day" ? localTime : localDateTime)(resetsAt as string, now, options)}.`;
+  else when = `Try again after ${keepTimeTogether((reason === "full_day" ? localTime : localDateTime)(resetsAt as string, now, options), at, options)}.`;
   return `${FULL_FIRST} ${when} ${FULL_LAST}`;
+}
+
+/**
+ * `words` with the clock time's own spaces made no-break, so "5:30 AM" never
+ * wraps between "5:30" and "AM" at 320px with large text (QA on PR #142).
+ * Some engines' `Intl` puts a plain space there. Only the full view does
+ * this: `localTime` is shared with the limits screens and stays as it is.
+ * The time is formatted with `localTime`'s own options, so it is found as
+ * written; the words around it keep their ordinary spaces.
+ */
+function keepTimeTogether(words: string, at: number, options: { timeZone?: string; locale?: string }): string {
+  const time = new Intl.DateTimeFormat(options.locale, { hour: "numeric", minute: "2-digit", timeZone: options.timeZone }).format(at);
+  return words.replace(time, time.replace(/[^\S\u00a0\u202f]/g, "\u00a0"));
 }
 
 /**

@@ -90,6 +90,19 @@ export function ExportTopBar() {
 }
 
 /**
+ * Delete account (USE-105): "Back", a step back in history, or Settings when
+ * there is none. While "Deleting…" shows, the page keeps this and the
+ * wordmark from leaving (see ./delete-account/delete-account-screen.tsx).
+ */
+export function DeleteAccountTopBar() {
+  return (
+    <TopBar>
+      <HistoryBack fallback="/settings" />
+    </TopBar>
+  );
+}
+
+/**
  * Settings: "Back", a plain link to home. Not a step back in history: an
  * installed web app has no back button of its own, and settings may be the
  * first page of a visit.
