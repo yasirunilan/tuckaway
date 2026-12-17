@@ -5,6 +5,9 @@ import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type Reac
 import { Button } from "@/components/button";
 import { ClockIcon, ErrorIcon, EyeOffIcon, InfoIcon, PauseCircleIcon } from "@/components/icons";
 import type { StartNote } from "@/lib/budget/notice";
+import type { BudgetStatus } from "@/lib/budget/status";
+import type { DataBudget } from "@/lib/limits/data-budget";
+import { allowanceTime, importNote, type NoticeLines } from "@/lib/limits/data-budget-words";
 import { displayName } from "@/lib/import/names";
 import { REASON_TEXT, type FailureRow } from "@/lib/import/state";
 
@@ -123,11 +126,20 @@ export const START_NOTE_ID = "import-start-note";
  * (USE-56): reading may take days, or reading is off, or the AI credit has
  * run out. A note and never a step: nothing to press, and not live.
  */
-export function StartNoteLine({ note, id }: { note: StartNote; id?: string }) {
-  const icon = note.icon === "clock" ? <ClockIcon /> : note.icon === "off" ? <EyeOffIcon /> : <PauseCircleIcon />;
+/**
+ * The note before starting: USE-56's, or the image allowance's (USE-166),
+ * which replaces the estimate while the allowance is reached: when it starts
+ * again, and the page's clock to write that time with. That one is the
+ * page's Note style: the pause-circle in `pending`, the words `muted`.
+ */
+export type ImportNote = StartNote | { icon: "allowance"; resetsAt: string; now: number };
+
+export function StartNoteLine({ note, id }: { note: ImportNote; id?: string }) {
+  const icon =
+    note.icon === "clock" ? <ClockIcon /> : note.icon === "off" ? <EyeOffIcon /> : note.icon === "allowance" ? <PauseCircleIcon className="text-pending" /> : <PauseCircleIcon />;
   return (
     <Note id={id} icon={icon} tone={note.icon === "pause" ? "pending" : "muted"}>
-      {note.text}
+      {note.icon === "allowance" ? importNote(allowanceTime(note.resetsAt, note.now)) : note.text}
     </Note>
   );
 }
@@ -342,5 +354,35 @@ export function Confirm({ open, heading, text, primary, secondary, safe, onPrima
         </div>
       ) : null}
     </dialog>
+  );
+}
+
+/**
+ * The account's image allowance when it holds imported images back (USE-166),
+ * or null. It ranks after "reading is off" and "AI credit has run out", and
+ * before every other pause (off, credit, image allowance, app, user,
+ * app_imports, imports): those two say more about why nothing is read, and
+ * the allowance lasts longer than any daily pause. Reached only when the
+ * server says so, and only until the time it starts again.
+ */
+export function allowanceHold(dataBudget: DataBudget | null | undefined, aiPaused: BudgetStatus["paused"], now: number): DataBudget | null {
+  if (!dataBudget?.reached || aiPaused === "off" || aiPaused === "credit") return null;
+  return Date.parse(dataBudget.resetsAt) > now ? dataBudget : null;
+}
+
+/**
+ * The image allowance's notice in the reading block (USE-166): the layout of
+ * USE-56's paused notice, two lines with the pause-circle, no box, nothing to
+ * press. Not a live region: it is read in page order.
+ */
+export function AllowanceNotice({ lines, className = "" }: { lines: NoticeLines; className?: string }) {
+  return (
+    <div className={`flex items-start gap-2 ${className}`}>
+      <PauseCircleIcon size={20} className="text-pending" />
+      <div className="min-w-0">
+        <p className="text-label font-medium text-pending">{lines.line1}</p>
+        <p className="mt-1 text-meta text-muted">{lines.line2}</p>
+      </div>
+    </div>
   );
 }

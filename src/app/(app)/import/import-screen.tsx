@@ -8,6 +8,8 @@ import { ClockIcon, ErrorIcon, EyeOffIcon, ImagesIcon, InfoIcon, PauseCircleIcon
 import { Switch } from "@/components/switch";
 import { backlogNote, pausedNow, startNote, type StartNote } from "@/lib/budget/notice";
 import type { BudgetStatus } from "@/lib/budget/status";
+import type { DataBudget } from "@/lib/limits/data-budget";
+import { allowanceTime, importStartNote } from "@/lib/limits/data-budget-words";
 import { createImport, type CallError } from "@/lib/import/client";
 import { createUploadGate, type Press } from "@/lib/import/gate";
 import { browserRecordStore, clearOtherImportRecords, entriesOf, findImport, readUnfinished, type ImportRecord, type Unfinished } from "@/lib/import/manifest";
@@ -22,7 +24,7 @@ import { usePauseClock } from "../budget-notice";
 import { useRegion } from "../live-region";
 import { SignedOut } from "../settings/messages";
 import { BatchView, type GoneWhy, type Started } from "./batch-view";
-import { AnalyzeNote, BUTTON_WIDTH, BUTTONS, Confirm, Counts, ErrorLine, Heading, Note, Page, ProgressBar, START_NOTE_ID, StartNoteLine, StatusLine } from "./parts";
+import { AnalyzeNote, BUTTON_WIDTH, BUTTONS, Confirm, Counts, ErrorLine, Heading, Note, Page, ProgressBar, START_NOTE_ID, StartNoteLine, StatusLine, type ImportNote } from "./parts";
 
 // The import page below the top bar (USE-24). Wording, measurements and the
 // order of things are in docs/DESIGN.md, "Screenshot import". This part
@@ -52,6 +54,11 @@ function shortDate(time: number): string {
   return `${date.getDate()} ${MONTHS[date.getMonth()]}`;
 }
 
+/** The note a batch keeps while it uploads. The allowance's is not one: nothing about it shows while running (USE-166). */
+function batchNote(note: ImportNote | null): StartNote | null {
+  return note && note.icon !== "allowance" ? note : null;
+}
+
 type Props = {
   /** Whose import this is, from the server. Every request names them. */
   owner: string;
@@ -61,6 +68,8 @@ type Props = {
   backlogWaiting: number | null;
   /** The daily AI ceiling as the server saw it when the page loaded (USE-38). Null when it could not be read. */
   budget?: BudgetStatus | null;
+  /** The account's image allowance as the page loaded (USE-166), or null when it could not be read. */
+  dataBudget?: DataBudget | null;
   /** When the server read it, for the first render. */
   serverNow?: number;
   /** The account's item limits as the page loaded (USE-102), or null when they could not be read. Read again when images are chosen. */
@@ -168,10 +177,14 @@ type View =
   | { kind: "batch"; started: Started }
   | { kind: "account_changed" };
 
-export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = null, serverNow = 0, limits: firstLimits = null }: Props) {
+export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = null, dataBudget = null, serverNow = 0, limits: firstLimits = null }: Props) {
   const clock = usePauseClock(serverNow);
   const [limits, setLimits] = useState<MyLimits | null>(firstLimits);
   const paused = pausedNow(budget, clock.now);
+  // The image allowance, when it is what holds imported images back
+  // (USE-166), ranked as `allowanceHold` ranks it. Written out here: with the
+  // call, the React Compiler takes this component's press handlers for render.
+  const hold = dataBudget?.reached && paused !== "off" && paused !== "credit" && Date.parse(dataBudget.resetsAt) > clock.now ? dataBudget : null;
   const router = useRouter();
   const [view, setView] = useState<View>({ kind: "loading" });
   const [setting, setSetting] = useState<boolean | null>(skipAiByDefault);
@@ -403,8 +416,13 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
     return setting ? false : undefined;
   }
 
-  /** The note before starting (USE-56), from what the page loaded with: nothing is asked of the server. */
-  function noteFor(analyzed: boolean, chosen: number) {
+  /**
+   * The note before starting (USE-56), from what the page loaded with:
+   * nothing is asked of the server. While the image allowance is reached
+   * (USE-166) its note replaces the estimate, for an analyzed import only.
+   */
+  function noteFor(analyzed: boolean, chosen: number): ImportNote | null {
+    if (analyzed && hold) return { icon: "allowance", resetsAt: hold.resetsAt, now: clock.now };
     return startNote({ analyzed, budget, chosen, earlier: backlogWaiting });
   }
 
@@ -451,7 +469,7 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
     // The server fixed the batch's choice; a batch it made "don't analyze" has no note.
     // Only what fits is sent now; the rest stays in the device's record for another day (USE-102).
     const batch = begin(newBatch(importId, created.skipAi, Date.now(), entries, false, fit?.plan ?? null), press);
-    setView({ kind: "batch", started: { batch, files: usable, note: created.skipAi ? null : note, since: press.at } });
+    setView({ kind: "batch", started: { batch, files: usable, note: created.skipAi ? null : batchNote(note), since: press.at } });
   }
 
   async function continueOld(record: ImportRecord, files: File[], match: Match) {
@@ -490,7 +508,7 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
     if (fit && fit.fit.fits === 0) return;
     const note = noteFor(!record.skipAi && record.analysisStopped !== true, fit ? fit.fit.fits : sending);
     const batch = begin(newBatch(record.importId, record.skipAi, record.createdAt, entries, record.analysisStopped === true, fit?.plan ?? null), press);
-    setView({ kind: "batch", started: { batch, files: aligned, note, since: press.at, recorded: true } });
+    setView({ kind: "batch", started: { batch, files: aligned, note: batchNote(note), since: press.at, recorded: true } });
   }
 
   async function reloadSetting() {
@@ -517,6 +535,7 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
         started={view.started}
         gate={gate}
         budget={budget}
+        dataBudget={dataBudget}
         serverNow={serverNow}
         onImportMore={() => {
           // Ended here, not by leaving. The device's record is read first, as
@@ -641,7 +660,12 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
       {settingKnown ? (
         <AnalyzeChoice setting={setting} skipAi={skipAi} onChange={setSkipAi} count={chosen ? (chosenFit ? chosenFit.fit.fits || null : importCount(chosen.choice)) : null}>
           {backlogWaiting ? (
-            budget && paused ? (
+            hold ? (
+              // While the image allowance holds imported images back (USE-166): no spinner, and until when.
+              <Note tone="pending" icon={<PauseCircleIcon />}>
+                {importStartNote(backlogWaiting, clock.inBrowser ? allowanceTime(hold.resetsAt, clock.now) : null)}
+              </Note>
+            ) : budget && paused ? (
               // While the daily AI ceiling or run-out AI credit holds reading back: no spinner, and why (USE-38).
               <Note tone={paused === "off" ? "muted" : "pending"} icon={paused === "off" ? <EyeOffIcon /> : <PauseCircleIcon />}>
                 {backlogNote(backlogWaiting, budget, paused, clock.now, clock.inBrowser)}
@@ -835,7 +859,7 @@ type ChosenProps = {
   /** What fits now (USE-102), or null when the limits are not known or everything is unusable. */
   fit?: FitNow | null;
   /** The note before starting (USE-56), or null for none. It follows the switch. */
-  note: StartNote | null;
+  note: ImportNote | null;
   summaryRef: RefObject<HTMLParagraphElement | null>;
   starting: boolean;
   error: CallError | null;
@@ -936,7 +960,7 @@ type RechosenProps = {
   /** Lines under the paragraph (USE-149). */
   notes?: ReactNode;
   /** The note before starting for `chosen` images (USE-56). */
-  noteFor(analyzed: boolean, chosen: number): StartNote | null;
+  noteFor(analyzed: boolean, chosen: number): ImportNote | null;
   /** What fits now of `wanted` images (USE-102), or null when the limits are not known. */
   fitFor?(wanted: number): FitNow | null;
   withExtras: boolean;
