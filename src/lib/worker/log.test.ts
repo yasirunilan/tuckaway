@@ -54,6 +54,22 @@ describe("the worker logger", () => {
     ]);
   });
 
+  // USE-108: the capacity line is percentages and codes only.
+  it("keeps the capacity check's percentages, closed as a boolean and the ping as a code, and drops anything else in their place", () => {
+    const { lines, log } = capture();
+    log({ event: "capacity", outcome: "ok", db: 41, storage: 12, egress: 63, closed: false, ping: "ok", ms: 9 });
+    expect(JSON.parse(lines[0])).toEqual({ source: "worker", event: "capacity", outcome: "ok", db: 41, storage: 12, egress: 63, closed: false, ping: "ok", ms: 9 });
+    log({
+      event: "capacity",
+      db: "41 MB SENTINEL" as unknown as number,
+      storage: -1,
+      closed: "yes SENTINEL" as unknown as boolean,
+      ping: "https://hc-ping.example.com/SENTINEL",
+    });
+    expect(lines[1]).not.toContain("SENTINEL");
+    expect(JSON.parse(lines[1])).toEqual({ source: "worker", event: "capacity" });
+  });
+
   // USE-28: the sweep's line is counts only.
   it("keeps the sweep's counts, and drops a path, a name or an id given in their place", () => {
     const { lines, log } = capture();
