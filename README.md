@@ -765,7 +765,19 @@ That lifts the ban only. Its tokens stay revoked, and "Don't analyze new items" 
 
 ### Deleting an account
 
-The app has no button for it: an account is deleted in the Supabase dashboard (Authentication > Users) or with the account-administration API. Its items, tokens and other rows go with it at once. Its stored images do not, since the database cannot reach storage: once the USE-89 migration is applied, the scheduled worker runs remove them, 200 per run, starting with the next run after the deletion; an image uploaded in the account's last 24 hours goes once it is 24 hours old. Do not delete an account while its items are being processed (threat 92). A sign-up whose code was never entered is removed by the scheduled run by itself, after an hour (USE-106; see "Opening and closing sign-ups"). If you ever restore a backup into a project whose worker schedule is running, restore the items with or before the images, or leave `CRON_SECRET` unset until the restore is finished: otherwise the sweep can take a restored image whose item is not back yet for a deleted account's and remove it once it is 24 hours old (threat 197).
+**From the app (USE-105).** Anyone signed in can delete their own account: Settings, "Delete account" at the end of the page. The page offers "Download everything" first, says what goes and when, emails a new code to the account's address, and deletes the account when that code is entered (with the authenticator app's code too, where the account has one). It is also at `https://<app>/delete-account`; a signed-out visitor signs in first and comes back to it. The code comes in the sign-in email, because Supabase has one template for emailed codes. No secret key is used: the deletion runs in the database with the person's own session.
+
+**On request by email.** For someone who can no longer sign in, act only on a request sent from the account's own address, and confirm it by a reply to that address (USE-118's rule). Then, in SQL Editor:
+
+```sql
+select private.delete_account('someone@example.com');
+```
+
+It answers `deleted`, or `not_found` for an unknown address and `ambiguous` for an address more than one account has; the last two change nothing. Only the database owner can run it. It is the same deletion as the app's, so it is safe while the account's items are being processed (threat 92). Deleting in the Supabase dashboard (Authentication > Users) or with the account-administration API still works, but it can meet a worker run in a deadlock (Postgres aborts one side; try again), and it leaves the account's Google sign-ins in progress and its sign-in log entries behind, which hold the address. Prefer the function.
+
+**What goes, and when.** The account's items, tokens, settings, usage, sign-in and every other row go at once, in one transaction, and every device is signed out at its next request. Its log entries in Supabase's sign-in log (`auth.audit_log_entries`) go too. Its stored images stay in storage until the scheduled worker runs remove them (USE-89), 200 per run, once each is 24 hours old; they can't be opened from the moment of deletion, because the account's content key goes with the account. If you ever keep backups (USE-47), a backup taken before the deletion still holds the account until it expires, and restoring it brings the account back. A sign-up whose code was never entered is removed by the scheduled run by itself, after an hour (USE-106; see "Opening and closing sign-ups"), with its log entries. If you ever restore a backup into a project whose worker schedule is running, restore the items with or before the images, or leave `CRON_SECRET` unset until the restore is finished: otherwise the sweep can take a restored image whose item is not back yet for a deleted account's and remove it once it is 24 hours old (threat 197).
+
+**The public page.** Google Play and the privacy policy link to a page that explains how to delete an account, including by email. Its text is in docs/DESIGN.md, "Delete your account (USE-105)", section 5; publish it at `usetuckaway.com/delete-account` beside the privacy policy and the terms (USE-99).
 
 ### Which AI setting to start with
 
@@ -1089,6 +1101,40 @@ Newest first.
 4. **After the next scheduled run,** health check 30.
 
 - **What changes now.** Every scheduled run makes one more database call and sends one ping. The image route's count also counts the billing cycle; nothing about it changes for anyone. `select public.sign_up_state();` can now answer `closed` because of the latch too.
+
+### USE-105: a person can delete their own account from Settings
+
+The migration is `20261216160000_delete_account.sql`. It adds `public.delete_own_account()` for signed-in people, `private.delete_account(email)` for you in SQL Editor, and makes the removal of unclaimed sign-ups clear their sign-in log entries too. It changes no table. **Merge first, then push from `main`.** Both orders are safe:
+
+- **Merged first:** until the push, the new app's "Delete account" answers "Couldn't delete your account. Nothing was deleted." and leaves the account and its session as they were (QA tried this on 17 December 2026). Nothing else in the app uses the migration.
+- **Pushed first:** the running app is not affected. The migration changes no table, and the app before the merge calls none of what it adds.
+
+1. **Check, in SQL Editor, that the database owner may delete from the sign-in tables** (read-only). The coordinator has already run this on the hosted project, so you can skip it; it is here to run again if Supabase changes:
+   ```sql
+   select has_table_privilege('postgres', 'auth.users', 'DELETE'),
+          has_table_privilege('postgres', 'auth.flow_state', 'DELETE'),
+          has_table_privilege('postgres', 'auth.audit_log_entries', 'DELETE');
+   ```
+   All three must be `t`. If one is not, stop and tell the team: deletion would fail, deleting nothing.
+2. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
+3. **Push, from `main`,** in the repository's folder on your computer. Run the first line, then the second:
+   ```sh
+   git fetch origin && git switch main && git pull --ff-only && pnpm install
+   pnpm exec supabase db push --remote
+   ```
+   It asks for the database password and should list exactly one migration to apply, `20261216160000_delete_account.sql`. Then answer yes.
+   - If it lists any other migration, answer no and tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
+   - If it stops with anything else, tell the team.
+4. **Try it once, with a real inbox you control.** The code comes by email, so the address must be one whose mail you can read, such as a second address of your own or a `+delete` variant of yours if your mail provider supports it (for example `you+delete@yourdomain`); a made-up address gets no email. Make a throwaway account for it with `pnpm owner:create`, as under "On a hosted Supabase project" (the project URL and a secret key set in the shell for that one command), sign in as it, open Settings, "Delete account", "Email me a code", and enter the code. Then, in SQL Editor, put that address in place of `<the address>` in all three places:
+   ```sql
+   select (select count(*) from auth.users where lower(email) = lower('<the address>')) as accounts,
+          (select count(*) from auth.audit_log_entries
+            where lower(payload ->> 'actor_username') = lower('<the address>')
+               or lower(payload -> 'traits' ->> 'user_email') = lower('<the address>')) as log_entries;
+   ```
+   It reads counts only. Both must be 0. If either is not, tell the team.
+5. **The public page** is published with the privacy policy and the terms (USE-99), not with this change. Its text is in docs/DESIGN.md, "Delete your account (USE-105)", section 5. Give its address to the Play listing once it is live.
 
 ### USE-143: no readable copy of saved content is left in the database or storage
 

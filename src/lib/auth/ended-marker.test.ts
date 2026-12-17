@@ -1,6 +1,16 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { hasEndedMarker, SESSION_ENDED_COOKIE, SESSION_ENDED_COOKIE_OPTIONS, signInNotice, SIGNED_OUT_EVERYWHERE_PATH, withoutNoticeParam } from "./ended-marker";
+import {
+  ACCOUNT_DELETED_COOKIE,
+  ACCOUNT_DELETED_COOKIE_OPTIONS,
+  deletedMarker,
+  hasEndedMarker,
+  SESSION_ENDED_COOKIE,
+  SESSION_ENDED_COOKIE_OPTIONS,
+  signInNotice,
+  SIGNED_OUT_EVERYWHERE_PATH,
+  withoutNoticeParam,
+} from "./ended-marker";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -29,6 +39,25 @@ describe("the sign-in page's notice", () => {
     expect(signInNotice("", `${SESSION_ENDED_COOKIE}=1`)).toBe("ended");
     expect(signInNotice("", `theme=dark; ${SESSION_ENDED_COOKIE}=1; other=x`)).toBe("ended");
     expect(signInNotice("?signed_out=everywhere", `${SESSION_ENDED_COOKIE}=1`)).toBe("everywhere");
+  });
+
+  // USE-105: from a cookie only, never from the address, so a link anyone can make never says the account is deleted.
+  it("is the deleted line only for the deleted marker's exact values, which win over the ended line and the done line", () => {
+    expect(signInNotice("", `${ACCOUNT_DELETED_COOKIE}=1`)).toBe("deleted");
+    expect(signInNotice("", `theme=dark; ${ACCOUNT_DELETED_COOKIE}=unconfirmed`)).toBe("maybe_deleted");
+    expect(signInNotice("?signed_out=everywhere", `${SESSION_ENDED_COOKIE}=1; ${ACCOUNT_DELETED_COOKIE}=1`)).toBe("deleted");
+    for (const search of ["?deleted=1", "?signed_out=deleted", "?account=deleted", `?${ACCOUNT_DELETED_COOKIE}=1`]) expect(signInNotice(search, ""), search).toBeNull();
+    for (const cookie of [`${ACCOUNT_DELETED_COOKIE}=0`, `${ACCOUNT_DELETED_COOKIE}=`, `x${ACCOUNT_DELETED_COOKIE}=1`, `${ACCOUNT_DELETED_COOKIE}=11`, `${ACCOUNT_DELETED_COOKIE}=Unconfirmed`]) {
+      expect(deletedMarker(cookie), cookie).toBeNull();
+    }
+    // A Google notice answers what was just pressed, and still wins.
+    expect(signInNotice("?google=failed", `${ACCOUNT_DELETED_COOKIE}=1`)).toBe("failed");
+  });
+
+  it("keeps the deleted marker as short-lived as the ended one, and readable by the page that removes it", () => {
+    expect(ACCOUNT_DELETED_COOKIE_OPTIONS).toEqual(SESSION_ENDED_COOKIE_OPTIONS);
+    expect(ACCOUNT_DELETED_COOKIE_OPTIONS.maxAge).toBe(600);
+    expect(ACCOUNT_DELETED_COOKIE_OPTIONS.httpOnly).toBe(false);
   });
 
   it("does not take a look-alike cookie for the marker", () => {
@@ -96,6 +125,17 @@ describe("the marker's name in each mode", () => {
     }
   });
 
+  it("names the deleted marker the same way (USE-105): __Host- in production, and only that name counts", async () => {
+    const production = await markerIn("production");
+    expect(production.ACCOUNT_DELETED_COOKIE).toBe("__Host-tuckaway-account-deleted");
+    expect(production.signInNotice("", "__Host-tuckaway-account-deleted=1")).toBe("deleted");
+    for (const cookie of ["tuckaway-account-deleted=1", "%5F%5FHost-tuckaway-account-deleted=1", "__host-tuckaway-account-deleted=1"]) {
+      expect(production.signInNotice("", cookie), cookie).toBeNull();
+    }
+    const development = await markerIn("development");
+    expect(development.ACCOUNT_DELETED_COOKIE).toBe("tuckaway-account-deleted");
+  });
+
   it("in development, reads only the plain name", async () => {
     const { hasEndedMarker } = await markerIn("development");
     expect(hasEndedMarker("tuckaway-session-ended=1")).toBe(true);
@@ -137,6 +177,22 @@ describe("takeSignInNotice", () => {
     expect(replaced).toEqual(["/sign-in?next=%2Fsettings"]);
     expect(doc.cookie).toBe(`${SESSION_ENDED_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax`);
     expect(signInNoticeOnce()).toBe("failed");
+  });
+
+  // USE-105: the deleted line, read once, and the cookie gone so a reload shows the plain page.
+  it("takes the deleted marker once and deletes it", async () => {
+    const { doc } = page("", `${ACCOUNT_DELETED_COOKIE}=1`);
+    const { signInNoticeOnce, takeSignInNotice } = await import("./ended-marker");
+    expect(signInNoticeOnce()).toBe("deleted");
+    expect(takeSignInNotice()).toEqual({ notice: "deleted", ended: false });
+    expect(doc.cookie).toBe(`${ACCOUNT_DELETED_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax`);
+  });
+
+  it("is set by the delete page after a lost reply as the unconfirmed value, for ten minutes", async () => {
+    const { doc } = page("", "");
+    const { markMaybeDeleted } = await import("./ended-marker");
+    markMaybeDeleted();
+    expect(doc.cookie).toBe(`${ACCOUNT_DELETED_COOKIE}=unconfirmed; Path=/; Max-Age=600; SameSite=Lax`);
   });
 
   it("reports no ended marker when there is none", async () => {

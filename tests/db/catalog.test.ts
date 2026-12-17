@@ -304,6 +304,8 @@ describe("the rest of the schema", () => {
     // USE-134: the account's own content key, made once, for auth.uid() only (tests/db/account-keys.test.ts).
     { name: "create_account_key", arguments: "p_kek_id text, p_wrapped bytea", definer: true },
     { name: "delete_item", arguments: "p_item_id uuid", definer: true },
+    // USE-105: deletes the caller's own account, after an email code from the last 10 minutes (tests/db/delete-account.test.ts).
+    { name: "delete_own_account", arguments: "", definer: true },
     { name: "import_backlog", arguments: "", definer: false },
     { name: "my_limits", arguments: "", definer: true },
     { name: "record_export_images", arguments: "p_count integer, p_cap integer", definer: true },

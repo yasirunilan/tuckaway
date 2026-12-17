@@ -12,6 +12,13 @@
 //   neither can make a device clear its import records (USE-70, threat 185).
 //   Under `next dev` it has no prefix. Whether an ended session clears them
 //   is awaiting the owner's decision (USE-48, question 2).
+// - "deleted": this browser deleted its account (USE-105) and the server
+//   confirmed it. The server function that deleted it sets a short-lived
+//   cookie on its reply, so a link anyone can make never shows "Your account
+//   is deleted." (docs/DESIGN.md, "Delete your account", assumption A6).
+// - "maybe_deleted": the reply to "Delete account" was lost and the session
+//   is gone. The page sets the same cookie with another value from its own
+//   script; a link cannot set it either.
 //
 // Each is read once, when the page loads, and then removed: the address loses
 // its parameter and the cookie is deleted, so a reload shows the plain page.
@@ -24,20 +31,37 @@ export const SESSION_ENDED_COOKIE = hostCookieName("tuckaway-session-ended", SEC
 /** Ten minutes: long enough for the redirect to sign-in, short enough not to greet a later visit. */
 export const SESSION_ENDED_COOKIE_OPTIONS = { path: "/", maxAge: 600, sameSite: "lax", httpOnly: false, secure: SECURE_COOKIES } as const;
 
+export const ACCOUNT_DELETED_COOKIE = hostCookieName("tuckaway-account-deleted", SECURE_COOKIES);
+/** As the ended marker: ten minutes, and readable by the sign-in page's script, which removes it. */
+export const ACCOUNT_DELETED_COOKIE_OPTIONS = SESSION_ENDED_COOKIE_OPTIONS;
+/** The deleted marker's two values: set by the server after a confirmed deletion, and by the delete page after a lost reply. */
+export const ACCOUNT_DELETED_VALUES = { deleted: "1", maybe_deleted: "unconfirmed" } as const;
+
 export const SIGNED_OUT_PARAM = "signed_out";
 export const SIGNED_OUT_EVERYWHERE = "everywhere";
 /** Where "Sign out everywhere" lands after a confirmed `ok`. */
 export const SIGNED_OUT_EVERYWHERE_PATH = `/sign-in?${SIGNED_OUT_PARAM}=${SIGNED_OUT_EVERYWHERE}`;
 
 /**
- * The line above "Sign in": USE-48's two, or one of the three after a Google
- * sign-in that did not finish (USE-119, `?google=…`, words in google.ts).
+ * The line above "Sign in": USE-48's two, USE-105's two, or one of those
+ * after a Google sign-in that did not finish (USE-119, `?google=…`, words in
+ * google.ts).
  */
-export type SignInNotice = "everywhere" | "ended" | GoogleNotice | null;
+export type SignInNotice = "everywhere" | "ended" | "deleted" | "maybe_deleted" | GoogleNotice | null;
 
 /** Whether `cookie` (a `document.cookie` string) holds the ended marker. */
 export function hasEndedMarker(cookie: string): boolean {
   return cookie.split(";").some((part) => part.trim() === `${SESSION_ENDED_COOKIE}=1`);
+}
+
+/** Which deleted line `cookie` (a `document.cookie` string) asks for, if any. */
+export function deletedMarker(cookie: string): "deleted" | "maybe_deleted" | null {
+  for (const part of cookie.split(";")) {
+    const trimmed = part.trim();
+    if (trimmed === `${ACCOUNT_DELETED_COOKIE}=${ACCOUNT_DELETED_VALUES.deleted}`) return "deleted";
+    if (trimmed === `${ACCOUNT_DELETED_COOKIE}=${ACCOUNT_DELETED_VALUES.maybe_deleted}`) return "maybe_deleted";
+  }
+  return null;
 }
 
 /**
@@ -50,6 +74,9 @@ export function signInNotice(search: string, cookie: string): SignInNotice {
   const params = new URLSearchParams(search);
   const google = googleNoticeOf(params.get(GOOGLE_NOTICE_PARAM));
   if (google !== null) return google;
+  // Before "ended": the proxy may also have found this device's session gone.
+  const deleted = deletedMarker(cookie);
+  if (deleted !== null) return deleted;
   if (params.get(SIGNED_OUT_PARAM) === SIGNED_OUT_EVERYWHERE) return "everywhere";
   return hasEndedMarker(cookie) ? "ended" : null;
 }
@@ -71,6 +98,20 @@ export function withoutNoticeParam(search: string): string | null {
  */
 export function endedMarkerDeletion(): string {
   return `${SESSION_ENDED_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax${SECURE_COOKIES ? "; Secure" : ""}`;
+}
+
+/** The same for the deleted marker. */
+export function deletedMarkerDeletion(): string {
+  return `${ACCOUNT_DELETED_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax${SECURE_COOKIES ? "; Secure" : ""}`;
+}
+
+/**
+ * The delete page's marker after a "Delete account" whose reply was lost and
+ * whose session is gone: the sign-in page then says the account may have
+ * been deleted. In the browser only.
+ */
+export function markMaybeDeleted(): void {
+  document.cookie = `${ACCOUNT_DELETED_COOKIE}=${ACCOUNT_DELETED_VALUES.maybe_deleted}; Path=/; Max-Age=${ACCOUNT_DELETED_COOKIE_OPTIONS.maxAge}; SameSite=Lax${SECURE_COOKIES ? "; Secure" : ""}`;
 }
 
 let read: { notice: SignInNotice; ended: boolean } | null = null;
@@ -101,6 +142,7 @@ export function signInNoticeOnce(): SignInNotice {
 export function takeSignInNotice(): { notice: SignInNotice; ended: boolean } {
   const found = readOnce();
   if (hasEndedMarker(document.cookie)) document.cookie = endedMarkerDeletion();
+  if (deletedMarker(document.cookie) !== null) document.cookie = deletedMarkerDeletion();
   const search = withoutNoticeParam(window.location.search);
   if (search !== null) window.history.replaceState(window.history.state, "", `${window.location.pathname}${search}${window.location.hash}`);
   return found;

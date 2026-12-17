@@ -3,7 +3,8 @@ import type { SignInNotice } from "@/lib/auth/ended-marker";
 import { GOOGLE_NOTICES } from "@/lib/auth/google";
 
 // The line above "Sign in" after a sign-out from elsewhere or everywhere
-// (USE-48, docs/DESIGN.md "After signing out everywhere"), or after a Google
+// (USE-48, docs/DESIGN.md "After signing out everywhere"), after deleting the
+// account (USE-105, "Delete your account", section 3), or after a Google
 // sign-in that did not finish (USE-119, "Notices after Google"). No box, no
 // close button. Only a failed Google sign-in is in `danger`: being signed
 // out, cancelling, and an address with no account are not errors.
@@ -23,6 +24,17 @@ const LINES: Record<Exclude<SignInNotice, null>, Line> = {
     // "expect", not "do" (USE-49): turning the authenticator app on elsewhere
     // signs this device out too, and the owner did do that.
     second: "Sign in again to continue. If you didn't expect this, sign in and check your capture tokens in Settings.",
+    icon: "info",
+  },
+  // USE-105: after "Delete account", confirmed by the server, or not known because the reply was lost.
+  deleted: {
+    first: "Your account is deleted.",
+    second: "Its images are removed from storage within about a day. Every device is signed out.",
+    icon: "done",
+  },
+  maybe_deleted: {
+    first: "You're signed out.",
+    second: "Your account may have been deleted just before the connection was lost. If you sign in and it wasn't, Delete account is still in Settings.",
     icon: "info",
   },
   no_account: { ...GOOGLE_NOTICES.no_account, icon: "info" },

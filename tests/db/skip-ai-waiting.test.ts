@@ -852,6 +852,8 @@ describe("the catalog", () => {
        where n.nspname in ('public', 'private') and p.prosrc ~ 'public\.user_settings'
        order by 1`;
     expect(readers.map((row) => ({ ...row }))).toEqual([
+      // Deleting an account (USE-105) locks the settings row before it takes the account's lock, exclusive, as a change does.
+      { name: "private.delete_account_now", locks: true },
       { name: "private.imports_before_insert", locks: true },
       { name: "private.items_before_insert", locks: true },
       // The owner's stop of an account (USE-116) turns the setting on as the

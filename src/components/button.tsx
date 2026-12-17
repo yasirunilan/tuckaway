@@ -15,7 +15,8 @@ const VARIANTS = {
   // The confirming button of an action that cannot be undone. Only ever inside a confirmation.
   danger:
     "min-h-[3.25rem] w-full rounded-control bg-danger px-4 text-body font-medium text-background hover:bg-[color-mix(in_srgb,var(--danger)_88%,var(--foreground))] active:bg-[color-mix(in_srgb,var(--danger)_88%,var(--foreground))]",
-  // Opens that confirmation: "Delete item" at the end of the item page, and nowhere else.
+  // Opens that confirmation: "Delete item" at the end of the item page, and
+  // "Delete account" at the end of Settings (USE-105, a link to its page).
   "outlined-danger":
     "inline-flex min-h-12 items-center gap-2 rounded-control border border-border-strong px-4 text-body-sm font-medium text-danger hover:bg-sunken active:bg-sunken",
 } as const;
@@ -27,6 +28,7 @@ export const TEXT_LINK = `inline-flex items-center ${VARIANTS.text} ${FOCUS}`;
 export const BUTTON_LINK = {
   primary: `flex items-center justify-center text-center ${VARIANTS.primary} ${FOCUS}`,
   outlined: `flex items-center justify-center text-center ${VARIANTS.outlined} ${FOCUS}`,
+  "outlined-danger": `${VARIANTS["outlined-danger"]} ${FOCUS}`,
 } as const;
 
 type ButtonProps = ComponentProps<"button"> & { variant: keyof typeof VARIANTS };
