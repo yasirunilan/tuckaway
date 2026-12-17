@@ -126,6 +126,12 @@ export type ItemPage = {
    * notice (USE-100). Null when they could not be read: no notice is shown.
    */
   budget: BudgetStatus | null;
+  /**
+   * The account's image allowance as the server saw it (USE-166), for an
+   * image waiting to be read and the lines before "Try again" and "Analyze
+   * this". Null when it could not be read: nothing about it is shown.
+   */
+  dataBudget: DataBudget | null;
   /** When the page was read: the notice's first render needs the time. */
   loadedAt: number;
 };
@@ -140,24 +146,25 @@ export async function loadItemPage(id: unknown): Promise<ItemPage> {
   try {
     const supabase = await createClient();
     // Read beside the item. Neither throws: null when it could not be read.
-    const [row, setting, budget] = await Promise.all([
+    const [row, setting, budget, dataBudget] = await Promise.all([
       loadItem(supabase, user.id, id),
       readSkipAiByDefault(supabase, user.id),
       readOwnBudgetStatus(supabase, Date.now()),
+      readDataBudget(supabase),
     ]);
     const retryPaused = setting === null ? null : setting.skipAiByDefault;
-    if (!row) return { owner: user.id, result: "not_found", retryPaused, budget: null, loadedAt: Date.now() };
+    if (!row) return { owner: user.id, result: "not_found", retryPaused, budget: null, dataBudget: null, loadedAt: Date.now() };
     // Sealed fields are opened with the account's key, read only when the
     // item holds one. One that can't be read gives the fixed state, and the
     // rest of the page loads; a key that can't be read at all is a failed read.
     const opened = await openItem(row, readKeyOnce(supabase, user.id), itemsDeps.log);
     const result = isUnreadable(opened) ? unreadableItemDetail(row) : toItemDetail(opened, user.id);
-    return { owner: user.id, result, retryPaused, budget, loadedAt: Date.now() };
+    return { owner: user.id, result, retryPaused, budget, dataBudget, loadedAt: Date.now() };
   } catch (error) {
     // Only a failed read becomes the error screen. The framework's own
     // signals must pass through.
     if (!(error instanceof ItemsBackendError)) throw error;
     await signInIfEnded();
-    return { owner: user.id, result: "failed", retryPaused: null, budget: null, loadedAt: Date.now() };
+    return { owner: user.id, result: "failed", retryPaused: null, budget: null, dataBudget: null, loadedAt: Date.now() };
   }
 }
