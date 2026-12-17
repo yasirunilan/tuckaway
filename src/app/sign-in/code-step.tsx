@@ -195,7 +195,7 @@ function AnswerLine({ answer }: { answer: RefusedAnswer }) {
   return (
     <p className={`mt-2 flex items-start gap-2 text-label ${look}`}>
       <Icon className="mt-0.5" />
-      <span>{answer.text}</span>
+      <span className="min-w-0 wrap-break-word">{answer.text}</span>
     </p>
   );
 }
