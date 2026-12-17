@@ -9,6 +9,7 @@ import type { SignUpSettings } from "@/lib/auth/sign-up-settings";
 import { DEFAULT_REQUEST_LIMITS } from "@/lib/limits/requests";
 import { createQueue, type CapacityCheckArgs } from "@/lib/worker/queue";
 
+import { NO_EMAIL_SHARE, readEmailShare, setEmailShare, type EmailShare } from "./email-share";
 import { admin, anon, createAccount, createUserWithData, deleteAccount, deleteUser, parkQueuedJobs, PNG, signInWithCode, type TestUser } from "./helpers";
 import { storeSealedImage } from "./sealed-files";
 
@@ -43,8 +44,14 @@ let b: TestUser;
 const made: string[] = [];
 let limits: { items_max: number; items_per_day: number; files_bytes_max: string; accounts_max: number };
 let countingFrom: string;
+let emailShare: EmailShare | undefined;
 
 beforeAll(async () => {
+  // Every sign-in here, the test helpers' included, counts against new
+  // accounts' share of the sign-in emails (USE-104), which would answer
+  // full_hour where these tests expect open. Set out of the way, put back after.
+  emailShare = await readEmailShare(sql);
+  await setEmailShare(sql, NO_EMAIL_SHARE);
   [limits] = (await sql`select items_max, items_per_day, files_bytes_max::text, accounts_max from private.account_limits()`) as unknown as [typeof limits];
   // The stack was just reset, so the push is today, and no count can be kept under an earlier cycle than
   // yesterday's. Most tests here are of a project long past its push, where cycle_day alone gives the cycle:
@@ -66,6 +73,7 @@ afterAll(async () => {
   try {
     await sql`update private.capacity set closed_at = null, closed_for = null, cycle_day = 1, counting_from = ${countingFrom}::date`;
     await setAccountsMax(limits.accounts_max);
+    if (emailShare) await setEmailShare(sql, emailShare);
     await deleteUser(a);
     await deleteUser(b);
     for (const id of made) await deleteAccount(id);

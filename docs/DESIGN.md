@@ -627,11 +627,11 @@ Designed on 16 December 2026 against main at `73d550e`. No Stitch render. The cr
 
 | Variant | What shows | Verdict |
 | -- | -- | -- |
-| A. A link under the sign-in form opens a create-account step | Sign-in as today, plus one line. The new step has the email field, the agreement box and "Send code" | **Taken.** Existing users see one more line and press nothing more. "Closed" and "full today" are said to everyone on this step, and sign-in is never touched by them |
+| A. A link under the sign-in form opens a create-account step | Sign-in as today, plus one line. The new step has the email field, the agreement box and "Send code" | **Taken.** Existing users see one more line and press nothing more. "Closed" and "full for now" are said to everyone on this step, and sign-in is never touched by them |
 | B. One email step for both, with the agreement box always shown | The box on every sign-in | Not taken. It adds a tick to every sign-in, which the issue rules out. "Sign-ups are closed" could not be said on it without stopping existing users too |
 | C. A first screen with two buttons, "Sign in" and "Create an account" | A choice before any field | Not taken. It adds a screen and a tap to every sign-in |
 
-* **The same reply for every address.** After "Send code" the step shows the same code step whatever address was typed: a new one, one with an account, or one the bot check turned away (threat 37). Only states that are the same for everyone differ: closed, full for today, and a request that never got through.
+* **The same reply for every address.** After "Send code" the step shows the same code step whatever address was typed: a new one, one with an account, or one the bot check turned away (threat 37). Only states that are the same for everyone differ: closed, full for now, the bot check's refusal, and a request that never got through.
 * **Agreeing is a box the person ticks.** It is never ticked for them, and pressing "Send code" is not taken as agreeing (owner question 1). The links to the terms and the privacy policy sit on their own line under the box, not inside its label, so a tap meant for the box never opens a page. A screen reader also hears the box's name without two links in it.
 * **Closed is said before anything is typed.** The setting is the same for everyone, so the step says so as soon as it opens.
 * **While sign-ups are closed, sign-in shows no "Create an account"** (owner question 4). Sign-in then looks as it does today. The create-account address still works and shows "Sign-ups are closed", for anyone who follows an old link.
@@ -698,8 +698,8 @@ Space toggles it. It is never ticked for the person, by default or from a stored
 | Both | Both errors. Focus goes to the field |
 | Any answer from the sign-in service, for any address | The code step (section 5). Nothing on it changes with the answer. This covers a code sent, an address that already has an account, a request the bot check turned away, a request within the minute and any other refusal |
 | Sign-ups closed | The closed view (section 7) replaces the step |
-| Full for today (USE-104) | The full-today view (section 7) replaces the step |
-| Too many requests from this network (USE-103) | Whatever USE-103 designs for the sign-in step, in the same place and words |
+| Full for now (USE-104): `full_hour`, `full_day`, `full_month` | The full view (section 7) replaces the step. The same for every address |
+| The bot check refused, or too many requests from this network (USE-103) | Field error: "Tuckaway couldn't send a code just now. Wait a few minutes, then try again." In the place and style of "Something went wrong", with focus on the field (designer, 16 December 2026). Its own reply, not `failed` |
 | No usable answer | Field error: "Something went wrong. Check your connection and try again.", as on sign-in |
 
 ### 5. The code step on this path
@@ -729,21 +729,37 @@ It is the sign-in code step (USE-12, USE-31 and USE-119), with these differences
 | An existing account with the authenticator app on | The app-code step, as after sign-in |
 | Sign-ups closed after the code was sent, for an address with no account | The closed view. This may differ by address, because whoever entered the code has just shown the address is theirs (for the architect to confirm against threat 37). **Words and style (designer, 16 December 2026):** the architect confirmed it, and added that the code is not used up, so it still works for its 10 minutes if a place opens; the words don't promise that, as the closed view promises nothing. So the code step stays, and the answer shows under the code field. The app knows only that the sign-in service answered 500 while sign-ups were full or closed, so an existing account that meets a passing failure then gets the same words, and they hold for both: "Tuckaway couldn't sign you in just now. If you already have an account, try the same code again. If you're new, Tuckaway isn't taking new accounts right now." Drawn as the field's other answers are, not as a paragraph: a 16px info-circle icon (hidden from screen readers), top-aligned with the first line, then 8px, then the text in `label` size, weight 400, `foreground` (the busy notice's layout with the info icon and `foreground`). Not an error: no `danger`, the field's border unchanged and not marked invalid; announced by the field's alert region, and focus goes to "Continue". |
 
-### 7. Sign-ups closed, and full for today
+### 7. Sign-ups closed, and full for now
 
-Each view replaces the heading and everything below it. The wordmark and the tagline stay. The layout: heading (`h1`); 16px; paragraph, `body-sm` `foreground`; 24px; "Sign in", **Button, primary**, full width, a link to the sign-in email step with `next` kept.
+Each view replaces the heading and everything below it. The wordmark and the tagline stay. The layout: heading (`h1`); 16px; paragraph, `body-sm` `foreground`; 24px; "Sign in", **Button, primary**, full width, a link to the sign-in email step with `next` kept. The full view uses the closed view's layout and parts.
 
-| Element | Sign-ups closed | Full for today (USE-104: provisional, its issue owns these words) |
+| Element | Sign-ups closed (`closed`, `full`) | Full for now (`full_hour`, `full_day`, `full_month`; USE-104, designer, 16 December 2026) |
 | -- | -- | -- |
-| Heading | Sign-ups are closed | No new accounts today |
-| Paragraph | Tuckaway isn't taking new accounts right now. If you already have an account, sign in as usual. | Tuckaway has taken all the new accounts it can for today. Try again from {time}. If you already have an account, sign in as usual. |
+| Heading | Sign-ups are closed | Sign-ups are full for now |
+| Paragraph | Tuckaway isn't taking new accounts right now. If you already have an account, sign in as usual. | Tuckaway can't take more new accounts at the moment. {When} If you already have an account, sign in as usual. |
 | Button | Sign in | Sign in |
 
-* **When it shows.** When the page is drawn while sign-ups are closed, or full for the day. Also when "Send code" or "Continue" is answered that way while the page is open. It is the same for every address, typed or not.
-* **The owner's switch and the account cap (USE-108) both show "Sign-ups are closed."** The words name neither, and say nothing about when it opens.
-* `{time}` follows the Limits rules: "01:00 tomorrow", in the browser's time zone and clock style, from the server's reset time. When the reply carries no time: "Try again tomorrow."
+{When}, by the reply's reason:
+
+| Reason | {When} | When `resetsAt` is missing, can't be read, or isn't later than the browser's clock |
+| -- | -- | -- |
+| `full_hour` | Try again in about an hour. | The same |
+| `full_day` | Try again after {time}. For example "05:30 tomorrow" or "05:30 today" | Try again tomorrow. |
+| `full_month` | Try again after {time}. For example "05:30 tomorrow", or "05:30 on 1 January" when it is further away | Try again next month. |
+
+* **When they show.** The closed view shows when the page is drawn while sign-ups are closed or the accounts are full, and when "Send code" or "Continue" is answered that way while the page is open. A full view shows only when "Send code" is answered with one of the three reasons. The page itself is drawn from the settings alone, so it never opens on a full view. Both are the same for every address, typed or not.
+* **The owner's switch, the account cap (USE-106) and USE-108's latch show "Sign-ups are closed".** The words name none of them and say nothing about when it opens. The server answers these first, so a full view never shows while sign-ups are closed or the cap is reached.
+* **One heading for the three full states.** Which limit was reached doesn't help the reader. The heading has no "today" or "this month": the limits run on UTC, so a calendar word there can contradict the local time under it.
+* **"After", not "from".** Unlike Limits, another limit can still apply at that moment, so the words say when to try and don't promise that sign-up opens.
+* **`{time}` for `full_hour`:** none. The hour is a rolling 60 minutes, so it can open sooner or stay full longer; "in about an hour" holds either way.
+* **`{time}` for `full_day`:** `localTime(resetsAt, now)`, by the Limits rules: the browser's time zone and clock style ("5:30 AM tomorrow" in a 12-hour locale), "today" or "tomorrow" from the browser's calendar, never "midnight", never UTC. Check `resetsAt` before calling it: `localTime` returns "tomorrow" for an unreadable time, which would read "after tomorrow".
+* **`{time}` for `full_month`:** `localDateTime(resetsAt, now)` in `src/lib/limits/limits.ts`. Today or tomorrow by the browser's calendar: `localTime`'s form. Otherwise "{time} on {date}": the time as `localTime` writes it, and the date as `Intl.DateTimeFormat(locale, { day: "numeric", month: "long" })` gives it, so "05:30 on 1 January" (en-GB) or "7:00 PM on December 31" (en-US). No weekday, no year, and the month always spelled out.
+* **Drawn in the browser only.** A full view appears after the reply, in the browser, so the time is always local. If a full view is ever drawn on the server, it uses the fallback sentence, never a time worked out on the server.
+* **No number, no limit and no count,** in the words or anywhere on the page.
 * No icon and no `danger`. Nothing is broken, and the words carry it.
 * The typed address is dropped when a view replaces the form.
+* **The code step has no full answer.** "Send a new code" isn't gated by the state, and "Continue" counts only `full` and `closed` as no room (section 6). "Change" and then "Send code" can meet a full state, and then show its view.
+* **At 320px and 200% text** the full view's heading takes about three lines and its paragraph about ten (eleven with a month date). The page scrolls down; nothing scrolls sideways.
 
 ### 8. Focus and announcements
 
@@ -765,10 +781,10 @@ Each view replaces the heading and everything below it. The wordmark and the tag
 
 * Existing users' sign-in has no box, no extra screen and no extra press. Its only change is the "New to Tuckaway?" line, shown while sign-ups are open.
 * The box is never ticked for the person, and the links are not inside its label.
-* Every address gets the same code step after "Send code". Only closed, full today and "never got through" differ, and these are the same for everyone.
+* Every address gets the same code step after "Send code". Only closed, full for now, the bot check's refusal and "never got through" differ, and these are the same for everyone.
 * "Look in your email for a code from Tuckaway", never "a code is on its way" or "we sent".
 * "Continue" on this path's code step, never "Create account".
-* The closed view names no reason and no date.
+* The closed view names no reason and no date. The full view names no number and no limit, and says "after", never "from".
 * No address in a URL, an announcement or an attribute.
 
 ### 11. For the architect and developer (USE-106): what the screens assume from the server
@@ -776,7 +792,7 @@ Each view replaces the heading and everything below it. The wordmark and the tag
 * **A1.** One deployment setting says whether sign-ups are open. The sign-in page and the create step are drawn knowing it. Nothing per address is known before the code is entered.
 * **A2.** "Send code" on the create path gives the same reply for every address. Recommended: an address that already has an account gets its usual sign-in code and lands in its own account after "Continue". If instead it gets no code, add this line under the spam line, for everyone: "Already have an account with this address? No code is sent for it here. Sign in instead."
 * **A3.** No account is usable, listed or counted before its code is entered. If the account is made when the code is sent, it holds nothing and goes if it is never confirmed.
-* **A4.** The answers named in sections 4 and 6 exist as distinct answers: `closed`, `full_today` (USE-104), the box refused, and "never got through". Every other answer to "Send code" reads as sent.
+* **A4.** The answers named in sections 4 and 6 exist as distinct answers: `closed`, `full_hour`, `full_day` and `full_month` (USE-104), each with `resetsAt`, the box refused, and "never got through". Every other answer to "Send code" reads as sent.
 * **A5.** The terms and privacy policy addresses are deployment settings (USE-99). The create path is offered only when both are set. The server records that the box was ticked, with the date of the terms and policy versions agreed to. The screen shows none of this.
 * **A6.** Any USE-103 bot check is invisible for most people. If it ever shows something, it goes in the place given in section 2.
 * **A7.** The email is the existing sign-in email, word for word (`magic_link.html`). If the chosen mechanism sends the "Confirm signup" template instead, that template gets the sign-in email's subject and words.
