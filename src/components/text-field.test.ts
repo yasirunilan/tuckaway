@@ -40,13 +40,20 @@ describe("TextField", () => {
     expect(html).toContain("border border-border-strong");
   });
 
+  // USE-103: "…allow challenges.cloudflare.com." at 320px with 200% text
+  // widened the page by about 100px before the words could wrap mid-word.
+  it.each(["error", "refusal", "notice", "info"] as const)("lets a long word in its %s wrap instead of widening the page", (kind) => {
+    const html = draw({ [kind]: "If a content blocker is on, allow challenges.cloudflare.com." });
+    expect(html).toContain('<span class="min-w-0 wrap-break-word">If a content blocker is on, allow challenges.cloudflare.com.</span>');
+  });
+
   // USE-106: no room for a new account is no error, but it is the answer to
   // "Continue", so it is drawn as a notice is: an icon and `label` text, here
   // the info icon in the text colour (the designer, 16 December 2026).
   it("shows info with the info icon in the text colour, and leaves the field valid with its usual border", () => {
     const html = draw({ info: "Tuckaway couldn't sign you in just now.", helper: "A helper" });
     expect(html).toContain(
-      `<div id="code-note" role="alert" class="mt-2 empty:hidden"><p class="flex items-start gap-2 text-label text-foreground">${renderToStaticMarkup(createElement(InfoIcon, { className: "mt-0.5" }))}<span>Tuckaway couldn&#x27;t sign you in just now.</span></p></div>`,
+      `<div id="code-note" role="alert" class="mt-2 empty:hidden"><p class="flex items-start gap-2 text-label text-foreground">${renderToStaticMarkup(createElement(InfoIcon, { className: "mt-0.5" }))}<span class="min-w-0 wrap-break-word">Tuckaway couldn&#x27;t sign you in just now.</span></p></div>`,
     );
     // 16px, and hidden from screen readers: the words carry the meaning.
     expect(html).toMatch(/<svg width="16" height="16" [^>]*aria-hidden="true"/);

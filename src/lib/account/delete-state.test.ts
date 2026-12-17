@@ -93,11 +93,37 @@ describe("Email me a code", () => {
 
   it.each([
     ["the hour's emails used up", status(429, { error_code: "over_email_send_rate_limit", msg: "Email rate limit exceeded" })],
-    ["the address's own limit", status(429, { error_code: "over_request_rate_limit", msg: "Request rate limit reached" })],
     ["a reply that is not JSON", async () => new Response("busy", { status: 429 })],
-  ])("is busy for %s", async (_name, otp) => {
+  ])("is busy for %s, read after the address, so the security check's words never replace it", async (_name, otp) => {
     const { fetcher } = service(status(200), otp);
     expect(await sendDeleteCode(EMAIL, OWNER, { fetcher })).toEqual({ sent: false, problem: "busy" });
+  });
+
+  // USE-103: both refusals the service makes before it reads the address.
+  it.each([
+    ["the network address's own limit", status(429, { error_code: "over_request_rate_limit", msg: "Request rate limit reached" })],
+    ["a failed security check", status(400, { code: 400, error_code: "captcha_failed", msg: "captcha protection: request disallowed (no captcha response)" })],
+  ])("is busy, refused before the address, for %s", async (_name, otp) => {
+    const { fetcher } = service(status(200), otp);
+    expect(await sendDeleteCode(EMAIL, OWNER, { fetcher, captchaToken: "a-token" })).toEqual({ sent: false, problem: "busy", beforeAddress: true });
+  });
+
+  it.each([
+    ["another 400", status(400, { error_code: "validation_failed" })],
+    ["a 400 that is not JSON", async () => new Response("bad", { status: 400 })],
+  ])("is still a server error for %s", async (_name, otp) => {
+    const { fetcher } = service(status(200), otp);
+    expect(await sendDeleteCode(EMAIL, OWNER, { fetcher })).toEqual({ sent: false, problem: "server_error" });
+  });
+
+  it("sends the security check's token in the body when there is one (USE-103), and leaves the key out when there is none", async () => {
+    const withToken = service(status(200), status(200));
+    await sendDeleteCode(EMAIL, OWNER, { fetcher: withToken.fetcher, captchaToken: "a-token" });
+    expect(JSON.parse(String(withToken.sent[1].init.body))).toEqual({ email: EMAIL, create_user: false, gotrue_meta_security: { captcha_token: "a-token" } });
+
+    const without = service(status(200), status(200));
+    await sendDeleteCode(EMAIL, OWNER, { fetcher: without.fetcher, captchaToken: undefined });
+    expect(JSON.parse(String(without.sent[1].init.body))).not.toHaveProperty("gotrue_meta_security");
   });
 
   it.each([

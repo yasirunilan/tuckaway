@@ -180,8 +180,15 @@ export async function checkSession(fetcher: Fetcher, owner: string): Promise<Ses
 // "Email me a code"
 // ---------------------------------------------------------------------------
 
-/** `withinMinute`: nothing new was sent, because a code went to the address less than a minute ago. */
-export type SendAnswer = { sent: true; waitSeconds: number; withinMinute?: true } | { sent: false; problem: SendProblem | "account_changed" };
+/**
+ * `withinMinute`: nothing new was sent, because a code went to the address
+ * less than a minute ago. `beforeAddress`: the sign-in service refused before
+ * it read the address, for the security check (USE-103) or the network
+ * address's limit, so the page may say why it had no token to send.
+ */
+export type SendAnswer =
+  | { sent: true; waitSeconds: number; withinMinute?: true }
+  | { sent: false; problem: SendProblem | "account_changed"; beforeAddress?: true };
 
 const WAIT_MESSAGE = /after (\d{1,3}) seconds?/;
 
@@ -195,12 +202,21 @@ const WAIT_MESSAGE = /after (\d{1,3}) seconds?/;
  * own, shown on the page, so it tells no one anything new (threat 37). A
  * code sent less than a minute ago answers `withinMinute` with the seconds
  * left, which the page counts down: on view 1 when that code was the one
- * this session signed in with, on the code view otherwise. Never throws.
+ * this session signed in with, on the code view otherwise.
+ *
+ * `captchaToken` is the page's security-check token (USE-103), sent for the
+ * sign-in service's own CAPTCHA. Both of that service's refusals made before
+ * it reads the address, `captcha_failed` and `over_request_rate_limit`, are
+ * `busy`. Never throws.
  */
 export async function sendDeleteCode(
   email: string,
   owner: string,
-  { fetcher = (input, init) => fetch(input, init), timeoutMs = TIMEOUT_MS }: { fetcher?: Fetcher; timeoutMs?: number } = {},
+  {
+    captchaToken,
+    fetcher = (input, init) => fetch(input, init),
+    timeoutMs = TIMEOUT_MS,
+  }: { captchaToken?: string; fetcher?: Fetcher; timeoutMs?: number } = {},
 ): Promise<SendAnswer> {
   const session = await checkSession(fetcher, owner);
   if (session === "signed_out" || session === "account_changed") return { sent: false, problem: session };
@@ -215,8 +231,14 @@ export async function sendDeleteCode(
     response = await fetcher(`${url.replace(/\/+$/, "")}/auth/v1/otp`, {
       method: "POST",
       headers: { apikey: publishableKey, "content-type": "application/json" },
-      // Never makes an account: the address is this account's own.
-      body: JSON.stringify({ email: address.data, create_user: false }),
+      // Never makes an account: the address is this account's own. Without a
+      // token the key is left out, and the service's CAPTCHA, once it is on,
+      // refuses the request with `captcha_failed`.
+      body: JSON.stringify({
+        email: address.data,
+        create_user: false,
+        ...(captchaToken === undefined ? {} : { gotrue_meta_security: { captcha_token: captchaToken } }),
+      }),
       credentials: "omit",
       cache: "no-store",
       signal: AbortSignal.timeout(timeoutMs),
@@ -233,8 +255,10 @@ export async function sendDeleteCode(
     // as the count ends would otherwise come a fraction too early, and be
     // told to wait again.
     if (seconds !== undefined) return { sent: true, waitSeconds: Math.min(RESEND_WAIT_SECONDS, Number(seconds) + 1), withinMinute: true };
+    if (body.error_code === "over_request_rate_limit") return { sent: false, problem: "busy", beforeAddress: true };
     return { sent: false, problem: "busy" };
   }
+  if (response.status === 400 && (await readJson(response)).error_code === "captcha_failed") return { sent: false, problem: "busy", beforeAddress: true };
   return { sent: false, problem: "server_error" };
 }
 

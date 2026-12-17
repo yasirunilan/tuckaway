@@ -21,8 +21,11 @@ import { AGREE_VALUE, EMAIL_SHARE_REASONS, SIGN_UP_HOLD_MS, type EmailShareReaso
 // 1. The caller: no Bearer header, and the app's own pages only.
 // 2. The switch (SIGN_UPS, with the terms settings). Closed answers before
 //    anything else is done: no database call, nothing read from the form.
-// 3. The bot check. USE-103's slot; it lets every request through until
-//    that issue fills it, and sign-ups must not be opened before then.
+// 3. The security check (USE-103, bot-check.ts): Cloudflare's answer about
+//    the Turnstile token in the form field `bot_token`, for the request's own
+//    host name. A refusal, or a throw, answers "later" at once. It runs
+//    after the switch, so a closed switch costs no call to Cloudflare, and
+//    before room, so a refused request learns nothing about room.
 // 4. Room: `sign_up_state()`, asked with the publishable key and no
 //    session. `open` goes on; `full` and `closed` are answered as they are,
 //    and so are `full_hour`, `full_day` and `full_month` (USE-104), with a
@@ -44,8 +47,11 @@ export type SignUpDeps = {
   /** The request's headers. */
   headers: () => Promise<Pick<Headers, "get">>;
   settings: () => SignUpSettings;
-  /** USE-103's bot check. True lets the request on. */
-  botCheck: () => Promise<boolean>;
+  /**
+   * USE-103's security check, with the page's token (or none) and the
+   * request's host name, from its `Origin`. True lets the request on.
+   */
+  botCheck: (token: string | undefined, hostname: string) => Promise<boolean>;
   /** `public.sign_up_state()`. May throw. */
   signUpState: () => Promise<unknown>;
   makeAccount: (email: string, termsVersion: string) => Promise<SignUpOutcome>;
@@ -55,6 +61,7 @@ export type SignUpDeps = {
 };
 
 const FAILED: SignUpReply = { step: "failed" };
+const LATER: SignUpReply = { step: "refused", reason: "later" };
 
 function field(formData: FormData, name: string): string | undefined {
   const value = formData.get(name);
@@ -73,6 +80,17 @@ async function room(deps: SignUpDeps): Promise<Room> {
   } catch {
     deps.log("Sign-up state check failed");
     return "closed";
+  }
+}
+
+/** Step 3. Step 1 has proved `Origin` is the app's own, so its host name is the app's. */
+async function passesBotCheck(formData: FormData, headers: Pick<Headers, "get">, deps: SignUpDeps): Promise<boolean> {
+  try {
+    const hostname = new URL(headers.get("origin") ?? "").hostname;
+    return (await deps.botCheck(field(formData, "bot_token"), hostname)) === true;
+  } catch {
+    deps.log("Sign-up bot check failed");
+    return false;
   }
 }
 
@@ -105,8 +123,9 @@ export async function runSignUp(formData: FormData, deps: SignUpDeps): Promise<S
   const settings = deps.settings();
   if (!settings.open) return { step: "refused", reason: "closed" };
 
-  // 3. The bot check (USE-103).
-  if (!(await deps.botCheck())) return FAILED;
+  // 3. The security check (USE-103). Only the token is read from the form,
+  // never the address.
+  if (!(await passesBotCheck(formData, headers, deps))) return LATER;
 
   // 4. Room.
   // Answered at once: nothing about the address has been read, so there is
@@ -142,15 +161,6 @@ export async function runSignUp(formData: FormData, deps: SignUpDeps): Promise<S
   if (elapsed < SIGN_UP_HOLD_MS) await deps.sleep(SIGN_UP_HOLD_MS - elapsed);
   else deps.log("Sign-up took longer than its hold");
   return reply;
-}
-
-/**
- * The bot check's slot until USE-103 fills it with its own check. It lets
- * every request through, so sign-ups must not be opened while it is this
- * (README, "Opening and closing sign-ups").
- */
-export async function noBotCheckYet(): Promise<boolean> {
-  return true;
 }
 
 /** `public.sign_up_state()`, asked as a visitor: the publishable key and no session. */

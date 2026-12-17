@@ -1,9 +1,12 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createElement, type ReactNode } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { CODE_SENT_MESSAGE, INVALID_EMAIL_MESSAGE, WRONG_CODE_MESSAGE } from "@/lib/auth/sign-in-state";
+import { CHECK_UNAVAILABLE_MESSAGE, CHECK_UNFINISHED_MESSAGE, CHECK_WAITING_MESSAGE } from "@/lib/auth/check-answers";
+import { CODE_SENT_MESSAGE, INVALID_EMAIL_MESSAGE, REQUEST_LATER_MESSAGE, WRONG_CODE_MESSAGE } from "@/lib/auth/sign-in-state";
+
+import { installFakeTurnstile, type FakeTurnstile } from "../../../tests/fake-turnstile";
 
 import { SignInForm } from "./sign-in-form";
 
@@ -50,7 +53,8 @@ describe("the sign-in form, a field in error", () => {
     await user.type(field, "not an address");
     // Pressing the button takes focus away from the field.
     await user.click(screen.getByRole("button", { name: "Send code" }));
-    expect(auth.requestCode).toHaveBeenCalledWith("not an address");
+    // An address the browser refuses takes no security-check token (USE-103).
+    expect(auth.requestCode).toHaveBeenCalledWith("not an address", { captchaToken: undefined });
     expectFieldInError(await screen.findByRole("textbox", { name: "Email" }), INVALID_EMAIL_MESSAGE);
   });
 
@@ -74,7 +78,9 @@ describe("the sign-in form, a field in error", () => {
 // USE-119's design review: the wait counts down as m:ss in tabular figures,
 // and only its end is announced.
 describe("the sign-in form, waiting to send a new code", () => {
-  it("shows 1:00 right after a request, disabled, in tabular figures, and announces nothing yet", async () => {
+  // Marked disabled, never disabled, so a button that keeps focus through a
+  // refused request keeps it through the wait that follows (USE-103).
+  it("shows 1:00 right after a request, marked disabled, in tabular figures, and announces nothing yet", async () => {
     auth.requestCode.mockResolvedValue({ step: "code", email: EMAIL, message: CODE_SENT_MESSAGE });
     const user = userEvent.setup();
     render(createElement(SignInForm, { next: "/" }));
@@ -83,7 +89,11 @@ describe("the sign-in form, waiting to send a new code", () => {
 
     const resend = await screen.findByRole("button", { name: /^Send a new code in \d:\d\d$/ });
     expect(resend.textContent).toMatch(/^Send a new code in (1:00|0:59)$/);
-    expect((resend as HTMLButtonElement).disabled).toBe(true);
+    expect(resend.getAttribute("aria-disabled")).toBe("true");
+    expect((resend as HTMLButtonElement).disabled).toBe(false);
+    // A press during the wait sends nothing.
+    await user.click(resend);
+    expect(auth.requestCode).toHaveBeenCalledTimes(1);
     expect(resend.className.split(/\s+/)).toContain("tabular-nums");
     expect(screen.getByRole("status").textContent).toBe("");
   });
@@ -124,5 +134,248 @@ describe("the sign-in form, the way to create an account", () => {
     expect(again.getAttribute("href")).not.toContain("example");
     const resend = screen.getByRole("button", { name: /^Send a new code/ });
     expect(resend.compareDocumentPosition(again) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});
+
+// USE-103: Cloudflare's widget, stood in for by tests/fake-turnstile.ts.
+describe("the sign-in form, the security check", () => {
+  const SITE_KEY = "1x00000000000000000000BB";
+
+  afterEach(() => {
+    delete window.turnstile;
+  });
+
+  async function toCodeStep(user: ReturnType<typeof userEvent.setup>) {
+    await user.type(screen.getByRole("textbox", { name: "Email" }), EMAIL);
+    await user.click(screen.getByRole("button", { name: "Send code" }));
+    return screen.findByRole("textbox", { name: "10-digit code" });
+  }
+
+  it("has no slot, and sends no token, without a site key", async () => {
+    auth.requestCode.mockResolvedValue({ step: "code", email: EMAIL, message: CODE_SENT_MESSAGE });
+    const fake = installFakeTurnstile({ tokens: ["never-used"] });
+    const user = userEvent.setup();
+    render(createElement(SignInForm, { next: "/" }));
+    await toCodeStep(user);
+    expect(fake.renders).toBe(0);
+    expect(auth.requestCode).toHaveBeenCalledWith(EMAIL, { captchaToken: undefined });
+  });
+
+  it("draws the widget once, with the sign-in action, in a slot between the field and Send code that takes no room or tab stop while hidden", async () => {
+    const fake = installFakeTurnstile();
+    render(createElement(SignInForm, { next: "/", checkSiteKey: SITE_KEY }));
+    await waitFor(() => expect(fake.renders).toBe(1));
+    expect(fake.options?.sitekey).toBe(SITE_KEY);
+    expect(fake.options?.action).toBe("sign_in");
+    const slot = fake.containers[0].parentElement!;
+    expect(slot.hasAttribute("inert")).toBe(true);
+    expect(slot.getAttribute("role")).toBeNull();
+    expect(slot.className.trim()).toBe("");
+    const field = screen.getByRole("textbox", { name: "Email" });
+    const send = screen.getByRole("button", { name: "Send code" });
+    expect(field.compareDocumentPosition(slot) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(slot.compareDocumentPosition(send) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("sends each code request with a fresh token, the widget reset after each, and keeps one widget from the email step to the code step", async () => {
+    auth.requestCode.mockResolvedValue({ step: "code", email: EMAIL, message: CODE_SENT_MESSAGE });
+    const fake = installFakeTurnstile({ tokens: ["token-1", "token-2"] });
+    const user = userEvent.setup();
+    render(createElement(SignInForm, { next: "/", checkSiteKey: SITE_KEY }));
+    await waitFor(() => expect(fake.renders).toBe(1));
+    const host = fake.containers[0];
+    await toCodeStep(user);
+    expect(auth.requestCode).toHaveBeenLastCalledWith(EMAIL, { captchaToken: "token-1" });
+    expect(fake.resets).toBe(1);
+
+    // The same widget, in the same element, now between Sign in and Send a new code.
+    expect(fake.renders).toBe(1);
+    expect(fake.removes).toBe(0);
+    expect(host.isConnected).toBe(true);
+    const signIn = screen.getByRole("button", { name: "Sign in" });
+    const resend = screen.getByRole("button", { name: /^Send a new code/ });
+    expect(signIn.compareDocumentPosition(host) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(host.compareDocumentPosition(resend) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61_000);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send a new code" }).getAttribute("aria-disabled")).toBeNull());
+    await user.click(screen.getByRole("button", { name: "Send a new code" }));
+    await waitFor(() => expect(auth.requestCode).toHaveBeenCalledTimes(2));
+    expect(auth.requestCode).toHaveBeenLastCalledWith(EMAIL, { captchaToken: "token-2" });
+    expect(fake.resets).toBe(2);
+    vi.restoreAllMocks();
+  });
+
+  it("takes no token for an address the browser refuses", async () => {
+    auth.requestCode.mockResolvedValue({ step: "email", error: INVALID_EMAIL_MESSAGE });
+    const fake = installFakeTurnstile({ tokens: ["kept"] });
+    const user = userEvent.setup();
+    render(createElement(SignInForm, { next: "/", checkSiteKey: SITE_KEY }));
+    await waitFor(() => expect(fake.renders).toBe(1));
+    await user.type(screen.getByRole("textbox", { name: "Email" }), "not an address");
+    await user.click(screen.getByRole("button", { name: "Send code" }));
+    await screen.findByText(INVALID_EMAIL_MESSAGE);
+    expect(auth.requestCode).toHaveBeenCalledWith("not an address", { captchaToken: undefined });
+    expect(fake.resets).toBe(0);
+  });
+
+  it.each([
+    ["a token was sent: later, as a notice", ["sent"], () => {}, REQUEST_LATER_MESSAGE, "text-pending"],
+    ["the check failed: didn't load", [], (fake: FakeTurnstile) => fake.fail(), CHECK_UNAVAILABLE_MESSAGE, "text-danger"],
+  ] as const)("answers a refused Send code where %s, under the field, never marking it, with focus kept on Send code", async (_name, tokens, arrange, words, look) => {
+    auth.requestCode.mockResolvedValue({ step: "email", notice: REQUEST_LATER_MESSAGE });
+    const fake = installFakeTurnstile({ tokens: [...tokens] });
+    const user = userEvent.setup();
+    render(createElement(SignInForm, { next: "/", checkSiteKey: SITE_KEY }));
+    await waitFor(() => expect(fake.renders).toBe(1));
+    arrange(fake);
+    const field = screen.getByRole("textbox", { name: "Email" });
+    await user.type(field, EMAIL);
+    const send = screen.getByRole("button", { name: "Send code" });
+    await user.click(send);
+    const line = await screen.findByText(words);
+    expect(line.parentElement?.className).toContain(look);
+    expect(field.hasAttribute("aria-invalid")).toBe(false);
+    const note = document.getElementById(field.getAttribute("aria-describedby") ?? "");
+    expect(note?.getAttribute("role")).toBe("alert");
+    expect(note?.textContent).toBe(words);
+    expect(document.activeElement).toBe(send);
+    // Gone as soon as the field changes.
+    await user.type(field, "x");
+    expect(screen.queryByText(words)).toBeNull();
+  });
+
+  it("keeps Send code focused and marked busy while it waits for a token, and sends one request for two presses", async () => {
+    auth.requestCode.mockResolvedValue({ step: "code", email: EMAIL, message: CODE_SENT_MESSAGE });
+    const fake = installFakeTurnstile();
+    const user = userEvent.setup();
+    render(createElement(SignInForm, { next: "/", checkSiteKey: SITE_KEY }));
+    await waitFor(() => expect(fake.renders).toBe(1));
+    await user.type(screen.getByRole("textbox", { name: "Email" }), EMAIL);
+    const send = screen.getByRole("button", { name: "Send code" });
+    await user.click(send);
+    const busy = await screen.findByRole("button", { name: "Sending…" });
+    expect(busy).toBe(send);
+    expect(busy.getAttribute("aria-disabled")).toBe("true");
+    expect((busy as HTMLButtonElement).disabled).toBe(false);
+    expect(document.activeElement).toBe(busy);
+    await user.click(busy);
+    expect(auth.requestCode).not.toHaveBeenCalled();
+    act(() => fake.issue("late-token"));
+    await screen.findByRole("textbox", { name: "10-digit code" });
+    expect(auth.requestCode).toHaveBeenCalledTimes(1);
+    expect(auth.requestCode).toHaveBeenCalledWith(EMAIL, { captchaToken: "late-token" });
+  });
+
+  it("shows Cloudflare's box as a group named Security check, says what to do while a press waits on it, and answers unfinished if it never is", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+    // The box is drawn: the slot measures it at Cloudflare's 65px.
+    let measure: () => void = () => {};
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(callback: () => void) {
+          measure = callback;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    auth.requestCode.mockResolvedValue({ step: "email", notice: REQUEST_LATER_MESSAGE });
+    const fake = installFakeTurnstile();
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    render(createElement(SignInForm, { next: "/", checkSiteKey: SITE_KEY }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(fake.renders).toBe(1);
+    vi.spyOn(fake.containers[0], "getBoundingClientRect").mockReturnValue({ height: 65 } as DOMRect);
+    act(() => {
+      fake.options?.["before-interactive-callback"]();
+      measure();
+    });
+
+    const group = screen.getByRole("group", { name: "Security check" });
+    expect(group.hasAttribute("inert")).toBe(false);
+    expect(group.className).toContain("mt-4");
+    expect(group.contains(fake.containers[0])).toBe(true);
+    expect(within(group).getByRole("status").textContent).toBe("");
+
+    await user.type(screen.getByRole("textbox", { name: "Email" }), EMAIL);
+    const send = screen.getByRole("button", { name: "Send code" });
+    await user.click(send);
+    expect(within(group).getByRole("status").textContent).toBe(CHECK_WAITING_MESSAGE);
+    expect(screen.getByRole("button", { name: "Sending…" })).toBe(send);
+    expect(auth.requestCode).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+    });
+    expect(auth.requestCode).toHaveBeenCalledWith(EMAIL, { captchaToken: undefined });
+    expect(await screen.findByText(CHECK_UNFINISHED_MESSAGE)).toBeTruthy();
+    expect(within(group).getByRole("status").textContent).toBe("");
+    expect(screen.queryByText(REQUEST_LATER_MESSAGE)).toBeNull();
+    expect(document.activeElement).toBe(send);
+    vi.useRealTimers();
+  });
+
+  it.each([
+    ["later", ["token-1", "token-2"], REQUEST_LATER_MESSAGE, true],
+    ["didn't load", ["token-1"], CHECK_UNAVAILABLE_MESSAGE, false],
+  ] as const)("stays on the code step when Send a new code is refused (%s), the typed code kept, the answer under the button", async (_name, tokens, words, waitsAgain) => {
+    auth.requestCode.mockResolvedValueOnce({ step: "code", email: EMAIL, message: CODE_SENT_MESSAGE });
+    const fake = installFakeTurnstile({ tokens: [...tokens] });
+    const user = userEvent.setup();
+    render(createElement(SignInForm, { next: "/", checkSiteKey: SITE_KEY }));
+    await waitFor(() => expect(fake.renders).toBe(1));
+    const code = await toCodeStep(user);
+    await user.type(code, "01234");
+    if (tokens.length === 1) fake.fail();
+
+    auth.requestCode.mockResolvedValue({ step: "email", notice: REQUEST_LATER_MESSAGE });
+    const later = Date.now() + 61_000;
+    vi.spyOn(Date, "now").mockReturnValue(later);
+    const resend = await screen.findByRole("button", { name: "Send a new code" });
+    await user.click(resend);
+    const line = await screen.findByText(words);
+
+    expect(screen.getByRole("heading", { name: "Check your email" })).toBeTruthy();
+    expect((screen.getByRole("textbox", { name: "10-digit code" }) as HTMLInputElement).value).toBe("01234");
+    expect(screen.getByRole("textbox", { name: "10-digit code" })).toBe(code);
+    expect(line.closest("[role=alert]")).not.toBeNull();
+    expect(resend.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(document.activeElement).toBe(resend);
+    if (waitsAgain) await waitFor(() => expect(resend.textContent).toMatch(/^Send a new code in (1:00|0:59)$/));
+    else expect(resend.textContent).toBe("Send a new code");
+    vi.restoreAllMocks();
+  });
+
+  // The designer's review of 17 December 2026, finding 3.
+  it("doesn't say again that a new code can be sent after a refused Send a new code leaves the button usable", async () => {
+    auth.requestCode.mockResolvedValueOnce({ step: "code", email: EMAIL, message: CODE_SENT_MESSAGE });
+    const fake = installFakeTurnstile({ tokens: ["token-1"] });
+    const user = userEvent.setup();
+    render(createElement(SignInForm, { next: "/", checkSiteKey: SITE_KEY }));
+    await waitFor(() => expect(fake.renders).toBe(1));
+    await toCodeStep(user);
+    fake.fail();
+
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61_000);
+    const resend = await screen.findByRole("button", { name: "Send a new code" });
+    const said = await waitFor(() => {
+      const found = screen.getAllByRole("status").find((region) => region.textContent === "You can send a new code now.");
+      expect(found).toBeDefined();
+      return found!;
+    });
+    const heard: string[] = [];
+    new MutationObserver(() => heard.push(said.textContent ?? "")).observe(said, { childList: true, characterData: true, subtree: true });
+
+    auth.requestCode.mockResolvedValue({ step: "email", notice: REQUEST_LATER_MESSAGE });
+    await user.click(resend);
+    expect(await screen.findByText(CHECK_UNAVAILABLE_MESSAGE)).toBeTruthy();
+    expect(resend.textContent).toBe("Send a new code");
+    expect(heard).toEqual([]);
+    expect(said.textContent).toBe("You can send a new code now.");
+    vi.restoreAllMocks();
   });
 });

@@ -1,10 +1,12 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { DeleteAccountResult } from "@/lib/account/delete-state";
+import { CHECK_WAITING_MESSAGE, DELETE_CHECK_UNAVAILABLE_MESSAGE, DELETE_CHECK_UNFINISHED_MESSAGE } from "@/lib/auth/check-answers";
 
+import { installFakeTurnstile } from "../../../../tests/fake-turnstile";
 import { SaveProvider } from "../save-provider";
 
 // The delete page (USE-105, docs/DESIGN.md "Delete your account"): the
@@ -42,23 +44,29 @@ const page = (props: Props = {}) =>
   );
 
 const sent: string[] = [];
+/** The bodies of the code requests, in order. */
+const otpBodies: Record<string, unknown>[] = [];
 let otpReply: () => Response = () => new Response("{}", { status: 200 });
 let sessionReply: () => Response = () => Response.json({ owner: OWNER });
 let replace: ReturnType<typeof vi.fn<(url: string | URL) => void>>;
 
 beforeEach(() => {
   sent.length = 0;
+  otpBodies.length = 0;
   otpReply = () => new Response("{}", { status: 200 });
   sessionReply = () => Response.json({ owner: OWNER });
   vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", SERVICE);
   vi.stubEnv("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY", ["sb", "publishable", "test"].join("_"));
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (input: RequestInfo | URL) => {
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       sent.push(url);
       if (url === "/api/session") return sessionReply();
-      if (url === `${SERVICE}/auth/v1/otp`) return otpReply();
+      if (url === `${SERVICE}/auth/v1/otp`) {
+        otpBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        return otpReply();
+      }
       throw new Error(`unexpected request ${url}`);
     }),
   );
@@ -411,5 +419,162 @@ describe("the wait for a new code", () => {
     const before = sent.length;
     await user.click(resend);
     await vi.waitFor(() => expect(sent.length).toBe(before + 2));
+  });
+});
+
+// USE-103: Cloudflare's widget, stood in for by tests/fake-turnstile.ts.
+describe("the security check", () => {
+  const SITE_KEY = "1x00000000000000000000BB";
+  const BUSY_WORDS = "Couldn't send a code right now. Nothing was deleted. Wait a few minutes, then try again.";
+  const captchaFailed = () => Response.json({ code: 400, error_code: "captcha_failed", msg: "captcha protection: request disallowed" }, { status: 400 });
+
+  afterEach(() => {
+    delete window.turnstile;
+  });
+
+  it("has no slot, and sends no token, without a site key", async () => {
+    const fake = installFakeTurnstile({ tokens: ["never-used"] });
+    await toCodeView();
+    expect(fake.renders).toBe(0);
+    expect(otpBodies).toEqual([{ email: EMAIL, create_user: false }]);
+  });
+
+  it("draws the widget once, with the delete action, below the code line and then below the warning line, sending a fresh token each time", async () => {
+    const fake = installFakeTurnstile({ tokens: ["first-token", "second-token"] });
+    const user = userEvent.setup();
+    page({ checkSiteKey: SITE_KEY });
+    await waitFor(() => expect(fake.renders).toBe(1));
+    expect(fake.options?.action).toBe("delete_account");
+    const slot = fake.containers[0].parentElement!;
+    // Hidden: no room, no tab stop, and at most 400px from 768px when it shows.
+    expect(slot.hasAttribute("inert")).toBe(true);
+    expect(slot.className).not.toContain("mt-4");
+    expect(slot.className).toContain("md:max-w-[400px]");
+    // View 1: after the code line, before the error area and "Email me a code".
+    const codeLine = screen.getByText(/We'll email a code to/);
+    const ask = screen.getByRole("button", { name: "Email me a code" });
+    expect(codeLine.compareDocumentPosition(slot) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(slot.compareDocumentPosition(ask) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(slot.nextElementSibling?.getAttribute("role")).toBe("alert");
+
+    await user.click(ask);
+    await screen.findByRole("heading", { level: 1, name: "Enter the code from your email" });
+    expect(otpBodies[0]).toEqual({ email: EMAIL, create_user: false, gotrue_meta_security: { captcha_token: "first-token" } });
+    // View 2: the same widget, never drawn again, after the warning line and above the whole button group.
+    expect(fake.renders).toBe(1);
+    expect(fake.removes).toBe(0);
+    expect(fake.containers[0].parentElement).toBe(slot);
+    expect(screen.getByText("This can't be undone.").compareDocumentPosition(slot) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(slot.nextElementSibling?.getAttribute("role")).toBe("alert");
+    expect(slot.compareDocumentPosition(screen.getByRole("button", { name: "Delete account" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    // "Send a new code" takes a fresh one.
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61_000);
+    const resend = await screen.findByRole("button", { name: "Send a new code" });
+    await user.click(resend);
+    await waitFor(() => expect(otpBodies).toHaveLength(2));
+    expect(otpBodies[1]).toEqual({ email: EMAIL, create_user: false, gotrue_meta_security: { captcha_token: "second-token" } });
+    expect(fake.renders).toBe(1);
+  });
+
+  it.each([
+    ["a failed security check, with a token sent", captchaFailed, ["a-token"], false, BUSY_WORDS],
+    ["the network address's limit, with a token sent", () => Response.json({ error_code: "over_request_rate_limit" }, { status: 429 }), ["a-token"], false, BUSY_WORDS],
+    ["a failed security check, the check didn't load", captchaFailed, [], true, DELETE_CHECK_UNAVAILABLE_MESSAGE],
+    ["the network address's limit, the check didn't load", () => Response.json({ error_code: "over_request_rate_limit" }, { status: 429 }), [], true, DELETE_CHECK_UNAVAILABLE_MESSAGE],
+    // Read after the address: the service's own busy, whatever the widget did.
+    ["the hour's emails used up, the check didn't load", () => Response.json({ error_code: "over_email_send_rate_limit", msg: "Email rate limit exceeded" }, { status: 429 }), [], true, BUSY_WORDS],
+  ] as const)("on view 1, answers %s in the error area, with focus kept on Email me a code", async (_name, reply, tokens, fails, words) => {
+    otpReply = reply;
+    const fake = installFakeTurnstile({ tokens: [...tokens] });
+    const user = userEvent.setup();
+    page({ checkSiteKey: SITE_KEY });
+    await waitFor(() => expect(fake.renders).toBe(1));
+    if (fails) fake.fail();
+    const ask = screen.getByRole("button", { name: "Email me a code" });
+    await user.click(ask);
+    const area = await screen.findByRole("alert");
+    await waitFor(() => expect(area.textContent).toBe(words));
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Delete your account");
+    expect(document.activeElement).toBe(ask);
+    expect(otpBodies).toHaveLength(1);
+    expect("gotrue_meta_security" in otpBodies[0]).toBe(tokens.length > 0);
+  });
+
+  it("on view 2, a refused Send a new code answers in view 2's error area, keeps the typed code, and doesn't say again that a new code can be sent", async () => {
+    const fake = installFakeTurnstile({ tokens: ["first-token"] });
+    const user = userEvent.setup();
+    page({ checkSiteKey: SITE_KEY });
+    await waitFor(() => expect(fake.renders).toBe(1));
+    await user.click(screen.getByRole("button", { name: "Email me a code" }));
+    await screen.findByRole("heading", { level: 1, name: "Enter the code from your email" });
+    const field = screen.getByLabelText("10-digit code");
+    await user.type(field, "01234");
+
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61_000);
+    const resend = await screen.findByRole("button", { name: "Send a new code" });
+    const said = document.querySelector<HTMLElement>('p[role="status"]')!;
+    await waitFor(() => expect(said.textContent).toBe("You can send a new code now."));
+    const heard: string[] = [];
+    new MutationObserver(() => heard.push(said.textContent ?? "")).observe(said, { childList: true, characterData: true, subtree: true });
+
+    fake.fail();
+    otpReply = captchaFailed;
+    await user.click(resend);
+    expect(await screen.findByText(DELETE_CHECK_UNAVAILABLE_MESSAGE)).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Enter the code from your email");
+    expect(screen.getByLabelText("10-digit code")).toBe(field);
+    expect((field as HTMLInputElement).value).toBe("01234");
+    expect(document.activeElement).toBe(resend);
+    expect(resend.textContent).toBe("Send a new code");
+    expect(heard).toEqual([]);
+    expect(said.textContent).toBe("You can send a new code now.");
+  });
+
+  it("marks Email me a code busy while a press waits on a box that isn't finished, says what to do, and then that the check wasn't finished", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+    let measure: () => void = () => {};
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(callback: () => void) {
+          measure = callback;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    otpReply = captchaFailed;
+    const fake = installFakeTurnstile();
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    page({ checkSiteKey: SITE_KEY });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    vi.spyOn(fake.containers[0], "getBoundingClientRect").mockReturnValue({ height: 65 } as DOMRect);
+    act(() => {
+      fake.options?.["before-interactive-callback"]();
+      measure();
+    });
+    const group = screen.getByRole("group", { name: "Security check" });
+    expect(group.className).toContain("mt-4");
+
+    const ask = screen.getByRole("button", { name: "Email me a code" });
+    await user.click(ask);
+    expect(within(group).getByRole("status").textContent).toBe(CHECK_WAITING_MESSAGE);
+    expect(ask.textContent).toBe("Sending…");
+    expect(ask.getAttribute("aria-disabled")).toBe("true");
+    expect(ask.hasAttribute("disabled")).toBe(false);
+    expect(document.activeElement).toBe(ask);
+    expect(sent).toEqual([]);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+    });
+    expect(otpBodies).toEqual([{ email: EMAIL, create_user: false }]);
+    expect(await screen.findByText(DELETE_CHECK_UNFINISHED_MESSAGE)).toBeTruthy();
+    expect(within(group).getByRole("status").textContent).toBe("");
+    expect(document.activeElement).toBe(ask);
+    vi.useRealTimers();
   });
 });

@@ -3,7 +3,8 @@
 import { headers } from "next/headers";
 
 import { makeSignUpAccount } from "./sign-up";
-import { askSignUpState, noBotCheckYet, runSignUp } from "./sign-up-flow";
+import { isHumanRequest } from "./bot-check";
+import { askSignUpState, runSignUp } from "./sign-up-flow";
 import { readSignUpSettings } from "./sign-up-settings";
 import type { SignUpReply } from "./sign-up-state";
 
@@ -16,7 +17,7 @@ export async function startSignUp(_previous: SignUpReply | null, formData: FormD
   return runSignUp(formData, {
     headers,
     settings: readSignUpSettings,
-    botCheck: noBotCheckYet,
+    botCheck: isHumanRequest,
     signUpState: askSignUpState,
     makeAccount: makeSignUpAccount,
     now: Date.now,

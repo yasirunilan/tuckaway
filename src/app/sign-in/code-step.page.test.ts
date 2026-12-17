@@ -41,8 +41,6 @@ describe("the code step, an answer that is no verdict on the code", () => {
         submitLabel: "Continue",
         busyLabel: "Checking…",
         onChange: () => {},
-        resendAction: () => {},
-        resending: false,
       }),
     );
 

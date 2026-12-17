@@ -15,6 +15,9 @@ import { localDateTime, localTime } from "@/lib/limits/limits";
  *   or the accounts are full, and both show the closed view; or new
  *   accounts have used their share of the sign-in emails (USE-104), which
  *   shows the full view with `resetsAt`. The same for every address.
+ * - `refused` for `later`: the security check refused (USE-103), before the
+ *   address was read. The same for every address; the step stays, with the
+ *   "later" notice.
  * - `failed`: no usable answer.
  */
 export type SignUpReply =
@@ -22,6 +25,7 @@ export type SignUpReply =
   | { step: "form"; errors: readonly SignUpFormError[] }
   | { step: "refused"; reason: "closed" | "full" }
   | { step: "refused"; reason: EmailShareReason; resetsAt: string }
+  | { step: "refused"; reason: "later" }
   | { step: "failed" };
 
 /**

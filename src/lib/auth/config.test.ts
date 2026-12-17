@@ -214,6 +214,20 @@ describe("sign-in settings in supabase/config.toml", () => {
     expect(Number(section("auth.rate_limit").token_verifications)).toBe(1000);
   });
 
+  // USE-103. The service's default, kept locally because the database tests
+  // ask for codes from one address. The hosted project gets 10 from
+  // `pnpm hosted:auth` instead (scripts/hosted-auth.test.ts).
+  it("keeps the local code-request limit at the service's default, for the database tests", () => {
+    expect(Number(section("auth.rate_limit").sign_in_sign_ups)).toBe(30);
+  });
+
+  // USE-103: the CAPTCHA would send every test's code request to Cloudflare.
+  // The hosted project's is set in its dashboard only.
+  it("keeps the sign-in service's CAPTCHA off on the local stack", () => {
+    expect(config.split("\n")).not.toContain("[auth.captcha]");
+    expect(config).toMatch(/^# \[auth\.captcha\]$/m);
+  });
+
   it.each(["password_changed", "email_changed"])("tells the owner by email when the account's %s", (name) => {
     const notice = section(`auth.email.notification.${name}`);
     expect(notice.enabled).toBe("true");
@@ -372,6 +386,38 @@ describe("the app's source", () => {
     );
     expect(askers.map((file) => relative(root, file)).sort()).toEqual([join("src", "lib", "account", "delete-state.ts"), join("src", "lib", "auth", "request-code.ts")]);
     for (const asker of askers) expect(readFileSync(asker, "utf8")).not.toMatch(/["']use server["']|server-only|next\/headers|@supabase\//);
+  });
+
+  // USE-103: once the sign-in service's CAPTCHA is on, a code request
+  // without a token is refused. A file that asks for codes without sending
+  // one would break when the owner turns it on (threat 230).
+  // Both deployed callers are named, so a new one, or one that stops asking,
+  // is noticed here too; USE-105's delete page is the second.
+  it("sends the security check's token from every file that asks the sign-in service for a code: request-code.ts and delete-state.ts", () => {
+    const askers = files.filter((file) => /\/auth\/v1\/otp\b/.test(readFileSync(file, "utf8")));
+    expect(askers.map((file) => relative(root, file)).sort()).toEqual([join("src", "lib", "account", "delete-state.ts"), join("src", "lib", "auth", "request-code.ts")]);
+    for (const file of askers) expect(readFileSync(file, "utf8"), relative(root, file)).toMatch(/gotrue_meta_security: \{ captcha_token: captchaToken \}/);
+  });
+
+  // USE-103, threat 238 and decision 137: Cloudflare is reached from three
+  // files only, the secret is read in one, and siteverify is named in one.
+  // The bare domain may appear in words shown to people (a content blocker
+  // needs it), never as an address.
+  it("keeps Cloudflare's addresses, the secret and siteverify to their own modules", () => {
+    const named = (pattern: RegExp) => files.filter((file) => pattern.test(readFileSync(file, "utf8"))).map((file) => relative(root, file)).sort();
+    expect(named(/https:\/\/challenges\.cloudflare\.com|\/\/challenges\.cloudflare\.com/)).toEqual(
+      [join("src", "lib", "auth", "bot-check.ts"), join("src", "lib", "auth", "security-check.ts"), join("src", "lib", "security", "headers.ts")].sort(),
+    );
+    expect(named(/TURNSTILE_SECRET_KEY/)).toEqual([join("src", "lib", "auth", "bot-check.ts")]);
+    expect(named(/siteverify/)).toEqual([join("src", "lib", "auth", "bot-check.ts")]);
+    expect(named(/challenges\.cloudflare\.com/)).toEqual(
+      [
+        join("src", "lib", "auth", "bot-check.ts"),
+        join("src", "lib", "auth", "check-answers.ts"),
+        join("src", "lib", "auth", "security-check.ts"),
+        join("src", "lib", "security", "headers.ts"),
+      ].sort(),
+    );
   });
 
   it("has no password field and never signs in with a password", () => {

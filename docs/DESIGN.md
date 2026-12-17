@@ -132,6 +132,7 @@ Screens, all at mobile width and light theme unless marked otherwise:
 | Item - Link, not analyzed, your title and tags | `54ca06edba344dcf8f3c307250cd3d5d` | USE-50 |
 | Item - Edit at the end of the page (variant, not taken) | `e153d1df43d545e5b339f6f2ed35cd59` | USE-50 (variant, not taken) |
 | Item - Edit title and tags, more than 20 tags | `6201b5cfbfa245d8bbcd0dc4923c0361` | USE-50 |
+| Sign in - Email, security check showing | `0fc613f461474ca18178763763c58864` | USE-103 |
 
 Housekeeping in the Stitch project, for whoever next opens it:
 
@@ -378,6 +379,8 @@ A pending or failed item with no title shows its raw link or note as the title. 
 **Token row, Token box and Button, danger.** Specified under [Settings and capture tokens](#settings-and-capture-tokens-use-17). Button, danger is also the confirming button of [Delete an item](#delete-an-item-use-45), of [Sign out everywhere](#sign-out-everywhere-use-48) and of [Delete your account](#delete-your-account-use-105), on its code view; it still never appears on a page itself, only inside a confirmation.
 
 **Checkbox.** Specified under [Create an account (USE-106)](#create-an-account-use-106), section 3.
+
+**Security check slot.** Specified under [Security check (USE-103)](#security-check-use-103).
 
 **Button, outlined danger.** The outlined button with its label and its 20px icon in `danger` instead of `accent`; border `border-strong`, transparent fill, 48px tall, `body-sm` weight 500, 6px radius. Hover and pressed: `sunken` fill. Focus: the usual 2px `accent` outline. Label contrast 6.9 to 1 light, 9.1 dark. It opens the confirmation of an action that cannot be undone, and is used twice: "Delete item" at the end of the item page (USE-45) and "Delete account" at the end of Settings (USE-105).
 
@@ -664,7 +667,7 @@ At its own address, suggested `/sign-in/create`, inside the sign-in layout. It i
 | Agreement | 20px below the field's helper (or its error). The **Checkbox** (section 3) | I'm 18 or over, I agree to the terms of use, and I've read the privacy policy. |
 | Checkbox error, when it shows | 8px below the checkbox row. The Text field's error line: 16px error icon, `label`, `danger` | To create an account, select this box. |
 | Links line | 4px below the checkbox row, or 8px below its error. Indented with the label's text (36px from the column's edge). Two links, 16px apart, each `label` weight 500, `accent`, underlined, at least 44px tall, each followed by a 16px external-link icon | Terms of use / Privacy policy |
-| Bot check, only if USE-103 shows one | 16px below the links line | USE-103's |
+| Security check (USE-103) | 16px below the links line, only while Cloudflare shows its box; otherwise nothing and no space. See [Security check (USE-103)](#security-check-use-103) | Cloudflare's |
 | "Send code" | 24px below the links line. **Button, primary**, full width | Send code / Sending… |
 | Back to sign-in | 24px below the button. The same line style as in section 1 | Already have an account? **Sign in** |
 | Padlock line | 32px below. As on sign-in | Private by default. Nobody else using Tuckaway can see what you save. (owner question 5) |
@@ -701,7 +704,7 @@ Space toggles it. It is never ticked for the person, by default or from a stored
 | Any answer from the sign-in service, for any address | The code step (section 5). Nothing on it changes with the answer. This covers a code sent, an address that already has an account, a request the bot check turned away, a request within the minute and any other refusal |
 | Sign-ups closed | The closed view (section 7) replaces the step |
 | Full for now (USE-104): `full_hour`, `full_day`, `full_month` | The full view (section 7) replaces the step. The same for every address |
-| The bot check refused, or too many requests from this network (USE-103) | Field error: "Tuckaway couldn't send a code just now. Wait a few minutes, then try again." In the place and style of "Something went wrong", with focus on the field (designer, 16 December 2026). Its own reply, not `failed` |
+| The bot check refused, or too many requests from this network (USE-103) | Under the email field, as a notice, not a field error: "Tuckaway couldn't send a code just now. Wait a few minutes, then try again." When the browser sent no token, the security check's own answers apply instead. Focus stays on "Send code". See [Security check (USE-103)](#security-check-use-103), section 4 (designer, 17 December 2026; replaces "field error, with focus on the field" of 16 December) |
 | No usable answer | Field error: "Something went wrong. Check your connection and try again.", as on sign-in |
 
 ### 5. The code step on this path
@@ -796,7 +799,7 @@ Each view replaces the heading and everything below it. The wordmark and the tag
 * **A3.** No account is usable, listed or counted before its code is entered. If the account is made when the code is sent, it holds nothing and goes if it is never confirmed.
 * **A4.** The answers named in sections 4 and 6 exist as distinct answers: `closed`, `full_hour`, `full_day` and `full_month` (USE-104), each with `resetsAt`, the box refused, and "never got through". Every other answer to "Send code" reads as sent.
 * **A5.** The terms and privacy policy addresses are deployment settings (USE-99). The create path is offered only when both are set. The server records that the box was ticked, with the date of the terms and policy versions agreed to. The screen shows none of this.
-* **A6.** Any USE-103 bot check is invisible for most people. If it ever shows something, it goes in the place given in section 2.
+* **A6.** The USE-103 security check is invisible for most people. When Cloudflare shows its box, it goes in the place given in section 2 (designer, 17 December 2026: see [Security check (USE-103)](#security-check-use-103)).
 * **A7.** The email is the existing sign-in email, word for word (`magic_link.html`). If the chosen mechanism sends the "Confirm signup" template instead, that template gets the sign-in email's subject and words.
 * **A8.** The sign-in page needs no other change. The `no_account` Google notice gains its new line 2 while sign-ups are open (see the edits below).
 
@@ -815,6 +818,85 @@ Each view replaces the heading and everything below it. The wordmark and the tag
 * A3: the account is made when "Send code" is pressed, confirmed and holding nothing. It is used only with the code, stops counting toward the cap after an hour, and is then removed by the scheduled run.
 * A7: no email is sent by making the account. The code comes from the browser's own code request, so it is the sign-in email, word for word.
 * Section 6's last row cannot happen: the account exists once "Send code" is answered, so "Continue" signs in to it.
+
+## Security check (USE-103)
+
+Designed on 17 December 2026 (designer) against main at `512fac6`, with #142 (USE-104) and #143 (USE-105). Cloudflare Turnstile guards every email-code request and account creation (decision 137). Stitch: Sign in - Email, security check showing (a plain box stands in for Cloudflare's frame). Copy in tables and quotes is exact.
+
+### Decisions
+
+* **Most people see nothing.** No placeholder, no reserved space, no spinner, and no words, unless Cloudflare asks for a check or a request fails because of it.
+* **The box sits directly above the button that needs a token,** and is one element that stays mounted while the step or view changes.
+* **The check never disables a button.** The browser never decides: a press always ends in a request, with or without a token.
+* **One wording for every server-side refusal,** "Tuckaway couldn't send a code just now. Wait a few minutes, then try again.", shown as a notice, because it says nothing about the address.
+* **Two answers from what the browser itself knows,** shown only after a refusal: the check wasn't finished, and the check didn't load. Neither depends on the address.
+* **A refused "Send a new code" stays on the code step,** because a code the person already has still works.
+
+### 1. Settings
+
+Mode **Managed** (Cloudflare dashboard). `appearance: interaction-only`, `execution: render`, `size: flexible`, `theme: auto`, `language: en`, `action` `sign_in` / `sign_up` / `delete_account`, `refresh-expired: auto`, `refresh-timeout: auto`, `retry: auto`, `feedback-enabled: false`, `response-field: false`, `tabindex` and `offlabel-*` left at their defaults. Cloudflare's box is never styled, wrapped, framed or recoloured.
+
+### 2. Places
+
+| Page and step | The slot | Then |
+| -- | -- | -- |
+| Sign-in, email step | 16px below the email field's helper or message | "Send code" 24px below |
+| Sign-in and create, code step | 16px below "Sign in" / "Continue" | "Send a new code" 12px below |
+| Create account | 16px below the links line | "Send code" 24px below |
+| Delete account, view 1 | 16px below the code line | The error area and "Email me a code", spacing unchanged |
+| Delete account, view 2 | 16px below the warning line, above the whole button group at every width | The error area and the buttons, spacing unchanged |
+
+* Empty or hidden, the slot has no height and no margin. Margins follow its rendered height.
+* Width: the column's. On the delete page, at most 400px from 768px, left aligned.
+* The slot moves between steps without being removed. Never with CSS `order`.
+
+### 3. Buttons
+
+* Gated buttons ("Send code", "Send a new code", "Email me a code") are never disabled by the check. A press before the token is ready shows "Sending…" while it waits, up to 30 seconds.
+* Busy uses `aria-disabled`, never `disabled`, so focus stays on the button through the wait.
+* "Send code" on the create path waits for two tokens in turn, under one "Sending…".
+
+### 4. Words
+
+| Where | Text | Look |
+| -- | -- | -- |
+| Waiting line: 8px below Cloudflare's box, while a gated press waits on a box that isn't finished. Polite status region, announced once | Finish the security check above to send the code. | Info answer: 16px info-circle, `label` 400, `foreground` |
+| Sign-in and create: refused, box showing and not finished | Tuckaway couldn't send a code, because the security check wasn't finished. Finish the check, then try again. | `info` |
+| Sign-in and create: refused, the check didn't load, was in error, or the browser is unsupported | Tuckaway couldn't send a code, because the security check didn't load. Reload the page and try again. If a content blocker is on, allow challenges.cloudflare.com. | `refusal`: 16px error icon, `danger` |
+| Sign-in and create: refused, any other way | Tuckaway couldn't send a code just now. Wait a few minutes, then try again. | `notice`: 16px clock, `pending` |
+| Delete page: refused, box not finished | Couldn't send a code, because the security check wasn't finished. Nothing was deleted. Finish the check, then try again. | The view's error area |
+| Delete page: refused, the check didn't load | Couldn't send a code, because the security check didn't load. Nothing was deleted. Reload the page and try again. If a content blocker is on, allow challenges.cloudflare.com. | The view's error area |
+| Delete page: refused, any other way | Couldn't send a code right now. Nothing was deleted. Wait a few minutes, then try again. (USE-105's busy words) | The view's error area |
+
+* **Precedence:** never got through, then check not finished, then check didn't load, then later. One message at a time.
+* The two check answers need a widget on the page and a refusal. While Supabase's CAPTCHA is off, a request without a token succeeds and nothing is said.
+* On sign-in and create they go under the email field in place of its helper, or 8px below "Send a new code" on the code step. They don't mark the field as wrong. They are announced from an alert region, and focus stays on the button that was pressed.
+* **Exception:** if Next doesn't expose Vercel's 429 on `startSignUp` without reading error text, the create step shows "Something went wrong. Check your connection and try again." for it.
+
+### 5. "Send a new code" refused
+
+The code step stays. The code field keeps its text. The answer goes 8px below "Send a new code". After "later", the wait restarts at 1:00; after the two check answers the button is usable at once. It is cleared by the next "Send a new code" or by "Change".
+
+### 6. Focus and screen readers
+
+* The frame sits in the tab order where the slot is, just before the button it gates, and only while the box shows. When hidden, it is unreachable (the slot is `inert` if Cloudflare's hidden frame can still be reached).
+* Shown, the slot is `role="group"` named "Security check". Cloudflare's frame title and labels are its own, in English.
+* The box appearing is not announced. The waiting line and the answers are, once each. Never the token, the address or Cloudflare's error code. Focus is never moved into the frame.
+
+### 7. Sizes and themes
+
+* `flexible` fills the column where it is at least 300px wide: 342px at 390px, 400px on desktop. Narrower than that, which includes 320px phones (a 272px column) and most phones at 200% text, the box is `compact`, 150 by 140px, at the column's left edge. The size is chosen once, when the widget is drawn, with no re-render on resize (checked with the real widget and Cloudflare's test site key on 17 December 2026: `flexible` overflowed the 272px column by 4px).
+* `theme: auto` follows the system, as the app does. Our words use tokens only: `foreground` 16.0 and 14.8 to 1, `pending` 6.7 and 9.3, `danger` 6.9 and 9.1.
+
+### 8. Do not approximate
+
+* No placeholder, spinner, reserved space or words of ours while the check is invisible.
+* The box is directly above the button that needs the token, never above "Sign in", "Continue", "Delete account" alone or "Continue with Google". Delete view 2 is the one exception: above the whole group.
+* No border, card or colour of ours around Cloudflare's box, and no change to its title or labels.
+* A gated button is never disabled by the check, and busy is `aria-disabled`.
+* The "later" words exactly, as a notice, never marking the field.
+* The check answers only after a refusal, and only one message at a time.
+* A refused "Send a new code" never leaves the code step and never empties the code field.
 
 ## Home (USE-18)
 
@@ -3195,11 +3277,13 @@ After "Sign out everywhere", in the Account section, last on the page:
 | Sent | View 2 |
 | A code was sent less than a minute ago, and this session signed in with an email code (`amr` `otp`) less than 60 seconds before the press | View 1 stays. The primary button is `aria-disabled` and reads "Email me a code in 0:48", counting down as m:ss in tabular figures from the seconds the sign-in service gave, then "Email me a code"; focus stays on it. The error area shows an info line, not an error (16px info-circle icon, 8px gap, `label` in `foreground`, as the text field's info answer): "You signed in with a code from your email less than a minute ago, and a code works only once. You can ask for a new one when the wait ends. Nothing was deleted." When the wait ends, a polite status region says once: "You can ask for a code now." Pressing the button after the wait works as "Sent" and leads to view 2 |
 | A code was sent less than a minute ago in any other case (from another tab, or before a reload) | View 2. "Send a new code" counts down what is left of the minute. That code is still usable, so "We sent" is true |
-| The email service is busy, or the hour's emails are used up | Error area: "Couldn't send a code right now. Nothing was deleted. Wait a few minutes, then try again." |
+| The email service is busy, the hour's emails are used up, or the security check refused (USE-103) | Error area: "Couldn't send a code right now. Nothing was deleted. Wait a few minutes, then try again." |
 | No usable answer | "Couldn't send a code. Nothing was deleted. Check your connection and try again." |
 | A server error | "Couldn't send a code. Nothing was deleted. Something went wrong on our side. Try again." |
 | Signed out | "You've been signed out, so nothing was deleted. Sign in again to continue." The text button "Sign in again" goes directly below the message, as elsewhere, and brings the person back here after sign-in |
 | Account changed | Home's out-of-date notice replaces everything below the top bar. Its paragraph gains "No account was deleted." |
+
+* **Security check (USE-103; designer, 17 December 2026).** When the browser sent no token, view 1 and view 2 show the security check's own answers in the error area instead of the busy words: see [Security check (USE-103)](#security-check-use-103), section 4.
 
 **View 2, the code.** It replaces everything below the top bar's hairline. The page does not change address. The browser's Back and the top bar's "Back" leave the page, as from view 1.
 
@@ -6056,6 +6140,7 @@ A fourth row after "Space for images". It uses the same summary-row component, i
 - In a form with more than one part, Enter in a field that is not the last moves to the next field; it never saves the form.
 - Something the app found rather than the owner, such as the address a link led to, says when and how it was found and never claims to be checked. A button that leaves the app for it names the host it opens, in words on the button, whenever two such buttons share a page.
 - A control that sends to an AI provider something the owner kept from it says so in words above it, before it is pressed. Every refusal starts "Not started.", so the owner knows nothing was sent.
+- A third-party check that most people never see takes no space and says nothing until it is needed. When it shows, it sits just before the one button it gates, is named in our words ("Security check"), and never disables that button (USE-103).
 
 ## Stitch drift
 
@@ -6125,6 +6210,7 @@ Differences between the renders and this specification. Build to the specificati
   - In the sheet renders the gap between the "Tags" label and the first tag looks larger than 8px: that is the 44px height of the crosses' targets, which is right.
   - "Item - Link, ready, edited" and "Item - Link, not analyzed, your title and tags" draw no hairline between "Edit title and tags" and the link block, as the USE-21 renders draw none under the header. Blocks after the header are separated by hairlines (USE-21 Layout).
   - "Item - Edit at the end of the page (variant, not taken)": build nothing from it.
+- "Sign in - Email, security check showing" (USE-103), checked by eye. It was made as a variant of "Sign in - Email" and keeps that render's older helper ("8-digit") and padlock line; the words in their sections are the text. The grey box stands in for Cloudflare's frame, which is Cloudflare's own look and size (65px tall, the column's width). The email field is drawn empty; in this state it holds the typed address.
 
 ## Directions considered
 

@@ -5,6 +5,7 @@ import { SESSION_ENDED_COOKIE, SESSION_ENDED_COOKIE_OPTIONS } from "@/lib/auth/e
 import { APP_CODE_PATH, decideRoute, NOT_FOUND_BODY, NOT_FOUND_PATH, SIGN_IN_PATH, trailingSlashTarget, UNAUTHORIZED_BODY, type SessionKind } from "@/lib/auth/routes";
 import { sessionState } from "@/lib/auth/session-ended";
 import { SECURE_COOKIES } from "@/lib/security/cookie-mode";
+import { turnstileSiteKey } from "@/lib/auth/turnstile-key";
 import { contentSecurityPolicy, CSP_HEADER, IMAGE_REPLY_HEADERS, storageOrigin } from "@/lib/security/headers";
 import { cookieOptions, isSessionCookie, legacySessionCookieName } from "@/lib/supabase/cookie-options";
 import { supabaseEnv } from "@/lib/supabase/env";
@@ -39,6 +40,8 @@ export async function proxy(request: NextRequest) {
     nonce: newNonce(),
     storageOrigin: storageOrigin(url),
     development: process.env.NODE_ENV === "development",
+    // The same setting the pages hand to the widget, read for each request (USE-103).
+    turnstile: turnstileSiteKey(process.env.TURNSTILE_SITE_KEY) !== null,
   });
   request.headers.set(CSP_HEADER, policy);
   const refreshed: CookieToSet[] = [];

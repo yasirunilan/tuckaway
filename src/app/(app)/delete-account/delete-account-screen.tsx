@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
 
 import { Button, BUTTON_LINK, TEXT_LINK } from "@/components/button";
 import { ClockIcon, DownloadIcon, InfoIcon, KeyIcon, ListIcon, PhoneIcon, WarningIcon } from "@/components/icons";
+import { useSecurityCheck } from "@/components/security-check";
 import { TextField } from "@/components/text-field";
 import {
   AI_LINE,
@@ -33,6 +34,7 @@ import {
   type SendProblem,
 } from "@/lib/account/delete-state";
 import { deleteAccount } from "@/lib/auth/actions";
+import { deleteCheckAnswer } from "@/lib/auth/check-answers";
 import { markMaybeDeleted } from "@/lib/auth/ended-marker";
 import { appCodeSchema } from "@/lib/auth/second-step-state";
 import { signInAgainFromForm } from "@/lib/auth/sign-in-again";
@@ -52,6 +54,10 @@ import { ErrorLine } from "../settings/messages";
 //
 // Never in an attribute or a live region: a code, or anything saved. The
 // address is page text only.
+//
+// USE-103: a code request carries the security check's token. Its slot sits
+// between each view's upper and lower parts, in the same place in the tree,
+// so the widget is never drawn again when the view changes.
 
 const SECTION_LABEL = "border-b border-border pb-2 text-caps font-medium tracking-[0.06em] text-muted uppercase";
 /** A busy button keeps focus: it is marked aria-disabled, never disabled. */
@@ -86,6 +92,8 @@ type DeleteAccountScreenProps = {
   authenticator: boolean;
   /** How long before the page was drawn this session signed in with an email code, on the server's clock; null when it did not. */
   emailSignInAge?: number | null;
+  /** The security check's site key (USE-103), or null when the deployment has none. */
+  checkSiteKey?: string | null;
   /** For tests: the view to start in. */
   initial?: { view: "code"; sentAt: number; waitSeconds?: number; deleting?: boolean; problem?: DeleteProblem };
 };
@@ -107,12 +115,26 @@ export function DeleteAccountScreen(props: DeleteAccountScreenProps) {
 
 type Sent = { at: number; waitSeconds: number };
 
-function DeleteAccount({ owner, email, items, authenticator, emailSignInAge = null, initial, onAccountChanged }: DeleteAccountScreenProps & { onAccountChanged(): void }) {
+/** A problem with "Email me a code" or "Send a new code", and its words. */
+type SendTrouble = { problem: SendProblem; text: string };
+
+function DeleteAccount({
+  owner,
+  email,
+  items,
+  authenticator,
+  emailSignInAge = null,
+  checkSiteKey = null,
+  initial,
+  onAccountChanged,
+}: DeleteAccountScreenProps & { onAccountChanged(): void }) {
+  // At most 400px from 768px, left aligned, so it isn't stretched across the 640px column.
+  const check = useSecurityCheck(checkSiteKey, "delete_account", "md:max-w-[400px]");
   const [sent, setSent] = useState<Sent | null>(initial ? { at: initial.sentAt, waitSeconds: initial.waitSeconds ?? 60 } : null);
   // "Email me a code" within a minute of an email-code sign-in: view 1 stays and counts down.
   const [signInWait, setSignInWait] = useState<Sent | null>(null);
   const [sending, setSending] = useState(false);
-  const [sendProblem, setSendProblem] = useState<SendProblem | null>(null);
+  const [sendProblem, setSendProblem] = useState<SendTrouble | null>(null);
   const [code, setCode] = useState("");
   const [appCode, setAppCode] = useState("");
   const [deleting, setDeleting] = useState(initial?.deleting ?? false);
@@ -178,7 +200,9 @@ function DeleteAccount({ owner, email, items, authenticator, emailSignInAge = nu
     setSending(true);
     setSendProblem(null);
     setSignInWait(null);
-    const answer = await sendDeleteCode(email ?? "", owner);
+    // "Sending…" shows while the security check makes its token.
+    const taken = await check.take();
+    const answer = await sendDeleteCode(email ?? "", owner, { captchaToken: taken.token });
     working.current = false;
     setSending(false);
     if (answer.sent && answer.withinMinute && !sent && signedInJustNow(emailSignInAge, pressedAt - (loadedAt.current ?? pressedAt))) {
@@ -195,7 +219,12 @@ function DeleteAccount({ owner, email, items, authenticator, emailSignInAge = nu
       return;
     }
     if (answer.problem === "account_changed") onAccountChanged();
-    else setSendProblem(answer.problem);
+    else {
+      // Refused before the address was read, with no token to send: the
+      // browser alone knows why, and says so (USE-103). Otherwise the page's own words.
+      const why = answer.problem === "busy" && answer.beforeAddress ? deleteCheckAnswer(taken.missing) : undefined;
+      setSendProblem({ problem: answer.problem, text: why ?? SEND_PROBLEM_TEXT[answer.problem] });
+    }
   }
 
   async function confirm() {
@@ -245,64 +274,70 @@ function DeleteAccount({ owner, email, items, authenticator, emailSignInAge = nu
   if (!sent) {
     return (
       <div className="px-4 md:px-0">
-        <h1 className="mt-6 font-serif text-heading font-medium">{PAGE_TITLE}</h1>
-        <p className="mt-3 text-body-sm">{PAGE_PARAGRAPH}</p>
+        <Fragment key="ask-upper">
+          <h1 className="mt-6 font-serif text-heading font-medium">{PAGE_TITLE}</h1>
+          <p className="mt-3 text-body-sm">{PAGE_PARAGRAPH}</p>
 
-        <p className={`mt-8 ${SECTION_LABEL}`}>Keep a copy</p>
-        <p className="mt-4 text-body-sm text-muted">{EXPORT_LINE}</p>
-        {/* Not prefetched: the export page counts what has been saved as soon as it opens. */}
-        <Link href="/export" prefetch={false} className={`mt-3 gap-2 md:w-fit! md:px-5 ${BUTTON_LINK.outlined}`}>
-          <DownloadIcon size={20} />
-          Download everything
-        </Link>
-
-        <p className={`mt-8 ${SECTION_LABEL}`}>What is deleted</p>
-        <ul className="mt-4 space-y-3 text-body-sm">
-          <Line icon={<ListIcon className="mt-0.5" />}>{itemsLine(items)}</Line>
-          <Line icon={<KeyIcon className="mt-0.5" />}>{TOKENS_LINE}</Line>
-          <Line icon={<PhoneIcon className="mt-0.5" />}>{SIGN_IN_LINE}</Line>
-          <Line icon={<ClockIcon className="mt-0.5" />}>{WHEN_LINE}</Line>
-          <Line icon={<InfoIcon className="mt-0.5" />}>{AI_LINE}</Line>
-        </ul>
-
-        <p className="mt-6 text-meta text-muted">
-          {email ? (
-            <>
-              We&apos;ll email a code to <bdi className="wrap-anywhere">{email}</bdi>.
-            </>
-          ) : (
-            <>We&apos;ll email you a code.</>
-          )}{" "}
-          {CODE_LINE_END}
-        </p>
-        {/* Always present, so a screen reader announces a problem when it appears. */}
-        <div role="alert" className={AREA}>
-          {sendProblem ? <Problem text={SEND_PROBLEM_TEXT[sendProblem]} signInAgain={sendProblem === "signed_out"} /> : null}
-          {signInWait ? (
-            <p className="flex items-start gap-2 text-label text-foreground">
-              <InfoIcon className="mt-0.5" />
-              <span>{SIGNED_IN_JUST_NOW_TEXT}</span>
-            </p>
-          ) : null}
-        </div>
-        <div className={BUTTONS}>
-          {/* Not the danger colour: sending a code deletes nothing. Tabular figures, so the countdown does not jitter. */}
-          <Button
-            variant="primary"
-            onClick={() => void send()}
-            aria-disabled={sending || signInWaitLeft > 0 || undefined}
-            className={`tabular-nums ${BUSY} ${PAIR}`}
-          >
-            {sending ? "Sending…" : emailMeLabel(signInWaitLeft)}
-          </Button>
-          <Link href="/settings" prefetch={false} className={`${BUTTON_LINK.outlined} ${PAIR}`}>
-            Cancel
+          <p className={`mt-8 ${SECTION_LABEL}`}>Keep a copy</p>
+          <p className="mt-4 text-body-sm text-muted">{EXPORT_LINE}</p>
+          {/* Not prefetched: the export page counts what has been saved as soon as it opens. */}
+          <Link href="/export" prefetch={false} className={`mt-3 gap-2 md:w-fit! md:px-5 ${BUTTON_LINK.outlined}`}>
+            <DownloadIcon size={20} />
+            Download everything
           </Link>
-        </div>
-        {/* Said once, when the wait ends. The ticking label itself is not announced. */}
-        <p role="status" className="sr-only">
-          {signInWait && signInWaitLeft === 0 && !sending ? ASK_NOW_TEXT : ""}
-        </p>
+
+          <p className={`mt-8 ${SECTION_LABEL}`}>What is deleted</p>
+          <ul className="mt-4 space-y-3 text-body-sm">
+            <Line icon={<ListIcon className="mt-0.5" />}>{itemsLine(items)}</Line>
+            <Line icon={<KeyIcon className="mt-0.5" />}>{TOKENS_LINE}</Line>
+            <Line icon={<PhoneIcon className="mt-0.5" />}>{SIGN_IN_LINE}</Line>
+            <Line icon={<ClockIcon className="mt-0.5" />}>{WHEN_LINE}</Line>
+            <Line icon={<InfoIcon className="mt-0.5" />}>{AI_LINE}</Line>
+          </ul>
+
+          <p className="mt-6 text-meta text-muted">
+            {email ? (
+              <>
+                We&apos;ll email a code to <bdi className="wrap-anywhere">{email}</bdi>.
+              </>
+            ) : (
+              <>We&apos;ll email you a code.</>
+            )}{" "}
+            {CODE_LINE_END}
+          </p>
+        </Fragment>
+        {/* The security check, 16px below the code line, only while Cloudflare shows its box (USE-103). */}
+        {check.slot}
+        <Fragment key="ask-lower">
+          {/* Always present, so a screen reader announces a problem when it appears. */}
+          <div role="alert" className={AREA}>
+            {sendProblem ? <Problem text={sendProblem.text} signInAgain={sendProblem.problem === "signed_out"} /> : null}
+            {signInWait ? (
+              <p className="flex items-start gap-2 text-label text-foreground">
+                <InfoIcon className="mt-0.5" />
+                <span>{SIGNED_IN_JUST_NOW_TEXT}</span>
+              </p>
+            ) : null}
+          </div>
+          <div className={BUTTONS}>
+            {/* Not the danger colour: sending a code deletes nothing. Tabular figures, so the countdown does not jitter. */}
+            <Button
+              variant="primary"
+              onClick={() => void send()}
+              aria-disabled={sending || signInWaitLeft > 0 || undefined}
+              className={`tabular-nums ${BUSY} ${PAIR}`}
+            >
+              {sending ? "Sending…" : emailMeLabel(signInWaitLeft)}
+            </Button>
+            <Link href="/settings" prefetch={false} className={`${BUTTON_LINK.outlined} ${PAIR}`}>
+              Cancel
+            </Link>
+          </div>
+          {/* Said once, when the wait ends. The ticking label itself is not announced. */}
+          <p role="status" className="sr-only">
+            {signInWait && signInWaitLeft === 0 && !sending ? ASK_NOW_TEXT : ""}
+          </p>
+        </Fragment>
       </div>
     );
   }
@@ -317,99 +352,107 @@ function DeleteAccount({ owner, email, items, authenticator, emailSignInAge = nu
 
   return (
     <div className="px-4 md:px-0">
-      <h1 className="mt-6 font-serif text-heading font-medium">{CODE_TITLE}</h1>
-      <p id={ids.paragraph} className="mt-3 text-body-sm">
-        {paragraph.before}
-        {email ? <bdi className="wrap-anywhere">{email}</bdi> : "your email"}
-        {paragraph.after}
-      </p>
-      <div className="mt-4">
-        <TextField
-          // A new field for each code sent, so the cursor lands in it again.
-          key={sent.at}
-          ref={codeField}
-          id="delete-code"
-          name="code"
-          type="text"
-          label="10-digit code"
-          error={codeProblem?.kind === "error" ? codeProblem.text : undefined}
-          notice={codeProblem?.kind === "notice" ? codeProblem.text : undefined}
-          value={code}
-          // Spaces and invisible characters, typed or pasted, are dropped as
-          // they arrive. No maxLength: a paste with a space at either end must
-          // not be cut short before they go.
-          onChange={(event) => setCode(removeCodeSpacing(event.target.value))}
-          onFocus={selectOnFocus}
-          aria-describedby={describedBy("delete-code", codeProblem)}
-          inputMode="numeric"
-          autoComplete="one-time-code"
-          autoCapitalize="none"
-          spellCheck={false}
-          autoFocus
-          inputClassName="font-mono text-code tracking-[0.12em]"
-        />
-      </div>
-      {authenticator ? (
+      <Fragment key="code-upper">
+        <h1 className="mt-6 font-serif text-heading font-medium">{CODE_TITLE}</h1>
+        <p id={ids.paragraph} className="mt-3 text-body-sm">
+          {paragraph.before}
+          {email ? <bdi className="wrap-anywhere">{email}</bdi> : "your email"}
+          {paragraph.after}
+        </p>
         <div className="mt-4">
           <TextField
+            // A new field for each code sent, so the cursor lands in it again.
             key={sent.at}
-            ref={appCodeField}
-            id="delete-app-code"
-            name="app-code"
+            ref={codeField}
+            id="delete-code"
+            name="code"
             type="text"
-            label="6-digit code from your authenticator app"
-            error={appCodeProblem?.kind === "error" ? appCodeProblem.text : undefined}
-            notice={appCodeProblem?.kind === "notice" ? appCodeProblem.text : undefined}
-            value={appCode}
-            onChange={(event) => setAppCode(removeCodeSpacing(event.target.value))}
+            label="10-digit code"
+            error={codeProblem?.kind === "error" ? codeProblem.text : undefined}
+            notice={codeProblem?.kind === "notice" ? codeProblem.text : undefined}
+            value={code}
+            // Spaces and invisible characters, typed or pasted, are dropped as
+            // they arrive. No maxLength: a paste with a space at either end must
+            // not be cut short before they go.
+            onChange={(event) => setCode(removeCodeSpacing(event.target.value))}
             onFocus={selectOnFocus}
+            aria-describedby={describedBy("delete-code", codeProblem)}
             inputMode="numeric"
             autoComplete="one-time-code"
             autoCapitalize="none"
             spellCheck={false}
+            autoFocus
             inputClassName="font-mono text-code tracking-[0.12em]"
           />
         </div>
-      ) : null}
-      <p className="mt-4 flex items-start gap-2 text-body-sm font-medium">
-        <WarningIcon size={20} />
-        <span>{WARNING_LINE}</span>
-      </p>
-      <div role="alert" className={AREA}>
-        {areaProblem ? <Problem text={areaProblem.text} signInAgain={areaProblem.signInAgain === true} /> : null}
-        {sendProblem ? <Problem text={SEND_PROBLEM_TEXT[sendProblem]} signInAgain={sendProblem === "signed_out"} /> : null}
-      </div>
-      <div className={`${BUTTONS} md:flex-wrap`}>
-        <Button ref={deleteButton} variant="danger" onClick={() => void confirm()} aria-disabled={deleting || undefined} className={`${BUSY} ${PAIR}`}>
-          {deleting ? "Deleting…" : "Delete account"}
-        </Button>
-        {/* Tabular figures, so the button's width does not jitter as the seconds change. */}
-        <Button
-          variant="outlined"
-          onClick={() => {
-            if (!deleting && secondsLeft === 0) void send();
-          }}
-          aria-disabled={deleting || sending || secondsLeft > 0 || undefined}
-          className={`tabular-nums aria-disabled:text-muted ${PAIR}`}
-        >
-          {sending ? "Sending…" : resendLabel(secondsLeft)}
-        </Button>
-        <Link
-          href="/settings"
-          prefetch={false}
-          aria-disabled={deleting || undefined}
-          onClick={(event: MouseEvent<HTMLAnchorElement>) => {
-            if (deleting) event.preventDefault();
-          }}
-          className={`${BUTTON_LINK.outlined} aria-disabled:text-muted ${PAIR}`}
-        >
-          Cancel
-        </Link>
-      </div>
-      {/* Said once, when the wait ends. The ticking label itself is not announced. */}
-      <p role="status" className="sr-only">
-        {secondsLeft === 0 && !sending ? "You can send a new code now." : ""}
-      </p>
+        {authenticator ? (
+          <div className="mt-4">
+            <TextField
+              key={sent.at}
+              ref={appCodeField}
+              id="delete-app-code"
+              name="app-code"
+              type="text"
+              label="6-digit code from your authenticator app"
+              error={appCodeProblem?.kind === "error" ? appCodeProblem.text : undefined}
+              notice={appCodeProblem?.kind === "notice" ? appCodeProblem.text : undefined}
+              value={appCode}
+              onChange={(event) => setAppCode(removeCodeSpacing(event.target.value))}
+              onFocus={selectOnFocus}
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              autoCapitalize="none"
+              spellCheck={false}
+              inputClassName="font-mono text-code tracking-[0.12em]"
+            />
+          </div>
+        ) : null}
+        <p className="mt-4 flex items-start gap-2 text-body-sm font-medium">
+          <WarningIcon size={20} />
+          <span>{WARNING_LINE}</span>
+        </p>
+      </Fragment>
+      {/* The security check, 16px below the warning line and above the whole button group, at every width (USE-103). */}
+      {check.slot}
+      <Fragment key="code-lower">
+        <div role="alert" className={AREA}>
+          {areaProblem ? <Problem text={areaProblem.text} signInAgain={areaProblem.signInAgain === true} /> : null}
+          {sendProblem ? <Problem text={sendProblem.text} signInAgain={sendProblem.problem === "signed_out"} /> : null}
+        </div>
+        <div className={`${BUTTONS} md:flex-wrap`}>
+          <Button ref={deleteButton} variant="danger" onClick={() => void confirm()} aria-disabled={deleting || undefined} className={`${BUSY} ${PAIR}`}>
+            {deleting ? "Deleting…" : "Delete account"}
+          </Button>
+          {/* Tabular figures, so the button's width does not jitter as the seconds change. */}
+          <Button
+            variant="outlined"
+            onClick={() => {
+              if (!deleting && secondsLeft === 0) void send();
+            }}
+            aria-disabled={deleting || sending || secondsLeft > 0 || undefined}
+            className={`tabular-nums aria-disabled:text-muted ${PAIR}`}
+          >
+            {sending ? "Sending…" : resendLabel(secondsLeft)}
+          </Button>
+          <Link
+            href="/settings"
+            prefetch={false}
+            aria-disabled={deleting || undefined}
+            onClick={(event: MouseEvent<HTMLAnchorElement>) => {
+              if (deleting) event.preventDefault();
+            }}
+            className={`${BUTTON_LINK.outlined} aria-disabled:text-muted ${PAIR}`}
+          >
+            Cancel
+          </Link>
+        </div>
+        {/* Said once, when the wait ends. The ticking label itself is not announced. It
+            stays through a press, so a refused request that leaves the button usable
+            doesn't say it again (USE-103). */}
+        <p role="status" className="sr-only">
+          {secondsLeft === 0 ? "You can send a new code now." : ""}
+        </p>
+      </Fragment>
     </div>
   );
 }

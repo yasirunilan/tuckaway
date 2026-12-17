@@ -12,6 +12,9 @@
 //   - the limit on email-code checks per network address,
 //     `VERIFY_PER_5_MINUTES` (threat 146). Not from supabase/config.toml,
 //     whose value is raised for the database tests only;
+//   - the limit on code requests per network address, `OTP_PER_5_MINUTES`
+//     (USE-103, threat 230). Not from supabase/config.toml either, which
+//     keeps the service's default for the database tests;
 //   - the subject and body of every email template, from supabase/config.toml
 //     and supabase/templates/;
 //   - the four notification emails, all on, the authenticator-app ones
@@ -27,7 +30,11 @@
 // provider is turned on there with it, and the redirect URL holds the app's
 // address. The read-back shows all four, the secret only as "set", and fails
 // on a redirect URL that is not exactly the Google callback on the Site URL's
-// https address, or that holds a wildcard.
+// https address, or that holds a wildcard. Nor does it set the CAPTCHA
+// (USE-103): its secret goes into the dashboard only, and it must be turned
+// on only after the app sends tokens (README, "The security check"). The
+// read-back shows whether it is on and with which provider, the secret only
+// as "set", and fails if it is on with a provider other than Turnstile.
 //
 // The personal access token is read from standard input. When standard input
 // is empty or a terminal, on macOS it is read from the clipboard, which is
@@ -74,6 +81,13 @@ const USAGE = "Usage: pnpm hosted:auth <project ref>   (the token on standard in
 // guessing from one address slow (threat 147). The owner's decision of
 // 9 December 2026, recorded on USE-100, which lowered USE-117's 150.
 export const VERIFY_PER_5_MINUTES = 60;
+
+// Code and reset requests per network address in 5 minutes (`rate_limit_otp`;
+// the service's default is 30). A person needs one to three; this is the
+// sustained rate, and the service's bucket still lets a burst of 30 through
+// (threat 230). The owner's decision of 16 December 2026, recorded on USE-103.
+export const OTP_PER_5_MINUTES = 10;
+const MAX_OTP_PER_5_MINUTES = 30;
 
 // The email templates, by their name in supabase/config.toml and in the API.
 const TEMPLATES = ["magic_link", "recovery", "confirmation", "invite", "email_change", "reauthentication"];
@@ -123,7 +137,9 @@ const DASHBOARD = [
 const SHOWN = ["site_url", "jwt_exp", "smtp_host", "smtp_port", "smtp_user", "smtp_admin_email", "smtp_sender_name", "external_google_enabled"];
 // Shown only as "set" or "not set": the client ID is not secret but needs no
 // printing, and the secret must never be printed.
-const PRESENCE = ["external_google_client_id", "external_google_secret"];
+const PRESENCE = ["external_google_client_id", "external_google_secret", "security_captcha_secret"];
+// The sign-in service's CAPTCHA (USE-103), turned on in the dashboard only.
+const CAPTCHA_PROVIDER = "turnstile";
 // Where Supabase sends the browser back after Google (src/lib/auth/routes.ts).
 export const GOOGLE_CALLBACK_PATH = "/sign-in/google/callback";
 
@@ -192,6 +208,7 @@ export function buildPayload(root) {
     // Has no effect on the local stack, which has no mail provider of its own.
     rate_limit_email_sent: Number(config["auth.rate_limit"]?.email_sent),
     rate_limit_verify: VERIFY_PER_5_MINUTES,
+    rate_limit_otp: OTP_PER_5_MINUTES,
     // USE-119, threat 200. Off on every project, Google or not.
     external_google_skip_nonce_check: false,
     security_manual_linking_enabled: false,
@@ -230,6 +247,10 @@ export function payloadProblems(payload) {
   const hourly = payload.rate_limit_email_sent;
   if (!Number.isInteger(hourly) || hourly < 1 || hourly > MAX_EMAILS_AN_HOUR) {
     problems.push(`rate_limit_email_sent must be 1 to ${MAX_EMAILS_AN_HOUR} (threat 149).`);
+  }
+  const otp = payload.rate_limit_otp;
+  if (!Number.isInteger(otp) || otp < 1 || otp > MAX_OTP_PER_5_MINUTES) {
+    problems.push(`rate_limit_otp must be 1 to ${MAX_OTP_PER_5_MINUTES} code requests per network address in 5 minutes (threat 230).`);
   }
   for (const [key, value] of Object.entries(payload)) {
     if (!key.endsWith("_content")) continue;
@@ -274,6 +295,17 @@ export function readBack(config, payload) {
   }
   for (const key of SHOWN) lines.push(`  ${key}: ${show(config[key])}`);
   for (const key of PRESENCE) lines.push(`  ${key}: ${config[key] === undefined ? "not in the reply" : typeof config[key] === "string" && config[key] !== "" ? "set" : "not set"}`);
+  // The CAPTCHA is not sent either. Off is shown with a reminder and does not
+  // fail the run: it is turned on in its own owner step, after the app sends
+  // tokens. On with any provider but Turnstile fails it, because the app's
+  // pages send Turnstile tokens only, so every code request would be refused.
+  const captchaOn = config.security_captcha_enabled === true;
+  const provider = config.security_captcha_provider;
+  const wrongProvider = captchaOn && provider !== CAPTCHA_PROVIDER;
+  const offNote = config.security_captcha_enabled === false ? "  <- turn on before sign-ups open (USE-113)" : "";
+  lines.push(`  security_captcha_enabled: ${show(config.security_captcha_enabled)}${offNote}`);
+  lines.push(`  security_captcha_provider: ${show(provider)}${wrongProvider ? `  <- the README asks for ${JSON.stringify(CAPTCHA_PROVIDER)}` : ""}`);
+  if (wrongProvider) mismatches.push("security_captcha_provider");
   // The redirect URL is not sent, but a wrong one fails the run like a value
   // that did not read back (QA on PR #117): a wildcard always, and anything
   // but the callback once the Site URL is the app's https address.
@@ -460,6 +492,7 @@ export async function main(argv = process.argv.slice(2), { stdin = readStdin, pl
     if (mismatches.length > 0) {
       console.log(`${mismatches.length} setting(s) did not read back as sent. Stop and tell the team (threats 36 and 148).`);
       if (mismatches.includes("uri_allow_list")) console.log("Redirect URLs must be exactly the Google callback on the Site URL's address, with no wildcard (README, step B5).");
+      if (mismatches.includes("security_captcha_provider")) console.log("CAPTCHA protection must use Cloudflare Turnstile, with the same widget's secret as Vercel's (README, \"The security check\").");
       return 1;
     }
     console.log("Every setting the script sent reads back as sent.");

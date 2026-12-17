@@ -295,6 +295,53 @@ describe("the Android app's Digital Asset Links file (USE-74)", () => {
   });
 });
 
+// USE-103: with the security check's site key set, every page the proxy
+// draws carries Cloudflare's origin in script-src and frame-src, and nothing
+// else changes; without it (the shared server), the policy above. The fixed
+// policy never changes.
+describe("the security check's two sources (USE-103)", () => {
+  const CLOUDFLARE = "https://challenges.cloudflare.com";
+  const withCheck = (nonce: string) =>
+    `default-src 'self'; script-src 'self' 'nonce-${nonce}' 'strict-dynamic' ${CLOUDFLARE}; style-src 'self'; img-src 'self' blob:; connect-src 'self' ${STORAGE}; ` +
+    `font-src 'self'; object-src 'none'; frame-src ${CLOUDFLARE}; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`;
+  let app: BuiltApp | undefined;
+  const base = () => app!.base;
+
+  beforeAll(async () => {
+    // Cloudflare's published always-pass site key: public, and nothing here loads its script.
+    app = await startBuiltApp({ TURNSTILE_SITE_KEY: "1x00000000000000000000BB" });
+  }, 90_000);
+
+  afterAll(() => app?.stop());
+
+  it.each([
+    ["the sign-in page", "/sign-in", () => undefined],
+    ["the create-account step", "/sign-in/create", () => undefined],
+    ["the home page, signed in", "/", () => cookieHeader(owner.jar)],
+    ["settings, signed in", "/settings", () => cookieHeader(owner.jar)],
+  ])("%s carries them, with its nonce, and every script nonce'd", async (_what, address, cookie) => {
+    const reply = await send(address, { base: base(), cookie: cookie() });
+    expect(reply.status).toBe(200);
+    const [policy] = reply.headers.get("content-security-policy") ?? [];
+    const nonce = policy.match(NONCE)?.[1];
+    expect(nonce).toBeDefined();
+    expect(policy).toBe(withCheck(nonce!));
+    expectNoncedPage(reply, nonce!);
+    // The page itself names no Cloudflare script: the browser's own module adds it.
+    expect(reply.body).not.toMatch(/<script[^>]*challenges\.cloudflare\.com/);
+  });
+
+  it("the shared server, with no site key, sends the policy without them", async () => {
+    const reply = await send(SIGN_IN);
+    expect(reply.headers.get("content-security-policy")?.[0]).not.toContain("cloudflare");
+  });
+
+  it("the fixed policy, where the proxy does not run, is unchanged", async () => {
+    const reply = await send("/favicon.ico", { base: base() });
+    expectSecurityHeaders(reply, false);
+  });
+});
+
 describe("the app's icons (USE-43)", () => {
   // The logo's exports (USE-73), served as they are on disk to a browser with no cookie.
   it.each([
