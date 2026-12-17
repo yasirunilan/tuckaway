@@ -7,7 +7,8 @@ import { makeSignUpAccount } from "@/lib/auth/sign-up";
 import type { SignUpSettings } from "@/lib/auth/sign-up-settings";
 import { createQueue, type CapacityCheckArgs } from "@/lib/worker/queue";
 
-import { admin, anon, createAccount, createUserWithData, deleteAccount, deleteUser, parkQueuedJobs, signInWithCode, type TestUser } from "./helpers";
+import { admin, anon, createAccount, createUserWithData, deleteAccount, deleteUser, parkQueuedJobs, PNG, signInWithCode, type TestUser } from "./helpers";
+import { storeSealedImage } from "./sealed-files";
 
 // Sign-ups that close by themselves before a free limit runs out (USE-108,
 // decision 140, threat 235): the measures, the latch the owner clears, the
@@ -94,6 +95,38 @@ const cycleStart = async (day: number, today: string | null = null) =>
 
 const rows = async () => (await sql`select * from private.capacity`).map((row) => ({ ...row }));
 
+type Counted = { start: string | null; bytes: number };
+/** The cycle's count of stored image bytes, as capacity_count_stored keeps it. */
+const counted = async (): Promise<Counted> => {
+  const [row] = await sql`select stored_cycle_start::text as start, stored_cycle_bytes::text as bytes from private.capacity`;
+  return { start: row.start, bytes: Number(row.bytes ?? 0) };
+};
+/** The images of the cycle still in storage: the live sum before QA's round on PR #141. */
+const storedNow = async () =>
+  Number(
+    (
+      await sql`
+        select coalesce(sum(private.object_bytes(metadata)), 0)::text as n from storage.objects
+         where bucket_id = 'items' and created_at >= (private.capacity_cycle_start((now() at time zone 'utc')::date, 1::smallint)::timestamp at time zone 'utc')`
+    )[0].n,
+  );
+/** What check_capacity takes as this cycle's stored images, cycle day 1: the count, or the live sum when that is more. */
+const storedThisCycle = async () => {
+  const [{ start }] = await sql`select private.capacity_cycle_start((now() at time zone 'utc')::date, 1::smallint)::text as start`;
+  const count = await counted();
+  return Math.max(count.start !== null && count.start >= start ? count.bytes : 0, await storedNow());
+};
+const egressNow = async () => Number((await stored()).egress_bytes);
+/** A sealed image of a's of about `size` bytes, in a's folder, stored with a's own session. */
+async function storeImage(user: TestUser, size: number): Promise<{ path: string; bytes: number }> {
+  const itemId = randomUUID();
+  const path = `${user.id}/${itemId}.png`;
+  const body = new Uint8Array(size);
+  body.set(PNG.subarray(0, 8));
+  const sealed = await storeSealedImage(user.client, path, user.id, itemId, body);
+  return { path, bytes: sealed.length };
+}
+
 describe("the latch", () => {
   it("does not close at 79% of the storage limit, closes at 81%, stays closed when the measure falls, and reopens only by the owner's step", async () => {
     const { storage } = await measures();
@@ -146,15 +179,13 @@ describe("the latch", () => {
   it("closes for egress the same way, from the image units counted this cycle and the images stored this cycle", async () => {
     await takeImage(a, 3);
     await takeImage(b, 1);
-    const [{ storedThisCycle }] = await sql`
-      select coalesce(sum(private.object_bytes(metadata)), 0)::text as "storedThisCycle" from storage.objects
-       where bucket_id = 'items' and created_at >= (private.capacity_cycle_start((now() at time zone 'utc')::date, 1::smallint)::timestamp at time zone 'utc')`;
+    const images = await storedThisCycle();
     const [{ others }] = await sql`
       select coalesce(sum(month_units), 0)::text as others from private.request_counts
        where kind = 'image' and month_start >= private.capacity_cycle_start((now() at time zone 'utc')::date, 1::smallint) and user_id not in (${a.id}, ${b.id})`;
     // The two accounts' images were stored now, so they are in this cycle.
-    expect(Number(storedThisCycle)).toBeGreaterThan(0);
-    const egress = Math.ceil(((Number(others) + 4) * UNIT + 2 * Number(storedThisCycle)) * 1.25);
+    expect(images).toBeGreaterThan(0);
+    const egress = Math.ceil(((Number(others) + 4) * UNIT + 2 * images) * 1.25);
 
     const under = await check({ egressLimit: limitAt(egress, 79) });
     expect(under.closed).toBe(false);
@@ -200,7 +231,113 @@ describe("the latch", () => {
     await expect(sql`insert into private.capacity default values`).rejects.toThrow();
     await expect(sql`update private.capacity set closed_at = now()`).rejects.toThrow(/capacity_latch_pair/);
     await expect(sql`update private.capacity set closed_for = 'other', closed_at = now()`).rejects.toThrow();
-    await expect(sql`update private.capacity set cycle_day = 29`).rejects.toThrow();
+    await expect(sql`update private.capacity set cycle_day = 0`).rejects.toThrow();
+    await expect(sql`update private.capacity set cycle_day = 32`).rejects.toThrow();
+    await expect(sql`update private.capacity set stored_cycle_bytes = null`).rejects.toThrow(/capacity_stored_pair/);
+    await expect(sql`update private.capacity set stored_cycle_bytes = -1`).rejects.toThrow();
+    // The 29th to 31st are days a cycle can start on.
+    for (const day of [29, 30, 31]) await sql`update private.capacity set cycle_day = ${day}`;
+  });
+});
+
+// QA on PR #141: the estimate summed the images still in storage, so deleting
+// one took its bytes off although the worker had already read them. Saving
+// and deleting again and again moved real egress past the limit unseen.
+describe("the stored images behind the egress estimate", () => {
+  it("counts an image when it is stored, and deleting it takes nothing off the count or the estimate", async () => {
+    // Every image stored since the stack was made was counted, so the count is the larger number here.
+    expect((await counted()).bytes).toBeGreaterThanOrEqual(await storedNow());
+    await check({});
+    const before = { count: (await counted()).bytes, egress: await egressNow() };
+
+    const image = await storeImage(a, 200_000);
+    expect((await counted()).bytes).toBe(before.count + image.bytes);
+    await check({});
+    const after = await egressNow();
+    // Twice the image's bytes, times 1.25, give or take the rounding up of the whole.
+    expect(after - before.egress).toBeGreaterThanOrEqual(Math.floor(image.bytes * 2 * 1.25));
+    expect(after - before.egress).toBeLessThanOrEqual(Math.ceil(image.bytes * 2 * 1.25) + 1);
+
+    const removed = await a.client.storage.from("items").remove([image.path]);
+    expect(removed.error).toBeNull();
+    expect(removed.data).toHaveLength(1);
+    expect((await sql`select 1 from storage.objects where bucket_id = 'items' and name = ${image.path}`).length).toBe(0);
+    expect((await counted()).bytes).toBe(before.count + image.bytes);
+    await check({});
+    expect(await egressNow()).toBe(after);
+
+    // Delete and repeat: each round adds, none takes off.
+    for (let round = 1; round <= 2; round++) {
+      const again = await storeImage(a, 200_000);
+      expect((await a.client.storage.from("items").remove([again.path])).error).toBeNull();
+    }
+    await check({});
+    expect(await egressNow()).toBeGreaterThan(after);
+  });
+
+  it("counts nothing for an upload that is refused", async () => {
+    const before = (await counted()).bytes;
+    const itemId = randomUUID();
+    // A's session cannot store into B's folder: storage's policy test and its row roll back.
+    const { error } = await a.client.storage.from("items").upload(`${b.id}/${itemId}.png`, PNG, { contentType: "application/octet-stream" });
+    expect(error).not.toBeNull();
+    expect((await counted()).bytes).toBe(before);
+    // The positive side: the same bytes in A's own folder count.
+    const image = await storeImage(a, PNG.length);
+    expect((await counted()).bytes).toBe(before + image.bytes);
+  });
+
+  it("adds only what a file written over grew by, and nothing when it shrank", async () => {
+    const image = await storeImage(a, 1_000);
+    const before = (await counted()).bytes;
+    const grown = new Uint8Array(image.bytes + 500);
+    grown.set(PNG.subarray(0, 8));
+    expect((await admin.storage.from("items").update(image.path, grown, { contentType: "application/octet-stream" })).error).toBeNull();
+    expect((await counted()).bytes).toBe(before + 500);
+    const shrunk = grown.subarray(0, 100);
+    expect((await admin.storage.from("items").update(image.path, shrunk, { contentType: "application/octet-stream" })).error).toBeNull();
+    expect((await counted()).bytes).toBe(before + 500);
+    expect((await a.client.storage.from("items").remove([image.path])).error).toBeNull();
+  });
+
+  it("starts the count again in a new cycle, and keeps the files still stored in the estimate when the count is behind", async () => {
+    const kept = await counted();
+    let added = 0;
+    try {
+      const start = await cycleStart(1);
+      // The clock moved on: the count belongs to an earlier cycle.
+      await sql`update private.capacity set stored_cycle_start = ${start}::date - 40, stored_cycle_bytes = 900000000`;
+      const image = await storeImage(a, 2_000);
+      added = image.bytes;
+      expect(await counted()).toEqual({ start, bytes: image.bytes });
+
+      // The count is now behind what is still stored this cycle: the files still stored count instead.
+      const live = await storedNow();
+      expect(live).toBeGreaterThan(image.bytes);
+      // And no image units this cycle, so the estimate is the stored images' alone.
+      await sql`update private.request_counts set month_start = month_start - 40 where kind = 'image'`;
+      await check({});
+      expect(await egressNow()).toBe(Math.ceil(2 * live * 1.25));
+      expect((await a.client.storage.from("items").remove([image.path])).error).toBeNull();
+    } finally {
+      // Back to the count as it was, with this test's image, as if the clock had not moved.
+      await sql`update private.capacity set stored_cycle_start = ${kept.start}::date, stored_cycle_bytes = ${kept.bytes + added}`;
+    }
+  });
+
+  it("is kept by a trigger that only adds, after the row is written, for the items bucket", async () => {
+    const [trigger] = await sql`
+      select pg_get_triggerdef(t.oid) as def from pg_trigger t
+       where t.tgrelid = 'storage.objects'::regclass and t.tgname = 'items_capacity_count'`;
+    expect(trigger.def).toBe(
+      "CREATE TRIGGER items_capacity_count AFTER INSERT OR UPDATE OF metadata, bucket_id ON storage.objects FOR EACH ROW WHEN ((new.bucket_id = 'items'::text)) EXECUTE FUNCTION private.capacity_count_stored()",
+    );
+    const [fn] = await sql`
+      select has_function_privilege('anon', p.oid, 'execute') as anon,
+             has_function_privilege('authenticated', p.oid, 'execute') as authenticated,
+             has_function_privilege('service_role', p.oid, 'execute') as service_role
+        from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'private' and p.proname = 'capacity_count_stored'`;
+    expect({ ...fn }).toEqual({ anon: false, authenticated: false, service_role: false });
   });
 });
 
@@ -232,7 +369,7 @@ describe("the image count behind the egress estimate", () => {
   });
 
   it("takes the cycle from the stored cycle day, never from the caller", async () => {
-    for (const day of [1, 10, 28]) {
+    for (const day of [1, 10, 28, 29, 30, 31]) {
       await sql`update private.capacity set cycle_day = ${day}`;
       const start = await cycleStart(day);
       await sql`delete from private.request_counts where user_id = ${a.id}`;
@@ -249,14 +386,49 @@ describe("the image count behind the egress estimate", () => {
     expect(args.args).toBe("p_units integer, p_per_minute integer, p_per_day integer, OUT allowed boolean, OUT retry_after_seconds integer");
   });
 
-  it("finds a cycle's first day across months and years", async () => {
+  it("finds a cycle's first day across months and years, turning over the day after it", async () => {
+    // The cycle day itself still counts in the cycle before: Supabase turns over at some time on that day, never before it.
     expect(await cycleStart(1, "2026-12-16")).toBe("2026-12-01");
-    expect(await cycleStart(16, "2026-12-16")).toBe("2026-12-16");
+    expect(await cycleStart(16, "2026-12-16")).toBe("2026-11-16");
+    expect(await cycleStart(16, "2026-12-17")).toBe("2026-12-16");
     expect(await cycleStart(17, "2026-12-16")).toBe("2026-11-17");
+    expect(await cycleStart(1, "2026-12-01")).toBe("2026-11-01");
+    expect(await cycleStart(1, "2026-12-02")).toBe("2026-12-01");
+    expect(await cycleStart(1, "2027-01-01")).toBe("2026-12-01");
     expect(await cycleStart(10, "2026-01-05")).toBe("2025-12-10");
     expect(await cycleStart(28, "2026-03-01")).toBe("2026-02-28");
     expect(await cycleStart(28, "2026-03-31")).toBe("2026-03-28");
-    await expect(sql`select private.capacity_cycle_start('2026-12-16', 29::smallint)`).rejects.toThrow();
+  });
+
+  it("starts a cycle of the 29th to 31st on a shorter month's last day, as Supabase does, so it never turns over early", async () => {
+    const cases: [number, string, string][] = [
+      // A cycle of the 31st: February's starts on its last day, and the count turns over the day after.
+      [31, "2026-02-28", "2026-01-31"],
+      [31, "2026-03-01", "2026-02-28"],
+      [31, "2026-03-31", "2026-02-28"],
+      [31, "2026-04-01", "2026-03-31"],
+      [31, "2026-04-30", "2026-03-31"],
+      [31, "2026-05-01", "2026-04-30"],
+      [31, "2026-05-31", "2026-04-30"],
+      [31, "2026-06-01", "2026-05-31"],
+      [31, "2027-01-01", "2026-12-31"],
+      // Leap years: February has the 29th.
+      [31, "2028-02-29", "2028-01-31"],
+      [31, "2028-03-01", "2028-02-29"],
+      [30, "2028-02-29", "2028-01-30"],
+      [30, "2028-03-01", "2028-02-29"],
+      [30, "2028-03-30", "2028-02-29"],
+      [30, "2028-03-31", "2028-03-30"],
+      [29, "2028-03-01", "2028-02-29"],
+      [29, "2027-02-28", "2027-01-29"],
+      [29, "2027-03-01", "2027-02-28"],
+      [29, "2027-03-29", "2027-02-28"],
+      [29, "2027-03-30", "2027-03-29"],
+      [30, "2026-12-31", "2026-12-30"],
+      [30, "2027-01-01", "2026-12-30"],
+    ];
+    for (const [day, today, start] of cases) expect(await cycleStart(day, today), `day ${day} on ${today}`).toBe(start);
+    await expect(sql`select private.capacity_cycle_start('2026-12-16', 32::smallint)`).rejects.toThrow();
     await expect(sql`select private.capacity_cycle_start('2026-12-16', 0::smallint)`).rejects.toThrow();
   });
 
@@ -324,6 +496,8 @@ describe("who can call what", () => {
       "closed_at timestamp with time zone",
       "closed_for text",
       "reopened_at timestamp with time zone",
+      "stored_cycle_start date",
+      "stored_cycle_bytes bigint",
     ]);
     const [{ references }] = await sql`select count(*)::int as references from pg_constraint where conrelid = 'private.capacity'::regclass and contype = 'f'`;
     expect(references).toBe(0);
@@ -342,9 +516,10 @@ describe("who can call what", () => {
              has_function_privilege('service_role', p.oid, 'execute') as service_role,
              p.prosecdef as definer
         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-       where n.nspname = 'private' and p.proname in ('reopen_signups', 'signups_closed_by_capacity', 'capacity_cycle_start')
+       where n.nspname = 'private' and p.proname in ('reopen_signups', 'signups_closed_by_capacity', 'capacity_cycle_start', 'capacity_count_stored')
        order by 1`;
     expect(rows.map((row) => ({ ...row }))).toEqual([
+      { name: "capacity_count_stored", anon: false, authenticated: false, service_role: false, definer: true },
       { name: "capacity_cycle_start", anon: false, authenticated: false, service_role: false, definer: false },
       { name: "reopen_signups", anon: false, authenticated: false, service_role: false, definer: false },
       { name: "signups_closed_by_capacity", anon: false, authenticated: false, service_role: false, definer: true },

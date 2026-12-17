@@ -5,7 +5,11 @@
 --     first day, and the latch that closes sign-ups. No account's data
 --   * request_counts: the image kind's count for this billing cycle, on the
 --     row the image route already writes, for the egress estimate
---   * capacity_cycle_start: the first day of the billing cycle a day is in
+--   * capacity_cycle_start: the first day of the billing cycle a day is
+--     counted in
+--   * capacity_count_stored and its trigger on storage.objects: adds each
+--     image's bytes to the cycle's count when it is stored, so deleting it
+--     takes nothing off
 --   * count_request_units: as before, and for the image kind it also adds to
 --     the cycle's count
 --   * check_capacity: the scheduled run's one call. Measures, stores, closes
@@ -31,13 +35,21 @@
 --
 -- cycle_day is the day of the month Supabase's billing cycle starts on,
 -- which the owner reads once on the Usage page and sets in the SQL Editor
--- (README, "Free-plan limits, and sign-ups that close by themselves"). 1 to
--- 28, so every month has it. The sizes are what the last check measured;
--- closed_at and closed_for are the latch, set together and cleared together.
+-- (README, "Free-plan limits, and sign-ups that close by themselves"), 1 to
+-- 31; a month without that day uses its last day, as Supabase does. The
+-- sizes are what the last check measured; closed_at and closed_for are the
+-- latch, set together and cleared together.
+--
+-- stored_cycle_start and stored_cycle_bytes are the bytes of every image
+-- stored in the items bucket during that cycle, added when each is stored
+-- (capacity_count_stored). The worker reads each image twice whether or not
+-- it is deleted afterwards, so a deletion must not take its bytes off the
+-- egress estimate (QA on PR #141: delete and save again, and the egress
+-- went unseen). A whole-project number: no account's data.
 -- ---------------------------------------------------------------------------
 create table private.capacity (
   id            boolean primary key default true check (id),
-  cycle_day     smallint not null default 1 check (cycle_day between 1 and 28),
+  cycle_day     smallint not null default 1 check (cycle_day between 1 and 31),
   checked_at    timestamptz,
   db_bytes      bigint check (db_bytes >= 0),
   storage_bytes bigint check (storage_bytes >= 0),
@@ -45,7 +57,10 @@ create table private.capacity (
   closed_at     timestamptz,
   closed_for    text check (closed_for in ('database', 'storage', 'egress')),
   reopened_at   timestamptz,
-  constraint capacity_latch_pair check ((closed_at is null) = (closed_for is null))
+  stored_cycle_start date,
+  stored_cycle_bytes bigint check (stored_cycle_bytes >= 0),
+  constraint capacity_latch_pair check ((closed_at is null) = (closed_for is null)),
+  constraint capacity_stored_pair check ((stored_cycle_start is null) = (stored_cycle_bytes is null))
 );
 
 insert into private.capacity default values;
@@ -68,8 +83,17 @@ alter table private.request_counts
   add constraint request_counts_month_pair check ((month_start is null) = (month_units is null));
 
 -- ---------------------------------------------------------------------------
--- capacity_cycle_start: the first day of the billing cycle `p_today` is in,
--- for a cycle that starts on day `p_cycle_day` of each month
+-- capacity_cycle_start: the first day of the billing cycle that `p_today`
+-- is counted in, for a cycle that starts on day `p_cycle_day` of each month
+--
+-- A month without that day (the 29th to 31st) starts its cycle on its last
+-- day, as Supabase's billing does (its "Your monthly invoice" page, read 17
+-- December 2026). The cycle day itself is counted in the cycle before:
+-- Supabase starts a cycle at the time of day the organisation was made, so a
+-- count that started again at 00:00 UTC on that day would drop up to a day of
+-- egress Supabase still counts. Starting a day later only over-counts that
+-- day. So the date returned is the cycle's first day, and the count turns
+-- over at 00:00 UTC the day after it.
 -- ---------------------------------------------------------------------------
 create function private.capacity_cycle_start(p_today date, p_cycle_day smallint)
 returns date
@@ -78,19 +102,93 @@ immutable
 set search_path = ''
 as $$
 declare
-  v_start date;
+  v_counted date;
+  v_month   date;
+  v_start   date;
 begin
-  if p_today is null or p_cycle_day is null or p_cycle_day < 1 or p_cycle_day > 28 then
+  if p_today is null or p_cycle_day is null or p_cycle_day < 1 or p_cycle_day > 31 then
     raise exception 'capacity_cycle_start: invalid arguments' using errcode = '22023';
   end if;
-  v_start := pg_catalog.make_date(extract(year from p_today)::integer, extract(month from p_today)::integer, p_cycle_day);
-  if v_start > p_today then
-    v_start := (v_start - interval '1 month')::date;
+  v_counted := p_today - 1;
+  v_month := pg_catalog.date_trunc('month', v_counted)::date;
+  v_start := v_month + (least(p_cycle_day::integer, extract(day from (v_month + interval '1 month' - interval '1 day'))::integer) - 1);
+  if v_start > v_counted then
+    v_month := (v_month - interval '1 month')::date;
+    v_start := v_month + (least(p_cycle_day::integer, extract(day from (v_month + interval '1 month' - interval '1 day'))::integer) - 1);
   end if;
   return v_start;
 end
 $$;
 revoke all on function private.capacity_cycle_start(date, smallint) from public, anon, authenticated, service_role;
+
+-- ---------------------------------------------------------------------------
+-- capacity_count_stored: add an image's bytes to the cycle's count when it is
+-- stored
+--
+-- After a row of the items bucket is inserted, or its size or bucket
+-- changes, in storage's own transaction: a refused or failed upload rolls
+-- the count back with its row, and storage's policy test, which inserts a
+-- row and rolls it back, counts nothing. Only growth counts: a file whose
+-- size shrinks, moves or is deleted takes nothing off, so the count for a
+-- cycle only grows. storage writes a file with INSERT ... ON CONFLICT DO
+-- UPDATE, so a file written over (the worker's clean copy, USE-58) runs the
+-- update branch and adds only what it grew by.
+--
+-- The cycle comes from the stored cycle_day and the database's UTC date, as
+-- for the image route's count: a later cycle starts the count again, an
+-- earlier one (the owner moved cycle_day back) keeps adding. The row is
+-- locked until storage's transaction ends, which is after the bytes are
+-- stored, so two uploads wait for each other only that long. The account's
+-- file lock (items_file_limit, before the row) is always taken first, and
+-- check_capacity takes this row only after it has measured, so they never
+-- wait in a circle.
+-- ---------------------------------------------------------------------------
+create function private.capacity_count_stored()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_today date := (pg_catalog.now() at time zone 'utc')::date;
+  v_added bigint;
+begin
+  v_added := private.object_bytes(new.metadata);
+  if tg_op = 'UPDATE' and old.bucket_id = 'items' then
+    v_added := v_added - private.object_bytes(old.metadata);
+  end if;
+  if v_added <= 0 then
+    return null;
+  end if;
+
+  update private.capacity c set
+    stored_cycle_bytes = case when c.stored_cycle_start is null
+                                or c.stored_cycle_start < private.capacity_cycle_start(v_today, c.cycle_day)
+                              then v_added
+                              else least(c.stored_cycle_bytes, 9000000000000000) + v_added end,
+    stored_cycle_start = greatest(coalesce(c.stored_cycle_start, private.capacity_cycle_start(v_today, c.cycle_day)),
+                                  private.capacity_cycle_start(v_today, c.cycle_day))
+   where c.id;
+  return null;
+end
+$$;
+revoke all on function private.capacity_count_stored() from public, anon, authenticated, service_role;
+
+create trigger items_capacity_count
+  after insert or update of metadata, bucket_id on storage.objects
+  for each row
+  when (new.bucket_id = 'items')
+  execute function private.capacity_count_stored();
+
+-- The images already stored this cycle, before this migration: as the live
+-- sum counted them.
+update private.capacity c set
+  stored_cycle_start = private.capacity_cycle_start((pg_catalog.now() at time zone 'utc')::date, c.cycle_day),
+  stored_cycle_bytes = (select coalesce(pg_catalog.sum(private.object_bytes(o.metadata)), 0)::bigint
+                          from storage.objects o
+                         where o.bucket_id = 'items'
+                           and o.created_at >= (private.capacity_cycle_start((pg_catalog.now() at time zone 'utc')::date, c.cycle_day)::timestamp at time zone 'utc'))
+ where c.id;
 
 -- ---------------------------------------------------------------------------
 -- count_request_units: as in 20261210090000_images_through_the_app.sql, and
@@ -187,12 +285,16 @@ grant execute on function private.count_request_units(uuid, text, integer, integ
 --   * egress, an estimate: the image units counted this cycle at 256 KiB
 --     each, plus twice the bytes of the images stored this cycle (the worker
 --     reads each one twice), all times (100 + p_other_percent) / 100 for
---     what the app cannot count, such as Data API replies and sign-in
+--     what the app cannot count, such as Data API replies and sign-in. The
+--     images stored are the cycle's count (capacity_count_stored), which a
+--     deletion never lowers, or the images of the cycle still in storage
+--     when that is more: after the owner moves cycle_day to a later day the
+--     count starts again, and the files still there are counted all the same
 --
 -- The first measure at or over p_share percent of its limit, in that order,
 -- sets closed_at and closed_for, unless they are set already. Nothing here
--- clears them; reopen_signups does. The one row is locked for the update,
--- by this and reopen_signups only.
+-- clears them; reopen_signups does. The one row is locked for the update
+-- only after the measures, so a stored image waits for the update alone.
 -- ---------------------------------------------------------------------------
 create function public.check_capacity(
   p_share integer,
@@ -213,6 +315,7 @@ declare
   v_storage   bigint;
   v_served    numeric;
   v_stored    numeric;
+  v_counted   numeric;
   v_egress    bigint;
   v_over      text;
   v_closed    boolean;
@@ -225,7 +328,7 @@ begin
     raise exception 'check_capacity: invalid arguments' using errcode = '22023';
   end if;
 
-  select c.cycle_day into v_cycle_day from private.capacity c where c.id for update;
+  select c.cycle_day into v_cycle_day from private.capacity c where c.id;
   if not found then
     raise exception 'check_capacity: no capacity row' using errcode = 'P0002';
   end if;
@@ -245,6 +348,10 @@ begin
   select coalesce(pg_catalog.sum(private.object_bytes(o.metadata)), 0)::numeric into v_stored
     from storage.objects o
    where o.bucket_id = 'items' and o.created_at >= (v_cycle::timestamp at time zone 'utc');
+
+  select case when c.stored_cycle_start >= v_cycle then c.stored_cycle_bytes else 0 end::numeric into v_counted
+    from private.capacity c where c.id for update;
+  v_stored := greatest(v_stored, coalesce(v_counted, 0));
 
   v_egress := least(pg_catalog.ceil((v_served + 2 * v_stored) * (100 + p_other_percent) / 100), 9000000000000000000)::bigint;
 

@@ -704,7 +704,7 @@ The other signals in "Many users" (the whole-app AI ceiling reached on 3 days in
 
 - **the database's size**, as Supabase measures it (every database the app's role can see);
 - **the stored files**, every file in every bucket;
-- **this billing cycle's egress, an estimate:** the image units the image route counted this cycle (each 256 KiB, rounded up), plus twice the size of the images stored this cycle (the worker reads each one twice), all times 1.25 for what the app can't count, such as data replies and sign-in. It is not Supabase's own number, which only a token that can change the whole Supabase account could read (the owner's decision of 16 December 2026). Compare it with the Usage page weekly during the closed test (USE-112), and lower `CAPACITY_SHARE` if the Usage page is higher.
+- **this billing cycle's egress, an estimate:** the image units the image route counted this cycle (each 256 KiB, rounded up), plus twice the size of the images stored this cycle (the worker reads each one twice; an image is counted when it is stored, and deleting it later takes nothing off), all times 1.25 for what the app can't count, such as data replies and sign-in. It is not Supabase's own number, which only a token that can change the whole Supabase account could read (the owner's decision of 16 December 2026). Compare it with the Usage page weekly during the closed test (USE-112), and lower `CAPACITY_SHARE` if the Usage page is higher.
 
 When any of them is at or over the share of its free limit (`CAPACITY_SHARE`, 80% when blank), sign-ups close: the create-account step says "Sign-ups are closed" to every address, makes no account, and a sign-up whose code hasn't been entered yet can't finish. Everyone who has an account carries on as before, and `pnpm owner:create` still makes accounts. **They stay closed until you reopen them,** even when the number falls back, for example when egress starts again at the next billing cycle.
 
@@ -724,7 +724,7 @@ select private.reopen_signups();
 
 If a measure is still over the share, the next scheduled run closes sign-ups again, within 15 minutes, and you get the email again. Only the database owner, in the SQL Editor, can run it: no signed-in person and not the app's secret key.
 
-**The billing cycle's first day,** once, after the upgrade: in the Supabase dashboard, Organization > Usage (or Billing) shows the current billing cycle's dates. Put the first day's day of the month, from 1 to 28, in place of `<day>` (if it is 29, 30 or 31, use 28: the estimate then starts a few days early, which only over-counts):
+**The billing cycle's first day,** once, right after the upgrade: in the Supabase dashboard, Organization > Usage (or Billing) shows the current billing cycle's dates. Put the first day's day of the month, from 1 to 31, in place of `<day>`. In a month without that day (a 31 in April, say), the cycle starts on the month's last day, as Supabase's does. The estimate starts its new cycle at 00:00 UTC on the day after that day, because Supabase's starts at some time during it: so it is never emptied before Supabase's, and the cycle's first day is counted twice, which only over-counts. Read the day in a time zone at or ahead of UTC (Asia, Europe, Africa, Australia); behind UTC, the Usage page's day can be a day early, so use the next day. Set it straight after the upgrade: changing it later to a later day starts this cycle's image counts again, and only the files still stored are counted until the next cycle:
 
 ```sql
 update private.capacity set cycle_day = <day>;
