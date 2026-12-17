@@ -26,6 +26,11 @@ const OPEN_SETTINGS = {
   PRIVACY_URL: "https://example.com/privacy",
   TERMS_VERSION: "2026-12-01",
   SUPABASE_SECRET_KEY: local.serviceRoleKey,
+  // The security check off, as off-host (USE-103): no test reaches Cloudflare.
+  // The check's own refusals are tested below, each on a server of its own.
+  BOT_CHECK: "off",
+  TURNSTILE_SECRET_KEY: "",
+  VERCEL_ENV: "",
 };
 
 type ServerFunction = { exportedName?: string; filename?: string; workers?: Record<string, unknown> };
@@ -77,7 +82,7 @@ const accountFor = async (email: string) => {
   return row?.id ?? null;
 };
 
-const form = (email: string) => ({ email, agree: "yes", terms: "2026-12-01" });
+const form = (email: string, extra: Record<string, string> = {}) => ({ email, agree: "yes", terms: "2026-12-01", ...extra });
 
 describe("the create-account pages", () => {
   it("are closed by default: no way in on sign-in, and the create step says sign-ups are closed", async () => {
@@ -149,5 +154,56 @@ describe("the create-account step's server function, called directly", () => {
     const reply = await post(open.base, form(email), { origin: "https://evil.example" });
     expect(await reply.text()).not.toContain('"step":"code"');
     expect(await accountFor(email)).toBeNull();
+  });
+});
+
+// USE-103: the security check on a server that would make the account. Each
+// refuses before Cloudflare is asked (so no test reaches it), answers
+// "later" (`refused`, `later`), makes no account, and gives a new address and
+// an existing one the same answer (threat 37). These are the cross-account
+// cases: an existing account is never touched either.
+describe("the create-account step's security check, on a built server", () => {
+  const CHECKED = [
+    ["no secret set", { BOT_CHECK: "", TURNSTILE_SECRET_KEY: "", VERCEL_ENV: "" }, "no_secret"],
+    ["BOT_CHECK=off on Vercel production", { BOT_CHECK: "off", TURNSTILE_SECRET_KEY: "", VERCEL_ENV: "production" }, "off_in_production"],
+    ["Cloudflare's test secret on Vercel production", { BOT_CHECK: "", TURNSTILE_SECRET_KEY: "1x0000000000000000000000000000000AA", VERCEL_ENV: "production" }, "test_key_in_production"],
+  ] as const;
+  const apps = new Map<string, BuiltApp>();
+  let existing: string;
+
+  beforeAll(async () => {
+    for (const [name, settings] of CHECKED) apps.set(name, await startBuiltApp({ ...OPEN_SETTINGS, ...settings }));
+    // An account that already exists, made through the open server whose check is off.
+    existing = `built-existing-${randomUUID()}@example.com`;
+    const made = await post(open.base, form(existing));
+    expect(await made.text()).toContain('"step":"code"');
+    expect(await accountFor(existing)).not.toBeNull();
+  }, 180_000);
+
+  afterAll(() => {
+    for (const app of apps.values()) app.stop();
+  });
+
+  it.each(CHECKED)("with %s, answers later and makes nothing, the same for a new address and an existing one", async (name, _settings, code) => {
+    const app = apps.get(name)!;
+    const [before] = await sql`select updated_at, raw_app_meta_data from auth.users where email = ${existing}`;
+    const fresh = `built-checked-${randomUUID()}@example.com`;
+    const answers: string[] = [];
+    for (const email of [fresh, existing]) {
+      const reply = await post(app.base, form(email, { bot_token: "XXXX.DUMMY.TOKEN.XXXX" }));
+      expect(reply.status).toBe(200);
+      const text = await reply.text();
+      expect(text).toContain('"step":"refused","reason":"later"');
+      expect(text).not.toContain(email);
+      answers.push(text);
+    }
+    expect(answers[1]).toBe(answers[0]);
+    expect(await accountFor(fresh)).toBeNull();
+    const [after] = await sql`select updated_at, raw_app_meta_data from auth.users where email = ${existing}`;
+    expect(after).toEqual(before);
+    // One fixed line, naming neither address nor the token.
+    const log = readFileSync(app.log, "utf8");
+    expect(log).toContain(`bot check refused: ${code}`);
+    for (const value of [fresh, existing, "XXXX.DUMMY.TOKEN.XXXX"]) expect(log).not.toContain(value);
   });
 });

@@ -6,7 +6,7 @@ import { inspect } from "node:util";
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { apiError, buildPayload, expectedRedirect, main, parseRef, parseToml, payloadProblems, readBack, readToken, VERIFY_PER_5_MINUTES } from "./hosted-auth.mjs";
+import { apiError, buildPayload, expectedRedirect, main, OTP_PER_5_MINUTES, parseRef, parseToml, payloadProblems, readBack, readToken, VERIFY_PER_5_MINUTES } from "./hosted-auth.mjs";
 
 // USE-93: the script that applies the sign-in emails and code settings to a
 // hosted project. USE-95: its main routine too, with fetch replaced and fake
@@ -47,6 +47,18 @@ describe("the payload", () => {
     expect(VERIFY_PER_5_MINUTES).toBe(60);
     expect(payload.rate_limit_verify).toBe(60);
     expect(config["auth.rate_limit"].token_verifications).toBe(1000);
+  });
+
+  // USE-103, the owner's decision of 16 December 2026 (threat 230).
+  it("lowers the code requests per network address to 10 in 5 minutes, not to the local stack's value", () => {
+    expect(OTP_PER_5_MINUTES).toBe(10);
+    expect(payload.rate_limit_otp).toBe(10);
+    expect(config["auth.rate_limit"].sign_in_sign_ups).toBe(30);
+  });
+
+  // USE-103: the CAPTCHA is turned on in the dashboard, after the app sends tokens.
+  it("sends nothing of the CAPTCHA", () => {
+    expect(Object.keys(payload).filter((key) => /captcha/.test(key))).toEqual([]);
   });
 
   it("takes every subject from supabase/config.toml and every body from supabase/templates/", () => {
@@ -144,6 +156,16 @@ describe("the checks on a payload", () => {
     expect(payloadProblems({ ...good, rate_limit_email_sent: hourly })).toEqual(["rate_limit_email_sent must be 1 to 100 (threat 149)."]);
   });
 
+  it.each([1, 10, 30])("accepts %i code requests per network address in 5 minutes", (otp) => {
+    expect(payloadProblems({ ...good, rate_limit_otp: otp })).toEqual([]);
+  });
+
+  it.each([0, -1, 31, 2.5, "10", Number.NaN, undefined])("refuses %s code requests per network address in 5 minutes, sending nothing", (otp) => {
+    expect(payloadProblems({ ...good, rate_limit_otp: otp })).toEqual([
+      "rate_limit_otp must be 1 to 30 code requests per network address in 5 minutes (threat 230).",
+    ]);
+  });
+
   it("never quotes a body in what it reports", () => {
     const secretish = "<p>do-not-print-me</p>";
     const problems = payloadProblems({ ...good, mailer_templates_magic_link_content: secretish });
@@ -229,6 +251,49 @@ describe("the read-back", () => {
     expect(printed).not.toContain("{{ .Token }}");
     expect(printed).not.toContain("<p");
     expect(printed).toContain("  smtp_host: \"smtp.example.com\"");
+  });
+
+  it("shows the code-request limit, and fails when the project still holds the service's default", () => {
+    expect(readBack(held, payload).lines).toContain("  rate_limit_otp: 10");
+    const { lines, mismatches } = readBack({ ...held, rate_limit_otp: 30 }, payload);
+    expect(mismatches).toEqual(["rate_limit_otp"]);
+    expect(lines).toContain("  rate_limit_otp: 30  DIFFERS, sent 10");
+  });
+
+  // USE-103: the CAPTCHA, read back only.
+  describe("for the CAPTCHA", () => {
+    const captchaSecret = ["0x4AAAAAAA", "captcha", "w".repeat(24)].join("_");
+
+    it("shows it off with a reminder, without failing", () => {
+      const { lines, mismatches } = readBack({ ...held, security_captcha_enabled: false, security_captcha_provider: "hcaptcha", security_captcha_secret: "" }, payload);
+      expect(mismatches).toEqual([]);
+      expect(lines).toContain("  security_captcha_enabled: false  <- turn on before sign-ups open (USE-113)");
+      expect(lines).toContain('  security_captcha_provider: "hcaptcha"');
+      expect(lines).toContain("  security_captcha_secret: not set");
+    });
+
+    it("shows it on with Turnstile and the secret only as set", () => {
+      const { lines, mismatches } = readBack({ ...held, security_captcha_enabled: true, security_captcha_provider: "turnstile", security_captcha_secret: captchaSecret }, payload);
+      expect(mismatches).toEqual([]);
+      expect(lines).toContain("  security_captcha_enabled: true");
+      expect(lines).toContain('  security_captcha_provider: "turnstile"');
+      expect(lines).toContain("  security_captcha_secret: set");
+      expect(lines.join("\n")).not.toContain(captchaSecret);
+    });
+
+    it.each(["hcaptcha", "", undefined, null])("fails when it is on with another provider (%j)", (provider) => {
+      const { lines, mismatches } = readBack({ ...held, security_captcha_enabled: true, security_captcha_provider: provider, security_captcha_secret: captchaSecret }, payload);
+      expect(mismatches).toEqual(["security_captcha_provider"]);
+      expect(lines.find((line) => line.startsWith("  security_captcha_provider"))).toContain('<- the README asks for "turnstile"');
+      expect(lines.join("\n")).not.toContain(captchaSecret);
+    });
+
+    it("says what it can't see when the reply leaves it out", () => {
+      const { lines, mismatches } = readBack(held, payload);
+      expect(mismatches).toEqual([]);
+      expect(lines).toContain("  security_captcha_enabled: not in the reply");
+      expect(lines).toContain("  security_captcha_secret: not in the reply");
+    });
   });
 
   // USE-119, threat 200: "Continue with Google".

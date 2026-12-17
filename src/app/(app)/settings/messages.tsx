@@ -9,7 +9,7 @@ export function ErrorLine({ children }: { children: ReactNode }) {
   return (
     <p className="flex items-start gap-2 text-label text-danger">
       <ErrorIcon className="mt-0.5" />
-      <span>{children}</span>
+      <span className="min-w-0 wrap-break-word">{children}</span>
     </p>
   );
 }

@@ -3,8 +3,13 @@
 
 import { z } from "zod";
 
+/**
+ * `error` is a request that never got through. `notice` is a request the
+ * sign-in service turned away before it read the address (USE-103): the same
+ * words for every address, and no verdict on what was typed.
+ */
 export type RequestCodeState =
-  | { step: "email"; error?: string }
+  | { step: "email"; error?: string; notice?: string }
   | { step: "code"; email: string; message: string };
 
 /**
@@ -54,6 +59,12 @@ export const REQUEST_FAILED_MESSAGE = "Something went wrong. Check your connecti
 // A new code replaces the one before it, and requests sent at the same moment
 // can each send one with only one of those codes working, so the last
 // sentence names them too (threat 149).
+// USE-103: a code request turned away before any address was read, by the
+// security check or by a limit on this network address, whichever refused.
+// One wording for all of them, so the screen never says which check refused
+// (threat 37); the designer's, 16 and 17 December 2026. Shown as a notice:
+// it says nothing about the address.
+export const REQUEST_LATER_MESSAGE = "Tuckaway couldn't send a code just now. Wait a few minutes, then try again.";
 export const CODE_SENT_MESSAGE =
   "If this address has an account, you'll find a code in your email. A code works for 10 minutes, and a new code replaces the one before it. Try the newest code you have first, then any that arrived at the same time.";
 export const WRONG_CODE_MESSAGE = "That code is wrong or has expired.";

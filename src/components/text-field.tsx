@@ -56,22 +56,23 @@ export function TextField({ id, label, helper, error, notice, refusal, info, inp
         className={`mt-2 min-h-[3.25rem] w-full rounded-control bg-surface text-body text-foreground placeholder:text-muted ${border} ${inputClassName ?? ""}`}
         {...props}
       />
-      {/* Always present, so a screen reader announces an error or a notice when it appears. */}
+      {/* Always present, so a screen reader announces an error or a notice when it appears.
+          A long word, such as a domain name at 200% text, wraps instead of widening the page. */}
       <div id={noteId} role={message ? "alert" : undefined} className="mt-2 empty:hidden">
         {error || refusal ? (
           <p className="flex items-start gap-2 text-label text-danger">
             <ErrorIcon className="mt-0.5" />
-            <span>{error || refusal}</span>
+            <span className="min-w-0 wrap-break-word">{error || refusal}</span>
           </p>
         ) : notice ? (
           <p className="flex items-start gap-2 text-label text-pending">
             <ClockIcon className="mt-0.5" />
-            <span>{notice}</span>
+            <span className="min-w-0 wrap-break-word">{notice}</span>
           </p>
         ) : info ? (
           <p className="flex items-start gap-2 text-label text-foreground">
             <InfoIcon className="mt-0.5" />
-            <span>{info}</span>
+            <span className="min-w-0 wrap-break-word">{info}</span>
           </p>
         ) : helper ? (
           <p className="text-meta text-muted">{helper}</p>

@@ -27,7 +27,7 @@ function directives(policy: string): Map<string, string[]> {
 
 describe("the production policy", () => {
   it("is exactly the written-out policy", () => {
-    expect(contentSecurityPolicy({ nonce: NONCE, storageOrigin: STORAGE, development: false })).toBe(PRODUCTION);
+    expect(contentSecurityPolicy({ nonce: NONCE, storageOrigin: STORAGE, development: false, turnstile: false })).toBe(PRODUCTION);
   });
 
   // USE-119: "Continue with Google" is a link and two redirects, its G a file
@@ -35,14 +35,14 @@ describe("the production policy", () => {
   // address of Google's and form-action stays 'self'.
   it("names no Google address for Continue with Google", () => {
     for (const nonce of [NONCE, null]) {
-      const policy = contentSecurityPolicy({ nonce, storageOrigin: STORAGE, development: false });
+      const policy = contentSecurityPolicy({ nonce, storageOrigin: STORAGE, development: false, turnstile: false });
       expect(policy).not.toMatch(/google|gstatic|googleapis/i);
       expect(directives(policy).get("form-action")).toEqual(["'self'"]);
     }
   });
 
   it("allows no script at all in its fixed form, which has no nonce", () => {
-    expect(contentSecurityPolicy({ nonce: null, storageOrigin: STORAGE, development: false })).toBe(FIXED);
+    expect(contentSecurityPolicy({ nonce: null, storageOrigin: STORAGE, development: false, turnstile: false })).toBe(FIXED);
   });
 
   it.each([
@@ -50,7 +50,7 @@ describe("the production policy", () => {
     ["fixed", null],
   ])("never holds a loosening source (%s)", (_what, nonce) => {
     for (const storage of [STORAGE, "http://127.0.0.1:54321", null]) {
-      const policy = contentSecurityPolicy({ nonce, storageOrigin: storage, development: false });
+      const policy = contentSecurityPolicy({ nonce, storageOrigin: storage, development: false, turnstile: false });
       for (const loose of ["'unsafe-inline'", "'unsafe-eval'", "'unsafe-hashes'", "'wasm-unsafe-eval'", "data:", "filesystem:", "*"]) {
         expect(policy.split(/[ ;]+/)).not.toContain(loose);
       }
@@ -60,7 +60,7 @@ describe("the production policy", () => {
   });
 
   it("has no storage origin when the setting is unset, and nothing else changes", () => {
-    const without = contentSecurityPolicy({ nonce: NONCE, storageOrigin: null, development: false });
+    const without = contentSecurityPolicy({ nonce: NONCE, storageOrigin: null, development: false, turnstile: false });
     expect(without).toBe(PRODUCTION.replaceAll(` ${STORAGE}`, ""));
   });
 
@@ -72,14 +72,61 @@ describe("the production policy", () => {
 
   it("refuses a nonce that is not base64 of at least 16 bytes, so a nonce cannot add a source", () => {
     for (const nonce of ["", "short", `${NONCE}' 'unsafe-inline`, `${NONCE}; script-src *`, "x".repeat(21), `${NONCE} `]) {
-      expect(() => contentSecurityPolicy({ nonce, storageOrigin: null, development: false })).toThrow();
+      expect(() => contentSecurityPolicy({ nonce, storageOrigin: null, development: false, turnstile: false })).toThrow();
     }
+  });
+});
+
+// USE-103: with a site key set, exactly two additions, written out in full;
+// without one, the policy above, byte for byte.
+const WITH_CHECK =
+  "default-src 'self'; " +
+  `script-src 'self' 'nonce-${NONCE}' 'strict-dynamic' https://challenges.cloudflare.com; ` +
+  "style-src 'self'; " +
+  "img-src 'self' blob:; " +
+  `connect-src 'self' ${STORAGE}; ` +
+  "font-src 'self'; object-src 'none'; frame-src https://challenges.cloudflare.com; worker-src 'self'; " +
+  "frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+
+describe("the production policy with the security check on (USE-103)", () => {
+  it("is exactly the written-out policy", () => {
+    expect(contentSecurityPolicy({ nonce: NONCE, storageOrigin: STORAGE, development: false, turnstile: true })).toBe(WITH_CHECK);
+  });
+
+  it("differs from the policy without it in script-src and frame-src only, each by Cloudflare's one origin", () => {
+    const on = directives(WITH_CHECK);
+    const off = directives(PRODUCTION);
+    const changed = [...on].filter(([name, sources]) => sources.join(" ") !== off.get(name)?.join(" "));
+    expect(Object.fromEntries(changed)).toEqual({
+      "script-src": ["'self'", `'nonce-${NONCE}'`, "'strict-dynamic'", "https://challenges.cloudflare.com"],
+      "frame-src": ["https://challenges.cloudflare.com"],
+    });
+    expect([...on.keys()]).toEqual([...off.keys()]);
+    // Pre-clearance stays off: nothing of the page's own goes to Cloudflare.
+    expect(on.get("connect-src")).toEqual(off.get("connect-src"));
+  });
+
+  it("never holds a loosening source", () => {
+    for (const loose of ["'unsafe-inline'", "'unsafe-eval'", "'unsafe-hashes'", "'wasm-unsafe-eval'", "data:", "*", "https:", "https://*.cloudflare.com"]) {
+      expect(WITH_CHECK.split(/[ ;]+/)).not.toContain(loose);
+    }
+  });
+
+  it("adds nothing to the fixed form, which runs no script", () => {
+    expect(contentSecurityPolicy({ nonce: null, storageOrigin: STORAGE, development: false, turnstile: true })).toBe(FIXED);
+    expect(fixedSecurityHeaders({ storageOrigin: STORAGE, development: false })[0].value).toBe(FIXED);
+  });
+
+  it("adds the same two sources under next dev", () => {
+    const dev = directives(contentSecurityPolicy({ nonce: NONCE, storageOrigin: STORAGE, development: true, turnstile: true }));
+    expect(dev.get("script-src")).toEqual(["'self'", `'nonce-${NONCE}'`, "'strict-dynamic'", "https://challenges.cloudflare.com", "'unsafe-eval'"]);
+    expect(dev.get("frame-src")).toEqual(["https://challenges.cloudflare.com"]);
   });
 });
 
 describe("the development policy", () => {
   it("differs from production only by eval, inline styles and data: images", () => {
-    const dev = directives(contentSecurityPolicy({ nonce: NONCE, storageOrigin: STORAGE, development: true }));
+    const dev = directives(contentSecurityPolicy({ nonce: NONCE, storageOrigin: STORAGE, development: true, turnstile: false }));
     const prod = directives(PRODUCTION);
     const changed = [...dev].filter(([name, sources]) => sources.join(" ") !== prod.get(name)?.join(" "));
     expect(Object.fromEntries(changed)).toEqual({

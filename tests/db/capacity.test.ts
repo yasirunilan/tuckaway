@@ -32,7 +32,22 @@ const sql = postgres(local.dbUrl, { max: 2, onnotice: () => {} });
 
 process.env.NEXT_PUBLIC_SUPABASE_URL = local.url;
 process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = local.anonKey;
-const { askSignUpState, noBotCheckYet, runSignUp } = await import("@/lib/auth/sign-up-flow");
+const { askSignUpState, runSignUp } = await import("@/lib/auth/sign-up-flow");
+const { checkBotToken } = await import("@/lib/auth/bot-check");
+
+/**
+ * The real security check, switched off as off-host (BOT_CHECK=off): it asks
+ * nobody. The check itself is tested in src/lib/auth/bot-check.test.ts and
+ * through the built app in tests/built/sign-up.test.ts.
+ */
+const offHostBotCheck = (token: string | undefined, hostname: string) =>
+  checkBotToken(token, hostname, {
+    env: { BOT_CHECK: "off" },
+    fetcher: async () => {
+      throw new Error("The bot check must not reach Cloudflare here.");
+    },
+    log: () => {},
+  });
 
 const queue = createQueue(admin);
 /** Far above anything a local stack holds: a measure checked against it is never over. */
@@ -844,7 +859,7 @@ describe("the create-account step while the latch is set", () => {
     return runSignUp(data, {
       headers: async () => SAME_ORIGIN,
       settings: () => OPEN,
-      botCheck: noBotCheckYet,
+      botCheck: offHostBotCheck,
       signUpState: async () => {
         calls.push("state");
         return askSignUpState();

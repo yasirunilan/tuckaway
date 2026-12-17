@@ -8,6 +8,7 @@ import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { readSecondStepStatus } from "@/lib/auth/second-step-read";
 import { requireUser } from "@/lib/auth/session";
 import { signInIfEnded } from "@/lib/auth/session-live";
+import { turnstileSiteKey } from "@/lib/auth/turnstile-key";
 import { readMyLimits } from "@/lib/limits/read";
 import { createClient } from "@/lib/supabase/server";
 import { namesBearerScheme } from "@/lib/tokens/format";
@@ -36,8 +37,10 @@ export default function DeleteAccountPage() {
 // account's address, its item count, whether it has an authenticator app
 // (docs/DESIGN.md "Delete your account", A7), and how long ago this session
 // signed in with an email code, on this server's clock, for "Email me a
-// code" in the minute after (the designer's B2). Nothing is deleted from here:
-// that is the server function `deleteAccount`, which checks a new code.
+// code" in the minute after (the designer's B2), and the security check's site
+// key (USE-103), read here so the widget and the proxy's policy come from one
+// value. Nothing is deleted from here: that is the server function
+// `deleteAccount`, which checks a new code.
 async function DeleteAccount() {
   // A capture token never reaches a session's page, even beside a cookie.
   if (namesBearerScheme((await headers()).get("authorization"))) redirect(SIGN_IN_PATH);
@@ -60,6 +63,7 @@ async function DeleteAccount() {
         items={limits?.items ?? null}
         authenticator={secondStep?.on ?? false}
         emailSignInAge={emailSignInAge(claims.data?.claims.amr)}
+        checkSiteKey={turnstileSiteKey(process.env.TURNSTILE_SITE_KEY)}
       />
     </>
   );

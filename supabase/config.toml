@@ -208,6 +208,9 @@ anonymous_users = 30
 # Number of sessions that can be refreshed in a 5 minute interval per IP address.
 token_refresh = 150
 # Number of sign up and sign-in requests that can be made in a 5 minute interval per IP address (excludes anonymous users).
+# Local only: the service's default, kept for the database tests, which ask for codes from one
+# address. The hosted project gets 10 from `pnpm hosted:auth` (`rate_limit_otp`), not this value
+# (the owner's decision of 16 December 2026, USE-103, threat 230).
 sign_in_sign_ups = 30
 # Number of OTP / Magic link verifications that can be made in a 5 minute interval per IP address.
 # Local only: raised for the database tests, which sign every test user in with a code. The hosted
@@ -217,6 +220,8 @@ token_verifications = 1000
 web3 = 30
 
 # Configure one of the supported captcha providers: `hcaptcha`, `turnstile`.
+# Off on this stack, so no test reaches Cloudflare. The hosted project's is turned on in its
+# dashboard with Cloudflare Turnstile (README, "The security check", USE-103), never from here.
 # [auth.captcha]
 # enabled = true
 # provider = "hcaptcha"

@@ -58,16 +58,29 @@ export function storageOrigin(value: string | undefined): string | null {
 // else cannot add a source to the policy.
 const NONCE_SHAPE = /^[A-Za-z0-9+/]{22,}={0,2}$/;
 
+/**
+ * Cloudflare's origin, for the security check's widget (USE-103): its script,
+ * and the frame it draws the check in. Pre-clearance stays off, so nothing on
+ * a page of the app's own sends a request there.
+ */
+export const TURNSTILE_ORIGIN = "https://challenges.cloudflare.com";
+
 export type PolicyOptions = {
   /** The per-request nonce, or null for the fixed form, which allows no script. */
   nonce: string | null;
   storageOrigin: string | null;
   /** `next dev` only. Never true in a production build. */
   development: boolean;
+  /**
+   * The security check is on (a site key is set; USE-103). Its two sources
+   * go on every page the proxy draws, not only the three with the widget:
+   * moving between pages in the app keeps the first page's policy.
+   */
+  turnstile: boolean;
 };
 
 /** The Content-Security-Policy value. */
-export function contentSecurityPolicy({ nonce, storageOrigin: storage, development }: PolicyOptions): string {
+export function contentSecurityPolicy({ nonce, storageOrigin: storage, development, turnstile }: PolicyOptions): string {
   if (nonce !== null && !NONCE_SHAPE.test(nonce)) throw new Error("A policy nonce must be base64 of at least 16 bytes.");
   const extra = storage === null ? [] : [storage];
 
@@ -77,6 +90,11 @@ export function contentSecurityPolicy({ nonce, storageOrigin: storage, developme
   // (the fixed form) no script runs at all. Development adds 'unsafe-eval',
   // which React uses there to rebuild server error stacks.
   const script = nonce === null ? ["'none'"] : ["'self'", `'nonce-${nonce}'`, "'strict-dynamic'"];
+  // Cloudflare's script, for browsers that do not understand
+  // 'strict-dynamic'. The others load it because the app's own script adds
+  // it, with the nonce.
+  const check = turnstile && nonce !== null;
+  if (check) script.push(TURNSTILE_ORIGIN);
   if (development && nonce !== null) script.push("'unsafe-eval'");
   // Development's error overlay and badge add <style> elements without a
   // nonce (seen in Chrome). A production page has none: Tailwind is one file
@@ -99,7 +117,8 @@ export function contentSecurityPolicy({ nonce, storageOrigin: storage, developme
     ["connect-src", ["'self'", ...extra]],
     ["font-src", ["'self'"]],
     ["object-src", ["'none'"]],
-    ["frame-src", ["'none'"]],
+    // The security check's own frame (USE-103); no other frame.
+    ["frame-src", check ? [TURNSTILE_ORIGIN] : ["'none'"]],
     // The share target's service worker, /sw.js. A worker from blob: or from
     // storage is still refused (threats 17 and 99).
     ["worker-src", ["'self'"]],
@@ -162,10 +181,14 @@ export const IMAGE_REPLY_HEADERS: Readonly<Record<string, string>> = {
  */
 export const HSTS_HEADER: { key: string; value: string } = { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains" };
 
-/** Every header `next.config.ts` sends on every path: the fixed policy, the companions and, outside development, HSTS. */
-export function fixedSecurityHeaders(options: Omit<PolicyOptions, "nonce">): { key: string; value: string }[] {
+/**
+ * Every header `next.config.ts` sends on every path: the fixed policy, the
+ * companions and, outside development, HSTS. The fixed policy runs no script,
+ * so it never has the security check's sources either.
+ */
+export function fixedSecurityHeaders(options: Omit<PolicyOptions, "nonce" | "turnstile">): { key: string; value: string }[] {
   return [
-    { key: CSP_HEADER, value: contentSecurityPolicy({ ...options, nonce: null }) },
+    { key: CSP_HEADER, value: contentSecurityPolicy({ ...options, nonce: null, turnstile: false }) },
     ...COMPANION_HEADERS,
     ...(options.development ? [] : [HSTS_HEADER]),
   ];

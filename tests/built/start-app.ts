@@ -18,6 +18,8 @@ const ROOT = process.cwd();
 
 export type BuiltApp = { base: string; log: string; stop: () => void };
 
+const NO_SECURITY_CHECK = { TURNSTILE_SITE_KEY: "", TURNSTILE_SECRET_KEY: "", BOT_CHECK: "" };
+
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const server = createServer();
@@ -48,6 +50,11 @@ async function waitFor(url: string, child: ChildProcess) {
  * `next start` for the build in .next/, with this process's environment and
  * `env` on top. The server gets a made-up content main key of its own
  * (USE-134), which wins over any in .env.local; `env` can set another.
+ *
+ * The security check's settings (USE-103) start blank, so Cloudflare's test
+ * keys in a developer's .env.local, which `pnpm dev` uses, never reach a
+ * built test: Next reads .env.local only for a setting the process lacks.
+ * A test that wants the check sets them in `env`.
  */
 export async function startBuiltApp(env: Record<string, string> = {}): Promise<BuiltApp> {
   const port = await freePort();
@@ -57,7 +64,7 @@ export async function startBuiltApp(env: Record<string, string> = {}): Promise<B
   const made = madeUpContentKey();
   const child = spawn(process.execPath, [path.join(ROOT, "node_modules", "next", "dist", "bin", "next"), "start", "-p", String(port), "-H", "127.0.0.1"], {
     cwd: ROOT,
-    env: { ...process.env, CONTENT_KEY: made.key, CONTENT_KEY_CHECK: made.check, ...env, NODE_ENV: "production" },
+    env: { ...process.env, CONTENT_KEY: made.key, CONTENT_KEY_CHECK: made.check, ...NO_SECURITY_CHECK, ...env, NODE_ENV: "production" },
     stdio: ["ignore", "ignore", "pipe"],
   });
   child.stderr?.on("data", (chunk: Buffer) => {

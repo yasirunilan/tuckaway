@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { requestCode, type Fetcher } from "./request-code";
-import { CODE_SENT_MESSAGE, INVALID_EMAIL_MESSAGE, REQUEST_FAILED_MESSAGE } from "./sign-in-state";
+import { CODE_SENT_MESSAGE, INVALID_EMAIL_MESSAGE, REQUEST_FAILED_MESSAGE, REQUEST_LATER_MESSAGE } from "./sign-in-state";
 
 // The browser asks the sign-in service for a code itself (USE-31, threat 145).
 // These tests hold what it sends, and that nothing in the reply changes what
@@ -92,21 +92,60 @@ describe("requestCode", () => {
     expect(sent).toEqual([]);
   });
 
-  // Sent, already live, no such account, too many requests, any other
+  // Sent, already live, no such account, too many emails, any other
   // refusal: one screen for all, so it reveals neither the account nor
-  // whether an email went out (threat 37).
+  // whether an email went out (threat 37). `over_email_send_rate_limit` is
+  // checked after the service finds the account, so it is here too.
   it.each([
     [200, {}],
     [400, { code: 400, error_code: "validation_failed", msg: "Unable to validate email address: invalid format" }],
     [422, { code: 422, error_code: "otp_disabled", msg: "Signups not allowed for otp" }],
     [429, { code: 429, error_code: "over_email_send_rate_limit", msg: "For security purposes, you can only request this after 3599 seconds." }],
-    [429, { code: 429, error_code: "over_request_rate_limit", msg: "Request rate limit reached" }],
     [429, { code: 429, error_code: "over_email_rate_limit", msg: "Email rate limit exceeded" }],
+    [429, { code: "over_email_send_rate_limit", msg: "For security purposes, you can only request this after 59 seconds." }],
+    // The two pre-address codes, but with the other refusal's status.
+    [400, { code: 400, error_code: "over_request_rate_limit" }],
+    [429, { code: 429, error_code: "captcha_failed" }],
     [500, { code: 500, error_code: "unexpected_failure", msg: "Error sending magic link email" }],
+    [500, { code: 500, error_code: "captcha_failed" }],
     [502, "Bad gateway"],
-  ])("gives the same code step whatever the service answers (%i)", async (status, body) => {
+    [429, "Too many requests"],
+    [400, "not json"],
+  ])("gives the same code step whatever the service answers (%i, %j)", async (status, body) => {
     const { fetcher } = answering(json(status, body));
     expect(await requestCode(EMAIL, { fetcher })).toEqual(CODE_STEP);
+  });
+
+  // USE-103: two refusals the service makes in its middleware, before the
+  // handler reads the address, so they are the same for every address.
+  it.each([
+    ["the limit on this network address", 429, { code: 429, error_code: "over_request_rate_limit", msg: "Request rate limit reached" }],
+    ["a missing or failed security check", 400, { code: 400, error_code: "captcha_failed", msg: "captcha protection: request disallowed (no captcha response)" }],
+    ["the limit, in the older shape", 429, { code: "over_request_rate_limit", msg: "Request rate limit reached" }],
+    ["the check, in the older shape", 400, { code: "captcha_failed", msg: "captcha verification process failed" }],
+  ])("stays on the email step with the one later notice for %s", async (_name, status, body) => {
+    const { fetcher } = answering(json(status, body));
+    expect(await requestCode(EMAIL, { fetcher })).toEqual({ step: "email", notice: REQUEST_LATER_MESSAGE });
+  });
+
+  it("gives both refusals the very same answer, so the screen never says which check refused", async () => {
+    const limit = await requestCode(EMAIL, { fetcher: answering(json(429, { error_code: "over_request_rate_limit" })).fetcher });
+    const check = await requestCode(EMAIL, { fetcher: answering(json(400, { error_code: "captcha_failed" })).fetcher });
+    expect(check).toEqual(limit);
+  });
+
+  it("sends the security check's token in the body only when there is one", async () => {
+    const without = answering(json(200, {}));
+    await requestCode(EMAIL, { fetcher: without.fetcher });
+    expect(JSON.parse(without.sent[0].init.body as string)).toEqual({ email: EMAIL, create_user: false });
+
+    const withToken = answering(json(200, {}));
+    await requestCode(EMAIL, { fetcher: withToken.fetcher, captchaToken: "XXXX.DUMMY.TOKEN.XXXX" });
+    expect(JSON.parse(withToken.sent[0].init.body as string)).toEqual({
+      email: EMAIL,
+      create_user: false,
+      gotrue_meta_security: { captcha_token: "XXXX.DUMMY.TOKEN.XXXX" },
+    });
   });
 
   it("reads nothing from the reply: a body that names the account changes nothing", async () => {

@@ -3,6 +3,7 @@ import { Suspense } from "react";
 
 import { googleSignInEnabled } from "@/lib/auth/google-flow";
 import { SIGN_IN_AGAIN_PARAM } from "@/lib/auth/routes";
+import { turnstileSiteKey } from "@/lib/auth/turnstile-key";
 import { readSignUpSettings } from "@/lib/auth/sign-up-settings";
 
 import { SignInForm } from "./sign-in-form";
@@ -33,13 +34,15 @@ async function Form({ searchParams }: Pick<PageProps<"/sign-in">, "searchParams"
   // "Use a different account" or "Start again" the email field takes focus.
   // "Continue with Google" shows only where the deployment turned it on, and
   // "Create an account" only while sign-ups are open (USE-106). Both are read
-  // from the settings: nothing is asked of the database.
+  // from the settings: nothing is asked of the database. So is the security
+  // check's site key (USE-103), which the proxy read for this request's policy.
   return (
     <SignInForm
       next={typeof next === "string" ? next : ""}
       focusEmail={again === "1"}
       google={googleSignInEnabled()}
       signUps={readSignUpSettings().open}
+      checkSiteKey={turnstileSiteKey(process.env.TURNSTILE_SITE_KEY)}
     />
   );
 }

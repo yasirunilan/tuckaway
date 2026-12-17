@@ -3,8 +3,10 @@
 import { useActionState, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/button";
+import { ClockIcon, ErrorIcon, InfoIcon } from "@/components/icons";
 import { TextField } from "@/components/text-field";
 import { verifyCode } from "@/lib/auth/actions";
+import type { RefusedAnswer } from "@/lib/auth/check-answers";
 import { codeStepView, INITIAL_VERIFY_STATE, removeCodeSpacing, RESEND_WAIT_SECONDS, resendLabel, type VerifyCodeState } from "@/lib/auth/sign-in-state";
 
 type VerifyState = VerifyCodeState & { requestId: number };
@@ -20,11 +22,12 @@ async function verifyCodeFromBrowser(previous: VerifyState, formData: FormData):
 
 /**
  * The code step, shared by sign-in (USE-12) and the create-account step
- * (USE-106), which differ only in the words given here. `receivedAt` is when
- * the current code request was answered: it starts the resend countdown and
- * names the request, so what was typed and answered for an earlier code can
- * be told apart from the current one. `resendAction` asks for a new code for
- * `email`; it is the page's own.
+ * (USE-106), which differ only in the words given here: from the heading to
+ * the code's own button. "Send a new code" is `ResendCode`, drawn after it
+ * with the security check's slot between the two (USE-103), so the slot
+ * stays where it is when the step changes. `receivedAt` is when the current
+ * code request was answered: it names the request, so what was typed and
+ * answered for an earlier code can be told apart from the current one.
  */
 export function CodeStep({
   email,
@@ -35,9 +38,6 @@ export function CodeStep({
   submitLabel,
   busyLabel,
   onChange,
-  resendAction,
-  resending,
-  footer,
 }: {
   email: string;
   receivedAt: number;
@@ -47,13 +47,9 @@ export function CodeStep({
   submitLabel: string;
   busyLabel: string;
   onChange: () => void;
-  resendAction: (formData: FormData) => void;
-  resending: boolean;
-  footer?: ReactNode;
 }) {
   const [verify, verifyAction, verifying] = useActionState(verifyCodeFromBrowser, INITIAL_VERIFY);
   const [typed, setTyped] = useState({ requestId: 0, code: "" });
-  const [now, setNow] = useState(0);
   const codeField = useRef<HTMLInputElement>(null);
   const signInButton = useRef<HTMLButtonElement>(null);
 
@@ -62,21 +58,12 @@ export function CodeStep({
   const { code, error: codeError, notice: codeNotice, refusal: codeRefusal, info: codeInfo } = codeStepView(requestId, typed, verify);
 
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 500);
-    return () => clearInterval(timer);
-  }, []);
-
-  useEffect(() => {
     if (verify.error) codeField.current?.focus();
     // Busy is not about what was typed: nothing in the field needs changing,
     // and on a phone the keyboard would come back up over the notice. Nor is
     // a stopped account (USE-116), nor no room for a new one (USE-106).
     else if (verify.notice || verify.refusal || verify.info) signInButton.current?.focus();
   }, [verify]);
-
-  // Before the first tick the clock is unset, which counts as the full wait.
-  const elapsed = now > receivedAt ? Math.floor((now - receivedAt) / 1000) : 0;
-  const secondsLeft = Math.max(0, RESEND_WAIT_SECONDS - elapsed);
 
   return (
     <div className="mt-10">
@@ -124,19 +111,91 @@ export function CodeStep({
           {verifying ? busyLabel : submitLabel}
         </Button>
       </form>
+    </div>
+  );
+}
 
-      <form action={resendAction} className="mt-3">
+/**
+ * "Send a new code", and what follows it on the code step. `waitFrom` starts
+ * the wait between codes: when the current code was asked for, or when a
+ * request was last turned away as "later" (USE-103). `answer` is the reply to
+ * a refused request (docs/DESIGN.md, "Security check (USE-103)", section 5),
+ * shown 8px below the button until the next press. The button is never
+ * `disabled`, only marked so, so it keeps focus through the wait and the
+ * answer; a press then sends nothing. `resendAction` asks for a new code for
+ * `email`; it is the page's own.
+ */
+export function ResendCode({
+  email,
+  waitFrom,
+  resendAction,
+  resending,
+  answer,
+  footer,
+}: {
+  email: string;
+  waitFrom: number;
+  resendAction: (formData: FormData) => void;
+  resending: boolean;
+  answer?: RefusedAnswer;
+  footer?: ReactNode;
+}) {
+  const [now, setNow] = useState(0);
+  // The answer goes as soon as the button is pressed again.
+  const [pressedAfter, setPressedAfter] = useState<RefusedAnswer | null>(null);
+
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 500);
+    return () => clearInterval(timer);
+  }, []);
+
+  // Before the first tick the clock is unset, which counts as the full wait.
+  const elapsed = now > waitFrom ? Math.floor((now - waitFrom) / 1000) : 0;
+  const secondsLeft = Math.max(0, RESEND_WAIT_SECONDS - elapsed);
+  const unavailable = resending || secondsLeft > 0;
+  const shown = answer && pressedAfter !== answer ? answer : undefined;
+
+  return (
+    <>
+      <form
+        action={resendAction}
+        onSubmit={(event) => {
+          // Waiting or busy: a press sends nothing.
+          if (unavailable) event.preventDefault();
+          else if (answer) setPressedAfter(answer);
+        }}
+        className="mt-3"
+      >
         <input type="hidden" name="email" value={email} />
+        <input type="hidden" name="intent" value="resend" />
         {/* Tabular figures, so the button's width does not jitter as the seconds change. */}
-        <Button type="submit" variant="outlined" disabled={resending || secondsLeft > 0} className="tabular-nums">
+        <Button type="submit" variant="outlined" aria-disabled={unavailable || undefined} className="tabular-nums aria-disabled:text-muted">
           {resending ? "Sending…" : resendLabel(secondsLeft)}
         </Button>
-        {/* Said once, when the wait ends. The ticking label itself is not announced. */}
+        {/* Always present, so the answer is announced once when it appears. */}
+        <div role="alert" className="empty:hidden">
+          {shown ? <AnswerLine answer={shown} /> : null}
+        </div>
+        {/* Said once, when the wait ends. The ticking label itself is not announced. It
+            stays through a press, so a refused request that leaves the button usable
+            doesn't say it again (USE-103). */}
         <p role="status" className="sr-only">
-          {secondsLeft === 0 && !resending ? "You can send a new code now." : ""}
+          {secondsLeft === 0 ? "You can send a new code now." : ""}
         </p>
       </form>
       {footer}
-    </div>
+    </>
+  );
+}
+
+/** One of the Text field's answer looks, on its own line (docs/DESIGN.md, "Security check (USE-103)", section 5). */
+function AnswerLine({ answer }: { answer: RefusedAnswer }) {
+  const look = { notice: "text-pending", info: "text-foreground", refusal: "text-danger" }[answer.kind];
+  const Icon = { notice: ClockIcon, info: InfoIcon, refusal: ErrorIcon }[answer.kind];
+  return (
+    <p className={`mt-2 flex items-start gap-2 text-label ${look}`}>
+      <Icon className="mt-0.5" />
+      <span className="min-w-0 wrap-break-word">{answer.text}</span>
+    </p>
   );
 }
