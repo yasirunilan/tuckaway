@@ -5,7 +5,7 @@ import { FAR_CEILINGS } from "@/lib/ai/budget-testing";
 
 import { enrichImage } from "./enrichers/image";
 import type { Enricher } from "./enrichers/types";
-import type { ClaimedJob, FileOwner, JobRelease, JobResult, Queue } from "./queue";
+import type { ClaimedJob, FileOwner, JobRelease, Queue } from "./queue";
 import { runWorker } from "./run";
 import { madeUpKey } from "./testing";
 
@@ -48,7 +48,7 @@ function memoryQueue(jobs: { userId: string; kind: Kind }[], atAllowance: Set<st
       claims.push([...skipUsers]);
       const taken = pending.filter((job) => !skipUsers.includes(job.userId)).slice(0, limit);
       for (const job of taken) pending.splice(pending.indexOf(job), 1);
-      return taken.map(({ itemKind: _kind, ...job }) => job);
+      return taken.map((job) => ({ jobId: job.jobId, userId: job.userId, itemId: job.itemId, kind: job.kind, attempts: job.attempts, maxAttempts: job.maxAttempts, lockToken: job.lockToken, priority: job.priority }));
     },
     async loadItem(job) {
       const kind = kinds.get(job.itemId) ?? "note";
@@ -56,7 +56,7 @@ function memoryQueue(jobs: { userId: string; kind: Kind }[], atAllowance: Set<st
         ? { id: job.itemId, userId: job.userId, kind, sourceUrl: null, filePath: `${job.userId}/${job.itemId}.png`, userNote: null, skipAi: false }
         : { id: job.itemId, userId: job.userId, kind, sourceUrl: null, filePath: null, userNote: "a note", skipAi: false };
     },
-    async completeJob(job: ClaimedJob, _result: JobResult) {
+    async completeJob(job: ClaimedJob) {
       completed.push(job);
       return true;
     },

@@ -1013,7 +1013,7 @@ describe("an image while the image allowance is reached, as the server draws it"
     const html = drawn(detail({ kind: "image", status: "pending", note: null, image: null }));
     expect(html).toContain("Reading images is paused</p>");
     expect(html).toContain(
-      "Each account has an image allowance of 300 MB a month for loading and reading images, and yours is reached. This image is kept and read after that, with nothing for you to do.",
+      "Each account has an image allowance of 300\u00a0MB a month for loading and reading images, and yours is reached. This image is kept and read after that, with nothing for you to do.",
     );
     expect(html).not.toContain("The summary and tags will show here");
     expect(html).not.toContain("animate-spin");

@@ -23,7 +23,7 @@ const RESETS = "2027-01-24T00:00:00.000Z";
 const TIME = String.raw`\d{1,2}:\d{2}(?: ?[AaPp]\.?[Mm]\.?)? on 2[34] January`;
 const reached: DataBudget = { usedBytes: 302_000_000, budgetBytes: 300_000_000, resetsAt: RESETS, reached: true };
 const user: BudgetStatus = { spentUsd: 0.3, ceilingUsd: 0.3, paused: "user", resumesAt: "2027-01-21T00:00:00.000Z" };
-const DEFINITION = "Each account has an image allowance of 300 MB a month for loading and reading images, and yours is reached.";
+const DEFINITION = "Each account has an image allowance of 300\u00a0MB a month for loading and reading images, and yours is reached.";
 
 describe("which pause the import shows", () => {
   it("is the allowance after off and credit, and before every other pause", () => {
