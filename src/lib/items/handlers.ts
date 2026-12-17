@@ -5,6 +5,7 @@ import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
 import { signedOutIfEnded } from "@/lib/auth/session-ended";
 import type { BudgetStatus, PaceRequest } from "@/lib/budget/status";
 import type { ImportBacklog } from "@/lib/import/backlog";
+import type { DataBudget } from "@/lib/limits/data-budget";
 import { refusedRequest, type TakeRequest } from "@/lib/limits/requests";
 
 import { decodeCursor } from "./cursor";
@@ -23,6 +24,12 @@ export type ItemsDeps = {
   log(line: string): void;
   /** The caller's daily AI ceiling, read with their own client (USE-38), with the import pace when `pace` asks for it. Null when it could not be read. Never throws. */
   budget(supabase: SupabaseClient, pace?: PaceRequest): Promise<BudgetStatus | null>;
+  /**
+   * The caller's image allowance (USE-166), read with their own client
+   * (`data_budget_for_me`), for home's notice and thumbnails. Null when it
+   * could not be read. Never throws.
+   */
+  dataBudget(supabase: SupabaseClient): Promise<DataBudget | null>;
   /** The caller's imported images waiting to be read, for home's one import row (USE-24). Null when none wait, undefined when it could not be read. Never throws. */
   importBacklog(supabase: SupabaseClient): Promise<ImportBacklog | null | undefined>;
   /**
@@ -92,24 +99,27 @@ async function list(request: Request, deps: ItemsDeps): Promise<Response> {
       // What home loads with, as `loadFirstPage` reads it: the rows, the
       // imported images folded into one row, and the ceiling.
       const backlog = deps.importBacklog(who.supabase);
-      const [page, importBacklog, budget] = await Promise.all([
+      const [page, importBacklog, budget, dataBudget] = await Promise.all([
         listItems(who.supabase, who.userId, null, PAGE_SIZE, deps.log),
         backlog,
         deps.budget(who.supabase, { userId: who.userId, when: backlog.then((found) => found !== null) }),
+        deps.dataBudget(who.supabase),
       ]);
       // Left out of the reply then, so that home keeps the row it has.
       if (importBacklog === undefined) deps.log(JSON.stringify({ source: "items", event: "list", outcome: "import_backlog_unread" }));
-      return Response.json({ ...page, importBacklog, budget, owner: who.userId }, { status: 200, headers: NO_STORE });
+      return Response.json({ ...page, importBacklog, budget, dataBudget, owner: who.userId }, { status: 200, headers: NO_STORE });
     }
 
     // A row that can't be read is written to the log on a line of its own.
-    const page = await listItems(who.supabase, who.userId, cursor, PAGE_SIZE, deps.log);
+    // The image allowance is read beside it: the rows' pictures are asked
+    // for next, so every reply says whether they will load (USE-166).
+    const [page, dataBudget] = await Promise.all([listItems(who.supabase, who.userId, cursor, PAGE_SIZE, deps.log), deps.dataBudget(who.supabase)]);
     // Whether reading is paused matters only while something waits, so the
     // ceiling is read only then. The caller's own figure and nothing else.
     const budget = page.items.some((item) => item.status === "pending") ? await deps.budget(who.supabase) : null;
     // `owner` lets the page check, once more, that these rows are for the
     // account it is showing. It is the caller's own id and nothing else.
-    return Response.json({ ...page, budget, owner: who.userId }, { status: 200, headers: NO_STORE });
+    return Response.json({ ...page, budget, dataBudget, owner: who.userId }, { status: 200, headers: NO_STORE });
   } catch (error) {
     // The database would not read the cursor as a date and an id. That is
     // the request's fault, like any other cursor that is not valid.

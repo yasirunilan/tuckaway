@@ -10,6 +10,7 @@ import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { estimateDays, pausedNow } from "@/lib/budget/notice";
 import type { BudgetStatus } from "@/lib/budget/status";
 import type { ImportBacklog } from "@/lib/import/backlog";
+import type { DataBudget } from "@/lib/limits/data-budget";
 import { fetchAgain, fetchMore, type LoadedPage } from "@/lib/items/client";
 import { appendPage, listFor, rowsOf, setMore, startList, withFirstPage, type ListState } from "@/lib/items/list-state";
 import { clearDeletedNotice, newToHome, noteDrawn, openedItem, seenBefore, seenFor } from "@/lib/items/opened";
@@ -18,6 +19,7 @@ import { itemDataText } from "@/lib/limits/slow-down";
 import { addedFor } from "@/lib/save/state";
 import { SEARCHING_LABEL, type SearchState } from "@/lib/search/state";
 
+import { AllowanceNotice, ImagesPaused } from "./allowance-notice";
 import { PausedNotice, ReadingPaused } from "./budget-notice";
 import { ImportRow } from "./import-row";
 import { InstallHint } from "./install-guidance";
@@ -155,6 +157,8 @@ type ItemListProps = {
   importBacklog?: ImportBacklog | null;
   /** The daily AI ceiling as the server last saw it (USE-38). Null when it could not be read. */
   budget?: BudgetStatus | null;
+  /** The image allowance as the server last saw it (USE-166). Null when it could not be read. */
+  dataBudget?: DataBudget | null;
   /** For tests: the search to start from. In the app a search always starts empty. */
   search?: SearchState;
 };
@@ -229,8 +233,8 @@ function useFirstPageAgain(
   return asking;
 }
 
-/** What home shows besides the rows: the import row, its estimate, and the paused notice. */
-type Around = { owner: string; importBacklog: ImportBacklog | null; budget: BudgetStatus | null; importPace: BudgetStatus["importPace"] };
+/** What home shows besides the rows: the import row, its estimate, the paused notice, and the image allowance's. */
+type Around = { owner: string; importBacklog: ImportBacklog | null; budget: BudgetStatus | null; importPace: BudgetStatus["importPace"]; dataBudget: DataBudget | null };
 
 /** What came with a page for `owner`. What could not be read stays as `known` has it. */
 function aroundFrom(page: LoadedPage, owner: string, known: Around | null): Around {
@@ -240,16 +244,17 @@ function aroundFrom(page: LoadedPage, owner: string, known: Around | null): Arou
     importBacklog: page.importBacklog === undefined ? (before?.importBacklog ?? null) : page.importBacklog,
     budget: page.budget ?? before?.budget ?? null,
     importPace: page.budget ? page.budget.importPace : before?.importPace,
+    dataBudget: page.dataBudget ?? before?.dataBudget ?? null,
   };
 }
 
 /** What was saved in this visit and the server has not sent yet, then what it sent, newest first. */
-function LoadedList({ owner, initial, serverNow, importBacklog: firstBacklog, budget: firstBudget, search }: ItemListProps) {
+function LoadedList({ owner, initial, serverNow, importBacklog: firstBacklog, budget: firstBudget, dataBudget: firstDataBudget, search }: ItemListProps) {
   const { dispatch } = useSave();
   const added = useAdded(owner);
   const { now, timeZone } = useClock(serverNow);
   /** What the server drew home with. */
-  const first: LoadedPage = { ...initial, importBacklog: firstBacklog, budget: firstBudget ?? undefined };
+  const first: LoadedPage = { ...initial, importBacklog: firstBacklog, budget: firstBudget ?? undefined, dataBudget: firstDataBudget ?? undefined };
   const [held, setHeld] = useState(() => startList(owner, first, added));
   // Not `held` as it is: if it was filled for another account, it is not drawn.
   const list = listFor(held, owner, first);
@@ -261,9 +266,13 @@ function LoadedList({ owner, initial, serverNow, importBacklog: firstBacklog, bu
   const items = useSeen(owner, loaded, older);
   useReturnFocus(owner, loaded);
   useClearDeletedOnLeave();
-  // "Show more" keeps the budget up to date too: its reply carries it while a row waits.
+  // "Show more" keeps the budget up to date too: its reply carries it while a
+  // row waits, and the image allowance always (USE-166).
   const [heldAround, setAround] = useState(() => aroundFrom(first, owner, null));
-  const { importBacklog, budget, importPace } = heldAround.owner === owner ? heldAround : aroundFrom(first, owner, null);
+  const { importBacklog, budget, importPace, dataBudget } = heldAround.owner === owner ? heldAround : aroundFrom(first, owner, null);
+  // Only the server's word: never worked out here from the two numbers. It is
+  // not ended by the clock: the notice stays until home is read again.
+  const imagesPaused = dataBudget?.reached === true;
 
   /**
    * A newer first page has come: home shows what is saved now (USE-154).
@@ -297,7 +306,9 @@ function LoadedList({ owner, initial, serverNow, importBacklog: firstBacklog, bu
   const paused = importsOnly ? (importBacklog ? current : null) : current === "credit" || current === "app" || waiting ? current : null;
   // The import row's estimate, from the counts home was last shown with: the
   // row does not refresh on its own, and nor does its estimate.
-  const importDays = importBacklog ? estimateDays(importBacklog.waiting, importPace) : null;
+  // While the image allowance is reached the wait is set by it, not by that
+  // estimate, so the row leaves its estimate out.
+  const importDays = importBacklog && !imagesPaused ? estimateDays(importBacklog.waiting, importPace) : null;
 
   async function showMore() {
     const cursor = list.nextCursor;
@@ -312,6 +323,8 @@ function LoadedList({ owner, initial, serverNow, importBacklog: firstBacklog, bu
     }
     const newer = page && typeof page === "object" && "budget" in page ? page.budget : null;
     if (newer) setAround((before) => ({ ...before, budget: newer }));
+    const allowance = page && typeof page === "object" && "dataBudget" in page ? page.dataBudget : null;
+    if (allowance) setAround((before) => ({ ...before, dataBudget: allowance }));
     setHeld((current) => {
       // The list has started over meanwhile: this page does not follow it.
       if (current.nextCursor !== cursor) return current;
@@ -327,30 +340,45 @@ function LoadedList({ owner, initial, serverNow, importBacklog: firstBacklog, bu
   // answered, unless the last item was deleted in this visit.
   if (items.length === 0 && !importBacklog) return asking && loaded.length === 0 ? <ListSkeleton /> : <EmptyState owner={owner} />;
 
-  // The spacing of the design: 16px under the search box, 20px above "Recent".
-  const notice =
+  // The spacing of the design: 16px under the search box, 20px above
+  // "Recent". The image allowance's notice comes first, because it explains
+  // the thumbnails on screen, and the AI's follows 16px below it (USE-166).
+  const aiNotice =
     budget && paused ? (
       <PausedNotice budget={budget} paused={paused} now={now} inBrowser={timeZone === undefined} where={{ place: "home" }} className="mt-4 mb-5 px-4 md:px-3" />
+    ) : null;
+  const allowanceNotice =
+    dataBudget && imagesPaused ? (
+      <AllowanceNotice dataBudget={dataBudget} now={now} inBrowser={timeZone === undefined} className={aiNotice ? "mt-4 px-4 md:px-3" : "mt-4 mb-5 px-4 md:px-3"} />
+    ) : null;
+  const notice =
+    allowanceNotice || aiNotice ? (
+      <>
+        {allowanceNotice}
+        {aiNotice}
+      </>
     ) : null;
 
   return (
     // Under "imports" every other row is still read, and keeps its spinner.
     <ReadingPaused value={paused !== null && !importsOnly}>
-      <SearchArea owner={owner} now={now} timeZone={timeZone} initial={search} notice={notice}>
-        {(searching) => (
-          <RecentList
-            list={list}
-            items={items}
-            importBacklog={importBacklog}
-            importPaused={paused !== null}
-            importDays={importDays}
-            now={now}
-            timeZone={timeZone}
-            searching={searching}
-            onShowMore={showMore}
-          />
-        )}
-      </SearchArea>
+      <ImagesPaused value={imagesPaused}>
+        <SearchArea owner={owner} now={now} timeZone={timeZone} initial={search} notice={notice}>
+          {(searching) => (
+            <RecentList
+              list={list}
+              items={items}
+              importBacklog={importBacklog}
+              importPaused={paused !== null || imagesPaused}
+              importDays={importDays}
+              now={now}
+              timeZone={timeZone}
+              searching={searching}
+              onShowMore={showMore}
+            />
+          )}
+        </SearchArea>
+      </ImagesPaused>
     </ReadingPaused>
   );
 }

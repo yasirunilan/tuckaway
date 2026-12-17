@@ -10,6 +10,7 @@ import { requireUser } from "@/lib/auth/session";
 import { readOwnBudgetStatus, type BudgetStatus } from "@/lib/budget/status";
 import { signInIfEnded } from "@/lib/auth/session-live";
 import type { MyLimits } from "@/lib/limits/limits";
+import { readDataBudget, type DataBudget } from "@/lib/limits/data-budget";
 import { readMyLimits } from "@/lib/limits/read";
 import { searchSendsQueries } from "@/lib/search/meaning";
 import { readSkipAiByDefault } from "@/lib/settings/read";
@@ -40,6 +41,8 @@ export type SettingsPage = {
   loadedAt: number;
   /** The daily AI ceilings as the server saw them, for the reading notice (USE-100). Null when they could not be read. */
   budget: BudgetStatus | null;
+  /** The account's image allowance (USE-166). Null when it could not be read: no row, no line and no notice. */
+  dataBudget: DataBudget | null;
 };
 
 /**
@@ -67,12 +70,14 @@ export async function loadSettings(): Promise<SettingsPage> {
     // The address is a courtesy; the page works without it. Without the
     // sign-in's time, a setup asks for a fresh sign-in first.
   }
-  const [tokens, skipAiByDefault, secondStep, limits, budget] = await Promise.all([
+  const [tokens, skipAiByDefault, secondStep, limits, budget, dataBudget] = await Promise.all([
     readTokens(supabase, user.id),
     readSkipAiByDefault(supabase, user.id),
     readSecondStepStatus(supabase),
     readMyLimits(supabase),
     readOwnBudgetStatus(supabase, Date.now()),
+    // With the session, for the caller only (USE-166). Never throws.
+    readDataBudget(supabase),
   ]);
   // A read that failed because the session ended goes to sign-in, not to the page's error states.
   if (tokens === null || skipAiByDefault === null || secondStep === null || limits === null) await signInIfEnded();
@@ -87,5 +92,6 @@ export async function loadSettings(): Promise<SettingsPage> {
     limits,
     loadedAt: Date.now(),
     budget,
+    dataBudget,
   };
 }

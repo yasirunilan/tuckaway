@@ -4,6 +4,7 @@ import { getUser, requireUser } from "@/lib/auth/session";
 import { cookieSessionEnded, signInIfEnded } from "@/lib/auth/session-live";
 import { readOwnBudgetStatus, type BudgetStatus } from "@/lib/budget/status";
 import { readImportBacklog, type ImportBacklog } from "@/lib/import/backlog";
+import { readDataBudget, type DataBudget } from "@/lib/limits/data-budget";
 import { takeSessionImageRequest, takeSessionRequest } from "@/lib/limits/requests";
 import { readSkipAiByDefault } from "@/lib/settings/read";
 import type { SkipAiValue } from "@/lib/settings/version";
@@ -29,6 +30,7 @@ export const itemsDeps: ItemsDeps = {
   takeRequest: takeSessionRequest,
   log: (line) => console.log(line),
   budget: (supabase, pace) => readOwnBudgetStatus(supabase, Date.now(), pace),
+  dataBudget: (supabase) => readDataBudget(supabase),
   importBacklog: readImportBacklog,
   // A read that failed because the session ended answers "signed out", not 500.
   sessionEnded: cookieSessionEnded,
@@ -48,6 +50,8 @@ export type FirstPage = {
    * pace while imported images wait (USE-56). Null when it could not be read.
    */
   budget: BudgetStatus | null;
+  /** The owner's image allowance (USE-166), for the notice and the thumbnails. Null when it could not be read. */
+  dataBudget: DataBudget | null;
   loadedAt: number;
 };
 
@@ -71,17 +75,19 @@ export async function loadFirstPage(): Promise<FirstPage> {
     }
   };
   const backlog = readImportBacklog(supabase);
-  const [page, skipAi, importBacklog, budget] = await Promise.all([
+  const [page, skipAi, importBacklog, budget, dataBudget] = await Promise.all([
     list(),
     readSkipAiByDefault(supabase, user.id),
     backlog,
     // The import pace only while imported images wait (USE-56): the import row's estimate.
     readOwnBudgetStatus(supabase, Date.now(), { userId: user.id, when: backlog.then((found) => found !== null) }),
+    // Never throws: a failed read shows nothing about the allowance.
+    readDataBudget(supabase),
   ]);
   if (importBacklog === undefined) itemsDeps.log(JSON.stringify({ source: "items", event: "home", outcome: "import_backlog_unread" }));
   // A read that failed because the session ended goes to sign-in, not to the error screen.
   if (page === null || skipAi === null) await signInIfEnded();
-  return { owner: user.id, page, skipAi, importBacklog, budget, loadedAt: Date.now() };
+  return { owner: user.id, page, skipAi, importBacklog, budget, dataBudget, loadedAt: Date.now() };
 }
 
 /** What the item endpoints run with in the app: the same wiring as the list, and a clock. */

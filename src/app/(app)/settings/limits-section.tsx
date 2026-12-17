@@ -4,12 +4,15 @@ import { useState } from "react";
 
 import { Button } from "@/components/button";
 import { getMyLimits } from "@/lib/limits/actions";
+import type { DataBudget } from "@/lib/limits/data-budget";
+import { ALLOWANCE_LABEL, allowanceLine, allowanceTime, allowanceValue } from "@/lib/limits/data-budget-words";
 import type { MyLimits } from "@/lib/limits/limits";
 import { DAILY_COUNT_LINE, dailyCountRestarts, LIMITS_INTRO, LIMITS_UNREADABLE, limitRows, SPACE_LINE } from "@/lib/limits/words";
 import { callServer } from "@/lib/tokens/call";
 
 import type { BudgetStatus } from "@/lib/budget/status";
 
+import { AllowanceNotice } from "../allowance-notice";
 import { usePauseClock } from "../budget-notice";
 import { useSave } from "../save-provider";
 import { ErrorLine, SignedOut } from "./messages";
@@ -22,6 +25,10 @@ import { SettingsReadingNotice } from "./reading-notice";
 // section 6.
 // The reading notice (USE-100) is the section's last part, whether or not
 // the limits could be read: it reads `ai_budget_for_me` on its own.
+// The image allowance (USE-166) is a fourth row, with a line of its own
+// under the others and, when it is reached, home's notice before the reading
+// notice. It reads `data_budget_for_me` on its own, and is left out when
+// that could not be read.
 
 const fetcher = (input: string, init: RequestInit) => fetch(input, init);
 
@@ -31,12 +38,14 @@ export function LimitsSection({
   owner,
   initial,
   budget = null,
+  dataBudget = null,
   serverNow,
   headingClassName,
 }: {
   owner: string;
   initial: MyLimits | null;
   budget?: BudgetStatus | null;
+  dataBudget?: DataBudget | null;
   serverNow: number;
   headingClassName: string;
 }) {
@@ -68,13 +77,15 @@ export function LimitsSection({
       <p className="mt-4 px-4 text-body-sm text-muted md:px-0">{LIMITS_INTRO}</p>
       {limits ? (
         <>
-          <LimitRows limits={limits} />
+          <LimitRows limits={limits} dataBudget={dataBudget} />
           <p className="mt-3 px-4 text-meta text-muted md:px-0">
             {DAILY_COUNT_LINE}
             {clock.inBrowser ? dailyCountRestarts(limits.resetsAt, clock.now) : null}
           </p>
           {/* With the space row only (USE-101). */}
           {limits.filesBytes !== null && limits.filesBytesMax !== null ? <p className="mt-2 px-4 text-meta text-muted md:px-0">{SPACE_LINE}</p> : null}
+          {/* The server's render stops before the time; the browser adds it in its own time zone. */}
+          {dataBudget ? <p className="mt-2 px-4 text-meta text-muted md:px-0">{allowanceLine(clock.inBrowser ? allowanceTime(dataBudget.resetsAt, clock.now) : null)}</p> : null}
         </>
       ) : (
         <div className="mt-4 px-4 md:px-0">
@@ -86,20 +97,30 @@ export function LimitsSection({
           )}
         </div>
       )}
+      {/* Only on the server's word. Not ended by the clock: it goes when the page is read again. */}
+      {dataBudget?.reached ? <AllowanceNotice dataBudget={dataBudget} now={clock.now} inBrowser={clock.inBrowser} className="mt-4 px-4 md:px-0" /> : null}
       <SettingsReadingNotice budget={budget} serverNow={serverNow} />
     </section>
   );
 }
 
-/** The rows: a `dl`, not live. A screen reader hears "Items, Full: 500 of 500". Exported for tests. */
-export function LimitRows({ limits }: { limits: MyLimits }) {
+/**
+ * The rows: a `dl`, not live. A screen reader hears "Items, Full: 500 of
+ * 500", or "Image allowance, Reached: about 302 MB of 300 MB". The image
+ * allowance's row comes last, only when it could be read. Exported for tests.
+ */
+export function LimitRows({ limits, dataBudget = null }: { limits: MyLimits; dataBudget?: DataBudget | null }) {
+  const rows = limitRows(limits);
+  if (dataBudget) rows.push({ label: ALLOWANCE_LABEL, value: allowanceValue(dataBudget.usedBytes, dataBudget.budgetBytes, dataBudget.reached) });
   return (
     <dl className="mt-4 divide-y divide-border border-y border-border">
-      {limitRows(limits).map((row) => (
-        <div key={row.label} className="flex items-baseline justify-between gap-3 px-4 py-3 md:px-0">
+      {rows.map((row) => (
+        // When the label and the value don't fit on one line (320px with
+        // 200% text), the value drops below the label, left aligned: the
+        // export's summary-row rule (USE-166).
+        <div key={row.label} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-4 py-3 md:px-0">
           <dt className="text-body-sm text-muted">{row.label}</dt>
-          {/* The value stays on one line ("Full: 25.0 MB of 25 MB" at 320px); the label wraps instead. */}
-          <dd className="text-right font-sans text-body font-medium whitespace-nowrap text-foreground tabular-nums">{row.value}</dd>
+          <dd className="font-sans text-body font-medium text-foreground tabular-nums">{row.value}</dd>
         </div>
       ))}
     </dl>
