@@ -4,7 +4,7 @@ import { createElement, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CODE_SENT_MESSAGE, INVALID_EMAIL_MESSAGE, REQUEST_FAILED_MESSAGE, WRONG_CODE_MESSAGE } from "@/lib/auth/sign-in-state";
-import { AGREE_LABEL, CLOSED_HEADING, CLOSED_PARAGRAPH, MUST_AGREE_MESSAGE, PRIVACY_LINE, SIGN_UP_CODE_MESSAGE, SIGN_UP_SPAM_LINE } from "@/lib/auth/sign-up-state";
+import { AGREE_LABEL, CLOSED_HEADING, CLOSED_PARAGRAPH, FULL_HEADING, fullParagraph, MUST_AGREE_MESSAGE, PRIVACY_LINE, SIGN_UP_CODE_MESSAGE, SIGN_UP_SPAM_LINE } from "@/lib/auth/sign-up-state";
 
 import { CreateAccountForm } from "./create-account-form";
 
@@ -161,6 +161,32 @@ describe("the create-account step, Send code", () => {
       cleanup();
       auth.startSignUp.mockReset();
     }
+  });
+
+  // USE-104: new accounts' share of the sign-in emails is used up.
+  it.each([
+    ["full_hour", new Date(Date.now() + 65 * 60_000).toISOString(), /Try again in about an hour\./],
+    ["full_day", new Date(Date.now() + 5 * 60 * 60_000).toISOString(), /Try again after .+ (today|tomorrow)\./],
+    ["full_month", new Date(Date.now() + 20 * 24 * 60 * 60_000).toISOString(), /Try again after .+ on .+\./],
+    ["full_day", "not a time", /Try again tomorrow\./],
+    ["full_month", "not a time", /Try again next month\./],
+  ] as const)("replaces the form with the full view for %s (resetsAt %s), the time in the browser's own words, with focus on its heading", async (reason, resetsAt, middle) => {
+    auth.startSignUp.mockResolvedValue({ step: "refused", reason, resetsAt });
+    const user = draw({ next: "/settings" });
+    await user.type(emailField(), EMAIL);
+    await user.click(box());
+    await user.click(screen.getByRole("button", { name: "Send code" }));
+    const heading = await screen.findByRole("heading", { level: 1, name: FULL_HEADING });
+    expect(document.activeElement).toBe(heading);
+    expect(heading.getAttribute("tabindex")).toBe("-1");
+    const paragraph = heading.nextElementSibling?.textContent ?? "";
+    expect(paragraph).toBe(fullParagraph(reason, resetsAt, Date.now()));
+    expect(paragraph).toMatch(middle);
+    expect(screen.queryByText(CLOSED_HEADING)).toBeNull();
+    expect(screen.getByRole("link", { name: "Sign in" }).getAttribute("href")).toBe("/sign-in?next=%2Fsettings");
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(document.body.textContent).not.toContain(EMAIL);
+    expect(auth.requestCode).not.toHaveBeenCalled();
   });
 
   it.each([

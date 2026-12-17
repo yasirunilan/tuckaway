@@ -65,7 +65,17 @@ async function deleteWithRetry(conn: postgres.Sql, claims: Claims): Promise<stri
   }
 }
 
-/** Every table in auth, public and private with a `user_id` column, from the catalog, so a new one is covered. */
+/**
+ * The one table whose rows of an account are kept after its deletion, by the
+ * owner's decision of 16 December 2026 (USE-104, decision 138): one row per
+ * sign-in email sent, with the account's id, a time, a kind and whether it
+ * had signed in, no address and no content, kept 40 days so that deleting
+ * accounts gives nothing back to new accounts' share of the emails. Checked
+ * on its own below, so it is still known to hold rows and to keep them.
+ */
+const KEPT_AFTER_DELETION = "private.sign_in_emails";
+
+/** Every table in auth, public and private with a `user_id` column, from the catalog, so a new one is covered: all but KEPT_AFTER_DELETION. */
 async function userTables(): Promise<string[]> {
   const rows = await sql`
     select format('%I.%I', n.nspname, c.relname) as name
@@ -75,7 +85,15 @@ async function userTables(): Promise<string[]> {
      where a.attname = 'user_id' and not a.attisdropped and c.relkind in ('r', 'p')
        and n.nspname in ('auth', 'public', 'private')
      order by 1`;
-  return rows.map((row) => row.name as string);
+  const names = rows.map((row) => row.name as string);
+  if (!names.includes(KEPT_AFTER_DELETION)) throw new Error(`${KEPT_AFTER_DELETION} is gone: take it out of this file`);
+  return names.filter((name) => name !== KEPT_AFTER_DELETION);
+}
+
+/** The account's sign-in email rows (USE-104), which its deletion keeps. */
+async function sentEmailsOf(id: string): Promise<number> {
+  const [row] = await sql.unsafe(`select count(*)::int as n from ${KEPT_AFTER_DELETION} t where t.user_id = $1`, [id]);
+  return row.n as number;
 }
 
 /** Every row of one account, in every such table, and its auth.users row. */
@@ -175,6 +193,8 @@ describe("deleting an account leaves every other account as it was", () => {
 
     expect(await leftOf(deleter.id)).toEqual({});
     expect(await auditEntriesOf(deleter.id, deleter.email)).toBe(0);
+    // The sign-in emails' count is kept, the code just used included (decision 138).
+    expect(await sentEmailsOf(deleter.id)).toBeGreaterThan(0);
     expect(await rowsOf(keeper.id)).toEqual(kept);
     expect(await auditEntriesOf(keeper.id, keeper.email)).toBe(keptAudit);
     const after = await admin.storage.from("items").download(keeper.filePath);

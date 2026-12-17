@@ -13,6 +13,8 @@ import { startSignUp } from "@/lib/auth/sign-up-actions";
 import {
   AGREE_LABEL,
   AGREE_VALUE,
+  EMAIL_SHARE_REASONS,
+  fullParagraph,
   MUST_AGREE_MESSAGE,
   PRIVACY_LINE,
   SIGN_UP_CODE_MESSAGE,
@@ -23,19 +25,21 @@ import { leadsToShare } from "@/lib/share/sign-in";
 
 import { AccountLine } from "../account-line";
 import { CodeStep } from "../code-step";
-import { ClosedView } from "./closed-view";
+import { ClosedView, FullView } from "./closed-view";
 
 // The create-account step (USE-106, docs/DESIGN.md "Create an account").
 // "Send code" checks the field and the box here first, then asks the server
 // function, which makes the account if it may; then the browser asks the
 // sign-in service for the code itself, as sign-in does (threat 145). Every
-// address reaches the same code step. Only closed, and a request that never
-// got through, differ, and those are the same for everyone.
+// address reaches the same code step. Only closed, full for now (USE-104),
+// and a request that never got through, differ, and those are the same for
+// everyone.
 
 type View =
   | { view: "form"; emailError?: string; agreeError?: string }
   | { view: "code"; email: string; receivedAt: number }
-  | { view: "closed" };
+  | { view: "closed" }
+  | { view: "full"; paragraph: string };
 
 const INITIAL: View = { view: "form" };
 
@@ -73,7 +77,11 @@ async function send(previous: View, formData: FormData): Promise<View> {
     return neverGotThrough();
   }
   if (reply.step === "form") return formView(reply);
-  if (reply.step === "refused") return { view: "closed" };
+  if (reply.step === "refused") {
+    // The words are worked out here, in the browser, so the time in them is the reader's own.
+    if ("resetsAt" in reply && EMAIL_SHARE_REASONS.includes(reply.reason)) return { view: "full", paragraph: fullParagraph(reply.reason, reply.resetsAt, Date.now()) };
+    return { view: "closed" };
+  }
   if (reply.step === "failed") return neverGotThrough();
   return askForCode(reply.email);
 }
@@ -99,10 +107,11 @@ export function CreateAccountForm({ next, termsUrl, privacyUrl, termsVersion }: 
   useEffect(() => {
     if (state.view === "form" && state.emailError) emailField.current?.focus();
     else if (state.view === "form" && state.agreeError) agreeBox.current?.focus();
-    else if (state.view === "closed") closedHeading.current?.focus();
+    else if (state.view === "closed" || state.view === "full") closedHeading.current?.focus();
   }, [state]);
 
   if (state.view === "closed") return <ClosedView next={next} headingRef={closedHeading} />;
+  if (state.view === "full") return <FullView paragraph={state.paragraph} next={next} headingRef={closedHeading} />;
 
   if (state.view === "code" && changing !== state) {
     return (

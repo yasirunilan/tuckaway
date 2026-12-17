@@ -5,6 +5,7 @@ import path from "node:path";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 
+import { NO_EMAIL_SHARE, readEmailShare, setEmailShare, type EmailShare } from "../db/email-share";
 import { deleteAccount } from "../db/helpers";
 
 import { startBuiltApp, type BuiltApp } from "./start-app";
@@ -33,16 +34,22 @@ const startSignUpId = Object.entries(manifest.node ?? {}).find(([, entry]) => en
 
 const made: string[] = [];
 let open: BuiltApp;
+let emailShare: EmailShare | undefined;
 
 beforeAll(async () => {
   open = await startBuiltApp(OPEN_SETTINGS);
   // Room for the accounts these tests make, whatever the stack holds.
   const [row] = await sql`select private.counted_accounts() as counted, accounts_max from private.account_limits()`;
   expect(Number(row.counted) + 3).toBeLessThanOrEqual(row.accounts_max);
+  // New accounts' share of the sign-in emails (USE-104), out of the way: the
+  // database tests' own sign-ins count against it.
+  emailShare = await readEmailShare(sql);
+  await setEmailShare(sql, NO_EMAIL_SHARE);
 });
 
 afterAll(async () => {
   open?.stop();
+  if (emailShare) await setEmailShare(sql, emailShare);
   for (const id of made) await deleteAccount(id);
   await sql.end();
 });
