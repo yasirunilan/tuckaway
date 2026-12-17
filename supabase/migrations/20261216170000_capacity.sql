@@ -7,6 +7,8 @@
 --     row the image route already writes, for the egress estimate
 --   * capacity_cycle_start: the first day of the billing cycle a day is
 --     counted in
+--   * capacity_count_start: the cycle a count made on a day is kept under:
+--     its cycle, but never earlier than the day before the push
 --   * capacity_add_counted: adds bytes to the cycle's count kept on the
 --     capacity row
 --   * count_file_read: the worker's reads of stored files, with the bytes
@@ -32,8 +34,9 @@
 -- Rule 1 exception (the owner's decision of 16 December 2026, USE-108,
 -- question 1; docs/ARCHITECTURE.md, decision 140). `capacity` has no user_id
 -- because it holds nothing of any account: three sizes of the whole project,
--- an estimate, a day of the month and the latch. Row-level security is on,
--- with no policy and no privilege for any API role or the service role.
+-- an estimate, a day of the month, the day before the push and the latch.
+-- Row-level security is on, with no policy and no privilege for any API role
+-- or the service role.
 
 -- ---------------------------------------------------------------------------
 -- capacity: the one row
@@ -53,6 +56,16 @@
 -- still stored fell on each delete (round 1), and that a count of every
 -- storage write let one account close sign-ups by copying and deleting a
 -- file (round 2). A whole-project number: no account's data.
+--
+-- counting_from is the day before this migration's UTC date. No count is
+-- kept under a cycle earlier than it (capacity_count_start). The migration
+-- runs with cycle_day 1 and the owner sets the real day after it (README);
+-- without this, a real day from 2 to the day before the push put the seed
+-- and every count since the push in a past cycle, and the estimate fell to
+-- 0 (QA round 3 on PR #141). It is the day before, not the day itself,
+-- because a day is counted in the cycle of the day before it
+-- (capacity_cycle_start): so from the first turnover after the push it
+-- changes nothing, even when the push fell on the cycle's first day.
 -- ---------------------------------------------------------------------------
 create table private.capacity (
   id            boolean primary key default true check (id),
@@ -66,11 +79,12 @@ create table private.capacity (
   reopened_at   timestamptz,
   counted_cycle_start date,
   counted_cycle_bytes bigint check (counted_cycle_bytes >= 0),
+  counting_from date not null,
   constraint capacity_latch_pair check ((closed_at is null) = (closed_for is null)),
   constraint capacity_counted_pair check ((counted_cycle_start is null) = (counted_cycle_bytes is null))
 );
 
-insert into private.capacity default values;
+insert into private.capacity (counting_from) values ((pg_catalog.now() at time zone 'utc')::date - 1);
 
 alter table private.capacity enable row level security;
 revoke all on table private.capacity from public, anon, authenticated, service_role;
@@ -134,12 +148,34 @@ $$;
 revoke all on function private.capacity_cycle_start(date, smallint) from public, anon, authenticated, service_role;
 
 -- ---------------------------------------------------------------------------
+-- capacity_count_start: the cycle a count made on `p_today` is kept under
+--
+-- The cycle the stored cycle_day gives, but never earlier than
+-- counting_from, the day before the push: whatever day the owner sets on
+-- the day of the push, the seed and every count since it stay in the
+-- cycle. Every count is tagged with it and summed against it, so the image
+-- route, the worker's reads, a departed account's units, the seed and the
+-- check all agree. Null only if the capacity row is missing. It reads the
+-- row without a lock, so an image request never waits for check_capacity.
+-- ---------------------------------------------------------------------------
+create function private.capacity_count_start(p_today date)
+returns date
+language sql
+stable
+set search_path = ''
+as $$
+  select greatest(private.capacity_cycle_start(p_today, c.cycle_day), c.counting_from)
+    from private.capacity c where c.id
+$$;
+revoke all on function private.capacity_count_start(date) from public, anon, authenticated, service_role;
+
+-- ---------------------------------------------------------------------------
 -- count_request_units: as in 20261210090000_images_through_the_app.sql, and
 -- for the image kind it also counts an admitted request's units in the
 -- billing cycle
 --
 -- The cycle is the database's own: its UTC date and the cycle_day stored in
--- capacity, never anything the caller passes. Only an admitted request's
+-- capacity (capacity_count_start), never anything the caller passes. Only an admitted request's
 -- units count, and only those within the account's first
 -- capacity_image_units_per_day() units of the UTC day: a signed-in person
 -- can call take_image_request straight, with limits of their choosing, so
@@ -181,7 +217,7 @@ begin
   end if;
 
   if p_kind = 'image' then
-    select private.capacity_cycle_start(v_today, coalesce((select c.cycle_day from private.capacity c), 1::smallint)) into v_cycle;
+    v_cycle := coalesce(private.capacity_count_start(v_today), private.capacity_cycle_start(v_today, 1::smallint));
   end if;
 
   insert into private.request_counts as c (user_id, kind, minute_start, minute_count, day, day_count, month_start, month_units)
@@ -233,8 +269,8 @@ grant execute on function private.count_request_units(uuid, text, integer, integ
 -- capacity_add_counted: add `p_bytes` to the cycle's count on the capacity row
 --
 -- For count_file_read and capacity_keep_departed only; no role is granted it.
--- The cycle comes from the stored cycle_day and the database's UTC date, as
--- for the image route's count: a later cycle starts the count again at
+-- The cycle comes from the stored cycle_day and the database's UTC date
+-- (capacity_count_start), as for the image route's count: a later cycle starts the count again at
 -- `p_bytes`, an earlier one (the owner moved cycle_day back) keeps adding.
 -- `p_from` is the cycle the bytes were counted in, when they come from an
 -- account's row; bytes of a past cycle are not carried. The sum is made in
@@ -253,8 +289,7 @@ begin
   if p_bytes is null or p_bytes <= 0 then
     return;
   end if;
-  select private.capacity_cycle_start((pg_catalog.now() at time zone 'utc')::date, c.cycle_day) into v_cycle
-    from private.capacity c where c.id;
+  v_cycle := private.capacity_count_start((pg_catalog.now() at time zone 'utc')::date);
   if v_cycle is null or (p_from is not null and p_from < v_cycle) then
     return;
   end if;
@@ -348,9 +383,11 @@ create trigger request_counts_capacity_keep
 
 -- The worker has already read each image stored this cycle twice, to
 -- describe it and for its clean copy, before this migration: counted once
--- here, as the migration, so no person can move it.
+-- here, as the migration, so no person can move it. The files are those of
+-- the cycle cycle_day 1 gives; the count is kept under capacity_count_start,
+-- as every count is.
 update private.capacity c set
-  counted_cycle_start = private.capacity_cycle_start((pg_catalog.now() at time zone 'utc')::date, c.cycle_day),
+  counted_cycle_start = private.capacity_count_start((pg_catalog.now() at time zone 'utc')::date),
   counted_cycle_bytes = least(2 * (select coalesce(pg_catalog.sum(private.object_bytes(o.metadata)), 0)::numeric
                                      from storage.objects o
                                     where o.bucket_id = 'items'
@@ -397,7 +434,6 @@ security definer
 set search_path = ''
 as $$
 declare
-  v_cycle_day smallint;
   v_cycle     date;
   v_db        bigint;
   v_storage   bigint;
@@ -415,11 +451,10 @@ begin
     raise exception 'check_capacity: invalid arguments' using errcode = '22023';
   end if;
 
-  select c.cycle_day into v_cycle_day from private.capacity c where c.id;
-  if not found then
+  v_cycle := private.capacity_count_start((pg_catalog.now() at time zone 'utc')::date);
+  if v_cycle is null then
     raise exception 'check_capacity: no capacity row' using errcode = 'P0002';
   end if;
-  v_cycle := private.capacity_cycle_start((pg_catalog.now() at time zone 'utc')::date, v_cycle_day);
 
   select coalesce(pg_catalog.sum(pg_catalog.pg_database_size(d.oid)), 0)::bigint into v_db
     from pg_catalog.pg_database d

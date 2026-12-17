@@ -19,9 +19,10 @@ import { storeSealedImage } from "./sealed-files";
 // with the create-account step (USE-106). The limits are arguments, so each
 // test crosses the share with small numbers instead of filling the database.
 //
-// This file sets the one latch every sign-up reads, sums every account's
-// image count and every stored file, adds to the one count of the cycle, and
-// changes the cap on accounts, so it runs alone (tests/db/stack-alone.json).
+// This file sets the one latch every sign-up reads and the cycle every count
+// is kept under, sums every account's image count and every stored file, adds
+// to the one count of the cycle, and changes the cap on accounts, so it runs
+// alone (tests/db/stack-alone.json).
 // Running alone also means nothing else counts meanwhile, so the egress is
 // checked to the byte.
 
@@ -41,9 +42,20 @@ let a: TestUser;
 let b: TestUser;
 const made: string[] = [];
 let limits: { items_max: number; items_per_day: number; files_bytes_max: string; accounts_max: number };
+let countingFrom: string;
 
 beforeAll(async () => {
   [limits] = (await sql`select items_max, items_per_day, files_bytes_max::text, accounts_max from private.account_limits()`) as unknown as [typeof limits];
+  // The stack was just reset, so the push is today, and no count can be kept under an earlier cycle than
+  // yesterday's. Most tests here are of a project long past its push, where cycle_day alone gives the cycle:
+  // "the push's cycle" below sets it back. The counts made since the reset are put under the cycle
+  // cycle_day 1 gives, as they would have been then.
+  [{ countingFrom }] = (await sql`select counting_from::text as "countingFrom" from private.capacity`) as unknown as [{ countingFrom: string }];
+  await sql`update private.capacity set counting_from = '2000-01-01',
+              counted_cycle_start = least(counted_cycle_start, private.capacity_cycle_start((now() at time zone 'utc')::date, 1::smallint))
+             where counted_cycle_start is not null`;
+  await sql`update private.request_counts set month_start = least(month_start, private.capacity_cycle_start((now() at time zone 'utc')::date, 1::smallint))
+             where month_start is not null`;
   // Each holds one stored image, so storage is never empty here.
   a = await createUserWithData("capacity-a");
   b = await createUserWithData("capacity-b");
@@ -52,7 +64,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   try {
-    await sql`update private.capacity set closed_at = null, closed_for = null, cycle_day = 1`;
+    await sql`update private.capacity set closed_at = null, closed_for = null, cycle_day = 1, counting_from = ${countingFrom}::date`;
     await setAccountsMax(limits.accounts_max);
     await deleteUser(a);
     await deleteUser(b);
@@ -609,6 +621,74 @@ describe("the image count behind the egress estimate", () => {
   });
 });
 
+// The migration runs with cycle_day 1, and the owner sets the real day after it (README). QA round 3 on PR
+// #141: on 17 December, a day of 10 or 16 set straight after the push put the seed and every count since it
+// in a past cycle, and the estimate fell to 0. No count is kept under a cycle earlier than the day before the
+// push (counting_from).
+describe("the push's cycle", () => {
+  const at = async (today: string) => (await sql`select private.capacity_count_start(${today}::date)::text as start`)[0].start as string;
+
+  it("keeps every count under the day before the push, whatever cycle day is set on the push's day, and turns over as before after it", async () => {
+    try {
+      // Pushed on 17 December 2026.
+      await sql`update private.capacity set counting_from = '2026-12-16'`;
+      for (let day = 1; day <= 31; day++) {
+        await sql`update private.capacity set cycle_day = ${day}`;
+        expect(await at("2026-12-17"), `cycle day ${day}`).toBe("2026-12-16");
+      }
+      // The first turnover after the push is where cycle_day alone puts it: at 00:00 UTC on the day after
+      // the cycle's first day, also when the push fell on that first day (the 17th).
+      const turnovers: [number, string, string][] = [
+        [1, "2027-01-01", "2027-01-02"],
+        [10, "2027-01-10", "2027-01-11"],
+        [16, "2027-01-16", "2027-01-17"],
+        [17, "2026-12-17", "2026-12-18"],
+        [18, "2026-12-18", "2026-12-19"],
+        [25, "2026-12-25", "2026-12-26"],
+        [31, "2026-12-31", "2027-01-01"],
+      ];
+      for (const [day, last, first] of turnovers) {
+        await sql`update private.capacity set cycle_day = ${day}`;
+        expect(await at(last), `cycle day ${day}, ${last}`).toBe("2026-12-16");
+        expect(await at(first), `cycle day ${day}, ${first}`).toBe(await cycleStart(day, first));
+        expect(await at(first) > "2026-12-16", `cycle day ${day}, ${first}`).toBe(true);
+      }
+      // Long after the push, the day before it changes nothing.
+      await sql`update private.capacity set cycle_day = 10`;
+      expect(await at("2027-03-05")).toBe("2027-02-10");
+    } finally {
+      await sql`update private.capacity set counting_from = '2000-01-01', cycle_day = 1`;
+    }
+  });
+
+  it("keeps the seed and the counts since the push in the estimate when the owner sets any cycle day straight after it", async () => {
+    const kept = await counted();
+    try {
+      // Pushed today: the migration's own counting_from, and its seed under the cycle it gives.
+      await sql`update private.capacity set counting_from = (now() at time zone 'utc')::date - 1, cycle_day = 1`;
+      await sql`update private.capacity set counted_cycle_start = private.capacity_count_start((now() at time zone 'utc')::date), counted_cycle_bytes = 5000000`;
+      expect((await takeImage(a, 3)).error).toBeNull();
+      expect((await countRead(a.id, 1_000)).error).toBeNull();
+      const pushed = await egressNow();
+      expect(pushed).toBeGreaterThanOrEqual(Math.ceil((5_000_000 + 1_000 + 3 * UNIT) * 1.25));
+      for (let day = 1; day <= 31; day++) {
+        await sql`update private.capacity set cycle_day = ${day}`;
+        expect(await egressNow(), `cycle day ${day}`).toBe(pushed);
+      }
+      // And counting goes on adding to it, under the day set.
+      await sql`update private.capacity set cycle_day = 10`;
+      expect((await takeImage(a, 2)).error).toBeNull();
+      expect((await countRead(a.id, 500)).error).toBeNull();
+      expect((await month(a))?.month_units).toBe("5");
+      expect((await counted()).bytes).toBe(5_001_500);
+      expect(await egressNow()).toBeGreaterThanOrEqual(pushed + Math.floor((2 * UNIT + 500) * 1.25));
+    } finally {
+      await sql`update private.capacity set counting_from = '2000-01-01', cycle_day = 1`;
+      await sql`update private.capacity set counted_cycle_start = ${kept.start}::date, counted_cycle_bytes = ${kept.start === null ? null : kept.bytes}`;
+    }
+  });
+});
+
 describe("who can call what", () => {
   it("lets only the service role run check_capacity", async () => {
     const args = { p_share: 80, p_db_limit: HUGE, p_storage_limit: HUGE, p_egress_limit: HUGE, p_other_percent: 25 };
@@ -660,6 +740,7 @@ describe("who can call what", () => {
       "reopened_at timestamp with time zone",
       "counted_cycle_start date",
       "counted_cycle_bytes bigint",
+      "counting_from date",
     ]);
     const [{ references }] = await sql`select count(*)::int as references from pg_constraint where conrelid = 'private.capacity'::regclass and contype = 'f'`;
     expect(references).toBe(0);
@@ -679,10 +760,11 @@ describe("who can call what", () => {
              p.prosecdef as definer
         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
        where n.nspname = 'private'
-         and p.proname in ('reopen_signups', 'signups_closed_by_capacity', 'capacity_cycle_start', 'capacity_add_counted', 'capacity_keep_departed', 'capacity_image_units_per_day')
+         and p.proname in ('reopen_signups', 'signups_closed_by_capacity', 'capacity_cycle_start', 'capacity_count_start', 'capacity_add_counted', 'capacity_keep_departed', 'capacity_image_units_per_day')
        order by 1`;
     expect(rows.map((row) => ({ ...row }))).toEqual([
       { name: "capacity_add_counted", anon: false, authenticated: false, service_role: false, definer: false },
+      { name: "capacity_count_start", anon: false, authenticated: false, service_role: false, definer: false },
       { name: "capacity_cycle_start", anon: false, authenticated: false, service_role: false, definer: false },
       { name: "capacity_image_units_per_day", anon: false, authenticated: false, service_role: false, definer: false },
       { name: "capacity_keep_departed", anon: false, authenticated: false, service_role: false, definer: true },
