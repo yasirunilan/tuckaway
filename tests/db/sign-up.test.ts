@@ -27,7 +27,8 @@ const sql = postgres(local.dbUrl, { max: 2, onnotice: () => {} });
 
 process.env.NEXT_PUBLIC_SUPABASE_URL = local.url;
 process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = local.anonKey;
-const { askSignUpState, noBotCheckYet, runSignUp } = await import("@/lib/auth/sign-up-flow");
+const { askSignUpState, runSignUp } = await import("@/lib/auth/sign-up-flow");
+const { checkBotToken } = await import("@/lib/auth/bot-check");
 const { requestCode } = await import("@/lib/auth/request-code");
 
 const VERSION = "2026-12-01";
@@ -50,7 +51,17 @@ function signUp(email: string, { settings = OPEN, calls = [] as string[] } = {})
   return runSignUp(data, {
     headers: async () => SAME_ORIGIN,
     settings: () => settings,
-    botCheck: noBotCheckYet,
+    // The real check, switched off as off-host (BOT_CHECK=off): it asks
+    // nobody. The check itself is tested in src/lib/auth/bot-check.test.ts
+    // and through the built app in tests/built/sign-up.test.ts.
+    botCheck: (token, hostname) =>
+      checkBotToken(token, hostname, {
+        env: { BOT_CHECK: "off" },
+        fetcher: async () => {
+          throw new Error("The bot check must not reach Cloudflare here.");
+        },
+        log: (line) => void lines.push(line),
+      }),
     signUpState: async () => {
       calls.push("state");
       return askSignUpState();

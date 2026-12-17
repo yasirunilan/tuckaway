@@ -39,7 +39,12 @@ describe("the Google button", () => {
     const link = screen.getByRole("link", { name: LABEL });
     expect(link.getAttribute("href")).toBe("/sign-in/google");
     expect(link.textContent).toBe(LABEL);
-    expect(link.closest("form")?.querySelector("button[type=submit]")?.textContent).toBe("Send code");
+    // After "Send code", which belongs to the email form but sits below the
+    // security check's slot, outside the form (USE-103).
+    const send = screen.getByRole("button", { name: "Send code" }) as HTMLButtonElement;
+    expect(send.type).toBe("submit");
+    expect(send.form).toBe(screen.getByRole("textbox", { name: "Email" }).closest("form"));
+    expect(send.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     const image = link.querySelector("img");
     expect(image?.getAttribute("alt")).toBe("");
     expect(image?.getAttribute("src")).toBe("/google-g-light.png");

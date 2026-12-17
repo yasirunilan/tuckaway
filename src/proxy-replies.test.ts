@@ -167,7 +167,7 @@ describe("the content security policy on every reply the proxy handles", () => {
   const NONCE = /'nonce-([A-Za-z0-9+/]{24})'/;
   const nonceOf = (response: Response) => response.headers.get("content-security-policy")?.match(NONCE)?.[1];
   const expected = (nonce: string) =>
-    contentSecurityPolicy({ nonce, storageOrigin: storageOrigin(process.env.NEXT_PUBLIC_SUPABASE_URL), development: false });
+    contentSecurityPolicy({ nonce, storageOrigin: storageOrigin(process.env.NEXT_PUBLIC_SUPABASE_URL), development: false, turnstile: false });
 
   const cases: [string, boolean, string, string][] = [
     ["a page passed on, signed in", true, "GET", "/"],
@@ -229,6 +229,29 @@ describe("the content security policy on every reply the proxy handles", () => {
     expect(response.headers.get("x-middleware-request-content-security-policy")).toBe(response.headers.get("content-security-policy"));
     expect(response.headers.get("content-security-policy")).not.toContain("unsafe-inline");
     expect(nonceOf(response)).not.toBe("AAAAAAAAAAAAAAAAAAAAAAAA");
+  });
+
+  // USE-103: the security check's two sources follow the site key, read for
+  // each request, on every page the proxy draws, signed in or out.
+  it("adds the security check's two sources while a site key is set, and only then", async () => {
+    session.signedIn = false;
+    const storage = storageOrigin(process.env.NEXT_PUBLIC_SUPABASE_URL);
+    try {
+      for (const [key, on] of [["1x00000000000000000000BB", true], ["not a key!", false], ["", false]] as const) {
+        process.env.TURNSTILE_SITE_KEY = key;
+        for (const [signedIn, path] of [[false, "/sign-in"], [false, "/sign-in/create"], [true, "/"], [true, "/settings"]] as const) {
+          session.signedIn = signedIn;
+          const response = await ask(path);
+          const nonce = nonceOf(response)!;
+          expect(response.headers.get("content-security-policy"), `${key} ${path}`).toBe(
+            contentSecurityPolicy({ nonce, storageOrigin: storage, development: false, turnstile: on }),
+          );
+          expect(response.headers.get("content-security-policy")?.includes("challenges.cloudflare.com")).toBe(on);
+        }
+      }
+    } finally {
+      delete process.env.TURNSTILE_SITE_KEY;
+    }
   });
 
   it("sets none of the companion headers, which come from next.config.ts alone", async () => {

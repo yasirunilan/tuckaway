@@ -94,15 +94,68 @@ describe("runSignUp, the order of the checks", () => {
     expect(read).toEqual([]);
   });
 
-  it("stops when the bot check refuses", async () => {
-    const { deps, calls } = recording({
-      botCheck: async () => {
-        calls.push("bot");
+  // USE-103: a refusal or a throw is "later" at once, before room and the
+  // form, so it says nothing about room or the address.
+  it.each([
+    ["refuses", async () => false],
+    ["throws", async () => Promise.reject(new Error(EMAIL))],
+    ["answers something other than true", async () => "yes" as unknown as boolean],
+  ])("answers later at once when the bot check %s, asking nothing more and making nothing", async (_name, answer) => {
+    const { deps, calls, logged, elapsed } = recording();
+    deps.botCheck = async () => {
+      calls.push("bot");
+      return answer();
+    };
+    expect(await runSignUp(form(GOOD), deps)).toEqual({ step: "refused", reason: "later" });
+    expect(calls).toEqual(["headers", "settings", "bot"]);
+    expect(elapsed()).toBe(0);
+    for (const line of logged) expect(line).not.toContain("example.com");
+  });
+
+  it("gives the bot check the page's token and the request's host name, never the address", async () => {
+    const seen: unknown[][] = [];
+    const { deps } = recording(
+      {
+        botCheck: async (...args) => {
+          seen.push(args);
+          return true;
+        },
+      },
+      { ...SAME_ORIGIN, origin: "https://App.Example.com:8443", host: "app.example.com:8443" },
+    );
+    await runSignUp(form({ ...GOOD, bot_token: "XXXX.DUMMY.TOKEN.XXXX" }), deps);
+    expect(seen).toEqual([["XXXX.DUMMY.TOKEN.XXXX", "app.example.com"]]);
+  });
+
+  it("gives the bot check no token when the page sent none", async () => {
+    const seen: unknown[][] = [];
+    const { deps } = recording({
+      botCheck: async (...args) => {
+        seen.push(args);
         return false;
       },
     });
-    expect(await runSignUp(form(GOOD), deps)).toEqual({ step: "failed" });
-    expect(calls).toEqual(["headers", "settings", "bot"]);
+    expect(await runSignUp(form(GOOD), deps)).toEqual({ step: "refused", reason: "later" });
+    expect(seen).toEqual([[undefined, "app.example.com"]]);
+  });
+
+  it("never asks the bot check while sign-ups are closed", async () => {
+    const { deps, calls } = recording({ settings: () => ({ open: false }) });
+    deps.botCheck = async () => {
+      calls.push("bot");
+      return true;
+    };
+    expect(await runSignUp(form({ ...GOOD, bot_token: "t" }), deps)).toEqual({ step: "refused", reason: "closed" });
+    expect(calls).not.toContain("bot");
+  });
+
+  it("gives the same later answer for a new address and one with an account", async () => {
+    const replies = [];
+    for (const makeAccount of [async () => "created" as const, async () => "existing" as const]) {
+      const { deps } = recording({ makeAccount, botCheck: async () => false });
+      replies.push(await runSignUp(form(GOOD), deps));
+    }
+    expect(replies[1]).toEqual(replies[0]);
   });
 
   it.each([

@@ -12,12 +12,16 @@
  * - `refused`: sign-ups are closed (the owner's setting, `accounts_max = 0`)
  *   or the accounts are full. The same for every address, and both show the
  *   closed view.
+ * - `refused` for `later`: the security check refused (USE-103), before the
+ *   address was read. The same for every address; the step stays, with the
+ *   "later" notice.
  * - `failed`: no usable answer.
  */
 export type SignUpReply =
   | { step: "code"; email: string }
   | { step: "form"; errors: readonly SignUpFormError[] }
   | { step: "refused"; reason: "closed" | "full" }
+  | { step: "refused"; reason: "later" }
   | { step: "failed" };
 
 export type SignUpFormError = "invalid_email" | "must_agree";

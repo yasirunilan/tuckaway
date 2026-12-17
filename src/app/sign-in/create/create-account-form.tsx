@@ -5,9 +5,12 @@ import { useActionState, useEffect, useRef, useState } from "react";
 import { Button, FOCUS } from "@/components/button";
 import { Checkbox } from "@/components/checkbox";
 import { ExternalLinkIcon, InfoIcon, PadlockIcon } from "@/components/icons";
+import { useSecurityCheck } from "@/components/security-check";
 import { TextField } from "@/components/text-field";
+import { refusedAnswer, type RefusedAnswer } from "@/lib/auth/check-answers";
 import { requestCode } from "@/lib/auth/request-code";
 import { safeNextPath, signInPathFor } from "@/lib/auth/routes";
+import type { Taken } from "@/lib/auth/security-check";
 import { emailSchema, INVALID_EMAIL_MESSAGE, REQUEST_FAILED_MESSAGE } from "@/lib/auth/sign-in-state";
 import { startSignUp } from "@/lib/auth/sign-up-actions";
 import {
@@ -22,22 +25,30 @@ import {
 import { leadsToShare } from "@/lib/share/sign-in";
 
 import { AccountLine } from "../account-line";
-import { CodeStep } from "../code-step";
+import { CodeStep, ResendCode } from "../code-step";
 import { ClosedView } from "./closed-view";
 
 // The create-account step (USE-106, docs/DESIGN.md "Create an account").
 // "Send code" checks the field and the box here first, then asks the server
 // function, which makes the account if it may; then the browser asks the
 // sign-in service for the code itself, as sign-in does (threat 145). Every
-// address reaches the same code step. Only closed, and a request that never
-// got through, differ, and those are the same for everyone.
+// address reaches the same code step. Only closed, a refusal before the
+// address was read, and a request that never got through differ, and those
+// are the same for everyone.
+//
+// USE-103: each of those requests carries its own security-check token, so
+// "Send code" takes two in turn, one for the server function and one for the
+// sign-in service, under one "Sending…".
 
 type View =
-  | { view: "form"; emailError?: string; agreeError?: string }
-  | { view: "code"; email: string; receivedAt: number }
+  | { view: "form"; emailError?: string; agreeError?: string; answer?: RefusedAnswer }
+  | { view: "code"; email: string; receivedAt: number; waitFrom: number; resendAnswer?: RefusedAnswer }
   | { view: "closed" };
 
 const INITIAL: View = { view: "form" };
+
+/** The form "Send code" belongs to; the button sits after the security check, outside it. */
+const CREATE_FORM = "create-account";
 
 // A new object each time, so the effect that moves focus runs again.
 const neverGotThrough = (): View => ({ view: "form", emailError: REQUEST_FAILED_MESSAGE });
@@ -50,15 +61,31 @@ function formView(reply: Extract<SignUpReply, { step: "form" }>): View {
   };
 }
 
-/** Asks the sign-in service for a code for `email`, from the browser. Never throws. */
-async function askForCode(email: string): Promise<View> {
-  const asked = await requestCode(email);
-  return asked.step === "code" ? { view: "code", email: asked.email, receivedAt: Date.now() } : neverGotThrough();
+/** Asks the sign-in service for a code for `email`, from the browser, with the check's token. Never throws. */
+async function askForCode(email: string, taken: Taken): Promise<View> {
+  const asked = await requestCode(email, { captchaToken: taken.token });
+  if (asked.step === "code") {
+    const now = Date.now();
+    return { view: "code", email: asked.email, receivedAt: now, waitFrom: now };
+  }
+  // Refused before any address was read: the step stays, with words the browser alone chooses.
+  if (asked.notice !== undefined) return { view: "form", answer: refusedAnswer(taken.missing) };
+  return neverGotThrough();
 }
 
-async function send(previous: View, formData: FormData): Promise<View> {
+async function send(previous: View, formData: FormData, take: () => Promise<Taken>): Promise<View> {
   // "Send a new code" on the code step: only a new code, for the same address.
-  if (formData.get("intent") === "resend" && previous.view === "code") return askForCode(previous.email);
+  if (formData.get("intent") === "resend" && previous.view === "code") {
+    const taken = await take();
+    const asked = await requestCode(previous.email, { captchaToken: taken.token });
+    const now = Date.now();
+    if (asked.step === "code") return { view: "code", email: asked.email, receivedAt: now, waitFrom: now };
+    if (asked.notice === undefined) return neverGotThrough();
+    // The code already sent still works, so the step stays, its field
+    // untouched. Only "later" starts the wait again.
+    const refused = refusedAnswer(taken.missing);
+    return { ...previous, resendAnswer: refused, waitFrom: refused.kind === "notice" ? now : previous.waitFrom };
+  }
 
   const email = emailSchema.safeParse(formData.get("email"));
   const agreed = formData.get("agree") === AGREE_VALUE;
@@ -66,6 +93,10 @@ async function send(previous: View, formData: FormData): Promise<View> {
     return { view: "form", emailError: email.success ? undefined : INVALID_EMAIL_MESSAGE, agreeError: agreed ? undefined : MUST_AGREE_MESSAGE };
   }
 
+  // The first token is the server function's. Empty when there is none: the
+  // server refuses that, as it refuses a bad one.
+  const first = await take();
+  formData.set("bot_token", first.token ?? "");
   let reply: SignUpReply;
   try {
     reply = await startSignUp(null, formData);
@@ -73,13 +104,29 @@ async function send(previous: View, formData: FormData): Promise<View> {
     return neverGotThrough();
   }
   if (reply.step === "form") return formView(reply);
+  if (reply.step === "refused" && reply.reason === "later") return { view: "form", answer: refusedAnswer(first.missing) };
   if (reply.step === "refused") return { view: "closed" };
   if (reply.step === "failed") return neverGotThrough();
-  return askForCode(reply.email);
+  // The second is the sign-in service's: a token works once.
+  return askForCode(reply.email, await take());
 }
 
-export function CreateAccountForm({ next, termsUrl, privacyUrl, termsVersion }: { next: string; termsUrl: string; privacyUrl: string; termsVersion: string }) {
-  const [state, action, sending] = useActionState(send, INITIAL);
+/** `checkSiteKey`: the security check's site key (USE-103), or null when the deployment has none. */
+export function CreateAccountForm({
+  next,
+  termsUrl,
+  privacyUrl,
+  termsVersion,
+  checkSiteKey = null,
+}: {
+  next: string;
+  termsUrl: string;
+  privacyUrl: string;
+  termsVersion: string;
+  checkSiteKey?: string | null;
+}) {
+  const check = useSecurityCheck(checkSiteKey, "sign_up");
+  const [state, action, sending] = useActionState((previous: View, formData: FormData) => send(previous, formData, check.take), INITIAL);
   // Both are kept when "Change" goes back from the code step.
   const [email, setEmail] = useState("");
   const [agreed, setAgreed] = useState(false);
@@ -87,6 +134,8 @@ export function CreateAccountForm({ next, termsUrl, privacyUrl, termsVersion }: 
   const [changing, setChanging] = useState<View | null>(null);
   // The box's error clears as soon as the box is ticked.
   const [agreeErrorGone, setAgreeErrorGone] = useState<View | null>(null);
+  // A refusal's words go once the field changes or the next press is made.
+  const [answerGone, setAnswerGone] = useState<View | null>(null);
 
   const emailField = useRef<HTMLInputElement>(null);
   const agreeBox = useRef<HTMLInputElement>(null);
@@ -95,7 +144,8 @@ export function CreateAccountForm({ next, termsUrl, privacyUrl, termsVersion }: 
   const fromShare = leadsToShare(next);
   const signIn = signInPathFor(safeNextPath(next));
 
-  // An error moves focus to what it is about: the field first, when both are wrong.
+  // An error moves focus to what it is about: the field first, when both are
+  // wrong. A refusal is no verdict on either: focus stays on "Send code".
   useEffect(() => {
     if (state.view === "form" && state.emailError) emailField.current?.focus();
     else if (state.view === "form" && state.agreeError) agreeBox.current?.focus();
@@ -104,90 +154,117 @@ export function CreateAccountForm({ next, termsUrl, privacyUrl, termsVersion }: 
 
   if (state.view === "closed") return <ClosedView next={next} headingRef={closedHeading} />;
 
+  // Each view is the part above the security check and the part below it.
+  // The check's slot stays where it is between them, so its widget is never
+  // drawn again when the view changes (USE-103).
   if (state.view === "code" && changing !== state) {
     return (
-      <CodeStep
-        email={state.email}
-        receivedAt={state.receivedAt}
-        next={next}
-        message={SIGN_UP_CODE_MESSAGE}
-        spamLine={
-          <p className="mt-2 flex items-start gap-2 text-meta text-muted">
-            <InfoIcon className="mt-px" />
-            <span>{SIGN_UP_SPAM_LINE}</span>
-          </p>
-        }
-        submitLabel="Continue"
-        busyLabel="Checking…"
-        onChange={() => setChanging(state)}
-        resendAction={(formData) => {
-          formData.set("intent", "resend");
-          action(formData);
-        }}
-        resending={sending}
-      />
+      <>
+        <CodeStep
+          key="code-upper"
+          email={state.email}
+          receivedAt={state.receivedAt}
+          next={next}
+          message={SIGN_UP_CODE_MESSAGE}
+          spamLine={
+            <p className="mt-2 flex items-start gap-2 text-meta text-muted">
+              <InfoIcon className="mt-px" />
+              <span>{SIGN_UP_SPAM_LINE}</span>
+            </p>
+          }
+          submitLabel="Continue"
+          busyLabel="Checking…"
+          onChange={() => setChanging(state)}
+        />
+        {check.slot}
+        <ResendCode key="code-lower" email={state.email} waitFrom={state.waitFrom} resendAction={action} resending={sending} answer={state.resendAnswer} />
+      </>
     );
   }
 
   const emailError = state.view === "form" ? state.emailError : undefined;
   const agreeError = state.view === "form" && agreeErrorGone !== state ? state.agreeError : undefined;
+  const answer = state.view === "form" && answerGone !== state ? state.answer : undefined;
 
   return (
-    <form action={action} noValidate className="mt-10">
-      <h1 className="font-serif text-heading font-medium">Create an account</h1>
-      {fromShare ? <p className="mt-2 text-body-sm text-muted">Create an account to save what you shared. Nothing is saved until you do.</p> : null}
-      <input type="hidden" name="terms" value={termsVersion} />
-      <div className="mt-6">
-        <TextField
-          ref={emailField}
-          id="email"
-          name="email"
-          type="email"
-          label="Email"
-          placeholder="name@example.com"
-          helper="We'll email you a 10-digit code. There is no password."
-          error={emailError}
-          value={email}
-          onChange={(event) => setEmail(event.target.value)}
-          autoComplete="email"
-          inputMode="email"
-          autoCapitalize="none"
-          spellCheck={false}
-          maxLength={254}
-          required
-          autoFocus={changing !== null}
-        />
-      </div>
-      <Checkbox
-        ref={agreeBox}
-        id="agree"
-        name="agree"
-        value={AGREE_VALUE}
-        label={AGREE_LABEL}
-        error={agreeError}
-        checked={agreed}
-        onChange={(event) => {
-          setAgreed(event.target.checked);
-          if (event.target.checked) setAgreeErrorGone(state);
+    <>
+      <form
+        key="form-upper"
+        id={CREATE_FORM}
+        action={action}
+        onSubmit={(event) => {
+          // Busy: a second press sends nothing.
+          if (sending) return event.preventDefault();
+          setAnswerGone(state);
         }}
-        className="mt-5"
-      />
-      {/* Outside the box's label, so a tap meant for the box never opens a page. */}
-      {/* In px, as the box and its gap are, so the links line up with the box's text at 200% text too. */}
-      <p className={`${agreeError ? "mt-2" : "mt-1"} flex flex-wrap gap-x-4 pl-[36px]`}>
-        <PolicyLink href={termsUrl}>Terms of use</PolicyLink>
-        <PolicyLink href={privacyUrl}>Privacy policy</PolicyLink>
-      </p>
-      {/* USE-103's bot check goes here, 16px below the links, if it ever shows anything. */}
-      <Button type="submit" variant="primary" disabled={sending} className="mt-6">
-        {sending ? "Sending…" : "Send code"}
-      </Button>
-      <AccountLine words="Already have an account?" link="Sign in" href={signIn} />
-      <p className="mt-8 flex items-start gap-2 text-meta text-muted">
-        <PadlockIcon className="mt-px" />
-        <span>{PRIVACY_LINE}</span>
-      </p>
-    </form>
+        noValidate
+        className="mt-10"
+      >
+        <h1 className="font-serif text-heading font-medium">Create an account</h1>
+        {fromShare ? <p className="mt-2 text-body-sm text-muted">Create an account to save what you shared. Nothing is saved until you do.</p> : null}
+        <input type="hidden" name="terms" value={termsVersion} />
+        <div className="mt-6">
+          <TextField
+            ref={emailField}
+            id="email"
+            name="email"
+            type="email"
+            label="Email"
+            placeholder="name@example.com"
+            helper="We'll email you a 10-digit code. There is no password."
+            error={emailError}
+            notice={answer?.kind === "notice" ? answer.text : undefined}
+            info={answer?.kind === "info" ? answer.text : undefined}
+            refusal={answer?.kind === "refusal" ? answer.text : undefined}
+            value={email}
+            onChange={(event) => {
+              setEmail(event.target.value);
+              setAnswerGone(state);
+            }}
+            autoComplete="email"
+            inputMode="email"
+            autoCapitalize="none"
+            spellCheck={false}
+            maxLength={254}
+            required
+            autoFocus={changing !== null}
+          />
+        </div>
+        <Checkbox
+          ref={agreeBox}
+          id="agree"
+          name="agree"
+          value={AGREE_VALUE}
+          label={AGREE_LABEL}
+          error={agreeError}
+          checked={agreed}
+          onChange={(event) => {
+            setAgreed(event.target.checked);
+            if (event.target.checked) setAgreeErrorGone(state);
+          }}
+          className="mt-5"
+        />
+        {/* Outside the box's label, so a tap meant for the box never opens a page. */}
+        {/* In px, as the box and its gap are, so the links line up with the box's text at 200% text too. */}
+        <p className={`${agreeError ? "mt-2" : "mt-1"} flex flex-wrap gap-x-4 pl-[36px]`}>
+          <PolicyLink href={termsUrl}>Terms of use</PolicyLink>
+          <PolicyLink href={privacyUrl}>Privacy policy</PolicyLink>
+        </p>
+      </form>
+      {/* The security check, 16px below the links, only while Cloudflare shows its box (USE-103). */}
+      {check.slot}
+      <div key="form-lower">
+        {/* Marked busy, never disabled, so it keeps focus through both waits for the security check. */}
+        <Button form={CREATE_FORM} type="submit" variant="primary" aria-disabled={sending || undefined} className="mt-6 aria-disabled:bg-disabled aria-disabled:text-muted">
+          {sending ? "Sending…" : "Send code"}
+        </Button>
+        <AccountLine words="Already have an account?" link="Sign in" href={signIn} />
+        <p className="mt-8 flex items-start gap-2 text-meta text-muted">
+          <PadlockIcon className="mt-px" />
+          <span>{PRIVACY_LINE}</span>
+        </p>
+      </div>
+    </>
   );
 }
 

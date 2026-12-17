@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 
 import { readSignUpSettings } from "@/lib/auth/sign-up-settings";
+import { turnstileSiteKey } from "@/lib/auth/turnstile-key";
 
 import { ClosedView } from "./closed-view";
 import { CreateAccountForm } from "./create-account-form";
@@ -30,5 +31,14 @@ async function Step({ searchParams }: Pick<PageProps<"/sign-in/create">, "search
   const nextValue = typeof next === "string" ? next : "";
   const settings = readSignUpSettings();
   if (!settings.open) return <ClosedView next={nextValue} />;
-  return <CreateAccountForm next={nextValue} termsUrl={settings.termsUrl} privacyUrl={settings.privacyUrl} termsVersion={settings.termsVersion} />;
+  return (
+    <CreateAccountForm
+      next={nextValue}
+      termsUrl={settings.termsUrl}
+      privacyUrl={settings.privacyUrl}
+      termsVersion={settings.termsVersion}
+      // The security check's site key (USE-103), read with the request as the proxy reads it.
+      checkSiteKey={turnstileSiteKey(process.env.TURNSTILE_SITE_KEY)}
+    />
+  );
 }
