@@ -228,8 +228,11 @@ export async function sendDeleteCode(
   if (response.status === 429) {
     const body = await readJson(response);
     const seconds = body.error_code === "over_email_send_rate_limit" ? WAIT_MESSAGE.exec(String(body.msg ?? ""))?.[1] : undefined;
-    // Within the minute: the code sent before is still the newest.
-    if (seconds !== undefined) return { sent: true, waitSeconds: Math.min(RESEND_WAIT_SECONDS, Number(seconds)), withinMinute: true };
+    // Within the minute: the code sent before is still the newest. The
+    // service rounds the seconds left down, so one more is counted: a press
+    // as the count ends would otherwise come a fraction too early, and be
+    // told to wait again.
+    if (seconds !== undefined) return { sent: true, waitSeconds: Math.min(RESEND_WAIT_SECONDS, Number(seconds) + 1), withinMinute: true };
     return { sent: false, problem: "busy" };
   }
   return { sent: false, problem: "server_error" };

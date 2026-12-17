@@ -333,7 +333,7 @@ describe("Email me a code within a minute of signing in with an email code", () 
     page({ emailSignInAge: 12_000 });
     const button = screen.getByRole("button", { name: "Email me a code" });
     await user.click(button);
-    await vi.waitFor(() => expect(button.textContent).toBe("Email me a code in 0:48"));
+    await vi.waitFor(() => expect(button.textContent).toBe("Email me a code in 0:49"));
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Delete your account");
     expect(button.getAttribute("aria-disabled")).toBe("true");
     expect(button.className).toContain("tabular-nums");
@@ -372,7 +372,7 @@ describe("Email me a code within a minute of signing in with an email code", () 
     page({ emailSignInAge: age });
     await userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).click(screen.getByRole("button", { name: "Email me a code" }));
     await screen.findByRole("heading", { level: 1, name: "Enter the code from your email" });
-    expect(screen.getByRole("button", { name: /Send a new code/ }).textContent).toBe("Send a new code in 0:48");
+    expect(screen.getByRole("button", { name: /Send a new code/ }).textContent).toBe("Send a new code in 0:49");
   });
 
   it("counts the time since the page loaded: a sign-in 30 seconds old at load, pressed 35 seconds later, goes to view 2", async () => {
@@ -403,8 +403,8 @@ describe("the wait for a new code", () => {
     otpReply = () => Response.json({ error_code: "over_email_send_rate_limit", msg: "For security purposes, you can only request this after 5 seconds." }, { status: 429 });
     const user = await toCodeView(userEvent.setup({ advanceTimers: vi.advanceTimersByTime }));
     const resend = screen.getByRole("button", { name: /Send a new code/ });
-    expect(resend.textContent).toBe("Send a new code in 0:05");
-    await act(async () => void (await vi.advanceTimersByTimeAsync(6_000)));
+    expect(resend.textContent).toBe("Send a new code in 0:06");
+    await act(async () => void (await vi.advanceTimersByTimeAsync(7_000)));
     expect(resend.textContent).toBe("Send a new code");
     expect(document.querySelector('p[role="status"]')?.textContent).toBe("You can send a new code now.");
     otpReply = () => new Response("{}", { status: 200 });

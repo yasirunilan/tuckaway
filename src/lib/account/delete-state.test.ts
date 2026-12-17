@@ -86,9 +86,9 @@ describe("Email me a code", () => {
     expect(new Headers(sent[1].init.headers).get("apikey")).toBe(PUBLISHABLE);
   });
 
-  it("within the minute, goes on to the code with the seconds the service says are left", async () => {
+  it("within the minute, says so with the seconds left, one more than the service says because it rounds down", async () => {
     const { fetcher } = service(status(200), status(429, { code: 429, error_code: "over_email_send_rate_limit", msg: "For security purposes, you can only request this after 42 seconds." }));
-    expect(await sendDeleteCode(EMAIL, OWNER, { fetcher })).toEqual({ sent: true, waitSeconds: 42, withinMinute: true });
+    expect(await sendDeleteCode(EMAIL, OWNER, { fetcher })).toEqual({ sent: true, waitSeconds: 43, withinMinute: true });
   });
 
   it.each([
