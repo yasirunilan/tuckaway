@@ -1,3 +1,5 @@
+import { localDateTime, localTime } from "@/lib/limits/limits";
+
 // The create-account step's answers and words (USE-106). Kept apart from the
 // server function's file, which may only export async functions, and safe
 // for the browser. The wording is the designer's, accepted by the owner on
@@ -10,15 +12,26 @@
  *   and one the step did not touch (threat 37).
  * - `form`: what was sent is wrong. Says nothing about any account.
  * - `refused`: sign-ups are closed (the owner's setting, `accounts_max = 0`)
- *   or the accounts are full. The same for every address, and both show the
- *   closed view.
+ *   or the accounts are full, and both show the closed view; or new
+ *   accounts have used their share of the sign-in emails (USE-104), which
+ *   shows the full view with `resetsAt`. The same for every address.
  * - `failed`: no usable answer.
  */
 export type SignUpReply =
   | { step: "code"; email: string }
   | { step: "form"; errors: readonly SignUpFormError[] }
   | { step: "refused"; reason: "closed" | "full" }
+  | { step: "refused"; reason: EmailShareReason; resetsAt: string }
   | { step: "failed" };
+
+/**
+ * New accounts' share of the sign-in emails is used up (USE-104, decision
+ * 138): in the last 60 minutes, this UTC day, or, for every email, this UTC
+ * month.
+ */
+export type EmailShareReason = "full_hour" | "full_day" | "full_month";
+
+export const EMAIL_SHARE_REASONS: readonly EmailShareReason[] = ["full_hour", "full_day", "full_month"];
 
 export type SignUpFormError = "invalid_email" | "must_agree";
 
@@ -42,6 +55,29 @@ export const SIGN_UP_SPAM_LINE = "If it isn't there in a few minutes, look in yo
 
 export const CLOSED_HEADING = "Sign-ups are closed";
 export const CLOSED_PARAGRAPH = "Tuckaway isn't taking new accounts right now. If you already have an account, sign in as usual.";
+
+export const FULL_HEADING = "Sign-ups are full for now";
+const FULL_FIRST = "Tuckaway can't take more new accounts at the moment.";
+const FULL_LAST = "If you already have an account, sign in as usual.";
+
+/**
+ * The full view's paragraph (docs/DESIGN.md, "Create an account", section
+ * 7), in the browser's own time zone and clock style. Only the middle
+ * sentence changes with the reason. The hour gets no clock time: it is a
+ * rolling 60 minutes, so it can open sooner or stay full longer. The day
+ * and the month say "after", not "from", because another limit can still
+ * apply then. A time that is missing, unreadable or not later than `now`
+ * gets the sentence with no time. `options` are for tests.
+ */
+export function fullParagraph(reason: EmailShareReason, resetsAt: unknown, now: number, options: { timeZone?: string; locale?: string } = {}): string {
+  const at = typeof resetsAt === "string" ? Date.parse(resetsAt) : NaN;
+  const known = Number.isFinite(at) && at > now;
+  let when: string;
+  if (reason === "full_hour") when = "Try again in about an hour.";
+  else if (!known) when = reason === "full_day" ? "Try again tomorrow." : "Try again next month.";
+  else when = `Try again after ${(reason === "full_day" ? localTime : localDateTime)(resetsAt as string, now, options)}.`;
+  return `${FULL_FIRST} ${when} ${FULL_LAST}`;
+}
 
 /**
  * The code step's answer when the first sign-in of a new account finds no

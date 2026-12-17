@@ -56,6 +56,11 @@ function shellBlocks(lines: string[]): string[][] {
 
 const NOTES = [
   {
+    issue: "USE-104",
+    heading: "### USE-104: new sign-ups can't use up the day's sign-in emails, so existing users always get their code",
+    migration: "20261216180000_sign_in_emails.sql",
+  },
+  {
     issue: "USE-106",
     heading: "### USE-106: a new person can create an account with an email code, and sign-ups stay closed until you open them",
     migration: "20261216100000_sign_ups.sql",
