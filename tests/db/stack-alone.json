@@ -5,6 +5,7 @@
   "tests/db/ceiling-keeps-place.test.ts": "claims from the job queue and runs the worker, which claims from both queues",
   "tests/db/config-answers.test.ts": "runs the worker, which claims from both queues, and takes the claim lock",
   "tests/db/correct.test.ts": "runs the worker, which claims from both queues, and takes the claim lock",
+  "tests/db/delete-account.test.ts": "claims from the job queue, takes the AI admission lock, and runs the sweep of every account's old files",
   "tests/db/embed-only.test.ts": "claims from the job queue, queues embed-only work for every account with a candidate item, and runs the worker",
   "tests/db/fairness.test.ts": "claims from the job queue and takes the claim lock",
   "tests/db/final-address.test.ts": "runs the worker, which claims from both queues",

@@ -30,12 +30,29 @@ describe("the sign-in page's line", () => {
     expect(html).not.toContain("Signed out on every device");
   });
 
+  // USE-105, docs/DESIGN.md "Delete your account", section 3.
+  it("after deleting the account: a check icon and the done line, not in danger", () => {
+    const html = draw("deleted");
+    expect(html).toContain('<p class="text-label font-medium">Your account is deleted.</p>');
+    expect(html).toContain('<p class="text-meta text-muted">Its images are removed from storage within about a day. Every device is signed out.</p>');
+    expect(html).toContain("<circle");
+    expect(html).not.toContain("danger");
+  });
+
+  it("when the reply to Delete account was lost: an info icon and the unconfirmed line, not in danger", () => {
+    const html = draw("maybe_deleted");
+    expect(html).toContain('<p class="text-label font-medium">You&#x27;re signed out.</p>');
+    expect(html).toContain("Your account may have been deleted just before the connection was lost. If you sign in and it wasn&#x27;t, Delete account is still in Settings.");
+    expect(html).not.toContain("danger");
+    expect(html).not.toContain("Your account is deleted.");
+  });
+
   it("otherwise draws nothing", () => {
     expect(draw(null)).toBe("");
   });
 
   it("has no link and no button: it is text only", () => {
-    for (const notice of ["everywhere", "ended", "no_account", "cancelled", "failed"] as const) expect(draw(notice)).not.toMatch(/<(a|button|form)\b/);
+    for (const notice of ["everywhere", "ended", "deleted", "maybe_deleted", "no_account", "cancelled", "failed"] as const) expect(draw(notice)).not.toMatch(/<(a|button|form)\b/);
   });
 });
 

@@ -40,6 +40,16 @@ describe("the build's server functions", () => {
     ]);
   });
 
+  // USE-105: the delete page checks a new code and deletes the account in one
+  // server function; the browser asks for the code itself, as on sign-in.
+  it("give the delete-account page exactly two: deleting the account with a code, and signing in again", () => {
+    const onPage = functions.filter((entry) => Object.keys(entry.workers ?? {}).includes("app/(app)/delete-account/page"));
+    expect(onPage.map((entry) => [entry.filename, entry.exportedName]).sort()).toEqual([
+      ["src/lib/auth/actions.ts", "deleteAccount"],
+      ["src/lib/auth/actions.ts", "signInAgain"],
+    ]);
+  });
+
   it("include none that asks for a code", () => {
     // Fails closed: the list is read and has entries.
     expect(functions.length).toBeGreaterThan(0);
