@@ -57,7 +57,7 @@ export function TextField({ id, label, helper, error, notice, refusal, info, inp
         {...props}
       />
       {/* Always present, so a screen reader announces an error or a notice when it appears.
-          A long word, such as challenges.cloudflare.com at 200% text, wraps instead of widening the page. */}
+          A long word, such as a domain name at 200% text, wraps instead of widening the page. */}
       <div id={noteId} role={message ? "alert" : undefined} className="mt-2 empty:hidden">
         {error || refusal ? (
           <p className="flex items-start gap-2 text-label text-danger">
