@@ -570,6 +570,39 @@ describe("the New items section", () => {
   });
 });
 
+// USE-105, docs/DESIGN.md "Delete your account", section 1.
+describe("delete account", () => {
+  const account = (html: string) => html.match(/<section aria-labelledby="account-heading"[\s\S]*?<\/section>/)?.[0] ?? "";
+  const PARAGRAPH = "Delete your account and everything in it. You can download a copy first.";
+
+  it.each([
+    ["loaded", () => render(initialTokenScreen([USED]))],
+    ["loading", () => withoutFormScript(renderToStaticMarkup(createElement(SettingsLoading)))],
+    ["with the tokens and the authenticator app unread", () => render(initialTokenScreen(null), { secondStep: null })],
+  ])("is last on the page when %s: the paragraph, then an outlined danger link to its page, with a hidden trash icon", (_state, draw) => {
+    const html = draw();
+    const section = account(html);
+    const everywhere = section.indexOf("Sign out everywhere");
+    const paragraph = section.indexOf(`<p class="mt-8 px-4 text-body-sm text-muted md:px-0">${PARAGRAPH}</p>`);
+    expect(everywhere).toBeGreaterThan(0);
+    expect(paragraph).toBeGreaterThan(everywhere);
+    const link = section.match(/<a [^>]*href="\/delete-account"[^>]*>([\s\S]*?)<\/a>/);
+    expect(link).not.toBeNull();
+    expect(section.indexOf(link![0])).toBeGreaterThan(paragraph);
+    expect(link![0]).toContain("text-danger");
+    expect(link![0]).toContain("border-border-strong");
+    expect(link![0]).toContain("w-fit");
+    expect(link![1]).toMatch(/^<svg[^>]*aria-hidden="true"[\s\S]*<\/svg>Delete account$/);
+    // The last control in the section, and its name is unique on the page.
+    expect(section.slice(section.indexOf(link![0]) + link![0].length)).not.toMatch(/<(a|button|input)\b/);
+    expect(html.match(/>Delete account</g)).toHaveLength(1);
+  });
+
+  it("is gone with everything else when the tab is out of date", () => {
+    expect(render(initialTokenScreen([USED]), { stale: true })).not.toContain("/delete-account");
+  });
+});
+
 describe("sign out everywhere", () => {
   const PARAGRAPH = "Lost a phone or laptop? Sign out everywhere ends every session, this one included. Each device will need a new code from your email.";
   const NOTHING_CHANGED = "Nothing changed: you&#x27;re still signed in on every device.";

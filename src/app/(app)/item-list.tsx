@@ -73,6 +73,7 @@ export function StaleNotice({
   notChanged = false,
   notSignedOut = false,
   authenticator = null,
+  accountNotDeleted = false,
 }: {
   notDeleted?: boolean;
   /** When saving a correction was what found out (USE-50). */
@@ -80,6 +81,8 @@ export function StaleNotice({
   notSignedOut?: boolean;
   /** When turning the authenticator app on or off was what found out (USE-49). */
   authenticator?: "not_turned_on" | "not_turned_off" | null;
+  /** When "Email me a code" or "Delete account" was what found out (USE-105). */
+  accountNotDeleted?: boolean;
 }) {
   return (
     <section className="px-6 pt-[120px] md:px-0" role="alert">
@@ -94,6 +97,7 @@ export function StaleNotice({
         {notSignedOut ? " No device was signed out." : null}
         {authenticator === "not_turned_on" ? " The authenticator app wasn't turned on." : null}
         {authenticator === "not_turned_off" ? " The authenticator app wasn't turned off." : null}
+        {accountNotDeleted ? " No account was deleted." : null}
       </p>
       <Button variant="outlined" onClick={() => window.location.reload()} className="mt-6">
         Reload
