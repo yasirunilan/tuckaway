@@ -44,6 +44,11 @@ function body(...chunks: Uint8Array[]) {
   return { stream, state };
 }
 
+/** The route's first count: one rate unit, nothing sent (USE-166). */
+const FIRST = { rate: 1, sent: 0 };
+/** The count of a reply that carries a file of `units` units: the rest of its rate, and all of it sent. */
+const FILE_UNITS = (units: number) => ({ rate: units - 1, sent: units });
+
 type Setup = FakeOptions & { signedIn?: boolean; read?: OwnImage | (() => OwnImage); verdicts?: Parameters<typeof recordImageRequests>[0]; key?: KeyAnswer | (() => never) };
 
 function setup(options: Setup = {}) {
@@ -90,8 +95,8 @@ describe("GET /api/items/[id]/image (USE-130)", () => {
     const response = await ask(deps);
     expect(response.status).toBe(200);
     expect(Buffer.from(await response.arrayBuffer()).equals(PNG)).toBe(true);
-    expect(events).toEqual(["take_image_request", "read_image", "account_key"]);
-    expect(units).toEqual([1]);
+    expect(events).toEqual(["take_image_units", "read_image", "take_image_units", "account_key"]);
+    expect(units).toEqual([FIRST, FILE_UNITS(1)]);
     expect(calls.filters).toEqual([`id=${ID}`, `user_id=${USER}`]);
     expect(asked).toEqual([{ path: PATH, ifNoneMatch: null }]);
     expect(calls.storage).toEqual([]);
@@ -191,7 +196,7 @@ describe("GET /api/items/[id]/image (USE-130)", () => {
       const response = await ask(deps);
       expect(response.status).toBe(404);
       expect(await response.json()).toEqual(UNREADABLE);
-      expect(events).toEqual(["take_image_request", "read_image", "account_key"]);
+      expect(events).toEqual(["take_image_units", "read_image", "take_image_units", "account_key"]);
       expect(JSON.parse(lines[0])).toEqual({ source: "content", event: "unreadable", itemId: ID, code });
     });
 
@@ -217,6 +222,16 @@ describe("GET /api/items/[id]/image (USE-130)", () => {
     expect(await response.text()).toBe("");
     expect(asked).toEqual([{ path: PATH, ifNoneMatch: ETAG }]);
     expect(events).not.toContain("account_key");
+  });
+
+  // USE-166, the owner's decision 2: a revalidation sends no file, so it
+  // makes the first count alone, which uses the rate and nothing of the
+  // image allowance.
+  it("makes one count for a 304, with no sent units", async () => {
+    const { deps, units, events } = setup({ read: { status: 304, etag: ETAG } });
+    expect((await ask(deps, { headers: { "if-none-match": ETAG } })).status).toBe(304);
+    expect(units).toEqual([FIRST]);
+    expect(events).toEqual(["take_image_units", "read_image"]);
   });
 
   it("answers 500, sending nothing, when the file runs past the length storage declared", async () => {
@@ -265,14 +280,14 @@ describe("GET /api/items/[id]/image (USE-130)", () => {
     const { deps, units } = setup({ read: { status: 200, etag: ETAG, length: MAX_IMAGE_BYTES + 1, body: file.stream } });
     expect((await ask(deps)).status).toBe(500);
     expect(file.state.cancelled).toBe(true);
-    expect(units).toEqual([1]);
+    expect(units).toEqual([FIRST]);
   });
 
   it.each([
-    [262_144, [1]],
-    [262_145, [1, 1]],
-    [1_048_576, [1, 3]],
-    [10 * 1024 * 1024, [1, 39]],
+    [262_144, [FIRST, FILE_UNITS(1)]],
+    [262_145, [FIRST, FILE_UNITS(2)]],
+    [1_048_576, [FIRST, FILE_UNITS(4)]],
+    [10 * 1024 * 1024, [FIRST, FILE_UNITS(40)]],
   ])("counts a stored file of %i bytes in 256 KiB units: %j", async (length, expected) => {
     const bytes = new Uint8Array(length - 29);
     bytes.set(PNG);
@@ -291,7 +306,7 @@ describe("GET /api/items/[id]/image (USE-130)", () => {
     expect(response.headers.get("retry-after")).toBe("48");
     expect(response.headers.get("cache-control")).toBe("private, no-store");
     expect(await response.json()).toMatchObject({ error: "slow_down", retryAfter: 48 });
-    expect(events).toEqual(["take_image_request"]);
+    expect(events).toEqual(["take_image_units"]);
     expect(JSON.parse(lines[0]).outcome).toBe("slow_down");
   });
 
@@ -304,21 +319,46 @@ describe("GET /api/items/[id]/image (USE-130)", () => {
     expect(response.status).toBe(429);
     expect(response.headers.get("retry-after")).toBe("30");
     expect(Buffer.from(await response.arrayBuffer()).includes(PNG)).toBe(false);
-    expect(units).toEqual([1, 2]);
+    // The refused call still carried the file's sent units: they count, whatever the rate said.
+    expect(units).toEqual([FIRST, FILE_UNITS(3)]);
     expect(file.state.cancelled).toBe(true);
+  });
+
+  // USE-166: the account is at its image allowance.
+  it("answers 429 data_budget with Retry-After and the time, never cached, and reads neither the item nor the file", async () => {
+    const resetsAt = "2027-01-24T00:00:00.000Z";
+    const { deps, events, lines, calls, asked } = setup({ verdicts: [{ outcome: "data_budget", retryAfter: 86_400, resetsAt }] });
+    const response = await ask(deps);
+    expect(response.status).toBe(429);
+    expect(response.headers.get("retry-after")).toBe("86400");
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(response.headers.get("content-type")).toMatch(/^application\/json/);
+    expect(await response.json()).toEqual({
+      error: "data_budget",
+      message: "This account's image allowance for this month is reached. Images can be loaded again after the time in resetsAt.",
+      resetsAt,
+    });
+    expect(events).toEqual(["take_image_units"]);
+    expect(calls.reads).toBe(0);
+    expect(asked).toEqual([]);
+    expect(JSON.parse(lines[0])).toMatchObject({ event: "image", outcome: "data_budget" });
   });
 
   it("answers signed out when the database refused the session at the count", async () => {
     const { deps, events } = setup({ verdicts: [{ outcome: "signed_out" }] });
     expect((await ask(deps)).status).toBe(401);
-    expect(events).toEqual(["take_image_request"]);
+    expect(events).toEqual(["take_image_units"]);
   });
 
   // USE-133: the file is read with the service key, so the session's count
   // and the session's item read are what tie that read to one account. USE-166
   // puts its per-account budget into the count and relies on this order.
   it("reads no file, and not the item, when the count turns the request away", async () => {
-    for (const verdict of [{ outcome: "slow_down" as const, retryAfter: 5 }, { outcome: "signed_out" as const }]) {
+    for (const verdict of [
+      { outcome: "slow_down" as const, retryAfter: 5 },
+      { outcome: "signed_out" as const },
+      { outcome: "data_budget" as const, retryAfter: 5, resetsAt: "2027-01-24T00:00:00.000Z" },
+    ]) {
       const { deps, asked, calls } = setup({ verdicts: [verdict] });
       expect((await ask(deps)).status).not.toBe(200);
       expect(calls.reads, verdict.outcome).toBe(0);
@@ -331,7 +371,7 @@ describe("GET /api/items/[id]/image (USE-130)", () => {
       const { deps, asked, events, calls } = setup({ rows });
       expect((await ask(deps)).status).toBe(rows instanceof Error ? 500 : 404);
       expect(calls.reads).toBe(1);
-      expect(events).toEqual(["take_image_request"]);
+      expect(events).toEqual(["take_image_units"]);
       expect(asked).toEqual([]);
     }
   });
@@ -350,7 +390,8 @@ describe("GET /api/items/[id]/image (USE-130)", () => {
       return read(who, path, ifNoneMatch);
     };
     expect((await ask(deps)).status).toBe(200);
-    expect(order).toEqual(["count, item reads 0", "file, item reads 1"]);
+    // The file's own count comes after storage answered and before its body is taken.
+    expect(order).toEqual(["count, item reads 0", "file, item reads 1", "count, item reads 1"]);
   });
 
   it("answers 401 with no session, and counts and reads nothing", async () => {

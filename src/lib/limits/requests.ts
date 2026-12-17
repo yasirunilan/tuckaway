@@ -4,12 +4,14 @@ import { z } from "zod";
 import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
 import { isSecondFactorRequired, isSessionEnded } from "@/lib/auth/session-ended";
 
+import { dataBudgetResponse } from "./data-budget";
+
 // Each account's requests per minute and per UTC day, of five kinds (USE-116
 // and USE-130, threats 94 and 207): search, export, the item page's data,
 // capture with upload, and images. They guard the hosting plan's monthly
 // function allowance and transfer, which every account shares, and the
 // database behind it. The count is kept in the database (`take_request`,
-// `take_image_request`, `verify_capture_token`), so it holds across function
+// `take_image_units`, `verify_capture_token`), so it holds across function
 // instances and regions, and requests sent at the same moment are counted one
 // after the other.
 //
@@ -25,7 +27,7 @@ import { isSecondFactorRequired, isSessionEnded } from "@/lib/auth/session-ended
 
 export const REQUEST_KINDS = ["search", "export", "item", "capture", "image"] as const;
 export type RequestKind = (typeof REQUEST_KINDS)[number];
-/** The kinds counted one request at a time, through `take_request`. Images are counted in units, through `take_image_request`. */
+/** The kinds counted one request at a time, through `take_request`. Images are counted in units, through `take_image_units`. */
 export type CountedKind = Exclude<RequestKind, "image">;
 
 export type RequestLimit = { perMinute: number; perDay: number };
@@ -113,8 +115,15 @@ export function requestLimitOrReport(kind: RequestKind, env: Record<string, stri
  * - `signed_out`: the database refused the session (ended, or not past the
  *   authenticator app) before counting anything. A stopped account's
  *   sessions are gone, so it gets this.
+ * - `data_budget`: images only. The account is at its image allowance for
+ *   the billing cycle (USE-166) until `resetsAt`, an ISO time; `retryAfter`
+ *   is the whole seconds until then. The rate was still counted.
  */
-export type RequestVerdict = { outcome: "allowed" } | { outcome: "slow_down"; retryAfter: number } | { outcome: "signed_out" };
+export type RequestVerdict =
+  | { outcome: "allowed" }
+  | { outcome: "slow_down"; retryAfter: number }
+  | { outcome: "signed_out" }
+  | { outcome: "data_budget"; retryAfter: number; resetsAt: string };
 
 /** The count could not be taken. Carries nothing from the database's answer. */
 export class RequestCountError extends Error {
@@ -129,6 +138,7 @@ export const REQUEST_COUNT_TIMEOUT_MS = 5000;
 
 const wait = z.number().int().nonnegative().max(2_000_000_000);
 const takeRow = z.object({ allowed: z.boolean(), retry_after_seconds: wait });
+const imageRow = takeRow.extend({ budget_resets_at: z.string().refine((value) => Number.isFinite(Date.parse(value))).nullable() });
 
 /** The verdict for a wait in seconds, as the database gives it: 0 is let in. */
 export function verdictOfWait(seconds: number): RequestVerdict {
@@ -145,8 +155,10 @@ export async function takeRequest(supabase: SupabaseClient, kind: CountedKind, l
   return verdictOf(() => supabase.rpc("take_request", { p_kind: kind, p_per_minute: limit.perMinute, p_per_day: limit.perDay }).abortSignal(AbortSignal.timeout(timeoutMs)));
 }
 
-/** The verdict in a count's answer. Throws `RequestCountError` when there is no usable one. */
-async function verdictOf(ask: () => PromiseLike<{ data: unknown; error: unknown }>): Promise<RequestVerdict> {
+const SIGNED_OUT: RequestVerdict = { outcome: "signed_out" };
+
+/** The answer's one row, or `SIGNED_OUT` itself. Throws `RequestCountError` when there is no usable answer. */
+async function answerOf(ask: () => PromiseLike<{ data: unknown; error: unknown }>): Promise<unknown> {
   let answer: { data: unknown; error: unknown };
   try {
     answer = await ask();
@@ -154,10 +166,17 @@ async function verdictOf(ask: () => PromiseLike<{ data: unknown; error: unknown 
     throw new RequestCountError();
   }
   if (answer.error) {
-    if (isSessionEnded(answer.error) || isSecondFactorRequired(answer.error)) return { outcome: "signed_out" };
+    if (isSessionEnded(answer.error) || isSecondFactorRequired(answer.error)) return SIGNED_OUT;
     throw new RequestCountError();
   }
-  const row = takeRow.safeParse(Array.isArray(answer.data) ? answer.data[0] : answer.data);
+  return Array.isArray(answer.data) ? answer.data[0] : answer.data;
+}
+
+/** The verdict in a count's answer. Throws `RequestCountError` when there is no usable one. */
+async function verdictOf(ask: () => PromiseLike<{ data: unknown; error: unknown }>): Promise<RequestVerdict> {
+  const answer = await answerOf(ask);
+  if (answer === SIGNED_OUT) return SIGNED_OUT;
+  const row = takeRow.safeParse(answer);
   if (!row.success || row.data.allowed !== (row.data.retry_after_seconds === 0)) throw new RequestCountError();
   return verdictOfWait(row.data.retry_after_seconds);
 }
@@ -179,19 +198,43 @@ export function imageUnits(bytes: number): number {
 }
 
 /**
- * Count `units` image units (1 to 40) for the signed-in account, with its
- * own client: `take_image_request` answers for `auth.uid()` only and counts
- * the `image` kind only. Throws `RequestCountError` as `takeRequest` does.
+ * The image route's two counts (USE-166). `rate`: units against the image
+ * limit, which a 304 or a refusal also uses. `sent`: units of a reply that
+ * carries a file, which count against the account's image allowance. Each 0
+ * to 40, and not both 0.
  */
-export async function takeImageRequest(supabase: SupabaseClient, units: number, limit: RequestLimit, timeoutMs: number = REQUEST_COUNT_TIMEOUT_MS): Promise<RequestVerdict> {
-  if (!Number.isInteger(units) || units < 1 || units > MAX_IMAGE_UNITS) throw new RequestCountError();
-  return verdictOf(() =>
-    supabase.rpc("take_image_request", { p_units: units, p_per_minute: limit.perMinute, p_per_day: limit.perDay }).abortSignal(AbortSignal.timeout(timeoutMs)),
+export type ImageUnits = { rate: number; sent: number };
+
+const unitCount = (units: number) => Number.isInteger(units) && units >= 0 && units <= MAX_IMAGE_UNITS;
+
+/**
+ * Count image units for the signed-in account, with its own client:
+ * `take_image_units` answers for `auth.uid()` only and counts the `image`
+ * kind only. A call with no sent units is refused at the allowance
+ * (`data_budget`); one with sent units never is, because its file has
+ * already left storage. Throws `RequestCountError` as `takeRequest` does.
+ */
+export async function takeImageRequest(supabase: SupabaseClient, units: ImageUnits, limit: RequestLimit, timeoutMs: number = REQUEST_COUNT_TIMEOUT_MS): Promise<RequestVerdict> {
+  if (!unitCount(units.rate) || !unitCount(units.sent) || units.rate + units.sent === 0) throw new RequestCountError();
+  const answer = await answerOf(() =>
+    supabase
+      .rpc("take_image_units", { p_units: units.rate, p_sent_units: units.sent, p_per_minute: limit.perMinute, p_per_day: limit.perDay })
+      .abortSignal(AbortSignal.timeout(timeoutMs)),
   );
+  if (answer === SIGNED_OUT) return SIGNED_OUT;
+  const row = imageRow.safeParse(answer);
+  if (!row.success || row.data.allowed !== (row.data.retry_after_seconds === 0)) throw new RequestCountError();
+  const resetsAt = row.data.budget_resets_at;
+  if (resetsAt !== null) {
+    // Only a refusal carries the time, and only one with nothing sent.
+    if (row.data.allowed || units.sent > 0) throw new RequestCountError();
+    return { outcome: "data_budget", retryAfter: Math.max(1, row.data.retry_after_seconds), resetsAt: new Date(Date.parse(resetsAt)).toISOString() };
+  }
+  return verdictOfWait(row.data.retry_after_seconds);
 }
 
-/** What the image route is given: count `units` image units with the caller's own client. */
-export type TakeImageRequest = (supabase: SupabaseClient, units: number) => Promise<RequestVerdict>;
+/** What the image route is given: count image units with the caller's own client. */
+export type TakeImageRequest = (supabase: SupabaseClient, units: ImageUnits) => Promise<RequestVerdict>;
 
 /** The app's: the deployment's image limit, read for each request, then the count. */
 export const takeSessionImageRequest: TakeImageRequest = async (supabase, units) => takeImageRequest(supabase, units, requestLimitOrReport("image"));
@@ -212,11 +255,12 @@ export function slowDownResponse(retryAfter: number): Response {
 
 /**
  * The reply for a request that may not go on, or null when it may: 429 for
- * one over a limit, and the signed-out reply every endpoint gives for a
- * session the database refused.
+ * one over a limit or at the image allowance, and the signed-out reply every
+ * endpoint gives for a session the database refused.
  */
 export function refusedRequest(verdict: RequestVerdict): Response | null {
   if (verdict.outcome === "allowed") return null;
   if (verdict.outcome === "slow_down") return slowDownResponse(verdict.retryAfter);
+  if (verdict.outcome === "data_budget") return dataBudgetResponse(verdict.retryAfter, verdict.resetsAt);
   return Response.json(UNAUTHORIZED_BODY, { status: 401, headers: { "cache-control": "private, no-store" } });
 }

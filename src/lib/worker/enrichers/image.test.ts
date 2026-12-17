@@ -42,8 +42,8 @@ async function failure(item: WorkerItem, answer: FileRead | Error) {
     (thrown: unknown) => thrown,
   );
   expect(error).toBeInstanceOf(EnrichError);
-  const { code, retryable, message, stack } = error as EnrichError;
-  return { code, retryable, asked, text: `${message} ${stack} ${JSON.stringify(error)}` };
+  const { code, retryable, release, message, stack } = error as EnrichError;
+  return { code, retryable, release, asked, text: `${message} ${stack} ${JSON.stringify(error)}` };
 }
 
 describe("the image enricher", () => {
@@ -124,6 +124,14 @@ describe("a file the image enricher cannot use", () => {
 
   it("fails at once, as a link or note that won't open does, when the file won't open with the account's key (USE-140)", async () => {
     expect(await failure(image(), { status: "unreadable" })).toMatchObject({ code: "unreadable", retryable: false });
+  });
+
+  // USE-166: nothing was read, and no model is asked. The job goes back with
+  // its attempt and waits for the next UTC day.
+  it("is held, with its attempt given back until the next UTC day, when the owner is at their image allowance", async () => {
+    const result = await failure(image(), { status: "over_budget", resetsAt: "2027-01-24T00:00:00.000Z" });
+    expect(result).toMatchObject({ code: "data_budget", retryable: true });
+    expect(result.release).toEqual({ giveBackAttempt: true, notBeforeSeconds: 0, nextUtcDay: true });
   });
 
   it("is tried again when storage fails, and nothing from the failure is kept", async () => {

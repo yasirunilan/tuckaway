@@ -161,25 +161,66 @@ describe("image units (USE-130)", () => {
     expect(MAX_IMAGE_UNITS).toBe(40);
   });
 
-  it("asks take_image_request for the units with the limits, and names no user and no kind", async () => {
+  const ROW = { allowed: true, retry_after_seconds: 0, budget_resets_at: null };
+
+  it("asks take_image_units for the rate and sent units with the limits, and names no user and no kind", async () => {
     const asked: unknown[] = [];
-    expect(await takeImageRequest(client({ data: { allowed: true, retry_after_seconds: 0 }, error: null }, asked), 3, { perMinute: 200, perDay: 400 })).toEqual({ outcome: "allowed" });
-    expect(asked).toEqual([{ name: "take_image_request", args: { p_units: 3, p_per_minute: 200, p_per_day: 400 } }]);
-    expect(await takeImageRequest(client({ data: { allowed: false, retry_after_seconds: 30 }, error: null }), 1, { perMinute: 1, perDay: 1 })).toEqual({ outcome: "slow_down", retryAfter: 30 });
-    expect(await takeImageRequest(client({ data: null, error: { code: "session_ended", message: SENTINEL } }), 1, { perMinute: 1, perDay: 1 })).toEqual({ outcome: "signed_out" });
+    expect(await takeImageRequest(client({ data: ROW, error: null }, asked), { rate: 2, sent: 3 }, { perMinute: 200, perDay: 400 })).toEqual({ outcome: "allowed" });
+    expect(asked).toEqual([{ name: "take_image_units", args: { p_units: 2, p_sent_units: 3, p_per_minute: 200, p_per_day: 400 } }]);
+    expect(await takeImageRequest(client({ data: { ...ROW, allowed: false, retry_after_seconds: 30 }, error: null }), { rate: 1, sent: 0 }, { perMinute: 1, perDay: 1 })).toEqual({
+      outcome: "slow_down",
+      retryAfter: 30,
+    });
+    expect(await takeImageRequest(client({ data: null, error: { code: "session_ended", message: SENTINEL } }), { rate: 1, sent: 0 }, { perMinute: 1, perDay: 1 })).toEqual({ outcome: "signed_out" });
   });
 
-  it.each([0, -1, 41, 1.5, Number.NaN])("asks nothing, and fails, for %s units", async (units) => {
+  // USE-166: the account is at its image allowance until the turnover.
+  it("answers data_budget with the wait and the time when the first count is refused at the allowance", async () => {
+    const answer = { allowed: false, retry_after_seconds: 3600, budget_resets_at: "2027-01-24T00:00:00+00:00" };
+    expect(await takeImageRequest(client({ data: [answer], error: null }), { rate: 1, sent: 0 }, { perMinute: 9, perDay: 9 })).toEqual({
+      outcome: "data_budget",
+      retryAfter: 3600,
+      resetsAt: "2027-01-24T00:00:00.000Z",
+    });
+  });
+
+  it("fails on an answer that does not hang together", async () => {
+    for (const data of [
+      // Let in, but with a time.
+      { allowed: true, retry_after_seconds: 0, budget_resets_at: "2027-01-24T00:00:00Z" },
+      // Not a time.
+      { allowed: false, retry_after_seconds: 5, budget_resets_at: "soon" },
+      // No time field at all: an older database's take_image_request row.
+      { allowed: true, retry_after_seconds: 0 },
+      { allowed: true, retry_after_seconds: 5, budget_resets_at: null },
+    ]) {
+      await expect(takeImageRequest(client({ data, error: null }), { rate: 1, sent: 0 }, { perMinute: 1, perDay: 1 }), JSON.stringify(data)).rejects.toBeInstanceOf(RequestCountError);
+    }
+    // A call that sent units is never refused at the allowance: the file has left storage.
+    await expect(
+      takeImageRequest(client({ data: { allowed: false, retry_after_seconds: 5, budget_resets_at: "2027-01-24T00:00:00Z" }, error: null }), { rate: 0, sent: 1 }, { perMinute: 1, perDay: 1 }),
+    ).rejects.toBeInstanceOf(RequestCountError);
+  });
+
+  it.each([
+    { rate: 0, sent: 0 },
+    { rate: -1, sent: 1 },
+    { rate: 1, sent: -1 },
+    { rate: 41, sent: 0 },
+    { rate: 0, sent: 41 },
+    { rate: 1.5, sent: 0 },
+    { rate: Number.NaN, sent: 1 },
+  ])("asks nothing, and fails, for %j", async (units) => {
     const asked: unknown[] = [];
-    await expect(takeImageRequest(client({ data: { allowed: true, retry_after_seconds: 0 }, error: null }, asked), units, { perMinute: 1, perDay: 1 })).rejects.toBeInstanceOf(RequestCountError);
+    await expect(takeImageRequest(client({ data: ROW, error: null }, asked), units, { perMinute: 1, perDay: 1 })).rejects.toBeInstanceOf(RequestCountError);
     expect(asked).toEqual([]);
   });
 
   it("reads the deployment's image limit for each request in the app's own count", async () => {
     vi.stubEnv("REQUEST_LIMIT_IMAGE", "50/100");
     const asked: unknown[] = [];
-    await takeSessionImageRequest(client({ data: { allowed: true, retry_after_seconds: 0 }, error: null }, asked), 2);
-    expect(asked).toEqual([{ name: "take_image_request", args: { p_units: 2, p_per_minute: 50, p_per_day: 100 } }]);
+    await takeSessionImageRequest(client({ data: ROW, error: null }, asked), { rate: 0, sent: 2 });
+    expect(asked).toEqual([{ name: "take_image_units", args: { p_units: 0, p_sent_units: 2, p_per_minute: 50, p_per_day: 100 } }]);
   });
 });
 
@@ -200,6 +241,10 @@ describe("the replies", () => {
   it("turn a verdict into the reply that ends the request, or none", async () => {
     expect(refusedRequest({ outcome: "allowed" })).toBeNull();
     expect(refusedRequest({ outcome: "slow_down", retryAfter: 9 })?.status).toBe(429);
+    const atAllowance = refusedRequest({ outcome: "data_budget", retryAfter: 9, resetsAt: "2027-01-24T00:00:00.000Z" });
+    expect(atAllowance?.status).toBe(429);
+    expect(atAllowance?.headers.get("retry-after")).toBe("9");
+    expect(await atAllowance?.json()).toMatchObject({ error: "data_budget", resetsAt: "2027-01-24T00:00:00.000Z" });
     const signedOut = refusedRequest({ outcome: "signed_out" })!;
     expect(signedOut.status).toBe(401);
     expect(await signedOut.json()).toEqual(UNAUTHORIZED_BODY);

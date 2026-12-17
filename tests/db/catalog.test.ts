@@ -303,6 +303,8 @@ describe("the rest of the schema", () => {
     { name: "correct_item", arguments: "p_item_id uuid, p_owner_title_sealed bytea, p_owner_tags_added_sealed bytea, p_owner_tags_removed_sealed bytea, p_head_words integer[], p_words_version smallint, p_expected_updated_at timestamp with time zone, p_expected_owner_changed_at timestamp with time zone", definer: true },
     // USE-134: the account's own content key, made once, for auth.uid() only (tests/db/account-keys.test.ts).
     { name: "create_account_key", arguments: "p_kek_id text, p_wrapped bytea", definer: true },
+    // USE-166: the caller's own image allowance, for auth.uid() only (tests/db/data-budget.test.ts).
+    { name: "data_budget_for_me", arguments: "", definer: true },
     { name: "delete_item", arguments: "p_item_id uuid", definer: true },
     // USE-105: deletes the caller's own account, after an email code from the last 10 minutes (tests/db/delete-account.test.ts).
     { name: "delete_own_account", arguments: "", definer: true },
@@ -316,6 +318,8 @@ describe("the rest of the schema", () => {
     { name: "session_state", arguments: "", definer: false },
     // USE-130: the image route's count, in units, for auth.uid() only (tests/db/image-route.test.ts).
     { name: "take_image_request", arguments: "p_units integer, p_per_minute integer, p_per_day integer, OUT allowed boolean, OUT retry_after_seconds integer", definer: true },
+    // USE-166: the image route's count since then, rate and sent units, for auth.uid() only (tests/db/data-budget.test.ts).
+    { name: "take_image_units", arguments: "p_units integer, p_sent_units integer, p_per_minute integer, p_per_day integer, OUT allowed boolean, OUT retry_after_seconds integer, OUT budget_resets_at timestamp with time zone", definer: true },
     { name: "take_request", arguments: "p_kind text, p_per_minute integer, p_per_day integer, OUT allowed boolean, OUT retry_after_seconds integer", definer: true },
   ];
   // The uuid parameters a user may pass: an item id and an import id, each
@@ -410,6 +414,8 @@ describe("the rest of the schema", () => {
     "count_file_read",
     "create_capture_token",
     "fail_job",
+    // USE-166: whether the read's own account is at its image allowance (tests/db/data-budget.test.ts).
+    "file_read_budget",
     "finish_embed_job",
     "finish_image_cleanup",
     "job_account_key",

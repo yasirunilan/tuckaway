@@ -45,6 +45,9 @@ type FailureCode =
   | "unreadable"
   // The account has no key, or its stored key won't open.
   | "account_key"
+  // The owner is at their image allowance (USE-166): nothing was read, and
+  // the clean-up waits for the next UTC day with its attempt given back.
+  | "data_budget"
   // Something that can pass: tried again with the queue's usual waits.
   | "file_unreadable"
   | "file_changed"
@@ -143,6 +146,7 @@ export async function cleanOne(claim: ClaimedCleanup, deps: CleanupDeps, timeout
     if (file.status === "too_large") throw new Failure("file_too_large", false);
     // Only a reader that opens what it reads says this; this one doesn't.
     if (file.status === "unreadable") throw new Failure("unreadable", false);
+    if (file.status === "over_budget") throw new Failure("data_budget", true);
 
     let opened: Uint8Array;
     try {

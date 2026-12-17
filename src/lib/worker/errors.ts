@@ -28,7 +28,9 @@ export type WorkerErrorCode =
   | "not_an_image"
   | "too_many_pixels"
   | "unsupported_kind"
-  | "database_error";
+  | "database_error"
+  // USE-166: the owner is at their image allowance for the billing cycle.
+  | "data_budget";
 
 /**
  * A job that goes back to the queue through `release_job` instead of

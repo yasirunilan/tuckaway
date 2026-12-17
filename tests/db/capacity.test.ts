@@ -440,11 +440,14 @@ describe("the egress estimate", () => {
     expect((await month(b))?.month_units).toBe("80");
     expect(await counted()).toEqual(before);
 
-    // A worker read for a adds to the cycle's count only, and changes no account's row.
+    // A worker read for a adds to the cycle's count, and since USE-166 to a's own image row and no other.
     const rows = await requestCounts();
     expect((await countRead(a.id, 70_000)).error).toBeNull();
     expect((await counted()).bytes).toBe(before.bytes + 70_000);
-    expect(await requestCounts()).toEqual(rows);
+    const after = await requestCounts();
+    expect(after.filter((row) => row.user_id !== a.id)).toEqual(rows.filter((row) => row.user_id !== a.id));
+    const aImage = after.find((row) => row.user_id === a.id && row.kind === "image");
+    expect({ units: aImage?.month_units, read: aImage?.month_read_bytes }).toEqual({ units: "3", read: "70000" });
   });
 
   it("lets only the service role call count_file_read, for one account and 0 to 16 MiB", async () => {
@@ -789,6 +792,8 @@ describe("who can call what", () => {
       "counted_cycle_start date",
       "counted_cycle_bytes bigint",
       "counting_from date",
+      // USE-166: the owner's one number for every account, in MB.
+      "account_budget_mb integer",
     ]);
     const [{ references }] = await sql`select count(*)::int as references from pg_constraint where conrelid = 'private.capacity'::regclass and contype = 'f'`;
     expect(references).toBe(0);

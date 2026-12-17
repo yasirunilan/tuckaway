@@ -102,6 +102,13 @@ export type RunState = {
    */
   heldImports: Set<string>;
   /**
+   * Users found at their image allowance in this run (USE-166), with when it
+   * starts again: their later image jobs in the run are held without asking
+   * the database again. Not a hold of the user: their notes and links are
+   * still read, so this is never added to `ceilingUsers`.
+   */
+  overBudget: Map<string, string>;
+  /**
    * The whole app's spend today is at its ceiling, or the room left under it
    * is taken by admitted jobs still in flight (USE-100): every job of the run
    * still to be checked is held, keeping its place, the run claims no more
@@ -149,6 +156,7 @@ export const createRunState = (): RunState => ({
   ceilingUsers: new Set(),
   refusedKeys: new Set(),
   heldImports: new Set(),
+  overBudget: new Map(),
   appHeld: false,
   appBackground: false,
   spent: null,
@@ -457,7 +465,10 @@ async function buildResult(
     // copied from another item or account, or saved before images were
     // sealed, is `unreadable`, and never reaches a model.
     readFile: async (path, maxBytes) => {
+      const known = deps.run.overBudget.get(job.userId);
+      if (known) return { status: "over_budget", resetsAt: known };
       const read = await deps.queue.readFile(job, path, { maxBytes, signal });
+      if (read.status === "over_budget" && deps.run.overBudget.size < MAX_SKIPPED_USERS) deps.run.overBudget.set(job.userId, read.resetsAt);
       if (read.status !== "ok") return read;
       try {
         return { status: "ok", data: openFile(key, job.itemId, read.data) };
