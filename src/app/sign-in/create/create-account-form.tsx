@@ -152,6 +152,13 @@ export function CreateAccountForm({
     else if (state.view === "closed") closedHeading.current?.focus();
   }, [state]);
 
+  // React resets the form after each answer, and that unticks the box in the
+  // page while its state stays ticked (seen in Chrome on 17 December 2026,
+  // after a "later" answer). The page is put back to the state.
+  useEffect(() => {
+    if (agreeBox.current) agreeBox.current.checked = agreed;
+  }, [state, agreed]);
+
   if (state.view === "closed") return <ClosedView next={next} headingRef={closedHeading} />;
 
   // Each view is the part above the security check and the part below it.

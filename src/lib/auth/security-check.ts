@@ -18,6 +18,14 @@ import type { MissingToken } from "./check-answers";
 
 export const TURNSTILE_SCRIPT_URL = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
 
+/**
+ * Narrower than this, `flexible` would overflow: Cloudflare keeps it at least
+ * 300px wide, seen with the real widget at 320px (a 272px column) on
+ * 17 December 2026. Such a slot gets `compact` instead, chosen once when the
+ * widget is drawn (the designer's fallback, section 7).
+ */
+export const FLEXIBLE_MIN_WIDTH = 300;
+
 /** How long a press waits for a token before it sends the request without one. */
 export const TAKE_WAIT_MS = 30_000;
 
@@ -35,7 +43,7 @@ export type WidgetOptions = {
   action: BotAction;
   appearance: "interaction-only";
   execution: "render";
-  size: "flexible";
+  size: "flexible" | "compact";
   theme: "auto";
   language: "en";
   "refresh-expired": "auto";
@@ -171,10 +179,9 @@ export function createSecurityCheck({
     settle({ token: undefined, missing: "unavailable" });
   }
 
-  const options: Omit<WidgetOptions, "sitekey" | "action"> = {
+  const options: Omit<WidgetOptions, "sitekey" | "action" | "size"> = {
     appearance: "interaction-only",
     execution: "render",
-    size: "flexible",
     theme: "auto",
     language: "en",
     "refresh-expired": "auto",
@@ -222,7 +229,9 @@ export function createSecurityCheck({
           if (!live) return;
           api = loaded;
           try {
-            widgetId = loaded.render(container, { sitekey: siteKey, action, ...options }) ?? null;
+            const width = container.getBoundingClientRect().width;
+            const size = width > 0 && width < FLEXIBLE_MIN_WIDTH ? "compact" : "flexible";
+            widgetId = loaded.render(container, { sitekey: siteKey, action, size, ...options }) ?? null;
           } catch {
             widgetId = null;
           }

@@ -71,6 +71,24 @@ describe("the widget's settings", () => {
     for (const name of ["tabindex", "offlabel-show-privacy", "offlabel-show-help", "cData"]) expect(options()).not.toHaveProperty(name);
   });
 
+  it.each([
+    [299, "compact"],
+    [272, "compact"],
+    [224, "compact"],
+    [300, "flexible"],
+    [400, "flexible"],
+    [0, "flexible"],
+  ])("draws a %ipx slot as %s, so the box never overflows a narrow column", async (width, size) => {
+    const fake = fakeTurnstile();
+    const check = createSecurityCheck({ siteKey: "k", action: "sign_in", loadApi: async () => fake });
+    const container = document.createElement("div");
+    vi.spyOn(container, "getBoundingClientRect").mockReturnValue({ width } as DOMRect);
+    check.mount(container);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(fake.options?.size).toBe(size);
+  });
+
   it("removes the widget when its page goes", async () => {
     const { fake, unmount } = await mounted();
     unmount();

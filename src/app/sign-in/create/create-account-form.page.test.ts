@@ -182,6 +182,7 @@ describe("the create-account step, Send code", () => {
     expect(await screen.findByText(REQUEST_FAILED_MESSAGE)).toBeTruthy();
     expect(document.activeElement).toBe(emailField());
     expect(emailField().value).toBe(EMAIL);
+    expect(box().checked).toBe(true);
   });
 
   it("shows the server's form errors as the browser's", async () => {
@@ -268,6 +269,8 @@ describe("the create-account step, the security check", () => {
     expect(screen.queryByText(REQUEST_FAILED_MESSAGE)).toBeNull();
     expect(auth.requestCode).not.toHaveBeenCalled();
     expect(emailField().value).toBe(EMAIL);
+    // The box stays ticked in the page, as in its state, after the form's answer.
+    expect(box().checked).toBe(true);
   });
 
   it("sends an empty bot_token when the widget failed, and then says the check didn't load", async () => {
