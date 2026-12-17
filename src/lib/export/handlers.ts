@@ -7,6 +7,7 @@ import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
 import { signedOutIfEnded } from "@/lib/auth/session-ended";
 import { decodeCursor, isCursorTime, isUuid, toCursorTime } from "@/lib/items/cursor";
 import { imageRoute } from "@/lib/items/image-url";
+import type { DataBudget } from "@/lib/limits/data-budget";
 import { refusedRequest, type TakeRequest } from "@/lib/limits/requests";
 import { namesBearerScheme } from "@/lib/tokens/format";
 
@@ -37,6 +38,12 @@ export type ExportDeps = {
    * page of records and each batch of links.
    */
   takeRequest: TakeRequest;
+  /**
+   * The caller's image allowance (USE-166), read with their own client
+   * (`data_budget_for_me`), or null when it could not be read. Never throws.
+   * Absent: the plan carries none.
+   */
+  dataBudget?(supabase: SupabaseClient): Promise<DataBudget | null>;
   /** EXPORT_WEEKLY_IMAGE_CAP, or null when the setting is wrong. */
   weeklyImageCap(): number | null;
   log(line: string): void;
@@ -156,7 +163,9 @@ function capOf(deps: ExportDeps, event: ExportLogFields["event"]): number {
  * image bytes, the parts with the ids of the images in each, the image items
  * whose file storage does not have, and how many images the weekly cap still
  * allows. `asOf` is when the plan was made; the items pages read nothing
- * saved after it.
+ * saved after it. `dataBudget`: the caller's own image allowance (USE-166),
+ * so the page can say before starting whether the images may be exported
+ * now; null when it could not be read.
  */
 export function handlePlan(request: Request, deps: ExportDeps): Promise<Response> {
   return handle(request, deps, "export_plan", async (who) => {
@@ -166,7 +175,12 @@ export function handlePlan(request: Request, deps: ExportDeps): Promise<Response
     if (!asOf) throw new Error("clock");
     const today = utcDay(now);
     const cap = capOf(deps, "export_plan");
-    const [items, files, week] = await Promise.all([readPlanItems(who.supabase, who.userId, asOf), readStoredFiles(who.supabase, who.userId), readExportWeek(who.supabase, who.userId, today)]);
+    const [items, files, week, dataBudget] = await Promise.all([
+      readPlanItems(who.supabase, who.userId, asOf),
+      readStoredFiles(who.supabase, who.userId),
+      readExportWeek(who.supabase, who.userId, today),
+      deps.dataBudget ? deps.dataBudget(who.supabase).catch(() => null) : Promise.resolve(null),
+    ]);
     const plan = buildPlan(who.userId, items, files);
     const allowance = allowanceFor(week, cap, plan.images, today);
     return {
@@ -179,6 +193,7 @@ export function handlePlan(request: Request, deps: ExportDeps): Promise<Response
           missingIds: plan.missingIds,
           parts: plan.parts,
           imageAllowance: { left: allowance.left, fullExportFrom: allowance.fullExportFrom, cap, today, week },
+          dataBudget,
         },
         who.userId,
       ),

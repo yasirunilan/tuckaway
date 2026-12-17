@@ -124,7 +124,7 @@ async function entries(blob: Blob, name: string): Promise<{ names: string[]; rea
 }
 
 function heldUrl(state: ExportState): string {
-  if (!("file" in state)) throw new Error(`no file in ${state.phase}`);
+  if (!("file" in state) || !state.file) throw new Error(`no file in ${state.phase}`);
   return state.file.url;
 }
 
@@ -537,5 +537,106 @@ describe("the export turned away for the account's request limits (USE-116)", ()
     expect(stopped.phase === "slowed" && stopped.limit).toBe("images");
     expect(stopped.phase === "slowed" && stopped.slowDown).toEqual(slowDown(9000));
     expect(h.sleeps).toEqual([]);
+  });
+});
+
+describe("the export ended by the account's image allowance (USE-166)", () => {
+  const RESETS = "2027-01-24T00:00:00.000Z";
+  const image = (): Downloaded => ({ blob: new Blob([PNG]), crc: crc32(PNG), bytes: PNG.length, sniffed: sniffImage(PNG) });
+
+  it("finishes the part being built with what arrived, makes it the last, and names every image not exported in its missing.json and items.json", async () => {
+    const h = harness();
+    h.set.download = (link) => (link.endsWith(id(3)) ? { dataBudget: { resetsAt: RESETS } } : image());
+    h.run.count();
+    await until(h.run, "ready");
+    h.run.start(true);
+    const ready = await until(h.run, "part_ready");
+    if (ready.phase !== "part_ready") throw new Error();
+    expect(ready.ended).toEqual({ resetsAt: RESETS, notExported: 2, firstFile: expect.stringMatching(/-part-1-of-2\.zip$/) });
+    // Refused images are never "Couldn't download", and nothing is tried again.
+    expect(ready.failedIds).toEqual([]);
+    expect(ready.counts.images).toBe(1);
+    expect(h.sleeps).toEqual([]);
+    // The file keeps its planned name.
+    expect(ready.file.name).toMatch(/-part-1-of-2\.zip$/);
+
+    const zip = await entries(h.blobs.get(ready.file.url)!, "budget.zip");
+    expect(zip.names).toEqual(["README.txt", "items.json", "bookmarks.html", `images/${id(2)}.png`, "images.json", "missing.json"]);
+    expect(JSON.parse(zip.read("missing.json"))).toEqual({ part: 1, missing: [id(3), id(4)] });
+    const items = JSON.parse(zip.read("items.json")).items;
+    expect(items[1].image).toEqual({ part: 1, bytes: PNG.length, missing: false, leftOut: false });
+    for (const index of [2, 3]) expect(items[index].image).toEqual({ part: null, bytes: null, missing: true, leftOut: false });
+
+    h.run.sent();
+    const done = await until(h.run, "done");
+    if (done.phase !== "done") throw new Error();
+    expect(done.ended?.notExported).toBe(2);
+    expect(done.sent).toMatchObject({ parts: 1, images: 1, failed: 0, notClean: 0 });
+    // Part 2 was never asked for.
+    expect(h.linked).toEqual([[id(2), id(3)]]);
+  });
+
+  it("takes no other image once one is refused, and keeps an image that failed before it as couldn't download, without trying it again", async () => {
+    const h = harness();
+    h.set.download = (link) => (link.endsWith(id(2)) ? "failed" : { dataBudget: { resetsAt: RESETS } });
+    h.run.count();
+    await until(h.run, "ready");
+    h.run.start(true);
+    const ready = await until(h.run, "part_ready");
+    if (ready.phase !== "part_ready") throw new Error();
+    expect(ready.failedIds).toEqual([id(2)]);
+    expect(ready.ended?.notExported).toBe(2);
+    expect(h.sleeps).toEqual([]);
+    expect(h.downloads).toHaveLength(2);
+    // Part 1 holds the items, so it is built even with no image in it.
+    const zip = await entries(h.blobs.get(ready.file.url)!, "budget-none.zip");
+    expect(JSON.parse(zip.read("missing.json"))).toEqual({ part: 1, missing: [id(2), id(3), id(4)] });
+  });
+
+  it("doesn't build a later part that would hold no image: the export goes straight to Done", async () => {
+    const h = harness();
+    h.set.download = (link) => (link.endsWith(id(4)) ? { dataBudget: { resetsAt: RESETS } } : image());
+    h.run.count();
+    await until(h.run, "ready");
+    h.run.start(true);
+    await until(h.run, "part_ready");
+    h.run.sent();
+    await until(h.run, "part_saved");
+    h.run.next();
+    const done = await until(h.run, "done");
+    if (done.phase !== "done") throw new Error();
+    expect(done.file).toBeNull();
+    expect(done.ended).toEqual({ resetsAt: RESETS, notExported: 1, firstFile: expect.stringMatching(/-part-1-of-2\.zip$/) });
+    expect(done.sent).toMatchObject({ parts: 1, images: 2 });
+    // Nothing more is built, and Save has nothing to hand over.
+    expect(h.blobs.size).toBe(1);
+    expect(await h.run.save()).toBeNull();
+  });
+
+  it("finishes a later part with its images and makes it the last", async () => {
+    const h = harness();
+    // Part 2 holds two images; the allowance is reached on its second.
+    const three = (): ExportPlan => {
+      const base = plan();
+      return { ...base, images: 4, parts: [base.parts[0], { number: 2, bytes: PNG.length * 2, images: [{ id: id(4), bytes: PNG.length }, { id: id(6), bytes: PNG.length }] }, { number: 3, bytes: PNG.length, images: [{ id: id(7), bytes: PNG.length }] }] };
+    };
+    h.set.plan = () => ({ ok: true, value: three() });
+    h.set.download = (link) => (link.endsWith(id(6)) ? { dataBudget: { resetsAt: RESETS } } : image());
+    h.run.count();
+    await until(h.run, "ready");
+    h.run.start(true);
+    await until(h.run, "part_ready");
+    h.run.sent();
+    await until(h.run, "part_saved");
+    h.run.next();
+    const ready = await until(h.run, "part_ready");
+    if (ready.phase !== "part_ready") throw new Error();
+    expect(ready.part).toBe(2);
+    expect(ready.ended?.notExported).toBe(2);
+    const zip = await entries(h.blobs.get(ready.file.url)!, "budget-part2.zip");
+    expect(JSON.parse(zip.read("missing.json"))).toEqual({ part: 2, missing: [id(6), id(7)] });
+    h.run.sent();
+    const done = await until(h.run, "done");
+    expect(done.phase === "done" && done.sent.parts).toBe(2);
   });
 });

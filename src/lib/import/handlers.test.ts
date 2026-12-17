@@ -276,13 +276,14 @@ describe("handleCheckImport", () => {
       budget: { spentUsd: 0.0123, ceilingUsd: 0.3, paused: null, resumesAt: null, importPace: { today: 26, perDay: 27, basis: "typical" } },
       importsWaiting: 292,
       skipAi: false,
+      dataBudget: null,
     });
     expect(counted.startsRun).toBe(true);
 
     db.answer(() => [{ pending: 0, ready: 4, failed: 0, run: false }]);
     const done = await check(IMPORT);
     // Nothing waits, so the ceiling is not read.
-    expect(await done.response.json()).toEqual({ pending: 0, ready: 4, failed: 0, budget: null, importsWaiting: null, skipAi: false });
+    expect(await done.response.json()).toEqual({ pending: 0, ready: 4, failed: 0, budget: null, importsWaiting: null, skipAi: false, dataBudget: null });
     expect(done.startsRun).toBe(false);
     expect(db.budgetCalls).toHaveLength(1);
   });
@@ -301,10 +302,47 @@ describe("handleCheckImport", () => {
       budget: { spentUsd: 0.3, ceilingUsd: 0.3, paused: verdict, resumesAt: "1970-01-02T00:00:00.000Z", importPace: { today: 0, perDay: 27, basis: "typical" } },
       importsWaiting: 292,
       skipAi: false,
+      dataBudget: null,
     });
     // Nothing is sent: no user, no price, no ceiling.
     expect(db.budgetCalls).toEqual([undefined]);
     expect(JSON.parse(lines.at(-1)!)).toMatchObject({ outcome: "paused", pending: 3 });
+  });
+
+  // USE-166: while the image allowance is reached, imported images wait to be read.
+  it("carries the caller's image allowance while items wait, and starts no run while it is reached", async () => {
+    const asked: unknown[] = [];
+    const allowance = { usedBytes: 302_000_000, budgetBytes: 300_000_000, resetsAt: "2027-01-24T00:00:00.000Z", reached: true };
+    deps.dataBudget = async (supabase) => {
+      asked.push(supabase);
+      return allowance;
+    };
+    const { response, startsRun } = await check(IMPORT);
+    expect((await response.json()).dataBudget).toEqual(allowance);
+    expect(startsRun).toBe(false);
+    expect(asked).toHaveLength(1);
+    expect(JSON.parse(lines.at(-1)!)).toMatchObject({ outcome: "paused", pending: 3 });
+
+    // Not reached: the run starts as before.
+    deps.dataBudget = async () => ({ ...allowance, usedBytes: 120_000_000, reached: false });
+    expect((await check(IMPORT)).startsRun).toBe(true);
+    // Unread: the run still starts, as when the AI status can't be read.
+    deps.dataBudget = async () => {
+      throw new Error("down");
+    };
+    const unread = await check(IMPORT);
+    expect(unread.startsRun).toBe(true);
+    expect((await unread.response.json()).dataBudget).toBeNull();
+
+    // Nothing waits: not read at all.
+    asked.length = 0;
+    deps.dataBudget = async (supabase) => {
+      asked.push(supabase);
+      return allowance;
+    };
+    db.answer(() => [{ pending: 0, ready: 4, failed: 0, run: false }]);
+    expect((await (await check(IMPORT)).response.json()).dataBudget).toBeNull();
+    expect(asked).toEqual([]);
   });
 
   // USE-54: turning "Don't analyze new items" on turns a batch in progress to "don't analyze".

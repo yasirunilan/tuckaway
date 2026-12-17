@@ -267,8 +267,32 @@ describe("the plan endpoint", () => {
       missingIds: [],
       parts: [{ number: 1, bytes: 0, images: [] }],
       imageAllowance: { left: 4000, fullExportFrom: "2026-12-06", cap: 4000, today: "2026-12-06", week: [] },
+      dataBudget: null,
       owner: USER,
     });
+  });
+
+  it("carries the caller's image allowance (USE-166), read with the caller's own client", async () => {
+    const { deps } = setup({ tables: { items: [], usage: [] } });
+    const asked: unknown[] = [];
+    const budget = { usedBytes: 120_000_000, budgetBytes: 300_000_000, resetsAt: "2027-01-24T00:00:00.000Z", reached: false };
+    deps.dataBudget = async (supabase) => {
+      asked.push(supabase);
+      return budget;
+    };
+    const body = await (await handlePlan(request({}), deps)).json();
+    expect(body.dataBudget).toEqual(budget);
+    expect(asked).toHaveLength(1);
+  });
+
+  it("still answers the plan when the allowance can't be read, with none", async () => {
+    const { deps } = setup({ tables: { items: [], usage: [] } });
+    deps.dataBudget = async () => {
+      throw new Error("down");
+    };
+    const response = await handlePlan(request({}), deps);
+    expect(response.status).toBe(200);
+    expect((await response.json()).dataBudget).toBeNull();
   });
 });
 

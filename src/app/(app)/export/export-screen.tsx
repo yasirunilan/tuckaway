@@ -12,6 +12,7 @@ import {
   DownloadIcon,
   ErrorIcon,
   ImageIcon,
+  InfoIcon,
   ListIcon,
   PadlockIcon,
   PauseCircleIcon,
@@ -33,6 +34,7 @@ import {
   images,
   items,
   leaveText,
+  leftOutAnnouncement,
   n,
   notIncludedLine,
   partOf,
@@ -45,9 +47,25 @@ import {
 } from "@/lib/export/copy";
 import { EXPORT_PART_BYTES, MAX_EXPORT_FILES, MAX_EXPORT_ITEMS } from "@/lib/export/limits";
 import { createExportRun, shareDone, type ExportRun, type ExportState, type Phase } from "@/lib/export/run";
+import { SEALED_FILE_OVERHEAD } from "@/lib/capture/file-size";
+import {
+  allowanceTime,
+  EXPORT_WITHOUT_IMAGES,
+  EXPORT_WITHOUT_IMAGES_LINE,
+  exportEndsHeading,
+  exportEndsParagraph,
+  exportEndsSaid,
+  exportMayNotFit,
+  exportNotDownloadedLine,
+  exportReachedNotice,
+  NOT_EXPORTED_YET,
+  partsNotBuilt,
+} from "@/lib/limits/data-budget-words";
+import { IMAGE_UNIT_BYTES, imageUnits } from "@/lib/limits/requests";
 
 import { BUTTON_WIDTH, BUTTONS, Confirm, ErrorLine, Heading, Note, Page, ProgressBar, SECTION_LABEL, StatusLine } from "../import/parts";
 import { useRegion } from "../live-region";
+import { usePauseClock } from "../budget-notice";
 import { SlowDownLine } from "../slow-down-line";
 import { useSave } from "../save-provider";
 
@@ -135,6 +153,8 @@ export function ExportScreen({ owner }: { owner: string }) {
   const { dispatch } = useSave();
   const [run] = useState(() => newRun(owner));
   const state = useRunState(run);
+  // For the image allowance's times (USE-166): the browser's own clock, every 30 seconds.
+  const { now } = usePauseClock(0);
   const [status, announce, clearStatus] = useRegion();
   const [alert, alarm, clearAlert] = useRegion();
   const [confirm, setConfirm] = useState<null | { kind: "cancel" } | { kind: "leave"; href: string }>(null);
@@ -251,14 +271,17 @@ export function ExportScreen({ owner }: { owner: string }) {
     if (offline && !before.offline) alarm("Connection lost. The export carries on when you're back online.");
     if (before.phase === phase) return;
     switch (current.phase) {
-      case "ready":
-        // At the weekly limit the images are not on offer, so they are not announced either.
+      case "ready": {
+        // At the weekly limit or the image allowance (USE-166) the images are
+        // not on offer, so they are not announced either.
+        const held = imagesHeld(current.plan, Date.now());
         announce(
-          current.plan.images > current.plan.imageAllowance.left
-            ? `Ready to export: ${items(current.plan.items)}. ${limitLine(current.plan)}.`
+          held
+            ? `Ready to export: ${items(current.plan.items)}. ${held.line1}.`
             : `Ready to export: ${items(current.plan.items)} and ${images(current.plan.images)}, ${current.plan.parts.length === 1 ? "in one file" : `in ${n(current.plan.parts.length)} parts`}.`,
         );
         break;
+      }
       case "empty":
         focusHeading();
         break;
@@ -268,7 +291,11 @@ export function ExportScreen({ owner }: { owner: string }) {
         break;
       case "part_ready":
         // Focus moves past the lines under the rows, so what was left out is said here.
-        announce(partReadyAnnouncement(current.part, parts, current.failedIds.length, current.notCleanIds.length));
+        announce(
+          current.ended
+            ? `${exportEndsSaid(current.part, parts, current.ended.notExported)}${leftOutAnnouncement(current.failedIds.length, current.notCleanIds.length)}`
+            : partReadyAnnouncement(current.part, parts, current.failedIds.length, current.notCleanIds.length),
+        );
         requestAnimationFrame(() => saveButton.current?.focus());
         break;
       case "part_saved":
@@ -276,7 +303,7 @@ export function ExportScreen({ owner }: { owner: string }) {
         requestAnimationFrame(() => buildButton.current?.focus());
         break;
       case "done":
-        announce(finishedAnnouncement(current.plan.missingIds.length + current.sent.failed + current.sent.notClean, current.sent.unreadable));
+        announce(finishedAnnouncement(current.plan.missingIds.length + current.sent.failed + current.sent.notClean, current.sent.unreadable, current.ended?.notExported ?? 0));
         focusHeading();
         break;
       case "limit":
@@ -398,7 +425,7 @@ export function ExportScreen({ owner }: { owner: string }) {
     <Page>
       {/* Never drawn with an address: the built file's is set only for the moment of the press. */}
       <a ref={anchor} className="hidden" aria-hidden="true" tabIndex={-1} />
-      <Body state={state} parts={parts} wide={wide} headingRef={heading} saveRef={saveButton} buildRef={buildButton} run={run} onSave={() => void save()} onBuild={startBuild} onCancel={() => setConfirm({ kind: "cancel" })} onDone={() => {
+      <Body state={state} parts={parts} wide={wide} now={now} headingRef={heading} saveRef={saveButton} buildRef={buildButton} run={run} onSave={() => void save()} onBuild={startBuild} onCancel={() => setConfirm({ kind: "cancel" })} onDone={() => {
         run.release();
         router.push("/settings");
       }} />
@@ -451,6 +478,8 @@ type BodyProps = {
   state: ExportState;
   parts: number;
   wide: boolean;
+  /** The browser's clock, for the image allowance's times (USE-166). */
+  now: number;
   headingRef: RefObject<HTMLHeadingElement | null>;
   saveRef: RefObject<HTMLButtonElement | null>;
   buildRef: RefObject<HTMLButtonElement | null>;
@@ -461,7 +490,7 @@ type BodyProps = {
   onDone(): void;
 };
 
-function Body({ state, parts, wide, headingRef, saveRef, buildRef, run, onSave, onBuild, onCancel, onDone }: BodyProps) {
+export function Body({ state, parts, wide, now, headingRef, saveRef, buildRef, run, onSave, onBuild, onCancel, onDone }: BodyProps) {
   switch (state.phase) {
     case "counting":
       return <ExportIntro counting headingRef={headingRef} />;
@@ -498,7 +527,7 @@ function Body({ state, parts, wide, headingRef, saveRef, buildRef, run, onSave, 
     case "ready":
       return (
         <ExportIntro headingRef={headingRef}>
-          <PlanReady plan={state.plan} onStart={(withImages) => onBuild(() => run.start(withImages))} />
+          <PlanReady plan={state.plan} now={now} onStart={(withImages) => onBuild(() => run.start(withImages))} />
         </ExportIntro>
       );
     case "building": {
@@ -561,13 +590,18 @@ function Body({ state, parts, wide, headingRef, saveRef, buildRef, run, onSave, 
       const failed = state.failedIds.length;
       const notClean = state.notCleanIds.length;
       const fileName = state.file.name;
+      // The image allowance ended the export here (USE-166): this part is the
+      // last, and no other try is offered until it starts again.
+      const ended = state.ended;
       return (
         <>
           <StatusLine icon={<CheckCircleIcon size={20} />}>{parts === 1 ? "Ready" : `Part ${state.part} ready`}</StatusLine>
           <Heading headingRef={headingRef} afterStatus>
-            {parts === 1 ? "Your export is ready" : `${partOf(state.part, parts)} is ready`}
+            {ended ? exportEndsHeading(state.part, parts) : parts === 1 ? "Your export is ready" : `${partOf(state.part, parts)} is ready`}
           </Heading>
-          <p className="mt-3 text-body-sm text-muted">{parts === 1 ? "Save it now." : last ? "Save it now. It's the last part." : "Save it now. The next part is built after this one is saved."}</p>
+          <p className="mt-3 text-body-sm text-muted">
+            {ended ? exportEndsParagraph(parts) : parts === 1 ? "Save it now." : last ? "Save it now. It's the last part." : "Save it now. The next part is built after this one is saved."}
+          </p>
           <ProgressBar done={shareDone(state)} total={1} paused={false} />
           <Rows
             rows={[
@@ -576,11 +610,12 @@ function Body({ state, parts, wide, headingRef, saveRef, buildRef, run, onSave, 
               { label: "Images in it", value: n(state.counts.images) },
               { label: "Couldn't download", value: n(failed), danger: failed > 0 },
               ...(notClean > 0 ? [{ label: "Can't be exported", value: n(notClean), danger: true }] : []),
+              ...(ended ? [{ label: NOT_EXPORTED_YET, value: n(ended.notExported), pending: true }] : []),
             ]}
           />
           {failed > 0 ? (
             <Note icon={<ErrorIcon />} className="mt-3">
-              {couldntDownloadLine(failed)}
+              {couldntDownloadLine(failed, !ended)}
             </Note>
           ) : null}
           {notClean > 0 ? (
@@ -588,16 +623,18 @@ function Body({ state, parts, wide, headingRef, saveRef, buildRef, run, onSave, 
               {cantExportLine(notClean)}
             </Note>
           ) : null}
+          {ended ? <AllowanceLine count={ended.notExported} resetsAt={ended.resetsAt} now={now} className={failed > 0 || notClean > 0 ? "mt-2" : "mt-3"} /> : null}
           <div className={`${BUTTONS} md:items-start`}>
             {/* The file name sits under the button it belongs to: the export's own name, nothing saved. */}
             <div className="md:max-w-full">
               <Button ref={saveRef} variant="primary" onClick={onSave} className={`flex items-center justify-center gap-2 ${BUTTON_WIDTH}`}>
                 <DownloadIcon size={20} />
-                {parts === 1 ? "Save export" : `Save part ${state.part} of ${parts}`}
+                {parts === 1 ? "Save export" : ended ? `Save part ${state.part}` : `Save part ${state.part} of ${parts}`}
               </Button>
               <p className="mt-2 text-meta wrap-anywhere text-muted">{fileName}</p>
             </div>
-            {failed > 0 ? (
+            {/* Another try would be refused while the allowance is reached. */}
+            {failed > 0 && !ended ? (
               <Button variant="outlined" onClick={() => onBuild(() => run.retryMissing())} className={BUTTON_WIDTH}>
                 {failed === 1 ? "Try it again" : `Try the ${n(failed)} again`}
               </Button>
@@ -644,7 +681,10 @@ function Body({ state, parts, wide, headingRef, saveRef, buildRef, run, onSave, 
       );
     case "done": {
       // The first part's name: the export's own, from the date it was started.
-      const first = state.file.name.replace(/-part-\d+-of-/, "-part-1-of-");
+      const first = state.ended ? state.ended.firstFile : (state.file?.name ?? "").replace(/-part-\d+-of-/, "-part-1-of-");
+      // Once the image allowance ended it (USE-166), the export is the parts built.
+      const built = state.ended ? state.sent.parts : parts;
+      const notBuilt = state.ended && parts > 1 ? partsNotBuilt(built, parts) : "";
       return (
         <>
           <StatusLine icon={<CheckCircleIcon size={20} />}>Done</StatusLine>
@@ -653,21 +693,26 @@ function Body({ state, parts, wide, headingRef, saveRef, buildRef, run, onSave, 
           </Heading>
           <p className="mt-3 text-body-sm wrap-anywhere text-muted">
             {!state.withImages
-              ? `${items(state.plan.items)} in ${state.file.name}. Images aren't included.`
+              ? `${items(state.plan.items)} in ${state.file?.name ?? first}. Images aren't included.`
               : parts === 1
-              ? `${items(state.plan.items)} and ${images(state.sent.images)} in ${state.file.name}.`
-              : `${items(state.plan.items)} and ${images(state.sent.images)} in ${n(parts)} files, named ${first} and so on.`}
+              ? `${items(state.plan.items)} and ${images(state.sent.images)} in ${state.file?.name ?? first}.`
+              : state.ended
+                ? `${items(state.plan.items)} and ${images(state.sent.images)} in ${built === 1 ? `1 file, ${first}` : `${n(built)} files, named ${first} and so on`}.${notBuilt ? ` ${notBuilt}` : ""}`
+                : `${items(state.plan.items)} and ${images(state.sent.images)} in ${n(parts)} files, named ${first} and so on.`}
           </p>
-          <DoneSummary state={state} parts={parts} />
+          <DoneSummary state={state} parts={parts} now={now} />
           <NotEncrypted>These files aren&apos;t encrypted. Keep them somewhere only you can open, and delete copies you don&apos;t need.</NotEncrypted>
           <div className={BUTTONS}>
             <Button variant="primary" onClick={onDone} className={BUTTON_WIDTH}>
               Done
             </Button>
-            <Button variant="outlined" onClick={onSave} className={`flex items-center justify-center gap-2 ${BUTTON_WIDTH}`}>
-              <DownloadIcon size={20} />
-              {parts === 1 ? "Save again" : `Save part ${parts} again`}
-            </Button>
+            {/* A last part the allowance kept from being built has nothing to save again (USE-166). */}
+            {state.file ? (
+              <Button variant="outlined" onClick={onSave} className={`flex items-center justify-center gap-2 ${BUTTON_WIDTH}`}>
+                <DownloadIcon size={20} />
+                {parts === 1 ? "Save again" : `Save part ${built} again`}
+              </Button>
+            ) : null}
           </div>
         </>
       );
@@ -836,7 +881,8 @@ export function ExportIntro({ counting = false, headingRef, children }: { counti
   );
 }
 
-type Row = { label: string; value: string; danger?: boolean };
+/** `pending`: a wait with a known end, such as images the allowance kept out (USE-166): `foreground`, with the pause-circle in `pending`. */
+type Row = { label: string; value: string; danger?: boolean; pending?: boolean };
 
 /**
  * Done's summary rows and the lines under them: images left out, then items
@@ -845,19 +891,22 @@ type Row = { label: string; value: string; danger?: boolean };
  * already counts them, since each is in items.json, and a red row would make
  * a finished export read as a failure.
  */
-export function DoneSummary({ state, parts }: { state: Extract<ExportState, { phase: "done" }>; parts: number }) {
+export function DoneSummary({ state, parts, now = 0 }: { state: Extract<ExportState, { phase: "done" }>; parts: number; now?: number }) {
   // The plan's missing images and those that couldn't be downloaded; and apart, those that can't be exported.
   const missing = state.plan.missingIds.length + state.sent.failed;
   const notClean = state.sent.notClean;
   const notIncluded = missing + notClean;
+  // Images the image allowance kept out (USE-166): not a failure, so not in `danger`.
+  const ended = state.ended;
   return (
     <>
       <Rows
         rows={[
           { label: "Items", value: n(state.plan.items) },
           ...(state.withImages ? [{ label: "Images", value: n(state.sent.images) }] : []),
-          { label: "Files", value: n(parts) },
+          { label: "Files", value: n(ended ? state.sent.parts : parts) },
           ...(notIncluded > 0 ? [{ label: "Images not included", value: n(notIncluded), danger: true }] : []),
+          ...(ended ? [{ label: NOT_EXPORTED_YET, value: n(ended.notExported), pending: true }] : []),
         ]}
       />
       {notIncluded > 0 ? (
@@ -865,8 +914,9 @@ export function DoneSummary({ state, parts }: { state: Extract<ExportState, { ph
           {notIncludedLine(missing, notClean)}
         </Note>
       ) : null}
+      {ended ? <AllowanceLine count={ended.notExported} resetsAt={ended.resetsAt} now={now} className={notIncluded > 0 ? "mt-2" : "mt-3"} /> : null}
       {state.sent.unreadable > 0 ? (
-        <Note icon={<ErrorIcon />} className={notIncluded > 0 ? "mt-2" : "mt-3"}>
+        <Note icon={<ErrorIcon />} className={notIncluded > 0 || ended ? "mt-2" : "mt-3"}>
           {unreadableLine(state.sent.unreadable)}
         </Note>
       ) : null}
@@ -884,10 +934,24 @@ function Rows({ rows, className = "mt-4" }: { rows: Row[]; className?: string })
           <dd className={`flex items-center gap-1.5 text-body font-medium tabular-nums ${row.danger ? "text-danger" : "text-foreground"}`}>
             {row.value}
             {row.danger ? <ErrorIcon /> : null}
+            {row.pending ? <PauseCircleIcon className="text-pending" /> : null}
           </dd>
         </div>
       ))}
     </dl>
+  );
+}
+
+/**
+ * The line under the rows when the image allowance ended the export
+ * (USE-166), in Part ready and in Done, word for word. Drawn in the browser
+ * only, after the run, so the time is the browser's own.
+ */
+function AllowanceLine({ count, resetsAt, now, className }: { count: number; resetsAt: string; now: number; className: string }) {
+  return (
+    <Note icon={<PauseCircleIcon className="text-pending" />} className={className}>
+      {exportNotDownloadedLine(count, allowanceTime(resetsAt, now))}
+    </Note>
   );
 }
 
@@ -924,12 +988,48 @@ function limitLine(plan: ExportPlan): string {
   return "Your library has more images than can be exported in 7 days";
 }
 
-/** Plan ready, and the weekly limit before starting. */
-function PlanReady({ plan, onStart }: { plan: ExportPlan; onStart(withImages: boolean): void }) {
+/** Midnight UTC at the start of a YYYY-MM-DD day, or never for none. */
+const dayStart = (day: string | null) => (day ? Date.parse(`${day}T00:00:00Z`) : Infinity);
+
+/**
+ * What holds the images back before starting, or null when nothing does.
+ * `weekly`: the weekly export limit, drawn as it was built. `allowance`: the
+ * account's image allowance is reached (USE-166). When both hold, the one
+ * that ends later is shown and never both: the other would still hold when
+ * the first one passes. A plan with no images says nothing of either.
+ */
+export function imagesHeld(plan: ExportPlan, now: number): { kind: "weekly" | "allowance"; line1: string } | null {
+  if (plan.images === 0) return null;
+  const { left, cap, fullExportFrom } = plan.imageAllowance;
+  const weekly = plan.images > left;
+  const budget = plan.dataBudget;
+  const reached = budget?.reached === true;
+  if (reached && (!weekly || (cap > 0 && dayStart(fullExportFrom) < Date.parse(budget.resetsAt)))) {
+    return { kind: "allowance", line1: exportReachedNotice(budget.budgetBytes, allowanceTime(budget.resetsAt, now)).line1 };
+  }
+  return weekly ? { kind: "weekly", line1: limitLine(plan) } : null;
+}
+
+/** The bytes the plan's images count against the allowance: each as the route sends it, opened, in whole 256 KiB units. */
+export function allowanceNeeded(plan: ExportPlan): number {
+  let units = 0;
+  for (const part of plan.parts) for (const image of part.images) units += imageUnits(Math.max(0, image.bytes - SEALED_FILE_OVERHEAD));
+  return units * IMAGE_UNIT_BYTES;
+}
+
+const MAY_NOT_FIT_ID = "export-may-not-fit";
+
+/** Plan ready, and the weekly limit or the image allowance before starting. */
+export function PlanReady({ plan, onStart, now }: { plan: ExportPlan; onStart(withImages: boolean): void; now: number }) {
   const parts = plan.parts.length;
   const missing = plan.missingIds.length;
   const { left, cap } = plan.imageAllowance;
-  const fits = plan.images <= left;
+  const held = imagesHeld(plan, now);
+  const fits = held === null;
+  const budget = plan.dataBudget;
+  // The one early warning (USE-166, 10b): the images may not all fit in what is left.
+  const needed = fits && budget && !budget.reached && plan.images > 0 ? allowanceNeeded(plan) : 0;
+  const mayNotFit = budget && needed > 0 && needed > budget.budgetBytes - budget.usedBytes ? exportMayNotFit(budget.budgetBytes - budget.usedBytes, needed) : null;
   return (
     <>
       <Rows
@@ -945,6 +1045,11 @@ function PlanReady({ plan, onStart }: { plan: ExportPlan; onStart(withImages: bo
       {missing > 0 ? (
         <Note icon={<ErrorIcon />} className="mt-3">
           {missing === 1 ? "1 image's file wasn't found." : `${n(missing)} images' files weren't found.`} Their items are still exported, marked as missing an image.
+        </Note>
+      ) : null}
+      {mayNotFit ? (
+        <Note id={MAY_NOT_FIT_ID} icon={<InfoIcon />} className="mt-3">
+          {mayNotFit}
         </Note>
       ) : null}
       {fits ? (
@@ -966,11 +1071,28 @@ function PlanReady({ plan, onStart }: { plan: ExportPlan; onStart(withImages: bo
             </Note>
           </div>
           <div className={BUTTONS}>
-            <Button variant="primary" onClick={() => onStart(true)} className={`flex items-center justify-center gap-2 ${BUTTON_WIDTH}`}>
+            <Button variant="primary" onClick={() => onStart(true)} aria-describedby={mayNotFit ? MAY_NOT_FIT_ID : undefined} className={`flex items-center justify-center gap-2 ${BUTTON_WIDTH}`}>
               <DownloadIcon size={20} />
               Start export
             </Button>
           </div>
+        </>
+      ) : held.kind === "allowance" && budget ? (
+        // The image allowance is reached (USE-166): the weekly limit's layout and button, with its own words.
+        <>
+          <div className="mt-4 flex items-start gap-2">
+            <PauseCircleIcon size={20} className="mt-px text-pending" />
+            <div>
+              <p className="text-label font-medium text-pending">{held.line1}</p>
+              <p className="mt-1 text-meta text-muted">{exportReachedNotice(budget.budgetBytes, allowanceTime(budget.resetsAt, now)).line2}</p>
+            </div>
+          </div>
+          <div className={BUTTONS}>
+            <Button variant="primary" onClick={() => onStart(false)} className={BUTTON_WIDTH}>
+              {EXPORT_WITHOUT_IMAGES}
+            </Button>
+          </div>
+          <p className="mt-2 text-meta text-muted">{EXPORT_WITHOUT_IMAGES_LINE}</p>
         </>
       ) : (
         <>

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { PAGE_ACCOUNT_HEADER } from "@/lib/auth/page-account";
 import { parseBudgetStatus } from "@/lib/budget/notice";
 import type { BudgetStatus } from "@/lib/budget/status";
+import { parseDataBudget, type DataBudget } from "@/lib/limits/data-budget";
 import type { Fetcher } from "@/lib/save/client";
 
 // The import screen's calls to the app (USE-24). Each names the account the
@@ -69,7 +70,7 @@ export async function checkImport(
   fetcher: Fetcher,
   id: string,
   owner: string,
-): Promise<{ ok: true; counts: ReadCounts; budget: BudgetStatus | null; importsWaiting: number | null; skipAi: boolean | null } | { ok: false; error: CallError }> {
+): Promise<{ ok: true; counts: ReadCounts; budget: BudgetStatus | null; importsWaiting: number | null; skipAi: boolean | null; dataBudget: DataBudget | null } | { ok: false; error: CallError }> {
   try {
     const response = await post(fetcher, `/api/imports/${encodeURIComponent(id)}/check`, {}, owner);
     if (response.status !== 200) return { ok: false, error: await errorOf(response) };
@@ -81,7 +82,9 @@ export async function checkImport(
     const waiting = (body as { importsWaiting?: unknown } | null)?.importsWaiting;
     const importsWaiting = typeof waiting === "number" && Number.isSafeInteger(waiting) && waiting >= 0 ? waiting : null;
     const skipAi = (body as { skipAi?: unknown } | null)?.skipAi;
-    return parsed.success ? { ok: true, counts: parsed.data, budget, importsWaiting, skipAi: typeof skipAi === "boolean" ? skipAi : null } : { ok: false, error: "failed" };
+    // The image allowance (USE-166), while items wait; null when it is not known.
+    const dataBudget = parseDataBudget((body as { dataBudget?: unknown } | null)?.dataBudget);
+    return parsed.success ? { ok: true, counts: parsed.data, budget, importsWaiting, skipAi: typeof skipAi === "boolean" ? skipAi : null, dataBudget } : { ok: false, error: "failed" };
   } catch {
     return { ok: false, error: "failed" };
   }
