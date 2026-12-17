@@ -4,15 +4,16 @@ import { A, B, FILE, REFUSED_PATHS } from "../../../tests/storage-path-cases";
 import { checkedEtag, readOwnImage, type ReadOwnImageInput } from "./read-own-image";
 
 const STORAGE = "http://127.0.0.1:54321";
-const TOKEN = "SENTINEL-access-token";
-const KEY = "sb_publishable_example";
+// A made-up service key, as a marker: it must reach storage's headers and nothing else.
+const KEY = "sb_secret_SENTINEL-service-key";
+const ENV = { NEXT_PUBLIC_SUPABASE_URL: STORAGE, SUPABASE_SECRET_KEY: KEY };
 const PATH = `${A}/${FILE}`;
 const ETAG = '"a71e249086ead21c0daca1cbd69a4ec0"';
 
 type Seen = { url: string; init: RequestInit };
 
 function input(fetcher: typeof fetch, change: Partial<ReadOwnImageInput> = {}): ReadOwnImageInput {
-  return { storageUrl: STORAGE, publishableKey: KEY, accessToken: TOKEN, userId: A, path: PATH, ifNoneMatch: null, fetcher, ...change };
+  return { storageUrl: STORAGE, userId: A, path: PATH, ifNoneMatch: null, fetcher, env: ENV, ...change };
 }
 
 function answering(response: () => Response): { fetcher: typeof fetch; seen: Seen[] } {
@@ -26,18 +27,43 @@ function answering(response: () => Response): { fetcher: typeof fetch; seen: See
 
 const file = (headers: Record<string, string> = { "content-length": "4", etag: ETAG }) => new Response(new Uint8Array([1, 2, 3, 4]), { status: 200, headers });
 
-describe("readOwnImage (USE-130)", () => {
-  it("asks storage for the one object with the session's token and the publishable key, follows no redirect and keeps no cache", async () => {
+describe("readOwnImage (USE-130, USE-133)", () => {
+  it("asks storage for the one object with the service key, as supabase-js sends it, follows no redirect and keeps no cache", async () => {
     const { fetcher, seen } = answering(() => file());
     const read = await readOwnImage(input(fetcher));
     expect(read).toMatchObject({ status: 200, etag: ETAG, length: 4 });
     expect(seen).toHaveLength(1);
     expect(seen[0].url).toBe(`${STORAGE}/storage/v1/object/authenticated/items/${PATH}`);
     const headers = new Headers(seen[0].init.headers);
-    expect(headers.get("authorization")).toBe(`Bearer ${TOKEN}`);
+    expect(headers.get("authorization")).toBe(`Bearer ${KEY}`);
     expect(headers.get("apikey")).toBe(KEY);
     expect(headers.get("if-none-match")).toBeNull();
+    // Those headers and no others: no cookie, no session token.
+    expect([...headers.keys()].sort()).toEqual(["apikey", "authorization"]);
     expect(seen[0].init).toMatchObject({ method: "GET", redirect: "error", cache: "no-store" });
+  });
+
+  it("reads the key only once the path has passed", async () => {
+    const read: string[] = [];
+    const env = new Proxy(ENV, {
+      get: (target, name: string) => (read.push(name), target[name as keyof typeof ENV]),
+    });
+    const { fetcher, seen } = answering(() => file());
+    expect(await readOwnImage(input(fetcher, { env, path: `${B}/${FILE}` }))).toBe("refused");
+    expect(read).toEqual([]);
+    expect(seen).toEqual([]);
+    await readOwnImage(input(fetcher, { env }));
+    expect(read).toContain("SUPABASE_SECRET_KEY");
+  });
+
+  it.each([
+    ["no service key, as on a preview deployment", { NEXT_PUBLIC_SUPABASE_URL: STORAGE }],
+    ["an empty service key", { NEXT_PUBLIC_SUPABASE_URL: STORAGE, SUPABASE_SECRET_KEY: "" }],
+    ["no Supabase address", { SUPABASE_SECRET_KEY: KEY }],
+  ])("answers failed with %s, asking storage nothing and never falling back to a session", async (_what, env) => {
+    const { fetcher, seen } = answering(() => file());
+    expect(await readOwnImage(input(fetcher, { env }))).toBe("failed");
+    expect(seen).toEqual([]);
   });
 
   it("uses only the origin of the setting, so a path or query in it cannot move the read", async () => {
@@ -135,13 +161,29 @@ describe("readOwnImage (USE-130)", () => {
     expect(seen).toEqual([]);
   });
 
-  it("logs nothing, the token included", async () => {
+  it("logs nothing, the key included", async () => {
     const logged = vi.spyOn(console, "log").mockImplementation(() => {});
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
     await readOwnImage(input(answering(() => new Response("down", { status: 500 })).fetcher));
+    await readOwnImage(input(answering(() => file()).fetcher, { env: {} }));
     expect(logged).not.toHaveBeenCalled();
     expect(errors).not.toHaveBeenCalled();
+    expect(warned).not.toHaveBeenCalled();
     logged.mockRestore();
     errors.mockRestore();
+    warned.mockRestore();
+  });
+
+  it("never gives the key back, in an answer or through a fetch that throws it", async () => {
+    const echoing = (async (_url: unknown, init?: RequestInit) => {
+      throw new Error(`refused ${JSON.stringify(init?.headers)}`);
+    }) as typeof fetch;
+    const answers = [
+      await readOwnImage(input(echoing)),
+      await readOwnImage(input(answering(() => new Response(KEY, { status: 500 })).fetcher)),
+      await readOwnImage(input(answering(() => Response.json({ statusCode: "404", message: KEY }, { status: 400 })).fetcher)),
+    ];
+    expect(answers).toEqual(["failed", "failed", "missing"]);
   });
 });

@@ -7,8 +7,8 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 // Runs the project's real ESLint configuration over small pieces of source,
 // as if they were saved at the given path. This is the rule that keeps the
-// service key (CLAUDE.md, rule 2) inside the worker and the two capture-token
-// modules.
+// service key (CLAUDE.md, rule 2) inside the worker, the two capture-token
+// modules, the sign-up module and the image-read module.
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const RULE = "tuckaway/service-client-import";
@@ -135,6 +135,8 @@ describe("the service-key client", () => {
     ["the capture token context", "src/lib/capture/token-context.ts", `import { createServiceClient } from "../supabase/service";\nexport const client = createServiceClient();`],
     // The sign-up module (USE-106), named as a file by CLAUDE.md rule 2.
     ["the sign-up module", "src/lib/auth/sign-up.ts", `import { createServiceClient } from "../supabase/service";\nexport const client = createServiceClient();`],
+    // The image-read module (USE-133), named as a file by CLAUDE.md rule 2.
+    ["the image-read module", "src/lib/storage/read-own-image.ts", `import { serviceStorageHeaders } from "@/lib/supabase/service";\nexport const headers = serviceStorageHeaders;`],
   ])("can be loaded from %s", async (_name, file, source) => {
     expect(await violations(file, source)).toEqual([]);
   });
@@ -163,6 +165,14 @@ describe("the service-key client", () => {
     ["the sign-up module in another case", "src/lib/auth/Sign-up.ts"],
     ["the sign-in server functions", "src/lib/auth/actions.ts"],
     ["the create-account page", "src/app/sign-in/create/page.tsx"],
+    // The image-read module is allowed as a file. Its neighbours are not.
+    ["another file in the storage directory", "src/lib/storage/other.ts"],
+    ["a look-alike of the image-read module", "src/lib/storage/read-own-image.evil.ts"],
+    ["a test beside the image-read module", "src/lib/storage/read-own-image.test.ts"],
+    ["the image-read module in a directory of another case", "src/lib/Storage/read-own-image.ts"],
+    ["the image route's handler", "src/lib/items/image-handler.ts"],
+    ["the image route's wiring", "src/lib/items/deps.ts"],
+    ["the image route", "src/app/api/items/[id]/image/route.ts"],
     ["a capture route", "src/app/api/capture/route.ts"],
     ["the settings page", "src/app/(app)/settings/page.tsx"],
     // The module's own test is one file. Look-alikes of it are not.
@@ -183,6 +193,7 @@ describe("the service-key client", () => {
     ["the token management module", "src/lib/tokens/manage.ts"],
     ["the capture token context", "src/lib/capture/token-context.ts"],
     ["the sign-up module", "src/lib/auth/sign-up.ts"],
+    ["the image-read module", "src/lib/storage/read-own-image.ts"],
   ])("cannot be re-exported from %s", async (_name, file) => {
     expect(await violations(file, `export { createServiceClient } from "@/lib/supabase/service";`)).toEqual(["reexport"]);
   });
@@ -202,14 +213,14 @@ describe("the service-key client", () => {
     const results = await eslint.lintFiles(["src", "tests", "scripts"]);
     const found = results.flatMap((result) => result.messages.filter((message) => message.ruleId === RULE).map(() => result.filePath));
     expect(found).toEqual([]);
-    // Outside the worker, exactly the two token modules and the sign-up
-    // module load it. Another file would have to be added to the rule and to
-    // this list.
+    // Outside the worker, exactly the two token modules, the sign-up module
+    // and the image-read module load it. Another file would have to be added
+    // to the rule and to this list.
     const users = results
       .filter((result) => /supabase\/service["'`]/.test(result.source ?? readFileSync(result.filePath, "utf8")))
       .map((result) => path.relative(root, result.filePath).split(path.sep).join("/"))
       .filter((file) => !file.startsWith("src/lib/worker/") && !file.endsWith(".test.ts"));
-    expect(users.sort()).toEqual(["src/lib/auth/sign-up.ts", "src/lib/capture/token-context.ts", "src/lib/tokens/manage.ts"]);
+    expect(users.sort()).toEqual(["src/lib/auth/sign-up.ts", "src/lib/capture/token-context.ts", "src/lib/storage/read-own-image.ts", "src/lib/tokens/manage.ts"]);
     // And the tree does include a legitimate use, so the check above looked at something.
     expect(results.some((result) => result.filePath.endsWith(path.join("src", "lib", "worker", "queue.ts")))).toBe(true);
     // Lints the whole tree, which takes longer than the default 5 seconds on

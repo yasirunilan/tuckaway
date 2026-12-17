@@ -331,7 +331,8 @@ describe("a session obtained with a code", () => {
     const tokens = await asA.from("capture_tokens").select("id").eq("id", a.tokenId);
     expect(tokens.data).toHaveLength(1);
 
-    const file = await asA.storage.from("items").download(a.filePath);
+    // A look-up: no session downloads a file straight from storage since USE-133.
+    const file = await asA.storage.from("items").info(a.filePath);
     expect(file.error).toBeNull();
     expect(file.data!.size).toBeGreaterThan(0);
   });
@@ -352,10 +353,12 @@ describe("a session obtained with a code", () => {
     expect(tokens.data).toEqual([]);
   });
 
-  it("cannot download another user's file", async () => {
+  it("cannot download another user's file, nor look it up", async () => {
     const file = await asA.storage.from("items").download(b.filePath);
     expect(file.error).not.toBeNull();
     expect(file.data).toBeNull();
+    // Every session's download is refused since USE-133; the look-up is what the folder rule still decides.
+    expect((await asA.storage.from("items").info(b.filePath)).error).not.toBeNull();
   });
 });
 

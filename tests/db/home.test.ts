@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, inject, it, vi } from "vitest";
 
 import { cookieOptions } from "@/lib/supabase/cookie-options";
 
-import { admin, anon, createUserWithData, deleteUser, PNG, sealedContent, sealedItem, type TestUser } from "./helpers";
+import { admin, anon, createUserWithData, deleteUser, PNG, sealedContent, sealedItem, withImageReadKey, type TestUser } from "./helpers";
 import { SEALED_LABEL, sealImage } from "./sealed-files";
 
 // The home list, read the way the app reads it: the real route handler behind
@@ -346,10 +346,12 @@ describe("thumbnails", () => {
     expect(JSON.stringify(pages)).not.toMatch(/storage\/v1|token=/);
 
     const ask = (user: User | null) =>
-      jars.current.run(user?.jar ?? new Map(), () =>
-        imageRoute(new NextRequest(`${SITE}${image!.thumbUrl}`, { headers: { host: HOST, "sec-fetch-site": "same-origin", "sec-fetch-dest": "image" } }), {
-          params: Promise.resolve({ id: a.imageItemId }),
-        }),
+      withImageReadKey(() =>
+        jars.current.run(user?.jar ?? new Map(), () =>
+          imageRoute(new NextRequest(`${SITE}${image!.thumbUrl}`, { headers: { host: HOST, "sec-fetch-site": "same-origin", "sec-fetch-dest": "image" } }), {
+            params: Promise.resolve({ id: a.imageItemId }),
+          }),
+        ),
       );
     // Plain bytes stored round the app under the sealed label (threat 217) can't be read.
     const plain = await admin.storage.from("items").update(a.filePath, PNG, { contentType: SEALED_LABEL });

@@ -837,20 +837,24 @@ describe("a stored photo, after one worker run", () => {
     // the service key cannot change who may.
     const image = await storeImage(a, cameraPng({ marker: MARKER }), { by: "owner" });
     const name = image.path.split("/")[1];
-    // No download link is signed since USE-130: the owner reads with the session.
-    const before = await a.client.storage.from("items").download(image.path);
+    // No download link is signed since USE-130, and no session downloads since
+    // USE-133: the owner looks the file up with the session.
+    const before = await a.client.storage.from("items").info(image.path);
     expect(before.error).toBeNull();
 
     expect(await cleanOne(await lease(image.itemId), cleanupDeps().deps, 60_000)).toBe("cleaned");
     const clean = cleanCopy(cameraPng({ marker: MARKER }));
 
     expect(((await a.client.storage.from("items").list(a.id)).data ?? []).map((file) => file.name)).toContain(name);
-    // The owner's own read after the clean-up gives the clean copy, sealed.
-    const read = await a.client.storage.from("items").download(image.path);
+    // The file after the clean-up is the clean copy, sealed (read with the
+    // service key, as the image route does since USE-133).
+    expect((await a.client.storage.from("items").info(image.path)).error).toBeNull();
+    const read = await admin.storage.from("items").download(image.path);
     expect((await openStoredImage(a.id, image.itemId, Buffer.from(await read.data!.arrayBuffer()))).equals(clean)).toBe(true);
     expect(((await b.client.storage.from("items").list(a.id)).data ?? []).map((file) => file.name)).not.toContain(name);
     expect((await b.client.storage.from("items").createSignedUrl(image.path, 60)).error).not.toBeNull();
     expect((await b.client.storage.from("items").download(image.path)).data).toBeNull();
+    expect((await b.client.storage.from("items").info(image.path)).error).not.toBeNull();
     await b.client.storage.from("items").remove([image.path]);
     expect(await storedAt(image.path)).not.toBeNull();
     expect((await a.client.storage.from("items").remove([image.path])).data).toHaveLength(1);

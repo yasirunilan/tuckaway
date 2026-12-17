@@ -169,15 +169,21 @@ describe("a signed-out visitor", () => {
 });
 
 describe("files", () => {
-  it("can be read by their owner", async () => {
-    const { data, error } = await a.client.storage.from("items").download(a.filePath);
+  it("can be looked up and listed by their owner, though not downloaded straight from storage (USE-133)", async () => {
+    const { data, error } = await a.client.storage.from("items").info(a.filePath);
     expect(error).toBeNull();
     // Sealed with the account's key (USE-140): the picture and 29 bytes.
     expect(data?.size).toBe(PNG.length + 29);
+    expect(((await a.client.storage.from("items").list(a.id)).data ?? []).map((file) => `${a.id}/${file.name}`)).toContain(a.filePath);
+    // Only the app's image route and the worker read a file's bytes, with the service key (threat 239).
+    expect((await a.client.storage.from("items").download(a.filePath)).error).not.toBeNull();
+    expect((await admin.storage.from("items").download(a.filePath)).data?.size).toBe(PNG.length + 29);
   });
 
   it("cannot be read, listed or signed by another user", async () => {
     expect((await a.client.storage.from("items").download(b.filePath)).error).not.toBeNull();
+    // The look-up is still a session's own, so the folder rule is what refuses it.
+    expect((await a.client.storage.from("items").info(b.filePath)).error).not.toBeNull();
     expect((await a.client.storage.from("items").list(b.id)).data ?? []).toEqual([]);
     expect((await a.client.storage.from("items").createSignedUrl(b.filePath, 60)).error).not.toBeNull();
   });

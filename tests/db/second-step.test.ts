@@ -223,7 +223,10 @@ function servedEverywhere(met: Record<string, string>) {
   expect(met.session_state).toBe("live");
   expect(met.graphql).toBe("status 200");
   expect(met["storage list"]).toBe("files 1");
-  expect(met["storage download"]).toBe("ok");
+  expect(met["storage info"]).toBe("ok");
+  // Refused for every session since USE-133 (threat 239), so it says nothing
+  // about this one; the listing and the look-up above do.
+  expect(met["storage download"]).toBe("error");
 }
 
 function pageRequest(path: string, jar: Jar, init: { method?: string; headers?: Record<string, string>; body?: string } = {}): NextRequest {

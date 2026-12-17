@@ -1,18 +1,34 @@
+import "server-only";
+
 import { isOwnImagePath } from "@/lib/storage-path";
+import { serviceStorageHeaders } from "@/lib/supabase/service";
 
 // The only module that reads a stored picture's bytes for a browser (USE-130,
-// decision 118). It asks storage with the signed-in session's own access
-// token, never the service key, so storage's folder rule and the session
-// guard (`items_files_guard`) apply as well as the checks here. It asks for
-// the one object and follows no redirect.
+// decision 118). Since USE-133 (decision 144, threat 239) it reads with the
+// service key, and CLAUDE.md rule 2 names it: anything the route did with the
+// session's own token, the person could do with the same token, so storage
+// now refuses every session a download, and only a holder of the service key
+// can read a file. The read is tied to one account by three things:
 //
-// A raw request and not supabase-js's `download()`: that cannot send
-// If-None-Match, and the browser's revalidation is what keeps a library view
-// from downloading every picture again (a 304 carries no bytes).
+//   - the image route has counted the request (`take_image_request`) and read
+//     the item with the caller's own session, under row-level security, and
+//     the path is that item's recorded file;
+//   - `isOwnImagePath` here, before the key is read or storage is asked: an
+//     app-made picture directly in the signed-in caller's own folder;
+//   - the file is sealed with the caller's account key for that item
+//     (USE-140), so another account's or item's file won't open.
+//
+// With no service key (a preview deployment), the read fails: it never falls
+// back to the session.
+//
+// It asks for the one object and follows no redirect. A raw request and not
+// supabase-js's `download()`: that cannot send If-None-Match, and the
+// browser's revalidation is what keeps a library view from downloading every
+// picture again (a 304 carries no bytes).
 //
 // Nothing is logged here, and nothing from storage's answer is passed on but
 // the status, a checked ETag, the length and the body: an error can name a
-// path.
+// path. No error made here carries a header or the key.
 
 const BUCKET = "items";
 /** Storage's answer to the request must start within this. The body then runs within the route's own time. */
@@ -32,28 +48,28 @@ export type OwnImage =
   | { status: 200; etag: string | null; length: number; body: ReadableStream<Uint8Array> }
   /** The browser's copy, named by `If-None-Match`, is still the file. */
   | { status: 304; etag: string | null }
-  /** Storage has no such file for this session. */
+  /** Storage has no such file. */
   | "missing"
   /** The path is not one this module reads. Storage was not asked. */
   | "refused"
-  /** Storage did not answer in time, or answered with something unusable. */
+  /** The service key is not set, or storage did not answer in time, or answered with something unusable. */
   | "failed";
 
 export type ReadOwnImageInput = {
   /** The deployment's Supabase address (NEXT_PUBLIC_SUPABASE_URL). */
   storageUrl: string;
-  publishableKey: string;
-  /** The session's access token, after the session has been checked. Never logged. */
-  accessToken: string;
+  /** The signed-in caller, after the route has read the item with their session. */
   userId: string;
   path: string;
   /** The browser's If-None-Match, as it came. Sent on only when it is one checked ETag. */
   ifNoneMatch: string | null;
   fetcher?: typeof fetch;
   timeoutMs?: number;
+  /** Where the service key is read from. The process's own settings unless a test gives others. */
+  env?: Record<string, string | undefined>;
 };
 
-/** Read one of the session's own pictures. Never throws. */
+/** Read one of the signed-in caller's own pictures, with the service key. Never throws. */
 export async function readOwnImage(input: ReadOwnImageInput): Promise<OwnImage> {
   if (!isOwnImagePath(input.userId, input.path)) return "refused";
   let base: URL;
@@ -67,7 +83,13 @@ export async function readOwnImage(input: ReadOwnImageInput): Promise<OwnImage> 
   // it, and this keeps it so if they change.
   const address = new URL(`/storage/v1/object/authenticated/${BUCKET}/${input.path.split("/").map(encodeURIComponent).join("/")}`, base.origin);
 
-  const headers: Record<string, string> = { authorization: `Bearer ${input.accessToken}`, apikey: input.publishableKey };
+  // Read only once the path has passed: a refused path never reaches the key.
+  let headers: Record<string, string>;
+  try {
+    headers = { ...serviceStorageHeaders(input.env) };
+  } catch {
+    return "failed";
+  }
   const ifNoneMatch = checkedEtag(input.ifNoneMatch);
   if (ifNoneMatch) headers["if-none-match"] = ifNoneMatch;
 

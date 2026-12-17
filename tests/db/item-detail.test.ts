@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, inject, it, vi } from "vitest";
 
 import { cookieOptions } from "@/lib/supabase/cookie-options";
 
-import { admin, anon, createUserWithData, deleteUser, PNG, sealedContent, sealedFor, sealedItem, type TestUser } from "./helpers";
+import { admin, anon, createUserWithData, deleteUser, PNG, sealedContent, sealedFor, sealedItem, withImageReadKey, type TestUser } from "./helpers";
 import { openStoredImage, SEALED_LABEL, sealImage } from "./sealed-files";
 
 // The item page's three data endpoints and its loader, read the way the app reads
@@ -138,6 +138,8 @@ async function ask(route: RouteName, user: User | null, id: string, options: Ask
   }
   const context = { params: Promise.resolve({ id }) };
   const handler = route === "detail" ? detailRoute : route === "text" ? textRoute : imageRoute;
+  // The image route alone reads with the service key (USE-133); the other two must work without it.
+  if (route === "image") return withImageReadKey(() => jars.current.run(jar, () => handler(request, context)));
   return jars.current.run(jar, () => handler(request, context));
 }
 
@@ -507,8 +509,10 @@ describe("the item read itself", () => {
       const many = await client.storage.from("items").createSignedUrls([path], 60);
       expect((many.data ?? []).some((entry) => entry.signedUrl)).toBe(false);
     }
-    // The file is a real one: its owner's session still reads it.
-    const own = await b.client.storage.from("items").download(b.filePath);
+    // The file is a real one: its owner's session still looks it up, and it
+    // holds the picture (read with the service key: no session downloads since USE-133).
+    expect((await b.client.storage.from("items").info(b.filePath)).error).toBeNull();
+    const own = await admin.storage.from("items").download(b.filePath);
     expect((await openStoredImage(b.id, b.imageItemId, Buffer.from(await own.data!.arrayBuffer()))).equals(PNG)).toBe(true);
   });
 
