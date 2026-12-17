@@ -10,6 +10,7 @@ import { isObjectNotFound } from "@/lib/storage-errors";
 import { isInOwnFolder } from "@/lib/storage-path";
 import { createServiceClient } from "@/lib/supabase/service";
 
+import { createWorkerLogger, type WorkerLogger } from "./log";
 import { openOwnerValues, sealDescription, shownWords, type SealedDescription } from "./sealed";
 
 // The only worker module that touches the service-key client. The client
@@ -25,6 +26,8 @@ import { openOwnerValues, sealDescription, shownWords, type SealedDescription } 
 // and lock token; each opens only for that user. One call carries no user:
 // the scheduled run's capacity check (USE-108), which reads whole-project
 // totals and answers four numbers (the owner's decision of 16 December 2026).
+// The count of the worker's file reads (count_file_read, USE-108) names the
+// read's user, as the read does.
 // Nothing else in the worker can reach the client.
 
 export const ITEM_KINDS = ["note", "link", "image"] as const;
@@ -323,7 +326,8 @@ export class QueueError extends Error {
       | "remove_orphans"
       | "unclaimed_sign_ups"
       | "remove_sign_up"
-      | "capacity",
+      | "capacity"
+      | "count_file_read",
   ) {
     super(`queue ${operation} failed`);
     this.name = "QueueError";
@@ -369,7 +373,8 @@ export type Queue = {
   /**
    * Read one stored file for a job, and only from the folder of the job's
    * user. At most `maxBytes` are ever held in memory. Throws `QueueError`
-   * when storage fails or takes too long.
+   * when storage fails or takes too long. The bytes taken from storage are
+   * counted in the egress estimate (`FileReadCount`), whatever the result.
    */
   readFile(job: ClaimedJob, path: string, options: ReadFileOptions): Promise<FileRead>;
   /**
@@ -509,6 +514,21 @@ export type CapacityQueue = {
   checkCapacity(args: CapacityCheckArgs): Promise<CapacityAnswer>;
 };
 
+/**
+ * The egress estimate's count of the worker's file reads (USE-108, threat
+ * 235). `readFile` is the worker's only storage download and calls it with
+ * the bytes it took; exposed so tests can see it.
+ */
+export type FileReadCount = {
+  /**
+   * Adds `bytes` to the cycle's count, for the owner's account; 0 sends
+   * nothing. Never throws: a failed count, or one the database refuses (more
+   * than 16 MiB, which a read never reaches), logs one fixed line and
+   * changes nothing else.
+   */
+  countFileRead(owner: FileOwner, bytes: number): Promise<void>;
+};
+
 export type CapacityCheckArgs = { share: number; dbLimit: number; storageLimit: number; egressLimit: number; otherPercent: number };
 export type CapacityAnswer = { db: number; storage: number; egress: number; closed: boolean };
 
@@ -594,8 +614,24 @@ export function createQueue(
     timeoutMs = DEFAULT_DB_TIMEOUT_MS,
     fileTimeoutMs = DEFAULT_FILE_TIMEOUT_MS,
     orphanRemoveTimeoutMs = DEFAULT_ORPHAN_REMOVE_TIMEOUT_MS,
-  }: { timeoutMs?: number; fileTimeoutMs?: number; orphanRemoveTimeoutMs?: number } = {},
-): Queue & CleanupQueue & EmbedQueue & OrphanQueue & SignUpQueue & CapacityQueue {
+    log = createWorkerLogger(),
+  }: { timeoutMs?: number; fileTimeoutMs?: number; orphanRemoveTimeoutMs?: number; log?: WorkerLogger } = {},
+): Queue & CleanupQueue & EmbedQueue & OrphanQueue & SignUpQueue & CapacityQueue & FileReadCount {
+  /** `FileReadCount.countFileRead`, below. */
+  async function countFileRead(owner: FileOwner, bytes: number): Promise<void> {
+    if (bytes === 0) return;
+    try {
+      const { error } = await bounded("count_file_read", timeoutMs, (signal) =>
+        client.rpc("count_file_read", { p_user_id: owner.userId, p_bytes: bytes }).abortSignal(signal),
+      );
+      if (error) throw new QueueError("count_file_read");
+    } catch {
+      // The read's own result stands. Only a fixed line leaves: no path, no
+      // account, no size and no error text.
+      log({ event: "capacity", outcome: "count_failed" });
+    }
+  }
+
   /** `Queue.accountKey`, below. */
   async function accountKey(job: ClaimedJob): Promise<AccountKey> {
     // A wrong main key makes nothing, and asks the database nothing.
@@ -910,39 +946,49 @@ export function createQueue(
       // is asked of storage, whatever the caller has already checked.
       if (!isInOwnFolder(owner.userId, path)) return { status: "refused" };
 
-      return bounded("read_file", fileTimeoutMs, async (timeout): Promise<FileRead> => {
-        const stop = signal ? AbortSignal.any([timeout, signal]) : timeout;
-        // As a stream, so that a file larger than the limit is never loaded:
-        // storage's own record of the size is not relied on.
-        const { data, error } = await client.storage.from(BUCKET).download(path, {}, { signal: stop, cache: "no-store" }).asStream();
-        if (error) {
-          if (isNotFound(error)) return { status: "missing" };
-          throw new QueueError("read_file");
-        }
-        const reader = data.getReader();
-        const chunks: Uint8Array[] = [];
-        let size = 0;
-        try {
-          for (;;) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            size += value.byteLength;
-            if (size > maxBytes) return { status: "too_large" };
-            chunks.push(value);
+      // Every byte taken from storage left Supabase, so it is egress
+      // (USE-108): counted after the read however it ended, too large or
+      // broken off part way included, and outside the read's own time limit,
+      // so a slow count never fails a read. A missing file reads no body.
+      let size = 0;
+      try {
+        return await bounded("read_file", fileTimeoutMs, async (timeout): Promise<FileRead> => {
+          const stop = signal ? AbortSignal.any([timeout, signal]) : timeout;
+          // As a stream, so that a file larger than the limit is never loaded:
+          // storage's own record of the size is not relied on.
+          const { data, error } = await client.storage.from(BUCKET).download(path, {}, { signal: stop, cache: "no-store" }).asStream();
+          if (error) {
+            if (isNotFound(error)) return { status: "missing" };
+            throw new QueueError("read_file");
           }
-        } finally {
-          // Ends the download when reading stopped early; harmless otherwise.
-          reader.cancel().catch(() => {});
-        }
-        const bytes = new Uint8Array(size);
-        let at = 0;
-        for (const chunk of chunks) {
-          bytes.set(chunk, at);
-          at += chunk.byteLength;
-        }
-        return { status: "ok", data: bytes };
-      });
+          const reader = data.getReader();
+          const chunks: Uint8Array[] = [];
+          try {
+            for (;;) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              size += value.byteLength;
+              if (size > maxBytes) return { status: "too_large" };
+              chunks.push(value);
+            }
+          } finally {
+            // Ends the download when reading stopped early; harmless otherwise.
+            reader.cancel().catch(() => {});
+          }
+          const bytes = new Uint8Array(size);
+          let at = 0;
+          for (const chunk of chunks) {
+            bytes.set(chunk, at);
+            at += chunk.byteLength;
+          }
+          return { status: "ok", data: bytes };
+        });
+      } finally {
+        if (size > 0) await countFileRead(owner, size);
+      }
     },
+
+    countFileRead,
 
     // --- The clean-up of stored images (USE-58) ---------------------------
     //

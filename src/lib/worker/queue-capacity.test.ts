@@ -1,3 +1,6 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
 import { createClient } from "@supabase/supabase-js";
 import { describe, expect, it } from "vitest";
 
@@ -52,5 +55,36 @@ describe("checkCapacity", () => {
     await expect(failed.queue.checkCapacity(ARGS)).rejects.toThrow("queue capacity failed");
     const slow = service(() => new Promise<Response>(() => {}), 50);
     await expect(slow.queue.checkCapacity(ARGS)).rejects.toThrow("queue capacity failed");
+  });
+});
+
+// USE-108, threat 235: the egress estimate counts the worker's file reads in
+// readFile, so a second service-key download elsewhere in the worker would
+// read without being counted.
+describe("the worker's storage downloads", () => {
+  /** Every module of the worker, tests left out, with its source. */
+  function workerSources(): { file: string; source: string }[] {
+    const root = fileURLToPath(new URL(".", import.meta.url));
+    const found: { file: string; source: string }[] = [];
+    const walk = (folder: string, path: string) => {
+      for (const entry of readdirSync(folder, { withFileTypes: true })) {
+        if (entry.isDirectory()) walk(`${folder}/${entry.name}`, `${path}${entry.name}/`);
+        else if (/\.tsx?$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name)) found.push({ file: `${path}${entry.name}`, source: readFileSync(`${folder}/${entry.name}`, "utf8") });
+      }
+    };
+    walk(root, "");
+    return found;
+  }
+
+  it("are one, in queue.ts's readFile, which counts what it reads", () => {
+    const sources = workerSources();
+    expect(sources.length).toBeGreaterThan(10);
+    const downloads = sources.flatMap(({ file, source }) => [...source.matchAll(/\.download\s*\(/g)].map(() => file));
+    expect(downloads).toEqual(["queue.ts"]);
+    const queue = sources.find(({ file }) => file === "queue.ts")!.source;
+    expect(queue.match(/\.storage\.from\(BUCKET\)\.download\(/g)).toHaveLength(1);
+    const readFile = queue.slice(queue.indexOf("async readFile("), queue.indexOf("countFileRead,", queue.indexOf("async readFile(")));
+    expect(readFile).toContain(".storage.from(BUCKET).download(");
+    expect(readFile).toMatch(/finally \{\s*if \(size > 0\) await countFileRead\(owner, size\);/);
   });
 });

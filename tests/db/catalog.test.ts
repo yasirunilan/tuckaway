@@ -402,6 +402,9 @@ describe("the rest of the schema", () => {
     "claim_jobs",
     "cleanup_account_key",
     "complete_enrich_job",
+    // USE-108: the worker's file reads, for the egress estimate, one account
+    // a call (tests/db/capacity.test.ts).
+    "count_file_read",
     "create_capture_token",
     "fail_job",
     "finish_embed_job",
@@ -461,22 +464,19 @@ describe("the rest of the schema", () => {
   });
 
   // USE-101: the account's space for files, held where storage records every
-  // file it keeps (tests/db/file-limit.test.ts). USE-108: the cycle's count
-  // of stored image bytes, added after each write (tests/db/capacity.test.ts).
-  // The storage service's own triggers on the table are its business and not
-  // listed.
-  it("has exactly the reviewed triggers of ours on storage's files", async () => {
+  // file it keeps (tests/db/file-limit.test.ts). The storage service's own
+  // triggers on the table are its business and not listed. USE-108 counts
+  // egress where Supabase sends bytes, never on a write to storage, so no
+  // capacity trigger belongs here (QA round 2 on PR #141;
+  // tests/db/capacity.test.ts).
+  it("has exactly the reviewed trigger of ours on storage's files", async () => {
     const triggers = await sql`
       select t.tgname as name, p.oid::regprocedure::text as function, pg_get_triggerdef(t.oid) as definition
       from pg_trigger t join pg_proc p on p.oid = t.tgfoid join pg_namespace n on n.oid = p.pronamespace
       where t.tgrelid = 'storage.objects'::regclass and not t.tgisinternal and n.nspname not in ('storage')
       order by 1`;
-    expect(triggers.map((row) => ({ name: row.name, function: row.function }))).toEqual([
-      { name: "items_capacity_count", function: "private.capacity_count_stored()" },
-      { name: "items_file_limit", function: "private.file_limit_check()" },
-    ]);
-    expect(triggers[0].definition).toContain("AFTER INSERT OR UPDATE OF metadata, bucket_id ON storage.objects FOR EACH ROW WHEN ((new.bucket_id = 'items'::text))");
-    expect(triggers[1].definition).toContain("BEFORE INSERT OR UPDATE OF metadata, name, bucket_id ON storage.objects FOR EACH ROW WHEN ((new.bucket_id = 'items'::text))");
+    expect(triggers.map((row) => ({ name: row.name, function: row.function }))).toEqual([{ name: "items_file_limit", function: "private.file_limit_check()" }]);
+    expect(triggers[0].definition).toContain("BEFORE INSERT OR UPDATE OF metadata, name, bucket_id ON storage.objects FOR EACH ROW WHEN ((new.bucket_id = 'items'::text))");
   });
 
   // USE-101: no S3 multipart upload into the items bucket, whose parts no limit could count.

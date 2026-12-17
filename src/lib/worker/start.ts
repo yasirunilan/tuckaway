@@ -30,7 +30,7 @@ export type StartOptions = {
 export async function startWorkerRun(options: StartOptions = {}): Promise<StartedRun> {
   const log = createWorkerLogger();
   try {
-    const queue = createQueue();
+    const queue = createQueue(undefined, { log });
     // Every run of the deployment also cleans stored images (USE-58), and
     // adds the vectors that items saved without one are missing (USE-51).
     return await runWorker(

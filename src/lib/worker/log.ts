@@ -50,7 +50,8 @@ export type LogFields = {
    * `error`, or `claim_failed` for the lane. For `orphan_sweep` (USE-28):
    * `ok`, `list_failed` or `owners_failed`. For `sign_up_sweep` (USE-106):
    * `ok`, `list_failed` or `remove_failed`. For `capacity` (USE-108): `ok`,
-   * `check_failed` or `setting_wrong`. Never a path, a size or a byte.
+   * `check_failed`, `setting_wrong`, or `count_failed` when the worker could
+   * not count a file read. Never a path, a size or a byte.
    */
   outcome?: string;
   errorCode?: string;
