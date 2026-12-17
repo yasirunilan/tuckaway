@@ -5,10 +5,10 @@ import { supabaseEnv } from "@/lib/supabase/env";
 
 // "Delete account" (USE-105): what each answer leads to, and the page's
 // words. The wording is the designer's, in docs/DESIGN.md "Delete your
-// account (USE-105)"; the words for the authenticator app's code are this
-// change's own, in that field's pattern (USE-49), and wait for the
-// designer's review. The page is src/app/(app)/delete-account/. Kept apart
-// from the server function, which may only export async functions.
+// account (USE-105)", with the designer's review of 17 December 2026 (the
+// authenticator app's words, and "Email me a code" just after an email-code
+// sign-in). The page is src/app/(app)/delete-account/. Kept apart from the
+// server function, which may only export async functions.
 
 export type Fetcher = (input: string, init: RequestInit) => Promise<Response>;
 
@@ -62,6 +62,17 @@ export function itemsLine(count: number | null): string {
 }
 
 export const CODE_TITLE = "Enter the code from your email";
+export const EMAIL_NAME = "“Your Tuckaway sign-in code”";
+
+/** View 2's paragraph, before and after the address; the address is page text in a `bdi`. */
+export function codeParagraph(authenticator: boolean): { before: string; after: string } {
+  return {
+    before: "We sent a 10-digit code to ",
+    after: authenticator
+      ? `, in an email called ${EMAIL_NAME}. It works for 10 minutes. Enter it, and the code your authenticator app shows now, to delete your account and everything in it.`
+      : `, in an email called ${EMAIL_NAME}. It works for 10 minutes. Enter it to delete your account and everything in it.`,
+  };
+}
 export const WARNING_LINE = "This can't be undone.";
 
 /** The answers to "Email me a code" that stay on the first view. */
@@ -74,10 +85,14 @@ export const SEND_PROBLEM_TEXT: Record<SendProblem, string> = {
   signed_out: "You've been signed out, so nothing was deleted. Sign in again to continue.",
 };
 
-/** What the code view shows after "Delete account": in the email code's field, the app code's field, or the error area. */
+/**
+ * What the code view shows after "Delete account": in the email code's
+ * field, the app code's field, or the error area. `emailCodeUsed`: the email
+ * code was right and is spent, so its field is emptied.
+ */
 export type DeleteProblem =
   | { place: "code"; kind: "error" | "notice"; text: string }
-  | { place: "app_code"; kind: "error" | "notice"; text: string }
+  | { place: "app_code"; kind: "error" | "notice"; text: string; emailCodeUsed?: true }
   | { place: "area"; text: string; signInAgain?: true };
 
 export const WRONG_CODE_TEXT = "That code is wrong or has expired. Your account wasn't deleted.";
@@ -88,8 +103,54 @@ export const OFFLINE_TEXT = "Couldn't delete your account. Nothing was deleted. 
 export const UNKNOWN_TEXT = "Couldn't reach Tuckaway, so it isn't known whether your account was deleted. When you're back online, reload this page to see.";
 export const APP_CODE_FORMAT_TEXT = "Enter the 6-digit code from your authenticator app.";
 // The email code was right and is used up by the time the app code is checked.
-export const APP_CODE_WRONG_TEXT = "That app code is wrong or has expired. Your account wasn't deleted. Send a new code, then try again with the code your app shows now.";
-export const APP_CODE_BUSY_TEXT = "Sign-in is busy right now, so your app code wasn't checked. Your account wasn't deleted. Wait a few minutes, send a new code, then try again.";
+export const APP_CODE_WRONG_TEXT =
+  "That app code is wrong or has expired. Your account wasn't deleted. The code from your email has now been used, so choose “Send a new code”, then enter the new email code and the code your app shows now.";
+export const APP_CODE_BUSY_TEXT =
+  "Sign-in is busy right now, so your app code wasn't checked. Your account wasn't deleted. The code from your email has now been used. Wait a few minutes, choose “Send a new code”, then enter the new email code and the code your app shows now.";
+
+// ---------------------------------------------------------------------------
+// "Email me a code" within a minute of signing in with an email code
+//
+// The sign-in service sends an address one code a minute, and the newest
+// one was spent on signing in. So the page stays on view 1 and counts down,
+// rather than say "We sent" of a code that was used (the designer's B2).
+// ---------------------------------------------------------------------------
+
+export const SIGNED_IN_JUST_NOW_TEXT =
+  "You signed in with a code from your email less than a minute ago, and a code works only once. You can ask for a new one when the wait ends. Nothing was deleted.";
+export const ASK_NOW_TEXT = "You can ask for a code now.";
+const SIGNED_IN_WAIT_MS = 60_000;
+
+/**
+ * When this session signed in with an email code, in milliseconds, from the
+ * access token's `amr` claim: the `otp` entry's time. Null when the session
+ * did not sign in with one (Google) or the token does not say.
+ */
+export function emailCodeSignedInAt(amr: unknown): number | null {
+  if (!Array.isArray(amr)) return null;
+  const times = amr
+    .filter((entry): entry is { method: unknown; timestamp: unknown } => typeof entry === "object" && entry !== null && (entry as { method?: unknown }).method === "otp")
+    .map((entry) => entry.timestamp)
+    .filter((time): time is number => typeof time === "number" && Number.isFinite(time) && time > 0);
+  return times.length === 0 ? null : Math.min(...times) * 1000;
+}
+
+/**
+ * Whether the press came less than a minute after an email-code sign-in.
+ * `ageAtLoad` is how long before the page was drawn that sign-in was, on the
+ * server's clock (as Settings reads it); the browser adds only the time since
+ * the page loaded, so its own clock being off does not matter.
+ */
+export function signedInJustNow(ageAtLoad: number | null, sinceLoad: number): boolean {
+  return ageAtLoad !== null && ageAtLoad + Math.max(0, sinceLoad) < SIGNED_IN_WAIT_MS;
+}
+
+/** "Email me a code", or its countdown as m:ss while the minute runs. */
+export function emailMeLabel(secondsLeft: number): string {
+  if (secondsLeft <= 0) return "Email me a code";
+  const whole = Math.ceil(secondsLeft);
+  return `Email me a code in ${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
+}
 
 // ---------------------------------------------------------------------------
 // The session check, asked before a code is sent and after a delete with no
@@ -119,7 +180,8 @@ export async function checkSession(fetcher: Fetcher, owner: string): Promise<Ses
 // "Email me a code"
 // ---------------------------------------------------------------------------
 
-export type SendAnswer = { sent: true; waitSeconds: number } | { sent: false; problem: SendProblem | "account_changed" };
+/** `withinMinute`: nothing new was sent, because a code went to the address less than a minute ago. */
+export type SendAnswer = { sent: true; waitSeconds: number; withinMinute?: true } | { sent: false; problem: SendProblem | "account_changed" };
 
 const WAIT_MESSAGE = /after (\d{1,3}) seconds?/;
 
@@ -131,8 +193,9 @@ const WAIT_MESSAGE = /after (\d{1,3}) seconds?/;
  *
  * Unlike the sign-in page, the reply is read: the address is the account's
  * own, shown on the page, so it tells no one anything new (threat 37). A
- * code sent less than a minute ago answers with the seconds left, which the
- * code view counts down. Never throws.
+ * code sent less than a minute ago answers `withinMinute` with the seconds
+ * left, which the page counts down: on view 1 when that code was the one
+ * this session signed in with, on the code view otherwise. Never throws.
  */
 export async function sendDeleteCode(
   email: string,
@@ -166,7 +229,7 @@ export async function sendDeleteCode(
     const body = await readJson(response);
     const seconds = body.error_code === "over_email_send_rate_limit" ? WAIT_MESSAGE.exec(String(body.msg ?? ""))?.[1] : undefined;
     // Within the minute: the code sent before is still the newest.
-    if (seconds !== undefined) return { sent: true, waitSeconds: Math.min(RESEND_WAIT_SECONDS, Number(seconds)) };
+    if (seconds !== undefined) return { sent: true, waitSeconds: Math.min(RESEND_WAIT_SECONDS, Number(seconds)), withinMinute: true };
     return { sent: false, problem: "busy" };
   }
   return { sent: false, problem: "server_error" };
@@ -247,9 +310,9 @@ export async function runDeleteAccount(deps: RunDeleteDeps): Promise<DeleteOutco
     case "app_format":
       return { place: "app_code", kind: "error", text: APP_CODE_FORMAT_TEXT };
     case "app_wrong":
-      return { place: "app_code", kind: "error", text: APP_CODE_WRONG_TEXT };
+      return { place: "app_code", kind: "error", text: APP_CODE_WRONG_TEXT, emailCodeUsed: true };
     case "app_busy":
-      return { place: "app_code", kind: "notice", text: APP_CODE_BUSY_TEXT };
+      return { place: "app_code", kind: "notice", text: APP_CODE_BUSY_TEXT, emailCodeUsed: true };
     case "account_changed":
       return "account_changed";
     case "signed_out":

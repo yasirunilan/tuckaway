@@ -9,10 +9,13 @@ import { TextField } from "@/components/text-field";
 import {
   AI_LINE,
   APP_CODE_FORMAT_TEXT,
+  ASK_NOW_TEXT,
   checkSession,
   CODE_LINE_END,
   CODE_TITLE,
+  codeParagraph,
   DELETE_ACCOUNT_PATH,
+  emailMeLabel,
   EXPORT_LINE,
   itemsLine,
   PAGE_PARAGRAPH,
@@ -21,6 +24,8 @@ import {
   SEND_PROBLEM_TEXT,
   sendDeleteCode,
   SIGN_IN_LINE,
+  SIGNED_IN_JUST_NOW_TEXT,
+  signedInJustNow,
   TOKENS_LINE,
   WARNING_LINE,
   WHEN_LINE,
@@ -53,6 +58,9 @@ const SECTION_LABEL = "border-b border-border pb-2 text-caps font-medium trackin
 const BUSY = "aria-disabled:bg-disabled aria-disabled:text-muted";
 /** Full width on a phone; from 768px as wide as the label plus 20px a side, side by side. */
 const PAIR = "md:w-auto! md:px-5";
+/** The error area: 12px below the line above. The buttons after it: 24px below that line, or 12px below a message in the area. */
+const AREA = "peer mt-3 empty:hidden";
+const BUTTONS = "mt-6 flex flex-col gap-3 peer-[:not(:empty)]:mt-3 md:flex-row";
 
 const fetcher = (input: string, init: RequestInit) => fetch(input, init);
 
@@ -76,6 +84,8 @@ type DeleteAccountScreenProps = {
   items: number | null;
   /** Whether the account has an authenticator app: deleting then asks for its code too. */
   authenticator: boolean;
+  /** How long before the page was drawn this session signed in with an email code, on the server's clock; null when it did not. */
+  emailSignInAge?: number | null;
   /** For tests: the view to start in. */
   initial?: { view: "code"; sentAt: number; waitSeconds?: number; deleting?: boolean; problem?: DeleteProblem };
 };
@@ -97,8 +107,10 @@ export function DeleteAccountScreen(props: DeleteAccountScreenProps) {
 
 type Sent = { at: number; waitSeconds: number };
 
-function DeleteAccount({ owner, email, items, authenticator, initial, onAccountChanged }: DeleteAccountScreenProps & { onAccountChanged(): void }) {
+function DeleteAccount({ owner, email, items, authenticator, emailSignInAge = null, initial, onAccountChanged }: DeleteAccountScreenProps & { onAccountChanged(): void }) {
   const [sent, setSent] = useState<Sent | null>(initial ? { at: initial.sentAt, waitSeconds: initial.waitSeconds ?? 60 } : null);
+  // "Email me a code" within a minute of an email-code sign-in: view 1 stays and counts down.
+  const [signInWait, setSignInWait] = useState<Sent | null>(null);
   const [sending, setSending] = useState(false);
   const [sendProblem, setSendProblem] = useState<SendProblem | null>(null);
   const [code, setCode] = useState("");
@@ -114,12 +126,19 @@ function DeleteAccount({ owner, email, items, authenticator, initial, onAccountC
   const appCodeField = useRef<HTMLInputElement>(null);
   const deleteButton = useRef<HTMLButtonElement>(null);
   const ids = { paragraph: useId() };
+  // When the page loaded, on the browser's clock: only the time since is added to the server's sign-in age.
+  const loadedAt = useRef<number | null>(null);
 
   useEffect(() => {
-    if (!sent) return;
+    loadedAt.current = Date.now();
+  }, []);
+
+  const counting = sent ?? signInWait;
+  useEffect(() => {
+    if (!counting) return;
     const timer = setInterval(() => setNow(Date.now()), 500);
     return () => clearInterval(timer);
-  }, [sent]);
+  }, [counting]);
 
   // While "Deleting…" shows, the top bar's links do nothing. The browser's own Back cannot be stopped.
   useEffect(() => {
@@ -139,7 +158,8 @@ function DeleteAccount({ owner, email, items, authenticator, initial, onAccountC
   useEffect(() => {
     if (!problem) return;
     if (problem.place === "code" && problem.kind === "error") codeField.current?.focus();
-    else if (problem.place === "app_code" && problem.kind === "error") appCodeField.current?.focus();
+    // A wrong or busy app code has used up the email code too; the next thing to type is a new app code.
+    else if (problem.place === "app_code") appCodeField.current?.focus();
     else {
       deleteButton.current?.focus();
       deleteButton.current?.scrollIntoView({ block: "nearest" });
@@ -147,17 +167,25 @@ function DeleteAccount({ owner, email, items, authenticator, initial, onAccountC
   }, [problem]);
 
   // Before the first tick the clock is unset, which counts as the full wait.
-  const elapsed = sent && now > sent.at ? Math.floor((now - sent.at) / 1000) : 0;
-  const secondsLeft = sent ? Math.max(0, sent.waitSeconds - elapsed) : 0;
+  const left = (wait: Sent | null) => (wait ? Math.max(0, wait.waitSeconds - (now > wait.at ? Math.floor((now - wait.at) / 1000) : 0)) : 0);
+  const secondsLeft = left(sent);
+  const signInWaitLeft = left(signInWait);
 
   async function send() {
-    if (working.current) return;
+    if (working.current || signInWaitLeft > 0) return;
+    const pressedAt = Date.now();
     working.current = true;
     setSending(true);
     setSendProblem(null);
+    setSignInWait(null);
     const answer = await sendDeleteCode(email ?? "", owner);
     working.current = false;
     setSending(false);
+    if (answer.sent && answer.withinMinute && !sent && signedInJustNow(emailSignInAge, pressedAt - (loadedAt.current ?? pressedAt))) {
+      // The newest code is the one this session signed in with, and it is spent.
+      setSignInWait({ at: Date.now(), waitSeconds: answer.waitSeconds });
+      return;
+    }
     if (answer.sent) {
       // A new code: what was typed for the last one, and its answer, go.
       setSent({ at: Date.now(), waitSeconds: answer.waitSeconds });
@@ -203,6 +231,8 @@ function DeleteAccount({ owner, email, items, authenticator, initial, onAccountC
       return;
     }
     selectNext.current = true;
+    // The email code was right and is spent: it can't be used again.
+    if (outcome.place === "app_code" && outcome.emailCodeUsed) setCode("");
     setProblem(outcome);
   }
 
@@ -246,18 +276,33 @@ function DeleteAccount({ owner, email, items, authenticator, initial, onAccountC
           {CODE_LINE_END}
         </p>
         {/* Always present, so a screen reader announces a problem when it appears. */}
-        <div role="alert" className="mt-3 empty:hidden">
+        <div role="alert" className={AREA}>
           {sendProblem ? <Problem text={SEND_PROBLEM_TEXT[sendProblem]} signInAgain={sendProblem === "signed_out"} /> : null}
+          {signInWait ? (
+            <p className="flex items-start gap-2 text-label text-foreground">
+              <InfoIcon className="mt-0.5" />
+              <span>{SIGNED_IN_JUST_NOW_TEXT}</span>
+            </p>
+          ) : null}
         </div>
-        <div className="mt-6 flex flex-col gap-3 md:flex-row">
-          {/* Not the danger colour: sending a code deletes nothing. */}
-          <Button variant="primary" onClick={() => void send()} aria-disabled={sending || undefined} className={`${BUSY} ${PAIR}`}>
-            {sending ? "Sending…" : "Email me a code"}
+        <div className={BUTTONS}>
+          {/* Not the danger colour: sending a code deletes nothing. Tabular figures, so the countdown does not jitter. */}
+          <Button
+            variant="primary"
+            onClick={() => void send()}
+            aria-disabled={sending || signInWaitLeft > 0 || undefined}
+            className={`tabular-nums ${BUSY} ${PAIR}`}
+          >
+            {sending ? "Sending…" : emailMeLabel(signInWaitLeft)}
           </Button>
           <Link href="/settings" prefetch={false} className={`${BUTTON_LINK.outlined} ${PAIR}`}>
             Cancel
           </Link>
         </div>
+        {/* Said once, when the wait ends. The ticking label itself is not announced. */}
+        <p role="status" className="sr-only">
+          {signInWait && signInWaitLeft === 0 && !sending ? ASK_NOW_TEXT : ""}
+        </p>
       </div>
     );
   }
@@ -266,14 +311,17 @@ function DeleteAccount({ owner, email, items, authenticator, initial, onAccountC
   const codeProblem = fieldProblem("code");
   const appCodeProblem = fieldProblem("app_code");
   const areaProblem = problem?.place === "area" ? problem : null;
-  const describedBy = (id: string, field: { text: string } | null) => [ids.paragraph, field ? `${id}-note` : null].filter(Boolean).join(" ");
+  // The note first, so a screen reader hears an error before the paragraph.
+  const describedBy = (id: string, field: { text: string } | null) => [field ? `${id}-note` : null, ids.paragraph].filter(Boolean).join(" ");
+  const paragraph = codeParagraph(authenticator);
 
   return (
     <div className="px-4 md:px-0">
       <h1 className="mt-6 font-serif text-heading font-medium">{CODE_TITLE}</h1>
       <p id={ids.paragraph} className="mt-3 text-body-sm">
-        We sent a 10-digit code to {email ? <bdi className="wrap-anywhere">{email}</bdi> : "your email"}. It works for 10 minutes. Enter it to delete your account and everything in
-        it.
+        {paragraph.before}
+        {email ? <bdi className="wrap-anywhere">{email}</bdi> : "your email"}
+        {paragraph.after}
       </p>
       <div className="mt-4">
         <TextField
@@ -327,11 +375,11 @@ function DeleteAccount({ owner, email, items, authenticator, initial, onAccountC
         <WarningIcon size={20} />
         <span>{WARNING_LINE}</span>
       </p>
-      <div role="alert" className="mt-3 empty:hidden">
+      <div role="alert" className={AREA}>
         {areaProblem ? <Problem text={areaProblem.text} signInAgain={areaProblem.signInAgain === true} /> : null}
         {sendProblem ? <Problem text={SEND_PROBLEM_TEXT[sendProblem]} signInAgain={sendProblem === "signed_out"} /> : null}
       </div>
-      <div className="mt-6 flex flex-col gap-3 md:flex-row md:flex-wrap">
+      <div className={`${BUTTONS} md:flex-wrap`}>
         <Button ref={deleteButton} variant="danger" onClick={() => void confirm()} aria-disabled={deleting || undefined} className={`${BUSY} ${PAIR}`}>
           {deleting ? "Deleting…" : "Delete account"}
         </Button>

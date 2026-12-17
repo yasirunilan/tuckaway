@@ -5,7 +5,7 @@
 --     tables that do not cascade from auth.users
 --   * private.delete_account_now: the one deletion, for both paths below
 --   * public.delete_own_account: the person's own path, from the app, with
---     their own session and an email code from the last 10 minutes
+--     a session an email code opened within the last minute
 --   * private.delete_account: the owner's path, from the SQL Editor, for a
 --     request sent by email (README, "Deleting an account")
 --   * public.remove_unclaimed_sign_up: as in 20261216100000_sign_ups.sql, and
@@ -164,11 +164,18 @@ revoke all on function private.delete_account_now(uuid) from public, anon, authe
 --     with an authenticator app, one that has given the app's code. The
 --     Data API's pre-request refuses the others before this runs; the check
 --     here holds without it;
---   * an access token whose `amr` claim holds an email code (`otp`) given in
---     the last 10 minutes. The claim is signed with the token. A Google
---     sign-in (`oauth`) does not count (the owner's decision of 16 December
---     2026), nor does an older code, and a claim in any other shape is
---     `too_old`, never an error.
+--   * a session opened by an email code within the last minute: the access
+--     token's `amr` claim holds an email code (`otp`) given in the last 60
+--     seconds, and the session's own row in auth.sessions was made in the
+--     last 60 seconds. The app's server function opens such a session with
+--     the code the person has just typed, seconds before it calls. The
+--     session a browser keeps from signing in is a minute old soon after,
+--     so it cannot delete through the Data API without a new code (QA's
+--     finding on USE-105). The claim is signed with the token; the row is
+--     the service's own record of when the session began, which a refresh
+--     does not move. A Google sign-in (`oauth`) does not count (the owner's
+--     decision of 16 December 2026), nor does an older code, and a claim
+--     in any other shape is `too_old`, never an error.
 --
 -- Answers `deleted`, `too_old` or `not_found`.
 -- ---------------------------------------------------------------------------
@@ -180,7 +187,9 @@ set search_path = ''
 as $$
 declare
   v_user uuid := auth.uid();
-  v_amr jsonb := auth.jwt() -> 'amr';
+  v_claims jsonb := coalesce(auth.jwt(), '{}'::jsonb);
+  v_amr jsonb := v_claims -> 'amr';
+  v_session text := coalesce(v_claims ->> 'session_id', '');
 begin
   if v_user is null or not guard.request_allowed() then
     raise exception 'delete_own_account: not allowed' using errcode = '42501';
@@ -190,7 +199,18 @@ begin
         where pg_catalog.jsonb_typeof(a) = 'object'
           and a ->> 'method' = 'otp'
           and pg_catalog.jsonb_typeof(a -> 'timestamp') = 'number'
-          and (a ->> 'timestamp')::numeric >= extract(epoch from pg_catalog.now()) - 600) then
+          and (a ->> 'timestamp')::numeric >= extract(epoch from pg_catalog.now()) - 60) then
+    return 'too_old';
+  end if;
+  -- Its own statement, so the uuid cast never runs on a session id of another shape.
+  if v_session !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
+    return 'too_old';
+  end if;
+  if not exists (
+       select 1 from auth.sessions s
+        where s.id = v_session::uuid
+          and s.user_id = v_user
+          and s.created_at >= pg_catalog.now() - interval '60 seconds') then
     return 'too_old';
   end if;
   return private.delete_account_now(v_user);

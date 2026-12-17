@@ -14,7 +14,7 @@ import { totp } from "./totp";
 
 // USE-105: a person deletes their own account (decision 139, threats 92,
 // 233 and 234). public.delete_own_account() takes no argument, needs a
-// session that gave an email code in the last 10 minutes, and deletes the
+// session an email code opened within the last minute, and deletes the
 // account and every row of it in one transaction, in the worker's lock
 // order; its files go with the USE-89 sweep.
 //
@@ -167,8 +167,9 @@ describe("deleting an account leaves every other account as it was", () => {
     expect(await auditEntriesOf(deleter.id, deleter.email)).toBeGreaterThan(0);
     expect(keptAudit).toBeGreaterThan(0);
 
-    // Through the Data API, with the deleter's own session from a code a moment ago.
-    const { data, error } = await deleter.client.rpc("delete_own_account");
+    // Through the Data API, with a session a code opened a moment ago, as the app's server function does.
+    const fresh = await signInWithCode(deleter.email);
+    const { data, error } = await fresh.rpc("delete_own_account");
     expect(error).toBeNull();
     expect(data).toBe("deleted");
 
@@ -265,10 +266,13 @@ describe("who can delete", () => {
     expect(claims.amr).toEqual([{ method: "otp", timestamp: expect.any(Number) }]);
   });
 
-  describe("needs an email code from the last 10 minutes", () => {
+  describe("needs an email code from the last minute", () => {
     const now = () => Math.floor(Date.now() / 1000);
     const cases: [string, unknown][] = [
       ["a code 11 minutes old", [{ method: "otp", timestamp: now() - 660 }]],
+      // QA's finding on USE-105: the browser's own session, 8 minutes after signing in with a code.
+      ["a code 8 minutes old", [{ method: "otp", timestamp: now() - 480 }]],
+      ["a code 2 minutes old", [{ method: "otp", timestamp: now() - 120 }]],
       ["a Google sign-in only", [{ method: "oauth", timestamp: now() }]],
       ["an app code only", [{ method: "totp", timestamp: now() }]],
       ["no amr", null],
@@ -283,6 +287,28 @@ describe("who can delete", () => {
       expect(await deleteAs(sql, claims)).toBe("too_old");
       expect(await rowsOf(a!.id)).toEqual(before);
     });
+  });
+
+  it("refuses a session opened 8 minutes ago, even with a sign-in code from a moment ago in its token, and deletes with a new one", async () => {
+    const email = `delete-old-session-${randomUUID()}@example.test`;
+    const id = await createAccount(email);
+    try {
+      const client = await signInWithCode(email);
+      const claims = await claimsOf(client);
+      // The code in the token is fresh: only the session's own age refuses it.
+      expect(Math.floor(Date.now() / 1000) - (claims.amr as { timestamp: number }[])[0].timestamp).toBeLessThan(30);
+      await sql`update auth.sessions set created_at = now() - interval '8 minutes' where id = ${claims.session_id}`;
+      const before = await rowsOf(id);
+      expect((await client.rpc("delete_own_account")).data).toBe("too_old");
+      expect(await deleteAs(sql, claims)).toBe("too_old");
+      expect(await rowsOf(id)).toEqual(before);
+
+      // A session opened by a new code a moment ago deletes, so the refusal is the session's age.
+      expect((await (await signInWithCode(email)).rpc("delete_own_account")).data).toBe("deleted");
+      expect(await leftOf(id)).toEqual({});
+    } finally {
+      await deleteAccount(id);
+    }
   });
 
   it("refuses an ended session", async () => {

@@ -31,8 +31,8 @@ import type { DeleteAccountError, DeleteAccountResult } from "./delete-state";
 //    session, as the app-code step of sign-in does: the database lets only
 //    a session that has given both reach anything (USE-49).
 // 5. public.delete_own_account(), with that session. It takes no argument:
-//    the account is the session's. It checks again that the session gave an
-//    email code in the last 10 minutes, then deletes the account and
+//    the account is the session's. It checks again that an email code
+//    opened the session within the last minute, then deletes the account and
 //    everything in it in one transaction, in the worker's lock order. A
 //    deadlock or serialization failure is tried once more (threat 92).
 // 6. Only after `deleted`: this browser's cookies are cleared, and a

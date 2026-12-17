@@ -3175,7 +3175,8 @@ After "Sign out everywhere", in the Account section, last on the page:
 | Answer to "Email me a code" | What shows |
 | -- | -- |
 | Sent | View 2 |
-| A code was sent less than a minute ago, from this page or another | View 2. "Send a new code" counts down what is left of the minute |
+| A code was sent less than a minute ago, and this session signed in with an email code (`amr` `otp`) less than 60 seconds before the press | View 1 stays. The primary button is `aria-disabled` and reads "Email me a code in 0:48", counting down as m:ss in tabular figures from the seconds the sign-in service gave, then "Email me a code"; focus stays on it. The error area shows an info line, not an error (16px info-circle icon, 8px gap, `label` in `foreground`, as the text field's info answer): "You signed in with a code from your email less than a minute ago, and a code works only once. You can ask for a new one when the wait ends. Nothing was deleted." When the wait ends, a polite status region says once: "You can ask for a code now." Pressing the button after the wait works as "Sent" and leads to view 2 |
+| A code was sent less than a minute ago in any other case (from another tab, or before a reload) | View 2. "Send a new code" counts down what is left of the minute. That code is still usable, so "We sent" is true |
 | The email service is busy, or the hour's emails are used up | Error area: "Couldn't send a code right now. Nothing was deleted. Wait a few minutes, then try again." |
 | No usable answer | "Couldn't send a code. Nothing was deleted. Check your connection and try again." |
 | A server error | "Couldn't send a code. Nothing was deleted. Something went wrong on our side. Try again." |
@@ -3187,7 +3188,7 @@ After "Sign out everywhere", in the Account section, last on the page:
 | Element | Measurement and style | Text |
 | -- | -- | -- |
 | Heading, the `h1` | 24px below the top bar | Enter the code from your email |
-| Paragraph | 12px below. `body-sm`, `foreground` | We sent a 10-digit code to {address}. It works for 10 minutes. Enter it to delete your account and everything in it. |
+| Paragraph | 12px below. `body-sm`, `foreground` | We sent a 10-digit code to {address}, in an email called “Your Tuckaway sign-in code”. It works for 10 minutes. Enter it to delete your account and everything in it. With the authenticator app: We sent a 10-digit code to {address}, in an email called “Your Tuckaway sign-in code”. It works for 10 minutes. Enter it, and the code your authenticator app shows now, to delete your account and everything in it. |
 | Code field | 16px below. USE-31's code field, unchanged in every rule: one field in the `code` style, spaces and invisible characters removed, no `maxlength`, `inputmode="numeric"`, `autocomplete="one-time-code"` | Label "10-digit code" |
 | Warning line | 16px below the field (or its error). 20px warning-triangle icon, 8px gap, `body-sm` weight 500, `foreground`, as the token warning | This can't be undone. |
 | Error area | Empty until a request fails. 12px above the danger button. An alert region | See view 2's answers |
@@ -3231,7 +3232,7 @@ After "Sign out everywhere", in the Account section, last on the page:
 
 * **Shown once, from a mark only the server can set.** Neither line comes from a parameter in the address. A link anyone can make must never show "Your account is deleted." (see assumption A6). It goes when "Send code" or "Continue with Google" is pressed, and a reload shows the plain page.
 * **Other tabs of this browser** follow the session signal to sign-in, without the line.
-* **Other devices** land on the plain sign-in page at their next request. They never show "You were signed out on this device.", whose second line ("check your capture tokens in Settings") would point to an account that no longer exists.
+* **Other devices** show USE-48's ended line at their next request. Signing in there finds no account.
 * **Signing in again with the same address** shows the sign-in code step's usual paragraph, and no code arrives. While sign-ups are open, "Create an account" makes a new, empty account (USE-106).
 
 ### 4. The deletion email
@@ -3267,7 +3268,7 @@ You can delete your Tuckaway account and everything in it yourself, from the app
 1. Sign in at app.usetuckaway.com, or open the Tuckaway app.
 2. Open Settings, and choose "Delete account" at the end of the page.
 3. If you want a copy, choose "Download everything" first.
-4. Choose "Email me a code", then enter the code from your email and choose "Delete account".
+4. Choose “Email me a code”, then enter the code from your email and choose “Delete account”. The code comes in an email called “Your Tuckaway sign-in code”. If you use an authenticator app, enter the code it shows too.
 
 [Go to Delete account]  → https://app.usetuckaway.com/delete-account
 
@@ -3286,7 +3287,7 @@ Email hello@usetuckaway.com from the address your account uses, and ask us to de
 ### 6. Focus and announcements
 
 * **Arriving** (view 1): focus goes where the app's pages put it. The `h1` is the first thing after the top bar.
-* **View 2 appearing:** focus goes to the code field (the keyboard comes up). The field is described by the paragraph, so a screen reader hears "10-digit code", then "We sent a 10-digit code to … Enter it to delete your account and everything in it."
+* **View 2 appearing:** focus goes to the code field (the keyboard comes up). The field is described by the paragraph, so a screen reader hears "10-digit code", then "We sent a 10-digit code to … Enter it to delete your account and everything in it." With an error or a notice, the field is described by that note first, then the paragraph.
 * **Errors and the busy notice** are announced from the alert regions, as on sign-in. Focus goes as in the answer tables. If a message pushes the button out of view, the page scrolls so the button is in view.
 * **"You can send a new code now."** is said once, when the wait ends, as on sign-in.
 * **The done line and the unconfirmed line** go in sign-in's polite status region and are announced once.
@@ -3320,19 +3321,26 @@ Email hello@usetuckaway.com from the address your account uses, and ask us to de
 * **A5.** An account with the authenticator app on needs only the email code here. The session already passed both codes to reach Settings. If the architect wants the app code too, it is a second field on view 2, in USE-49's app code field.
 * **A6.** The done line comes from a one-time mark the server sets with the sign-out, as USE-48's ended marker is, never from a query parameter.
 * **A7.** The page is drawn with the address, the item count (`my_limits().items`, or none), and whether backups are kept and for how many days.
-* **A8.** Deleting signs out every session. Other devices reach the plain sign-in page, without the ended line.
+* **A8.** Deleting signs out every session. Other devices show USE-48's ended line at their next request (approved by the designer on 17 December 2026; see "As built").
 * **A9.** The email path for people who can't sign in follows USE-118's identity check: act only on a request sent from the account's own address, and confirm it by replying to that address.
 
-### As built (USE-105), awaiting the designer's review
+### As built (USE-105), reviewed by the designer
 
-The developer's notes on where the build follows the assumptions above in a form the design left open. Each is for the designer to confirm or change.
+Where the build follows the assumptions above in a form the design left open. The designer approved all five on 17 December 2026 (USE-105, comment 27fb96eb), with the words below.
 
 * **A1 and A2.** "Email me a code" is sent from the browser, as on sign-in (threat 145), after the session check; the sign-in service's reply is read, since the address is the account's own. "Delete account" is one server function that checks the code and deletes.
-* **A4: the sign-in email.** The code comes in the sign-in email; the sign-in service has one template for every emailed code. Section 4's email is not built.
-* **A5: the app code is asked for too.** The database lets a session that has given only the email code reach nothing on an account with an authenticator app (USE-49), and the architect's plan keeps that rule for the deletion. So view 2 has a second field, below the code field, in USE-49's field style, labelled "6-digit code from your authenticator app". Its words: "Enter the 6-digit code from your authenticator app." (format); "That app code is wrong or has expired. Your account wasn't deleted. Send a new code, then try again with the code your app shows now." (wrong: the email code is used up by then); "Sign-in is busy right now, so your app code wasn't checked. Your account wasn't deleted. Wait a few minutes, send a new code, then try again." (busy). Focus goes to that field after a wrong or badly shaped app code.
+* **A1, within the minute of an email-code sign-in.** When the sign-in service answers "within the minute" and this session signed in with an email code less than 60 seconds before the press, view 1 stays, with the countdown on "Email me a code" and the info line, as in view 1's answer table. The sign-in time is the session's `amr` `otp` time, measured on the server's clock: the page is drawn with how long ago that was, and the browser adds the time since. Any other "within the minute" goes to view 2, as before.
+* **A4: the sign-in email.** The code comes in the sign-in email; the sign-in service has one template for every emailed code. Section 4's email is not built. View 2's paragraph names the email: “Your Tuckaway sign-in code”, and so does step 4 of the public page.
+* **A5: the app code is asked for too.** The database lets a session that has given only the email code reach nothing on an account with an authenticator app (USE-49), and the architect's plan keeps that rule for the deletion. So view 2 has a second field, below the code field, in USE-49's field style, labelled "6-digit code from your authenticator app", and its paragraph asks for both codes. Its words:
+  * format: "Enter the 6-digit code from your authenticator app."
+  * wrong (the email code is used up by then): "That app code is wrong or has expired. Your account wasn't deleted. The code from your email has now been used, so choose “Send a new code”, then enter the new email code and the code your app shows now."
+  * busy (the email code is used up too): "Sign-in is busy right now, so your app code wasn't checked. Your account wasn't deleted. The code from your email has now been used. Wait a few minutes, choose “Send a new code”, then enter the new email code and the code your app shows now."
+
+  After a wrong or busy app code the email code field is emptied, since that code can't be used again, and focus goes to the app code field. After a badly shaped app code, focus goes there too.
 * **A6: the marks.** The done line is a short-lived cookie set by the server function's reply. The unconfirmed line is the same cookie with another value, set by the page's own script after its session check; no address can set either.
-* **A7: backups.** The backups line is not shown: no deployment keeps backups yet (USE-47).
-* **A8: other devices.** Other devices show USE-48's ended line ("You were signed out on this device."), not the plain page. The proxy cannot tell an ended session from a deleted account once the access token's hour has passed, and that marker is also what clears the device's import records (threat 106).
+* **A7: backups.** The backups line is not shown: no deployment keeps backups yet (USE-47). When USE-47 turns backups on, the line returns on view 1 and on the public page.
+* **A8: other devices.** Other devices show USE-48's ended line ("You were signed out on this device."), not the plain page; its second line is still true and does no harm. The proxy cannot tell an ended session from a deleted account once the access token's hour has passed, and that marker is also what clears the device's import records (threat 106).
+* **Spacing.** The error area sits 12px above the primary or danger button, in both views; with the area empty, the button keeps its 24px.
 
 ## Export (USE-46)
 

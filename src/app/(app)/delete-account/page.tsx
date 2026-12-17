@@ -3,7 +3,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 
-import { DELETE_ACCOUNT_PATH } from "@/lib/account/delete-state";
+import { DELETE_ACCOUNT_PATH, emailCodeSignedInAt } from "@/lib/account/delete-state";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { readSecondStepStatus } from "@/lib/auth/second-step-read";
 import { requireUser } from "@/lib/auth/session";
@@ -33,8 +33,10 @@ export default function DeleteAccountPage() {
 }
 
 // Read for each request and never cached. The page is drawn with the
-// account's address, its item count and whether it has an authenticator app
-// (docs/DESIGN.md "Delete your account", A7). Nothing is deleted from here:
+// account's address, its item count, whether it has an authenticator app
+// (docs/DESIGN.md "Delete your account", A7), and how long ago this session
+// signed in with an email code, on this server's clock, for "Email me a
+// code" in the minute after (the designer's B2). Nothing is deleted from here:
 // that is the server function `deleteAccount`, which checks a new code.
 async function DeleteAccount() {
   // A capture token never reaches a session's page, even beside a cookie.
@@ -57,7 +59,14 @@ async function DeleteAccount() {
         email={typeof email === "string" && email.length > 0 ? email : null}
         items={limits?.items ?? null}
         authenticator={secondStep?.on ?? false}
+        emailSignInAge={emailSignInAge(claims.data?.claims.amr)}
       />
     </>
   );
+}
+
+/** How long ago this session signed in with an email code, on this server's clock, or null when it did not. */
+function emailSignInAge(amr: unknown): number | null {
+  const at = emailCodeSignedInAt(amr);
+  return at === null ? null : Math.max(0, Date.now() - at);
 }

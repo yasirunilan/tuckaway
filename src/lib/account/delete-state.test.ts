@@ -8,13 +8,18 @@ import {
   APP_CODE_FORMAT_TEXT,
   APP_CODE_WRONG_TEXT,
   BUSY_TEXT,
+  codeParagraph,
+  emailCodeSignedInAt,
+  emailMeLabel,
   itemsLine,
   OFFLINE_TEXT,
   runDeleteAccount,
   SEND_PROBLEM_TEXT,
   sendDeleteCode,
   SERVER_ERROR_TEXT,
+  SIGNED_IN_JUST_NOW_TEXT,
   SIGNED_OUT_TEXT,
+  signedInJustNow,
   UNKNOWN_TEXT,
   WRONG_CODE_TEXT,
   type DeleteAccountResult,
@@ -83,7 +88,7 @@ describe("Email me a code", () => {
 
   it("within the minute, goes on to the code with the seconds the service says are left", async () => {
     const { fetcher } = service(status(200), status(429, { code: 429, error_code: "over_email_send_rate_limit", msg: "For security purposes, you can only request this after 42 seconds." }));
-    expect(await sendDeleteCode(EMAIL, OWNER, { fetcher })).toEqual({ sent: true, waitSeconds: 42 });
+    expect(await sendDeleteCode(EMAIL, OWNER, { fetcher })).toEqual({ sent: true, waitSeconds: 42, withinMinute: true });
   });
 
   it.each([
@@ -158,8 +163,8 @@ describe("Delete account", () => {
     ["wrong", { place: "code", kind: "error", text: WRONG_CODE_TEXT }],
     ["busy", { place: "code", kind: "notice", text: BUSY_TEXT }],
     ["app_format", { place: "app_code", kind: "error", text: APP_CODE_FORMAT_TEXT }],
-    ["app_wrong", { place: "app_code", kind: "error", text: APP_CODE_WRONG_TEXT }],
-    ["app_busy", { place: "app_code", kind: "notice", text: APP_CODE_BUSY_TEXT }],
+    ["app_wrong", { place: "app_code", kind: "error", text: APP_CODE_WRONG_TEXT, emailCodeUsed: true }],
+    ["app_busy", { place: "app_code", kind: "notice", text: APP_CODE_BUSY_TEXT, emailCodeUsed: true }],
     ["signed_out", { place: "area", text: SIGNED_OUT_TEXT, signInAgain: true }],
     ["failed", { place: "area", text: SERVER_ERROR_TEXT }],
   ] as const)("`%s` stays on the page, and nothing is cleared", async (error, shown) => {
@@ -204,9 +209,63 @@ describe("Delete account", () => {
   });
 
   it("every failure says the account wasn't deleted, or that it isn't known", () => {
-    for (const text of [WRONG_CODE_TEXT, BUSY_TEXT, SERVER_ERROR_TEXT, SIGNED_OUT_TEXT, OFFLINE_TEXT, APP_CODE_WRONG_TEXT, APP_CODE_BUSY_TEXT]) {
+    for (const text of [WRONG_CODE_TEXT, BUSY_TEXT, SERVER_ERROR_TEXT, SIGNED_OUT_TEXT, OFFLINE_TEXT, APP_CODE_WRONG_TEXT, APP_CODE_BUSY_TEXT, SIGNED_IN_JUST_NOW_TEXT]) {
       expect(text).toMatch(/your account wasn't deleted\.|nothing was deleted\./i);
     }
     expect(UNKNOWN_TEXT).toContain("it isn't known whether your account was deleted");
+  });
+});
+
+describe("the designer's words (USE-105 review, 17 December 2026)", () => {
+  it("say why a new code is needed after a wrong or busy app code, with curly quotes", () => {
+    expect(APP_CODE_WRONG_TEXT).toBe(
+      "That app code is wrong or has expired. Your account wasn't deleted. The code from your email has now been used, so choose \u201cSend a new code\u201d, then enter the new email code and the code your app shows now.",
+    );
+    expect(APP_CODE_BUSY_TEXT).toBe(
+      "Sign-in is busy right now, so your app code wasn't checked. Your account wasn't deleted. The code from your email has now been used. Wait a few minutes, choose \u201cSend a new code\u201d, then enter the new email code and the code your app shows now.",
+    );
+  });
+
+  it("name the email in view 2's paragraph, and ask for both codes with the authenticator app", () => {
+    const text = (app: boolean) => `${codeParagraph(app).before}${EMAIL}${codeParagraph(app).after}`;
+    expect(text(false)).toBe(`We sent a 10-digit code to ${EMAIL}, in an email called \u201cYour Tuckaway sign-in code\u201d. It works for 10 minutes. Enter it to delete your account and everything in it.`);
+    expect(text(true)).toBe(
+      `We sent a 10-digit code to ${EMAIL}, in an email called \u201cYour Tuckaway sign-in code\u201d. It works for 10 minutes. Enter it, and the code your authenticator app shows now, to delete your account and everything in it.`,
+    );
+  });
+});
+
+describe("Email me a code within a minute of an email-code sign-in", () => {
+  it("reads the email code's sign-in time from the amr claim, and nothing else", () => {
+    expect(emailCodeSignedInAt([{ method: "otp", timestamp: 1_800_000_000 }])).toBe(1_800_000_000_000);
+    // The app code comes later; the email code's time is the sign-in.
+    expect(emailCodeSignedInAt([{ method: "totp", timestamp: 1_800_000_030 }, { method: "otp", timestamp: 1_800_000_000 }])).toBe(1_800_000_000_000);
+    for (const amr of [[{ method: "oauth", timestamp: 1_800_000_000 }], [{ method: "otp", timestamp: "1800000000" }], [{ method: "otp" }], "otp", null, undefined, [null, 1]]) {
+      expect(emailCodeSignedInAt(amr), JSON.stringify(amr)).toBeNull();
+    }
+  });
+
+  it("is just now for less than 60 seconds, counting the server's age and the time since the page loaded", () => {
+    expect(signedInJustNow(10_000, 0)).toBe(true);
+    expect(signedInJustNow(10_000, 49_999)).toBe(true);
+    expect(signedInJustNow(10_000, 50_000)).toBe(false);
+    expect(signedInJustNow(61_000, 0)).toBe(false);
+    // A Google sign-in, or a token that does not say.
+    expect(signedInJustNow(null, 0)).toBe(false);
+    // A browser clock that went backwards adds nothing.
+    expect(signedInJustNow(10_000, -100_000)).toBe(true);
+  });
+
+  it("counts down on the button as m:ss, then reads Email me a code", () => {
+    expect(emailMeLabel(48)).toBe("Email me a code in 0:48");
+    expect(emailMeLabel(60)).toBe("Email me a code in 1:00");
+    expect(emailMeLabel(5)).toBe("Email me a code in 0:05");
+    expect(emailMeLabel(0)).toBe("Email me a code");
+  });
+
+  it("says why there is a wait, in the designer's words", () => {
+    expect(SIGNED_IN_JUST_NOW_TEXT).toBe(
+      "You signed in with a code from your email less than a minute ago, and a code works only once. You can ask for a new one when the wait ends. Nothing was deleted.",
+    );
   });
 });

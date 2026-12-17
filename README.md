@@ -1009,25 +1009,37 @@ Newest first.
 
 ### USE-105: a person can delete their own account from Settings
 
-The migration is `20261216160000_delete_account.sql`. It adds `public.delete_own_account()` for signed-in people, `private.delete_account(email)` for you in SQL Editor, and makes the removal of unclaimed sign-ups clear their sign-in log entries too. It changes no table. The app in this pull request needs it: until it is pushed, "Delete account" answers "Couldn't delete your account. Nothing was deleted." and deletes nothing.
+The migration is `20261216160000_delete_account.sql`. It adds `public.delete_own_account()` for signed-in people, `private.delete_account(email)` for you in SQL Editor, and makes the removal of unclaimed sign-ups clear their sign-in log entries too. It changes no table. **Merge first, then push from `main`.** Both orders are safe:
 
-1. **Check, in SQL Editor, that the database owner may delete from the sign-in tables** (read-only):
+- **Merged first:** until the push, the new app's "Delete account" answers "Couldn't delete your account. Nothing was deleted." and leaves the account and its session as they were (QA tried this on 17 December 2026). Nothing else in the app uses the migration.
+- **Pushed first:** the running app is not affected. The migration changes no table, and the app before the merge calls none of what it adds.
+
+1. **Check, in SQL Editor, that the database owner may delete from the sign-in tables** (read-only). The coordinator has already run this on the hosted project, so you can skip it; it is here to run again if Supabase changes:
    ```sql
    select has_table_privilege('postgres', 'auth.users', 'DELETE'),
           has_table_privilege('postgres', 'auth.flow_state', 'DELETE'),
           has_table_privilege('postgres', 'auth.audit_log_entries', 'DELETE');
    ```
    All three must be `t`. If one is not, stop and tell the team: deletion would fail, deleting nothing.
-2. **Push the migration**: `pnpm exec supabase db push --remote`, then deploy.
-3. **Try it once**: make a throwaway account with `pnpm owner:create` and a made-up address you can read, sign in as it, open Settings, "Delete account", and enter the code. Then, in SQL Editor, with that address:
-   ```sql
-   select (select count(*) from auth.users where lower(email) = lower('throwaway@example.com')) as accounts,
-          (select count(*) from auth.audit_log_entries
-            where lower(payload ->> 'actor_username') = lower('throwaway@example.com')
-               or lower(payload -> 'traits' ->> 'user_email') = lower('throwaway@example.com')) as log_entries;
+2. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
+3. **Push, from `main`,** in the repository's folder on your computer. Run the first line, then the second:
+   ```sh
+   git fetch origin && git switch main && git pull --ff-only && pnpm install
+   pnpm exec supabase db push --remote
    ```
-   Both must be 0.
-4. **Publish the public page** with the privacy policy (USE-99), and give its address to the Play listing.
+   It asks for the database password and should list exactly one migration to apply, `20261216160000_delete_account.sql`. Then answer yes.
+   - If it lists any other migration, answer no and tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
+   - If it stops with anything else, tell the team.
+4. **Try it once, with a real inbox you control.** The code comes by email, so the address must be one whose mail you can read, such as a second address of your own or a `+delete` variant of yours if your mail provider supports it (for example `you+delete@yourdomain`); a made-up address gets no email. Make a throwaway account for it with `pnpm owner:create`, as under "On a hosted Supabase project" (the project URL and a secret key set in the shell for that one command), sign in as it, open Settings, "Delete account", "Email me a code", and enter the code. Then, in SQL Editor, put that address in place of `<the address>` in all three places:
+   ```sql
+   select (select count(*) from auth.users where lower(email) = lower('<the address>')) as accounts,
+          (select count(*) from auth.audit_log_entries
+            where lower(payload ->> 'actor_username') = lower('<the address>')
+               or lower(payload -> 'traits' ->> 'user_email') = lower('<the address>')) as log_entries;
+   ```
+   It reads counts only. Both must be 0. If either is not, tell the team.
+5. **The public page** is published with the privacy policy and the terms (USE-99), not with this change. Its text is in docs/DESIGN.md, "Delete your account (USE-105)", section 5. Give its address to the Play listing once it is live.
 
 ### USE-143: no readable copy of saved content is left in the database or storage
 
