@@ -15,9 +15,9 @@ const MAX_PATH_CHARS = 512;
  *   - the capture-token context asks it before it stores or looks a file
  *     up, with the user the database returned for the token;
  *   - the image route asks it (through `isOwnImagePath`) before it reads an
- *     item's picture for the browser, with the signed-in user (USE-130).
- *     That read is made with the user's own session, so storage's rule
- *     applies as well.
+ *     item's picture for the browser, with the signed-in user (USE-130), and
+ *     the image-read module asks it again before it reads the file with the
+ *     service key (USE-133), so no storage rule applies to that read.
  *
  * The database check on `items.file_path` refuses the same paths since
  * USE-30 (`tests/db/file-path.test.ts`). It guards what is stored; this

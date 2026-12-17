@@ -18,9 +18,16 @@ import { unreadableLine } from "./unreadable";
 
 // `GET /api/items/[id]/image`: one of the signed-in account's own pictures,
 // the only way a stored picture reaches a browser (USE-130, decision 118).
-// The file is read with the caller's own session, so row-level security
-// decides whether the item exists for them and storage's folder rule applies
-// as well. No link to storage is made, so none can be reused (threat 206).
+// No link to storage is made, so none can be reused (threat 206).
+//
+// Since USE-133 (decision 144, threat 239) storage sends no session a file,
+// so the file is read with the service key, in `read-own-image.ts` alone
+// (CLAUDE.md rule 2). The order below is what ties that read to one account,
+// and must not change: the request is counted with the caller's own client
+// first, so an account over its limits reads nothing (USE-116, and USE-166's
+// budget after it); the item is then read with the same client, so row-level
+// security decides whether it exists for them; and only a path that item
+// records, in the caller's own folder, is read.
 //
 // Since USE-140 the file is sealed with the account's own key, bound to the
 // item (decision 134). It is read whole, opened, and only then looked at: a
@@ -44,7 +51,12 @@ import { unreadableLine } from "./unreadable";
 export type ImageDeps = Pick<ItemsDeps, "authenticate" | "log" | "sessionEnded"> & {
   /** Count image units with the caller's own client (`take_image_request`). */
   takeImage: TakeImageRequest;
-  /** Read one of the caller's own files with their session. `path` has passed `isOwnImagePath`. */
+  /**
+   * Read one of the caller's own files (with the service key in the app).
+   * Called only after `takeImage` has let the request in and the caller's
+   * own item, read with their session, has given `path`, which has passed
+   * `isOwnImagePath`.
+   */
   readImage(who: Who, path: string, ifNoneMatch: string | null): Promise<OwnImage>;
   /**
    * The caller's own account key, read with their session and never made

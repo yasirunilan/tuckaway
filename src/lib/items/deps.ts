@@ -88,21 +88,15 @@ export async function loadFirstPage(): Promise<FirstPage> {
 export const itemDetailDeps: ItemDetailDeps = { ...itemsDeps, now: Date.now };
 
 /**
- * What the image route runs with in the app (USE-130). The file is read with
- * the session's own access token, never the service key. The token is the
- * one `authenticate` has just checked with getClaims() on the same cookies,
- * and is never logged.
+ * What the image route runs with in the app (USE-130). The count and the
+ * item are read with the session; since USE-133 the file is read with the
+ * service key, in `read-own-image.ts` alone, for the one path the route has
+ * just tied to the caller (CLAUDE.md rule 2, threat 239).
  */
 export const imageDeps: ImageDeps = {
   authenticate: itemsDeps.authenticate,
   takeImage: takeSessionImageRequest,
-  async readImage(who, path, ifNoneMatch) {
-    const { data } = await who.supabase.auth.getSession();
-    const accessToken = data.session?.access_token;
-    if (!accessToken) return "failed";
-    const { url, publishableKey } = supabaseEnv();
-    return readOwnImage({ storageUrl: url, publishableKey, accessToken, userId: who.userId, path, ifNoneMatch });
-  },
+  readImage: (who, path, ifNoneMatch) => readOwnImage({ storageUrl: supabaseEnv().url, userId: who.userId, path, ifNoneMatch }),
   // With the session's own client, never made: the same reader every read of sealed content uses.
   accountKey: (who) => readKeyOnce(who.supabase, who.userId)(),
   log: itemsDeps.log,

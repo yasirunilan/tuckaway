@@ -7,7 +7,7 @@ import { openAccountKey, type AccountKey } from "@/lib/crypto";
 import { headWords, ownWords, textWords } from "@/lib/search/fingerprints";
 import { TOKENIZER_VERSION } from "@/lib/search/words";
 
-import { admin, anon, createAccount, createUserWithData, deleteUser, keyOf, parkQueuedJobs, PNG, sealedContent, sealedItem, signInWithCode, type TestUser } from "./helpers";
+import { admin, anon, createAccount, createUserWithData, deleteUser, keyOf, parkQueuedJobs, PNG, sealedContent, sealedItem, signInWithCode, withImageReadKey, type TestUser } from "./helpers";
 import { PAGE_HEADERS, signIn, withJar, type SessionUser } from "./app-session";
 import { foundByWords } from "./opened";
 import { SEALED_SHAPE, tokenSaveArgs } from "./queue-helpers";
@@ -262,8 +262,12 @@ describe("the owner deletes an item through the app", () => {
     // image." state, not a missing page.
     const loaded = await withJar(a.jar, () => loadItemPage(id));
     expect(loaded.result).toMatchObject({ id, kind: "image", image: { url: `/api/items/${id}/image` } });
-    const picture = await withJar(a.jar, () =>
-      imageRoute(new Request(`http://localhost:3000/api/items/${id}/image`, { headers: { ...PAGE_HEADERS, "sec-fetch-dest": "image" } }), { params: Promise.resolve({ id }) }),
+    // The image route reads the file with the service key since USE-133 (CLAUDE.md
+    // rule 2), so the key is in reach for this one request only; deleting is not.
+    const picture = await withImageReadKey(() =>
+      withJar(a.jar, () =>
+        imageRoute(new Request(`http://localhost:3000/api/items/${id}/image`, { headers: { ...PAGE_HEADERS, "sec-fetch-dest": "image" } }), { params: Promise.resolve({ id }) }),
+      ),
     );
     expect(picture.status).toBe(404);
     expect((await ask(a, id)).status).toBe(200);

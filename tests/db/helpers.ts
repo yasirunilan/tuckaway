@@ -15,6 +15,23 @@ export const admin = createClient(local.url, local.serviceRoleKey, options);
 /** A visitor who has not signed in. */
 export const anon = createClient(local.url, local.anonKey, options);
 
+/**
+ * Runs `run` with the service key in the process's settings. The image route
+ * reads files with it since USE-133 (CLAUDE.md rule 2), so a test file whose
+ * own path must work without the key, and deletes it at the top, sets it for
+ * the image route's request alone. The setting is put back as it was.
+ */
+export async function withImageReadKey<T>(run: () => Promise<T>): Promise<T> {
+  const before = process.env.SUPABASE_SECRET_KEY;
+  process.env.SUPABASE_SECRET_KEY = local.serviceRoleKey;
+  try {
+    return await run();
+  } finally {
+    if (before === undefined) delete process.env.SUPABASE_SECRET_KEY;
+    else process.env.SUPABASE_SECRET_KEY = before;
+  }
+}
+
 // As the database's owner: no API role may read or write a key row.
 const owner = postgres(local.dbUrl, { max: 1, onnotice: () => {}, unref_sockets: true });
 

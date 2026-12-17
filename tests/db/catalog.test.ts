@@ -665,7 +665,7 @@ describe("the rest of the schema", () => {
   // every command. Written with `(select ...)` so it runs once per statement,
   // not per row. USE-28 adds the one other restrictive policy: a signed-in
   // user's insert must use a name the app makes (tests/db/orphan-files.test.ts).
-  it("refuses an ended or email-code session's token in storage, for every command, with exactly one restrictive session policy beside the app-names rule and the no-download-links rule", async () => {
+  it("refuses an ended or email-code session's token in storage, for every command, with exactly one restrictive session policy beside the app-names rule, the no-download-links rule and the no-direct-reads rule", async () => {
     const policies = await sql`
       select policyname, cmd, roles::text[] as roles, qual, with_check
       from pg_policies where schemaname = 'storage' and tablename = 'objects' and permissive = 'RESTRICTIVE' order by policyname`;
@@ -679,6 +679,15 @@ describe("the rest of the schema", () => {
           "((bucket_id <> 'items'::text) OR (name ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.(jpg|png|webp)$'::text))",
       },
       { policyname: "items_files_guard", cmd: "ALL", roles: ["authenticated"], qual: "( SELECT guard.request_allowed() AS request_allowed)", with_check: "( SELECT guard.request_allowed() AS request_allowed)" },
+      // USE-133: a session sees a row of the items bucket only to upload, look up,
+      // list and remove, never to download (tests/db/direct-reads.test.ts). An allow-list.
+      {
+        policyname: "items_files_no_direct_reads",
+        cmd: "SELECT",
+        roles: ["authenticated"],
+        qual: "((bucket_id <> 'items'::text) OR (COALESCE(current_setting('storage.operation'::text, true), ''::text) = ANY (ARRAY['storage.object.upload'::text, 'object.get_authenticated_info'::text, 'object.head_authenticated_info'::text, 'storage.object.info_authenticated'::text, 'storage.object.list'::text, 'storage.object.delete_many'::text])))",
+        with_check: null,
+      },
       // USE-130: no session signs a download link for the items bucket (tests/db/image-route.test.ts).
       {
         policyname: "items_files_no_download_links",

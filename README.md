@@ -178,7 +178,7 @@ Apply the migrations to the hosted database too (`pnpm exec supabase db push --r
 select count(*) from auth.users where coalesce(encrypted_password, '') <> '' or phone is not null; -- expect 0
 select tgname, tgrelid::regclass from pg_trigger where tgrelid in ('auth.users'::regclass, 'auth.sessions'::regclass, 'auth.mfa_factors'::regclass, 'auth.identities'::regclass) and not tgisinternal order by 2, 1; -- expect 6 rows: refuse_account_password, sign_up_claim, second_step_in_time, one_authenticator, removal_needs_code, google_identity_allowed
 select rolconfig from pg_roles where rolname = 'authenticator'; -- expect it to contain pgrst.db_pre_request=guard.check_request
-select tablename, policyname from pg_policies where permissive = 'RESTRICTIVE' order by 1; -- expect 12 rows: the nine *_guard policies (account_keys_guard among them), items_files_guard, items_files_app_names and items_files_no_download_links
+select tablename, policyname from pg_policies where permissive = 'RESTRICTIVE' order by 1; -- expect 13 rows: the nine *_guard policies (account_keys_guard among them), items_files_guard, items_files_app_names, items_files_no_download_links and items_files_no_direct_reads
 select user_id, factor_type, status, created_at from auth.mfa_factors; -- expect nothing before you turn the authenticator app on, and later only yours
 ```
 
@@ -350,7 +350,7 @@ Do the steps in this order. Each one says what you should see. If you see someth
    Supabase CLI 3 works on your local stack unless a command says `--remote`. Without it, `db push` and `migration list` go to the local stack, and the hosted database is left as it was. Never run `supabase config push`, through pnpm or otherwise. It would copy the local test settings to the hosted project (threat 90).
 
    **Never turn on versioning for the `items` bucket** (Storage, the bucket's settings). Storage would then keep every replaced and deleted file's bytes, so the worker's clean copy and every delete would leave the earlier file behind (threats 48 and 134). Storage can't turn it off again. The USE-140 migration refuses to run while it is on.
-3. **Check the migrations took.** Open SQL Editor in the dashboard and run the five checks under "On a hosted Supabase project" above. The first should give `0`; the second six rows, `refuse_account_password`, `sign_up_claim`, `second_step_in_time`, `one_authenticator`, `removal_needs_code` and `google_identity_allowed`; the third a list that contains `pgrst.db_pre_request=guard.check_request`; the fourth twelve rows, the nine `*_guard` policies (`account_keys_guard` among them), `items_files_guard`, `items_files_app_names` and `items_files_no_download_links`; the fifth no rows yet.
+3. **Check the migrations took.** Open SQL Editor in the dashboard and run the five checks under "On a hosted Supabase project" above. The first should give `0`; the second six rows, `refuse_account_password`, `sign_up_claim`, `second_step_in_time`, `one_authenticator`, `removal_needs_code` and `google_identity_allowed`; the third a list that contains `pgrst.db_pre_request=guard.check_request`; the fourth thirteen rows, the nine `*_guard` policies (`account_keys_guard` among them), `items_files_guard`, `items_files_app_names`, `items_files_no_download_links` and `items_files_no_direct_reads`; the fifth no rows yet.
 4. **Set up your own mail provider.** Follow "Sign-in emails" below: verify your domain with the provider, then enter its SMTP settings under Authentication > Emails > SMTP Settings. Do this before step A5: on the free plan Supabase refuses every change to the email templates (`entitlement_required`) until custom SMTP is set.
 5. **Apply the sign-in settings.** Work through every row of the table under "On a hosted Supabase project" above, under Authentication in the dashboard, then run `pnpm hosted:auth <project ref>`, as described below the table, and check what it prints. Leave Site URL and Redirect URLs until step B5, when you know the address.
 6. **Leave the JWT expiry as it is** (Project Settings > JWT Keys, 3600 seconds), unless you have decided to lower it (threat 89). For the project's own deployment it stays at 3600, decided by the owner on 6 December 2026.
@@ -487,7 +487,7 @@ Leave these settings blank on Vercel, or set them to the values above. A value s
 
 `WORKER_URL` is for `pnpm worker:run` on your own computer and does not go on Vercel.
 
-A preview deployment (every branch other than `main`) gets none of the secrets. It still talks to the same hosted database with the signed-in visitor's own session, but its worker refuses to run and saving with a capture token fails. Since USE-134 saving from a preview's own pages fails too, with a server error: `CONTENT_KEY` is set for Production only, so a preview makes no account key and saves nothing (the owner's decision of 10 December 2026). It can't read an encrypted item either, so since USE-137 its pages show "This item can't be shown" for every item saved since, and search fails. That is on purpose.
+A preview deployment (every branch other than `main`) gets none of the secrets. It still talks to the same hosted database with the signed-in visitor's own session, but its worker refuses to run and saving with a capture token fails. Since USE-134 saving from a preview's own pages fails too, with a server error: `CONTENT_KEY` is set for Production only, so a preview makes no account key and saves nothing (the owner's decision of 10 December 2026). It can't read an encrypted item either, so since USE-137 its pages show "This item can't be shown" for every item saved since, and search fails. Since USE-133 it shows no pictures either: the image route reads them with the secret key (the owner's decision of 17 December 2026). That is on purpose.
 
 ### Your own address (optional)
 
@@ -778,7 +778,7 @@ Do these after the first deployment and after any change to the settings. Use on
    - **The app's own 401**: an empty body (`content-length: 0`), `cache-control: no-store`, and the app's `content-security-policy`. The preview has no `CRON_SECRET`, so it refuses even the real one.
 
    Anything else, above all a `200` with counts in the body, means the preview holds the secret: remove it from Preview in the settings and redeploy.
-10. **The hosted project matches the repository.** Run the five SQL checks from step A3 again: `0`, the five triggers, the pre-request setting, the twelve restrictive policies, and only your own authenticator app, if any. Run `pnpm hosted:auth <project ref>` again, as under "On a hosted Supabase project": it should end with "Every setting the script sent reads back as sent.", with 60, 600, 10, 20 and 60 again (the code-check limit) among the values.
+10. **The hosted project matches the repository.** Run the five SQL checks from step A3 again: `0`, the five triggers, the pre-request setting, the thirteen restrictive policies, and only your own authenticator app, if any. Run `pnpm hosted:auth <project ref>` again, as under "On a hosted Supabase project": it should end with "Every setting the script sent reads back as sent.", with 60, 600, 10, 20 and 60 again (the code-check limit) among the values.
 11. **Sign out everywhere ends other sessions at once** (USE-48, threats 121 and 124). Use two browsers that are still signed in from step 6 if you can. Otherwise sign in on two browsers, one after the other, a minute apart: a code for your address can be asked for once a minute. In the second, open the browser's developer tools, find the `__Host-tuckaway-auth-token` cookie (if it is split into `.0` and `.1`, join their values in order before decoding), and copy the `access_token` from it (it is base64 after `base64-`). Check it works: `curl -s -o /dev/null -w '%{http_code}\n' -H "apikey: <publishable key>" -H "authorization: Bearer <access token>" https://<project>.supabase.co/rest/v1/items?select=id` should print `200`. In the first browser press Settings > Sign out everywhere. The same command should now print `401`, and the second browser should go to the sign-in page at its next click. Sign in again afterwards.
 12. **Stored images are cleaned (USE-58, threats 48 and 134).** In the Supabase dashboard's SQL editor run:
     ```sql
@@ -988,6 +988,23 @@ Do these after the first deployment and after any change to the settings. Use on
     select title from item_content limit 1;
     ```
     It should answer `column "title" does not exist`: the readable columns are gone. Any other answer, rows or none, means they are still there: tell the team. Then save a throwaway link, note and picture, and find each by a word it holds and by one it doesn't but means much the same (health checks 25, 26 and 27). In the dashboard, the Table Editor shows only bytes in the `*_sealed` columns of `items` and `item_content`, and Storage > `items` > your account's id holds files that don't open as pictures. Delete the three afterwards.
+30. **No session downloads a file straight from storage** (USE-133, threats 239 and 207). Pictures reach a browser only through the app's image route, which reads them with the secret key, so one account can't use up the project's storage egress. Use the `access_token` from your session cookie (as in step 11) and one of your own images' paths, as in health check 20 (`IMAGE_PATH='<your id>/<item id>.png'`). First, in SQL Editor:
+    ```sql
+    select policyname from pg_policies where schemaname = 'storage' and permissive = 'RESTRICTIVE' order by 1;
+    ```
+    It should list four rows, `items_files_no_direct_reads` among them (with the nine `*_guard` policies of `public`, thirteen in all, as in step A3). Then ask storage for your own file with your own session, by both routes:
+    ```sh
+    curl -s "https://<project ref>.supabase.co/storage/v1/object/authenticated/items/$IMAGE_PATH" \
+      -H "apikey: <publishable key>" -H "authorization: Bearer <access token>" | head -c 200; echo
+    curl -s "https://<project ref>.supabase.co/storage/v1/object/items/$IMAGE_PATH" \
+      -H "apikey: <publishable key>" -H "authorization: Bearer <access token>" | head -c 200; echo
+    ```
+    Each should print a short JSON error that says "not found" (such as `{"statusCode":"404","error":"not_found","message":"Object not found"}`), and no bytes of a file. Then look the file up, which the app's image saves still do with your session:
+    ```sh
+    curl -s -o /dev/null -w '%{http_code}\n' "https://<project ref>.supabase.co/storage/v1/object/info/items/$IMAGE_PATH" \
+      -H "apikey: <publishable key>" -H "authorization: Bearer <access token>"
+    ```
+    It should print `200`. Then, in the app: save a made-up picture with the add button, open it on its own page, start an export and cancel it once its images are counted, and delete a test image item. Each should work as before. If either download prints file bytes, the guard is not there: tell the team. If the look-up does not print `200`, or one of the app's steps fails, the hosted storage names an operation differently: put things back at once (see "USE-133" under "Upgrade notes") and tell the team.
 
 ### Phones
 
@@ -1006,6 +1023,37 @@ Do these after the first deployment and after any change to the settings. Use on
 ## Upgrade notes
 
 Newest first.
+
+### USE-133: pictures are read only through the app, so one account can't use up the storage egress
+
+The migration is `20261217100000_image_reads_through_the_app.sql`. It adds one storage policy, `items_files_no_direct_reads`, that stops every signed-in session from downloading a file of the `items` bucket straight from storage. It changes no table. The app's image route now reads pictures with the secret key (CLAUDE.md rule 2, approved in #144). **Merge first, then push from `main`.** This is the reverse of most migrations here:
+
+- **Merged first:** the new app shows pictures with or without the policy, because it no longer reads them with your session.
+- **Pushed first:** the app before the merge reads pictures with your session, so it would stop showing them until the new app is deployed. Don't push first.
+
+**Preview deployments show no pictures from now on** (the owner's decision of 17 December 2026): the secret key is set for Production only, and the image route answers a server error without it. Leave it that way.
+
+1. **Optional: check which storage version the hosted project runs.** In SQL Editor (read-only):
+   ```sql
+   select id, name, executed_at from storage.migrations order by id desc limit 1;
+   ```
+   On 17 December 2026 it showed `82`, `inline-path-helper-functions`. The team checked the six storage operation names the policy allows in every storage release that ran that migration and in every one after it up to v1.112.4, whose newest migration is `83`, `restore-storage-rls`. If the newest is above `83`, tell the team before you push, so they can check the names again.
+2. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes. Open the app's home page: your pictures show.
+3. **Push, from `main`,** in the repository's folder on your computer. Run the first line, then the second:
+   ```sh
+   git fetch origin && git switch main && git pull --ff-only && pnpm install
+   pnpm exec supabase db push --remote
+   ```
+   It asks for the database password and should list exactly one migration to apply, `20261217100000_image_reads_through_the_app.sql`. Then answer yes.
+   - If it lists any other migration, answer no and tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
+   - If it stops with anything else, tell the team.
+4. **Straight after the push, run health check 30.** It checks that your own session gets no file from storage, that the look-up the app's saves use still works, and that saving, showing, exporting and deleting a picture in the app still work.
+5. **If health check 30 shows the app failing** (a picture won't save, show, export or delete), put things back at once in SQL Editor:
+   ```sql
+   drop policy items_files_no_direct_reads on storage.objects;
+   ```
+   Then tell the team. The app works as before, and the gap is open again until the team fixes the list of operations. The new app keeps working without the policy, so nothing else needs undoing.
 
 ### USE-105: a person can delete their own account from Settings
 
