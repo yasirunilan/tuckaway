@@ -177,7 +177,7 @@ Apply the migrations to the hosted database too (`pnpm exec supabase db push --r
 
 ```sql
 select count(*) from auth.users where coalesce(encrypted_password, '') <> '' or phone is not null; -- expect 0
-select tgname, tgrelid::regclass from pg_trigger where tgrelid in ('auth.users'::regclass, 'auth.sessions'::regclass, 'auth.mfa_factors'::regclass, 'auth.identities'::regclass) and not tgisinternal order by 2, 1; -- expect 6 rows: refuse_account_password, sign_up_claim, second_step_in_time, one_authenticator, removal_needs_code, google_identity_allowed
+select tgname, tgrelid::regclass from pg_trigger where tgrelid in ('auth.users'::regclass, 'auth.sessions'::regclass, 'auth.mfa_factors'::regclass, 'auth.identities'::regclass) and not tgisinternal order by 2, 1; -- expect 7 rows: count_sign_in_email, refuse_account_password, sign_up_claim, second_step_in_time, one_authenticator, removal_needs_code, google_identity_allowed
 select rolconfig from pg_roles where rolname = 'authenticator'; -- expect it to contain pgrst.db_pre_request=guard.check_request
 select tablename, policyname from pg_policies where permissive = 'RESTRICTIVE' order by 1; -- expect 12 rows: the nine *_guard policies (account_keys_guard among them), items_files_guard, items_files_app_names and items_files_no_download_links
 select user_id, factor_type, status, created_at from auth.mfa_factors; -- expect nothing before you turn the authenticator app on, and later only yours
@@ -351,7 +351,7 @@ Do the steps in this order. Each one says what you should see. If you see someth
    Supabase CLI 3 works on your local stack unless a command says `--remote`. Without it, `db push` and `migration list` go to the local stack, and the hosted database is left as it was. Never run `supabase config push`, through pnpm or otherwise. It would copy the local test settings to the hosted project (threat 90).
 
    **Never turn on versioning for the `items` bucket** (Storage, the bucket's settings). Storage would then keep every replaced and deleted file's bytes, so the worker's clean copy and every delete would leave the earlier file behind (threats 48 and 134). Storage can't turn it off again. The USE-140 migration refuses to run while it is on.
-3. **Check the migrations took.** Open SQL Editor in the dashboard and run the five checks under "On a hosted Supabase project" above. The first should give `0`; the second six rows, `refuse_account_password`, `sign_up_claim`, `second_step_in_time`, `one_authenticator`, `removal_needs_code` and `google_identity_allowed`; the third a list that contains `pgrst.db_pre_request=guard.check_request`; the fourth twelve rows, the nine `*_guard` policies (`account_keys_guard` among them), `items_files_guard`, `items_files_app_names` and `items_files_no_download_links`; the fifth no rows yet.
+3. **Check the migrations took.** Open SQL Editor in the dashboard and run the five checks under "On a hosted Supabase project" above. The first should give `0`; the second seven rows, `count_sign_in_email`, `refuse_account_password`, `sign_up_claim`, `second_step_in_time`, `one_authenticator`, `removal_needs_code` and `google_identity_allowed`; the third a list that contains `pgrst.db_pre_request=guard.check_request`; the fourth twelve rows, the nine `*_guard` policies (`account_keys_guard` among them), `items_files_guard`, `items_files_app_names` and `items_files_no_download_links`; the fifth no rows yet.
 4. **Set up your own mail provider.** Follow "Sign-in emails" below: verify your domain with the provider, then enter its SMTP settings under Authentication > Emails > SMTP Settings. Do this before step A5: on the free plan Supabase refuses every change to the email templates (`entitlement_required`) until custom SMTP is set.
 5. **Apply the sign-in settings.** Work through every row of the table under "On a hosted Supabase project" above, under Authentication in the dashboard, then run `pnpm hosted:auth <project ref>`, as described below the table, and check what it prints. Leave Site URL and Redirect URLs until step B5, when you know the address.
 6. **Leave the JWT expiry as it is** (Project Settings > JWT Keys, 3600 seconds), unless you have decided to lower it (threat 89). For the project's own deployment it stays at 3600, decided by the owner on 6 December 2026.
@@ -437,7 +437,7 @@ Cloudflare's script runs on the sign-in, create-account and delete-account pages
 4. **Vercel, Production only:** `TURNSTILE_SITE_KEY`, plain, and `TURNSTILE_SECRET_KEY`, Sensitive (see "Settings on Vercel"). Leave `BOT_CHECK` unset. Redeploy.
 5. **On the live app,** sign in with an email code on your computer and on your Android phone. The browser's console should show no content-security-policy violation, and Vercel's logs no `bot check` line. **Check the console for `hagen.challenges.cloudflare.com` and `brunhild.challenges.cloudflare.com` too:** Cloudflare's changelog of 22 July 2026 says the widget may contact them. Inside Cloudflare's own frame that needs nothing from the app. If the console shows the app's page refusing either of them, or the widget reports an unknown domain (the app sends no referrer, `Referrer-Policy: same-origin`), stop and tell the team; don't loosen the policy and don't go on to step 6. (With Cloudflare's test keys on a local build on 17 December 2026, only `challenges.cloudflare.com` was contacted, from the page and from the frame, and the page refused nothing of Cloudflare's.)
 6. **Supabase:** Authentication > Attack Protection: turn on CAPTCHA protection, choose Turnstile, and paste the **same widget's** secret key. Save.
-7. **Sign in again with an email code** on both devices. Then run `pnpm hosted:auth <project ref>`: it should show `security_captcha_enabled: true`, `security_captcha_provider: "turnstile"` and `security_captcha_secret: set`. Then run health check 30.
+7. **Sign in again with an email code** on both devices. Then run `pnpm hosted:auth <project ref>`: it should show `security_captcha_enabled: true`, `security_captcha_provider: "turnstile"` and `security_captcha_secret: set`. Then run health check 32.
 8. **When:** any time before sign-ups open (USE-113). Recommended, and decided: straight after step 1, because until step 6 a script can ask for codes for free (threat 230).
 
 **What breaks if the order is wrong:**
@@ -508,9 +508,11 @@ Anyone who can deploy code to the Vercel project can read the key (threat 209), 
 | `TURNSTILE_SITE_KEY` | No: shown to every visitor by Cloudflare's widget | Production only | The site key of your Cloudflare Turnstile widget (USE-103). Read by the server, not built into the scripts. Redeploy after a change. Any value that is not a site key counts as unset, and the log says so once. See "The security check (USE-103)" for the order |
 | `TURNSTILE_SECRET_KEY` | **Yes** | Production only | The same widget's secret key. Sensitive. Read by the create-account step only, to ask Cloudflare about its token. Without it every sign-up is refused, and the log says `bot check refused: no_secret`. Cloudflare's published test secrets are refused in Production |
 | `BOT_CHECK` | No | Never on Vercel | Leave it unset. Only `off` means anything: it switches the create-account step's own check off, for running off-host without Cloudflare (see "The security check (USE-103)"). On Vercel Production it refuses every sign-up instead (`bot check refused: off_in_production`) |
+| `CAPACITY_PING_URL` | **Yes**: anyone holding it can mark the check up | Production only | The ping address of your Healthchecks.io check "capacity", `https://hc-ping.com/...`. Blank means no warning, and the log says so once. See "Free-plan limits, and sign-ups that close by themselves" (USE-108) |
+| `CAPACITY_SHARE` | No | Production, optional | The share of each free limit, as a whole percent from 50 to 95, at which sign-ups close by themselves. Blank is 80. Any other form is not replaced by 80: the check is skipped and the warning reports a failure |
 | `GOOGLE_SIGN_IN` | No | Production, optional | `on` shows "Continue with Google" and opens its two steps; anything else, or blank, leaves them off. Set it only after "Continue with Google (optional)" steps 1 to 7, then redeploy |
 | `ANDROID_APP_PACKAGE`, `ANDROID_APP_SHA256` | No: served publicly at `/.well-known/assetlinks.json` | Production, optional | Blank unless you build the Android app. Both or neither. See "Android app (Play Store)" |
-| `REQUEST_LIMIT_SEARCH`, `REQUEST_LIMIT_EXPORT`, `REQUEST_LIMIT_ITEM`, `REQUEST_LIMIT_CAPTURE`, `REQUEST_LIMIT_IMAGE` | No | Production, optional | Each account's requests of one kind, written `<per minute>/<per day>`, such as `20/300`; for images, units of 256 KiB. Blank uses the defaults in the table below. A value in any other form refuses those requests with a server error, and the log names the setting once, without its value. See "Request limits for each account" |
+| `REQUEST_LIMIT_SEARCH`, `REQUEST_LIMIT_EXPORT`, `REQUEST_LIMIT_ITEM`, `REQUEST_LIMIT_CAPTURE`, `REQUEST_LIMIT_IMAGE` | No | Production, optional | Each account's requests of one kind, written `<per minute>/<per day>`, such as `20/300`; for images, units of 256 KiB. A day above 400 is not counted beyond 400 in the egress estimate. Raising it needs a migration raising `private.capacity_image_units_per_day()` too. Blank uses the defaults in the table below. A value in any other form refuses those requests with a server error, and the log names the setting once, without its value. See "Request limits for each account" |
 | `CAPTURE_TOKEN_DAILY_CAP`, `EXPORT_WEEKLY_IMAGE_CAP`, `SEARCH_MIN_SIMILARITY`, `SEARCH_STRONG_SIMILARITY`, `SEARCH_DAILY_EMBED_CAP`, `SEARCH_EMBED_TIMEOUT_MS`, `WORKER_RUN_CONCURRENCY`, `WORKER_GLOBAL_CONCURRENCY`, `WORKER_PER_USER_CONCURRENCY` | No | Production, optional | Blank uses the defaults in `.env.example`. `SEARCH_DAILY_EMBED_CAP` is at most 1000, the most the database counts (USE-100). `SEARCH_STRONG_SIMILARITY` must be above `SEARCH_MIN_SIMILARITY`; both were measured for text-embedding-3-small and must be measured again when the embedding model changes. Keep `WORKER_PER_USER_CONCURRENCY` below `WORKER_GLOBAL_CONCURRENCY` once more than one account saves, so that one account cannot hold every slot. Do not raise `WORKER_GLOBAL_CONCURRENCY` on Hobby without measuring memory |
 
 **Per-account limits, sized for many accounts.** The defaults were sized for one owner until the owner decided, on 9 December 2026, to open Tuckaway to other people (USE-98, USE-100, USE-117). The project's own deployment uses these values, which are now the defaults:
@@ -575,6 +577,7 @@ Anything else that can send `Authorization: Bearer <CRON_SECRET>` to `/api/worke
 ### What can pause the deployment
 
 - **Vercel pauses every deployment of a Hobby account** (they answer `503 DEPLOYMENT_PAUSED`) when the month's free allowance of function time, memory or invocations (1 million) runs out. It does not resume by itself until the next month (threat 94). One account's use is far below this. Since USE-116 each account's ordinary requests are limited (see "Request limits for each account"): one account at all four limits makes at most about 54,000 requests a month, about 5% of the allowance. What the limits do not cover: a refused request still counts as an invocation, page loads and the proxy are not counted, and 30 accounts working together at their limits could still use it up; stop an account that does (see "Stopping an account").
+- **Supabase restricts a free organisation that goes over a quota.** Past 500 MB of database (its average over the billing cycle), 1 GB of storage or 5 GB of egress, after a grace period, every request to the project can be answered `402` until the next billing cycle or an upgrade (Supabase's billing pages, read 16 December 2026). Since USE-108 sign-ups close by themselves well before that, and Healthchecks emails you (see "Free-plan limits, and sign-ups that close by themselves"). The scheduled run's pings also stop when Vercel pauses the deployment, so the same check emails you then too.
 - **Supabase pauses a free project** that shows low activity for 7 days. Visiting the dashboard and requests from the app count. The 15-minute schedule calls the database on every run, about 96 times a day, so it will probably keep the project awake, but Supabase does not promise that automated requests count. Supabase emails a warning about a week before it pauses a project. While the project is paused, saving and signing in fail. Nothing is lost: you can restore the project from the dashboard for up to a year.
 
 ### Sign-in emails
@@ -600,7 +603,20 @@ The 10-digit sign-in code is sent by email, by Supabase, through **your own mail
 
 **Other providers** with SMTP work the same way: a verified domain, a key that can only send, and the provider's host, port and username in the same form. Brevo's free plan (300 a day, no card, looked at on 6 December 2026) asks for a verified domain; Postmark, Amazon SES and Mailgun also offer SMTP, with allowances that change, so check them. Gmail with an app password is not recommended: the app password can read and send everything in that mailbox, and it would sit in Supabase's settings (threat 97).
 
-With custom SMTP, Supabase allows 30 emails an hour for the whole project by default; `pnpm hosted:auth` sets it to 20 (decision 115), and it shows under Authentication > Rate Limits. Whatever provider you use, keep the code expiry at 10 minutes and the interval between emails at least a minute and no longer than the expiry; the script refuses other values. Requests for codes sent at the same moment can each send one, up to that hourly limit (threat 149). Once the hour's emails, or your provider's daily allowance (100 a day on Resend's free plan), are used up, nobody gets a code until more can be sent, and a burst for any one address does that for every account (threat 36). The hourly limit cannot hold the daily one, because 20 an hour is more than 100 a day; USE-104 and USE-108 plan how the daily allowance is shared.
+With custom SMTP, Supabase allows 30 emails an hour for the whole project by default; `pnpm hosted:auth` sets it to 20 (decision 115), and it shows under Authentication > Rate Limits. Whatever provider you use, keep the code expiry at 10 minutes and the interval between emails at least a minute and no longer than the expiry; the script refuses other values. Requests for codes sent at the same moment can each send one, up to that hourly limit (threat 149). Once the hour's emails, or your provider's daily allowance (100 a day on Resend's free plan), are used up, nobody gets a code until more can be sent, and a burst for any one address does that for every account (threat 36). The hourly limit cannot hold the daily one, because 20 an hour is more than 100 a day; since USE-104 the app keeps new accounts to a share of them (below), and USE-108 plans more.
+
+**What happens at each email limit** (USE-104, threat 231). Every sign-in code, reset email, change-of-address email and reauthentication email counts against all of these. The numbers for new accounts are the app's own, in the database (see "Opening and closing sign-ups" to change them); the others are Supabase's and Resend's.
+
+| Limit | What happens when it is reached |
+|---|---|
+| One address, once a minute (Supabase) | A second code for that address within the minute is refused and sends nothing. The screen looks the same |
+| 10 new-account emails in any 60 minutes (the app) | The create-account step says "Sign-ups are full for now … Try again in about an hour." Signing in is unchanged for everyone with an account |
+| 50 new-account emails in a UTC day (the app) | The create-account step says sign-ups are full, and to try again after the next 00:00 UTC in the reader's own time. Signing in is unchanged |
+| 2,400 emails of every kind in a UTC month (the app) | The create-account step says sign-ups are full, and to try again after the 1st of next month. Signing in is unchanged, with 600 of Resend's 3,000 left for it |
+| 20 emails an hour for the whole project (Supabase, `pnpm hosted:auth`) | Nobody gets a code for the rest of the hour, existing users included |
+| 100 a day or 3,000 a month (Resend's free plan) | Nobody gets a code until Resend's day or month starts again |
+
+An email is a new account's while its account has never signed in: a sign-up before its first code, or a tester made with `pnpm owner:create` who has not signed in yet. The share stops new accounts being made; it does not stop anyone asking for codes for addresses that already have an account, once a minute each, which can still use up the 20 an hour for everyone (threat 36; USE-103's bot check is the measure). **The 20 an hour stays** (decision 115): Supabase's limit can only count an hour, so the day and the month are the app's job, and 20 keeps any one hour to at most a fifth of Resend's day. Check once in Resend's dashboard when its daily and monthly counts start again, and tell the team if it isn't 00:00 UTC and the 1st: the app's day and month are UTC ones.
 
 The SMTP password is a secret. It lives only in Supabase's settings.
 
@@ -682,7 +698,7 @@ Every account, the owner's included, has a limit a minute and a limit a UTC day 
 | Export | the plan, each page of item records and each batch of image addresses | `REQUEST_LIMIT_EXPORT` | 30 / 200 |
 | The item page's data | "Show more" on home, home shown again after another page, an item, its whole text | `REQUEST_LIMIT_ITEM` | 60 / 1,000 |
 | Capture | `POST /api/capture` and `POST /api/capture/upload`, from the app's pages and from capture tokens together | `REQUEST_LIMIT_CAPTURE` | 60 / 300 |
-| Images | every picture the app shows or exports, `GET /api/items/<id>/image`, counted in **units of 256 KiB**: one more for each 256 KiB a file has started, so a 0.3 MB screenshot is 2 units, and one unit for each request that gets as far as the count (see below) | `REQUEST_LIMIT_IMAGE` | 200 / 400 units (the owner's decision of 10 December 2026, USE-130) |
+| Images | every picture the app shows or exports, `GET /api/items/<id>/image`, counted in **units of 256 KiB**: one more for each 256 KiB a file has started, so a 0.3 MB screenshot is 2 units, and one unit for each request that gets as far as the count (see below) | `REQUEST_LIMIT_IMAGE` | 200 / 400 units (the owner's decision of 10 December 2026, USE-130). A day above 400 is not counted beyond 400 in the egress estimate. Raising it needs a migration raising `private.capacity_image_units_per_day()` too. |
 
 They guard the Vercel Hobby plan's monthly allowance, which every account shares, and the database behind it: one account at the first four limits makes at most about 54,000 requests a month, about 5% of the million, and the image limit adds at most 12,000. A first look at a home page of 30 screenshots is about 60 image units, and a whole 25 MB library on a new device about 100 to 200; the browser then keeps each picture for a day, so a typical day is 10 to 60. At the day's 400 units one account takes at most about 100 MB a day, about 3 GB a month of Vercel's 10 GB of Fast Origin Transfer. "Try again", "Analyze this", correcting and deleting an item, imports' checks and sign-in keep their own limits and are not counted here.
 
@@ -707,16 +723,92 @@ Since USE-106 a new person can create an account from the sign-in page: "New to 
 
 **Closing at once, with no redeploy.** Set the cap on accounts to 0: run the SQL Editor step under "Item limits for each account" with `0` as its fourth number. The create-account step then says "Sign-ups are closed" to everyone, whatever address is typed, and makes no account. Signing in is unchanged for everyone who has an account. Put `30` back to reopen. For a lasting change, also set `SIGN_UPS` to blank and redeploy; that also hides "New to Tuckaway? Create an account" on the sign-in page.
 
+**Closed by themselves (USE-108).** Sign-ups also close, with the same words for every address, when the database, the stored files or this billing cycle's egress estimate passes 80% of its free limit, and they stay closed until you reopen them with `select private.reopen_signups();`. See "Free-plan limits, and sign-ups that close by themselves".
+
 **The cap on accounts: 30** (the owner's decision of 9 December 2026, USE-98 question 20). Every account counts, the owner's and testers' included, but for a sign-up whose code has never been entered: a new account takes its place when its code is first entered, not when "Send code" makes it. That way "Send code" never changes the count, whether the address was new or already had an account, so the count can't show which addresses have one (threat 37). At the cap the step says "Sign-ups are closed", the same words as the switch, and names no reason; `pnpm owner:create` is not held back by it, and nor is anyone who has signed in before. Two first sign-ins at the same moment cannot pass it: a trigger on `auth.users`, `sign_up_claim`, counts again for each one. If the last place goes between someone's "Send code" and their code, the code step says "Tuckaway couldn't sign you in just now", with a line for someone who already has an account and one for someone new: Tuckaway isn't taking new accounts right now. Their code still works for its 10 minutes if a place opens, though the words don't promise it (the price of a cap that reveals no address, accepted by the owner on 16 December 2026). The words cover both because the app cannot tell them apart: the sign-in service answers a 500, and an account that already has a place and meets a passing 500 while sign-ups are full or closed gets the same words. "Continue with Google" says the same, on the sign-in page, when the same 500 comes from its last step. To see where you are, in the SQL Editor:
 
 ```sql
-select public.sign_up_state();   -- open, full or closed
+select public.sign_up_state();   -- open, full, closed, full_hour, full_day or full_month
 select private.counted_accounts() as counted, accounts_max from private.account_limits();
 ```
 
+**New accounts' share of the sign-in emails** (USE-104, decision 138). After the switch and the cap, the create-account step also stops for a while when new accounts have used their share of the sign-in emails, so the people who already have an account always get their code (see "Sign-in emails" for every limit). `sign_up_state()` answers, the first that applies winning: `closed` (the cap is 0, or USE-108's latch is set), `full` (the cap is reached), `full_month` (every sign-in email this UTC month has reached 2,400), `full_day` (new-account emails this UTC day have reached 50), `full_hour` (new-account emails in the last 60 minutes have reached 10), otherwise `open`. `closed` and `full` show "Sign-ups are closed"; the three others show "Sign-ups are full for now", with when to try again, the same for every address. To see the numbers, and to change them, in the SQL Editor (one line, with your numbers in the same order: an hour, a day, a month; it takes effect at the next "Send code"):
+
+```sql
+select * from private.sign_up_email_limits();   -- 10, 50, 2400
+create or replace function private.sign_up_email_limits(out per_hour integer, out per_day integer, out month_stop integer) returns record language sql stable set search_path = '' as $$ select 10, 50, 2400 $$;
+```
+
+A number of 0, below 0 or null counts as reached, so a mistake closes new sign-ups rather than opening them. Each email's time, its kind and its account's id, with whether the account had signed in, are kept in `private.sign_in_emails` for 40 days, also after the account is deleted, so deleting accounts does not free the share (the owner, 16 December 2026; the privacy policy says so, USE-99). No address and nothing saved is in it. The database tests count their own sign-ins too, so on a local stack the create-account step can say "full for now" for up to an hour after `pnpm test:db`.
+
 **Sign-ups nobody claimed.** "Send code" makes the account at once, confirmed and with no password, and then the browser asks for the code as on sign-in. If the code is never entered, the account holds nothing and takes no place. Until it is removed, Supabase's sign-in tables keep: the address typed (on the account and on its email identity), a random marker, the terms version recorded as agreed, when it was made, confirmed and last sent a code, and the newest code's hash while one is live. The scheduled worker run removes all of it, at most 20 a run: after an hour if no code sent to it is still live (a code lives 10 minutes), and after 24 hours whatever its codes, because anyone can ask for a code for any address and asking every few minutes would otherwise keep it for ever. So an unclaimed address is held for at least an hour and at most 24 hours, plus the wait for the next run that reaches it. One thing outlasts the removal: Supabase's own sign-in audit log (`auth.audit_log_entries`) records the invitation and the deletion, each with the address, and deleting the account does not delete those entries; the app does not clear them (seen on the local stack on 16 December 2026, not checked on a hosted project). An account that has signed in once, or has an item, is never removed this way.
 
-**What the step says to everyone.** After "Send code" every address gets the same code step, whether it was new or already had an account. An address with a confirmed account gets its usual sign-in code and signs in to its own account, its authenticator app included. One invited from the Supabase dashboard and never confirmed gets no code, here or on sign-in, because Supabase sends no code to an unconfirmed account while its own sign-ups are off; the screen looks the same. Each answer waits until 2 seconds after the request, so a new address and one with an account take the same time (threat 37). Only "Sign-ups are closed" and a request that never got through differ, and those are the same for every address.
+**What the step says to everyone.** After "Send code" every address gets the same code step, whether it was new or already had an account. An address with a confirmed account gets its usual sign-in code and signs in to its own account, its authenticator app included. One invited from the Supabase dashboard and never confirmed gets no code, here or on sign-in, because Supabase sends no code to an unconfirmed account while its own sign-ups are off; the screen looks the same. Each answer waits until 2 seconds after the request, so a new address and one with an account take the same time (threat 37). Only "Sign-ups are closed", "Sign-ups are full for now" and a request that never got through differ, and those are the same for every address.
+
+### Free-plan limits, and sign-ups that close by themselves
+
+Tuckaway runs on free plans with tight caps, and scales only if people use it (the owner's decision of 9 December 2026). Going over some free limits pauses the whole app for everyone, you included. Since USE-108 the app measures the three Supabase limits it can measure, closes sign-ups by itself well before any of them runs out, and warns you. The rest you check on each provider's usage page. Moving to a paid plan is always your decision: the signals below are prompts, and nothing here starts spending by itself.
+
+**The free limits the app depends on,** read from each provider's page on 16 December 2026 (Supabase pricing; Vercel's Hobby plan, limits and Schedules limits; Resend pricing). They change: read them again when you plan. The scaling signals are the ones from `docs/ARCHITECTURE.md`, "Many users" (USE-98).
+
+| Limit | What happens when it is used up | What in the app keeps it under | The signal to consider scaling |
+|---|---|---|---|
+| Supabase database, 500 MB | After a grace period the organisation is restricted: every request can be answered `402` until the next billing cycle. The quota is the cycle's average daily size | 30 accounts, 500 items and 50 new items a day each (USE-102). **Sign-ups close at 80%** (USE-108), measured every 15 minutes | Over 250 MB, or growing more than 25 MB a week for 2 weeks in a row |
+| Supabase file storage, 1 GB | The same restriction | 25 MB of images for each account (USE-101). **Sign-ups close at 80%** | Over 500 MB, or growing more than 40 MB a week for 2 weeks in a row |
+| Supabase egress, 5 GB a month (and 5 GB of cached egress, counted with it) | The same restriction | Images are kept by the browser for a day (USE-130), image requests limited to 400 units of 256 KiB a day for each account, 100 exported images a week (USE-117). **Sign-ups close at 80% of the app's own estimate** (below) | Over 2.5 GB by the 15th of a month, or over 4 GB in a month |
+| Supabase monthly active users, 50,000 | The same restriction | 30 accounts | Far away: none |
+| Supabase: a free project with no activity for 7 days | The project is paused until you restore it | The scheduled run calls the database 96 times a day | None: see "What can pause the deployment" |
+| Vercel Hobby: active CPU 4 hours, provisioned memory 360 GB-hours, function invocations 1 million, fast origin transfer 10 GB, fast data transfer 100 GB, a month | Vercel can pause the whole Hobby team: every deployment answers `503 DEPLOYMENT_PAUSED`, usually for 30 days, and it doesn't resume by itself (threat 94) | Each account's request limits (USE-116), the worker's caps, the 15-minute schedule. **Not measured by the app**: check the Usage page (below) | Active CPU, memory or invocations over half the allowance by the 15th of a month |
+| Vercel Schedules (Beta): at most every 15 minutes, 5,000 runs a month | Past 5,000 runs, scheduled runs are skipped until the next period (threat 96) | One schedule every 15 minutes: about 2,976 runs a month | Never, unless the schedule is changed |
+| Resend Free: 100 emails a day, 3,000 a month | Sign-in emails stop: nobody can get a code until the next day or month | At most 20 sign-in emails an hour for the whole app (decision 115); new accounts' share: 10 in any hour, 50 a UTC day, and none once the month reaches 2,400 (USE-104) | More than 60 sign-in emails a day on 3 days in a week, or more than 1,500 by the 15th of a month |
+| Healthchecks.io Hobbyist: 20 checks, free | Not a limit the app reaches: it uses one check (and USE-47's backup another) | One ping a run | None |
+
+The other signals in "Many users" (the whole-app AI ceiling reached on 3 days in a week, the account cap reached or sign-ups closed by themselves, 20 accounts saving each week for 2 weeks, items waiting more than 15 minutes) come from the app, not the providers.
+
+**How sign-ups close by themselves.** Every scheduled worker run (every 15 minutes) makes one database call that measures:
+
+- **the database's size**, as Supabase measures it (every database the app's role can see);
+- **the stored files**, every file in every bucket;
+- **this billing cycle's egress, an estimate:** counted where Supabase sends bytes: the image units the image route served this cycle (each 256 KiB, rounded up, and at most 400 of one account's a UTC day), plus the bytes the worker read from storage this cycle (it reads each image to describe it and again for its clean copy), all times 1.25 for what the app can't count, such as data replies and sign-in. It is not Supabase's own number, which only a token that can change the whole Supabase account could read (the owner's decision of 16 December 2026). Uploads, copies and deletes in storage add nothing, and no delete of an item, a file or an account takes anything off. Downloads a signed-in browser makes straight from storage are not seen until USE-133. Compare it with the Usage page weekly during the closed test (USE-112), and lower `CAPACITY_SHARE` if the Usage page is higher.
+
+When any of them is at or over the share of its free limit (`CAPACITY_SHARE`, 80% when blank), sign-ups close: the create-account step says "Sign-ups are closed" to every address, makes no account, and a sign-up whose code hasn't been entered yet can't finish. Everyone who has an account carries on as before, and `pnpm owner:create` still makes accounts. **They stay closed until you reopen them,** even when the number falls back, for example when egress starts again at the next billing cycle.
+
+To see where you are, in the SQL Editor:
+
+```sql
+select checked_at, closed_at, closed_for,
+       pg_size_pretty(db_bytes) as database, pg_size_pretty(storage_bytes) as storage, pg_size_pretty(egress_bytes) as egress_estimate
+  from private.capacity;
+```
+
+`closed_for` is `database`, `storage` or `egress`: the first measure that was over. To reopen, once you have dealt with it (deleted test data, waited for the next billing cycle, or decided on a paid plan):
+
+```sql
+select private.reopen_signups();
+```
+
+If a measure is still over the share, the next scheduled run closes sign-ups again, within 15 minutes, and you get the email again. Only the database owner, in the SQL Editor, can run it: no signed-in person and not the app's secret key.
+
+**The billing cycle's first day,** once, on the day of the upgrade's push: in the Supabase dashboard, Organization > Usage (or Billing) shows the current billing cycle's dates. Put the first day's day of the month, from 1 to 31, in place of `<day>`. In a month without that day (a 31 in April, say), the cycle starts on the month's last day, as Supabase's does. The estimate starts its new cycle at 00:00 UTC on the day after that day, because Supabase's starts at some time during that day and its page does not say when. Egress from Supabase's turnover to that midnight is counted in the old cycle, so the new cycle misses up to a day at its start, or two if you read the day late. Starting on the day itself would miss up to a day at the old cycle's end instead. Either way about a day is missed at one end of a cycle, and the 80% share and the 1.25 factor cover a day of ordinary use. Read the day in a time zone at or ahead of UTC (Asia, Europe, Africa, Australia); behind UTC, the Usage page's day can be a day early, so use the next day. Set it on the same UTC day as the push. Then whatever day from 1 to 31 you set keeps what the push counted and everything counted since, because no count is kept under a cycle that starts earlier than the day before the push. Set on a later day, it can drop what was counted before you set it: until then the counts start again at 00:00 UTC on the 2nd of each month, as for a cycle day of 1, and a later day than the one in force can start this cycle's counts again:
+
+```sql
+update private.capacity set cycle_day = <day>;
+```
+
+**The warning: Healthchecks.io,** free, the service the owner chose for backups (decision 68). Every scheduled run pings your check: its plain address when everything is under the share, and its `/fail` address when anything is over, sign-ups are already closed, or the check couldn't be made. Healthchecks emails you when the check goes from up to down, once, not every 15 minutes. It also emails when the pings stop for longer than the grace time, which is what a paused Vercel deployment or a stopped schedule looks like (threats 94 and 96). The ping holds only percentages, such as `db=7 storage=1 egress=3 closed=no`: no address, no account, no count of accounts.
+
+1. Sign in at healthchecks.io (a free Hobbyist account; the same one as for backups, if USE-47 made it). Add a check named `capacity`, with **Period 15 minutes and Grace 2 hours**, and email notifications to your address. Leave other integrations off.
+2. Copy its ping address (`https://hc-ping.com/...`). In Vercel, Settings > Environment Variables, add `CAPACITY_PING_URL` with that address, **Sensitive**, Production only. Redeploy.
+3. After the next scheduled run, within 15 minutes plus the schedule's window: the check shows "up", and its last ping's body is like `db=7 storage=1 egress=3 closed=no`. A down email when nothing is over means the check failed: look in Vercel's logs for the line `"event":"capacity"`, whose `outcome` says why (`check_failed` or `setting_wrong`).
+
+While `CAPACITY_PING_URL` is blank, the check still runs and still closes sign-ups, but nothing warns you, and the log says `"event":"capacity_ping","outcome":"not_set"` once.
+
+**What the app can't measure, and where you look.**
+
+- **Vercel** (function usage, threat 94): your team's Usage page (Dashboard > Usage). Look at active CPU, provisioned memory, function invocations and fast origin transfer **weekly, and daily once any of them is over half**. Hobby has no usage alerts you can set: Vercel's notifications "Usage increased" and "Usage limit reached" are on by default and can't be turned off entirely; keep their email on in Settings > My Notifications (read 16 December 2026). A paused deployment also stops the capacity pings, so Healthchecks emails you within the 2 hours' grace.
+- **Vercel Schedules**: the project's Schedules page shows each run. The pings stop if runs stop.
+- **Resend** (sign-in emails): its Usage page shows emails today and this month. Look weekly. The app counts the emails too, and closes new sign-ups for a while when new accounts have used their share (USE-104; see "Opening and closing sign-ups"), but it sends no warning.
+- **Supabase's own numbers**: Organization > Usage. Compare the egress estimate with it weekly during the closed test (USE-112). Supabase says it notifies you when an organisation goes over the Free plan quota; that comes too late to act on, which is why the app closes sign-ups first.
 
 ### Stopping an account
 
@@ -738,7 +830,19 @@ That lifts the ban only. Its tokens stay revoked, and "Don't analyze new items" 
 
 ### Deleting an account
 
-The app has no button for it: an account is deleted in the Supabase dashboard (Authentication > Users) or with the account-administration API. Its items, tokens and other rows go with it at once. Its stored images do not, since the database cannot reach storage: once the USE-89 migration is applied, the scheduled worker runs remove them, 200 per run, starting with the next run after the deletion; an image uploaded in the account's last 24 hours goes once it is 24 hours old. Do not delete an account while its items are being processed (threat 92). A sign-up whose code was never entered is removed by the scheduled run by itself, after an hour (USE-106; see "Opening and closing sign-ups"). If you ever restore a backup into a project whose worker schedule is running, restore the items with or before the images, or leave `CRON_SECRET` unset until the restore is finished: otherwise the sweep can take a restored image whose item is not back yet for a deleted account's and remove it once it is 24 hours old (threat 197).
+**From the app (USE-105).** Anyone signed in can delete their own account: Settings, "Delete account" at the end of the page. The page offers "Download everything" first, says what goes and when, emails a new code to the account's address, and deletes the account when that code is entered (with the authenticator app's code too, where the account has one). It is also at `https://<app>/delete-account`; a signed-out visitor signs in first and comes back to it. The code comes in the sign-in email, because Supabase has one template for emailed codes. No secret key is used: the deletion runs in the database with the person's own session.
+
+**On request by email.** For someone who can no longer sign in, act only on a request sent from the account's own address, and confirm it by a reply to that address (USE-118's rule). Then, in SQL Editor:
+
+```sql
+select private.delete_account('someone@example.com');
+```
+
+It answers `deleted`, or `not_found` for an unknown address and `ambiguous` for an address more than one account has; the last two change nothing. Only the database owner can run it. It is the same deletion as the app's, so it is safe while the account's items are being processed (threat 92). Deleting in the Supabase dashboard (Authentication > Users) or with the account-administration API still works, but it can meet a worker run in a deadlock (Postgres aborts one side; try again), and it leaves the account's Google sign-ins in progress and its sign-in log entries behind, which hold the address. Prefer the function.
+
+**What goes, and when.** The account's items, tokens, settings, usage, sign-in and every other row go at once, in one transaction, and every device is signed out at its next request. Its log entries in Supabase's sign-in log (`auth.audit_log_entries`) go too. Its stored images stay in storage until the scheduled worker runs remove them (USE-89), 200 per run, once each is 24 hours old; they can't be opened from the moment of deletion, because the account's content key goes with the account. If you ever keep backups (USE-47), a backup taken before the deletion still holds the account until it expires, and restoring it brings the account back. A sign-up whose code was never entered is removed by the scheduled run by itself, after an hour (USE-106; see "Opening and closing sign-ups"), with its log entries. If you ever restore a backup into a project whose worker schedule is running, restore the items with or before the images, or leave `CRON_SECRET` unset until the restore is finished: otherwise the sweep can take a restored image whose item is not back yet for a deleted account's and remove it once it is 24 hours old (threat 197).
+
+**The public page.** Google Play and the privacy policy link to a page that explains how to delete an account, including by email. Its text is in docs/DESIGN.md, "Delete your account (USE-105)", section 5; publish it at `usetuckaway.com/delete-account` beside the privacy policy and the terms (USE-99).
 
 ### Which AI setting to start with
 
@@ -1009,17 +1113,22 @@ Do these after the first deployment and after any change to the settings. Use on
     Put your account's id in place of `<your account id>`: it is the folder name you opened in Storage, or the answer to `select id from auth.users where email = '<your address>';`. The folder keeps the query to your own files, so another account's newer upload can't answer for yours. It should show `application/octet-stream` and the size of the file you downloaded. A picture's own type, such as `image/webp`, means the file was stored as it came: tell the team. Then delete the picture in the app.
 28. **Sign-ups stay closed, and the database answers about them** (USE-106). Open `https://<app>/sign-in`: there is no "New to Tuckaway? Create an account" line. Open `https://<app>/sign-in/create`: it says "Sign-ups are closed" and shows no form. Then, in the SQL Editor:
     ```sql
-    select public.sign_up_state();                                                            -- open, or full at 30 accounts
+    select public.sign_up_state();                                                            -- open, or closed, full, full_hour, full_day or full_month
     select private.counted_accounts() as counted, accounts_max from private.account_limits();  -- your accounts, and 30
     select tgname from pg_trigger where tgrelid = 'auth.users'::regclass and tgname = 'sign_up_claim';  -- one row
     ```
-    The first should give `open` (the app's own switch is what keeps sign-ups closed), and `full` if you already hold 30 accounts. Anything else, or an error, means the migration is missing: tell the team.
+    The first should give `open` (the app's own switch is what keeps sign-ups closed); `closed` while USE-108's latch is set (`select closed_at from private.capacity;` shows a time); `full` if you already hold 30 accounts; and `full_hour`, `full_day` or `full_month` while new accounts have used their share of the sign-in emails (USE-104). Anything else, or an error, means a migration is missing: tell the team.
 29. **No readable copy of saved content is left** (USE-143, threats 217 and 237). In the SQL Editor run:
     ```sql
     select title from item_content limit 1;
     ```
     It should answer `column "title" does not exist`: the readable columns are gone. Any other answer, rows or none, means they are still there: tell the team. Then save a throwaway link, note and picture, and find each by a word it holds and by one it doesn't but means much the same (health checks 25, 26 and 27). In the dashboard, the Table Editor shows only bytes in the `*_sealed` columns of `items` and `item_content`, and Storage > `items` > your account's id holds files that don't open as pictures. Delete the three afterwards.
-30. **The security check** (USE-103, threats 229, 230 and 238). After step 7 of "The security check (USE-103)":
+30. **The capacity check runs, and warns** (USE-108, threat 235). After a scheduled run, in the SQL Editor:
+    ```sql
+    select checked_at, closed_at, closed_for, pg_size_pretty(db_bytes), pg_size_pretty(storage_bytes), pg_size_pretty(egress_bytes), cycle_day from private.capacity;
+    ```
+    `checked_at` is within the last 30 minutes, `closed_at` and `closed_for` are empty, the database and storage sizes are close to the Usage page's, and `cycle_day` is your billing cycle's first day. Your Healthchecks check `capacity` shows "up". Anything else: see "Free-plan limits, and sign-ups that close by themselves", or tell the team.
+32. **The security check** (USE-103, threats 229, 230 and 238). After step 7 of "The security check (USE-103)":
     1. On your computer and on your phone, open `https://<app>/sign-in` and sign in with an email code. Most of the time nothing about the check shows. If Cloudflare's box shows, tick it, then press "Send code".
     2. In the browser's console (computer), there is no line about the content security policy. In Vercel's logs there is no `bot check` line.
     3. Ask Supabase directly for a code, without a token. It should answer `{"code":400,"error_code":"captcha_failed",…}`, and no email should arrive:
@@ -1053,10 +1162,83 @@ No migration, and nothing changes for anyone until you add the keys: there is no
 
 1. After the deploy, run `pnpm hosted:auth <project ref>`. It now also sets the limit on code requests per network address to 10 in 5 minutes (`rate_limit_otp: 10`), and shows the CAPTCHA as off with a reminder.
 2. Then follow the owner's steps under "The security check (USE-103)", in their order. Turning the CAPTCHA on before the app sends tokens stops every email code until you turn it off again.
-3. Health check 14 (a password reset by `curl`) is for before the CAPTCHA is on; afterwards it answers `captcha_failed`, which is right, and health check 30 replaces it.
+3. Health check 14 (a password reset by `curl`) is for before the CAPTCHA is on; afterwards it answers `captcha_failed`, which is right, and health check 32 replaces it.
 
 - **What changes on the pages.** Nothing, for most people. When Cloudflare is unsure of a visitor, its box shows just above "Send code" or "Send a new code". A refused request says "Tuckaway couldn't send a code just now. Wait a few minutes, then try again." under the field, or under "Send a new code", where the code step now stays. "Send code" and "Send a new code" keep focus while they work and are marked busy instead of being switched off.
 - **`BOT_CHECK`** is new and stays unset on Vercel.
+
+### USE-104: new sign-ups can't use up the day's sign-in emails, so existing users always get their code
+
+**Push first, from the pull request's branch, then merge.** The migration is `20261216180000_sign_in_emails.sql`. Push it only once USE-105's `20261216160000_delete_account.sql` and USE-108's `20261216170000_capacity.sql` are both on the hosted project: the branch holds them, so the push then lists this one alone. Pushing before the merge is safe: the app on `main` now, USE-105 and USE-108 included, reads the three new answers as "Sign-ups are closed", and nothing else in it calls what the migration adds or changes. The migration keeps USE-108's latch: while it is set, `sign_up_state()` still answers `closed`. Nothing is opened by it, and there is nothing to delete first and no Vercel or Supabase setting to change: `pnpm hosted:auth` already keeps the 20 emails an hour.
+
+1. **Push only when the pull request says its branch is up to date with `main`,** from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
+   ```sh
+   git fetch origin && git switch --detach origin/use-104-sign-up-email-limits && pnpm install && pnpm exec supabase db push --remote
+   git switch main && pnpm install
+   ```
+   It asks for the database password and should list exactly one migration to apply, `20261216180000_sign_in_emails.sql`. Then answer yes.
+   - If it lists any other migration, answer no and tell the team. USE-105's or USE-108's migration in the list means that issue's push has not been done yet, and it goes first, from `main`.
+   - If it stops with `Remote migration versions not found in local migrations directory`, the branch lacks a migration the hosted project has. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on the hosted project as reverted. Tell the team.
+   - If it stops with anything else, tell the team.
+2. **Until this pull request merges, push nothing from `main`.** The hosted project then holds a migration that `main` lacks, so `db push` from `main` stops with the same message.
+3. **Check it took,** in the SQL Editor: `select public.sign_up_state();` should give `open`, or `closed` while USE-108's latch is set (`select closed_at from private.capacity;` then shows a time), or `full` at 30 accounts; the app's own switch keeps sign-ups closed whichever it is. `select * from private.sign_up_email_limits();` should give one row, `10`, `50`, `2400`. Tell the team it is applied; the team merges, and Vercel deploys within a few minutes. Until the deploy, the app running now reads the three new answers as "Sign-ups are closed", which is safe.
+4. **In Resend's dashboard,** note when its daily and monthly counts start again, and tell the team if it isn't 00:00 UTC and the 1st.
+5. **After the push,** run the trigger check under "On a hosted Supabase project", which now lists seven rows, `count_sign_in_email` among them.
+
+- **What changes now.** Nothing anyone sees while sign-ups are closed. Every sign-in email is counted, with no address, and the create-account step will say "Sign-ups are full for now" when new accounts have used their share. To change the share, see "Opening and closing sign-ups".
+
+### USE-108: sign-ups close by themselves, and you are warned, before any free plan runs out
+
+**Merge first, then push.** The migration is `20261216170000_capacity.sql`. It adds the one-row table `private.capacity`, a count of image units for the billing cycle, the scheduled run's check, and the latch that closes sign-ups. Both orders work. The app before the push logs a line with `"event":"capacity","outcome":"check_failed"` on each scheduled run, and one with `"event":"capacity","outcome":"count_failed"` on every file the worker reads, two for each saved image. The reads and the jobs carry on as usual, and the push counts those reads once, as twice the size of each image stored since the 1st of the month (of the month before, for a push on the 1st). The push before the app changes nothing anyone sees. Nothing is deleted, and sign-ups stay as they are (closed until USE-113). About 15 minutes.
+
+1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
+2. **Push, from `main`,** in the repository's folder on your computer. Run the first line, then the second:
+   ```sh
+   git fetch origin && git switch main && git pull --ff-only && pnpm install
+   pnpm exec supabase db push --remote
+   ```
+   It asks for the database password and lists the migrations to apply. It should list `20261216170000_capacity.sql`, and only it unless the team told you another one goes with it. Then answer yes.
+   - If it lists a migration you weren't told about, answer no and tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
+   - If it stops with anything else, tell the team.
+3. **The billing cycle's day, the same UTC day as the push, then the warning and the alerts:** do the steps under "Free-plan limits, and sign-ups that close by themselves": the cycle day, then Healthchecks.io's steps 1 to 3 (`CAPACITY_PING_URL` on Vercel, Sensitive, Production only, then redeploy).
+4. **After the next scheduled run,** health check 30.
+
+- **What changes now.** Every scheduled run makes one more database call and sends one ping. The image route's count also counts the billing cycle; nothing about it changes for anyone. `select public.sign_up_state();` can now answer `closed` because of the latch too.
+
+### USE-105: a person can delete their own account from Settings
+
+The migration is `20261216160000_delete_account.sql`. It adds `public.delete_own_account()` for signed-in people, `private.delete_account(email)` for you in SQL Editor, and makes the removal of unclaimed sign-ups clear their sign-in log entries too. It changes no table. **Merge first, then push from `main`.** Both orders are safe:
+
+- **Merged first:** until the push, the new app's "Delete account" answers "Couldn't delete your account. Nothing was deleted." and leaves the account and its session as they were (QA tried this on 17 December 2026). Nothing else in the app uses the migration.
+- **Pushed first:** the running app is not affected. The migration changes no table, and the app before the merge calls none of what it adds.
+
+1. **Check, in SQL Editor, that the database owner may delete from the sign-in tables** (read-only). The coordinator has already run this on the hosted project, so you can skip it; it is here to run again if Supabase changes:
+   ```sql
+   select has_table_privilege('postgres', 'auth.users', 'DELETE'),
+          has_table_privilege('postgres', 'auth.flow_state', 'DELETE'),
+          has_table_privilege('postgres', 'auth.audit_log_entries', 'DELETE');
+   ```
+   All three must be `t`. If one is not, stop and tell the team: deletion would fail, deleting nothing.
+2. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
+3. **Push, from `main`,** in the repository's folder on your computer. Run the first line, then the second:
+   ```sh
+   git fetch origin && git switch main && git pull --ff-only && pnpm install
+   pnpm exec supabase db push --remote
+   ```
+   It asks for the database password and should list exactly one migration to apply, `20261216160000_delete_account.sql`. Then answer yes.
+   - If it lists any other migration, answer no and tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
+   - If it stops with anything else, tell the team.
+4. **Try it once, with a real inbox you control.** The code comes by email, so the address must be one whose mail you can read, such as a second address of your own or a `+delete` variant of yours if your mail provider supports it (for example `you+delete@yourdomain`); a made-up address gets no email. Make a throwaway account for it with `pnpm owner:create`, as under "On a hosted Supabase project" (the project URL and a secret key set in the shell for that one command), sign in as it, open Settings, "Delete account", "Email me a code", and enter the code. Then, in SQL Editor, put that address in place of `<the address>` in all three places:
+   ```sql
+   select (select count(*) from auth.users where lower(email) = lower('<the address>')) as accounts,
+          (select count(*) from auth.audit_log_entries
+            where lower(payload ->> 'actor_username') = lower('<the address>')
+               or lower(payload -> 'traits' ->> 'user_email') = lower('<the address>')) as log_entries;
+   ```
+   It reads counts only. Both must be 0. If either is not, tell the team.
+5. **The public page** is published with the privacy policy and the terms (USE-99), not with this change. Its text is in docs/DESIGN.md, "Delete your account (USE-105)", section 5. Give its address to the Play listing once it is live.
 
 ### USE-143: no readable copy of saved content is left in the database or storage
 
@@ -1473,6 +1655,7 @@ Rarely, a test's save, update or database function call gets a 502 from the loca
 | `src/lib/search/words` | The app's word cutter: the same lexemes as Postgres makes, without the text going to the database (USE-135) |
 | `src/lib/crypto` | The content keys: the one reader of the main key, each account's wrapped key, and the sealed-value format (USE-134) |
 | `src/lib/keys` | A signed-in session's door to its own account key (USE-134) |
+| `src/lib/capacity` | The free limits sign-ups close in front of, the capacity settings and the Healthchecks.io ping (USE-108) |
 | `supabase/migrations` | The database schema and access rules |
 | `tests/db` | Cross-account isolation tests, sign-in tests and schema checks |
 | `tests/fixtures` | Made-up texts and Snowball's test vocabulary for the word cutter's tests |

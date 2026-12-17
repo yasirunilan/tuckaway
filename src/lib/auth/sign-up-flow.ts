@@ -2,6 +2,7 @@ import "server-only";
 
 import { createClient } from "@supabase/supabase-js";
 
+import { nextUtcMidnight } from "@/lib/limits/limits";
 import { supabaseEnv } from "@/lib/supabase/env";
 import { namesBearerScheme } from "@/lib/tokens/format";
 
@@ -9,7 +10,7 @@ import { isSameOrigin } from "./origin";
 import { emailSchema } from "./sign-in-state";
 import type { SignUpOutcome } from "./sign-up";
 import type { SignUpSettings } from "./sign-up-settings";
-import { AGREE_VALUE, SIGN_UP_HOLD_MS, type SignUpFormError, type SignUpReply } from "./sign-up-state";
+import { AGREE_VALUE, EMAIL_SHARE_REASONS, SIGN_UP_HOLD_MS, type EmailShareReason, type SignUpFormError, type SignUpReply } from "./sign-up-state";
 
 // "Send code" on the create-account step (USE-106), as one function with
 // everything it reaches passed in, so tests give their own. The server
@@ -26,8 +27,10 @@ import { AGREE_VALUE, SIGN_UP_HOLD_MS, type SignUpFormError, type SignUpReply } 
 //    after the switch, so a closed switch costs no call to Cloudflare, and
 //    before room, so a refused request learns nothing about room.
 // 4. Room: `sign_up_state()`, asked with the publishable key and no
-//    session. `open` goes on; `full` and `closed` are answered as they are;
-//    any other answer, or a failed call, is closed.
+//    session. `open` goes on; `full` and `closed` are answered as they are,
+//    and so are `full_hour`, `full_day` and `full_month` (USE-104), with a
+//    time to try again worked out from the word and the clock alone; any
+//    other answer, or a failed call, is closed.
 // 5. The form: the address, and the tick together with the terms version
 //    the page was drawn with.
 // 6. The account, made by the sign-up module with the service key.
@@ -65,11 +68,15 @@ function field(formData: FormData, name: string): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
-/** `sign_up_state()`'s answer as a step: anything but the three known words is closed. */
-async function room(deps: SignUpDeps): Promise<"open" | "full" | "closed"> {
+type Room = "open" | "full" | "closed" | EmailShareReason;
+
+const KNOWN_ROOM: ReadonlySet<unknown> = new Set<Room>(["open", "full", "closed", ...EMAIL_SHARE_REASONS]);
+
+/** `sign_up_state()`'s answer as a step: anything but the six known words is closed. */
+async function room(deps: SignUpDeps): Promise<Room> {
   try {
     const state = await deps.signUpState();
-    return state === "open" || state === "full" ? state : "closed";
+    return KNOWN_ROOM.has(state) ? (state as Room) : "closed";
   } catch {
     deps.log("Sign-up state check failed");
     return "closed";
@@ -85,6 +92,24 @@ async function passesBotCheck(formData: FormData, headers: Pick<Headers, "get">,
     deps.log("Sign-up bot check failed");
     return false;
   }
+}
+
+const FIVE_MINUTES = 5 * 60_000;
+
+/**
+ * When to try again after one of the email-share answers, as an ISO time,
+ * from the reason and `now` alone, never from the counts (decision 138):
+ * - `full_hour`: an hour from now, rounded up to the next whole 5 minutes.
+ *   The window rolls, so this is only "about an hour"; the full view shows
+ *   no clock time for it.
+ * - `full_day`: the next 00:00 UTC, when the day's count starts again.
+ * - `full_month`: 00:00 UTC on the 1st of next month.
+ */
+export function emailShareResetsAt(reason: EmailShareReason, now: number): string {
+  if (reason === "full_hour") return new Date(Math.ceil((now + 60 * 60_000) / FIVE_MINUTES) * FIVE_MINUTES).toISOString();
+  if (reason === "full_day") return nextUtcMidnight(now).toISOString();
+  const today = new Date(now);
+  return new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + 1, 1)).toISOString();
 }
 
 export async function runSignUp(formData: FormData, deps: SignUpDeps): Promise<SignUpReply> {
@@ -103,8 +128,11 @@ export async function runSignUp(formData: FormData, deps: SignUpDeps): Promise<S
   if (!(await passesBotCheck(formData, headers, deps))) return LATER;
 
   // 4. Room.
+  // Answered at once: nothing about the address has been read, so there is
+  // nothing for the hold of step 7 to hide.
   const before = await room(deps);
-  if (before !== "open") return { step: "refused", reason: before };
+  if (before === "full" || before === "closed") return { step: "refused", reason: before };
+  if (before !== "open") return { step: "refused", reason: before, resetsAt: emailShareResetsAt(before, deps.now()) };
 
   // 5. The form.
   const email = emailSchema.safeParse(field(formData, "email"));
@@ -134,7 +162,6 @@ export async function runSignUp(formData: FormData, deps: SignUpDeps): Promise<S
   else deps.log("Sign-up took longer than its hold");
   return reply;
 }
-
 
 /** `public.sign_up_state()`, asked as a visitor: the publishable key and no session. */
 export async function askSignUpState(): Promise<unknown> {

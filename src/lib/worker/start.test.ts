@@ -43,6 +43,18 @@ describe("startWorkerRun", () => {
       expect(deps.orphans).toBe(deps.queue);
       // USE-106: unclaimed sign-ups are removed on the same scheduled runs only.
       expect(deps.signUps).toBe(deps.queue);
+      // USE-108: the capacity check too, with the deployment's settings.
+      const capacity = deps.capacity as { queue: unknown; settings: unknown; ping: unknown };
+      expect(capacity.queue).toBe(deps.queue);
+      expect(capacity.settings).toEqual({ share: 80, ping: "unset" });
+      expect(typeof capacity.ping).toBe("function");
+    });
+
+    it("reads the capacity settings without failing the run when they are wrong (USE-108)", async () => {
+      vi.stubEnv("CAPACITY_SHARE", "eighty");
+      vi.stubEnv("CAPACITY_PING_URL", "http://hc-ping.example.com/abc");
+      const deps = await start({ sweepOrphans: true });
+      expect((deps.capacity as { settings: unknown }).settings).toEqual({ share: "wrong", ping: "wrong" });
     });
 
     it.each([
@@ -53,6 +65,7 @@ describe("startWorkerRun", () => {
       const deps = await start(options);
       expect(deps.orphans).toBeUndefined();
       expect(deps.signUps).toBeUndefined();
+      expect(deps.capacity).toBeUndefined();
       expect(deps.cleanups).toBe(deps.queue);
       expect(deps.embedOnly).toBe(deps.queue);
     });

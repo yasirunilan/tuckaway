@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { importFit, localTime, nextUtcMidnight, parseLimitRefusal, parseMyLimits, planStop, secondsUntil, type MyLimits } from "./limits";
+import { importFit, localDateTime, localTime, nextUtcMidnight, parseLimitRefusal, parseMyLimits, planStop, secondsUntil, type MyLimits } from "./limits";
 
 const ROW = { items: 312, items_max: 500, items_today: 12, items_per_day: 50, files_bytes: null, files_bytes_max: null, resets_at: "2026-12-10T00:00:00+00:00" };
 const LIMITS: MyLimits = { items: 312, itemsMax: 500, itemsToday: 12, itemsPerDay: 50, filesBytes: null, filesBytesMax: null, resetsAt: "2026-12-10T00:00:00.000Z" };
@@ -117,5 +117,27 @@ describe("times", () => {
     // The browser's own clock style: a 24-hour locale gets a 24-hour time.
     expect(localTime("2026-12-10T00:00:00Z", now, { timeZone: "America/New_York", locale: "en-GB" })).toMatch(/^19:00 today$/);
     expect(localTime("not a time", now)).toBe("tomorrow");
+  });
+
+  // USE-104: the month's reset can be weeks away (docs/DESIGN.md, "Create an account", section 7).
+  it("writes a time further away with its date, the month spelled out, and today or tomorrow as localTime does", () => {
+    const plain = (text: string) => text.replace(/\s/g, " ");
+    const now = Date.parse("2026-12-09T15:00:00Z");
+    const newYear = "2027-01-01T00:00:00Z";
+    expect(plain(localDateTime(newYear, now, { timeZone: "Asia/Colombo", locale: "en-GB" }))).toBe("5:30 on 1 January");
+    expect(plain(localDateTime(newYear, now, { timeZone: "America/New_York", locale: "en-US" }))).toBe("7:00 PM on December 31");
+    expect(plain(localDateTime(newYear, now, { timeZone: "Europe/London", locale: "en-GB" }))).toBe("0:00 on 1 January");
+    // Today or tomorrow by the browser's calendar: localTime's own form.
+    const lateDecember = Date.parse("2026-12-31T10:00:00Z");
+    expect(plain(localDateTime(newYear, lateDecember, { timeZone: "Asia/Colombo", locale: "en-GB" }))).toBe("5:30 tomorrow");
+    expect(plain(localDateTime(newYear, lateDecember, { timeZone: "America/New_York", locale: "en-US" }))).toBe("7:00 PM today");
+    expect(localDateTime(newYear, lateDecember, { timeZone: "Asia/Colombo" })).toBe(localTime(newYear, lateDecember, { timeZone: "Asia/Colombo" }));
+    // Two days away is a date, not "tomorrow".
+    expect(plain(localDateTime("2026-12-11T09:00:00Z", now, { timeZone: "UTC", locale: "en-GB" }))).toBe("9:00 on 11 December");
+    // Across a change of clocks, the day count holds: 1 April from 28 March in London.
+    expect(plain(localDateTime("2027-04-01T00:00:00Z", Date.parse("2027-03-28T00:30:00Z"), { timeZone: "Europe/London", locale: "en-GB" }))).toBe("1:00 on 1 April");
+    // No weekday, no year, and never a number for the month.
+    expect(localDateTime(newYear, now, { timeZone: "UTC", locale: "en-GB" })).not.toMatch(/2027|Friday|\d+\/\d+/);
+    expect(localDateTime("not a time", now)).toBe("tomorrow");
   });
 });

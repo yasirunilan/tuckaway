@@ -4,6 +4,7 @@ import type { AiAdapter } from "@/lib/ai/adapter";
 import { BudgetConfigError, type BudgetSettings } from "@/lib/ai/budget";
 import { ContentKeyError, requireMainKey } from "@/lib/crypto";
 
+import { runCapacityLane, type CapacityLaneDeps } from "./capacity";
 import { runCleanupLane } from "./cleanup";
 import { EMBED_JOB_TIMEOUT_MS, processEmbedJob, type EmbedJobOutcome } from "./embed-only";
 import { createRunState, enrichers as defaultEnrichers, INPUT_TYPES, processJob, supportedItemKinds, type JobOutcome, type RunState } from "./enrich";
@@ -167,6 +168,14 @@ export type WorkerDeps = {
    * secret-protected worker route gives it (start.ts), as for the sweep.
    */
   signUps?: SignUpQueue;
+  /**
+   * The capacity check and its warning (USE-108): given, the run measures the
+   * free limits once, beside its other work, and closes sign-ups past the
+   * share. Only the secret-protected worker route gives it (start.ts), so it
+   * runs on the schedule, which is also what keeps the warning's pings
+   * coming.
+   */
+  capacity?: Omit<CapacityLaneDeps, "log" | "now">;
 };
 
 /**
@@ -263,8 +272,12 @@ export async function runWorker(deps: WorkerDeps, options: Partial<WorkerOptions
   const sweep = (deps.orphans ? runOrphanLane({ queue: deps.orphans, log: deps.log, now: deps.now }, { open }, counts) : Promise.resolve()).then(() =>
     signUps ? runSignUpLane({ queue: signUps, log: deps.log, now: deps.now }, { open }, counts) : undefined,
   );
+  // The capacity check (USE-108) makes no AI call and starts no work, so it
+  // runs whatever the AI's state, the content key or the window. Its two
+  // calls have their own time limits, well inside the clean-up's.
+  const capacity = deps.capacity ? runCapacityLane({ ...deps.capacity, log: deps.log, now: deps.now }) : Promise.resolve();
   const finish = async (status: WorkerResult["status"]): Promise<WorkerResult> => {
-    await Promise.all([lane, sweep]);
+    await Promise.all([lane, sweep, capacity]);
     deps.log({ event: "run_finished", outcome: status, ms: deps.now() - started });
     return { status, ...counts };
   };

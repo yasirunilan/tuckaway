@@ -16,6 +16,8 @@ import { startSignUp } from "@/lib/auth/sign-up-actions";
 import {
   AGREE_LABEL,
   AGREE_VALUE,
+  EMAIL_SHARE_REASONS,
+  fullParagraph,
   MUST_AGREE_MESSAGE,
   PRIVACY_LINE,
   SIGN_UP_CODE_MESSAGE,
@@ -26,15 +28,15 @@ import { leadsToShare } from "@/lib/share/sign-in";
 
 import { AccountLine } from "../account-line";
 import { CodeStep, ResendCode } from "../code-step";
-import { ClosedView } from "./closed-view";
+import { ClosedView, FullView } from "./closed-view";
 
 // The create-account step (USE-106, docs/DESIGN.md "Create an account").
 // "Send code" checks the field and the box here first, then asks the server
 // function, which makes the account if it may; then the browser asks the
 // sign-in service for the code itself, as sign-in does (threat 145). Every
-// address reaches the same code step. Only closed, a refusal before the
-// address was read, and a request that never got through differ, and those
-// are the same for everyone.
+// address reaches the same code step. Only closed, full for now (USE-104),
+// a refusal before the address was read, and a request that never got
+// through differ, and those are the same for everyone.
 //
 // USE-103: each of those requests carries its own security-check token, so
 // "Send code" takes two in turn, one for the server function and one for the
@@ -43,7 +45,8 @@ import { ClosedView } from "./closed-view";
 type View =
   | { view: "form"; emailError?: string; agreeError?: string; answer?: RefusedAnswer }
   | { view: "code"; email: string; receivedAt: number; waitFrom: number; resendAnswer?: RefusedAnswer }
-  | { view: "closed" };
+  | { view: "closed" }
+  | { view: "full"; paragraph: string };
 
 const INITIAL: View = { view: "form" };
 
@@ -104,8 +107,15 @@ async function send(previous: View, formData: FormData, take: () => Promise<Take
     return neverGotThrough();
   }
   if (reply.step === "form") return formView(reply);
+  // The security check's refusal comes first: it is decided before room is
+  // read, and the step stays with the "later" notice, never the full or
+  // closed view.
   if (reply.step === "refused" && reply.reason === "later") return { view: "form", answer: refusedAnswer(first.missing) };
-  if (reply.step === "refused") return { view: "closed" };
+  if (reply.step === "refused") {
+    // The words are worked out here, in the browser, so the time in them is the reader's own.
+    if ("resetsAt" in reply && EMAIL_SHARE_REASONS.includes(reply.reason)) return { view: "full", paragraph: fullParagraph(reply.reason, reply.resetsAt, Date.now()) };
+    return { view: "closed" };
+  }
   if (reply.step === "failed") return neverGotThrough();
   // The second is the sign-in service's: a token works once.
   return askForCode(reply.email, await take());
@@ -149,7 +159,7 @@ export function CreateAccountForm({
   useEffect(() => {
     if (state.view === "form" && state.emailError) emailField.current?.focus();
     else if (state.view === "form" && state.agreeError) agreeBox.current?.focus();
-    else if (state.view === "closed") closedHeading.current?.focus();
+    else if (state.view === "closed" || state.view === "full") closedHeading.current?.focus();
   }, [state]);
 
   // React resets the form after each answer, and that unticks the box in the
@@ -160,6 +170,7 @@ export function CreateAccountForm({
   }, [state, agreed]);
 
   if (state.view === "closed") return <ClosedView next={next} headingRef={closedHeading} />;
+  if (state.view === "full") return <FullView paragraph={state.paragraph} next={next} headingRef={closedHeading} />;
 
   // Each view is the part above the security check and the part below it.
   // The check's slot stays where it is between them, so its widget is never

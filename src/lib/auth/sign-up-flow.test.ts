@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { runSignUp, type SignUpDeps } from "./sign-up-flow";
+import { emailShareResetsAt, runSignUp, type SignUpDeps } from "./sign-up-flow";
 import type { SignUpSettings } from "./sign-up-settings";
 import { SIGN_UP_HOLD_MS } from "./sign-up-state";
 
@@ -161,6 +161,12 @@ describe("runSignUp, the order of the checks", () => {
   it.each([
     ["full", { step: "refused", reason: "full" }],
     ["closed", { step: "refused", reason: "closed" }],
+    // USE-104: the share of sign-in emails, each with a time worked out from the clock (1,000 ms here).
+    ["full_hour", { step: "refused", reason: "full_hour", resetsAt: "1970-01-01T01:05:00.000Z" }],
+    ["full_day", { step: "refused", reason: "full_day", resetsAt: "1970-01-02T00:00:00.000Z" }],
+    ["full_month", { step: "refused", reason: "full_month", resetsAt: "1970-02-01T00:00:00.000Z" }],
+    ["full_today", { step: "refused", reason: "closed" }],
+    ["FULL_DAY", { step: "refused", reason: "closed" }],
     ["OPEN", { step: "refused", reason: "closed" }],
     [null, { step: "refused", reason: "closed" }],
     [1, { step: "refused", reason: "closed" }],
@@ -185,6 +191,56 @@ describe("runSignUp, the order of the checks", () => {
     expect(await runSignUp(form(GOOD), deps)).toEqual({ step: "refused", reason: "closed" });
     expect(calls).not.toContain(`make ${EMAIL} ${VERSION}`);
     expect(logged).toEqual(["Sign-up state check failed"]);
+  });
+});
+
+describe("runSignUp, the share of sign-in emails (USE-104)", () => {
+  it.each(["full_hour", "full_day", "full_month"] as const)("answers %s at once, before the form and with no hold, the same for every address", async (state) => {
+    const replies = [];
+    for (const email of [EMAIL, "someone-else@example.com", "not an address"]) {
+      const { deps, calls, elapsed } = recording({
+        signUpState: async () => {
+          calls.push("state");
+          return state;
+        },
+      });
+      replies.push(await runSignUp(form({ ...GOOD, email }), deps));
+      expect(calls).toEqual(["headers", "settings", "bot", "state"]);
+      expect(elapsed()).toBe(0);
+    }
+    expect(replies[1]).toEqual(replies[0]);
+    expect(replies[2]).toEqual(replies[0]);
+    expect(JSON.stringify(replies[0])).not.toMatch(/example\.com|new-person/);
+  });
+
+  it("holds nothing taken from the counts: only the step, the reason and the time", async () => {
+    const { deps } = recording({ signUpState: async () => "full_day" });
+    expect(Object.keys(await runSignUp(form(GOOD), deps)).sort()).toEqual(["reason", "resetsAt", "step"]);
+  });
+});
+
+describe("emailShareResetsAt", () => {
+  const at = (iso: string) => Date.parse(iso);
+
+  it("gives the hour an hour from now, rounded up to the next whole 5 minutes", () => {
+    expect(emailShareResetsAt("full_hour", at("2026-12-16T14:12:00Z"))).toBe("2026-12-16T15:15:00.000Z");
+    expect(emailShareResetsAt("full_hour", at("2026-12-16T14:10:00Z"))).toBe("2026-12-16T15:10:00.000Z");
+    expect(emailShareResetsAt("full_hour", at("2026-12-16T14:10:00.001Z"))).toBe("2026-12-16T15:15:00.000Z");
+    expect(emailShareResetsAt("full_hour", at("2026-12-31T23:58:00Z"))).toBe("2027-01-01T01:00:00.000Z");
+  });
+
+  it("gives the day the next 00:00 UTC", () => {
+    expect(emailShareResetsAt("full_day", at("2026-12-16T23:59:59Z"))).toBe("2026-12-17T00:00:00.000Z");
+    expect(emailShareResetsAt("full_day", at("2026-12-17T00:00:00Z"))).toBe("2026-12-18T00:00:00.000Z");
+    expect(emailShareResetsAt("full_day", at("2026-12-31T12:00:00Z"))).toBe("2027-01-01T00:00:00.000Z");
+    expect(emailShareResetsAt("full_day", at("2028-02-28T23:59:59Z"))).toBe("2028-02-29T00:00:00.000Z");
+  });
+
+  it("gives the month 00:00 UTC on the 1st of next month", () => {
+    expect(emailShareResetsAt("full_month", at("2026-12-31T23:59:59Z"))).toBe("2027-01-01T00:00:00.000Z");
+    expect(emailShareResetsAt("full_month", at("2027-01-01T00:00:00Z"))).toBe("2027-02-01T00:00:00.000Z");
+    expect(emailShareResetsAt("full_month", at("2028-02-28T12:00:00Z"))).toBe("2028-03-01T00:00:00.000Z");
+    expect(emailShareResetsAt("full_month", at("2028-02-29T23:59:59Z"))).toBe("2028-03-01T00:00:00.000Z");
   });
 });
 

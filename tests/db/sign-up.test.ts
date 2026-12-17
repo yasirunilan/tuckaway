@@ -8,6 +8,7 @@ import { makeSignUpAccount, SIGN_UP_MARKER, TERMS_RECORD } from "@/lib/auth/sign
 import { readSignUpSettings, type SignUpSettings } from "@/lib/auth/sign-up-settings";
 import { SIGN_UP_HOLD_MS } from "@/lib/auth/sign-up-state";
 
+import { NO_EMAIL_SHARE, readEmailShare, setEmailShare, type EmailShare } from "./email-share";
 import { admin, anon, createAccount, createUserWithData, deleteAccount, deleteUser, parkQueuedJobs, sealedItem, signInWithCode, type TestUser } from "./helpers";
 import { mailAfter, waitForMail } from "./mail";
 import { totp } from "./totp";
@@ -20,7 +21,9 @@ import { totp } from "./totp";
 // local mailbox.
 //
 // This file changes the cap on accounts and counts every account on the
-// stack, so it runs alone (tests/db/stack-alone.json).
+// stack, so it runs alone (tests/db/stack-alone.json). It sets new accounts'
+// share of the sign-in emails (USE-104) out of its way: its own code
+// requests would use it up. tests/db/sign-in-emails.test.ts tests the share.
 
 const local = inject("supabase");
 const sql = postgres(local.dbUrl, { max: 2, onnotice: () => {} });
@@ -37,6 +40,7 @@ const SAME_ORIGIN = new Headers({ origin: "http://app.example.test", host: "app.
 
 const made: string[] = [];
 let limits: { items_max: number; items_per_day: number; files_bytes_max: string; accounts_max: number };
+let emailShare: EmailShare;
 
 const address = (name: string) => `${name}-${randomUUID()}@example.com`;
 
@@ -146,11 +150,14 @@ beforeAll(async () => {
   const [row] = await sql`select items_max, items_per_day, files_bytes_max::text, accounts_max from private.account_limits()`;
   limits = row as typeof limits;
   expect(limits.accounts_max).toBe(30);
+  emailShare = await readEmailShare(sql);
+  await setEmailShare(sql, NO_EMAIL_SHARE);
 });
 
 afterAll(async () => {
   try {
     await setAccountsMax(limits.accounts_max);
+    if (emailShare) await setEmailShare(sql, emailShare);
     for (const id of made) await deleteAccount(id);
   } finally {
     await sql.end();

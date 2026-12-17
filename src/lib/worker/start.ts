@@ -1,5 +1,7 @@
 import { createAiAdapterFromConfig } from "@/lib/ai/adapter";
 import { readBudgetSettings } from "@/lib/ai/budget";
+import { sendCapacityPing } from "@/lib/capacity/ping";
+import { readCapacitySettings } from "@/lib/capacity/settings";
 
 import { createWorkerLogger } from "./log";
 import { createQueue } from "./queue";
@@ -10,9 +12,10 @@ export type StartedRun = WorkerResult | { status: "config_error" };
 export type StartOptions = {
   /**
    * Also sweep uploaded files that never became items (USE-28), and then
-   * remove sign-ups nobody claimed (USE-106). Only the secret-protected
-   * worker route asks for it, so both run on the schedule and never in a run
-   * that a capture, a retry or an import check starts.
+   * remove sign-ups nobody claimed (USE-106), and check the free limits
+   * (USE-108). Only the secret-protected worker route asks for it, so all
+   * three run on the schedule and never in a run that a capture, a retry or
+   * an import check starts.
    */
   sweepOrphans?: boolean;
 };
@@ -27,7 +30,7 @@ export type StartOptions = {
 export async function startWorkerRun(options: StartOptions = {}): Promise<StartedRun> {
   const log = createWorkerLogger();
   try {
-    const queue = createQueue();
+    const queue = createQueue(undefined, { log });
     // Every run of the deployment also cleans stored images (USE-58), and
     // adds the vectors that items saved without one are missing (USE-51).
     return await runWorker(
@@ -37,6 +40,7 @@ export async function startWorkerRun(options: StartOptions = {}): Promise<Starte
         embedOnly: queue,
         orphans: options.sweepOrphans === true ? queue : undefined,
         signUps: options.sweepOrphans === true ? queue : undefined,
+        capacity: options.sweepOrphans === true ? { queue, settings: readCapacitySettings(), ping: (base, report) => sendCapacityPing(base, report) } : undefined,
         createAi: createAiAdapterFromConfig,
         readBudget: readBudgetSettings,
         now: Date.now,

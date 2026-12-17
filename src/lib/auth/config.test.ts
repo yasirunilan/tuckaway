@@ -378,13 +378,14 @@ describe("the app's source", () => {
   // USE-31, threat 145. Asked from the app's server, every visitor's request
   // would count against the server's one address with the sign-in service,
   // and a flood through the sign-in page would stop the owner's too.
-  it("asks the sign-in service for a code or a reset only from the browser, in request-code.ts", () => {
+  // USE-105's "Email me a code" on the delete page asks the same way, for the
+  // signed-in account's own address.
+  it("asks the sign-in service for a code or a reset only from the browser, in request-code.ts and delete-state.ts", () => {
     const askers = files.filter((file) =>
       /signInWithOtp|resetPasswordForEmail|auth\.resend\b|\/auth\/v1\/(otp|magiclink|recover|resend)\b/.test(readFileSync(file, "utf8")),
     );
-    expect(askers.map((file) => relative(root, file))).toEqual([join("src", "lib", "auth", "request-code.ts")]);
-    const asker = readFileSync(askers[0], "utf8");
-    expect(asker).not.toMatch(/["']use server["']|server-only|next\/headers|@supabase\//);
+    expect(askers.map((file) => relative(root, file)).sort()).toEqual([join("src", "lib", "account", "delete-state.ts"), join("src", "lib", "auth", "request-code.ts")]);
+    for (const asker of askers) expect(readFileSync(asker, "utf8")).not.toMatch(/["']use server["']|server-only|next\/headers|@supabase\//);
   });
 
   // USE-103: once the sign-in service's CAPTCHA is on, a code request

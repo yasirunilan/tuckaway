@@ -304,6 +304,8 @@ describe("the rest of the schema", () => {
     // USE-134: the account's own content key, made once, for auth.uid() only (tests/db/account-keys.test.ts).
     { name: "create_account_key", arguments: "p_kek_id text, p_wrapped bytea", definer: true },
     { name: "delete_item", arguments: "p_item_id uuid", definer: true },
+    // USE-105: deletes the caller's own account, after an email code from the last 10 minutes (tests/db/delete-account.test.ts).
+    { name: "delete_own_account", arguments: "", definer: true },
     { name: "import_backlog", arguments: "", definer: false },
     { name: "my_limits", arguments: "", definer: true },
     { name: "record_export_images", arguments: "p_count integer, p_cap integer", definer: true },
@@ -346,7 +348,8 @@ describe("the rest of the schema", () => {
 
   // USE-106: sign_up_state, the one function a signed-out visitor may call.
   // It answers open, full or closed, never a number, and nothing about any
-  // address (tests/db/sign-up.test.ts).
+  // address (tests/db/sign-up.test.ts). USE-104 added full_hour, full_day
+  // and full_month, still words (tests/db/sign-in-emails.test.ts).
   it("exposes exactly sign_up_state to signed-out visitors, and nothing to everyone", async () => {
     const functions = await sql`
       select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
@@ -394,11 +397,17 @@ describe("the rest of the schema", () => {
     "capture_token_limits",
     "capture_token_space",
     "capture_with_token",
+    // USE-108: the scheduled run's capacity check, tied to no account and
+    // answering four numbers (tests/db/capacity.test.ts).
+    "check_capacity",
     "claim_embed_jobs",
     "claim_image_cleanups",
     "claim_jobs",
     "cleanup_account_key",
     "complete_enrich_job",
+    // USE-108: the worker's file reads, for the egress estimate, one account
+    // a call (tests/db/capacity.test.ts).
+    "count_file_read",
     "create_capture_token",
     "fail_job",
     "finish_embed_job",
@@ -434,13 +443,15 @@ describe("the rest of the schema", () => {
   // reopened the interval between codes (USE-31) was dropped in USE-119, when
   // that interval became a minute (tests/db/sign-in-codes.test.ts). USE-106
   // added the cap on accounts, checked at a sign-up's first sign-in
-  // (tests/db/sign-up.test.ts).
+  // (tests/db/sign-up.test.ts). USE-104 added the count of sign-in emails
+  // (tests/db/sign-in-emails.test.ts).
   it("has exactly the reviewed triggers on the sign-in service's accounts", async () => {
     const triggers = await sql`
       select t.tgname as name, p.oid::regprocedure::text as function
       from pg_trigger t join pg_proc p on p.oid = t.tgfoid
       where t.tgrelid = 'auth.users'::regclass and not t.tgisinternal order by 1`;
     expect(triggers.map((row) => ({ ...row }))).toEqual([
+      { name: "count_sign_in_email", function: "private.count_sign_in_email()" },
       { name: "refuse_account_password", function: "private.refuse_account_password()" },
       { name: "sign_up_claim", function: "private.sign_up_claim()" },
     ]);
@@ -457,9 +468,26 @@ describe("the rest of the schema", () => {
     );
   });
 
+  // USE-104: one row per email sent, from the sign-in service's own sent
+  // columns, never confirmation_sent_at, which an invitation that is never
+  // sent stamps too (threat 37, decision 138).
+  it("counts sign-in emails only from the code, change-of-address and reauthentication columns", async () => {
+    const [row] = await sql`
+      select pg_get_triggerdef(t.oid) as definition from pg_trigger t
+      where t.tgrelid = 'auth.users'::regclass and t.tgname = 'count_sign_in_email'`;
+    expect(row.definition).toBe(
+      "CREATE TRIGGER count_sign_in_email AFTER UPDATE OF recovery_sent_at, email_change_sent_at, reauthentication_sent_at ON auth.users FOR EACH ROW WHEN ((((new.recovery_sent_at IS NOT NULL) AND (new.recovery_sent_at IS DISTINCT FROM old.recovery_sent_at)) OR ((new.email_change_sent_at IS NOT NULL) AND (new.email_change_sent_at IS DISTINCT FROM old.email_change_sent_at)) OR ((new.reauthentication_sent_at IS NOT NULL) AND (new.reauthentication_sent_at IS DISTINCT FROM old.reauthentication_sent_at)))) EXECUTE FUNCTION private.count_sign_in_email()",
+    );
+    const [source] = await sql`select prosrc from pg_proc where oid = 'private.count_sign_in_email()'::regprocedure`;
+    expect(source.prosrc).not.toMatch(/confirmation_sent_at|invited_at/);
+  });
+
   // USE-101: the account's space for files, held where storage records every
   // file it keeps (tests/db/file-limit.test.ts). The storage service's own
-  // triggers on the table are its business and not listed.
+  // triggers on the table are its business and not listed. USE-108 counts
+  // egress where Supabase sends bytes, never on a write to storage, so no
+  // capacity trigger belongs here (QA round 2 on PR #141;
+  // tests/db/capacity.test.ts).
   it("has exactly the reviewed trigger of ours on storage's files", async () => {
     const triggers = await sql`
       select t.tgname as name, p.oid::regprocedure::text as function, pg_get_triggerdef(t.oid) as definition

@@ -39,6 +39,7 @@ import { useSave } from "../save-provider";
 import { ErrorLine, SignedOut } from "./messages";
 import { NewItems, NewItemsHeading, SettingRowLoading } from "./new-items";
 import { SecondStep, SecondStepLoading, type AccountChangedWhat } from "./second-step";
+import { DeleteAccountBlock } from "./delete-account-block";
 import { SignOutEverywhere, SignOutEverywhereLoading } from "./sign-out-everywhere";
 import { TokenSheet } from "./token-sheet";
 
@@ -116,7 +117,7 @@ function SignOutButton() {
   );
 }
 
-/** The account row, then "Sign out everywhere" (USE-48) under it, on lines of their own. */
+/** The account row, then "Sign out everywhere" (USE-48) and "Delete account" (USE-105) under it, on lines of their own. */
 function Account({ email, everywhere }: { email: ReactNode; everywhere: ReactNode }) {
   return (
     <section aria-labelledby="account-heading" className="mt-10">
@@ -129,6 +130,7 @@ function Account({ email, everywhere }: { email: ReactNode; everywhere: ReactNod
         <SignOutButton />
       </div>
       {everywhere}
+      <DeleteAccountBlock />
     </section>
   );
 }
