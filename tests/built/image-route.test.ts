@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { request } from "node:http";
 
+import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 
 import { cookieHeader, signIn, type SessionUser } from "../db/app-session";
@@ -131,6 +132,39 @@ describe("GET /api/items/[id]/image on the built app", () => {
     expect(signedIn.status).toBe(405);
     expect(one(signedIn, "allow")).toBe("GET");
     expect((await send(`/api/items/${owner.imageItemId}/image`, { method: "HEAD" })).status).toBe(401);
+  });
+
+  // USE-166 (threat 240): a 304 costs the image allowance nothing, a picture
+  // its units, and at the allowance the built route answers 429 data_budget
+  // with the time and no bytes, while the other account is served.
+  it("counts a picture against the image allowance and a 304 not at all, and refuses at the allowance with no bytes", async () => {
+    const sql = postgres(local.dbUrl, { max: 1, onnotice: () => {} });
+    try {
+      const sent = async () => (await sql`select month_units::int as units from private.request_counts where user_id = ${owner.id} and kind = 'image'`)[0]?.units ?? 0;
+      const before = await sent();
+      const first = await send(`/api/items/${owner.imageItemId}/image`, { cookie: cookieHeader(owner.jar), headers: AS_IMAGE });
+      expect(first.status).toBe(200);
+      expect(await sent()).toBe(before + 1);
+      const again = await send(`/api/items/${owner.imageItemId}/image`, { cookie: cookieHeader(owner.jar), headers: { ...AS_IMAGE, "if-none-match": one(first, "etag") } });
+      expect(again.status).toBe(304);
+      expect(await sent()).toBe(before + 1);
+
+      await sql`update private.request_counts set month_read_bytes = (select account_budget_mb::bigint * 1000000 from private.capacity) where user_id = ${owner.id} and kind = 'image'`;
+      const refused = await send(`/api/items/${owner.imageItemId}/image`, { cookie: cookieHeader(owner.jar), headers: AS_IMAGE });
+      expect(refused.status).toBe(429);
+      expect(one(refused, "content-type")).toMatch(/^application\/json/);
+      expect(one(refused, "cache-control")).toBe("private, no-store");
+      expect(Number(one(refused, "retry-after"))).toBeGreaterThan(0);
+      expect(refused.body.includes(PNG)).toBe(false);
+      expect(JSON.parse(refused.body.toString())).toMatchObject({ error: "data_budget", resetsAt: expect.any(String) });
+
+      // The other account's own request is answered as before (its picture is plain bytes, so 404 unreadable): not the allowance.
+      const others = await send(`/api/items/${other.imageItemId}/image`, { cookie: cookieHeader(other.jar), headers: AS_IMAGE });
+      expect(others.status).toBe(404);
+    } finally {
+      await sql`update private.request_counts set month_read_bytes = 0 where user_id = ${owner.id} and kind = 'image'`;
+      await sql.end();
+    }
   });
 
   it("refuses a request made for a page", async () => {
