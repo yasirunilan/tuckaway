@@ -55,7 +55,8 @@ function SecurityCheckSlot({ check, className }: { check: SecurityCheck; classNa
       inert={!showing}
       className={`${showing ? "mt-4" : ""} ${className ?? ""}`}
     >
-      <div ref={host} />
+      {/* No line box under Cloudflare's inline frame: the space below the box is the page's own. */}
+      <div ref={host} className="leading-[0]" />
       {/* Always present, so the waiting line is announced once when it appears. */}
       <div role="status">
         {waiting && showing ? (

@@ -1164,7 +1164,7 @@ No migration, and nothing changes for anyone until you add the keys: there is no
 2. Then follow the owner's steps under "The security check (USE-103)", in their order. Turning the CAPTCHA on before the app sends tokens stops every email code until you turn it off again.
 3. Health check 14 (a password reset by `curl`) is for before the CAPTCHA is on; afterwards it answers `captcha_failed`, which is right, and health check 32 replaces it.
 
-- **What changes on the pages.** Nothing, for most people. When Cloudflare is unsure of a visitor, its box shows just above "Send code" or "Send a new code". A refused request says "Tuckaway couldn't send a code just now. Wait a few minutes, then try again." under the field, or under "Send a new code", where the code step now stays. "Send code" and "Send a new code" keep focus while they work and are marked busy instead of being switched off.
+- **What changes on the pages.** Nothing, for most people. When Cloudflare is unsure of a visitor, its box shows just above "Send code" or "Send a new code". A refused request says "Tuckaway couldn't send a code just now. Wait a few minutes, then try again." under the field, or under "Send a new code", where the code step now stays. On "Delete your account" the box shows above "Email me a code", or above the buttons once the code is sent, and a refused request keeps that page's own "Couldn't send a code right now. Nothing was deleted." words. "Send code", "Send a new code" and "Email me a code" keep focus while they work and are marked busy instead of being switched off.
 - **`BOT_CHECK`** is new and stays unset on Vercel.
 
 ### USE-104: new sign-ups can't use up the day's sign-in emails, so existing users always get their code

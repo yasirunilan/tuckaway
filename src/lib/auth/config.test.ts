@@ -391,10 +391,12 @@ describe("the app's source", () => {
   // USE-103: once the sign-in service's CAPTCHA is on, a code request
   // without a token is refused. A file that asks for codes without sending
   // one would break when the owner turns it on (threat 230).
-  it("sends the security check's token from every file that asks the sign-in service for a code", () => {
+  // Both deployed callers are named, so a new one, or one that stops asking,
+  // is noticed here too; USE-105's delete page is the second.
+  it("sends the security check's token from every file that asks the sign-in service for a code: request-code.ts and delete-state.ts", () => {
     const askers = files.filter((file) => /\/auth\/v1\/otp\b/.test(readFileSync(file, "utf8")));
-    expect(askers.length).toBeGreaterThan(0);
-    for (const file of askers) expect(readFileSync(file, "utf8"), relative(root, file)).toContain("gotrue_meta_security");
+    expect(askers.map((file) => relative(root, file)).sort()).toEqual([join("src", "lib", "account", "delete-state.ts"), join("src", "lib", "auth", "request-code.ts")]);
+    for (const file of askers) expect(readFileSync(file, "utf8"), relative(root, file)).toMatch(/gotrue_meta_security: \{ captcha_token: captchaToken \}/);
   });
 
   // USE-103, threat 238 and decision 137: Cloudflare is reached from three

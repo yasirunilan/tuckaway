@@ -702,7 +702,7 @@ Space toggles it. It is never ticked for the person, by default or from a stored
 | Any answer from the sign-in service, for any address | The code step (section 5). Nothing on it changes with the answer. This covers a code sent, an address that already has an account, a request the bot check turned away, a request within the minute and any other refusal |
 | Sign-ups closed | The closed view (section 7) replaces the step |
 | Full for now (USE-104): `full_hour`, `full_day`, `full_month` | The full view (section 7) replaces the step. The same for every address |
-| The bot check refused, or too many requests from this network (USE-103) | Field error: "Tuckaway couldn't send a code just now. Wait a few minutes, then try again." In the place and style of "Something went wrong", with focus on the field (designer, 16 December 2026). Its own reply, not `failed` |
+| The bot check refused, or too many requests from this network (USE-103) | Under the email field, as a notice, not a field error: "Tuckaway couldn't send a code just now. Wait a few minutes, then try again." When the browser sent no token, the security check's own answers apply instead. Focus stays on "Send code". See [Security check (USE-103)](#security-check-use-103), section 4 (designer, 17 December 2026; replaces "field error, with focus on the field" of 16 December) |
 | No usable answer | Field error: "Something went wrong. Check your connection and try again.", as on sign-in |
 
 ### 5. The code step on this path
@@ -883,8 +883,7 @@ The code step stays. The code field keeps its text. The answer goes 8px below "S
 
 ### 7. Sizes and themes
 
-* `flexible` fills the column: 342px at 390px, 272px at 320px, 400px on desktop. It narrows below 300px since Cloudflare's change of 2 November 2026.
-* At 320px with 200% text, check the real widget with Cloudflare's test site key that forces a check. If it overflows the 224px column, render `compact` when the slot is narrower than 300px at render time. No re-render on resize.
+* `flexible` fills the column where it is at least 300px wide: 342px at 390px, 400px on desktop. Narrower than that, which includes 320px phones (a 272px column) and most phones at 200% text, the box is `compact`, 150 by 140px, at the column's left edge. The size is chosen once, when the widget is drawn, with no re-render on resize (checked with the real widget and Cloudflare's test site key on 17 December 2026: `flexible` overflowed the 272px column by 4px).
 * `theme: auto` follows the system, as the app does. Our words use tokens only: `foreground` 16.0 and 14.8 to 1, `pending` 6.7 and 9.3, `danger` 6.9 and 9.1.
 
 ### 8. Do not approximate
@@ -3276,11 +3275,13 @@ After "Sign out everywhere", in the Account section, last on the page:
 | Sent | View 2 |
 | A code was sent less than a minute ago, and this session signed in with an email code (`amr` `otp`) less than 60 seconds before the press | View 1 stays. The primary button is `aria-disabled` and reads "Email me a code in 0:48", counting down as m:ss in tabular figures from the seconds the sign-in service gave, then "Email me a code"; focus stays on it. The error area shows an info line, not an error (16px info-circle icon, 8px gap, `label` in `foreground`, as the text field's info answer): "You signed in with a code from your email less than a minute ago, and a code works only once. You can ask for a new one when the wait ends. Nothing was deleted." When the wait ends, a polite status region says once: "You can ask for a code now." Pressing the button after the wait works as "Sent" and leads to view 2 |
 | A code was sent less than a minute ago in any other case (from another tab, or before a reload) | View 2. "Send a new code" counts down what is left of the minute. That code is still usable, so "We sent" is true |
-| The email service is busy, or the hour's emails are used up | Error area: "Couldn't send a code right now. Nothing was deleted. Wait a few minutes, then try again." |
+| The email service is busy, the hour's emails are used up, or the security check refused (USE-103) | Error area: "Couldn't send a code right now. Nothing was deleted. Wait a few minutes, then try again." |
 | No usable answer | "Couldn't send a code. Nothing was deleted. Check your connection and try again." |
 | A server error | "Couldn't send a code. Nothing was deleted. Something went wrong on our side. Try again." |
 | Signed out | "You've been signed out, so nothing was deleted. Sign in again to continue." The text button "Sign in again" goes directly below the message, as elsewhere, and brings the person back here after sign-in |
 | Account changed | Home's out-of-date notice replaces everything below the top bar. Its paragraph gains "No account was deleted." |
+
+* **Security check (USE-103; designer, 17 December 2026).** When the browser sent no token, view 1 and view 2 show the security check's own answers in the error area instead of the busy words: see [Security check (USE-103)](#security-check-use-103), section 4.
 
 **View 2, the code.** It replaces everything below the top bar's hairline. The page does not change address. The browser's Back and the top bar's "Back" leave the page, as from view 1.
 

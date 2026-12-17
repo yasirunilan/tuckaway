@@ -349,4 +349,33 @@ describe("the sign-in form, the security check", () => {
     else expect(resend.textContent).toBe("Send a new code");
     vi.restoreAllMocks();
   });
+
+  // The designer's review of 17 December 2026, finding 3.
+  it("doesn't say again that a new code can be sent after a refused Send a new code leaves the button usable", async () => {
+    auth.requestCode.mockResolvedValueOnce({ step: "code", email: EMAIL, message: CODE_SENT_MESSAGE });
+    const fake = installFakeTurnstile({ tokens: ["token-1"] });
+    const user = userEvent.setup();
+    render(createElement(SignInForm, { next: "/", checkSiteKey: SITE_KEY }));
+    await waitFor(() => expect(fake.renders).toBe(1));
+    await toCodeStep(user);
+    fake.fail();
+
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61_000);
+    const resend = await screen.findByRole("button", { name: "Send a new code" });
+    const said = await waitFor(() => {
+      const found = screen.getAllByRole("status").find((region) => region.textContent === "You can send a new code now.");
+      expect(found).toBeDefined();
+      return found!;
+    });
+    const heard: string[] = [];
+    new MutationObserver(() => heard.push(said.textContent ?? "")).observe(said, { childList: true, characterData: true, subtree: true });
+
+    auth.requestCode.mockResolvedValue({ step: "email", notice: REQUEST_LATER_MESSAGE });
+    await user.click(resend);
+    expect(await screen.findByText(CHECK_UNAVAILABLE_MESSAGE)).toBeTruthy();
+    expect(resend.textContent).toBe("Send a new code");
+    expect(heard).toEqual([]);
+    expect(said.textContent).toBe("You can send a new code now.");
+    vi.restoreAllMocks();
+  });
 });

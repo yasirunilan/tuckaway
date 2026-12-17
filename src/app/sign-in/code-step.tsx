@@ -176,9 +176,11 @@ export function ResendCode({
         <div role="alert" className="empty:hidden">
           {shown ? <AnswerLine answer={shown} /> : null}
         </div>
-        {/* Said once, when the wait ends. The ticking label itself is not announced. */}
+        {/* Said once, when the wait ends. The ticking label itself is not announced. It
+            stays through a press, so a refused request that leaves the button usable
+            doesn't say it again (USE-103). */}
         <p role="status" className="sr-only">
-          {secondsLeft === 0 && !resending ? "You can send a new code now." : ""}
+          {secondsLeft === 0 ? "You can send a new code now." : ""}
         </p>
       </form>
       {footer}

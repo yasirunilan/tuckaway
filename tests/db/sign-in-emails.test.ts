@@ -394,6 +394,53 @@ describe("existing users, with every limit reached", () => {
   });
 });
 
+// USE-103, "Done when" 3 and threats 229 and 230 (folded in from its own
+// file once USE-104 landed): a flood of direct code requests for new
+// addresses, as a script holding the public key would send them, makes no
+// account, sends no email and counts nothing, and the owner can still sign in
+// with a code straight after. The sign-in service's own sign-ups stay off for
+// good (decision 135), so no direct request can make an account, whatever it
+// asks; the app's create-account step is the one way in, behind its own
+// security check (src/lib/auth/bot-check.ts, tests/built/sign-up.test.ts).
+//
+// The local stack's CAPTCHA is off, so this is the floor that holds before
+// the owner turns it on, and after. Its limit on code requests per network
+// address is the service's 30 in 5 minutes (supabase/config.toml), and the
+// suite sends its requests from one address, so this sends 11 in all.
+describe("a flood of direct code requests for new addresses", () => {
+  const FLOOD = 10;
+
+  /** A direct POST to the service's code call, as a script would send it: the public key, no page, `create_user` asked for. */
+  const direct = (email: string, createUser: boolean) =>
+    fetch(`${local.url}/auth/v1/otp`, {
+      method: "POST",
+      headers: { apikey: local.anonKey, "content-type": "application/json" },
+      body: JSON.stringify({ email, create_user: createUser }),
+    });
+
+  it("makes no account, sends no email and counts nothing, and the owner's code arrives and signs in straight after", async () => {
+    const owner = await tester("flood-owner");
+    const strangers = Array.from({ length: FLOOD }, () => address("flood-new"));
+
+    const replies = await Promise.all(strangers.map((email) => direct(email, true)));
+    for (const reply of replies) {
+      expect(reply.ok).toBe(false);
+      await reply.body?.cancel();
+    }
+    expect(await sql`select id from auth.users where email in ${sql(strangers)}`).toEqual([]);
+    for (const email of strangers.slice(0, 3)) expect(await mailAfter(email, email === strangers[0] ? 1_000 : 0)).toEqual([]);
+    expect(await allRows()).toBe(0);
+
+    // The owner, from the same network address, straight after.
+    const asked = await direct(owner.email, false);
+    expect(asked.status).toBe(200);
+    await asked.body?.cancel();
+    const client = await enter(owner.email, await codeFromMail(owner.email));
+    expect((await client.auth.getUser()).data.user?.email).toBe(owner.email);
+    expect(await rowsOf(owner.id)).toEqual([{ kind: "code", new_account: true }]);
+  });
+});
+
 describe("keeping 40 days", () => {
   it("removes rows older than 40 days with the next email, and keeps the rest", async () => {
     await insertRows(3, "now() - interval '41 days'");
