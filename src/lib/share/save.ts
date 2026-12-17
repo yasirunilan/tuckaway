@@ -1,5 +1,5 @@
 import type { LimitRefusal } from "@/lib/limits/limits";
-import { saveImage, saveText, type Fetcher, type SaveOutcome, type SlowRefusal } from "@/lib/save/client";
+import { saveImage, saveText, type Fetcher, type Saved, type SaveOutcome, type SlowRefusal } from "@/lib/save/client";
 import type { PreparedImage } from "@/lib/save/prepare";
 
 import type { Interpretation } from "./interpret";
@@ -13,7 +13,7 @@ import type { Interpretation } from "./interpret";
 export type Saveable = Extract<Interpretation, { kind: "link" | "note" | "image" }>;
 
 export type ShareSaveResult =
-  | { outcome: "saved"; skipAi: boolean | null }
+  | Saved
   | { outcome: Exclude<SaveOutcome, "saved"> }
   | LimitRefusal
   | SlowRefusal

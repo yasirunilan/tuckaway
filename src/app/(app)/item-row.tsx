@@ -1,9 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
-import { CheckCircleIcon, ErrorIcon, EyeOffIcon, ImageIcon, LinkIcon, NoteIcon } from "@/components/icons";
+import { CheckCircleIcon, ClockIcon, ErrorIcon, EyeOffIcon, ImageIcon, LinkIcon, NoteIcon, PauseCircleIcon } from "@/components/icons";
 import {
   clearDeletedNotice,
   deletedFor,
@@ -22,6 +22,7 @@ import {
 import { rowView, UNREADABLE_TITLE, type ListItem } from "@/lib/items/summary";
 import { relativeTime } from "@/lib/items/time";
 
+import { ImagesPaused } from "./allowance-notice";
 import { WaitingIcon } from "./budget-notice";
 
 // One row of saved items, as the home list and the search results both draw
@@ -159,7 +160,12 @@ const KIND_ICON = { link: LinkIcon, image: ImageIcon, note: NoteIcon } as const;
 function Thumbnail({ item }: { item: ListItem }) {
   const [broken, setBroken] = useState(false);
   const image = useRef<HTMLImageElement>(null);
-  const Icon = KIND_ICON[item.kind];
+  // While the image allowance is reached (USE-166), a picture's placeholder
+  // reads "on hold", not "missing". The picture is still asked for, and one
+  // the browser already holds is drawn over it. A row with no picture to ask
+  // for keeps its kind's icon.
+  const onHold = useContext(ImagesPaused) && item.kind === "image" && item.thumbUrl !== null;
+  const Icon = onHold ? PauseCircleIcon : KIND_ICON[item.kind];
 
   useEffect(() => {
     // The server-drawn picture can fail before the page's script is running,
@@ -225,6 +231,7 @@ type ItemRowProps = {
 const ROW_LINK = "hover:bg-sunken active:bg-sunken has-[a:focus-visible]:outline-2 has-[a:focus-visible]:-outline-offset-2 has-[a:focus-visible]:outline-accent";
 
 export function ItemRow({ item, now, timeZone, reason }: ItemRowProps) {
+  const imagesPaused = useContext(ImagesPaused);
   if (item.unreadable) return <UnreadableRow item={item} now={now} timeZone={timeZone} />;
   const view = rowView(item);
   const Icon = KIND_ICON[item.kind];
@@ -232,6 +239,10 @@ export function ItemRow({ item, now, timeZone, reason }: ItemRowProps) {
   // Where the row leads: the item's own page, by an id of the fixed shape and
   // nothing else from the item. An image still on its way has no page yet.
   const href = item.status === "uploading" ? null : itemPath(item.id);
+  // A waiting image is not read while the image allowance is reached
+  // (USE-166): the still clock, as under the AI's pauses. Links and notes are
+  // still read, and keep the spinner.
+  const imageHeld = imagesPaused && item.kind === "image" && item.status === "pending";
   const title = (
     <>
       <span className="sr-only">{view.kindLabel}: </span>
@@ -262,11 +273,7 @@ export function ItemRow({ item, now, timeZone, reason }: ItemRowProps) {
           <span className="-ml-4 flex flex-wrap items-center">
             {view.status ? (
               <MetaPart className={view.status.tone === "danger" ? "text-danger" : "text-pending"}>
-                {view.status.tone === "danger" ? (
-                  <ErrorIcon />
-                ) : (
-                  <WaitingIcon />
-                )}
+                {view.status.tone === "danger" ? <ErrorIcon /> : imageHeld ? <ClockIcon /> : <WaitingIcon />}
                 {view.status.text}
               </MetaPart>
             ) : (

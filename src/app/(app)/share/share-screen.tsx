@@ -6,6 +6,7 @@ import { Button, BUTTON_LINK, FOCUS } from "@/components/button";
 import { CheckCircleIcon, ClockIcon, ErrorIcon, EyeOffIcon, InfoIcon, PadlockIcon, PauseCircleIcon, ShareIcon, SpinnerIcon } from "@/components/icons";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import type { ListItem } from "@/lib/items/summary";
+import { allowanceTime, shareLine } from "@/lib/limits/data-budget-words";
 import { isLimitRefusal, type LimitRefusal } from "@/lib/limits/limits";
 import { SHARE_WAITING_STATUS, SHARE_WAITING_TEXT, shareSlowDownView, type SlowDown } from "@/lib/limits/slow-down";
 import { shareLimitView } from "@/lib/limits/words";
@@ -19,6 +20,7 @@ import { saveShare, type Saveable } from "@/lib/share/save";
 import { savedRow } from "@/lib/share/saved";
 import { causeOfOutcome, causeOfRefusal, failView, type FailCause } from "@/lib/share/screen";
 
+import { ImagesPaused } from "../allowance-notice";
 import { useBlobAddress } from "../blob-address";
 import { ItemRow } from "../item-row";
 
@@ -46,7 +48,8 @@ type Phase =
   | { name: "check" }
   /** `waiting`: turned away for a minute by the account's request limits, and saving again by itself after it (USE-116). */
   | { name: "saving"; waiting?: boolean }
-  | { name: "saved"; item: ListItem; skipAi: boolean | null; at: number }
+  /** `imageWaitsUntil`: an image to be read while the image allowance is reached (USE-166), and when it will be. */
+  | { name: "saved"; item: ListItem; skipAi: boolean | null; at: number; imageWaitsUntil: string | null }
   | { name: "discarded" }
   | { name: "failed"; cause: FailCause; held: boolean }
   /** One of the account's limits (USE-102). Never tried again by itself, and the share is let go. `at`: when it was refused. */
@@ -97,7 +100,13 @@ export function ShareScreen({ owner, shareId, missed, skipAiByDefault }: ShareSc
       await deleteEntry(storage, shareId);
       const at = Date.now();
       // The row's picture is the preview's address as it is when drawn, not one kept here.
-      setPhase({ name: "saved", item: savedRow(what, shareId, new Date(at).toISOString(), result.skipAi, null), skipAi: result.skipAi, at });
+      setPhase({
+        name: "saved",
+        item: savedRow(what, shareId, new Date(at).toISOString(), result.skipAi, null),
+        skipAi: result.skipAi,
+        at,
+        imageWaitsUntil: what.kind === "image" && result.skipAi === false ? (result.imageWaitsUntil ?? null) : null,
+      });
       return;
     }
     if (isLimitRefusal(result)) {
@@ -243,9 +252,13 @@ function Body({ phase, shared, preview, skipAiByDefault, heading, onSave, onDisc
           <Status icon={<CheckCircleIcon size={20} />}>Saved</Status>
           {title("Saved to Tuckaway")}
           <ul className="mt-6 -mx-4 border-t border-border md:-mx-3">
-            <ItemRow item={phase.item.kind === "image" ? { ...phase.item, thumbUrl: preview } : phase.item} now={phase.at} timeZone={undefined} />
+            {/* While the image allowance is reached the image waits: home's row, with the still clock (USE-166). */}
+            <ImagesPaused value={phase.imageWaitsUntil !== null}>
+              <ItemRow item={phase.item.kind === "image" ? { ...phase.item, thumbUrl: preview } : phase.item} now={phase.at} timeZone={undefined} />
+            </ImagesPaused>
           </ul>
           <PrivacyAfter skipAi={phase.skipAi} />
+          {phase.imageWaitsUntil ? <AllowanceLine resetsAt={phase.imageWaitsUntil} now={phase.at} /> : null}
           <div className="mt-8">{goHome}</div>
         </>
       );
@@ -436,6 +449,21 @@ export function PrivacyBefore({ skipAiByDefault }: { skipAiByDefault: boolean | 
           <span>If you save it, it will be sent to an AI provider to describe it for search.</span>
         </>
       )}
+    </p>
+  );
+}
+
+/**
+ * Under the privacy line, for an image saved to be read while the account's
+ * image allowance is reached (USE-166, docs/DESIGN.md, "Image allowance
+ * (USE-166)", section 7). Only when the reply gave the time: the page never
+ * guesses. Not announced: it is read after the privacy line.
+ */
+export function AllowanceLine({ resetsAt, now }: { resetsAt: string; now: number }) {
+  return (
+    <p className="mt-2 flex items-start gap-2 text-meta text-muted">
+      <PauseCircleIcon className="mt-px text-pending" />
+      <span>{shareLine(allowanceTime(resetsAt, now))}</span>
     </p>
   );
 }

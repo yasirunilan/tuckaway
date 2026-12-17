@@ -2,6 +2,7 @@ import { PAGE_ACCOUNT_HEADER } from "@/lib/auth/page-account";
 import { parseBudgetStatus } from "@/lib/budget/notice";
 import type { BudgetStatus } from "@/lib/budget/status";
 import type { ImportBacklog } from "@/lib/import/backlog";
+import { parseDataBudget, type DataBudget } from "@/lib/limits/data-budget";
 import { readSlowDown, type SlowDown } from "@/lib/limits/slow-down";
 
 import { safeImageRoute } from "./image-url";
@@ -44,8 +45,10 @@ export function toItem(value: unknown): ListItem | null {
  * server last saw it, in the first page and in one that holds a waiting row
  * (USE-38). `importBacklog`, in the first page only: imported images waiting
  * to be read (USE-24), or null for none. Left out when it could not be read.
+ * `dataBudget`: the image allowance (USE-166), in every page. Left out when
+ * the server could not read it or sent one that is not usable.
  */
-export type LoadedPage = ItemsPage & { budget?: BudgetStatus; importBacklog?: ImportBacklog | null };
+export type LoadedPage = ItemsPage & { budget?: BudgetStatus; importBacklog?: ImportBacklog | null; dataBudget?: DataBudget };
 
 export type MoreResult =
   | LoadedPage
@@ -122,7 +125,7 @@ async function fetchPage(fetcher: Fetcher, address: string, owner: string): Prom
     const slowDown = await readSlowDown(response, Date.now());
     if (slowDown) return { slowDown };
     if (response.status !== 200) return null;
-    const body = (await response.json()) as { items?: unknown; nextCursor?: unknown; owner?: unknown; budget?: unknown; importBacklog?: unknown } | null;
+    const body = (await response.json()) as { items?: unknown; nextCursor?: unknown; owner?: unknown; budget?: unknown; importBacklog?: unknown; dataBudget?: unknown } | null;
     if (!body) return null;
     // Rows for anyone but this page's account are not looked at, let alone drawn.
     if (body.owner !== owner) return "account_changed";
@@ -135,10 +138,12 @@ async function fetchPage(fetcher: Fetcher, address: string, owner: string): Prom
     }
     const budget = parseBudgetStatus(body.budget);
     const importBacklog = toBacklog(body.importBacklog);
+    const dataBudget = parseDataBudget(body.dataBudget);
     return {
       items,
       nextCursor: typeof body.nextCursor === "string" ? body.nextCursor : null,
       ...(budget ? { budget } : {}),
+      ...(dataBudget ? { dataBudget } : {}),
       ...(importBacklog !== undefined ? { importBacklog } : {}),
     };
   } catch {

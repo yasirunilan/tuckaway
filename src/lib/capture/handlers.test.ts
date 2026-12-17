@@ -1423,3 +1423,77 @@ describe("the account's content key (USE-134)", () => {
   });
 });
 
+
+// USE-166: a session that saves an image to be read while its image
+// allowance is reached is told when it will be read, for the share page
+// (docs/DESIGN.md, "Image allowance (USE-166)", sections 7 and 8). A token's
+// request never reads the allowance and its reply never changes.
+describe("the image allowance (USE-166)", () => {
+  const TOKEN = generateToken();
+  const RESETS = "2027-01-24T00:00:00.000Z";
+  const IMPORT = "5b4e3c76-1d3a-4e9c-8f4b-8c7d6e5f4a3b";
+  const reached = { usedBytes: 302_000_000, budgetBytes: 300_000_000, resetsAt: RESETS, reached: true };
+  let read: string[];
+  let allowance: typeof reached | null;
+
+  /** The fake context, with an allowance reader that notes whose allowance was read. */
+  const withAllowance = (ctx: CaptureContext): CaptureContext => ({
+    ...ctx,
+    async dataBudget() {
+      read.push(ctx.userId);
+      return allowance;
+    },
+  });
+
+  beforeEach(() => {
+    read = [];
+    allowance = reached;
+    backend.files.set(`${USER}/${ID}.png`, { size: 70, contentType: SEALED });
+    backend.files.set(`${OTHER}/${ID}.png`, { size: 70, contentType: SEALED });
+    backend.imports.set(IMPORT, USER);
+    deps.authenticate = (request) =>
+      authenticate(request, {
+        session: async () => (signedInAs ? withAllowance(backend.context(signedInAs)) : null),
+        // Even a token context that could read it must not be asked.
+        token: async (tokenHash) => (tokenHash === hashToken(TOKEN) ? { ...withAllowance(backend.context(OTHER)), auth: "token" } : null),
+      });
+  });
+
+  const image = (extra: Record<string, unknown> = {}) => ({ kind: "image", id: ID, contentType: "image/png", ...extra });
+
+  it("tells a session when an image it saved to be read will be read, on a first save and on a repeat", async () => {
+    const first = await capture(image());
+    expect(first.status).toBe(201);
+    expect(await first.json()).toEqual({ id: ID, status: "saved", skipAi: false, imageWaitsUntil: RESETS });
+    const repeat = await capture(image());
+    expect(await repeat.json()).toEqual({ id: ID, status: "saved", skipAi: false, imageWaitsUntil: RESETS });
+    expect(read).toEqual([USER, USER]);
+  });
+
+  it("says nothing more before the allowance is reached, or when it could not be read", async () => {
+    allowance = { ...reached, usedBytes: 0, reached: false };
+    expect(await (await capture(image())).json()).toEqual({ id: ID, status: "saved", skipAi: false });
+    allowance = null;
+    expect(await (await capture(image())).json()).toEqual({ id: ID, status: "saved", skipAi: false });
+  });
+
+  it("does not read it for an image that won't be read, a link, a note or an imported image", async () => {
+    expect(await (await capture(image({ skipAi: true }))).json()).toEqual({ id: ID, status: "saved", skipAi: true });
+    backend.items.clear();
+    await capture({ kind: "link", url: "https://example.com/", id: ID });
+    backend.items.clear();
+    await capture({ kind: "note", note: "n", id: ID });
+    backend.items.clear();
+    const imported = await capture(image({ importId: IMPORT }));
+    expect(imported.status).toBe(201);
+    expect(Object.keys(await imported.json()).sort()).toEqual(["id", "skipAi", "status"]);
+    expect(read).toEqual([]);
+  });
+
+  it("never reads it for a token's request, and the token's reply is exactly as before", async () => {
+    const response = await capture(image(), { headers: { authorization: `Bearer ${TOKEN}`, origin: null } });
+    expect(`${response.status} ${await response.text()}`).toBe(`201 ${JSON.stringify({ id: ID, status: "saved" })}`);
+    expect(backend.items.get(ID)?.owner).toBe(OTHER);
+    expect(read).toEqual([]);
+  });
+});

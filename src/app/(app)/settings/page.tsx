@@ -49,6 +49,7 @@ async function Settings() {
         limits={page.limits}
         serverNow={page.loadedAt}
         budget={page.budget}
+        dataBudget={page.dataBudget}
       />
     </>
   );

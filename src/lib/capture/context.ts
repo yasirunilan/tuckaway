@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { SEALED_FILE_LABEL, type AccountKey, type SealedFile, type SealedHex } from "@/lib/crypto";
 import { sessionAccountKey } from "@/lib/keys/session";
+import { readDataBudget, type DataBudget } from "@/lib/limits/data-budget";
 import { requestLimitOrReport, takeRequest, type RequestVerdict } from "@/lib/limits/requests";
 
 /**
@@ -101,6 +102,14 @@ export type CaptureContext = {
    * courtesy: the trigger on storage.objects holds the limit. Never throws.
    */
   fileSpace(): Promise<FileSpace | null>;
+  /**
+   * The account's image allowance (USE-166), read with the session's own
+   * client (`data_budget_for_me`). Only the session context has it: a token's
+   * request never reads it, which would be a new use of the service key
+   * (CLAUDE.md rule 2), and its reply never says it (threat 101). Null when
+   * it could not be read. Never throws.
+   */
+  dataBudget?(): Promise<DataBudget | null>;
 };
 
 /** Thrown when the database or storage answers in a way capture cannot use. Carries nothing from the answer. */
@@ -245,6 +254,8 @@ export function sessionContext(userId: string, supabase: SupabaseClient, timeout
     // The deployment's limit, read for each request. A wrong setting throws,
     // and the request fails rather than going on uncounted.
     takeRequest: () => takeRequest(supabase, "capture", requestLimitOrReport("capture"), timeoutMs),
+
+    dataBudget: () => readDataBudget(supabase, timeoutMs),
 
     // Read, and made the first time, with the session's own client.
     async accountKey() {

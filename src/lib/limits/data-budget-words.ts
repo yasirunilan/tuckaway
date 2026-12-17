@@ -11,7 +11,7 @@ import type { TimeOptions } from "./words";
 
 const n = (value: number) => value.toLocaleString("en-GB");
 // Between a size and its unit, so "300 MB" never breaks across two lines.
-const NBSP = " ";
+const NBSP = "\u00a0";
 const MB = 1_000_000;
 
 /** The allowance in whole decimal MB ("300 MB"). */
