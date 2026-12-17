@@ -347,6 +347,36 @@ describe("the egress estimate", () => {
     expect(await counted()).toEqual(before);
   });
 
+  // USE-105's deletions remove the account in SQL, not through the account-administration API the test above uses:
+  // its request_counts row must still go through the keep trigger, or a person could lower the estimate by leaving.
+  it("keeps the units of an account deleted from Settings or by the owner's SQL Editor step (USE-105)", async () => {
+    const own = await signedIn("capacity-own");
+    for (let call = 0; call < 2; call++) expect((await routeImage(own, 30)).data).toEqual({ allowed: true, retry_after_seconds: 0 });
+    expect((await month(own))?.month_units).toBe("60");
+    const served = await egressNow();
+    expect(served).toBe(await expectedEgress());
+    expect(served).toBeGreaterThan(0);
+    const before = await counted();
+    // A session an email code just opened, as the Delete account screen calls it.
+    expect((await own.client.rpc("delete_own_account")).data).toBe("deleted");
+    expect((await sql`select 1 from auth.users where id = ${own.id}`).length).toBe(0);
+    expect(await month(own)).toBeUndefined();
+    expect((await counted()).bytes).toBe(before.bytes + 60 * UNIT);
+    expect(await egressNow()).toBe(served);
+
+    const email = `capacity-owner-${randomUUID()}@example.com`;
+    const byOwner = { id: await createAccount(email), client: await signInWithCode(email) };
+    made.push(byOwner.id);
+    expect((await routeImage(byOwner, 25)).data).toEqual({ allowed: true, retry_after_seconds: 0 });
+    const servedAgain = await egressNow();
+    expect(servedAgain).toBeGreaterThan(served);
+    const beforeOwner = await counted();
+    expect((await sql`select private.delete_account(${email}) as answer`)[0].answer).toBe("deleted");
+    expect(await month(byOwner)).toBeUndefined();
+    expect((await counted()).bytes).toBe(beforeOwner.bytes + 25 * UNIT);
+    expect(await egressNow()).toBe(servedAgain);
+  });
+
   it("counts a direct caller's units only up to 400 a UTC day, whatever limits they pass", async () => {
     for (let call = 0; call < 30; call++) {
       const { data, error } = await takeImage(a, 40);
