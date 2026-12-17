@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, inject, it, vi } from "vitest";
 import { DEFAULT_WEEKLY_IMAGE_CAP } from "@/lib/export/limits";
 
 import { signIn, withJar, type SessionUser } from "./app-session";
-import { admin, anon, createUserWithData, deleteUser, PNG, sealedContent, sealedFor, sealedItem, type TestUser } from "./helpers";
+import { admin, anon, createUserWithData, deleteUser, PNG, sealedContent, sealedFor, sealedItem, withImageReadKey, type TestUser } from "./helpers";
 import { SEALED_LABEL, SEALED_OVERHEAD, sealImage } from "./sealed-files";
 
 // Full export (USE-46): the three endpoints, read the way the app reads them,
@@ -298,7 +298,7 @@ describe("the links", () => {
     expect(body.links[0].link).toBe(`/api/items/${a.imageItemId}/image`);
     const fetchAs = (user: SessionUser | null) => {
       const headers = { host: HOST, "sec-fetch-site": "same-origin", "sec-fetch-dest": "empty" };
-      return withJar(user?.jar, () => imageRoute(new NextRequest(`${SITE}${body.links[0].link}`, { headers }), { params: Promise.resolve({ id: a.imageItemId }) }), headers);
+      return withImageReadKey(() => withJar(user?.jar, () => imageRoute(new NextRequest(`${SITE}${body.links[0].link}`, { headers }), { params: Promise.resolve({ id: a.imageItemId }) }), headers));
     };
     const file = await fetchAs(a);
     expect(file.status).toBe(200);

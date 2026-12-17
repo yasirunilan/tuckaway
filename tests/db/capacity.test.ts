@@ -170,6 +170,16 @@ async function storeImage(user: TestUser, size: number): Promise<{ path: string;
   return { path, bytes: sealed.length };
 }
 
+// Since USE-133 storage refuses a session's copy in the items bucket
+// (`items_files_no_direct_reads`, threat 239), so the copy is made with the
+// service key once the session's is seen refused: a storage write either way.
+async function copyFile(user: TestUser, from: string, to: string): Promise<void> {
+  const refused = await user.client.storage.from("items").copy(from, to);
+  expect(refused.error?.message).toBe("Object not found");
+  expect((await sql`select 1 from storage.objects where bucket_id = 'items' and name = ${to}`).length).toBe(0);
+  expect((await admin.storage.from("items").copy(from, to)).error).toBeNull();
+}
+
 describe("the latch", () => {
   it("does not close at 79% of the storage limit, closes at 81%, stays closed when the measure falls, and reopens only by the owner's step", async () => {
     const { storage } = await measures();
@@ -294,7 +304,7 @@ describe("the egress estimate", () => {
     for (let round = 0; round < 20; round++) {
       const source = await storeImage(a, 1_000_000);
       const copy = `${a.id}/${randomUUID()}.png`;
-      expect((await a.client.storage.from("items").copy(source.path, copy)).error).toBeNull();
+      await copyFile(a, source.path, copy);
       const removed = await a.client.storage.from("items").remove([source.path, copy]);
       expect(removed.error).toBeNull();
       expect(removed.data).toHaveLength(2);
@@ -423,7 +433,7 @@ describe("the egress estimate", () => {
     await takeImage(b, 40);
     const source = await storeImage(b, 50_000);
     const copy = `${b.id}/${randomUUID()}.png`;
-    expect((await b.client.storage.from("items").copy(source.path, copy)).error).toBeNull();
+    await copyFile(b, source.path, copy);
     expect((await b.client.storage.from("items").remove([source.path, copy])).data).toHaveLength(2);
 
     expect((await requestCounts()).filter((row) => row.user_id === a.id)).toEqual(aRow);

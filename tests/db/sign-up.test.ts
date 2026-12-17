@@ -223,13 +223,15 @@ describe("an account made by the create-account step", () => {
   });
 
   it("cannot read, list or change another account's files, nor write in its folder", async () => {
-    expect((await owner.client.storage.from("items").download(owner.filePath)).error).toBeNull();
+    // The owner's look-up works (no session downloads since USE-133), the new account's doesn't.
+    expect((await owner.client.storage.from("items").info(owner.filePath)).error).toBeNull();
     expect((await client.storage.from("items").download(owner.filePath)).error).not.toBeNull();
+    expect((await client.storage.from("items").info(owner.filePath)).error).not.toBeNull();
     expect((await client.storage.from("items").list(owner.id)).data ?? []).toEqual([]);
     const written = await client.storage.from("items").upload(`${owner.id}/${randomUUID()}.png`, new Uint8Array([1]), { contentType: "application/octet-stream" });
     expect(written.error).not.toBeNull();
     expect((await client.storage.from("items").remove([owner.filePath])).data ?? []).toEqual([]);
-    expect((await owner.client.storage.from("items").download(owner.filePath)).error).toBeNull();
+    expect((await owner.client.storage.from("items").info(owner.filePath)).error).toBeNull();
   });
 
   it("and is seen by no other account", async () => {

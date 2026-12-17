@@ -278,13 +278,16 @@ describe("saving with a token", () => {
     ]);
     expect(await jobsFor(id)).toEqual([{ status: "queued", kind: "enrich", user_id: a.id }]);
 
-    // The owner reads the file back through their own session, sealed with
-    // the account's key for this item (USE-140), as a session's upload is. B cannot.
-    const mine = await a.client.storage.from("items").download(filePath);
+    // The file is sealed with the account's key for this item (USE-140), as a
+    // session's upload is. Read with the service key, as no session downloads
+    // since USE-133; the owner's look-up works and B's download does not.
+    expect((await a.client.storage.from("items").info(filePath)).error).toBeNull();
+    const mine = await admin.storage.from("items").download(filePath);
     const raw = Buffer.from(await mine.data!.arrayBuffer());
     expect(raw.length).toBe(PNG.length + 29);
     expect((await openStoredImage(a.id, id, raw)).equals(PNG)).toBe(true);
     expect((await b.client.storage.from("items").download(filePath)).data).toBeNull();
+    expect((await b.client.storage.from("items").info(filePath)).error).not.toBeNull();
     expect(await filesOf(b)).toEqual([b.filePath]);
   });
 

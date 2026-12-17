@@ -19,8 +19,9 @@ import { totp } from "./totp";
 //   * no session can sign a download link for the items bucket: the storage
 //     policy items_files_no_download_links refuses the read storage makes
 //     before it signs;
-//   * the app shows pictures through GET /api/items/[id]/image, which reads
-//     with the session, types by the bytes, and counts image units.
+//   * the app shows pictures through GET /api/items/[id]/image, which counts
+//     image units and reads the item with the session, reads the file with
+//     the service key since USE-133 (threat 239), and types by the bytes.
 //
 // Every test runs as two accounts: A is the owner, B the other account, and
 // every refusal has a positive case beside it.
@@ -37,7 +38,7 @@ vi.mock("next/server", async (original) => ({ ...(await original<typeof import("
 const local = inject("supabase");
 process.env.NEXT_PUBLIC_SUPABASE_URL = local.url;
 process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = local.anonKey;
-// For the capture token made in one test, the only use of the key here.
+// For the capture token made in one test, and since USE-133 for the image route's own read.
 process.env.SUPABASE_SECRET_KEY = local.serviceRoleKey;
 
 const sql = postgres(local.dbUrl, { max: 4, onnotice: () => {} });
@@ -184,8 +185,11 @@ describe("QA's probe10: no session can sign a download link for the items bucket
     expect(opened.status).not.toBe(201);
     expect(opened.location).toBeNull();
 
-    // The file is there and is A's: its owner still reads it with the session.
-    const read = await a.client.storage.from("items").download(own);
+    // The file is there and is A's: its owner still looks it up with the
+    // session, and it holds what was uploaded (read with the service key: no
+    // session downloads straight from storage since USE-133).
+    expect((await a.client.storage.from("items").info(own)).error).toBeNull();
+    const read = await admin.storage.from("items").download(own);
     expect(Buffer.from(await read.data!.arrayBuffer()).equals(PNG)).toBe(true);
   });
 
@@ -204,20 +208,22 @@ describe("QA's probe10: no session can sign a download link for the items bucket
     }
   });
 
-  it("leaves every other read and write of a session's own files as it was", async () => {
+  it("leaves a session's look-up, listing, upload and removal of its own files as they were, and refuses its own download since USE-133", async () => {
     const bucket = a.client.storage.from("items");
-    expect((await bucket.download(a.filePath)).error).toBeNull();
+    // USE-133, threat 239: only the app's image route and the worker read a file's bytes.
+    expect((await bucket.download(a.filePath)).error).not.toBeNull();
     expect((await bucket.info(a.filePath)).error).toBeNull();
     expect(((await bucket.list(a.id)).data ?? []).map((file) => file.name)).toContain(a.filePath.split("/")[1]);
     const extra = `${a.id}/${randomUUID()}.png`;
     expect((await bucket.upload(extra, PNG, { contentType: SEALED_LABEL })).error).toBeNull();
     expect((await bucket.remove([extra])).data).toHaveLength(1);
-    // The raw read the image route makes, with a conditional request.
+    // The raw read the image route made before USE-133, with the session's own token, now gets no file.
     const raw = await fetch(`${local.url}/storage/v1/object/authenticated/items/${a.filePath}`, { headers: { apikey: local.anonKey, authorization: `Bearer ${(await a.client.auth.getSession()).data.session!.access_token}` } });
-    expect(raw.status).toBe(200);
-    await raw.arrayBuffer();
-    // And B still reads none of A's.
+    expect(raw.status).not.toBe(200);
+    expect(Buffer.from(await raw.arrayBuffer()).includes(PNG)).toBe(false);
+    // And B still reads none of A's, nor looks it up.
     expect((await b.client.storage.from("items").download(a.filePath)).data).toBeNull();
+    expect((await b.client.storage.from("items").info(a.filePath)).error).not.toBeNull();
   });
 
   it("does not hold back the service key, which the worker reads with", async () => {

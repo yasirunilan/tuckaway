@@ -314,6 +314,45 @@ describe("GET /api/items/[id]/image (USE-130)", () => {
     expect(events).toEqual(["take_image_request"]);
   });
 
+  // USE-133: the file is read with the service key, so the session's count
+  // and the session's item read are what tie that read to one account. USE-166
+  // puts its per-account budget into the count and relies on this order.
+  it("reads no file, and not the item, when the count turns the request away", async () => {
+    for (const verdict of [{ outcome: "slow_down" as const, retryAfter: 5 }, { outcome: "signed_out" as const }]) {
+      const { deps, asked, calls } = setup({ verdicts: [verdict] });
+      expect((await ask(deps)).status).not.toBe(200);
+      expect(calls.reads, verdict.outcome).toBe(0);
+      expect(asked, verdict.outcome).toEqual([]);
+    }
+  });
+
+  it("reads no file when the session's own item read finds nothing, or fails", async () => {
+    for (const rows of [[], new Error("database down")]) {
+      const { deps, asked, events, calls } = setup({ rows });
+      expect((await ask(deps)).status).toBe(rows instanceof Error ? 500 : 404);
+      expect(calls.reads).toBe(1);
+      expect(events).toEqual(["take_image_request"]);
+      expect(asked).toEqual([]);
+    }
+  });
+
+  it("counts before it reads the item, and reads the item before the file", async () => {
+    const order: string[] = [];
+    const { deps, calls } = setup();
+    const take = deps.takeImage;
+    const read = deps.readImage;
+    deps.takeImage = async (supabase, units) => {
+      order.push(`count, item reads ${calls.reads}`);
+      return take(supabase, units);
+    };
+    deps.readImage = async (who, path, ifNoneMatch) => {
+      order.push(`file, item reads ${calls.reads}`);
+      return read(who, path, ifNoneMatch);
+    };
+    expect((await ask(deps)).status).toBe(200);
+    expect(order).toEqual(["count, item reads 0", "file, item reads 1"]);
+  });
+
   it("answers 401 with no session, and counts and reads nothing", async () => {
     const { deps, events, calls } = setup({ signedIn: false });
     const response = await ask(deps);

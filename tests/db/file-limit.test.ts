@@ -433,18 +433,21 @@ describe("uploads in parts, which storage keeps outside storage.objects until th
     expect(await multipartRows(a)).toBe(0);
   });
 
-  it("still takes a single S3 upload with the same signing, counted like any other", async () => {
+  // Until USE-133 a single S3 upload with a session was taken, and counted
+  // like any other. Since then items_files_no_direct_reads lets a session see
+  // a row of the bucket only for the app's own operations, and an S3 upload
+  // (`storage.s3.upload`) is not one of them: storage's insert returns no row,
+  // so the upload is refused and nothing is stored. The multipart test above
+  // shows the signing is accepted: its refusal is the database's TS002.
+  it("refuses a single S3 upload with the same signing since USE-133, storing nothing", async () => {
     const before = await used(a);
     const key = newPath(a);
     const put = await s3(a, "PUT", key, {}, bytes(3000));
-    expect(put.status).toBe(200);
-    expect(await rowExists(key)).toBe(true);
-    expect(await used(a)).toBe(before + 3000);
-    // And refused past the limit, as every single upload is.
-    await standAt(a, max);
-    const over = await s3(a, "PUT", newPath(a), {}, bytes(1));
-    expect(over.status).toBeGreaterThanOrEqual(400);
-    expect(over.body).toContain("TS001");
+    expect(put.status, put.body).toBe(403);
+    expect(put.body).toMatch(/row-level security/i);
+    expect(put.body).not.toContain("SignatureDoesNotMatch");
+    expect(await rowExists(key)).toBe(false);
+    expect(await used(a)).toBe(before);
   });
 
   it("refuses the S3 protocol's record of a multipart upload into the items bucket, whatever the operation is named", async () => {

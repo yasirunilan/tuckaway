@@ -80,6 +80,8 @@ async function reach(client: SupabaseClient, user: TestUser) {
   const check = await client.rpc("check_import", { p_import_id: fresh });
   const bucket = client.storage.from("items");
   const list = await bucket.list(user.id);
+  // Refused for every session since USE-133 (threat 239): kept so a stolen
+  // token is seen to get no file either, while `info` tells the two apart.
   const download = await bucket.download(user.filePath);
   // A read of the file's details. Signing a download link is refused for
   // every session since USE-130, so it says nothing about the session.
@@ -105,7 +107,7 @@ async function reach(client: SupabaseClient, user: TestUser) {
 }
 
 const REFUSED = { items: "session_ended", sealedSearch: "session_ended", retry: "session_ended", analyze: "session_ended", correct: "session_ended", remove: "session_ended", check: "session_ended", list: "files 0", download: "error", info: "error", upload: "error" };
-const SERVED = { items: "rows 2", sealedSearch: "ok", retry: "ok", analyze: "ok", correct: "ok", remove: "ok", check: "ok", list: "files 1", download: "ok", info: "ok", upload: "ok" };
+const SERVED = { items: "rows 2", sealedSearch: "ok", retry: "ok", analyze: "ok", correct: "ok", remove: "ok", check: "ok", list: "files 1", download: "error", info: "ok", upload: "ok" };
 
 function pageRequest(path: string, jar: Jar): NextRequest {
   return new NextRequest(`${SITE}${path}`, { headers: { cookie: cookieHeader(jar) } });

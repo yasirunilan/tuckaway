@@ -384,11 +384,11 @@ describe("saving an image", () => {
     expect(await jobsFor(id)).toEqual([{ status: "queued", kind: "enrich", user_id: a.id }]);
     expect(await capturesCounted(a)).toBe(before + 1);
 
-    // Stored sealed (USE-140): the owner reads back through their own session
-    // a file labelled as sealed, 29 bytes longer, holding nothing of the
-    // picture in the clear, which opens with the account's key for this item
-    // to the picture byte for byte.
-    const file = await a.client.storage.from("items").download(path);
+    // Stored sealed (USE-140): a file labelled as sealed, 29 bytes longer,
+    // holding nothing of the picture in the clear, which opens with the
+    // account's key for this item to the picture byte for byte. Read with the
+    // service key: no session downloads straight from storage since USE-133.
+    const file = await admin.storage.from("items").download(path);
     const raw = Buffer.from(await file.data!.arrayBuffer());
     expect(raw.length).toBe(PNG.length + SEALED_OVERHEAD);
     expect(raw.includes(PNG.subarray(16, 48))).toBe(false);

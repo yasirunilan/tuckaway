@@ -20,7 +20,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { withMainKey } from "../content-key-env";
 import { asBytea, madeUpAccountKey, openContent, scrambleVector, sealContent, sealTags, wrapAccountKey, type TestAccountKey } from "../sealed";
 import { cookieHeader, signIn, withJar, type SessionUser } from "./app-session";
-import { admin, createAccount, deleteAccount, PNG, signInWithCode, type TestUser } from "./helpers";
+import { admin, createAccount, deleteAccount, PNG, signInWithCode, withImageReadKey, type TestUser } from "./helpers";
 
 // Reading content stored sealed (USE-136, decisions 125 and 128, threats 221
 // and 222): every read path, through the real proxy and route handlers and
@@ -490,7 +490,7 @@ describe("an item whose sealed note won't open shows one fixed state, and the re
     const links = await okJson(await send(a, "POST", "/api/export/links", linksRoute as Handler, { body: JSON.stringify({ ids: [ids.unreadableImage] }) }));
     expect(links.body.links).toEqual([{ id: ids.unreadableImage, link: `/api/items/${ids.unreadableImage}/image` }]);
     // The image route opens only the picture's own file, never its description, so it still serves the picture the export fetches.
-    const picture = await send(a, "GET", `/api/items/${ids.unreadableImage}/image`, imageRoute as Handler, { id: ids.unreadableImage });
+    const picture = await withImageReadKey(() => send(a, "GET", `/api/items/${ids.unreadableImage}/image`, imageRoute as Handler, { id: ids.unreadableImage }));
     expect(picture.status).toBe(200);
     expect(Buffer.from(await picture.arrayBuffer()).equals(PNG)).toBe(true);
     // On home: the fixed state, never the picture.
