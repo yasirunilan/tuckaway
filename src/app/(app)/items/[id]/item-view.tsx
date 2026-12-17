@@ -4,12 +4,12 @@ import { notFound, useRouter } from "next/navigation";
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from "react";
 
 import { Button, FOCUS, TEXT_LINK } from "@/components/button";
-import { ClockIcon, CloseIcon, ErrorIcon, ExternalLinkIcon, EyeOffIcon, ImageIcon, LinkIcon, NoteIcon, SpinnerIcon } from "@/components/icons";
+import { ClockIcon, CloseIcon, ErrorIcon, ExternalLinkIcon, EyeOffIcon, ImageIcon, LinkIcon, NoteIcon, PauseCircleIcon, SpinnerIcon } from "@/components/icons";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { pausedNow } from "@/lib/budget/notice";
 import type { BudgetStatus } from "@/lib/budget/status";
 import type { ItemDetail } from "@/lib/items/detail";
-import { analyzeItem, checkImage, fetchItem, fetchText, isRefusal, isSlowed, retryItem, type Fetcher, type Refusal, type Slowed } from "@/lib/items/detail-client";
+import { analyzeItem, checkImage, fetchItem, fetchText, isOverAllowance, isRefusal, isSlowed, retryItem, type Fetcher, type Refusal, type Slowed } from "@/lib/items/detail-client";
 import {
   collapsed,
   detailTitle,
@@ -27,6 +27,8 @@ import {
 } from "@/lib/items/detail-view";
 import { noteDeleted, noteSeen, openedFromList } from "@/lib/items/opened";
 import { displayTitle, rowView, toListItem, UNREADABLE_TITLE, unreadableListItem, type ItemSource } from "@/lib/items/summary";
+import type { DataBudget } from "@/lib/limits/data-budget";
+import { allowanceTime, beforePressLine, itemImageLine, readingNotice, readingPausedSaid } from "@/lib/limits/data-budget-words";
 import { itemDataText, pictureText, type SlowDown } from "@/lib/limits/slow-down";
 
 import { useBlobAddress } from "../../blob-address";
@@ -152,12 +154,14 @@ type ItemScreenProps = {
   retryPaused?: boolean | null;
   /** The daily AI ceilings as the server saw them when the page was read (USE-100). Null when they could not be read. */
   budget?: BudgetStatus | null;
+  /** The account's image allowance as the server saw it when the page was read (USE-166). Null when it could not be read. */
+  dataBudget?: DataBudget | null;
   /** When the page was read, for the notice's first render. */
   serverNow?: number;
 };
 
 /** One saved item, or the out-of-date notice in its place. */
-export function ItemScreen({ owner, initial, retryPaused = null, budget = null, serverNow = 0 }: ItemScreenProps) {
+export function ItemScreen({ owner, initial, retryPaused = null, budget = null, dataBudget = null, serverNow = 0 }: ItemScreenProps) {
   const { state, dispatch } = useSave();
   const router = useRouter();
   const [item, setItem] = useState(initial);
@@ -280,6 +284,12 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
   }
 
   const waiting = item.status === "pending" || item.status === "failed";
+  // The image allowance holds this item back (USE-166): an image, with the
+  // allowance reached when the page was read. It ranks after "off" and
+  // credit, which say why nothing is read at all, and before the whole app's
+  // pause and the user's own ceiling (docs/DESIGN.md, "Image allowance
+  // (USE-166)", section 4). Never for a note or a link, which are still read.
+  const allowance = item.kind === "image" && dataBudget?.reached && budget?.paused !== "off" && budget?.paused !== "credit" ? dataBudget : null;
   return (
     <article className="px-4 pt-6 md:px-0">
       <Header item={item} focus={focusTo?.target === "title" ? focusTo : null} />
@@ -311,10 +321,24 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
           moveFocus={moveFocus}
           focus={focusTo?.target === "check" ? focusTo : null}
           budget={budget}
+          allowance={allowance}
           serverNow={serverNow}
         />
       ) : null}
-      {item.status === "failed" ? <FailedBlock item={item} owner={owner} paused={retryPaused === true} onItem={showItem} say={say} settle={settle} moveFocus={moveFocus} focus={focusTo?.target === "retry" ? focusTo : null} /> : null}
+      {item.status === "failed" ? (
+        <FailedBlock
+          item={item}
+          owner={owner}
+          paused={retryPaused === true}
+          onItem={showItem}
+          say={say}
+          settle={settle}
+          moveFocus={moveFocus}
+          focus={focusTo?.target === "retry" ? focusTo : null}
+          allowance={allowance}
+          serverNow={serverNow}
+        />
+      ) : null}
       {item.image ? <Picture id={item.id} owner={owner} initialUrl={item.image.url} settle={settle} onUnreadable={pictureCantBeRead} /> : null}
       {item.kind === "link" && item.url ? <LinkBlock address={item.url} finalUrl={item.finalUrl} /> : null}
       {item.note ? (
@@ -337,6 +361,8 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
               paused={retryPaused === true}
               onItem={showItem}
               say={say}
+              allowance={allowance}
+              serverNow={serverNow}
               settle={(refusal) => {
                 // Nothing was written or sent, and the notice says so.
                 if (refusal === "account_changed") setCorrectRefused(true);
@@ -487,6 +513,43 @@ function StatusWords({ tone, still = false, children }: { tone: "pending" | "dan
   );
 }
 
+/**
+ * Two lines with an icon, no box and nothing to press, in the slot of the
+ * AI pauses' notice (USE-38): the image allowance holds this image back
+ * (USE-166). Not a live region: it is read in page order.
+ */
+function AllowanceNotice({ line1, line2 }: { line1: string; line2: string }) {
+  return (
+    <div className="mt-2 flex items-start gap-2">
+      <PauseCircleIcon size={20} className="shrink-0 text-pending" />
+      <div className="min-w-0">
+        <p className="text-label font-medium text-pending">{line1}</p>
+        <p className="mt-1 text-meta text-muted">{line2}</p>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The line before "Try again" or "Analyze this" on an image while the
+ * allowance is reached (USE-166): the press still works, and queues the
+ * image to wait. A wait with a known end, so the pause circle in `pending`.
+ */
+function AllowanceBeforePress({ children }: { children: string }) {
+  return (
+    <p className="mt-2 flex items-start gap-2 text-meta text-muted">
+      <PauseCircleIcon className="mt-0.5 shrink-0 text-pending" />
+      <span>{children}</span>
+    </p>
+  );
+}
+
+/** When the allowance starts again, in the browser's own time, or null in the server's render. */
+const allowanceClock = (allowance: DataBudget, clock: { now: number; inBrowser: boolean }) => (clock.inBrowser ? allowanceTime(allowance.resetsAt, clock.now) : null);
+
+/** What the page says once a press has queued an image: reading is paused while the allowance holds it (USE-166). */
+const queuedWords = (kind: ItemDetail["kind"], allowance: DataBudget | null) => (allowance ? readingPausedSaid(allowanceTime(allowance.resetsAt, Date.now())) : readingWords(kind));
+
 /** The same words twice in a row would not be read out the second time; a trailing no-break space makes them a change. */
 const said = (before: string, text: string) => (before === text ? `${text} ` : text);
 
@@ -501,6 +564,8 @@ type PendingProps = {
   focus: FocusRequest;
   /** For a waiting item's notice (USE-100). */
   budget?: BudgetStatus | null;
+  /** The account's image allowance, when it holds this image back (USE-166); null otherwise. */
+  allowance?: DataBudget | null;
   serverNow?: number;
 };
 
@@ -538,13 +603,16 @@ export function afterRetryFound(item: Pick<ItemDetail, "kind" | "status">): { sa
  * When the answer removes "Check now" while it has focus, focus goes to what
  * replaced it: the title when ready, "Try again" when failed.
  */
-function PendingBlock({ item, owner, onItem, say, settle, moveFocus, focus, budget = null, serverNow = 0 }: PendingProps) {
+function PendingBlock({ item, owner, onItem, say, settle, moveFocus, focus, budget = null, allowance = null, serverNow = 0 }: PendingProps) {
   const [checking, setChecking] = useState(false);
   const clock = usePauseClock(serverNow);
+  // The image allowance (USE-166) comes before the whole app's pause: it
+  // lasts longer. Not for an item saved "don't analyze", which is not read.
+  const held = allowance !== null && !item.skipAi ? allowance : null;
   // Only the whole app's pause is shown here (USE-100): the other pauses keep
   // the page's own words, as before. Not for an item saved "don't analyze",
   // which no paid call holds back (design review of PR #116).
-  const paused = !item.skipAi && pausedNow(budget, clock.now) === "app" ? "app" : null;
+  const paused = !held && !item.skipAi && pausedNow(budget, clock.now) === "app" ? "app" : null;
   // `slowDown`: turned away for the account's request limits (USE-116).
   const [problem, setProblem] = useState<"signed_out" | "failed" | SlowDown | null>(null);
   const busy = useRef(false);
@@ -593,10 +661,13 @@ function PendingBlock({ item, owner, onItem, say, settle, moveFocus, focus, budg
 
   return (
     <section className="mt-5">
-      <StatusWords tone="pending" still={paused !== null}>
+      <StatusWords tone="pending" still={paused !== null || held !== null}>
         {readingWords(item.kind)}
       </StatusWords>
-      {budget && paused ? (
+      {held ? (
+        // In place of the paragraph, 8px below the status line; not a live region.
+        <AllowanceNotice {...readingNotice(held.budgetBytes, allowanceClock(held, clock))} />
+      ) : budget && paused ? (
         // In place of the paragraph, 8px below the status line; not a live region.
         <PausedNotice budget={budget} paused={paused} now={clock.now} inBrowser={clock.inBrowser} where={{ place: "item" }} className="mt-2" />
       ) : (
@@ -662,7 +733,8 @@ const RETRY_NAME: Record<ItemDetail["kind"], string> = { link: " to read this pa
  * words. An item marked "don't analyze" is never read, so it gets no button:
  * its "Not analyzed" paragraph further down says why.
  */
-function FailedBlock({ item, owner, paused, onItem, say, settle, moveFocus, focus }: PendingProps & { paused: boolean }) {
+function FailedBlock({ item, owner, paused, onItem, say, settle, moveFocus, focus, allowance = null, serverNow = 0 }: PendingProps & { paused: boolean }) {
+  const clock = usePauseClock(serverNow);
   const [phase, setPhase] = useState<"idle" | "starting" | "not_retryable" | "retry_limit" | "setting_on" | "failed" | "signed_out">("idle");
   const busy = useRef(false);
   const tryAgain = useTakeFocus<HTMLButtonElement>(focus);
@@ -686,7 +758,7 @@ function FailedBlock({ item, owner, paused, onItem, say, settle, moveFocus, focu
     await shown;
     if (result === "waiting") {
       busy.current = false;
-      say(readingWords(item.kind));
+      say(queuedWords(item.kind, allowance));
       moveFocus("check");
       onItem({ ...item, status: "pending" });
       return;
@@ -725,6 +797,8 @@ function FailedBlock({ item, owner, paused, onItem, say, settle, moveFocus, focu
         <Paused ref={pausedBlock} sentence={RETRY_PAUSED} refused={phase === "setting_on"} />
       ) : (
         <>
+          {/* 8px below the paragraph, before the button: the press works, and the image then waits (USE-166). */}
+          {allowance ? <AllowanceBeforePress>{beforePressLine("try_again", allowanceClock(allowance, clock))}</AllowanceBeforePress> : null}
           {/* Marked busy, not disabled, so keyboard focus stays on it while it starts. */}
           <Button ref={tryAgain} variant="outlined" onClick={() => void retry()} aria-disabled={phase === "starting" || undefined} className={`mt-4 w-auto! ${BUSY}`}>
             {phase === "starting" ? (
@@ -765,7 +839,8 @@ type AnalyzeProps = Omit<PendingProps, "focus"> & { paused: boolean };
  * paused sentence takes the place of both. Every refusal starts "Not
  * started.", because nothing was written or sent.
  */
-function AnalyzeThis({ item, owner, paused, onItem, say, settle, moveFocus }: AnalyzeProps) {
+function AnalyzeThis({ item, owner, paused, onItem, say, settle, moveFocus, allowance = null, serverNow = 0 }: AnalyzeProps) {
+  const clock = usePauseClock(serverNow);
   const [phase, setPhase] = useState<"idle" | "starting" | "setting_on" | "busy" | "analyze_limit" | "failed" | "signed_out">("idle");
   const busy = useRef(false);
   const pausedBlock = useRef<HTMLDivElement>(null);
@@ -785,7 +860,7 @@ function AnalyzeThis({ item, owner, paused, onItem, say, settle, moveFocus }: An
     await shown;
     if (result === "waiting") {
       busy.current = false;
-      say(readingWords(item.kind));
+      say(queuedWords(item.kind, allowance));
       moveFocus("check");
       // The owner's title, tags and note stay; the item is no longer "don't analyze".
       onItem({ ...item, status: "pending", skipAi: false });
@@ -821,6 +896,8 @@ function AnalyzeThis({ item, owner, paused, onItem, say, settle, moveFocus }: An
   return (
     <>
       <p className="mt-2 text-meta text-muted">{ANALYZE_SENDS[item.kind]}</p>
+      {/* 8px below the sending line, before the button (USE-166). */}
+      {allowance ? <AllowanceBeforePress>{beforePressLine("analyze", allowanceClock(allowance, clock))}</AllowanceBeforePress> : null}
       {/* Marked busy, not disabled, so keyboard focus stays on it while it starts. */}
       <Button variant="outlined" onClick={() => void analyze()} aria-disabled={phase === "starting" || undefined} className={`mt-4 w-auto! ${BUSY}`}>
         {phase === "starting" ? (
@@ -1145,6 +1222,25 @@ function AddressPart({ address, part, announce }: { address: string; part: Addre
   );
 }
 
+/**
+ * The picture's line while the image allowance is reached (USE-166), in the
+ * slot and style of the day's image limit: a wait with a known end, so the
+ * pause circle in `pending` and the text in `foreground`. When it replaces
+ * the "Try again" just pressed, focus moves to it, as for the day's limit.
+ */
+function AllowanceLine({ takeFocus, children }: { takeFocus: boolean; children: string }) {
+  const line = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (takeFocus) line.current?.focus();
+  }, [takeFocus]);
+  return (
+    <p ref={line} tabIndex={takeFocus ? -1 : undefined} className="flex items-start gap-2 text-label text-foreground outline-none">
+      <PauseCircleIcon className="mt-0.5 shrink-0 text-pending" />
+      <span>{children}</span>
+    </p>
+  );
+}
+
 type PictureProps = {
   id: string;
   owner: string;
@@ -1181,6 +1277,9 @@ function Picture({ id, owner, initialUrl, settle, onUnreadable }: PictureProps) 
   // Why it failed, when it was the account's request limits (USE-116), and
   // whether a press asked: the day's line then takes the focus of the button it removes.
   const [slowed, setSlowed] = useState<{ slowDown: SlowDown; pressed: boolean } | null>(null);
+  // Why it failed, when the account's image allowance is reached (USE-166):
+  // when it starts again, when that answer came, and whether a press asked.
+  const [overAllowance, setOverAllowance] = useState<{ resetsAt: string; at: number; pressed: boolean } | null>(null);
   // "Try again" has been offered. From then on it stays in place, marked
   // busy while the page asks, so focus never drops to the page (fix round 1).
   const [offered, setOffered] = useState(!initialUrl);
@@ -1213,7 +1312,8 @@ function Picture({ id, owner, initialUrl, settle, onUnreadable }: PictureProps) 
     const result = await checkImage(browserFetch, id, owner);
     asking.current = false;
     setSlowed(isSlowed(result) ? { slowDown: result.slowDown, pressed } : null);
-    if (isSlowed(result)) {
+    setOverAllowance(isOverAllowance(result) ? { resetsAt: result.allowanceResetsAt, at: Date.now(), pressed } : null);
+    if (isSlowed(result) || isOverAllowance(result)) {
       fail("failed");
       return;
     }
@@ -1309,12 +1409,15 @@ function Picture({ id, owner, initialUrl, settle, onUnreadable }: PictureProps) 
 
   const shown = phase === "shown";
   const busy = phase === "checking" || phase === "loading";
+  // Nothing a person can do ends the hold sooner, so no "Try again" (USE-166).
+  const held = phase === "failed" ? overAllowance : null;
   return (
     <section className={BLOCK}>
       <h2 className="sr-only">Image</h2>
       {/* Sized in px and viewport units: the picture box does not grow with the text size. */}
       <div className={`relative flex items-center justify-center overflow-hidden rounded-control bg-sunken text-muted ${shown ? "min-h-[120px]" : "aspect-4/3"}`}>
-        {shown ? null : <ImageIcon size={20} className="scale-[1.2]" />}
+        {/* 24px, as the picture's own icon: on hold while the image allowance is reached (USE-166). */}
+        {shown ? null : held ? <PauseCircleIcon size={20} className="scale-[1.2]" /> : <ImageIcon size={20} className="scale-[1.2]" />}
         {link && (phase === "loading" || phase === "shown") ? (
           // No key: when the page is shown again, the same element takes the
           // new address and keeps the picture on screen while it does. A new
@@ -1349,11 +1452,12 @@ function Picture({ id, owner, initialUrl, settle, onUnreadable }: PictureProps) 
             {pictureText(slowed.slowDown)}
           </SlowDownLine>
         ) : null}
-        {phase === "failed" && !slowed ? <ErrorLine>Couldn&apos;t show this image.</ErrorLine> : null}
+        {held ? <AllowanceLine takeFocus={held.pressed}>{itemImageLine(allowanceTime(held.resetsAt, held.at))}</AllowanceLine> : null}
+        {phase === "failed" && !slowed && !held ? <ErrorLine>Couldn&apos;t show this image.</ErrorLine> : null}
         {phase === "signed_out" ? <SignedOut /> : null}
       </div>
       {/* Turned away for the day (USE-116): no button until it works again. */}
-      {offered && !shown && !(phase === "failed" && slowed?.slowDown.forTheDay) ? (
+      {offered && !shown && !held && !(phase === "failed" && slowed?.slowDown.forTheDay) ? (
         <Button variant="text" onClick={() => void retry(true)} aria-disabled={busy || undefined} className={BUSY}>
           Try again<span className="sr-only"> to show the image</span>
         </Button>

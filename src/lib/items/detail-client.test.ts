@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { analyzeItem, checkImage, correctItem, deleteItem, fetchItem, fetchText, isRefusal, isSlowed, retryItem, toDetail, type Fetcher } from "./detail-client";
+import { analyzeItem, checkImage, correctItem, deleteItem, fetchItem, fetchText, isOverAllowance, isRefusal, isSlowed, retryItem, toDetail, type Fetcher } from "./detail-client";
 
 const USER = "11111111-1111-4111-8111-111111111111";
 const OTHER = "22222222-2222-4222-8222-222222222222";
@@ -204,6 +204,22 @@ describe("checkImage (USE-130)", () => {
         throw new TypeError("offline");
       }, ID, USER),
     ).toBe("failed");
+  });
+
+  // USE-166: the account's image allowance for the month is reached. Not a request limit.
+  it("tells the image allowance apart from the request limits, with when it starts again", async () => {
+    const body = { error: "data_budget", message: "This account's image allowance for this month is reached.", resetsAt: "2027-01-24T00:00:00Z" };
+    const result = await checkImage(async () => Response.json(body, { status: 429, headers: { "retry-after": "86400" } }), ID, USER);
+    expect(result).toEqual({ allowanceResetsAt: "2027-01-24T00:00:00.000Z" });
+    expect(isOverAllowance(result)).toBe(true);
+    expect(isSlowed(result)).toBe(false);
+    // A 429 that says neither, or names no usable time, is no usable answer.
+    expect(await checkImage(reply({ error: "data_budget", resetsAt: "soon" }, 429), ID, USER)).toBe("failed");
+    expect(await checkImage(reply({ error: "data_budget" }, 429), ID, USER)).toBe("failed");
+    expect(await checkImage(reply({ error: "something_else" }, 429), ID, USER)).toBe("failed");
+    expect(await checkImage(async () => new Response("not json", { status: 429 }), ID, USER)).toBe("failed");
+    // The allowance's body at another status is not the allowance.
+    expect(await checkImage(reply(body, 500), ID, USER)).toBe("failed");
   });
 
   it.each(["", "NOT-AN-ID", ID.toUpperCase(), `${ID}/../x`, "../session"])("never builds an address from an id that is not a UUID: %s", async (id) => {

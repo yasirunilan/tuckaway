@@ -1,4 +1,5 @@
 import { PAGE_ACCOUNT_HEADER } from "@/lib/auth/page-account";
+import { parseDataBudgetReply } from "@/lib/limits/data-budget";
 import { readSlowDown, type SlowDown } from "@/lib/limits/slow-down";
 
 import { isCursorTime, isUuid } from "./cursor";
@@ -37,6 +38,19 @@ export type Slowed = { slowDown: SlowDown };
 /** True when a result is a request turned away for the account's request limits. */
 export function isSlowed(result: unknown): result is Slowed {
   return typeof result === "object" && result !== null && "slowDown" in result;
+}
+
+/**
+ * The picture was refused because the account's image allowance for its
+ * billing cycle is reached (USE-166): the image route's 429 `data_budget`.
+ * `resetsAt` is when images load again. Not a request limit: no "today's
+ * limit" words go with it.
+ */
+export type OverAllowance = { allowanceResetsAt: string };
+
+/** True when a result is a picture refused for the account's image allowance. */
+export function isOverAllowance(result: unknown): result is OverAllowance {
+  return typeof result === "object" && result !== null && "allowanceResetsAt" in result;
 }
 
 /** True when a result is one of the fixed refusals and not the thing asked for. */
@@ -197,10 +211,11 @@ const PICTURE_TYPES = ["image/jpeg", "image/png", "image/webp"];
  * kept, so the page shows them from a `blob:` address instead of asking the
  * route a second time (USE-130: each request is counted in image units).
  * `unreadable`: the picture's file won't open with the account's key
- * (USE-140), so the item is one that can't be read (USE-136). Anything else
- * says why it is not shown.
+ * (USE-140), so the item is one that can't be read (USE-136).
+ * `{ allowanceResetsAt }`: the account's image allowance is reached
+ * (USE-166), until then. Anything else says why it is not shown.
  */
-export async function checkImage(fetcher: Fetcher, id: string, owner: string): Promise<{ picture: Blob } | "unreadable" | Refusal | Slowed> {
+export async function checkImage(fetcher: Fetcher, id: string, owner: string): Promise<{ picture: Blob } | "unreadable" | Refusal | Slowed | OverAllowance> {
   if (!isUuid(id)) return "not_found";
   try {
     const response = await fetcher(imageRoute(id), {
@@ -226,6 +241,10 @@ export async function checkImage(fetcher: Fetcher, id: string, owner: string): P
     }
     const slowDown = await readSlowDown(response, Date.now());
     if (slowDown) return { slowDown };
+    if (response.status === 429) {
+      const allowance = parseDataBudgetReply(await response.json().catch(() => null));
+      return allowance ? { allowanceResetsAt: allowance.resetsAt } : "failed";
+    }
     if (response.status === 409) {
       const refusal = (await response.json().catch(() => null)) as { error?: unknown } | null;
       return refusal?.error === "account_changed" ? "account_changed" : "failed";
