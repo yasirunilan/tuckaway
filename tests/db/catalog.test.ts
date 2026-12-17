@@ -396,11 +396,17 @@ describe("the rest of the schema", () => {
     "capture_token_limits",
     "capture_token_space",
     "capture_with_token",
+    // USE-108: the scheduled run's capacity check, tied to no account and
+    // answering four numbers (tests/db/capacity.test.ts).
+    "check_capacity",
     "claim_embed_jobs",
     "claim_image_cleanups",
     "claim_jobs",
     "cleanup_account_key",
     "complete_enrich_job",
+    // USE-108: the worker's file reads, for the egress estimate, one account
+    // a call (tests/db/capacity.test.ts).
+    "count_file_read",
     "create_capture_token",
     "fail_job",
     "finish_embed_job",
@@ -461,7 +467,10 @@ describe("the rest of the schema", () => {
 
   // USE-101: the account's space for files, held where storage records every
   // file it keeps (tests/db/file-limit.test.ts). The storage service's own
-  // triggers on the table are its business and not listed.
+  // triggers on the table are its business and not listed. USE-108 counts
+  // egress where Supabase sends bytes, never on a write to storage, so no
+  // capacity trigger belongs here (QA round 2 on PR #141;
+  // tests/db/capacity.test.ts).
   it("has exactly the reviewed trigger of ours on storage's files", async () => {
     const triggers = await sql`
       select t.tgname as name, p.oid::regprocedure::text as function, pg_get_triggerdef(t.oid) as definition
