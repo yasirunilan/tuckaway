@@ -108,7 +108,7 @@ export const CODE_LENGTH = 10;
 // entity is written out, never the character itself.
 export const CODE_MARKUP = Array.from({ length: CODE_LENGTH }, (_, digit) => `{{ slice .Token ${digit} ${digit + 1} }}`).join("&zwnj;");
 // What would put a link, or something that becomes one, into an email, in any case.
-const LINK_MARKERS = ["href", "http", "ConfirmationURL", "TokenHash", "RedirectTo", "SiteURL"].map((marker) => marker.toLowerCase());
+const LINK_MARKERS = ["href", "http", "ConfirmationURL", "TokenHash", "RedirectTo", "SiteURL"];
 
 // The code settings the threat model allows (USE-119). A code lives exactly
 // 10 minutes: long enough for a slow email, short enough that one left
@@ -285,7 +285,7 @@ export function payloadProblems(payload) {
       problems.push(`${key} holds a template action, and only the code emails may, for the code alone.`);
     }
     const lower = value.toLowerCase();
-    for (const marker of LINK_MARKERS) if (lower.includes(marker)) problems.push(`${key} contains "${marker}": no email may carry a link.`);
+    for (const marker of LINK_MARKERS) if (lower.includes(marker.toLowerCase())) problems.push(`${key} contains "${marker}": no email may carry a link.`);
   }
   return problems;
 }
