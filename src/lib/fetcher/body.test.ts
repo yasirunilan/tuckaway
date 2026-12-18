@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { brotliCompressSync, deflateSync, gzipSync } from "node:zlib";
+import { brotliCompressSync, constants, deflateSync, gzipSync } from "node:zlib";
 
 import { describe, expect, it } from "vitest";
 
@@ -88,12 +88,23 @@ describe("readBody", () => {
     expect(process.memoryUsage().arrayBuffers - before).toBeLessThan(16 * 1024 * 1024);
   });
 
-  it("cuts a brotli bomb at the cap", async () => {
-    const bomb = brotliCompressSync(Buffer.alloc(64 * 1024 * 1024));
+  it("cuts a brotli bomb at the cap without expanding the rest", async () => {
+    // At quality 5, 64 MiB of zeros become about 100 bytes in some 40 ms.
+    // The default quality takes over a second for the same bomb, which on a
+    // busy machine ran this test past its timeout (USE-158).
+    const zeros = Buffer.alloc(64 * 1024 * 1024);
+    const bomb = brotliCompressSync(zeros, { params: { [constants.BROTLI_PARAM_QUALITY]: 5 } });
     const { body } = chunked(bomb, 16);
+    const before = process.memoryUsage().arrayBuffers;
     const result = await readBody({ body, encoding: "br", halted: never, maxBodyBytes: 100_000, maxWireBytes: MAX });
     expect(result.bytes.length).toBe(100_000);
     expect(result.truncated).toBe(true);
+    // The work done, not the time taken: nothing near the expanded size was
+    // ever held, where expanding the whole bomb holds 64 MiB.
+    expect(process.memoryUsage().arrayBuffers - before).toBeLessThan(16 * 1024 * 1024);
+    // Read last, so the zeros are still held when the memory is: freeing
+    // them could not hide what the reader holds.
+    expect(Buffer.from(result.bytes).equals(zeros.subarray(0, 100_000))).toBe(true);
   });
 
   it("cuts at the wire cap and keeps what had been decoded", async () => {

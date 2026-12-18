@@ -1,6 +1,7 @@
 import { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, it } from "vitest";
 
+import { cpuTimed } from "../../../tests/cpu-time";
 import { createAiAdapter, type BilledTokens } from "./adapter";
 
 // QA attacks on the cut-reply salvage (USE-36). Replies are untrusted input: a cut
@@ -168,11 +169,12 @@ describe("QA re-check: the raw-text check before the salvage", () => {
     expect(result).toMatchObject({ status: "ok", cut: true, description: { title: "Allotment club minutes" } });
   });
 
+  // "Quickly" below is this thread's CPU time, which a busy machine does not
+  // stretch as it does the wall clock (USE-158).
   it.each([1_000, 3_000, 6_000, 10_000, 20_000, 100_000, 200_000])("survives %i open levels of nesting before the text, quickly", async (depth) => {
     const text = `{"title":"T","summary":"S","itemType":"document","tags":${"[".repeat(depth)}`;
-    const started = Date.now();
-    const { result, calls } = await run(text);
-    expect(Date.now() - started).toBeLessThan(2_000);
+    const [{ result, calls }, ms] = await cpuTimed(() => run(text));
+    expect(ms).toBeLessThan(2_000);
     expect(calls).toBe(2);
     expect(result).toMatchObject({ status: "ok", inputTokens: 240, outputTokens: 4060, description: { title: "Short title" } });
   });
@@ -185,9 +187,8 @@ describe("QA re-check: the raw-text check before the salvage", () => {
     ["inside the first key's value", (n: number) => `{"title":${"[".repeat(n)}`],
     ["deep and long: nesting then 2 MB of text", (n: number) => `{"title":"T","x":${"[".repeat(n)}${"]".repeat(n)},"summary":"S","itemType":"document","tags":["a"],"extractedText":"${"\\u00e9 ".repeat(300_000)}`],
   ])("survives 100,000 levels of %s, quickly, with one short request", async (_name, build) => {
-    const started = Date.now();
-    const { result, calls } = await run(build(100_000));
-    expect(Date.now() - started).toBeLessThan(2_000);
+    const [{ result, calls }, ms] = await cpuTimed(() => run(build(100_000)));
+    expect(ms).toBeLessThan(2_000);
     expect(calls).toBe(2);
     expect(result).toMatchObject({ status: "ok", inputTokens: 240, outputTokens: 4060, description: { title: "Short title" } });
   });
@@ -195,9 +196,8 @@ describe("QA re-check: the raw-text check before the salvage", () => {
   it("scans a wide reply quickly: one object with 100,000 keys before the text", async () => {
     const wide = Array.from({ length: 100_000 }, (_, i) => `"k${i}":${i}`).join(",");
     const text = `{"title":"T","summary":"S","itemType":"document","tags":["a"],"x":{${wide}},"extractedText":"abc`;
-    const started = Date.now();
-    const { result, calls } = await run(text);
-    expect(Date.now() - started).toBeLessThan(2_000);
+    const [{ result, calls }, ms] = await cpuTimed(() => run(text));
+    expect(ms).toBeLessThan(2_000);
     expect(calls).toBe(1);
     expect(result).toMatchObject({ status: "ok", description: { title: "T", extractedText: "abc" } });
   });
@@ -210,24 +210,21 @@ describe("QA re-check: the raw-text check before the salvage", () => {
 
   it.each([1_000, 3_000])("survives %i closed levels of nesting before the text, quickly", async (depth) => {
     const text = `{"title":"T","summary":"S","itemType":"document","tags":${"[".repeat(depth)}${"]".repeat(depth)},"extractedText":"abc`;
-    const started = Date.now();
-    const { result } = await run(text);
-    expect(Date.now() - started).toBeLessThan(2_000);
+    const [{ result }, ms] = await cpuTimed(() => run(text));
+    expect(ms).toBeLessThan(2_000);
     expect(result.status).toBe("ok");
   });
 
   it("scans a very long reply quickly: 200,000 numbers before the text", async () => {
     const text = `{"title":"T","summary":"S","itemType":"document","tags":[${"1,".repeat(200_000)}1],"extractedText":"abc`;
-    const started = Date.now();
-    await run(text);
-    expect(Date.now() - started).toBeLessThan(2_000);
+    const [, ms] = await cpuTimed(() => run(text));
+    expect(ms).toBeLessThan(2_000);
   });
 
   it("scans a very long reply quickly: 2 MB of text with many escapes", async () => {
     const text = `${head}${"\\n\\u00e9 ".repeat(200_000)}`;
-    const started = Date.now();
-    const { result } = await run(text);
-    expect(Date.now() - started).toBeLessThan(2_000);
+    const [{ result }, ms] = await cpuTimed(() => run(text));
+    expect(ms).toBeLessThan(2_000);
     expect(result.status).toBe("ok");
   });
 });
