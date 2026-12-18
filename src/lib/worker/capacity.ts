@@ -17,6 +17,10 @@ import type { CapacityQueue } from "./queue";
 // window: it is two calls, each with its own time limit. A failed check or
 // ping never fails the run. Its one log line holds percentages and codes:
 // never a size, an address or an account.
+//
+// The same database call also removes sign-in email records over 40 days
+// old (USE-99, 20261218100000_sign_in_emails_sweep.sql), so the privacy
+// policy's 40 days hold even when no email is sent. Nothing here changes for it.
 
 export type CapacityPing = (base: URL, report: CapacityReport) => Promise<PingOutcome>;
 

@@ -3370,7 +3370,7 @@ You can delete your Tuckaway account and everything in it yourself, from the app
 1. Sign in at app.usetuckaway.com, or open the Tuckaway app.
 2. Open Settings, and choose "Delete account" at the end of the page.
 3. If you want a copy, choose "Download everything" first.
-4. Choose “Email me a code”, then enter the code from your email and choose “Delete account”. The code comes in an email called “Your Tuckaway sign-in code”. If you use an authenticator app, enter the code it shows too.
+4. Choose "Email me a code", then enter the code from your email and choose "Delete account". The code comes in an email called "Your Tuckaway sign-in code". If you use an authenticator app, enter the code it shows too.
 
 [Go to Delete account]  → https://app.usetuckaway.com/delete-account
 

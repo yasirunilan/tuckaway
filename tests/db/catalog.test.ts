@@ -402,7 +402,9 @@ describe("the rest of the schema", () => {
     "capture_token_space",
     "capture_with_token",
     // USE-108: the scheduled run's capacity check, tied to no account and
-    // answering four numbers (tests/db/capacity.test.ts).
+    // answering four numbers (tests/db/capacity.test.ts). Since USE-99 it
+    // also removes sign-in email records over 40 days old
+    // (tests/db/sign-in-emails.test.ts).
     "check_capacity",
     "claim_embed_jobs",
     "claim_image_cleanups",

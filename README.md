@@ -55,6 +55,14 @@ Not asked for: the gateway also offers an option that keeps calls away from comp
 
 Both gateway settings are blank in `.env.example`, so a new deployment asks for nothing until the deployer fills them in. For the project's own deployment, the owner decided on 5 December 2026 to ask for zero data retention and a limit on companies if the gateway plan offers them at no extra cost, and otherwise to ask for nothing and say so here. Zero data retention needs a paid account, so on free credits it is not asked for. The owner has since bought gateway credit, so per-request zero data retention is free on that account, and on 6 December 2026 the owner decided to turn on both settings for that deployment: `AI_GATEWAY_ZERO_DATA_RETENTION=true`, and an `AI_GATEWAY_ONLY_PROVIDERS` list that includes a company offering zero data retention for each model (`azure` for the embedding model). The USE-39 live check recommends `anthropic,azure` (above); on 6 December 2026 the owner decided on that list alone, with no fallback companies.
 
+### Changing the policy pages
+
+The project's privacy policy, terms of use and public deletion page are static pages on the landing site, `usetuckaway.com/privacy`, `/terms` and `/delete-account`, in the separate `tuckaway-site` repository (decision 146). The threat model's section "Companies that receive users' data" lists exactly the companies the privacy policy names, with what each receives. A change to one changes the other in the same piece of work.
+
+- **In this repository,** `pnpm check` runs `tests/companies.test.ts`. It reads that table and fails if a company the test knows is missing from it, if the threat model names a known company elsewhere but neither in the table nor in its list of companies that receive nothing, or if the closing sentence about the policy is gone. A new company means a new row in the table and a new name in the test.
+- **Against the published policy,** no test can compare them, because the site lives in another repository with no CI. That cross-check is QA's written check, recorded on the issue that changes either: every company in the threat model's table is in the policy's "Who else receives your data" with what it receives, every row of the policy's table is in the threat model's, and the companies that receive nothing match the policy's sentences about them.
+- **The website's own promise,** "no analytics, no cookie, no script" (threat 242), holds only while Vercel's Web Analytics, Attack Challenge Mode and any firewall challenge rule stay off for `tuckaway-site`. Change the policy first if any of them is turned on.
+
 ## Documentation
 
 - [Architecture](docs/ARCHITECTURE.md)
@@ -739,9 +747,9 @@ select * from private.sign_up_email_limits();   -- 10, 50, 2400
 create or replace function private.sign_up_email_limits(out per_hour integer, out per_day integer, out month_stop integer) returns record language sql stable set search_path = '' as $$ select 10, 50, 2400 $$;
 ```
 
-A number of 0, below 0 or null counts as reached, so a mistake closes new sign-ups rather than opening them. Each email's time, its kind and its account's id, with whether the account had signed in, are kept in `private.sign_in_emails` for 40 days, also after the account is deleted, so deleting accounts does not free the share (the owner, 16 December 2026; the privacy policy says so, USE-99). No address and nothing saved is in it. The database tests count their own sign-ins too, so on a local stack the create-account step can say "full for now" for up to an hour after `pnpm test:db`.
+A number of 0, below 0 or null counts as reached, so a mistake closes new sign-ups rather than opening them. Each email's time, its kind and its account's id, with whether the account had signed in, are kept in `private.sign_in_emails` for 40 days, also after the account is deleted, so deleting accounts does not free the share (the owner, 16 December 2026; the privacy policy says so, USE-99). Every scheduled worker run removes the records older than 40 days, at most 1,000 a run, inside its capacity check, so they go on time even when no email is sent; each new sign-in email also removes up to 100 (USE-99). No address and nothing saved is in it. The database tests count their own sign-ins too, so on a local stack the create-account step can say "full for now" for up to an hour after `pnpm test:db`.
 
-**Sign-ups nobody claimed.** "Send code" makes the account at once, confirmed and with no password, and then the browser asks for the code as on sign-in. If the code is never entered, the account holds nothing and takes no place. Until it is removed, Supabase's sign-in tables keep: the address typed (on the account and on its email identity), a random marker, the terms version recorded as agreed, when it was made, confirmed and last sent a code, and the newest code's hash while one is live. The scheduled worker run removes all of it, at most 20 a run: after an hour if no code sent to it is still live (a code lives 10 minutes), and after 24 hours whatever its codes, because anyone can ask for a code for any address and asking every few minutes would otherwise keep it for ever. So an unclaimed address is held for at least an hour and at most 24 hours, plus the wait for the next run that reaches it. One thing outlasts the removal: Supabase's own sign-in audit log (`auth.audit_log_entries`) records the invitation and the deletion, each with the address, and deleting the account does not delete those entries; the app does not clear them (seen on the local stack on 16 December 2026, not checked on a hosted project). An account that has signed in once, or has an item, is never removed this way.
+**Sign-ups nobody claimed.** "Send code" makes the account at once, confirmed and with no password, and then the browser asks for the code as on sign-in. If the code is never entered, the account holds nothing and takes no place. Until it is removed, Supabase's sign-in tables keep: the address typed (on the account and on its email identity), a random marker, the terms version recorded as agreed, when it was made, confirmed and last sent a code, and the newest code's hash while one is live. The scheduled worker run removes all of it, at most 20 a run: after an hour if no code sent to it is still live (a code lives 10 minutes), and after 24 hours whatever its codes, because anyone can ask for a code for any address and asking every few minutes would otherwise keep it for ever. So an unclaimed address is held for at least an hour and at most 24 hours, plus the wait for the next run that reaches it. Since USE-105 the removal also deletes what Supabase's sign-in tables keep apart from the account, as deleting an account does (`private.forget_sign_in_records`): its entries in the sign-in audit log (`auth.audit_log_entries`), which record the invitation with the address, and any Google sign-in in progress (`auth.flow_state`). What outlasts the removal: the record of each sign-in email sent to it, in `private.sign_in_emails` (the account's id, a time and a kind, no address), until it is 40 days old; and what the providers keep outside the database for their own periods, such as Supabase's log store and the mail provider's sent emails (the privacy policy names both). An account that has signed in once, or has an item, is never removed this way.
 
 **What the step says to everyone.** After "Send code" every address gets the same code step, whether it was new or already had an account. An address with a confirmed account gets its usual sign-in code and signs in to its own account, its authenticator app included. One invited from the Supabase dashboard and never confirmed gets no code, here or on sign-in, because Supabase sends no code to an unconfirmed account while its own sign-ups are off; the screen looks the same. Each answer waits until 2 seconds after the request, so a new address and one with an account take the same time (threat 37). Only "Sign-ups are closed", "Sign-ups are full for now" and a request that never got through differ, and those are the same for every address.
 
@@ -1206,32 +1214,58 @@ Do these after the first deployment and after any change to the settings. Use on
 
 Newest first.
 
+**Catching up an older copy.** If your copy is several versions behind, apply the notes oldest first, from the bottom of this section up. Some notes say to deploy first and others to push first, and a push from `main` lists every migration your project lacks at once, so read each note before you push.
+
+### USE-99: sign-in email records go 40 days after the email, on every scheduled run
+
+The migration is `20261218100000_sign_in_emails_sweep.sql`. It replaces `check_capacity`, the scheduled run's capacity check, with the same arguments, answer and grant, and adds one step at its start: it removes the records in `private.sign_in_emails` older than 40 days, at most 1,000 a run, skipping any row another transaction holds. It adds no table, column or grant, and nothing in the app changes, so both orders work. **Merge first, then push from `main`.** Until the push, old records go only when another sign-in email is sent, as before.
+
+1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
+2. **Push, from `main`,** in the repository's folder on your computer. Run the first line, then the second:
+   ```sh
+   git fetch origin && git switch main && git pull --ff-only && pnpm install
+   pnpm exec supabase db push --remote
+   ```
+   It asks for the database password and should list exactly one migration to apply, `20261218100000_sign_in_emails_sweep.sql`. Then answer yes.
+   - If it lists any other migration, answer no and tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
+   - If it stops with anything else, tell the team.
+3. **Check it took,** in the SQL Editor:
+   ```sql
+   select prosrc like '%USE-99%' as sweeps from pg_proc where oid = 'public.check_capacity(integer, bigint, bigint, bigint, integer)'::regprocedure;
+   ```
+   gives `true`. After the next scheduled run, within 15 minutes, this gives `0`:
+   ```sql
+   select count(*) from private.sign_in_emails where sent_at < now() - interval '40 days';
+   ```
+   Tell the team it is applied.
+
+- **What changes now.** Nothing anyone sees. The capacity check's log line and its ping are as before.
+
 ### USE-166: one account can't use up everyone's free data transfer in a billing month
 
-**Push first, from the pull request's branch, then merge** (the owner's decision of 17 December 2026). The migration is `20261217110000_data_budget.sql`. Push it only once USE-133's `20261217100000_image_reads_through_the_app.sql` is on the hosted project: the branch holds it, so the push then lists this one alone.
+**The owner applied `20261217110000_data_budget.sql` to the hosted project on 18 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. It goes after USE-133's `20261217100000_image_reads_through_the_app.sql`, and the new app needs it: **push it before you deploy this version.**
 
-**Why the app on `main` keeps working on the new database.** The migration adds columns to two `private` tables the app never reads, adds new functions, and changes four the app on `main` calls, each with the same name, arguments, answer and grant:
+**Why the app before it keeps working on the new database.** The migration adds columns to two `private` tables the app never reads, adds new functions, and changes four the app before it calls, each with the same name, arguments, answer and grant:
 
-- `take_image_request`, the image route's count: it still counts the rate first. It then refuses an account at its image allowance with the wait until the cycle turns, which the app on `main` shows with its day's-limit words. Otherwise it counts the units as sent, as before. With 300 MB nobody is near it at the push (health check 33 prints `0`).
+- `take_image_request`, the image route's count: it still counts the rate first. It then refuses an account at its image allowance with the wait until the cycle turns, which the app before it shows with its day's-limit words. Otherwise it counts the units as sent, as before. With 300 MB nobody is near it at the push (health check 33 prints `0`).
 - `count_file_read`, the worker's count of its reads: it also counts the read on the account's own row. It never refuses a read.
 - `count_request_units`, behind both: the image kind's cycle count moved to the sent units; the other kinds count as before.
 - `finish_image_cleanup`: one new branch, for an error code only the new worker sends.
 
-`check_capacity` is unchanged, so the estimate and the latch go on as before. The worker on `main` does not ask about the allowance, so until the deploy it reads as before, and every read is counted on the account's row. The new app does not work against the old database (its image route calls `take_image_units`, which isn't there), so never merge first.
+`check_capacity` is unchanged by it, so the estimate and the latch go on as before. The worker before it does not ask about the allowance, so until the deploy it reads as before, and every read is counted on the account's row. The new app does not work against the old database (its image route calls `take_image_units`, which isn't there), so deploy it only after the push.
 
-1. **Push only when the pull request says its branch is up to date with `main`,** from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
+1. **Apply it** from `main`, from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
    ```sh
-   git fetch origin && git switch --detach origin/use-166-data-budget && pnpm install && pnpm exec supabase db push --remote
-   git switch main && pnpm install
+   git fetch origin && git switch --detach origin/main && pnpm install && pnpm exec supabase db push --remote
+   git switch main && git pull && pnpm install
    ```
-   It asks for the database password and should list exactly one migration to apply, `20261217110000_data_budget.sql`. Then answer yes.
-   - If it lists any other migration, answer no and tell the team.
-   - If it stops with `Remote migration versions not found in local migrations directory`, the branch lacks a migration the hosted project has. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
-   - If it stops with anything else, tell the team.
-2. **Until this pull request merges, push nothing from `main`.** The hosted project then holds a migration that `main` lacks, so `db push` from `main` stops with the same message.
-3. **Check it took,** in the SQL Editor: `select account_budget_mb from private.capacity;` gives `300`. Tell the team it is applied; the team merges, and Vercel deploys within a few minutes.
-4. **After the deploy, run health check 33.**
-5. **To turn it off in practice,** without undoing the migration: `update private.capacity set account_budget_mb = 5000;`. The migration itself is not reverted.
+   `pnpm exec supabase db push --remote` asks for the database password and lists the migrations your project lacks, `20261217110000_data_budget.sql` among them. If it lists any other, answer no, do what that migration's own note in this section asks before it is applied, then run both lines again and answer yes. From `main` today it also lists USE-99's `20261218100000_sign_in_emails_sweep.sql`, which can go in the same push. USE-133's migration in the list means its note goes first, and it says deploy, then push. Deploying `main` brings this version too, which shows no pictures until this migration is applied, so push straight after that deploy, with USE-133's and this one in the same push.
+
+   If it stops with `Remote migration versions not found in local migrations directory`, your checkout lacks a migration your project has, such as one pushed from a branch. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on your project as reverted. Get a checkout that holds that migration first.
+2. **Check it took,** in the SQL Editor: `select account_budget_mb from private.capacity;` gives `300`. Then deploy this version.
+3. **After the deploy, run health check 33.**
+4. **To turn it off in practice,** without undoing the migration: `update private.capacity set account_budget_mb = 5000;`. The migration itself is not reverted.
 
 ### USE-103: bots can't create accounts or ask for codes in bulk
 
