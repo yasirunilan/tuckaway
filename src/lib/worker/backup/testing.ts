@@ -117,7 +117,7 @@ export class FakeBooks implements BackupQueue {
     return this.world.egress;
   }
 
-  async readFileForBackup({ userId }: { userId: string }, path: string, { tally }: { maxBytes: number; tally: (bytes: number) => void }): Promise<FileRead> {
+  async readFileForBackup({ userId }: { userId: string }, path: string, { tally }: { maxBytes: number; signal?: AbortSignal; tally: (bytes: number) => void }): Promise<FileRead> {
     this.world.calls.push(`file:${userId}`);
     if (!path.startsWith(`${userId}/`)) return { status: "refused" };
     for (const item of this.world.users.get(userId)?.items.values() ?? []) {

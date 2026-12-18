@@ -1,13 +1,24 @@
-// Where the backup's objects go (USE-47, decision 152). The job needs three
+// Where the backup's objects go (USE-47, decision 152). The job needs four
 // things of a store, and nothing more: upload a new version of a name, hide a
-// name, and list the names it holds with each one's newest version. It never
-// reads an object back, never deletes a version and never sets a lock: the
-// bucket's own lifecycle rules and default retention do that (README,
-// "Backups"). B2 is behind it in production (./b2.ts); a versioned fake
+// name, list the names it holds with each one's newest version, and list every
+// version under runs/ for the tamper check (decision 162). It never reads an
+// object back, never deletes a version and never sets a lock: the bucket's
+// own lifecycle rules and default retention do that (README, "Backups"). B2 is behind it in production (./b2.ts); a versioned fake
 // (./fake-store.ts) is behind it in the tests and the restore drill.
 
 /** The newest visible version of one name. */
 export type StoredVersion = { versionId: string; size: number; uploadedAt: number };
+
+/**
+ * One version under a prefix, as b2_list_file_versions lists it: an upload,
+ * or a hide marker, whose time is when the name was hidden. `sha1` is the
+ * upload's SHA-1 as the store keeps it, null for a hide marker or when the
+ * store has none.
+ */
+export type ListedVersion = { versionId: string; name: string; action: "upload" | "hide"; size: number; sha1: string | null; uploadedAt: number };
+
+/** The most versions one listing reads: 5 pages of 1,000. More than that under runs/ is itself tampering. */
+export const VERSION_LIST_LIMIT = 5_000;
 
 // Each call may be given the time left before the run's hard stop
 // (`withinMs`). One that has not finished by then gives up with `deadline`,
@@ -21,6 +32,12 @@ export type BackupStore = {
   hide(name: string, withinMs?: number): Promise<void>;
   /** Every name under `prefix` that is not hidden, with its newest version. */
   list(prefix: string, withinMs?: number): Promise<Map<string, StoredVersion>>;
+  /**
+   * Every version under `prefix`, uploads and hide markers, by name and each
+   * name's newest first, up to `VERSION_LIST_LIMIT`; `complete` is false
+   * when there were more.
+   */
+  listVersions(prefix: string, withinMs?: number): Promise<{ versions: ListedVersion[]; complete: boolean }>;
 };
 
 /**

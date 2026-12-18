@@ -1,3 +1,5 @@
+import { proveBackupSnapshot } from "@/lib/crypto";
+
 import { SNAPSHOT_PREFIX } from "./store";
 import type { ObjectKind } from "./objects";
 
@@ -7,9 +9,29 @@ import type { ObjectKind } from "./objects";
 // rule keeps it 30 days, and every version it names is kept at least as long
 // (README, "Backups"). It holds ids, hashes and sizes, never content, and is
 // encrypted like every object.
+//
+// Format 2 (decision 162) carries a proof made with the main key
+// (src/lib/crypto/backup-proof.ts), which the restore tool checks before it
+// uses anything the snapshot says. Stored, before gzip and age:
+//
+//   tuckaway-backup-snapshot 2
+//   proof k1 <the tag, 43 base64url characters>
+//   {"format":"tuckaway-backup-snapshot","version":2,...}
+//
+// The tag covers the JSON's bytes as written, so the JSON needs no canonical
+// form: they are made once, proved and stored as they are.
 
 export const SNAPSHOT_FORMAT = "tuckaway-backup-snapshot";
-export const SNAPSHOT_VERSION = 1;
+export const SNAPSHOT_VERSION = 2;
+
+/**
+ * The largest snapshot: its text before gzip (the two lines and the JSON),
+ * and the file stored (gzipped, then encrypted). The restore tool refuses
+ * anything larger before it reads it, with the same numbers (a test pins the
+ * two equal), so a run stores none larger (`snapshot_too_large`). At this
+ * deployment's size a snapshot is a few MiB.
+ */
+export const SNAPSHOT_LIMITS = { textBytes: 256 * 1024 * 1024, storedBytes: 64 * 1024 * 1024 } as const;
 
 export type SnapshotObject = {
   kind: ObjectKind;
@@ -38,6 +60,27 @@ export type Snapshot = {
 export function snapshotName(at: Date): string {
   const stamp = at.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
   return `${SNAPSHOT_PREFIX}${stamp}.age`;
+}
+
+const SNAPSHOT_NAME = /^runs\/([0-9]{4})([0-9]{2})([0-9]{2})T([0-9]{2})([0-9]{2})([0-9]{2})Z\.age$/;
+
+/** The time a snapshot's name gives, in ms; null for a name no run makes, a date that does not exist included. */
+export function snapshotStamp(name: string): number | null {
+  const parts = SNAPSHOT_NAME.exec(name);
+  if (!parts) return null;
+  const [year, month, day, hour, minute, second] = parts.slice(1).map(Number);
+  const at = Date.UTC(year, month - 1, day, hour, minute, second);
+  return snapshotName(new Date(at)) === name ? at : null;
+}
+
+/**
+ * What is stored for a snapshot named `name`, before gzip and age: the
+ * format's line, the proof's line and then `body`, the JSON's bytes, exactly
+ * as proved. Throws `ContentKeyError` when the main key cannot be used.
+ */
+export function provenSnapshot(name: string, body: Uint8Array): Buffer {
+  const { kekId, tag } = proveBackupSnapshot(name, body);
+  return Buffer.concat([Buffer.from(`${SNAPSHOT_FORMAT} ${SNAPSHOT_VERSION}\nproof ${kekId} ${tag}\n`, "utf8"), body]);
 }
 
 export function buildSnapshot(args: { at: Date; migration: string; commit: string | null; accounts: { user: string; objects: SnapshotObject[] }[] }): Snapshot {

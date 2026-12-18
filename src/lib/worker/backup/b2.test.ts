@@ -12,7 +12,7 @@ import { StoreError } from "./store";
 const SETTINGS = { keyId: "005madeupkeyid0000000001", key: "K005MadeUpApplicationKeyValue0", bucket: "tuckaway-backups-test01" };
 const API = "https://api005.backblazeb2.com";
 const UPLOAD = "https://pod-000-1005-03.backblaze.com/b2api/v4/b2_upload_file?cvt=c005&bucket=bucket01";
-const JOB_CALLS = ["b2_authorize_account", "b2_get_upload_url", "b2_upload_file", "b2_hide_file", "b2_list_file_names"];
+const JOB_CALLS = ["b2_authorize_account", "b2_get_upload_url", "b2_upload_file", "b2_hide_file", "b2_list_file_names", "b2_list_file_versions"];
 
 type Call = { url: URL; method: string; headers: Headers; body: unknown; redirect?: string; cache?: string; signal?: AbortSignal };
 type Answer = (call: Call) => Response | Promise<Response> | undefined;
@@ -73,6 +73,7 @@ function b2(answer: Answer = () => undefined, authorize = authorizeBody(), optio
     }
     if (name === "b2_hide_file") return Response.json({ action: "hide" });
     if (name === "b2_list_file_names") return Response.json({ files: [], nextFileName: null });
+    if (name === "b2_list_file_versions") return Response.json({ files: [], nextFileName: null, nextFileId: null });
     return Response.json({ status: 404, code: "not_found" }, { status: 404 });
   };
   return { calls, store: createB2Store(SETTINGS, { fetchImpl, callTimeoutMs: 1000, uploadTimeoutMs: 1000, ...options }) };
@@ -97,12 +98,13 @@ async function refusedWith(promise: Promise<unknown>): Promise<string> {
 }
 
 describe("the B2 store", () => {
-  it("makes only the job's five calls: never a download, a delete or a lock header", async () => {
+  it("makes only the job's six calls: never a download, a delete or a lock header", async () => {
     const { calls, store } = b2();
 
     await store.put("o/abc", new Uint8Array([1, 2, 3]));
     await store.hide("o/abc");
     await store.list("o/");
+    await store.listVersions("runs/");
 
     expect(new Set(calls.map(callName))).toEqual(new Set(JOB_CALLS));
     for (const call of calls) {
@@ -211,6 +213,7 @@ describe("the B2 store", () => {
     expect(await refusedWith(store.put("o/a", new Uint8Array([1]), 0))).toBe("deadline");
     expect(await refusedWith(store.hide("o/a", 0))).toBe("deadline");
     expect(await refusedWith(store.list("o/", 0))).toBe("deadline");
+    expect(await refusedWith(store.listVersions("runs/", 0))).toBe("deadline");
     expect(calls).toEqual([]);
   });
 
@@ -287,6 +290,70 @@ describe("the B2 store", () => {
     expect(lists.map((call) => call.url.searchParams.get("startFileName"))).toEqual([null, "o/c"]);
     expect(lists[0].url.searchParams.get("prefix")).toBe("o/");
     expect(lists[0].url.searchParams.get("bucketId")).toBe("bucket01");
+  });
+
+  it("lists every version under the prefix, uploads and hide markers, with each upload's SHA-1, page by page", async () => {
+    const sha1 = "a".repeat(40);
+    const pages = [
+      {
+        files: [
+          { fileName: "runs/20261218T030000Z.age", fileId: "4_z2", action: "hide", contentLength: 0, contentSha1: "none", uploadTimestamp: 5 },
+          { fileName: "runs/20261218T030000Z.age", fileId: "4_z1", action: "upload", contentLength: 10, contentSha1: sha1, uploadTimestamp: 4 },
+          // A large file's upload has no whole-file SHA-1, and an unfinished one can't be read.
+          { fileName: "runs/20261218T090000Z.age", fileId: "4_z3", action: "upload", contentLength: 20, contentSha1: "none", uploadTimestamp: 6 },
+          { fileName: "runs/20261218T100000Z.age", fileId: "4_z4", action: "start", contentLength: 0, contentSha1: "none", uploadTimestamp: 7 },
+        ],
+        nextFileName: "runs/20261218T120000Z.age",
+        nextFileId: "4_z5",
+      },
+      { files: [{ fileName: "runs/20261218T120000Z.age", fileId: "4_z5", action: "upload", contentLength: 30, contentSha1: `unverified:${sha1}`, uploadTimestamp: 8 }], nextFileName: null, nextFileId: null },
+    ];
+    const { calls, store } = b2((call) => (callName(call) === "b2_list_file_versions" ? Response.json(pages.shift()) : undefined));
+
+    const found = await store.listVersions("runs/");
+
+    expect(found).toEqual({
+      complete: true,
+      versions: [
+        { versionId: "4_z2", name: "runs/20261218T030000Z.age", action: "hide", size: 0, sha1: null, uploadedAt: 5 },
+        { versionId: "4_z1", name: "runs/20261218T030000Z.age", action: "upload", size: 10, sha1, uploadedAt: 4 },
+        { versionId: "4_z3", name: "runs/20261218T090000Z.age", action: "upload", size: 20, sha1: null, uploadedAt: 6 },
+        { versionId: "4_z5", name: "runs/20261218T120000Z.age", action: "upload", size: 30, sha1: null, uploadedAt: 8 },
+      ],
+    });
+    const lists = calls.filter((call) => callName(call) === "b2_list_file_versions");
+    expect(lists.map((call) => [call.url.searchParams.get("startFileName"), call.url.searchParams.get("startFileId")])).toEqual([
+      [null, null],
+      ["runs/20261218T120000Z.age", "4_z5"],
+    ]);
+    expect(lists[0].url.searchParams.get("prefix")).toBe("runs/");
+    expect(lists[0].url.searchParams.get("maxFileCount")).toBe("1000");
+  });
+
+  it("reads at most five pages of versions, and says the listing was not complete", async () => {
+    let page = 0;
+    const { calls, store } = b2((call) =>
+      callName(call) === "b2_list_file_versions"
+        ? Response.json({
+            files: [{ fileName: "runs/20261218T030000Z.age", fileId: `4_z${++page}`, action: "upload", contentLength: 1, contentSha1: "b".repeat(40), uploadTimestamp: page }],
+            nextFileName: "runs/20261218T030000Z.age",
+            nextFileId: `4_z${page + 1}`,
+          })
+        : undefined,
+    );
+
+    const found = await store.listVersions("runs/");
+
+    expect(found.complete).toBe(false);
+    expect(found.versions).toHaveLength(5);
+    expect(calls.filter((call) => callName(call) === "b2_list_file_versions")).toHaveLength(5);
+  });
+
+  it("refuses a version listing not in B2's form", async () => {
+    for (const body of [{ files: "x", nextFileName: null }, { files: [], nextFileName: "runs/b" }, { files: [{ fileName: "runs/a", fileId: "4_z1", action: "upload", contentLength: -1, uploadTimestamp: 1 }], nextFileName: null }]) {
+      const { store } = b2((call) => (callName(call) === "b2_list_file_versions" ? Response.json(body) : undefined));
+      expect(await refusedWith(store.listVersions("runs/"))).toBe("store_reply");
+    }
   });
 
   it("keeps no reply text in its errors", async () => {

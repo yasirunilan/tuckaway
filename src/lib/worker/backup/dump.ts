@@ -47,11 +47,12 @@ const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
 
 /**
  * Why reading the database failed, as a fixed code: `unknown_table` for a
- * public table on no list, `db` for anything else. Postgres puts a failing
- * row in its errors' details, so its error is never kept or logged.
+ * public table on no list, `deadline` for a read cut off at the time it was
+ * given, `db` for anything else. Postgres puts a failing row in its errors'
+ * details, so its error is never kept or logged.
  */
 export class DumpError extends Error {
-  constructor(readonly code: "db" | "unknown_table") {
+  constructor(readonly code: "db" | "unknown_table" | "deadline") {
     super(`backup database ${code}`);
     this.name = "DumpError";
   }
@@ -119,15 +120,23 @@ export type AccountRead = {
   bytes: number;
 };
 
+// Each read may be given the time left before the run's hard stop
+// (`withinMs`): its statements stop there (`statement_timeout`), and in case
+// the connection stalls the call is cut off there too, the connection ended,
+// and it answers `deadline`. The connection is then gone for good: the run is
+// stopping. With none, the role's own 120-second limit applies.
 export type BackupDatabase = {
   /** Every live account with when a run last finished it, and every departed one. */
-  accounts(): Promise<AccountState[]>;
+  accounts(withinMs?: number): Promise<AccountState[]>;
   /** The newest migration applied, for the snapshot. */
-  newestMigration(): Promise<string>;
+  newestMigration(withinMs?: number): Promise<string>;
   /** One account, in one transaction: the fingerprints, then the rows `pick` asks for. */
-  readAccount(userId: string, pick: (found: { account: Buffer; items: Map<string, Buffer> }) => Pick): Promise<AccountRead>;
+  readAccount(userId: string, pick: (found: { account: Buffer; items: Map<string, Buffer> }) => Pick, withinMs?: number): Promise<AccountRead>;
   close(): Promise<void>;
 };
+
+/** The role's own limit on a statement (its `statement_timeout`), which a read given less time lowers. */
+const STATEMENT_LIMIT_MS = 120_000;
 
 const quoteIdent = (name: string) => `"${name.replace(/"/g, '""')}"`;
 
@@ -175,8 +184,11 @@ async function readColumns(tx: Sql): Promise<Map<string, string[]>> {
   return columns;
 }
 
-/** Fixed settings for the transaction, so every row's text is the same whatever the session's. */
-async function settle(tx: Sql): Promise<void> {
+/** Fixed settings for the transaction, so every row's text is the same whatever the session's, and its statements' limit. */
+async function settle(tx: Sql, withinMs: number | undefined): Promise<void> {
+  // A bound parameter can't follow SET; set_config takes one. Never 0, which is no limit.
+  const limit = Math.max(1, Math.min(STATEMENT_LIMIT_MS, Math.floor(withinMs ?? STATEMENT_LIMIT_MS)));
+  await tx`select set_config('statement_timeout', ${String(limit)}, true)`;
   await tx`set local row_security = off`;
   await tx`set local lock_timeout = '5s'`;
   await tx`set local timezone = 'UTC'`;
@@ -205,35 +217,66 @@ export function openBackupDatabase(setting: Extract<DatabaseSetting, { status: "
     debug: false,
   });
 
+  /** `read`, in a read-only transaction whose statements stop at `withinMs`, and cut off there itself. Any failure is `db`, a cut-off `deadline`. */
+  async function bounded<T>(withinMs: number | undefined, read: () => Promise<T>): Promise<T> {
+    if (withinMs !== undefined && withinMs <= 0) throw new DumpError("deadline");
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let cutOff = false;
+    const stop =
+      withinMs === undefined
+        ? null
+        : new Promise<never>((_, reject) => {
+            timer = setTimeout(() => {
+              cutOff = true;
+              // Ends the statement too, rather than leave it running for the role's 120 seconds.
+              sql.end({ timeout: 0 }).catch(() => {});
+              reject(new DumpError("deadline"));
+            }, withinMs);
+          });
+    try {
+      return await (stop ? Promise.race([read(), stop]) : read());
+    } catch (error) {
+      if (cutOff) throw new DumpError("deadline");
+      if (error instanceof DumpError) throw error;
+      // The statement limit was the time left, and Postgres reached it first.
+      if (withinMs !== undefined && withinMs < STATEMENT_LIMIT_MS && (error as { code?: unknown } | null)?.code === "57014") throw new DumpError("deadline");
+      throw new DumpError("db");
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   return {
-    async accounts() {
-      try {
-        const rows = await sql<{ user_id: string; departed: boolean; checked_at: Date | null }[]>`
-          select user_id, departed, checked_at from backup.accounts()`;
-        return rows.map((row) => {
-          if (!UUID.test(row.user_id)) throw new DumpError("db");
-          return { userId: row.user_id, departed: row.departed, checkedAt: row.checked_at ? row.checked_at.getTime() : null };
-        });
-      } catch {
-        throw new DumpError("db");
-      }
+    async accounts(withinMs) {
+      return bounded(withinMs, () =>
+        sql.begin("read only", async (tx) => {
+          await settle(tx, withinMs);
+          const rows = await tx<{ user_id: string; departed: boolean; checked_at: Date | null }[]>`
+            select user_id, departed, checked_at from backup.accounts()`;
+          return rows.map((row) => {
+            if (!UUID.test(row.user_id)) throw new DumpError("db");
+            return { userId: row.user_id, departed: row.departed, checkedAt: row.checked_at ? row.checked_at.getTime() : null };
+          });
+        }),
+      );
     },
 
-    async newestMigration() {
-      try {
-        const [row] = await sql<{ version: string | null }[]>`select max(version) as version from supabase_migrations.schema_migrations`;
-        if (!row?.version || !/^[0-9]{14}$/.test(row.version)) throw new DumpError("db");
-        return row.version;
-      } catch {
-        throw new DumpError("db");
-      }
+    async newestMigration(withinMs) {
+      return bounded(withinMs, () =>
+        sql.begin("read only", async (tx) => {
+          await settle(tx, withinMs);
+          const [row] = await tx<{ version: string | null }[]>`select max(version) as version from supabase_migrations.schema_migrations`;
+          if (!row?.version || !/^[0-9]{14}$/.test(row.version)) throw new DumpError("db");
+          return row.version;
+        }),
+      );
     },
 
-    async readAccount(userId, pick) {
+    async readAccount(userId, pick, withinMs) {
       const account = uuidLiteral(userId);
-      try {
-        return await sql.begin("isolation level repeatable read read only", async (tx) => {
-          await settle(tx);
+      return bounded(withinMs, () =>
+        sql.begin("isolation level repeatable read read only", async (tx) => {
+          await settle(tx, withinMs);
           let bytes = 0;
           const [found] = await tx<{ fingerprint: Buffer | null }[]>`select backup.account_fingerprint(${userId}::uuid) as fingerprint`;
           const accountFingerprint = found?.fingerprint ?? null;
@@ -300,11 +343,8 @@ export function openBackupDatabase(setting: Extract<DatabaseSetting, { status: "
             }
           }
           return { ...read, bytes };
-        });
-      } catch (error) {
-        if (error instanceof DumpError) throw error;
-        throw new DumpError("db");
-      }
+        }),
+      );
     },
 
     async close() {

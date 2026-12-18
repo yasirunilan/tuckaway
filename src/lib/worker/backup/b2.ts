@@ -1,12 +1,13 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 
-import { StoreError, type BackupStore, type StoredVersion } from "./store";
+import { StoreError, VERSION_LIST_LIMIT, type BackupStore, type ListedVersion, type StoredVersion } from "./store";
 
 // Backblaze B2's native API through `fetch` (USE-47, decision 152 as amended
-// on 18 December 2026): no SDK and no signing library. The job makes five
+// on 18 December 2026): no SDK and no signing library. The job makes six
 // calls and no other: b2_authorize_account, b2_get_upload_url,
-// b2_upload_file, b2_hide_file and b2_list_file_names. It never downloads,
+// b2_upload_file, b2_hide_file, b2_list_file_names, and
+// b2_list_file_versions for runs/ only (decision 162). It never downloads,
 // never deletes a version and never sends a retention or legal-hold header:
 // the bucket's default retention locks every upload (decision 158).
 //
@@ -104,6 +105,26 @@ const listSchema = z.object({
     .max(10_000),
   nextFileName: z.string().max(1024).nullable(),
 });
+
+const versionsSchema = z.object({
+  files: z
+    .array(
+      z.object({
+        fileName: z.string().max(1024),
+        fileId: versionIdSchema.nullable().optional(),
+        action: z.string().max(40),
+        contentLength: z.number().int().min(0),
+        contentSha1: z.string().max(200).nullable().optional(),
+        uploadTimestamp: z.number().int().min(0),
+      }),
+    )
+    .max(10_000),
+  nextFileName: z.string().max(1024).nullable(),
+  nextFileId: versionIdSchema.nullable().optional(),
+});
+
+const SHA1 = /^[0-9a-f]{40}$/;
+const VERSION_PAGE = 1000;
 
 /** Whether a host is one of Backblaze's: the API on backblazeb2.com, uploads on backblaze.com. */
 function isBackblazeHost(hostname: string): boolean {
@@ -325,6 +346,39 @@ export function createB2Store(settings: B2Settings, { fetchImpl = fetch, callTim
         start = parsed.data.nextFileName;
       }
       throw new StoreError("store_reply");
+    },
+
+    async listVersions(prefix, withinMs) {
+      const until = untilOf(withinMs);
+      const versions: ListedVersion[] = [];
+      let start: { name: string; id: string } | null = null;
+      for (let page = 0; page < VERSION_LIST_LIMIT / VERSION_PAGE; page++) {
+        const after = start;
+        const reply = await call((current) => {
+          const url = apiPath(current, "b2_list_file_versions");
+          url.searchParams.set("bucketId", current.bucketId);
+          url.searchParams.set("prefix", prefix);
+          url.searchParams.set("maxFileCount", String(VERSION_PAGE));
+          if (after !== null) {
+            url.searchParams.set("startFileName", after.name);
+            url.searchParams.set("startFileId", after.id);
+          }
+          return { url, init: { method: "GET", headers: { authorization: current.token } } };
+        }, until);
+        if (reply.status !== 200) throw new StoreError("store_error");
+        const parsed = versionsSchema.safeParse(reply.body);
+        if (!parsed.success) throw new StoreError("store_reply");
+        for (const file of parsed.data.files) {
+          // An unfinished large upload ("start") can be neither read nor restored.
+          if ((file.action !== "upload" && file.action !== "hide") || !file.fileId || !file.fileName.startsWith(prefix)) continue;
+          const sha1 = file.action === "upload" && SHA1.test(file.contentSha1 ?? "") ? file.contentSha1! : null;
+          versions.push({ versionId: file.fileId, name: file.fileName, action: file.action, size: file.contentLength, sha1, uploadedAt: file.uploadTimestamp });
+        }
+        if (parsed.data.nextFileName === null) return { versions, complete: true };
+        if (!parsed.data.nextFileId) throw new StoreError("store_reply");
+        start = { name: parsed.data.nextFileName, id: parsed.data.nextFileId };
+      }
+      return { versions, complete: false };
     },
   };
 }

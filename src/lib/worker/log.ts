@@ -7,6 +7,8 @@ const CODE = /^[a-z_]{1,40}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const isCode = (value: unknown): value is string => typeof value === "string" && CODE.test(value);
+/** Up to ten codes, joined by commas. */
+const isCodes = (value: unknown): value is string => typeof value === "string" && /^[a-z_]{1,40}(?:,[a-z_]{1,40}){0,9}$/.test(value);
 const isUuid = (value: unknown): value is string => typeof value === "string" && UUID.test(value);
 const isCount = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value) && value >= 0;
@@ -35,6 +37,7 @@ const ALLOWED = {
   strays: isCount,
   repaired: isCount,
   snapshot: isBoolean,
+  alarms: isCodes,
   removed: isCount,
   notRemoved: isCount,
   skipped: isCount,
@@ -87,9 +90,11 @@ export type LogFields = {
    * bucket and uploaded again (`repaired`), and whether the day's snapshot
    * was written. `outcome` is `ok`, `partial`, `already_done`,
    * `not_configured`, `config_error`, `db_error`, `storage_error`,
-   * `store_error`, `timeout` or `tampered`; `setting` names a wrong setting
-   * by its code; `errorCode` is the store's or database's fixed code. Never
-   * an account, a name, a version, a size or an address.
+   * `store_error`, `timeout`, `snapshot_too_large` or `tampered`; `setting`
+   * names a wrong setting by its code; `errorCode` is the store's,
+   * database's or main key's fixed code; `alarms` lists, comma-separated,
+   * what the check under runs/ found (./backup/runs-check.ts). Never an
+   * account, a name, a version, a size or an address.
    */
   accounts?: number;
   departed?: number;
@@ -99,6 +104,7 @@ export type LogFields = {
   strays?: number;
   repaired?: number;
   snapshot?: boolean;
+  alarms?: string;
   /**
    * The sweep of unconfirmed uploads (USE-28), counts only: files storage
    * removed, files sent and not removed, names the path rule refused, and

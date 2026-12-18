@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { OBJECT_PREFIX, SNAPSHOT_PREFIX, type BackupStore, type StoredVersion } from "./store";
+import { OBJECT_PREFIX, SNAPSHOT_PREFIX, VERSION_LIST_LIMIT, type BackupStore, type ListedVersion, type StoredVersion } from "./store";
 
 // A stand-in for the B2 bucket (USE-47), for the tests and the restore drill:
 // no real B2 is ever called from either. It keeps what B2 keeps that the
@@ -46,7 +46,7 @@ export class FakeStore implements BackupStore {
   private readonly now: () => number;
   private sequence = 0;
   /** Every call the job made, in order, for the tests. */
-  readonly calls: { op: "put" | "hide" | "list"; name: string }[] = [];
+  readonly calls: { op: "put" | "hide" | "list" | "listVersions"; name: string }[] = [];
 
   constructor({ dir, now = Date.now }: FakeStoreOptions = {}) {
     this.dir = dir ?? null;
@@ -79,6 +79,15 @@ export class FakeStore implements BackupStore {
       if (latest.action === "upload") found.set(name, { versionId: latest.fileId, size: latest.size, uploadedAt: latest.uploadedAt });
     }
     return found;
+  }
+
+  async listVersions(prefix: string): Promise<{ versions: ListedVersion[]; complete: boolean }> {
+    this.calls.push({ op: "listVersions", name: prefix });
+    const listed = this.names()
+      .filter((name) => name.startsWith(prefix))
+      .flatMap((name) => this.versionsOf(name))
+      .map(({ fileId, name, action, size, sha1, uploadedAt }) => ({ versionId: fileId, name, action, size, sha1, uploadedAt }));
+    return { versions: listed.slice(0, VERSION_LIST_LIMIT), complete: listed.length <= VERSION_LIST_LIMIT };
   }
 
   // --- For the tests and the drill --------------------------------------

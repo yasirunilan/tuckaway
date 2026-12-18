@@ -38,6 +38,11 @@ export function sealText(recipient: string, text: string): Promise<Uint8Array> {
   return encrypt(recipient, gzipSync(Buffer.from(text, "utf8"), { level: 6 }));
 }
 
+/** A snapshot's stored bytes (manifest.ts, `provenSnapshot`): gzipped, then encrypted, as rows are. */
+export function sealSnapshot(recipient: string, bytes: Uint8Array): Promise<Uint8Array> {
+  return encrypt(recipient, gzipSync(bytes, { level: 6 }));
+}
+
 /** A stored image's bytes, as they are in storage, encrypted. */
 export function sealFileCopy(recipient: string, bytes: Uint8Array): Promise<Uint8Array> {
   return encrypt(recipient, bytes);

@@ -3,8 +3,8 @@ import { gunzipSync } from "node:zlib";
 import { Decrypter, generateHybridIdentity, generateX25519Identity, identityToRecipient } from "age-encryption";
 import { beforeAll, describe, expect, it } from "vitest";
 
-import { isAgeRecipient, sealFileCopy, sealText } from "./crypt";
-import { buildSnapshot, snapshotName } from "./manifest";
+import { isAgeRecipient, sealFileCopy, sealSnapshot, sealText } from "./crypt";
+import { buildSnapshot, provenSnapshot, snapshotName, snapshotStamp } from "./manifest";
 import { base32, OBJECT_NAME, objectName, PAYLOAD_HEADER, payloadText, sha256Hex } from "./objects";
 
 // What goes in the bucket: names that tell B2 nothing, the rows' COPY text,
@@ -118,6 +118,35 @@ describe("the snapshot", () => {
       accounts: [{ user: A, objects: [object("account", null, 10), object("item", ITEM, 20), object("file", ITEM, 30)] }],
     });
 
-    expect(snapshot).toMatchObject({ format: "tuckaway-backup-snapshot", version: 1, createdAt: "2026-12-18T00:00:00.000Z", counts: { accounts: 1, items: 1, files: 1, objects: 3, bytes: 60 } });
+    expect(snapshot).toMatchObject({ format: "tuckaway-backup-snapshot", version: 2, createdAt: "2026-12-18T00:00:00.000Z", counts: { accounts: 1, items: 1, files: 1, objects: 3, bytes: 60 } });
+  });
+
+  it("gives its time back from its name, and nothing for a name no run makes", () => {
+    expect(snapshotStamp("runs/20261218T012005Z.age")).toBe(Date.UTC(2026, 11, 18, 1, 20, 5));
+    for (const name of [
+      "runs/20261218T012005Z.age.x",
+      "runs/20261318T012005Z.age",
+      "runs/20260230T000000Z.age",
+      "runs/20261218T012060Z.age",
+      "runs/20261218t012005z.age",
+      "o/20261218T012005Z.age",
+      "runs/latest.age",
+    ]) {
+      expect(snapshotStamp(name)).toBeNull();
+    }
+  });
+
+  it("is stored as its format's line, its proof's line and its JSON as given, then gzipped and encrypted", async () => {
+    const body = Buffer.from('{"x":1}', "utf8");
+    const text = provenSnapshot("runs/20261218T030000Z.age", body);
+    const [format, proof] = text.toString("utf8").split("\n");
+
+    expect(format).toBe("tuckaway-backup-snapshot 2");
+    // The test run's made-up main key (tests/content-key-setup.ts).
+    expect(proof).toMatch(/^proof k0 [A-Za-z0-9_-]{43}$/);
+    expect(text.subarray(text.byteLength - body.byteLength)).toEqual(body);
+    const decrypter = new Decrypter();
+    decrypter.addIdentity(identity);
+    expect(gunzipSync(await decrypter.decrypt(await sealSnapshot(recipient, text)))).toEqual(text);
   });
 });

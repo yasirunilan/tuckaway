@@ -1,18 +1,21 @@
 import { FREE_LIMITS, OTHER_EGRESS_PERCENT } from "@/lib/capacity/limits";
+import { ContentKeyError, requireMainKey } from "@/lib/crypto";
 
 import type { WorkerLogger } from "../log";
 import type { BackupObjectPut, BackupObjectRow, BackupQueue, FileOwner } from "../queue";
 
-import { sealFileCopy, sealText } from "./crypt";
+import { sealFileCopy, sealSnapshot, sealText } from "./crypt";
 import { DumpError, type AccountState, type BackupDatabase } from "./dump";
-import { buildSnapshot, snapshotName, type SnapshotObject } from "./manifest";
+import { buildSnapshot, provenSnapshot, SNAPSHOT_LIMITS, snapshotName, type SnapshotObject } from "./manifest";
 import type { PingKind } from "./notify";
 import { objectName, payloadText, sha256Hex, type ObjectKind } from "./objects";
+import { runsAlarms, type RunsAlarm } from "./runs-check";
 import { OBJECT_PREFIX, SNAPSHOT_PREFIX, StoreError, type BackupStore, type StoredVersion } from "./store";
 
-// One backup run (USE-47, decisions 151 to 157). The schedule calls it every
-// 6 hours; each account is backed up once a day, and the later runs finish
-// what a run left.
+// One backup run (USE-47, decisions 151 to 157 and 162). The schedule calls
+// it every 6 hours; each account is backed up once a day, and the later runs
+// finish what a run left. The main key comes first: it proves each snapshot,
+// so without it no account is read (`config_error`, `content_key`).
 //
 //  1. Accounts that are gone (departed) first: each of their names is
 //     hidden, which starts B2's 30-day removal, and then forgotten.
@@ -25,8 +28,14 @@ import { OBJECT_PREFIX, SNAPSHOT_PREFIX, StoreError, type BackupStore, type Stor
 //  3. When every due account is finished, the snapshot: the names in the
 //     bucket are checked against the bookkeeping (a name hidden, missing or
 //     replaced is uploaded again, and the run is `tampered`), names nobody
-//     recorded are hidden, and runs/<stamp>.age names one version of every
-//     object. Only then is the success ping sent.
+//     recorded are hidden, the versions under runs/ are checked for what no
+//     run makes (`tampered`, and nothing there is changed: ./runs-check.ts),
+//     and runs/<stamp>.age names one version of every object, with a proof
+//     made with the main key (./manifest.ts). Only then is the success ping
+//     sent.
+//
+// The run's clock starts when the request arrived (`startedAt`), and every
+// call to B2, the database or storage is cut off at the hard stop.
 //
 // Every call names one account, except the account list, which is ids and
 // times. Nothing about an account, an item or a name is logged or answered:
@@ -42,6 +51,7 @@ export const BACKUP_OUTCOMES = [
   "storage_error",
   "store_error",
   "timeout",
+  "snapshot_too_large",
   "tampered",
 ] as const;
 export type BackupOutcome = (typeof BACKUP_OUTCOMES)[number];
@@ -65,6 +75,7 @@ export type BackupCounts = {
   snapshot: boolean;
 };
 
+/** `setting` names the setting a `config_error` is about, as a fixed code. */
 export type BackupResult = BackupCounts & { outcome: BackupOutcome; setting?: string };
 
 export type BackupLimits = {
@@ -76,7 +87,10 @@ export type BackupLimits = {
   snapshotUntilMs: number;
   /**
    * Past this, the run stops where it is (`timeout`), before the host's own
-   * limit: no store call starts after it, and one going on is cut off at it.
+   * limit: no call starts after it, and a store call, database read or image
+   * read going on is cut off at it. A bookkeeping call already going on has
+   * its own 5 seconds, the alert 5 and closing the database 5, so all of it
+   * ends by 285 of Vercel's 300.
    */
   hardStopMs: number;
   /** An account is due again this long after a run finished it. */
@@ -100,13 +114,16 @@ export type BackupLimits = {
    * does not make every run write another snapshot.
    */
   clockSkewMs: number;
+  /** The largest snapshot stored: its text before gzip, and its file (./manifest.ts, the restore tool's own limits). */
+  snapshotTextBytes: number;
+  snapshotStoredBytes: number;
 };
 
 export const BACKUP_LIMITS: BackupLimits = {
-  newAccountUntilMs: 200_000,
-  copyUntilMs: 240_000,
-  snapshotUntilMs: 260_000,
-  hardStopMs: 285_000,
+  newAccountUntilMs: 185_000,
+  copyUntilMs: 225_000,
+  snapshotUntilMs: 245_000,
+  hardStopMs: 270_000,
   dueAfterMs: 20 * 60 * 60 * 1000,
   fileBytesPerRun: 300_000_000,
   egressStopPercent: 90,
@@ -115,6 +132,8 @@ export const BACKUP_LIMITS: BackupLimits = {
   strayAfterMs: 60 * 60 * 1000,
   inFlightMs: 60_000,
   clockSkewMs: 60_000,
+  snapshotTextBytes: SNAPSHOT_LIMITS.textBytes,
+  snapshotStoredBytes: SNAPSHOT_LIMITS.storedBytes,
 };
 
 export type BackupDeps = {
@@ -125,15 +144,18 @@ export type BackupDeps = {
   queue: BackupQueue;
   log: WorkerLogger;
   now: () => number;
+  /** When the request arrived, which the run's limits count from; `now()` when not given. */
+  startedAt?: number;
   /** The dead-man's switch (notify.ts). Never throws. */
   ping: (kind: PingKind, outcome: BackupOutcome) => Promise<unknown>;
 };
 
-/** Why a run stopped, as an outcome and a fixed code. */
+/** Why a run stopped, as an outcome and a fixed code, and for `config_error` the setting. */
 class Stop extends Error {
   constructor(
     readonly outcome: BackupOutcome,
     readonly code?: string,
+    readonly setting?: string,
   ) {
     super(outcome);
     this.name = "Stop";
@@ -161,13 +183,19 @@ async function eachLimited<T>(entries: readonly T[], limit: number, work: (entry
   if (failure !== null) throw (failure as { error: unknown }).error;
 }
 
+/** The main key's settings, as a `config_error` names them. */
+const MAIN_KEY_SETTING = "content_key";
+
 export async function runBackup(deps: BackupDeps, limits: BackupLimits = BACKUP_LIMITS): Promise<BackupResult> {
-  const startedAt = deps.now();
+  const startedAt = deps.startedAt ?? deps.now();
   const elapsed = () => deps.now() - startedAt;
+  const left = () => limits.hardStopMs - elapsed();
   const counts: BackupCounts = { accounts: 0, departed: 0, left: 0, uploaded: 0, hidden: 0, strays: 0, repaired: 0, snapshot: false };
   let runFileBytes = 0;
   // Image copies stop for the rest of the run once the egress estimate is high.
   let egressHigh = false;
+  // What the check under runs/ found: logged, and the run is `tampered`.
+  let alarms: RunsAlarm[] = [];
 
   const hardStop = () => {
     if (elapsed() >= limits.hardStopMs) throw new Stop("timeout");
@@ -183,7 +211,7 @@ export async function runBackup(deps: BackupDeps, limits: BackupLimits = BACKUP_
   const store = async <T>(call: (withinMs: number) => Promise<T>): Promise<T> => {
     hardStop();
     try {
-      return await call(limits.hardStopMs - elapsed());
+      return await call(left());
     } catch (error) {
       if (error instanceof Stop) throw error;
       if (error instanceof StoreError && error.code === "deadline") throw new Stop("timeout");
@@ -238,11 +266,16 @@ export async function runBackup(deps: BackupDeps, limits: BackupLimits = BACKUP_
       return !row || row.fingerprint !== hex(fingerprint) || row.name !== nameOf(kind, userId, itemId);
     };
 
-    hardStop();
-    const read = await deps.database.readAccount(userId, (found) => ({
-      account: changed("account", null, found.account),
-      items: [...found.items].filter(([itemId, fingerprint]) => changed("item", itemId, fingerprint)).map(([itemId]) => itemId),
-    }));
+    const read = await database((within) =>
+      deps.database.readAccount(
+        userId,
+        (found) => ({
+          account: changed("account", null, found.account),
+          items: [...found.items].filter(([itemId, fingerprint]) => changed("item", itemId, fingerprint)).map(([itemId]) => itemId),
+        }),
+        within,
+      ),
+    );
     if (read.accountFingerprint === null) return "gone";
 
     const put: BackupObjectPut[] = [];
@@ -293,16 +326,20 @@ export async function runBackup(deps: BackupDeps, limits: BackupLimits = BACKUP_
           return;
         }
         hardStop();
+        // Cut off at the hard stop, as store calls are.
+        const signal = AbortSignal.timeout(Math.max(1, Math.ceil(left())));
         let copy;
         try {
           copy = await deps.queue.readFileForBackup(owner, file.path, {
             maxBytes: limits.fileMaxBytes,
+            signal,
             tally: (bytes) => {
               fileBytes += bytes;
               runFileBytes += bytes;
             },
           });
         } catch {
+          if (signal.aborted) throw new Stop("timeout");
           throw new Stop("storage_error", "read_failed");
         }
         // Larger than the bucket takes: something is wrong with storage.
@@ -347,11 +384,13 @@ export async function runBackup(deps: BackupDeps, limits: BackupLimits = BACKUP_
    * replaced; those are uploaded again first.
    */
   async function snapshotPass(): Promise<"written" | "tampered" | "left"> {
-    const accounts = await database(() => deps.database.accounts());
+    const accounts = await database((within) => deps.database.accounts(within));
     const live = accounts.filter((account) => !account.departed);
     const recordedBy = new Map<string, BackupObjectRow[]>();
     for (const account of accounts) recordedBy.set(account.userId, await books(() => deps.queue.backupObjectsOf(owned(account.userId))));
     const listed = await store((within) => deps.store.list(OBJECT_PREFIX, within));
+    // Every version under runs/, for what no run makes: an alarm only.
+    alarms = runsAlarms(await store((within) => deps.store.listVersions(SNAPSHOT_PREFIX, within)), deps.now());
 
     // A recorded name must be listed with the recorded version. A version
     // uploaded since this run started is a run's going on at the same time.
@@ -406,30 +445,51 @@ export async function runBackup(deps: BackupDeps, limits: BackupLimits = BACKUP_
           .sort((a, b) => a.name.localeCompare(b.name)),
       });
     }
-    const migration = await database(() => deps.database.newestMigration());
+    const migration = await database((within) => deps.database.newestMigration(within));
     const at = new Date(deps.now());
-    const snapshot = buildSnapshot({ at, migration, commit: deps.commit, accounts: snapshotAccounts });
-    const sealed = await sealText(deps.recipient, JSON.stringify(snapshot));
-    await store((within) => deps.store.put(snapshotName(at), sealed, within));
+    const name = snapshotName(at);
+    // Made once: the bytes proved are the bytes stored.
+    const body = Buffer.from(JSON.stringify(buildSnapshot({ at, migration, commit: deps.commit, accounts: snapshotAccounts })), "utf8");
+    if (body.byteLength > limits.snapshotTextBytes) throw new Stop("snapshot_too_large");
+    const text = mainKey(() => provenSnapshot(name, body));
+    if (text.byteLength > limits.snapshotTextBytes) throw new Stop("snapshot_too_large");
+    const sealed = await sealSnapshot(deps.recipient, text);
+    if (sealed.byteLength > limits.snapshotStoredBytes) throw new Stop("snapshot_too_large");
+    await store((within) => deps.store.put(name, sealed, within));
     counts.snapshot = true;
     return tampered ? "tampered" : "written";
   }
 
-  /** A call to the database through the backup role, with its failure as the run's. */
-  async function database<T>(call: () => Promise<T>): Promise<T> {
+  /** A call to the database through the backup role, given the time left: cut off there, the run ends `timeout`. */
+  async function database<T>(call: (withinMs: number) => Promise<T>): Promise<T> {
     hardStop();
     try {
-      return await call();
+      return await call(left());
     } catch (error) {
+      if (error instanceof DumpError && error.code === "deadline") throw new Stop("timeout");
       throw new Stop("db_error", error instanceof DumpError ? error.code : "db");
+    }
+  }
+
+  /** `call`, which uses the main key: a key that cannot be used is the run's `config_error`. */
+  function mainKey<T>(call: () => T): T {
+    try {
+      return call();
+    } catch (error) {
+      // src/lib/crypto has written the fault's own line, once per process.
+      if (error instanceof ContentKeyError) throw new Stop("config_error", error.code, MAIN_KEY_SETTING);
+      throw error;
     }
   }
 
   let outcome: BackupOutcome;
   let errorCode: string | undefined;
+  let setting: string | undefined;
   try {
     outcome = await (async (): Promise<BackupOutcome> => {
-      const accounts: AccountState[] = await database(() => deps.database.accounts());
+      // The main key proves each snapshot: without it, no account is read.
+      mainKey(requireMainKey);
+      const accounts: AccountState[] = await database((within) => deps.database.accounts(within));
       const departed = accounts.filter((account) => account.departed);
       const live = accounts.filter((account) => !account.departed);
       const now = deps.now();
@@ -479,15 +539,18 @@ export async function runBackup(deps: BackupDeps, limits: BackupLimits = BACKUP_
     if (error instanceof Stop) {
       outcome = error.outcome;
       errorCode = error.code;
+      setting = error.setting;
     } else {
       // Not expected: encryption or a bug. Nothing of it is kept.
       outcome = "store_error";
       errorCode = "unexpected";
     }
   }
+  // Something under runs/ that no run makes: the run says so, whatever else went well.
+  if (alarms.length > 0 && EXPECTED_OUTCOMES.has(outcome)) outcome = "tampered";
 
-  deps.log({ event: "backup_run", outcome, errorCode, ...counts, ms: Math.max(0, elapsed()) });
+  deps.log({ event: "backup_run", outcome, errorCode, setting, alarms: alarms.length > 0 ? alarms.join(",") : undefined, ...counts, ms: Math.max(0, elapsed()) });
   if (outcome === "ok") await deps.ping("success", outcome);
   else if (!EXPECTED_OUTCOMES.has(outcome)) await deps.ping("fail", outcome);
-  return { outcome, ...counts };
+  return setting ? { outcome, setting, ...counts } : { outcome, ...counts };
 }

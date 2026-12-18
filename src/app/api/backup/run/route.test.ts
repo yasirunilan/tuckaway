@@ -61,12 +61,22 @@ describe.each([
     expect(startBackupRun).toHaveBeenCalledTimes(1);
   });
 
+  it("starts the run's clock when the request arrived, not when its work starts", async () => {
+    const arrived = Date.now();
+    await handler(request(method, `Bearer ${SECRET}`));
+
+    const [env, requestAt] = startBackupRun.mock.calls[0];
+    expect(env).toBe(process.env);
+    expect(requestAt).toBeGreaterThanOrEqual(arrived);
+    expect(requestAt).toBeLessThanOrEqual(Date.now());
+  });
+
   it.each(["ok", "partial", "already_done", "not_configured"])("answers 200 for %s", async (outcome) => {
     startBackupRun.mockResolvedValue({ outcome, ...COUNTS });
     expect((await handler(request(method, `Bearer ${SECRET}`))).status).toBe(200);
   });
 
-  it.each(["config_error", "db_error", "storage_error", "store_error", "timeout", "tampered"])("answers 500 for %s, so the schedule's log shows a failure", async (outcome) => {
+  it.each(["config_error", "db_error", "storage_error", "store_error", "timeout", "snapshot_too_large", "tampered"])("answers 500 for %s, so the schedule's log shows a failure", async (outcome) => {
     startBackupRun.mockResolvedValue({ outcome, ...COUNTS });
     const response = await handler(request(method, `Bearer ${SECRET}`));
     expect(response.status).toBe(500);

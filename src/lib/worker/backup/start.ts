@@ -31,9 +31,10 @@ async function stopped(log: WorkerLogger, outcome: BackupOutcome, setting: strin
 /**
  * One backup run with the deployment's own settings, for the backup route.
  * It never throws. The caller decides who may start a run; this function
- * checks nothing.
+ * checks nothing. `requestAt` is when the request arrived: the run's limits
+ * count from it.
  */
-export async function startBackupRun(env: Record<string, string | undefined> = process.env): Promise<BackupResult> {
+export async function startBackupRun(env: Record<string, string | undefined> = process.env, requestAt: number = Date.now()): Promise<BackupResult> {
   const log = createWorkerLogger();
   const answer = readBackupConfig(env);
   if (answer.status === "not_configured") return stopped(log, "not_configured", undefined, null);
@@ -64,6 +65,7 @@ export async function startBackupRun(env: Record<string, string | undefined> = p
       queue,
       log,
       now: Date.now,
+      startedAt: requestAt,
       ping: async (kind: PingKind, outcome: BackupOutcome) => (config.ping ? sendBackupPing(config.ping, kind, outcome) : "failed"),
     });
   } finally {

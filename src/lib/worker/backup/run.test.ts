@@ -1,10 +1,16 @@
+import { createSecretKey } from "node:crypto";
+
 import { generateX25519Identity, identityToRecipient } from "age-encryption";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 
+import { makeContentKey } from "../../../../scripts/content-key.mjs";
+import { mainKeySettings, withMainKey } from "../../../../tests/content-key-env";
+import { snapshotProofTag } from "../../crypto/backup-proof";
 import type { LogFields } from "../log";
 
+import { DumpError, type BackupDatabase } from "./dump";
 import { FakeStore } from "./fake-store";
-import { SNAPSHOT_FORMAT, type Snapshot } from "./manifest";
+import { SNAPSHOT_FORMAT, snapshotName, type Snapshot } from "./manifest";
 import { objectName, PAYLOAD_HEADER } from "./objects";
 import { BACKUP_LIMITS, runBackup, type BackupDeps, type BackupOutcome } from "./run";
 import { StoreError, type BackupStore } from "./store";
@@ -86,13 +92,28 @@ function slowStore(ms: number): BackupStore {
     },
     hide: (name) => store.hide(name),
     list: (prefix) => store.list(prefix),
+    listVersions: (prefix) => store.listVersions(prefix),
   };
 }
 
-async function latestSnapshot(): Promise<Snapshot> {
+/** The newest snapshot as stored: its name, its two lines, and its JSON's bytes. */
+async function storedSnapshot(): Promise<{ name: string; format: string; proof: string; body: Buffer }> {
   const listed = await store.list("runs/");
-  const newest = [...listed].sort(([a], [b]) => a.localeCompare(b)).at(-1)!;
-  return JSON.parse(Buffer.from(await openObject(identity, store.download(newest[1].versionId)!)).toString("utf8"));
+  const [name, version] = [...listed].sort(([a], [b]) => a.localeCompare(b)).at(-1)!;
+  const text = Buffer.from(await openObject(identity, store.download(version.versionId)!));
+  const first = text.indexOf(0x0a);
+  const second = text.indexOf(0x0a, first + 1);
+  return { name, format: text.subarray(0, first).toString("utf8"), proof: text.subarray(first + 1, second).toString("utf8"), body: text.subarray(second + 1) };
+}
+
+async function latestSnapshot(): Promise<Snapshot> {
+  return JSON.parse((await storedSnapshot()).body.toString("utf8"));
+}
+
+/** A main key's id and bytes, from its setting's text. */
+function keyOf(text: string) {
+  const [kekId, encoded] = text.split(".");
+  return { kekId, key: createSecretKey(Buffer.from(encoded, "base64url")) };
 }
 
 describe("a first run", () => {
@@ -128,10 +149,151 @@ describe("a first run", () => {
     await runBackup(deps());
 
     const snapshot = await latestSnapshot();
-    expect(snapshot).toMatchObject({ format: SNAPSHOT_FORMAT, version: 1, migration: "20261218150000", commit: "abc1234" });
+    expect(snapshot).toMatchObject({ format: SNAPSHOT_FORMAT, version: 2, migration: "20261218150000", commit: "abc1234", createdAt: new Date(T0).toISOString() });
     expect(snapshot.counts).toMatchObject({ accounts: 2, items: 3, files: 1, objects: 6 });
     const listed = snapshot.accounts.flatMap((account) => account.objects.map((object) => [object.name, object.versionId] as const));
     expect(new Map(listed)).toEqual(new Map([...world.books.values()].map((row) => [row.name, row.versionId])));
+  });
+});
+
+describe("the snapshot's proof (decision 162)", () => {
+  it("stores the format's line, the proof's line and the JSON, the tag made with the main key over the name and those exact bytes", async () => {
+    await runBackup(deps());
+
+    const { name, format, proof, body } = await storedSnapshot();
+    expect(name).toBe(snapshotName(new Date(T0)));
+    expect(format).toBe("tuckaway-backup-snapshot 2");
+    const { kekId, key } = keyOf(mainKeySettings().key!);
+    expect(proof).toBe(`proof ${kekId} ${snapshotProofTag(key, kekId, name, body)}`);
+    expect(proof).toMatch(/^proof k0 [A-Za-z0-9_-]{43}$/);
+    expect(JSON.parse(body.toString("utf8"))).toMatchObject({ version: 2 });
+  });
+
+  it("is made with the next main key while one is set", async () => {
+    const k1 = makeContentKey("k1");
+    const k2 = makeContentKey("k2");
+
+    await withMainKey({ key: k1.key, check: k1.check, nextKey: k2.key, nextCheck: k2.check }, () => runBackup(deps()));
+
+    const { name, proof, body } = await storedSnapshot();
+    const next = keyOf(k2.key);
+    expect(proof).toBe(`proof k2 ${snapshotProofTag(next.key, "k2", name, body)}`);
+  });
+
+  it("ends config_error naming content_key, before it reads any account or calls the store, when the main key cannot be used", async () => {
+    const k1 = makeContentKey("k1");
+
+    for (const settings of [{}, { key: k1.key, check: makeContentKey("k1").check }, { key: k1.key, check: k1.check, nextKey: k1.key, nextCheck: k1.check }]) {
+      lines = [];
+      pings = [];
+      const result = await withMainKey(settings, () => runBackup(deps()));
+
+      expect(result).toMatchObject({ outcome: "config_error", setting: "content_key", accounts: 0, uploaded: 0, snapshot: false });
+      expect(pings).toEqual([{ kind: "fail", outcome: "config_error" }]);
+      expect(lines.at(-1)).toMatchObject({ event: "backup_run", outcome: "config_error", setting: "content_key" });
+    }
+    expect(world.calls).toEqual([]);
+    expect(store.calls).toEqual([]);
+    expect(store.names()).toEqual([]);
+  });
+
+  it("stores no snapshot larger than the restore tool takes, and ends snapshot_too_large with /fail", async () => {
+    for (const limits of [{ snapshotTextBytes: 200 }, { snapshotStoredBytes: 200 }]) {
+      pings = [];
+      now += DAY;
+      const result = await runBackup(deps(), { ...BACKUP_LIMITS, ...limits });
+
+      expect(result).toMatchObject({ outcome: "snapshot_too_large", snapshot: false });
+      expect(pings).toEqual([{ kind: "fail", outcome: "snapshot_too_large" }]);
+    }
+    expect(store.calls.filter((call) => call.name.startsWith("runs/") && call.op === "put")).toEqual([]);
+
+    now += DAY;
+    expect(await runBackup(deps())).toMatchObject({ outcome: "ok", snapshot: true });
+  });
+});
+
+describe("the check under runs/ (decision 162): an alarm, never a repair", () => {
+  /** A first run's snapshot, then a day later, with `meddle` done 10 minutes after it, the next run. */
+  async function nextRunAfter(meddle: (first: string) => void) {
+    await runBackup(deps());
+    const first = snapshotName(new Date(T0));
+    now += 10 * 60_000;
+    meddle(first);
+    now += DAY;
+    pings = [];
+    store.calls.length = 0;
+    const result = await runBackup(deps());
+    return { result, alarms: lines.at(-1)!.alarms };
+  }
+  const changedUnderRuns = () => store.calls.filter((call) => call.name.startsWith("runs/") && call.op !== "list" && call.op !== "listVersions");
+
+  it.each([
+    ["a snapshot replaced with other contents", (first: string) => void store.uploadAsOther(first, new Uint8Array([1, 2, 3])), "runs_replaced"],
+    ["a snapshot hidden before its 30 days", (first: string) => store.hideAsOther(first), "runs_hidden_early"],
+    ["a name that isn't a snapshot's", () => void store.uploadAsOther("runs/latest.age", new Uint8Array([1])), "runs_bad_name"],
+    ["a stamp ahead of the clock", () => void store.uploadAsOther(snapshotName(new Date(now + DAY + HOUR)), new Uint8Array([1])), "runs_stamp_ahead"],
+    ["an upload long after its stamp", () => void store.uploadAsOther(snapshotName(new Date(now - HOUR)), new Uint8Array([1])), "runs_upload_time"],
+  ])("finds %s: tampered, /fail, its own snapshot still stored, and nothing else changed under runs/", async (_what, meddle, alarm) => {
+    const { result, alarms } = await nextRunAfter(meddle);
+
+    expect(result).toMatchObject({ outcome: "tampered", snapshot: true, repaired: 0 });
+    expect(alarms?.split(",")).toContain(alarm);
+    expect(pings).toEqual([{ kind: "fail", outcome: "tampered" }]);
+    expect(changedUnderRuns()).toEqual([{ op: "put", name: snapshotName(new Date(now)) }]);
+  });
+
+  it("finds more versions than one listing reads", async () => {
+    await runBackup(deps());
+    now += 10 * 60_000;
+    for (let i = 0; i < 5_000; i++) store.uploadAsOther(snapshotName(new Date(T0)), new Uint8Array([7]));
+    now += DAY;
+
+    expect(await runBackup(deps())).toMatchObject({ outcome: "tampered", snapshot: true });
+    expect(lines.at(-1)!.alarms?.split(",")).toContain("runs_too_many");
+  });
+
+  it.each([
+    ["the same snapshot uploaded again, as a retry does", (first: string) => void store.uploadAsOther(first, store.download(store.latest(first)!.fileId)!)],
+    ["the runs' own snapshots", () => {}],
+  ])("lets %s be", async (_what, meddle) => {
+    const { result, alarms } = await nextRunAfter(meddle);
+
+    expect(result).toMatchObject({ outcome: "ok", snapshot: true });
+    expect(alarms).toBeUndefined();
+    expect(pings).toEqual([{ kind: "success", outcome: "ok" }]);
+  });
+
+  it("lets the lifecycle's hide at 30 days be", async () => {
+    await runBackup(deps());
+    now += 30 * DAY + HOUR;
+    store.runLifecycle(now);
+    expect(store.latest(snapshotName(new Date(T0)))?.action).toBe("hide");
+
+    const result = await runBackup(deps());
+
+    expect(result).toMatchObject({ outcome: "ok", snapshot: true });
+    expect(lines.at(-1)!.alarms).toBeUndefined();
+  });
+
+  it("keeps a failure's own outcome over the alarm, and still logs the alarm", async () => {
+    await runBackup(deps());
+    now += 10 * 60_000;
+    store.uploadAsOther(snapshotName(new Date(T0)), new Uint8Array([1]));
+    now += DAY;
+    pings = [];
+    const capped: BackupStore = {
+      put: (name, bytes) => (name.startsWith("runs/") ? Promise.reject(new StoreError("cap_or_denied")) : store.put(name, bytes)),
+      hide: (name) => store.hide(name),
+      list: (prefix) => store.list(prefix),
+      listVersions: (prefix) => store.listVersions(prefix),
+    };
+
+    const result = await runBackup(deps({ store: capped }));
+
+    expect(result.outcome).toBe("store_error");
+    expect(lines.at(-1)).toMatchObject({ outcome: "store_error", errorCode: "cap_or_denied", alarms: "runs_replaced" });
+    expect(pings).toEqual([{ kind: "fail", outcome: "store_error" }]);
   });
 });
 
@@ -321,7 +483,12 @@ describe("limits", () => {
     world.calls.length = 0;
     world.users.get(A)!.items.get(A2)!.image!.version = "v2";
     now += DAY;
-    const failing: BackupStore = { put: () => Promise.reject(new StoreError("cap_or_denied")), hide: (name) => store.hide(name), list: (prefix) => store.list(prefix) };
+    const failing: BackupStore = {
+      put: () => Promise.reject(new StoreError("cap_or_denied")),
+      hide: (name) => store.hide(name),
+      list: (prefix) => store.list(prefix),
+      listVersions: (prefix) => store.listVersions(prefix),
+    };
 
     const result = await runBackup(deps({ store: failing }));
 
@@ -330,9 +497,9 @@ describe("limits", () => {
     expect(world.egress).toBe(world.calls.filter((call) => call.startsWith("read:")).length * 100 + 4);
   });
 
-  it("starts no account after 200 seconds, stays under 300, and the next run finishes", async () => {
-    // Each upload takes 90 seconds.
-    const slow = slowStore(90_000);
+  it("starts no account after 185 seconds, stays under 300, and the next run finishes", async () => {
+    // Each upload takes 80 seconds.
+    const slow = slowStore(80_000);
 
     const first = await runBackup(deps({ store: slow }), { ...BACKUP_LIMITS, concurrency: 1 });
 
@@ -351,25 +518,131 @@ describe("limits", () => {
     expect(result.snapshot).toBe(true);
   });
 
-  it("cuts an upload off at the hard stop, then logs timeout and pings /fail before Vercel's 300 seconds", async () => {
-    // QA's case: each upload takes 79 seconds. The fourth starts at 237,
-    // before the copy limit (240), and would end at 316, after Vercel had
-    // stopped the run with no log line and no alert.
+  it("ends QA's case, uploads of 79 seconds, with its log line long before Vercel's 300 seconds, and the next runs finish", async () => {
+    // The third upload ends at 237, after the copy limit (225): nothing more starts.
     const result = await runBackup(deps({ store: slowStore(79_000) }), { ...BACKUP_LIMITS, concurrency: 1 });
+
+    expect(result).toMatchObject({ outcome: "partial", uploaded: 3, snapshot: false });
+    expect(lines.at(-1)).toMatchObject({ event: "backup_run", outcome: "partial", ms: 237_000 });
+    let runs = 1;
+    let next = result;
+    while (next.outcome !== "ok") {
+      now += 6 * HOUR;
+      next = await runBackup(deps({ store: slowStore(79_000) }), { ...BACKUP_LIMITS, concurrency: 1 });
+      expect(lines.at(-1)!.ms).toBeLessThanOrEqual(285_000);
+      expect(++runs).toBeLessThan(6);
+    }
+  });
+
+  it("cuts an upload off at the hard stop, then logs timeout and pings /fail before Vercel's 300 seconds", async () => {
+    // Each upload takes 74 seconds. The fourth starts at 222, before the copy
+    // limit (225), and would end at 296, past the hard stop (270).
+    const result = await runBackup(deps({ store: slowStore(74_000) }), { ...BACKUP_LIMITS, concurrency: 1 });
 
     expect(result).toMatchObject({ outcome: "timeout", uploaded: 3, snapshot: false });
     expect(lines.at(-1)).toMatchObject({ event: "backup_run", outcome: "timeout", ms: BACKUP_LIMITS.hardStopMs });
-    expect(BACKUP_LIMITS.hardStopMs).toBeLessThan(300_000);
+    expect(BACKUP_LIMITS.hardStopMs).toBe(270_000);
     expect(pings).toEqual([{ kind: "fail", outcome: "timeout" }]);
 
     now += 6 * HOUR;
     expect(await runBackup(deps())).toMatchObject({ outcome: "ok", snapshot: true });
   });
+
+  /** The database, with each read given the time left, and `slow` reads that never answer: cut off there, as dump.ts does. */
+  function stalledDatabase(slow: (call: string) => boolean): BackupDatabase {
+    const stall = async <T>(call: string, withinMs: number | undefined, read: () => Promise<T>): Promise<T> => {
+      if (!slow(call)) return read();
+      now += withinMs ?? 120_000;
+      throw new DumpError("deadline");
+    };
+    return {
+      accounts: (withinMs) => stall("accounts", withinMs, () => database.accounts()),
+      newestMigration: (withinMs) => stall("migration", withinMs, () => database.newestMigration()),
+      readAccount: (userId, pick, withinMs) => stall(`read:${userId}`, withinMs, () => database.readAccount(userId, pick)),
+      close: () => database.close(),
+    };
+  }
+
+  it.each([
+    ["the account list", (call: string) => call === "accounts"],
+    ["an account's rows", (call: string) => call === `read:${A}`],
+    ["the newest migration", (call: string) => call === "migration"],
+  ])("ends timeout, logged and pinged /fail by 285 seconds, when a read of %s never answers", async (_what, slow) => {
+    const result = await runBackup(deps({ database: stalledDatabase(slow) }));
+
+    expect(result.outcome).toBe("timeout");
+    expect(lines.at(-1)).toMatchObject({ event: "backup_run", outcome: "timeout", ms: BACKUP_LIMITS.hardStopMs });
+    expect(pings).toEqual([{ kind: "fail", outcome: "timeout" }]);
+  });
+
+  it("ends timeout, not storage_error, when an image read never answers: it is cut off at the hard stop", async () => {
+    // The rows are read 30 ms before the hard stop, so the image read that follows is cut off in 30 ms.
+    database.during = () => {
+      now = T0 + BACKUP_LIMITS.hardStopMs - 30;
+    };
+    books.readFileForBackup = (_owner, _path, { signal }) =>
+      new Promise((_resolve, reject) => {
+        signal!.addEventListener("abort", () => {
+          now = T0 + BACKUP_LIMITS.hardStopMs;
+          reject(signal!.reason);
+        });
+      });
+
+    const result = await runBackup(deps(), { ...BACKUP_LIMITS, copyUntilMs: BACKUP_LIMITS.hardStopMs, newAccountUntilMs: BACKUP_LIMITS.hardStopMs });
+
+    expect(result.outcome).toBe("timeout");
+    expect(lines.at(-1)).toMatchObject({ event: "backup_run", outcome: "timeout", ms: BACKUP_LIMITS.hardStopMs });
+    expect(pings).toEqual([{ kind: "fail", outcome: "timeout" }]);
+  });
+
+  it("ends by 285 seconds when a bookkeeping call is still going on at the hard stop", async () => {
+    // The rows are read at 268; counting them is a bookkeeping call of 5 seconds, which ends at 273.
+    const count = books.countBackupRead.bind(books);
+    database.during = () => {
+      now = T0 + 268_000;
+    };
+    books.countBackupRead = async (owner, bytes) => {
+      now += 5_000;
+      return count(owner, bytes);
+    };
+
+    const result = await runBackup(deps(), { ...BACKUP_LIMITS, newAccountUntilMs: BACKUP_LIMITS.hardStopMs });
+
+    expect(result.outcome).toBe("timeout");
+    expect(lines.at(-1)!.ms).toBe(273_000);
+    expect(lines.at(-1)!.ms).toBeLessThanOrEqual(285_000);
+    expect(pings).toEqual([{ kind: "fail", outcome: "timeout" }]);
+  });
+
+  it("counts its limits from when the request arrived", async () => {
+    // Seven accounts, each read taking 45 seconds.
+    for (const id of ["c", "d", "e", "f", "0"]) world.addAccount(`00000000-0000-4000-8000-00000000000${id}`);
+    const started: number[] = [];
+    database.during = () => {
+      started.push(now - T0);
+      now += 45_000;
+    };
+
+    // The request arrived 20 seconds before the run began: no account after 165 seconds of the run's own time.
+    const late = await runBackup(deps({ startedAt: T0 - 20_000 }));
+
+    expect(late.outcome).toBe("partial");
+    expect(Math.max(...started)).toBeLessThanOrEqual(165_000);
+    expect(started).toEqual([0, 45_000, 90_000, 135_000]);
+
+    // Counted from the run's own start, a fifth account would have started at 180 seconds.
+    expect(Math.max(...started) + 45_000).toBeLessThan(BACKUP_LIMITS.newAccountUntilMs);
+  });
 });
 
 describe("failures", () => {
   it("ends store_error with B2's 403 as cap_or_denied, and pings /fail", async () => {
-    const capped: BackupStore = { ...store, put: async () => Promise.reject(new StoreError("cap_or_denied")), hide: (name) => store.hide(name), list: (prefix) => store.list(prefix) };
+    const capped: BackupStore = {
+      put: async () => Promise.reject(new StoreError("cap_or_denied")),
+      hide: (name) => store.hide(name),
+      list: (prefix) => store.list(prefix),
+      listVersions: (prefix) => store.listVersions(prefix),
+    };
 
     const result = await runBackup(deps({ store: capped }));
 

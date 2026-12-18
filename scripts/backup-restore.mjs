@@ -14,14 +14,24 @@
 //     --db <postgres address> [--db-ca <file>] --api <project address> [--at <stamp>]
 //
 //   pnpm backup:restore --list
-//     Lists the snapshots in the bucket, newest last, and changes nothing.
+//     Lists the snapshots in the bucket, oldest first, with every stored
+//     version of each, and checks and changes nothing.
 //
 // With --from-dir <folder> it reads the folder the restore drill's backup
 // wrote (BACKUP_FAKE_STORE_DIR) instead of the bucket.
 //
+// Nothing in the bucket is trusted until a snapshot's proof checks with the
+// main key (decision 162): B2, or anyone with the writer key and the public
+// recipient, can put a snapshot there that decrypts.
+//
 // What it does, in this order, stopping before anything is written at the
 // first refusal:
-//   1. Takes the newest snapshot under runs/ (or --at), decrypts it, and
+//   1. Takes the newest snapshot under runs/ (or --at): every stored version
+//      of its name, hidden ones included, each within the size limits,
+//      decrypted, unzipped and its proof checked with the main key it names
+//      before anything in it is read; the first proven version is used.
+//      Without --at, a newest snapshot with no proven version stops it
+//      (`newer_snapshots_failed`), naming the newest proven one. Then it
 //      checks the target: no accounts, no items, and the same newest
 //      migration as the snapshot.
 //   2. Fetches exactly the version of every account and item object the
@@ -32,20 +42,26 @@
 //      key, and every restored account key must unwrap with a main key
 //      given. Any failure stops here with `main_key_check_failed`, having
 //      loaded nothing.
-//   4. Loads the rows in one transaction, with triggers off, leaving out any
-//      item its account's deletions list.
-//   5. In a second transaction: every capture token is revoked, running jobs
+//   4. The rows' checks (decision 163): a sign-in row, identity or
+//      authenticator factor the database's own rules would refuse, or an
+//      account with items and no key, stops it with `snapshot_rejected`,
+//      having loaded nothing.
+//   5. Loads the rows in one transaction, with triggers off, leaving out any
+//      item any account's deletions list, and checks every foreign key of
+//      the tables it loaded before it commits (`snapshot_rejected`).
+//   6. In a second transaction: every capture token is revoked, running jobs
 //      and clean-ups go back to the queue.
-//   6. Uploads each item's stored image, still sealed, to the path its item
+//   7. Uploads each item's stored image, still sealed, to the path its item
 //      names, after the rows, so the orphan sweep cannot take it.
-//   7. Reports counts against the snapshot: "complete", or "incomplete" with
-//      every missing or bad object's opaque name, never "complete" then.
+//   8. Reports counts against the snapshot: "complete", or "incomplete" with
+//      every missing or bad object's opaque name, never "complete" then, and
+//      a warning naming any version of the snapshot's name that failed.
 //
 // Exit codes: 0 complete, 2 incomplete, 1 refused or failed (nothing was
 // loaded unless the report says so). It prints counts, fixed codes and
 // opaque names only: no account, address, key or content.
 
-import { createDecipheriv, createHash, createSecretKey } from "node:crypto";
+import { createDecipheriv, createHash, createHmac, createSecretKey, hkdfSync, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -386,6 +402,7 @@ export function createB2Reader({ keyId, key, bucket }, fetchImpl = fetch) {
         const body = await response.json();
         for (const file of body.files ?? []) {
           if (typeof file.fileName !== "string" || typeof file.fileId !== "string" || !VERSION_ID.test(file.fileId)) continue;
+          if (!Number.isSafeInteger(file.contentLength) || file.contentLength < 0 || !Number.isSafeInteger(file.uploadTimestamp)) continue;
           found.push({ fileId: file.fileId, name: file.fileName, action: file.action, size: file.contentLength, uploadedAt: file.uploadTimestamp });
         }
         if (!body.nextFileName) return found;
@@ -412,10 +429,36 @@ export function createB2Reader({ keyId, key, bucket }, fetchImpl = fetch) {
 // The snapshot
 // ---------------------------------------------------------------------------
 
+/**
+ * The largest snapshot the tool reads: its text once unzipped, and the file
+ * stored. The run stores none larger (src/lib/worker/backup/manifest.ts,
+ * SNAPSHOT_LIMITS; a test pins the two equal).
+ */
+export const SNAPSHOT_LIMITS = Object.freeze({ textBytes: 256 * 1024 * 1024, storedBytes: 64 * 1024 * 1024 });
+
+const SNAPSHOT_FIRST_LINE = "tuckaway-backup-snapshot 2";
+// The main key's id in its one form, k0 (made up) to k999, as in its file.
+const PROOF_LINE = /^proof (k(?:0|[1-9][0-9]{0,2})) ([A-Za-z0-9_-]{43})$/;
+const PROOF_LABEL = "tuckaway:1:backup-snapshot:2\n";
+
+/**
+ * A snapshot's proof (decision 162), made as src/lib/crypto/backup-proof.ts
+ * makes it: HMAC-SHA-256 over the snapshot's name and its JSON's exact
+ * bytes, under a key derived from the main key with HKDF-SHA-256. 32 bytes.
+ */
+export function snapshotProofTag(mainKey, kekId, name, body) {
+  const proofKey = Buffer.from(hkdfSync("sha256", mainKey, "tuckaway:1", `backup-snapshot:${kekId}`, 32));
+  try {
+    return createHmac("sha256", proofKey).update(PROOF_LABEL, "utf8").update(name, "utf8").update("\n", "utf8").update(body).digest();
+  } finally {
+    proofKey.fill(0);
+  }
+}
+
 const snapshotSchema = z.object({
   format: z.literal("tuckaway-backup-snapshot"),
-  version: z.literal(1),
-  createdAt: z.string(),
+  version: z.literal(2),
+  createdAt: z.string().regex(/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$/),
   migration: z.string().regex(/^[0-9]{14}$/),
   commit: z.string().nullable(),
   accounts: z.array(
@@ -436,16 +479,39 @@ const snapshotSchema = z.object({
   counts: z.object({ accounts: z.number(), items: z.number(), files: z.number(), objects: z.number(), bytes: z.number() }),
 });
 
-/** The snapshots there are, oldest first: each name's newest uploaded version. */
+/** A stamp's time, in ms. */
+const stampTime = (stamp) =>
+  Date.UTC(Number(stamp.slice(0, 4)), Number(stamp.slice(4, 6)) - 1, Number(stamp.slice(6, 8)), Number(stamp.slice(9, 11)), Number(stamp.slice(11, 13)), Number(stamp.slice(13, 15)));
+
+/** An upload time as it is printed. */
+const when = (ms) => (Number.isSafeInteger(ms) && Math.abs(ms) <= 8.64e15 ? new Date(ms).toISOString() : "an unknown time");
+
+/** A name that is not a snapshot's, printed so that nothing in it can act on the terminal. */
+const escapedName = (name) => JSON.stringify(name).replace(/[^\x20-\x7e]/g, (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`);
+
+/**
+ * The snapshots there are, oldest first, each with every uploaded version of
+ * its name, oldest upload first. Hide markers are left out: a hidden version
+ * is still stored, and is read like any other (decision 162). `others` are
+ * the versions under runs/ whose name is not a snapshot's.
+ */
 export async function listSnapshots(reader) {
-  const newest = new Map();
+  const byStamp = new Map();
+  const others = [];
   for (const version of await reader.listVersions("runs/")) {
+    if (version.action !== "upload") continue;
     const match = SNAPSHOT_NAME.exec(version.name);
-    if (!match || version.action !== "upload") continue;
-    const known = newest.get(version.name);
-    if (!known || version.uploadedAt > known.uploadedAt) newest.set(version.name, { ...version, stamp: match[1] });
+    if (!match) {
+      others.push(version);
+      continue;
+    }
+    const entry = byStamp.get(match[1]) ?? { stamp: match[1], name: version.name, versions: [] };
+    entry.versions.push(version);
+    byStamp.set(match[1], entry);
   }
-  return [...newest.values()].sort((a, b) => a.stamp.localeCompare(b.stamp));
+  const snapshots = [...byStamp.values()].sort((a, b) => a.stamp.localeCompare(b.stamp));
+  for (const entry of snapshots) entry.versions.sort((a, b) => a.uploadedAt - b.uploadedAt || a.fileId.localeCompare(b.fileId));
+  return { snapshots, others };
 }
 
 const decryptWith = async (identities, bytes) => {
@@ -454,19 +520,102 @@ const decryptWith = async (identities, bytes) => {
   return decrypter.decrypt(bytes);
 };
 
-export async function openSnapshot(reader, identities, at) {
-  const snapshots = await listSnapshots(reader);
-  const chosen = at ? snapshots.find((snapshot) => snapshot.stamp === at) : snapshots.at(-1);
-  if (!chosen) throw new Refused("no_snapshot", at ? "There is no snapshot with that stamp. --list shows them." : "There is no snapshot under runs/.");
-  const bytes = await reader.download(chosen.fileId);
-  if (!bytes) throw new Refused("no_snapshot", "The snapshot could not be downloaded.");
+/**
+ * One stored version of a snapshot, checked in this order, stopping at the
+ * first failure (decision 162): its size, its download (with its SHA-1), age,
+ * gunzip within the limit, the format's line, the proof's line, the main key
+ * it names, the proof, and only then the JSON and its schema. Nothing in it
+ * is used, or printed, before the proof passes. Answers `{ snapshot }`, or
+ * `{ reason }` with the check it failed.
+ */
+export async function checkSnapshotVersion({ reader, identities, mainKeys, entry, version, limits = SNAPSHOT_LIMITS }) {
+  if (version.size > limits.storedBytes) return { reason: "too_large" };
+  const bytes = await reader.download(version.fileId);
+  if (!bytes) return { reason: "not_downloadable" };
+  if (bytes.byteLength > limits.storedBytes) return { reason: "too_large" };
+  let opened;
+  try {
+    opened = await decryptWith(identities, bytes);
+  } catch {
+    return { reason: "not_decryptable" };
+  }
+  let text;
+  try {
+    text = gunzipSync(opened, { maxOutputLength: limits.textBytes });
+  } catch (error) {
+    return { reason: error?.code === "ERR_BUFFER_TOO_LARGE" ? "too_large" : "malformed" };
+  }
+  // A snapshot made before the proof is its JSON alone.
+  if (text[0] === 0x7b) return { reason: "older_format" };
+  const first = text.indexOf(0x0a);
+  const second = first < 0 ? -1 : text.indexOf(0x0a, first + 1);
+  if (second < 0 || text.subarray(0, first).toString("latin1") !== SNAPSHOT_FIRST_LINE) return { reason: "malformed" };
+  const proof = PROOF_LINE.exec(text.subarray(first + 1, second).toString("latin1"));
+  if (!proof) return { reason: "malformed" };
+  const [, kekId, tag] = proof;
+  const given = Buffer.from(tag, "base64url");
+  // Only the one way of writing 32 bytes.
+  if (given.length !== 32 || given.toString("base64url") !== tag) return { reason: "malformed" };
+  const mainKey = mainKeys.get(kekId);
+  if (!mainKey) return { reason: `needs_main_key ${kekId}` };
+  const body = text.subarray(second + 1);
+  if (!timingSafeEqual(snapshotProofTag(mainKey, kekId, entry.name, body), given)) return { reason: "proof_fails" };
+  // Proven: only now is anything in it read.
   let snapshot;
   try {
-    snapshot = snapshotSchema.parse(JSON.parse(gunzipSync(await decryptWith(identities, bytes)).toString("utf8")));
+    snapshot = snapshotSchema.parse(JSON.parse(body.toString("utf8")));
   } catch {
-    throw new Refused("snapshot_unreadable", "The snapshot did not open: a wrong age key, or a damaged snapshot.");
+    return { reason: "malformed" };
   }
-  return { stamp: chosen.stamp, snapshot };
+  if (Math.floor(Date.parse(snapshot.createdAt) / 1000) * 1000 !== stampTime(entry.stamp)) return { reason: "malformed" };
+  return { snapshot };
+}
+
+const failedLine = ({ entry, version, reason }) => `  ${entry.name}, uploaded ${when(version.uploadedAt)}, version ${version.fileId}: ${reason}`;
+
+/**
+ * The snapshot to restore: the newest, or the one `at` names, and only a
+ * version whose proof checks (decision 162). Within a snapshot the versions
+ * are tried oldest first and the first proven one is used; the rest are
+ * checked too, and `failed` lists those that fail, for the warning. Without
+ * `at`, a newest snapshot with no proven version stops it
+ * (`newer_snapshots_failed`), naming the newest proven one, so it never falls
+ * back to older data by itself. No proven version at all: `snapshot_unverified`.
+ */
+export async function openSnapshot({ reader, identities, mainKeys, at, limits = SNAPSHOT_LIMITS }) {
+  const { snapshots } = await listSnapshots(reader);
+  if (snapshots.length === 0) throw new Refused("no_snapshot", "There is no snapshot under runs/.");
+  const candidates = at ? snapshots.filter((entry) => entry.stamp === at) : [...snapshots].reverse();
+  if (candidates.length === 0) throw new Refused("no_snapshot", "There is no snapshot with that stamp. --list shows them.");
+  const passedOver = [];
+  for (const [index, entry] of candidates.entries()) {
+    const failed = [];
+    let proven = null;
+    for (const version of entry.versions) {
+      // An older snapshot need only be shown proven.
+      if (proven && index > 0) break;
+      const result = await checkSnapshotVersion({ reader, identities, mainKeys, entry, version, limits });
+      if (result.snapshot) proven ??= result.snapshot;
+      else failed.push({ entry, version, reason: result.reason });
+    }
+    if (proven && index === 0) return { stamp: entry.stamp, snapshot: proven, failed };
+    if (proven) {
+      throw new Refused(
+        "newer_snapshots_failed",
+        [
+          "newer_snapshots_failed: no version of the newest snapshots passed its checks, so nothing was loaded:",
+          ...passedOver.map(failedLine),
+          `The newest snapshot that passes is ${entry.stamp}. To restore it, losing what is newer, run this again with --at ${entry.stamp}.`,
+          'needs_main_key or not_decryptable: give the key it needs, and run this again. proof_fails, malformed or too_large: someone else uploaded it, so replace the writer key (README, "Replacing a backup key").',
+        ].join("\n"),
+      );
+    }
+    passedOver.push(...failed);
+  }
+  throw new Refused(
+    "snapshot_unverified",
+    [`snapshot_unverified: no version of ${at ? `snapshot ${at}` : "any snapshot"} passed its checks, so nothing was loaded:`, ...passedOver.map(failedLine)].join("\n"),
+  );
 }
 
 /** One object, exactly the version the snapshot names, checked against its hash, decrypted. Null when missing or bad. */
@@ -480,38 +629,141 @@ async function fetchObject(reader, identities, object) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// The rows' checks (decision 163)
+// ---------------------------------------------------------------------------
+
+// The rows load with triggers and foreign-key checks off, so what the
+// database's own rules would have refused is checked here first. A proven
+// snapshot should hold none of it: this guards against a fault in a run, or
+// the main key leaking with the writer key, on a target where one wrong
+// sign-in row is a key to the whole project.
+
+/** The one-time codes and links in a sign-in row, which a run writes empty (decision 157). */
+const ONE_TIME_TOKENS = ["confirmation_token", "recovery_token", "email_change_token_new", "email_change_token_current", "phone_change_token", "reauthentication_token"];
+
+/** JSON as jsonb prints it: a space after each comma and colon, so text with none never equals one with members. */
+const jsonbText = (value) =>
+  Array.isArray(value)
+    ? `[${value.map(jsonbText).join(", ")}]`
+    : value !== null && typeof value === "object"
+      ? `{${Object.entries(value)
+          .map(([key, inner]) => `${JSON.stringify(key)}: ${jsonbText(inner)}`)
+          .join(", ")}}`
+      : JSON.stringify(value);
+
+/** A JSON value as `->>` then `coalesce(…, '')` give it: a string as it is, null or nothing as '', anything else as its JSON. */
+const jsonText = (value) => (value === undefined || value === null ? "" : typeof value === "string" ? value : jsonbText(value));
+
 /**
- * Steps 2 and 3: every account's and item's rows fetched and read, then the
- * main-key check. Refuses with `main_key_check_failed` before anything is
- * loaded.
+ * The rule of private.google_identity_allowed
+ * (supabase/migrations/20261209050000_google_identities.sql), written again:
+ * printable ASCII with one @, the account's own address in any case, a
+ * verified address, and Gmail, Googlemail or a Workspace domain its `hd`
+ * names.
+ */
+export function googleIdentityAllowed(data, accountEmail) {
+  const raw = jsonText(data?.email);
+  const address = raw.toLowerCase();
+  const domain = address.split("@")[1] ?? "";
+  const claims = data?.custom_claims;
+  const hosted = claims !== null && typeof claims === "object" && !Array.isArray(claims) ? jsonText(claims.hd).toLowerCase() : "";
+  const account = accountEmail ?? "";
+  return (
+    /^[!-~]+$/.test(raw) &&
+    /^[^@]+@[^@]+$/.test(address) &&
+    /^[!-~]+$/.test(account) &&
+    account.toLowerCase() === address &&
+    jsonText(data?.email_verified) === "true" &&
+    (domain === "gmail.com" || domain === "googlemail.com" || (hosted !== "" && hosted === domain))
+  );
+}
+
+/** Each row of a block, as a map of column to decoded value. */
+const rowsOf = (block) => (block ? block.rows.map((row) => new Map(block.columns.map((column, at) => [column, decodeCopyField(row[at])]))) : []);
+
+/**
+ * The first rule an account's rows break, as { table, rule }, or null. The
+ * account's own object holds its sign-in rows; `items` are those it loads.
+ */
+export function brokenRule(account) {
+  const blocks = (table) => account.blocks.find((block) => block.table === table);
+  const users = blocks("auth.users");
+  // Every row names the account (allOwnedBy): one row is the account's own.
+  const userRows = rowsOf(users);
+  if (userRows.length !== 1) return { table: "auth.users", rule: "one row, the account's own" };
+  if (!users.columns.includes("role") || !users.columns.includes("aud")) return { table: "auth.users", rule: "carries role and aud" };
+  const [user] = userRows;
+  const empty = (column) => (user.get(column) ?? "") === "";
+  if (user.get("role") !== "authenticated") return { table: "auth.users", rule: "role is authenticated" };
+  if (user.get("aud") !== "authenticated") return { table: "auth.users", rule: "aud is authenticated" };
+  if (user.get("is_super_admin") === "t") return { table: "auth.users", rule: "not a super admin" };
+  if (user.has("is_sso_user") && user.get("is_sso_user") !== "f") return { table: "auth.users", rule: "not a single-sign-on user" };
+  if (user.has("is_anonymous") && user.get("is_anonymous") !== "f") return { table: "auth.users", rule: "not anonymous" };
+  if (!ONE_TIME_TOKENS.every(empty)) return { table: "auth.users", rule: "no one-time token" };
+  if (!empty("encrypted_password")) return { table: "auth.users", rule: "no password" };
+  if (!empty("phone")) return { table: "auth.users", rule: "no phone number" };
+
+  for (const identity of rowsOf(blocks("auth.identities"))) {
+    let data;
+    try {
+      data = JSON.parse(identity.get("identity_data") ?? "");
+    } catch {
+      data = null;
+    }
+    const provider = identity.get("provider");
+    if (provider === "email") {
+      if (identity.get("provider_id") !== account.user || jsonText(data?.sub) !== account.user) return { table: "auth.identities", rule: "the account's own email identity" };
+    } else if (provider === "google") {
+      if (!googleIdentityAllowed(data, user.get("email"))) return { table: "auth.identities", rule: "a Google identity google_identity_allowed takes" };
+    } else {
+      return { table: "auth.identities", rule: "email or Google only" };
+    }
+  }
+
+  const factors = rowsOf(blocks("auth.mfa_factors"));
+  if (factors.some((factor) => factor.get("factor_type") !== "totp" || factor.get("status") !== "verified")) return { table: "auth.mfa_factors", rule: "verified TOTP only" };
+  if (factors.length > 1) return { table: "auth.mfa_factors", rule: "one authenticator" };
+
+  if (account.items.length > 0 && rowsOf(blocks("public.account_keys")).length === 0) return { table: "public.account_keys", rule: "an account with items has its key" };
+  return null;
+}
+
+/**
+ * Steps 2 to 4: every account's and item's rows fetched and read, the
+ * main-key check, and the rows' checks. Refuses with `main_key_check_failed`
+ * or `snapshot_rejected` before anything is loaded.
  */
 export async function prepare({ reader, identities, snapshot, mainKeys }) {
   const accounts = [];
   const bad = [];
+  const readRows = async (entry, object, allowed, check) => {
+    const bytes = await fetchObject(reader, identities, object);
+    if (!bytes) return null;
+    try {
+      const blocks = parsePayload(gunzipSync(bytes).toString("utf8"), allowed);
+      return allOwnedBy(blocks, allowed, entry.user) && check(blocks) ? blocks : null;
+    } catch {
+      return null;
+    }
+  };
+
+  // Every account's own object first: an item any account's tombstones list
+  // is left out, as items_after_insert refuses it on a live project.
+  const opened = [];
   for (const entry of snapshot.accounts) {
     const accountObject = entry.objects.find((object) => object.kind === "account");
-    const readRows = async (object, allowed, check) => {
-      const bytes = await fetchObject(reader, identities, object);
-      if (!bytes) return null;
-      try {
-        const blocks = parsePayload(gunzipSync(bytes).toString("utf8"), allowed);
-        return allOwnedBy(blocks, allowed, entry.user) && check(blocks) ? blocks : null;
-      } catch {
-        return null;
-      }
-    };
-    const blocks = accountObject
-      ? await readRows(accountObject, ACCOUNT_OBJECT_TABLES, (found) => {
-          const users = found.find((block) => block.table === "auth.users");
-          return users !== undefined && users.rows.length === 1;
-        })
-      : null;
+    const blocks = accountObject ? await readRows(entry, accountObject, ACCOUNT_OBJECT_TABLES, () => true) : null;
     if (!blocks) {
       // Without its account row nothing of the account can be loaded.
       bad.push(...entry.objects.map((object) => object.name));
       continue;
     }
-    const deletions = new Set(valuesOf(blocks.find((block) => block.table === "public.item_deletions") ?? { columns: ["item_id"], rows: [] }, "item_id"));
+    opened.push({ entry, accountObject, blocks });
+  }
+  const deletions = new Set(opened.flatMap(({ blocks }) => valuesOf(blocks.find((block) => block.table === "public.item_deletions") ?? { columns: ["item_id"], rows: [] }, "item_id")));
+
+  for (const { entry, accountObject, blocks } of opened) {
     const items = [];
     let deleted = 0;
     for (const object of entry.objects.filter((candidate) => candidate.kind === "item")) {
@@ -519,7 +771,7 @@ export async function prepare({ reader, identities, snapshot, mainKeys }) {
         deleted += 1;
         continue;
       }
-      const itemBlocks = await readRows(object, ITEM_OBJECT_TABLES, (found) => {
+      const itemBlocks = await readRows(entry, object, ITEM_OBJECT_TABLES, (found) => {
         const item = found.find((block) => block.table === "public.items");
         return item !== undefined && item.rows.length === 1 && valuesOf(item, "id")[0] === object.item;
       });
@@ -531,22 +783,24 @@ export async function prepare({ reader, identities, snapshot, mainKeys }) {
       const file = entry.objects.find((candidate) => candidate.kind === "file" && candidate.item === object.item) ?? null;
       items.push({ id: object.item, blocks: itemBlocks, file, filePath });
     }
-    accounts.push({ user: entry.user, blocks, items, deleted });
+    accounts.push({ user: entry.user, name: accountObject.name, blocks, items, deleted });
   }
 
   // The main-key check, second half: every restored account key unwraps.
+  // An account with items and no key at all is the rows' checks' to refuse.
   for (const account of accounts) {
-    const keys = account.blocks.find((block) => block.table === "public.account_keys");
-    if (!keys) continue;
-    const ids = valuesOf(keys, "kek_id");
-    const wrapped = valuesOf(keys, "wrapped");
-    const users = valuesOf(keys, "user_id");
-    for (let row = 0; row < keys.rows.length; row++) {
-      const bytes = byteaFromText(wrapped?.[row]);
-      if (!bytes || users?.[row] !== account.user || !unwrapsAccountKey(mainKeys, ids?.[row], account.user, bytes)) {
+    for (const key of rowsOf(account.blocks.find((block) => block.table === "public.account_keys"))) {
+      const bytes = byteaFromText(key.get("wrapped"));
+      if (!bytes || key.get("user_id") !== account.user || !unwrapsAccountKey(mainKeys, key.get("kek_id"), account.user, bytes)) {
         throw new Refused("main_key_check_failed", "main_key_check_failed: an account's key does not unwrap with the main key given. Nothing was loaded.");
       }
     }
+  }
+
+  // The rows' checks: what the database would have refused.
+  for (const account of accounts) {
+    const broken = brokenRule(account);
+    if (broken) throw new Refused("snapshot_rejected", `snapshot_rejected: ${broken.table}, rule "${broken.rule}", in object ${account.name}. Nothing was loaded.`);
   }
   return { accounts, bad };
 }
@@ -621,7 +875,41 @@ async function copyIn(tx, block) {
   });
 }
 
-/** Steps 4 and 5. */
+/**
+ * Every foreign key of the tables loaded, read from the catalogue, so a later
+ * table or key is covered too: one row whose key columns are all set and
+ * match no row refuses the load, naming the constraint (decision 163).
+ */
+async function checkForeignKeys(tx, tables) {
+  if (tables.length === 0) return;
+  const keys = await tx`
+    select c.conname::text as name, tn.nspname::text as table_schema, t.relname::text as table_name,
+           rn.nspname::text as ref_schema, r.relname::text as ref_name,
+           array(select a.attname::text from unnest(c.conkey) with ordinality as k(attnum, n)
+                   join pg_catalog.pg_attribute a on a.attrelid = c.conrelid and a.attnum = k.attnum order by k.n) as columns,
+           array(select a.attname::text from unnest(c.confkey) with ordinality as k(attnum, n)
+                   join pg_catalog.pg_attribute a on a.attrelid = c.confrelid and a.attnum = k.attnum order by k.n) as ref_columns
+      from pg_catalog.pg_constraint c
+      join pg_catalog.pg_class t on t.oid = c.conrelid
+      join pg_catalog.pg_namespace tn on tn.oid = t.relnamespace
+      join pg_catalog.pg_class r on r.oid = c.confrelid
+      join pg_catalog.pg_namespace rn on rn.oid = r.relnamespace
+     where c.contype = 'f' and tn.nspname || '.' || t.relname in ${tx(tables)}
+     order by 2, 3, 1`;
+  for (const key of keys) {
+    const set = key.columns.map((column) => `t.${quote(column)} is not null`).join(" and ");
+    const matched = key.columns.map((column, at) => `r.${quote(key.ref_columns[at])} = t.${quote(column)}`).join(" and ");
+    const [{ broken }] = await tx.unsafe(
+      `select exists (select 1 from ${quote(key.table_schema)}.${quote(key.table_name)} t
+                       where ${set} and not exists (select 1 from ${quote(key.ref_schema)}.${quote(key.ref_name)} r where ${matched})) as broken`,
+    );
+    if (broken) {
+      throw new Refused("snapshot_rejected", `snapshot_rejected: ${key.table_schema}.${key.table_name}, foreign key ${key.name}: a row points at no row. The load was rolled back, so nothing was loaded.`);
+    }
+  }
+}
+
+/** Steps 5 and 6. */
 export async function loadRows(sql, prepared, columns) {
   for (const account of prepared.accounts) {
     for (const block of [...account.blocks, ...account.items.flatMap((item) => item.blocks)]) {
@@ -634,10 +922,16 @@ export async function loadRows(sql, prepared, columns) {
     // Triggers and foreign keys off, as pg_dump's data does: rows go in as
     // they were, in any order.
     await tx`set local session_replication_role = replica`;
+    const loaded = new Set();
     for (const account of prepared.accounts) {
-      for (const block of account.blocks) if (block.rows.length > 0) await copyIn(tx, block);
-      for (const item of account.items) for (const block of item.blocks) if (block.rows.length > 0) await copyIn(tx, block);
+      for (const block of [...account.blocks, ...account.items.flatMap((item) => item.blocks)]) {
+        if (block.rows.length === 0) continue;
+        await copyIn(tx, block);
+        loaded.add(block.table);
+      }
     }
+    // Off for the load, so checked here, before it commits.
+    await checkForeignKeys(tx, [...loaded]);
   });
   return sql.begin(async (tx) => {
     // A restored device's token would let it save into the new project.
@@ -740,7 +1034,16 @@ async function askHidden(question) {
 }
 
 export async function main(argv = process.argv.slice(2), deps = {}) {
-  const { env = process.env, log = console.log, error = console.error, fetchImpl = fetch, askPassphrase = askHidden, target = postgresTarget, uploader = storageUploader } = deps;
+  const {
+    env = process.env,
+    log = console.log,
+    error = console.error,
+    fetchImpl = fetch,
+    askPassphrase = askHidden,
+    target = postgresTarget,
+    uploader = storageUploader,
+    limits = SNAPSHOT_LIMITS,
+  } = deps;
   let opened = null;
   let loading = false;
   try {
@@ -751,8 +1054,18 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
       : createB2Reader({ keyId: env.BACKUP_B2_KEY_ID.trim(), key: env.BACKUP_B2_KEY.trim(), bucket: env.BACKUP_B2_BUCKET.trim() }, fetchImpl);
 
     if (options.list) {
-      const snapshots = await listSnapshots(reader);
-      log(snapshots.length === 0 ? "No snapshots." : snapshots.map((snapshot) => snapshot.stamp).join("\n"));
+      const { snapshots, others } = await listSnapshots(reader);
+      const lines = ["Snapshots, oldest first, with every stored version of each. This list checks nothing: a restore uses only a version whose proof checks with your main key."];
+      if (snapshots.length === 0) lines.push("No snapshots.");
+      for (const entry of snapshots) {
+        lines.push(entry.stamp);
+        for (const version of entry.versions) lines.push(`  uploaded ${when(version.uploadedAt)}, ${version.size} bytes, version ${version.fileId}`);
+      }
+      if (others.length > 0) {
+        lines.push("Under runs/ but not a snapshot's name, never restored:");
+        for (const version of others) lines.push(`  ${escapedName(version.name)}, uploaded ${when(version.uploadedAt)}, ${version.size} bytes`);
+      }
+      log(lines.join("\n"));
       return 0;
     }
 
@@ -762,13 +1075,22 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     const mainKeys = readMainKeys(options.mainKeys.map((file) => readFileSync(file, "utf8")));
     const identities = await readAgeIdentities(readFileSync(options.ageKey), askPassphrase);
 
-    const { stamp, snapshot } = await openSnapshot(reader, identities, options.at);
-    log(`Snapshot ${stamp}, made ${snapshot.createdAt}, at migration ${snapshot.migration}: accounts ${snapshot.counts.accounts}, items ${snapshot.counts.items}, images ${snapshot.counts.files}.`);
+    const { stamp, snapshot, failed } = await openSnapshot({ reader, identities, mainKeys, at: options.at, limits });
+    log(`Snapshot ${stamp}, made ${snapshot.createdAt}, at migration ${snapshot.migration}, its proof checked: accounts ${snapshot.counts.accounts}, items ${snapshot.counts.items}, images ${snapshot.counts.files}.`);
+    if (failed.length > 0) {
+      log(
+        [
+          `Warning: other versions of snapshot ${stamp} did not pass their checks, and are not used:`,
+          ...failed.map(failedLine),
+          'Someone else may have uploaded them with the writer key: replace it (README, "Replacing a backup key").',
+        ].join("\n"),
+      );
+    }
     opened = target(options.db, options.dbCa ? readFileSync(options.dbCa, "utf8") : null);
     const columns = await opened.check(snapshot);
 
     const prepared = await prepare({ reader, identities, snapshot, mainKeys });
-    log("Main-key check passed.");
+    log("Main-key check passed. Row checks passed.");
     loading = true;
     const after = await opened.load(prepared, columns);
     const items = prepared.accounts.reduce((sum, account) => sum + account.items.length, 0);

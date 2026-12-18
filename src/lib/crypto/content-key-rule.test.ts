@@ -258,7 +258,7 @@ describe("the real source tree", () => {
       .map((result) => relative(result.filePath))
       .filter((file) => file !== "src/lib/crypto/content-key-rule.test.ts" && file !== "eslint-rules/content-key-read.mjs")
       .sort();
-    expect(loaders).toEqual(["src/lib/crypto/account-key.ts", "src/lib/crypto/main-key.test.ts"]);
+    expect(loaders).toEqual(["src/lib/crypto/account-key.ts", "src/lib/crypto/backup-proof.ts", "src/lib/crypto/main-key.test.ts"]);
     // Lints the whole tree, which takes longer than the default 5 seconds on a slow machine.
   }, 60_000);
 });

@@ -122,6 +122,15 @@ describe("the worker logger", () => {
     expect(JSON.parse(lines[1])).toEqual({ source: "worker", event: "backup_run", outcome: "tampered" });
   });
 
+  it("keeps what the check under runs/ found as codes, and drops a name or free text given in their place", () => {
+    const { lines, log } = capture();
+    log({ event: "backup_run", outcome: "tampered", alarms: "runs_replaced,runs_hidden_early" });
+    log({ event: "backup_run", outcome: "tampered", alarms: "runs/20261218T030000Z.age" });
+    log({ event: "backup_run", outcome: "tampered", alarms: "runs_replaced, see 4_zabc" });
+    log({ event: "backup_run", outcome: "tampered", alarms: Array.from({ length: 11 }, () => "runs_replaced").join(",") });
+    expect(lines.map((line) => JSON.parse(line).alarms)).toEqual(["runs_replaced,runs_hidden_early", undefined, undefined, undefined]);
+  });
+
   it("drops every field that is not on the allow-list", () => {
     const { lines, log } = capture();
     const fields = {
