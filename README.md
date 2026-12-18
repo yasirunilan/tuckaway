@@ -494,7 +494,42 @@ If a save then answers with a server error, look in Vercel's logs for one line t
 
 To check a copy later against the check value set on Vercel, run `CONTENT_KEY="$(pbpaste)" CONTENT_KEY_CHECK=<check value> pnpm content-key:check` with the key on the clipboard (macOS), then clear the clipboard. It prints only `match` or `no match`. The copy can be the whole line as you stored it, `CONTENT_KEY=k1.…`, or the value alone; the same goes for the check value.
 
-Anyone who can deploy code to the Vercel project can read the key (threat 209), so keep two-step sign-in on your Vercel and GitHub accounts. Changing the main key is USE-142, planned; until then, keep the one you made.
+Anyone who can deploy code to the Vercel project can read the key (threat 209), so keep two-step sign-in on your Vercel and GitHub accounts. To replace the main key, see "Replacing the main key" below.
+
+### Replacing the main key
+
+Each account's content is encrypted with that account's own key, and only those small keys are wrapped with the main key. So replacing the main key rewraps them, one account at a time, and nothing you saved is encrypted again: no item, picture or vector changes (USE-142). Do it when the main key may have leaked, for example through the Vercel account, or whenever you choose.
+
+**If you are replacing it because it may have leaked,** first ask: could someone have had a copy of the database too (the database itself, a backup or a dump)? If so, rewrapping is not enough. With the old main key and the wrapped keys, every account's own key is exposed, and those keys stay the same through a rewrap. Each account's own key would have to be replaced, which is not built (threat 209). Tell the team before you start.
+
+While a new key is set as `CONTENT_KEY_NEXT`, every new account's key is wrapped with it, every existing key still opens with the main key its row names, and each scheduled run (every 15 minutes) moves up to 50 accounts' keys to the new key. A change stopped halfway leaves every account readable, and the next run carries on. Use the next unused id: `k2` if your main key is `k1`, and so on.
+
+1. **Make the new key** on your own computer:
+   ```sh
+   pnpm content-key:new --id k2 --out ~/tuckaway-content-key-k2.txt
+   ```
+   The file holds `CONTENT_KEY=k2.…` and `CONTENT_KEY_CHECK=k2.…`, the names the key has once it is the main key, and it prints the check value as `CONTENT_KEY_NEXT_CHECK=k2.…`. Add both lines of the file to **both** offline copies, labelled "k2, new", next to the old key's lines. Check each copy against the file, as in step 2 of "The content key". Keep the old key's copies.
+2. **Set it on Vercel as the next key,** for **Production only**:
+   - `CONTENT_KEY_NEXT`: type **Sensitive**:
+     ```sh
+     grep '^CONTENT_KEY=' ~/tuckaway-content-key-k2.txt | cut -d= -f2- | tr -d '\n' | vercel env add CONTENT_KEY_NEXT production --sensitive
+     ```
+   - `CONTENT_KEY_NEXT_CHECK`: the check value it printed, a plain setting.
+
+   Leave `CONTENT_KEY` and `CONTENT_KEY_CHECK` as they are. Redeploy, save a note in the app, and look in Vercel's logs for a line that starts with `content_key refused:`. There should be none. If there is one, nothing is saved, corrected or described until it is fixed: it names the fault in the next key with `next_` before it (`next_check_failed`, `next_check_missing`, `next_missing` for a check value with no key, `next_malformed`, `next_ids_differ`, `next_made_up_key`, or `next_same_id` for a key with the main key's id). Correct both next settings from the file, or remove both, and redeploy. Nothing has been rewrapped while the line shows.
+3. **Wait for the scheduled runs to move every key.** Run health check 36 in the SQL Editor until it shows only `k2`:
+   ```sql
+   select kek_id, count(*) from account_keys group by kek_id;
+   ```
+   With 30 accounts one run moves them all. Each run writes one line to Vercel's logs, `"event":"rewrap"`, with counts only. After any redeploy, wait for one more run and check again, because a server started before step 2 could still have made a `k1` key.
+4. **Switch.** On Vercel, Production:
+   - remove `CONTENT_KEY` and add it again with the k2 key, type **Sensitive**: `grep '^CONTENT_KEY=' ~/tuckaway-content-key-k2.txt | cut -d= -f2- | tr -d '\n' | vercel env add CONTENT_KEY production --sensitive`;
+   - set `CONTENT_KEY_CHECK` to the k2 check value;
+   - remove `CONTENT_KEY_NEXT` and `CONTENT_KEY_NEXT_CHECK`.
+
+   Redeploy. Save a note, open an older item, and search by word and, with an embedding model, by meaning. Run health check 36 again: still only `k2`. If a save answers with a server error and the capture log says `account_key`, a row was left under `k1`: set `k1` back as `CONTENT_KEY` with its check value and `k2` as the next key, redeploy, and go back to step 3.
+5. **Delete the key file** and empty the bin: `rm ~/tuckaway-content-key-k2.txt`. Your copies are the key now.
+6. **The old key's copies.** Relabel them "k1, old: only for backups made before" and the date of step 4. A backup made before the switch holds keys wrapped with `k1`, so it needs the old key. Destroy both copies of it once the last backup made before that date has aged out, or at once if no backup holds `k1` keys (the owner's decision of 16 December 2026). To restore such a backup, set `k1` as `CONTENT_KEY` and `k2` as `CONTENT_KEY_NEXT`, each with its check value, and let the scheduled runs move the keys forward as in step 3.
 
 ### Settings on Vercel
 
@@ -506,6 +541,7 @@ Anyone who can deploy code to the Vercel project can read the key (threat 209), 
 | `CRON_SECRET` | **Yes** | Production only | `openssl rand -hex 32`. The app needs at least 32 characters. Changing it needs a new deployment |
 | `CONTENT_KEY` | **Yes** | Production only | `k1.` and 43 characters, from `pnpm content-key:new`. Sensitive. Keep two offline copies: losing them loses every item. See "The content key" |
 | `CONTENT_KEY_CHECK` | No: a value sealed with the key | Production only | The check value `pnpm content-key:new` made with that key. A plain setting, so you can read it back. See "The content key" |
+| `CONTENT_KEY_NEXT`, `CONTENT_KEY_NEXT_CHECK` | **Yes** for the key, no for its check value | Production only, and only while replacing the main key | Unset. Set both only for "Replacing the main key", and remove both when it is done. A wrong value, or one without the other, refuses every save |
 | `AI_DESCRIBE_PROVIDER`, `AI_DESCRIBE_MODEL`, `AI_DESCRIBE_BASE_URL` | No | Production | `fake`, or a real provider. See "Which AI setting to start with" |
 | `AI_DESCRIBE_API_KEY` | **Yes** | Production only | Only with a real provider |
 | `AI_EMBED_PROVIDER`, `AI_EMBED_MODEL`, `AI_EMBED_BASE_URL` | No | Production | Blank for keyword search only |
@@ -1127,7 +1163,7 @@ Do these after the first deployment and after any change to the settings. Use on
     ```sql
     select kek_id, octet_length(wrapped), created_at from account_keys;
     ```
-    Expect one row for each account that has saved since this version, each with `k1` and `61`, and nothing that reads as a key. In Vercel's logs, search for `content_key refused`: there should be no such line. If there is, see "The content key".
+    Expect one row for each account that has saved since this version, each with `k1` (or the id of the key that replaced it, USE-142) and `61`, and nothing that reads as a key. In Vercel's logs, search for `content_key refused`: there should be no such line. If there is, see "The content key".
 24. **Retired by USE-143: no longer needed, and its second query fails since then,** because `private.search_words` is gone (threats 214 and 215 closed). Kept for the record. **The hosted database makes search words in bounded time** (USE-145 and USE-157, threats 214 and 215). Run it once `20261211100000_search_words_stand_ins.sql` is applied (see "USE-157" under "Upgrade notes"). Both queries read only the database's own settings and functions, no saved content, and change nothing. First the statement timeouts of the roles that reach the database through its API:
     ```sql
     select rolname, rolconfig from pg_catalog.pg_roles where rolname in ('anon', 'authenticated', 'service_role', 'authenticator') order by 1;
@@ -1226,6 +1262,11 @@ Do these after the first deployment and after any change to the settings. Use on
       -b "__Host-tuckaway-pictures-cached=1" https://app.usetuckaway.com/api/session/clear-cache | grep -i '^HTTP\|^clear-site-data'
     ```
     The first prints `no clear-site-data`. The second prints a `204` line and `clear-site-data: "cache"`, which shows Vercel passes the header on. Then, in the Chrome you use every day: sign in, and the authenticator-code page shows within 2 seconds of entering the email code. Open home so your pictures show, then sign out: the sign-in page shows at once, and in DevTools (Network) a `clear-cache` request is pending for up to about 30 seconds and then answers 204. Anything else: tell the team.
+36. **Every account's key is under the main key** (USE-142, threat 236). In the SQL Editor:
+    ```sql
+    select kek_id, count(*) from account_keys group by kek_id;
+    ```
+    One row, with your main key's id (`k1` unless you have replaced it). While you are replacing the main key, the old id's count falls by up to 50 every 15 minutes until only the new id is left: that is when you may switch (step 3 of "Replacing the main key"). Any other id, or two ids when you are not replacing it, means some accounts' saves fail: tell the team. In Vercel's logs there should be no `content_key refused` line.
 
 ### Phones
 
@@ -1246,6 +1287,29 @@ Do these after the first deployment and after any change to the settings. Use on
 Newest first.
 
 **Catching up an older copy.** If your copy is several versions behind, apply the notes oldest first, from the bottom of this section up. Some notes say to deploy first and others to push first, and a push from `main` lists every migration your project lacks at once, so read each note before you push.
+
+### USE-142: the main key can be replaced without encrypting anything again
+
+The migration is `20261218120000_rewrap_account_keys.sql`. It adds three functions that only the service role may call, which the scheduled run uses while a next main key is set: one lists the accounts whose key is still under the old main key (ids only), one reads one account's key row, and one replaces that row only while it still holds exactly what was read. It adds no table, column or grant on a table, and changes no function the app before it calls, so both orders work. **Merge first, then push from `main`.** Nothing changes until you set `CONTENT_KEY_NEXT`, and you set nothing for this version: replace the key only when you need to, with "Replacing the main key".
+
+1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
+2. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. Run the first line, then the second:
+   ```sh
+   git fetch origin && git switch main && git pull --ff-only && pnpm install
+   pnpm exec supabase db push --remote
+   ```
+   It asks for the database password and should list exactly one migration to apply, `20261218120000_rewrap_account_keys.sql`. Then answer yes.
+   - If it lists any other migration, answer no and tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
+   - If it stops with anything else, tell the team.
+3. **Check it took,** in the SQL Editor:
+   ```sql
+   select proname from pg_proc where proname in ('account_keys_to_rewrap', 'account_key_for_rewrap', 'rewrap_account_key') order by proname;
+   ```
+   gives the three names. Then run health check 36: one row, `k1`. Tell the team it is applied.
+
+- **What changes now.** Nothing anyone sees, and the scheduled run's log is as before: the run moves keys, and writes its `rewrap` line, only while `CONTENT_KEY_NEXT` is set.
+- **Before you ever replace the key,** read "Replacing the main key", in particular what it does not fix after a leak of both the key and the database.
 
 ### USE-173: signing in moves on at once, and the picture cache is emptied in the background
 

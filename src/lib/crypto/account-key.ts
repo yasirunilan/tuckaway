@@ -6,7 +6,7 @@ import { inspect } from "node:util";
 import { ENVELOPE_OVERHEAD, ENVELOPE_VERSION, EnvelopeError, open, seal } from "./envelope";
 import { AccountKeyError } from "./errors";
 import { contentAad, KEK_ID, searchTerm, wrapAad, type ContentField, type SearchField } from "./fields";
-import { readMainKey } from "./main-key";
+import { readMainKeys } from "./main-key";
 import { isScramblable, paddedLength, Rotation, type ScrambledVector } from "./vector";
 
 // Each account's own key (USE-134, decision 119): 32 random bytes, made the
@@ -18,6 +18,13 @@ import { isScramblable, paddedLength, Rotation, type ScrambledVector } from "./v
 //
 // An opened key lives in memory for one request or one job, as a key object
 // that prints as "[account key]". It is never logged, returned or stored.
+//
+// While the main key is being replaced (USE-142, decision 141), a new account
+// key is wrapped with the next main key, a stored one opens with whichever of
+// the two its row names, and the scheduled run moves the rest across one
+// account at a time (rewrapAccountKey, src/lib/worker/rewrap.ts). Only the
+// wrapping changes: the account key inside it, and so everything sealed with
+// it, stays as it is.
 
 export const ACCOUNT_KEY_BYTES = 32;
 /** A wrapped account key: the 32 bytes, sealed. */
@@ -120,42 +127,57 @@ export class AccountKey {
 }
 
 /**
- * A new key for the account, wrapped: what to offer the database. The key
- * itself is wiped once it is sealed, so the caller can only store this, then
- * open whatever the database kept. Throws `ContentKeyError` when the main key
- * cannot be used, so nothing is offered under a wrong key.
+ * A new key for the account, wrapped: what to offer the database. Wrapped
+ * with the next main key while one is set, so no new row needs moving. The
+ * key itself is wiped once it is sealed, so the caller can only store this,
+ * then open whatever the database kept. Throws `ContentKeyError` when either
+ * main key cannot be used, so nothing is offered under a wrong key.
  */
 export function newWrappedCandidate(userId: string): WrappedKey {
-  const main = readMainKey();
+  const { main, next } = readMainKeys();
+  const wrapping = next ?? main;
   const key = randomBytes(ACCOUNT_KEY_BYTES);
   try {
-    return { kekId: main.kekId, wrapped: seal(main.key, key, wrapAad(main.kekId, userId)) };
+    return { kekId: wrapping.kekId, wrapped: seal(wrapping.key, key, wrapAad(wrapping.kekId, userId)) };
   } finally {
     key.fill(0);
   }
 }
 
 /**
- * The account's key from its stored row. Throws `ContentKeyError` when the
- * main key cannot be used, and `AccountKeyError` when the row does not open
- * with it and this account's id. A user id that is not a canonical UUID is a
- * fault in the caller: `wrapAad` refuses it with `RangeError`.
+ * The account key's 32 bytes from a stored row, opened with the main key its
+ * row names. The caller wipes them. Throws as `openAccountKey` does.
  */
-export function openAccountKey(userId: string, row: WrappedKey): AccountKey {
-  const main = readMainKey();
-  // Until the main key can change (USE-142), every row names the one key.
-  if (row.kekId !== main.kekId) throw new AccountKeyError("other_main_key");
+function unwrap(userId: string, row: WrappedKey): Buffer {
+  const { main, next } = readMainKeys();
+  const named = [main, next].find((candidate) => candidate?.kekId === row.kekId);
+  if (!named) throw new AccountKeyError("other_main_key");
   let bytes: Buffer;
   try {
-    bytes = open(main.key, row.wrapped, wrapAad(row.kekId, userId));
+    bytes = open(named.key, row.wrapped, wrapAad(row.kekId, userId));
   } catch (error) {
     if (error instanceof EnvelopeError) throw new AccountKeyError("unwrap_failed");
     throw error;
   }
+  // A row sealed by a main key always holds 32 bytes; anything else was not
+  // made here, and is never used as a key.
+  if (bytes.length !== ACCOUNT_KEY_BYTES) {
+    bytes.fill(0);
+    throw new AccountKeyError("unwrap_failed");
+  }
+  return bytes;
+}
+
+/**
+ * The account's key from its stored row. Throws `ContentKeyError` when a
+ * main key cannot be used, and `AccountKeyError` when the row does not open
+ * with the main key its id names and this account's id. A user id that is not
+ * a canonical UUID is a fault in the caller: `wrapAad` refuses it with
+ * `RangeError`.
+ */
+export function openAccountKey(userId: string, row: WrappedKey): AccountKey {
+  const bytes = unwrap(userId, row);
   try {
-    // A row sealed by the main key always holds 32 bytes; anything else was
-    // not made by newWrappedCandidate, and is never used as a key.
-    if (bytes.length !== ACCOUNT_KEY_BYTES) throw new AccountKeyError("unwrap_failed");
     // Node 26 copies the bytes into the key object, so they can be wiped here.
     return fromOpened(userId, createSecretKey(bytes));
   } finally {
@@ -163,9 +185,56 @@ export function openAccountKey(userId: string, row: WrappedKey): AccountKey {
   }
 }
 
-/** Checks the main key, and hands nothing out. Throws `ContentKeyError`. */
+/** Checks both main keys, and hands nothing out. Throws `ContentKeyError`. */
 export function requireMainKey(): void {
-  readMainKey();
+  readMainKeys();
+}
+
+/**
+ * While the main key is being replaced, the ids of the two keys: rows under
+ * `from` are to be rewrapped under `to`. Null when no next key is set. Ids
+ * only, never a key. Throws `ContentKeyError` when either cannot be used.
+ */
+export function mainKeyChange(): { from: string; to: string } | null {
+  const { main, next } = readMainKeys();
+  return next ? { from: main.kekId, to: next.kekId } : null;
+}
+
+/**
+ * Why a row is not rewrapped: no next key is set, the row is not under the
+ * main key, or the new wrapping did not open again to the same key.
+ */
+export class RewrapError extends Error {
+  constructor(readonly code: "no_next_key" | "not_under_main_key" | "round_trip_failed") {
+    super(`account key not rewrapped: ${code}`);
+    this.name = "RewrapError";
+  }
+}
+
+/**
+ * The same account key, wrapped with the next main key instead of the main
+ * key (USE-142): what the database's compare-and-set stores in place of
+ * `row`. The new wrapping is opened again with the next key and compared
+ * with the bytes it was made from before it is handed back, so a fault here
+ * can never store a key that is not the account's own (threat 236). Throws
+ * `RewrapError` when there is no next key or the row is not under the main
+ * key, and as `openAccountKey` does when the row does not open.
+ */
+export function rewrapAccountKey(userId: string, row: WrappedKey): WrappedKey {
+  const { main, next } = readMainKeys();
+  if (!next) throw new RewrapError("no_next_key");
+  if (row.kekId !== main.kekId) throw new RewrapError("not_under_main_key");
+  const bytes = unwrap(userId, row);
+  let again: Buffer | null = null;
+  try {
+    const wrapped = seal(next.key, bytes, wrapAad(next.kekId, userId));
+    again = open(next.key, wrapped, wrapAad(next.kekId, userId));
+    if (!again.equals(bytes)) throw new RewrapError("round_trip_failed");
+    return { kekId: next.kekId, wrapped };
+  } finally {
+    bytes.fill(0);
+    again?.fill(0);
+  }
 }
 
 const WRAPPED_HEX = new RegExp(`^\\\\x([0-9a-f]{${WRAPPED_KEY_BYTES * 2}})$`);

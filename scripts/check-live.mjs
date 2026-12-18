@@ -19,8 +19,9 @@
 // Both search for:
 //   - the fixed markers of a privileged Supabase key (`sb_secret_`, `service_role`);
 //   - the values of SUPABASE_SECRET_KEY, CRON_SECRET, AI_DESCRIBE_API_KEY,
-//     AI_EMBED_API_KEY and CONTENT_KEY (the content main key, USE-134), if
-//     they are set in this shell. Each may be given as the value alone or as
+//     AI_EMBED_API_KEY, CONTENT_KEY (the content main key, USE-134) and
+//     CONTENT_KEY_NEXT (the key replacing it, USE-142), if they are set in
+//     this shell. Each may be given as the value alone or as
 //     its whole line as stored, `NAME=value` (USE-153).
 // They print only "found" or "not found" for each name, never a value. Set the
 // secrets in the shell for the one command, not in a file:
@@ -36,9 +37,9 @@ import path from "node:path";
 
 import { settingValue } from "./setting-value.mjs";
 
-// This script reads CONTENT_KEY only to search for its value. Besides it, only
+// This script reads CONTENT_KEY and CONTENT_KEY_NEXT only to search for their values. Besides it, only
 // the script that makes the key may name it (eslint-rules/content-key-read.mjs).
-const SECRET_NAMES = ["SUPABASE_SECRET_KEY", "CRON_SECRET", "AI_DESCRIBE_API_KEY", "AI_EMBED_API_KEY", "CONTENT_KEY"];
+const SECRET_NAMES = ["SUPABASE_SECRET_KEY", "CRON_SECRET", "AI_DESCRIBE_API_KEY", "AI_EMBED_API_KEY", "CONTENT_KEY", "CONTENT_KEY_NEXT"];
 const MARKERS = ["sb_secret_", "service_role"];
 const HEADERS = [
   "content-security-policy",

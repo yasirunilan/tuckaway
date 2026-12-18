@@ -48,6 +48,8 @@ describe("startWorkerRun", () => {
       expect(capacity.queue).toBe(deps.queue);
       expect(capacity.settings).toEqual({ share: 80, ping: "unset" });
       expect(typeof capacity.ping).toBe("function");
+      // USE-142: account keys move to the next main key on the same scheduled runs only.
+      expect(deps.rewrap).toBe(deps.queue);
     });
 
     it("reads the capacity settings without failing the run when they are wrong (USE-108)", async () => {
@@ -66,6 +68,7 @@ describe("startWorkerRun", () => {
       expect(deps.orphans).toBeUndefined();
       expect(deps.signUps).toBeUndefined();
       expect(deps.capacity).toBeUndefined();
+      expect(deps.rewrap).toBeUndefined();
       expect(deps.cleanups).toBe(deps.queue);
       expect(deps.embedOnly).toBe(deps.queue);
     });

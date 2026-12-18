@@ -37,6 +37,8 @@ const READS: [name: string, source: string][] = [
   ["a destructured name, renamed", `const { ${KEY}: key } = process.env;\nexport { key };`],
   ["a destructured string key", `const { "${KEY}": key } = process.env;\nexport { key };`],
   ["a name that starts with it", `export const next = process.env.${KEY}_NEXT;`],
+  // USE-142: the next main key's check value, as a string.
+  ["the next key's check value, in brackets", `export const next = process.env["${KEY}_NEXT_CHECK"];`],
   ["a type that names it", `export type Settings = { ${KEY}?: string };`],
   ["a string handed to a reader", `export const read = (get: (name: string) => string) => get("${KEY}");`],
 ];
@@ -238,8 +240,14 @@ describe("the real source tree", () => {
       .map((result) => relative(result.filePath))
       .sort();
     expect(naming).toEqual(["eslint-rules/content-key-read.mjs", "scripts/check-live.mjs", "scripts/content-key.mjs", "src/lib/crypto/errors.ts", "src/lib/crypto/main-key.ts"]);
-    // errors.ts names it only inside its fixed log line, which the rule allows.
-    expect(sourceOf(results.find((result) => relative(result.filePath) === "src/lib/crypto/errors.ts")!).match(new RegExp(`${KEY}\\w*`, "g"))).toEqual([KEY, CHECK]);
+    // errors.ts names them only inside its fixed log lines, which the rule
+    // allows: the main key's two settings, and the next key's (USE-142).
+    expect(sourceOf(results.find((result) => relative(result.filePath) === "src/lib/crypto/errors.ts")!).match(new RegExp(`${KEY}\\w*`, "g"))).toEqual([
+      `${KEY}_NEXT`,
+      `${KEY}_NEXT_CHECK`,
+      KEY,
+      CHECK,
+    ]);
     // Only src/lib/crypto/ loads the reader, and it does, so the check above
     // looked at something. This file and the rule are left out: they name the
     // module without loading it.

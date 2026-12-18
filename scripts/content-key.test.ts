@@ -83,6 +83,12 @@ describe("pnpm content-key:new", () => {
     const file = path.join(folder, "k2.txt");
     expect(run(["new", "--out", file, "--id", "k2"])).toBe(0);
     expect(settingsIn(file).CONTENT_KEY).toMatch(/^k2\./);
+    // USE-142: a key other than k1 replaces the main key, and goes on Vercel as the next key first.
+    const { CONTENT_KEY: key, CONTENT_KEY_CHECK: check } = settingsIn(file);
+    expect(readFileSync(file, "utf8")).toContain("set these two values first as CONTENT_KEY_NEXT\n# and CONTENT_KEY_NEXT_CHECK");
+    expect(out).toContain('Next: README, "Replacing the main key", step 2. It goes on Vercel as CONTENT_KEY_NEXT, with this check value, which is not secret:');
+    expect(out).toContain(`CONTENT_KEY_NEXT_CHECK=${check}`);
+    expect(out.join("\n")).not.toContain(key.slice(3));
     for (const id of ["k0", "x1", "k1000", "K1"]) {
       expect(run(["new", "--out", path.join(folder, `${id}.txt`), "--id", id])).toBe(1);
       expect(existsSync(path.join(folder, `${id}.txt`))).toBe(false);
