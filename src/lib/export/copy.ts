@@ -1,3 +1,5 @@
+import { exportFinishedSaid } from "@/lib/limits/data-budget-words";
+
 // The export page's words that depend on numbers (docs/DESIGN.md, "Export
 // (USE-46)"). Counts have thousands separators; sizes are decimal, as phones
 // and computers show file sizes. Nothing here ever takes an item's id, title,
@@ -74,7 +76,9 @@ export function cancelText(saved: number): string {
 // which no try will. Counts and reasons only: never an id, title or name.
 
 /** Part ready's line for images that couldn't be downloaded. */
-export function couldntDownloadLine(count: number): string {
+export function couldntDownloadLine(count: number, canTry = true): string {
+  // No other try is offered once the image allowance ended the export (USE-166).
+  if (!canTry) return count === 1 ? "1 image couldn't be downloaded." : `${images(count)} couldn't be downloaded.`;
   return count === 1
     ? "1 image couldn't be downloaded. Save the part as it is, or try it again first."
     : `${images(count)} couldn't be downloaded. Save the part as it is, or try them again first.`;
@@ -116,20 +120,28 @@ export function notIncludedLine(missing: number, notClean: number): string {
 /** What a screen reader hears when a part is ready: then how many images couldn't be downloaded, and how many can't be exported. */
 export function partReadyAnnouncement(part: number, parts: number, failed: number, notClean: number): string {
   const ready = parts === 1 ? "Your export is ready to save." : `${partOf(part, parts)} is ready to save.`;
+  return `${ready}${leftOutAnnouncement(failed, notClean)}`;
+}
+
+/** USE-58's counts in an announcement, each only above zero, each with its leading space. */
+export function leftOutAnnouncement(failed: number, notClean: number): string {
   const lost = failed > 0 ? ` ${images(failed)} couldn't be downloaded.` : "";
   const unclean = notClean > 0 ? ` ${images(notClean)} can't be exported.` : "";
-  return `${ready}${lost}${unclean}`;
+  return `${lost}${unclean}`;
 }
 
 /**
  * What a screen reader hears when the export is finished. `notIncluded`: the
  * "Images not included" total. `unreadable`: items whose saved content can't
- * be read (USE-136), which are in items.json without it.
+ * be read (USE-136), which are in items.json without it. `notExported`:
+ * images the image allowance kept out (USE-166).
  */
-export function finishedAnnouncement(notIncluded: number, unreadable = 0): string {
+export function finishedAnnouncement(notIncluded: number, unreadable = 0, notExported = 0): string {
   const lost = notIncluded > 0 ? ` ${images(notIncluded)} couldn't be included.` : "";
+  // Images the image allowance kept out (USE-166), after USE-58's count.
+  const held = notExported > 0 ? exportFinishedSaid(notExported) : "";
   const unshown = unreadable > 0 ? ` ${items(unreadable)} can't be shown, and ${unreadable === 1 ? "is" : "are"} marked as unreadable.` : "";
-  return `Export finished.${lost}${unshown}`;
+  return `Export finished.${lost}${held}${unshown}`;
 }
 
 /**

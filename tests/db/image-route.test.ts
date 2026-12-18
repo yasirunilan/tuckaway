@@ -440,6 +440,76 @@ describe("image units (USE-130, threat 207)", () => {
   });
 });
 
+// USE-166 (threat 240): each account's image allowance. Only a reply that
+// carries a file counts against it, in the units it was sent in; a 304
+// counts in the rate alone. At the allowance the route's first count
+// refuses, so neither the item nor the file is read. The allowance itself
+// is not changed here (tests/db/data-budget.test.ts, which runs alone, does
+// that): A's own row is set at it.
+describe("the image allowance (USE-166)", () => {
+  const sent = async (user: TestUser) =>
+    (await sql<{ month_units: string; month_read_bytes: string }[]>`select month_units::text, month_read_bytes::text from private.request_counts where user_id = ${user.id} and kind = 'image'`)[0] ?? null;
+  const allowance = async () => Number((await sql`select account_budget_mb::bigint * 1000000 as bytes from private.capacity`)[0].bytes);
+
+  it("counts a picture's units as sent and a 304's not at all, and B's count is its own", async () => {
+    const bytes = Buffer.alloc(1_000_000);
+    PNG.copy(bytes);
+    const { itemId } = await storedImage(a, bytes);
+    const big = await picture(a, itemId);
+    expect(big.status).toBe(200);
+    await big.arrayBuffer();
+    expect(await sent(a)).toEqual({ month_units: "4", month_read_bytes: "0" });
+    const small = await picture(a, aPicture);
+    const etag = small.headers.get("etag")!;
+    await small.arrayBuffer();
+    expect(await sent(a)).toEqual({ month_units: "5", month_read_bytes: "0" });
+    const used = (await a.client.rpc("data_budget_for_me")).data[0].used_bytes;
+    expect(used).toBe(5 * 262_144);
+
+    expect((await picture(a, aPicture, { headers: { "if-none-match": etag } })).status).toBe(304);
+    // The rate still counts the revalidation; the allowance does not.
+    expect(await counted(a)).toMatchObject({ day_count: 6 });
+    expect(await sent(a)).toEqual({ month_units: "5", month_read_bytes: "0" });
+    expect((await a.client.rpc("data_budget_for_me")).data[0].used_bytes).toBe(used);
+    expect(await sent(b)).toBeNull();
+  });
+
+  it("answers 429 data_budget with the time and no bytes once A is at its allowance, reading nothing, while B is served", async () => {
+    // A's row, at its allowance exactly.
+    expect((await picture(a, aPicture)).status).toBe(200);
+    await sql`update private.request_counts set month_units = 0, month_read_bytes = ${await allowance()} where user_id = ${a.id} and kind = 'image'`;
+    const before = await counted(a);
+
+    const refused = await picture(a, aPicture);
+    expect(refused.status).toBe(429);
+    expect(refused.headers.get("cache-control")).toBe("private, no-store");
+    expect(refused.headers.get("content-type")).toMatch(/^application\/json/);
+    expect(refused.headers.get("etag")).toBeNull();
+    const retryAfter = Number(refused.headers.get("retry-after"));
+    const body = Buffer.from(await refused.arrayBuffer());
+    expect(body.includes(PNG)).toBe(false);
+    const answer = JSON.parse(body.toString());
+    expect(answer).toEqual({
+      error: "data_budget",
+      message: "This account's image allowance for this month is reached. Images can be loaded again after the time in resetsAt.",
+      resetsAt: expect.any(String),
+    });
+    const [{ turnover }] = await sql`select private.capacity_turnover_after((now() at time zone 'utc')::date) as turnover`;
+    expect(Date.parse(answer.resetsAt)).toBe(new Date(turnover).getTime());
+    expect(Math.abs(retryAfter - (Date.parse(answer.resetsAt) - Date.now()) / 1000)).toBeLessThan(5);
+    // The refusal used the rate, and added nothing to the allowance.
+    expect((await counted(a))!.day_count).toBe(before!.day_count + 1);
+    expect(await sent(a)).toEqual({ month_units: "0", month_read_bytes: String(await allowance()) });
+
+    // B, asking for A's item, is answered as for an id that never existed, on B's own row.
+    expect((await picture(b, aPicture)).status).toBe(404);
+    const served = await picture(b, bPicture);
+    expect(served.status).toBe(200);
+    expect(Buffer.from(await served.arrayBuffer()).includes(PNG)).toBe(true);
+    expect((await sent(b))?.month_units).toBe("1");
+  });
+});
+
 describe("take_image_request", () => {
   it("counts only the signed-in account's own image units, from 1 to 40", async () => {
     const asked = await a.client.rpc("take_image_request", { p_units: 3, p_per_minute: 100, p_per_day: 100 });

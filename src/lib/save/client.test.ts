@@ -310,3 +310,16 @@ describe("a save turned away for the account's request limits (USE-116)", () => 
     expect(calls).toHaveLength(2);
   });
 });
+
+// USE-166: an image saved to be read while the image allowance is reached.
+describe("the time an image waits until", () => {
+  it("is read from a confirm's reply as an ISO time", async () => {
+    const { fetcher } = fakeFetch([uploaded(), json(201, { id: ID, status: "saved", skipAi: false, imageWaitsUntil: "2027-01-24T00:00:00+00:00" })]);
+    expect(await saveImage(fetcher, image)).toEqual({ outcome: "saved", skipAi: false, imageWaitsUntil: "2027-01-24T00:00:00.000Z" });
+  });
+
+  it.each([undefined, null, "soon", 1_790_000_000_000, "<b>x</b>"])("is left out when the reply's is %j", async (waits) => {
+    const { fetcher } = fakeFetch([uploaded(), json(201, { id: ID, status: "saved", skipAi: false, imageWaitsUntil: waits })]);
+    expect(await saveImage(fetcher, image)).toEqual({ outcome: "saved", skipAi: false });
+  });
+});

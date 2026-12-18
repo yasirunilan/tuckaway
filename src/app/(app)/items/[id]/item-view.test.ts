@@ -999,3 +999,42 @@ describe("an item whose saved content can't be read", () => {
     expectNotInAttributes(html, text);
   });
 });
+
+// docs/DESIGN.md, "Image allowance (USE-166)": the server's render leaves out
+// the clause holding the time, which the browser adds in its own time zone.
+describe("an image while the image allowance is reached, as the server draws it", () => {
+  const reached = { usedBytes: 302_000_000, budgetBytes: 300_000_000, resetsAt: "2027-01-24T00:00:00.000Z", reached: true };
+  const drawn = (item: ItemDetail) =>
+    renderToStaticMarkup(
+      createElement(SaveProvider, { initial: INITIAL_SAVE_STATE }, createElement(ItemScreen, { owner: OWNER, initial: item, dataBudget: reached, serverNow: Date.parse("2026-12-20T10:00:00Z") })),
+    );
+
+  it("says reading images is paused, with no time, in place of the paragraph, and stills the clock", () => {
+    const html = drawn(detail({ kind: "image", status: "pending", note: null, image: null }));
+    expect(html).toContain("Reading images is paused</p>");
+    expect(html).toContain(
+      "Each account has an image allowance of 300\u00a0MB a month for loading and reading images, and yours is reached. This image is kept and read after that, with nothing for you to do.",
+    );
+    expect(html).not.toContain("The summary and tags will show here");
+    expect(html).not.toContain("animate-spin");
+    expect(html).not.toMatch(/until|2027|January/);
+  });
+
+  it("stops the lines before Try again and Analyze this after \"is reached.\"", () => {
+    const failed = drawn(detail({ kind: "image", status: "failed", note: null, image: null }));
+    expect(failed).toContain("<span>Your image allowance for this month is reached.</span>");
+    expect(failed).not.toContain("If you try again now");
+    const notAnalyzed = drawn(detail({ kind: "image", status: "ready", skipAi: true, note: null, image: null }));
+    expect(notAnalyzed).toContain("<span>Your image allowance for this month is reached.</span>");
+    expect(notAnalyzed).not.toContain("If you analyze it now");
+  });
+
+  it("never uses the error colour for it: the pause circle in `pending`", () => {
+    const html = drawn(detail({ kind: "image", status: "pending", note: null, image: null }));
+    // The status block alone: Delete, further down, keeps its own colour.
+    const block = html.slice(html.indexOf('<section class="mt-5">'), html.indexOf("Check now"));
+    expect(block).toContain("Reading images is paused");
+    expect(block).not.toContain("text-danger");
+    expect(block).toContain("text-pending");
+  });
+});

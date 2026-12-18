@@ -473,7 +473,7 @@ describe("the item page's loader", () => {
     for (const id of [b.itemId, b.imageItemId, UNKNOWN, deletedId, "NOT-AN-ID", b.itemId.toUpperCase(), "", undefined, ["x"]]) {
       const page = await jars.current.run(a.jar, () => loadItemPage(id));
       // retryPaused is the caller's own setting: nothing of the other account's.
-      expect(page).toEqual({ owner: a.id, result: "not_found", retryPaused: false, budget: null, loadedAt: expect.any(Number) });
+      expect(page).toEqual({ owner: a.id, result: "not_found", retryPaused: false, budget: null, dataBudget: null, loadedAt: expect.any(Number) });
     }
   });
 

@@ -39,7 +39,7 @@ const PLAN = {
 describe("the export page's calls to the app", () => {
   it("name the page's account, are never cached, and accept only a reply for that account", async () => {
     const mine = answering(() => Response.json({ ...PLAN, owner: OWNER }));
-    expect(await fetchPlan(mine.fetcher, OWNER)).toEqual({ ok: true, value: { ...PLAN, owner: OWNER } });
+    expect(await fetchPlan(mine.fetcher, OWNER)).toEqual({ ok: true, value: { ...PLAN, dataBudget: null, owner: OWNER } });
     expect(new Headers(mine.seen[0].init.headers).get("x-tuckaway-account")).toBe(OWNER);
     expect(mine.seen[0].init.cache).toBe("no-store");
 
@@ -49,6 +49,16 @@ describe("the export page's calls to the app", () => {
     expect(await fetchItems(items.fetcher, OWNER, PLAN.asOf, null)).toEqual({ ok: false, error: "account_changed" });
     const links = answering(() => Response.json({ links: [], owner: OTHER }));
     expect(await fetchLinks(links.fetcher, OWNER, [ITEM])).toEqual({ ok: false, error: "account_changed" });
+  });
+
+  it("carry the plan's image allowance (USE-166) only when it is well formed", async () => {
+    const budget = { usedBytes: 302_000_000, budgetBytes: 300_000_000, resetsAt: "2027-01-24T00:00:00.000Z", reached: true };
+    const good = answering(() => Response.json({ ...PLAN, dataBudget: budget, owner: OWNER }));
+    expect(await fetchPlan(good.fetcher, OWNER)).toEqual({ ok: true, value: { ...PLAN, dataBudget: budget, owner: OWNER } });
+    for (const bad of [{ ...budget, reached: "yes" }, { ...budget, budgetBytes: 0 }, { ...budget, resetsAt: "soon" }, "reached"]) {
+      const odd = answering(() => Response.json({ ...PLAN, dataBudget: bad, owner: OWNER }));
+      expect(await fetchPlan(odd.fetcher, OWNER), JSON.stringify(bad)).toEqual({ ok: true, value: { ...PLAN, dataBudget: null, owner: OWNER } });
+    }
   });
 
   it("take a link only when it is its own item's image route (USE-130)", async () => {
@@ -101,7 +111,7 @@ describe("downloading one image through the image route (USE-130)", () => {
   it("is fetched same-origin with the session, no referrer beyond the app and no cache, and keeps the bytes, their CRC and their type", async () => {
     const { fetcher, seen } = answering(() => file(PNG));
     const got = await downloadImage(fetcher, link, stored(PNG.length));
-    if (typeof got === "string" || "slowDown" in got) throw new Error(JSON.stringify(got));
+    if (typeof got === "string" || "slowDown" in got || "dataBudget" in got) throw new Error(JSON.stringify(got));
     expect(seen[0].input).toBe(ROUTE);
     expect(seen[0].init).toMatchObject({ method: "GET", credentials: "same-origin", referrerPolicy: "same-origin", cache: "no-store" });
     expect(got.crc).toBe(crc32(PNG));
@@ -136,6 +146,16 @@ describe("downloading one image through the image route (USE-130)", () => {
     expect(await downloadImage(slowed(20).fetcher, link, stored(PNG.length))).toMatchObject({ slowDown: { retryAfter: 20, forTheDay: false } });
     expect(await downloadImage(slowed(5000).fetcher, link, stored(PNG.length))).toMatchObject({ slowDown: { retryAfter: 5000, forTheDay: true } });
   });
+
+  it("brings back when the image allowance starts again (USE-166), and never takes it for a slow-down", async () => {
+    const reached = answering(() =>
+      Response.json({ error: "data_budget", message: "m", resetsAt: "2027-01-24T00:00:00Z" }, { status: 429, headers: { "retry-after": "86400" } }),
+    );
+    expect(await downloadImage(reached.fetcher, link, stored(PNG.length))).toEqual({ dataBudget: { resetsAt: "2027-01-24T00:00:00.000Z" } });
+    // A 429 that is neither the app's slow-down nor its allowance is a failed download.
+    expect(await downloadImage(answering(() => Response.json({ error: "other" }, { status: 429 })).fetcher, link, stored(PNG.length))).toBe("failed");
+    expect(await downloadImage(answering(() => new Response("busy", { status: 429 })).fetcher, link, stored(PNG.length))).toBe("failed");
+  });
 });
 
 describe("an exported image is its clean copy (USE-58)", () => {
@@ -153,7 +173,7 @@ describe("an exported image is its clean copy (USE-58)", () => {
   ])("%s still in storage with its details leaves without them, with the CRC, size and extension of the clean bytes", async (_name, make, extension) => {
     const original = make();
     const got = await downloadImage(answering(() => file(original)).fetcher, link, stored(original.length));
-    if (typeof got === "string" || "slowDown" in got) throw new Error(JSON.stringify(got));
+    if (typeof got === "string" || "slowDown" in got || "dataBudget" in got) throw new Error(JSON.stringify(got));
     const kept = new Uint8Array(await got.blob.arrayBuffer());
     expect(Buffer.from(kept).toString("latin1")).not.toContain(MARKER);
     expect(Buffer.from(kept).equals(Buffer.from(cleanOf(original)))).toBe(true);
@@ -165,7 +185,7 @@ describe("an exported image is its clean copy (USE-58)", () => {
     const original = cameraJpeg({ marker: MARKER });
     const cleaned = cleanOf(original);
     const got = await downloadImage(answering(() => file(cleaned)).fetcher, link, stored(original.length));
-    if (typeof got === "string" || "slowDown" in got) throw new Error(JSON.stringify(got));
+    if (typeof got === "string" || "slowDown" in got || "dataBudget" in got) throw new Error(JSON.stringify(got));
     expect(Buffer.from(await got.blob.arrayBuffer()).equals(Buffer.from(cleaned))).toBe(true);
   });
 
@@ -184,7 +204,7 @@ describe("an exported image is its clean copy (USE-58)", () => {
       const cleaned = cleanOf(original);
       expect(cleaned.length).toBe(original.length + 1);
       const got = await downloadImage(answering(() => file(cleaned)).fetcher, link, stored(original.length));
-      if (typeof got === "string" || "slowDown" in got) throw new Error(JSON.stringify(got));
+      if (typeof got === "string" || "slowDown" in got || "dataBudget" in got) throw new Error(JSON.stringify(got));
       expect(Buffer.from(await got.blob.arrayBuffer()).equals(Buffer.from(cleaned))).toBe(true);
       expect(got).toMatchObject({ crc: crc32(cleaned), bytes: original.length + 1, sniffed: { extension: "webp" } });
     });

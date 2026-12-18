@@ -25,27 +25,49 @@ const PATH = `${A}/file.png`;
 type Answer = (url: string, init: RequestInit | undefined) => Response | Promise<Response>;
 
 const COUNT_URL = "http://127.0.0.1:9/rest/v1/rpc/count_file_read";
+const BUDGET_URL = "http://127.0.0.1:9/rest/v1/rpc/file_read_budget";
+
+/** The database's answer while the account is under its image allowance (USE-166): no time. */
+const underBudget = () => Response.json(null);
 
 /**
  * A pretend storage service, and a pretend database that takes the egress
- * count of each read (USE-108): `counts` holds what each count call sent,
- * `lines` what the worker logged.
+ * count of each read (USE-108) and answers whether the account is at its
+ * image allowance (USE-166): `counts` and `budgets` hold what each call
+ * sent, `order` which was asked when, `lines` what the worker logged.
  */
-function storage(answer: Answer, fileTimeoutMs = 2000, { count = () => new Response(null, { status: 204 }), timeoutMs = 2000 }: { count?: () => Response | Promise<Response>; timeoutMs?: number } = {}) {
+function storage(
+  answer: Answer,
+  fileTimeoutMs = 2000,
+  {
+    count = () => new Response(null, { status: 204 }),
+    budget = underBudget,
+    timeoutMs = 2000,
+  }: { count?: () => Response | Promise<Response>; budget?: () => Response | Promise<Response>; timeoutMs?: number } = {},
+) {
   const requests: { url: string; authorization: string | null }[] = [];
   const counts: unknown[] = [];
+  const budgets: unknown[] = [];
+  const order: string[] = [];
   const lines: string[] = [];
   const fetch: typeof globalThis.fetch = async (input, init) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     if (url === COUNT_URL) {
+      order.push("count");
       counts.push(typeof init?.body === "string" ? JSON.parse(init.body) : null);
       return count();
     }
+    if (url === BUDGET_URL) {
+      order.push("budget");
+      budgets.push(typeof init?.body === "string" ? JSON.parse(init.body) : null);
+      return budget();
+    }
+    order.push("storage");
     requests.push({ url, authorization: new Headers(init?.headers).get("authorization") });
     return answer(url, init);
   };
   const client = createClient("http://127.0.0.1:9", "not-a-real-key", { auth: { persistSession: false, autoRefreshToken: false }, global: { fetch } });
-  return { queue: createQueue(client, { fileTimeoutMs, timeoutMs, log: createWorkerLogger((line) => lines.push(line)) }), requests, counts, lines };
+  return { queue: createQueue(client, { fileTimeoutMs, timeoutMs, log: createWorkerLogger((line) => lines.push(line)) }), requests, counts, budgets, order, lines };
 }
 
 /** A body sent in pieces, counting how many pieces were taken. */
@@ -284,5 +306,43 @@ describe("readFile's egress count", () => {
     await expect(queue.countFileRead(job, 5)).resolves.toBeUndefined();
     expect(counts).toEqual([{ p_user_id: A, p_bytes: 5 }]);
     expect(lines).toEqual([FAILED]);
+  });
+});
+
+// USE-166: each read asks first whether its own account is at its image
+// allowance, and reads nothing when it is.
+describe("readFile and the image allowance", () => {
+  it("asks for the job's own user before the download, and counts after it", async () => {
+    const { body } = pieces(2, 5);
+    const { queue, budgets, counts, order } = storage(() => new Response(body));
+    expect((await queue.readFile(job, PATH, { maxBytes: 100 })).status).toBe("ok");
+    expect(budgets).toEqual([{ p_user_id: A }]);
+    expect(counts).toEqual([{ p_user_id: A, p_bytes: 10 }]);
+    expect(order).toEqual(["budget", "storage", "count"]);
+  });
+
+  it("answers over_budget with the time, and neither downloads nor counts", async () => {
+    const { queue, requests, counts, order } = storage(() => new Response("bytes"), 2000, { budget: () => Response.json("2027-01-24T00:00:00+00:00") });
+    expect(await queue.readFile(job, PATH, { maxBytes: 100 })).toEqual({ status: "over_budget", resetsAt: "2027-01-24T00:00:00.000Z" });
+    expect(requests).toEqual([]);
+    expect(counts).toEqual([]);
+    expect(order).toEqual(["budget"]);
+  });
+
+  it("asks nothing, not even the allowance, for a path outside the owner's folder", async () => {
+    const { queue, order } = storage(() => new Response("bytes"));
+    expect(await queue.readFile(job, `${B}/file.png`, { maxBytes: 100 })).toEqual({ status: "refused" });
+    expect(order).toEqual([]);
+  });
+
+  it.each([
+    ["an error", () => Response.json({ code: "XX000", message: "boom" }, { status: 500 })],
+    ["an answer that is not a time", () => Response.json("soon")],
+    ["no answer in time", () => new Promise<Response>(() => {})],
+  ])("fails closed on %s from the check, with no download and no count", async (_name, budget) => {
+    const { queue, requests, counts } = storage(() => new Response("bytes"), 2000, { budget, timeoutMs: 50 });
+    await expect(queue.readFile(job, PATH, { maxBytes: 100 })).rejects.toBeInstanceOf(QueueError);
+    expect(requests).toEqual([]);
+    expect(counts).toEqual([]);
   });
 });

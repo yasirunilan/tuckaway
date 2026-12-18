@@ -4,6 +4,7 @@ import { getUser, requireUser } from "@/lib/auth/session";
 import { cookieSessionEnded, signInIfEnded } from "@/lib/auth/session-live";
 import { readOwnBudgetStatus, type BudgetStatus } from "@/lib/budget/status";
 import { readImportBacklog, type ImportBacklog } from "@/lib/import/backlog";
+import { readDataBudget, type DataBudget } from "@/lib/limits/data-budget";
 import { takeSessionImageRequest, takeSessionRequest } from "@/lib/limits/requests";
 import { readSkipAiByDefault } from "@/lib/settings/read";
 import type { SkipAiValue } from "@/lib/settings/version";
@@ -29,6 +30,7 @@ export const itemsDeps: ItemsDeps = {
   takeRequest: takeSessionRequest,
   log: (line) => console.log(line),
   budget: (supabase, pace) => readOwnBudgetStatus(supabase, Date.now(), pace),
+  dataBudget: (supabase) => readDataBudget(supabase),
   importBacklog: readImportBacklog,
   // A read that failed because the session ended answers "signed out", not 500.
   sessionEnded: cookieSessionEnded,
@@ -48,6 +50,8 @@ export type FirstPage = {
    * pace while imported images wait (USE-56). Null when it could not be read.
    */
   budget: BudgetStatus | null;
+  /** The owner's image allowance (USE-166), for the notice and the thumbnails. Null when it could not be read. */
+  dataBudget: DataBudget | null;
   loadedAt: number;
 };
 
@@ -71,17 +75,19 @@ export async function loadFirstPage(): Promise<FirstPage> {
     }
   };
   const backlog = readImportBacklog(supabase);
-  const [page, skipAi, importBacklog, budget] = await Promise.all([
+  const [page, skipAi, importBacklog, budget, dataBudget] = await Promise.all([
     list(),
     readSkipAiByDefault(supabase, user.id),
     backlog,
     // The import pace only while imported images wait (USE-56): the import row's estimate.
     readOwnBudgetStatus(supabase, Date.now(), { userId: user.id, when: backlog.then((found) => found !== null) }),
+    // Never throws: a failed read shows nothing about the allowance.
+    readDataBudget(supabase),
   ]);
   if (importBacklog === undefined) itemsDeps.log(JSON.stringify({ source: "items", event: "home", outcome: "import_backlog_unread" }));
   // A read that failed because the session ended goes to sign-in, not to the error screen.
   if (page === null || skipAi === null) await signInIfEnded();
-  return { owner: user.id, page, skipAi, importBacklog, budget, loadedAt: Date.now() };
+  return { owner: user.id, page, skipAi, importBacklog, budget, dataBudget, loadedAt: Date.now() };
 }
 
 /** What the item endpoints run with in the app: the same wiring as the list, and a clock. */
@@ -120,6 +126,12 @@ export type ItemPage = {
    * notice (USE-100). Null when they could not be read: no notice is shown.
    */
   budget: BudgetStatus | null;
+  /**
+   * The account's image allowance as the server saw it (USE-166), for an
+   * image waiting to be read and the lines before "Try again" and "Analyze
+   * this". Null when it could not be read: nothing about it is shown.
+   */
+  dataBudget: DataBudget | null;
   /** When the page was read: the notice's first render needs the time. */
   loadedAt: number;
 };
@@ -134,24 +146,25 @@ export async function loadItemPage(id: unknown): Promise<ItemPage> {
   try {
     const supabase = await createClient();
     // Read beside the item. Neither throws: null when it could not be read.
-    const [row, setting, budget] = await Promise.all([
+    const [row, setting, budget, dataBudget] = await Promise.all([
       loadItem(supabase, user.id, id),
       readSkipAiByDefault(supabase, user.id),
       readOwnBudgetStatus(supabase, Date.now()),
+      readDataBudget(supabase),
     ]);
     const retryPaused = setting === null ? null : setting.skipAiByDefault;
-    if (!row) return { owner: user.id, result: "not_found", retryPaused, budget: null, loadedAt: Date.now() };
+    if (!row) return { owner: user.id, result: "not_found", retryPaused, budget: null, dataBudget: null, loadedAt: Date.now() };
     // Sealed fields are opened with the account's key, read only when the
     // item holds one. One that can't be read gives the fixed state, and the
     // rest of the page loads; a key that can't be read at all is a failed read.
     const opened = await openItem(row, readKeyOnce(supabase, user.id), itemsDeps.log);
     const result = isUnreadable(opened) ? unreadableItemDetail(row) : toItemDetail(opened, user.id);
-    return { owner: user.id, result, retryPaused, budget, loadedAt: Date.now() };
+    return { owner: user.id, result, retryPaused, budget, dataBudget, loadedAt: Date.now() };
   } catch (error) {
     // Only a failed read becomes the error screen. The framework's own
     // signals must pass through.
     if (!(error instanceof ItemsBackendError)) throw error;
     await signInIfEnded();
-    return { owner: user.id, result: "failed", retryPaused: null, budget: null, loadedAt: Date.now() };
+    return { owner: user.id, result: "failed", retryPaused: null, budget: null, dataBudget: null, loadedAt: Date.now() };
   }
 }

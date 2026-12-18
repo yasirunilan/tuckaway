@@ -19,7 +19,18 @@ describe("checkImport", () => {
     [undefined, null],
   ])("reads the batch's choice %s as %s, and the counts either way", async (skipAi, expected) => {
     const result = await checkImport(answering({ ...counts, budget: null, skipAi }), IMPORT, OWNER);
-    expect(result).toEqual({ ok: true, counts, budget: null, importsWaiting: null, skipAi: expected });
+    expect(result).toEqual({ ok: true, counts, budget: null, importsWaiting: null, skipAi: expected, dataBudget: null });
+  });
+
+  // USE-166: the image allowance, while items wait, only when it is well formed.
+  it("reads the image allowance, and nothing that is not one", async () => {
+    const allowance = { usedBytes: 302_000_000, budgetBytes: 300_000_000, resetsAt: "2027-01-24T00:00:00.000Z", reached: true };
+    const read = await checkImport(answering({ ...counts, budget: null, dataBudget: allowance }), IMPORT, OWNER);
+    expect(read.ok && read.dataBudget).toEqual(allowance);
+    for (const odd of [{ ...allowance, reached: 1 }, { ...allowance, usedBytes: -1 }, "reached", null]) {
+      const result = await checkImport(answering({ ...counts, budget: null, dataBudget: odd }), IMPORT, OWNER);
+      expect(result.ok && result.dataBudget, JSON.stringify(odd)).toBeNull();
+    }
   });
 
   // USE-56: every imported image still waiting, for the Reading block's estimate.

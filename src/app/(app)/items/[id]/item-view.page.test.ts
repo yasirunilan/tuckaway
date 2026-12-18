@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 
 import type { ItemDetail } from "@/lib/items/detail";
 import { resetOpened, seenFor } from "@/lib/items/opened";
+import { allowanceTime } from "@/lib/limits/data-budget-words";
 
 import { SaveProvider } from "../../save-provider";
 import { ItemScreen } from "./item-view";
@@ -1192,5 +1193,187 @@ describe("a reply that lands while the page is hidden", () => {
     view.rerender(page("hidden", initial));
     await network.answer(reply({ result: "queued", owner: OWNER }));
     expect(seenFor(OWNER).get(ID)?.status).toBe("pending");
+  });
+});
+
+// docs/DESIGN.md, "Image allowance (USE-166)", sections 3 to 5: an image
+// while the account's image allowance for the month is reached.
+describe("an image while the image allowance is reached", () => {
+  const RESETS = "2027-01-24T00:00:00.000Z";
+  const reached = { usedBytes: 302_000_000, budgetBytes: 300_000_000, resetsAt: RESETS, reached: true };
+  const DEFINITION = "Each account has an image allowance of 300 MB a month for loading and reading images, and yours is reached.";
+  const overAllowance = () =>
+    Response.json(
+      { error: "data_budget", message: "This account's image allowance for this month is reached. Images can be loaded again after the time in resetsAt.", resetsAt: RESETS },
+      { status: 429, headers: { "retry-after": "86400", "cache-control": "private, no-store" } },
+    );
+  const time = () => allowanceTime(RESETS, Date.now());
+
+  function drawWith(item: ItemDetail, change: Partial<Parameters<typeof ItemScreen>[0]> = {}) {
+    render(createElement(SaveProvider, null, createElement(ItemScreen, { owner: OWNER, initial: item, dataBudget: reached, serverNow: Date.now(), ...change })));
+    const status = document.querySelector<HTMLElement>('article > p[role="status"]');
+    if (!status) throw new Error("no status region");
+    return { status };
+  }
+
+  beforeEach(() => {
+    vi.setSystemTime(Date.parse("2026-12-20T10:00:00Z"));
+  });
+
+  describe("the picture (section 3)", () => {
+    const image = () => detail({ kind: "image", status: "ready", note: null, image: { url: `/api/items/${ID}/image` } });
+
+    it("asks once without a press, then says when it loads again, with no Try again, no View full size and no day's words; focus is not moved", async () => {
+      const network = heldFetch();
+      drawWith(image());
+      const before = document.activeElement;
+      await network.answer(overAllowance());
+      const line = screen.getByText(`Your image allowance for this month is reached. This image loads again from ${time()}.`).closest("p");
+      expect(line).not.toBeNull();
+      // The day's image limit's slot and style: the pause circle in `pending`, the words in `foreground`.
+      expect(line?.className).toContain("text-foreground");
+      expect(line?.querySelector("svg")?.getAttribute("class")).toContain("text-pending");
+      expect(line?.closest('[role="alert"]')).not.toBeNull();
+      expect(line?.hasAttribute("tabindex")).toBe(false);
+      expect(document.activeElement).toBe(before);
+      expect(screen.queryByRole("button", { name: /Try again/ })).toBeNull();
+      expect(screen.queryByRole("button", { name: "View full size" })).toBeNull();
+      expect(screen.queryByText("Couldn't show this image.")).toBeNull();
+      expect(document.body.textContent).not.toMatch(/today's limit/);
+      expect(network.stub).toHaveBeenCalledTimes(1);
+    });
+
+    it("draws the box's pause circle in place of the image icon", async () => {
+      const network = heldFetch();
+      drawWith(image());
+      const box = document.querySelector("section.mt-5 > div.aspect-4\\/3");
+      const iconBefore = box?.querySelector("svg")?.innerHTML;
+      await network.answer(overAllowance());
+      const icon = box?.querySelector("svg");
+      expect(icon?.innerHTML).not.toBe(iconBefore);
+      expect(icon?.querySelector("circle")).not.toBeNull();
+      expect(icon?.getAttribute("class")).toContain("scale-[1.2]");
+    });
+
+    it("takes the pressed Try again's place, with focus on the line", async () => {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const network = heldFetch();
+      drawWith(image());
+      // The check made by itself fails for another reason, and offers Try again.
+      await network.answer(new Response("down", { status: 500 }));
+      const again = screen.getByRole("button", { name: "Try again to show the image" });
+      again.focus();
+      await user.keyboard("{Enter}");
+      await network.answer(overAllowance());
+      expect(again.isConnected).toBe(false);
+      const line = screen.getByText(/^Your image allowance for this month is reached\. This image loads again from /).closest("p");
+      expect(document.activeElement).toBe(line);
+      expect(line?.getAttribute("tabindex")).toBe("-1");
+    });
+
+    it("is the failed state for a 429 that is neither the allowance nor a request limit", async () => {
+      const network = heldFetch();
+      drawWith(image());
+      await network.answer(Response.json({ error: "something_else" }, { status: 429 }));
+      expect(screen.getByText("Couldn't show this image.")).toBeTruthy();
+      expect(screen.queryByText(/image allowance/)).toBeNull();
+    });
+  });
+
+  describe("an image waiting to be read (section 4)", () => {
+    it("stills the clock and puts the reading notice in place of the paragraph, before Check now", () => {
+      drawWith(detail({ kind: "image", status: "pending", note: null }));
+      const line1 = screen.getByText(`Reading images is paused until ${time()}`);
+      expect(line1.className).toContain("text-pending");
+      expect(screen.getByText(`${DEFINITION} This image is kept and read after that, with nothing for you to do.`)).toBeTruthy();
+      expect(screen.queryByText(/The summary and tags will show here/)).toBeNull();
+      expect(document.querySelector(".animate-spin")).toBeNull();
+      const check = screen.getByRole("button", { name: "Check now" });
+      expect(line1.compareDocumentPosition(check) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    it("comes before the whole app's pause", () => {
+      drawWith(detail({ kind: "image", status: "pending", note: null }), { budget: { spentUsd: 0.02, ceilingUsd: 0.1, paused: "app", resumesAt: "2026-12-21T00:00:00.000Z" } });
+      expect(screen.getByText(/^Reading images is paused until /)).toBeTruthy();
+      expect(screen.queryByText("Reading is paused for everyone")).toBeNull();
+    });
+
+    it.each([
+      ["off", { spentUsd: 0, ceilingUsd: 0, paused: "off" as const, resumesAt: null }],
+      ["credit", { spentUsd: 0, ceilingUsd: 0.1, paused: "credit" as const, resumesAt: null }],
+    ])("gives way to %s, which outrank it", (_what, budget) => {
+      drawWith(detail({ kind: "image", status: "pending", note: null }), { budget });
+      expect(screen.queryByText(/Reading images is paused/)).toBeNull();
+    });
+
+    it.each([
+      ["a note", detail({ kind: "note", status: "pending" })],
+      ["a link", detail({ kind: "link", status: "pending", url: "https://example.com/", note: null })],
+    ])("is never shown for %s, which is still read", (_what, item) => {
+      drawWith(item);
+      expect(screen.queryByText(/image allowance/)).toBeNull();
+      expect(screen.getByText(/The summary and tags will show here/)).toBeTruthy();
+    });
+
+    it("is not shown when the allowance is not reached, or could not be read", () => {
+      for (const dataBudget of [{ ...reached, reached: false }, null]) {
+        document.body.innerHTML = "";
+        drawWith(detail({ kind: "image", status: "pending", note: null }), { dataBudget });
+        expect(screen.queryByText(/image allowance/)).toBeNull();
+      }
+    });
+  });
+
+  describe('"Try again" and "Analyze this" on an image (section 5)', () => {
+    it("says before Try again that the image would wait, and after the press says reading is paused, with the notice and focus on Check now", async () => {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const network = heldFetch();
+      const { status } = drawWith(detail({ kind: "image", status: "failed", note: null }));
+      const line = screen.getByText(`Your image allowance for this month is reached. If you try again now, this image is read after ${time()}.`).closest("p");
+      expect(line?.className).toContain("text-meta");
+      expect(line?.className).toContain("text-muted");
+      expect(line?.querySelector("svg")?.getAttribute("class")).toContain("text-pending");
+      const button = screen.getByRole("button", { name: "Try again to read this image" });
+      expect(line!.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      await user.click(button);
+      await network.answer(reply({ result: "queued", owner: OWNER }));
+      expect(status.textContent).toBe(`Reading images is paused until ${time()}.`);
+      expect(screen.queryByText(/If you try again now/)).toBeNull();
+      expect(screen.getByText(`Reading images is paused until ${time()}`)).toBeTruthy();
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Check now" }));
+    });
+
+    it("says the same after already_pending", async () => {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const network = heldFetch();
+      const { status } = drawWith(detail({ kind: "image", status: "failed", note: null }));
+      await user.click(screen.getByRole("button", { name: "Try again to read this image" }));
+      await network.answer(reply({ result: "already_pending", owner: OWNER }));
+      expect(status.textContent).toBe(`Reading images is paused until ${time()}.`);
+    });
+
+    it("says before Analyze this that the image would wait, and after the press says reading is paused", async () => {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const network = heldFetch();
+      const { status } = drawWith(detail({ kind: "image", status: "ready", skipAi: true, note: null }));
+      const sends = screen.getByText(/^Analyzing sends the image/);
+      const line = screen.getByText(`Your image allowance for this month is reached. If you analyze it now, this image is read after ${time()}.`);
+      expect(sends.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      await user.click(screen.getByRole("button", { name: "Analyze this image" }));
+      await network.answer(reply({ result: "queued", owner: OWNER }));
+      expect(status.textContent).toBe(`Reading images is paused until ${time()}.`);
+      expect(screen.getByText(`Reading images is paused until ${time()}`)).toBeTruthy();
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Check now" }));
+    });
+
+    it("keeps today's words for a note", async () => {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const network = heldFetch();
+      const { status } = drawWith(detail({ kind: "note", status: "failed" }));
+      expect(screen.queryByText(/image allowance/)).toBeNull();
+      await user.click(screen.getByRole("button", { name: "Try again to read this note" }));
+      await network.answer(reply({ result: "queued", owner: OWNER }));
+      expect(status.textContent).toBe("Reading this note…");
+    });
   });
 });

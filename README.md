@@ -755,7 +755,7 @@ Tuckaway runs on free plans with tight caps, and scales only if people use it (t
 |---|---|---|---|
 | Supabase database, 500 MB | After a grace period the organisation is restricted: every request can be answered `402` until the next billing cycle. The quota is the cycle's average daily size | 30 accounts, 500 items and 50 new items a day each (USE-102). **Sign-ups close at 80%** (USE-108), measured every 15 minutes | Over 250 MB, or growing more than 25 MB a week for 2 weeks in a row |
 | Supabase file storage, 1 GB | The same restriction | 25 MB of images for each account (USE-101). **Sign-ups close at 80%** | Over 500 MB, or growing more than 40 MB a week for 2 weeks in a row |
-| Supabase egress, 5 GB a month (and 5 GB of cached egress, counted with it) | The same restriction | Images are kept by the browser for a day (USE-130), image requests limited to 400 units of 256 KiB a day for each account, 100 exported images a week (USE-117). **Sign-ups close at 80% of the app's own estimate** (below) | Over 2.5 GB by the 15th of a month, or over 4 GB in a month |
+| Supabase egress, 5 GB a month (and 5 GB of cached egress, counted with it) | The same restriction | Images are kept by the browser for a day (USE-130), image requests limited to 400 units of 256 KiB a day for each account, 100 exported images a week (USE-117), each account's image allowance, 300 MB a billing cycle (USE-166, below). **Sign-ups close at 80% of the app's own estimate** (below) | Over 2.5 GB by the 15th of a month, or over 4 GB in a month |
 | Supabase monthly active users, 50,000 | The same restriction | 30 accounts | Far away: none |
 | Supabase: a free project with no activity for 7 days | The project is paused until you restore it | The scheduled run calls the database 96 times a day | None: see "What can pause the deployment" |
 | Vercel Hobby: active CPU 4 hours, provisioned memory 360 GB-hours, function invocations 1 million, fast origin transfer 10 GB, fast data transfer 100 GB, a month | Vercel can pause the whole Hobby team: every deployment answers `503 DEPLOYMENT_PAUSED`, usually for 30 days, and it doesn't resume by itself (threat 94) | Each account's request limits (USE-116), the worker's caps, the 15-minute schedule. **Not measured by the app**: check the Usage page (below) | Active CPU, memory or invocations over half the allowance by the 15th of a month |
@@ -769,7 +769,7 @@ The other signals in "Many users" (the whole-app AI ceiling reached on 3 days in
 
 - **the database's size**, as Supabase measures it (every database the app's role can see);
 - **the stored files**, every file in every bucket;
-- **this billing cycle's egress, an estimate:** counted where Supabase sends bytes: the image units the image route served this cycle (each 256 KiB, rounded up, and at most 400 of one account's a UTC day), plus the bytes the worker read from storage this cycle (it reads each image to describe it and again for its clean copy), all times 1.25 for what the app can't count, such as data replies and sign-in. It is not Supabase's own number, which only a token that can change the whole Supabase account could read (the owner's decision of 16 December 2026). Uploads, copies and deletes in storage add nothing, and no delete of an item, a file or an account takes anything off. Downloads a signed-in browser makes straight from storage are not seen, and since USE-133 they are refused (threat 239), so every file storage sends the app is counted. Compare it with the Usage page weekly during the closed test (USE-112), and lower `CAPACITY_SHARE` if the Usage page is higher.
+- **this billing cycle's egress, an estimate:** counted where Supabase sends bytes: the image units the image route sent this cycle (a revalidation, when the browser's copy is still good, sends none; each 256 KiB, rounded up, and at most 400 of one account's a UTC day), plus the bytes the worker read from storage this cycle (it reads each image to describe it and again for its clean copy), all times 1.25 for what the app can't count, such as data replies and sign-in. It is not Supabase's own number, which only a token that can change the whole Supabase account could read (the owner's decision of 16 December 2026). Uploads, copies and deletes in storage add nothing, and no delete of an item, a file or an account takes anything off. Downloads a signed-in browser makes straight from storage are not seen, and since USE-133 they are refused (threat 239), so every file storage sends the app is counted. Compare it with the Usage page weekly during the closed test (USE-112), and lower `CAPACITY_SHARE` if the Usage page is higher.
 
 When any of them is at or over the share of its free limit (`CAPACITY_SHARE`, 80% when blank), sign-ups close: the create-account step says "Sign-ups are closed" to every address, makes no account, and a sign-up whose code hasn't been entered yet can't finish. Everyone who has an account carries on as before, and `pnpm owner:create` still makes accounts. **They stay closed until you reopen them,** even when the number falls back, for example when egress starts again at the next billing cycle.
 
@@ -809,6 +809,33 @@ While `CAPACITY_PING_URL` is blank, the check still runs and still closes sign-u
 - **Vercel Schedules**: the project's Schedules page shows each run. The pings stop if runs stop.
 - **Resend** (sign-in emails): its Usage page shows emails today and this month. Look weekly. The app counts the emails too, and closes new sign-ups for a while when new accounts have used their share (USE-104; see "Opening and closing sign-ups"), but it sends no warning.
 - **Supabase's own numbers**: Organization > Usage. Compare the egress estimate with it weekly during the closed test (USE-112). Supabase says it notifies you when an organisation goes over the Free plan quota; that comes too late to act on, which is why the app closes sign-ups first.
+
+### Each account's image allowance
+
+Since USE-166 each account has an **image allowance** for each billing cycle: 300 MB by default, the same number for every account. It counts what the egress estimate above counts, for that account alone: each picture the app sends it (home, search, the item page, export; a revalidation sends nothing and costs nothing) and each file the worker reads for it (describing, the clean copy, retries, "Analyze this"). Deleting an item, a file or the account's pictures gives nothing back. It starts again with the billing cycle, at 00:00 UTC on the day after the cycle's first day (`cycle_day`, above). One account at its allowance is 7.5% of the free 5 GB with the 1.25 factor, so 11 accounts at theirs close sign-ups and about 14 could use up the free egress (threat 240): for many accounts, the latch and the warning above stay the response.
+
+**At the allowance,** the account's pictures stop showing (a placeholder with a pause sign shows instead, and pictures its devices already hold still show), and new or retried pictures wait to be described. Saving of every kind, notes, links (described as usual), search, corrections, delete, export without pictures and Settings carry on. The person sees when it starts again, in their own time, and Settings shows their own figure ("About 120 MB of 300 MB"). Nobody sees another account's figure.
+
+**To change the number for everyone,** in the SQL Editor (10 to 5000 MB; 5000, the whole free plan, turns it off in practice):
+
+```sql
+update private.capacity set account_budget_mb = <MB>;
+```
+
+Pictures follow at once. Pictures waiting to be described are checked once a UTC day, so they follow after the next 00:00 UTC.
+
+**To see who is near it,** counts only, no account:
+
+```sql
+select count(*) filter (where x.used >= x.budget) as at_allowance,
+       count(*) filter (where x.used >= x.budget * 0.8) as at_80_percent
+  from (select private.data_budget_used(r.user_id, private.capacity_count_start((now() at time zone 'utc')::date)) as used,
+               (select c.account_budget_mb::bigint * 1000000 from private.capacity c) as budget
+          from private.request_counts r
+         where r.kind = 'image') x;
+```
+
+An honest heavy user needs about 225 MB a cycle and a typical one 50 to 100 MB (the architect's numbers, USE-166), so a count above 0 is unusual use. To look at one account, stop it (see "Stopping an account").
 
 ### Stopping an account
 
@@ -1155,6 +1182,12 @@ Do these after the first deployment and after any change to the settings. Use on
        ```
     4. Run `pnpm hosted:auth <project ref>`: it shows `security_captcha_enabled: true`, `security_captcha_provider: "turnstile"` and `security_captcha_secret: set`.
 
+33. **Each account's image allowance is in place** (USE-166, threat 240). In the SQL Editor:
+    ```sql
+    select account_budget_mb from private.capacity;
+    ```
+    It shows your number, `300` unless you changed it. Then run the "who is near it" query under "Each account's image allowance": it prints `0` and `0`, unless someone really is near. Then, in the app: home shows your pictures, Settings > Limits shows a fourth row, "Image allowance", with "of 300 MB", and saving a made-up picture and opening it on its own page both work. Health check 30's capacity line is still as it should be (`closed_at` empty, the check "up"). Anything else: tell the team.
+
 ### Phones
 
 - **Android** (USE-22, checked so far in desktop Chrome only). On the deployed address in Chrome, then record each result in USE-22:
@@ -1172,6 +1205,33 @@ Do these after the first deployment and after any change to the settings. Use on
 ## Upgrade notes
 
 Newest first.
+
+### USE-166: one account can't use up everyone's free data transfer in a billing month
+
+**Push first, from the pull request's branch, then merge** (the owner's decision of 17 December 2026). The migration is `20261217110000_data_budget.sql`. Push it only once USE-133's `20261217100000_image_reads_through_the_app.sql` is on the hosted project: the branch holds it, so the push then lists this one alone.
+
+**Why the app on `main` keeps working on the new database.** The migration adds columns to two `private` tables the app never reads, adds new functions, and changes four the app on `main` calls, each with the same name, arguments, answer and grant:
+
+- `take_image_request`, the image route's count: it still counts the rate first. It then refuses an account at its image allowance with the wait until the cycle turns, which the app on `main` shows with its day's-limit words. Otherwise it counts the units as sent, as before. With 300 MB nobody is near it at the push (health check 33 prints `0`).
+- `count_file_read`, the worker's count of its reads: it also counts the read on the account's own row. It never refuses a read.
+- `count_request_units`, behind both: the image kind's cycle count moved to the sent units; the other kinds count as before.
+- `finish_image_cleanup`: one new branch, for an error code only the new worker sends.
+
+`check_capacity` is unchanged, so the estimate and the latch go on as before. The worker on `main` does not ask about the allowance, so until the deploy it reads as before, and every read is counted on the account's row. The new app does not work against the old database (its image route calls `take_image_units`, which isn't there), so never merge first.
+
+1. **Push only when the pull request says its branch is up to date with `main`,** from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
+   ```sh
+   git fetch origin && git switch --detach origin/use-166-data-budget && pnpm install && pnpm exec supabase db push --remote
+   git switch main && pnpm install
+   ```
+   It asks for the database password and should list exactly one migration to apply, `20261217110000_data_budget.sql`. Then answer yes.
+   - If it lists any other migration, answer no and tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, the branch lacks a migration the hosted project has. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
+   - If it stops with anything else, tell the team.
+2. **Until this pull request merges, push nothing from `main`.** The hosted project then holds a migration that `main` lacks, so `db push` from `main` stops with the same message.
+3. **Check it took,** in the SQL Editor: `select account_budget_mb from private.capacity;` gives `300`. Tell the team it is applied; the team merges, and Vercel deploys within a few minutes.
+4. **After the deploy, run health check 33.**
+5. **To turn it off in practice,** without undoing the migration: `update private.capacity set account_budget_mb = 5000;`. The migration itself is not reverted.
 
 ### USE-103: bots can't create accounts or ask for codes in bulk
 

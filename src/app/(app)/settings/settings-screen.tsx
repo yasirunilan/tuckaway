@@ -25,6 +25,7 @@ import {
   type TokenScreenState,
 } from "@/lib/tokens/screen";
 import type { BudgetStatus } from "@/lib/budget/status";
+import type { DataBudget } from "@/lib/limits/data-budget";
 import type { MyLimits } from "@/lib/limits/limits";
 import type { SkipAiSection } from "@/lib/settings/screen";
 import type { TokenSummary } from "@/lib/tokens/types";
@@ -199,6 +200,8 @@ type SettingsScreenProps = {
   limits?: MyLimits | null;
   /** The daily AI ceilings as the server saw them (USE-100). Null when they could not be read: no notice. */
   budget?: BudgetStatus | null;
+  /** The image allowance as the server saw it (USE-166). Null when it could not be read: no row and no notice. */
+  dataBudget?: DataBudget | null;
   /** For tests: the state to start from. In the app it always starts from `initial`. */
   state?: TokenScreenState;
   /** For tests: the "New items" section's state to start from. */
@@ -239,6 +242,7 @@ function Settings({
   serverNow,
   limits,
   budget = null,
+  dataBudget = null,
   state,
   skipAiState,
   everywhereState,
@@ -373,7 +377,7 @@ function Settings({
       <InstallSection />
       <ImportSection unfinished={unfinished} headingClassName={SECTION_LABEL} />
       <ExportSection headingClassName={SECTION_LABEL} />
-      <LimitsSection owner={owner} initial={limits ?? null} budget={budget} serverNow={serverNow} headingClassName={SECTION_LABEL} />
+      <LimitsSection owner={owner} initial={limits ?? null} budget={budget} dataBudget={dataBudget} serverNow={serverNow} headingClassName={SECTION_LABEL} />
       <section aria-labelledby="tokens-heading">
         <Intro />
         <div className="px-4 md:px-0">

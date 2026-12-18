@@ -2,6 +2,7 @@ import "server-only";
 
 import { getUser } from "@/lib/auth/session";
 import { cookieSessionEnded } from "@/lib/auth/session-live";
+import { readDataBudget } from "@/lib/limits/data-budget";
 import { takeSessionRequest } from "@/lib/limits/requests";
 import { createClient } from "@/lib/supabase/server";
 
@@ -16,6 +17,7 @@ export const exportDeps: ExportDeps = {
     return { userId: user.id, supabase: await createClient() };
   },
   takeRequest: takeSessionRequest,
+  dataBudget: (supabase) => readDataBudget(supabase),
   weeklyImageCap: () => readWeeklyImageCap(),
   log: (line) => console.log(line),
   now: Date.now,

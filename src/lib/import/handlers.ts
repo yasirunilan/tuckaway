@@ -8,6 +8,7 @@ import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
 import { signedOutIfEnded } from "@/lib/auth/session-ended";
 import { readPerItem } from "@/lib/budget/pace";
 import { readOwnBudget, toBudgetStatus, type BudgetStatus } from "@/lib/budget/status";
+import type { DataBudget } from "@/lib/limits/data-budget";
 import { namesBearerScheme } from "@/lib/tokens/format";
 
 import { readImportsWaiting } from "./backlog";
@@ -28,6 +29,12 @@ export type ImportDeps = {
   now(): number;
   /** The daily AI ceilings and prices. Rejects when a setting is wrong. */
   budget(): BudgetSettings | Promise<BudgetSettings>;
+  /**
+   * The caller's image allowance (USE-166), read with their own client
+   * (`data_budget_for_me`), or null when it could not be read. Never throws.
+   * Absent: the check carries none.
+   */
+  dataBudget?(supabase: SupabaseClient): Promise<DataBudget | null>;
   /**
    * Whether the session has ended, asked only before a server error is sent:
    * an ended session is answered as signed out (src/lib/auth/session-ended.ts).
@@ -212,7 +219,10 @@ const checkRow = z.object({
  * nothing waits or it could not be read. `importsWaiting`, while this
  * import's items wait: every imported image of the caller's still waiting,
  * earlier imports' included, for the estimate; null when nothing of this
- * import waits or it could not be read.
+ * import waits or it could not be read. `dataBudget`, while items wait: the
+ * caller's own image allowance (USE-166). While it is reached no run is
+ * started either: the worker would hand this user's images back until it
+ * starts again. Null when nothing waits or it could not be read.
  *
  * `skipAi` is the batch's "don't analyze" as it is now. Turning the owner's
  * setting on turns it on for a batch in progress (USE-54), and the page shows
@@ -258,12 +268,14 @@ async function checkImport(request: Request, id: unknown, deps: ImportDeps): Pro
     let startsRun = row.run;
     let budget: BudgetStatus | null = null;
     let importsWaiting: number | null = null;
+    let dataBudget: DataBudget | null = null;
     let paused = false;
     if (row.pending > 0) {
       const { supabase, userId } = checked.who;
       // Only now: the import is the caller's own, and something of it waits.
       // Read beside the budget, with the caller's own session (USE-56).
       const waitingRead = readImportsWaiting(supabase);
+      const allowanceRead = deps.dataBudget ? deps.dataBudget(supabase).catch(() => null) : Promise.resolve(null);
       let settings: BudgetSettings | null = null;
       try {
         settings = await deps.budget();
@@ -287,13 +299,15 @@ async function checkImport(request: Request, id: unknown, deps: ImportDeps): Pro
         }
       }
       const waiting = await waitingRead;
+      dataBudget = await allowanceRead;
+      if (dataBudget?.reached) paused = true;
       // The larger of the two: an image read between the two reads is still
       // counted, and this import's own are never left out.
       importsWaiting = waiting === null ? null : Math.max(waiting, row.pending);
       if (paused) startsRun = false;
     }
     log({ importId, outcome: startsRun ? "run" : paused && row.run ? "paused" : "counted", pending: row.pending });
-    return answer(reply(200, { pending: row.pending, ready: row.ready, failed: row.failed, budget, importsWaiting, skipAi }), startsRun);
+    return answer(reply(200, { pending: row.pending, ready: row.ready, failed: row.failed, budget, importsWaiting, skipAi, dataBudget }), startsRun);
   } catch {
     log({ outcome: "server_error" });
     return answer(refuse(500, "server_error"));

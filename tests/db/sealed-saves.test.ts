@@ -313,7 +313,9 @@ describe("two accounts", () => {
   it.each(MINE)("a session's save of %s reads its own key row alone, and seals with it", async (_name, item, values) => {
     const before = [await keyRow(a), await keyRow(b)];
     const { id, calls } = await save(a, { via: "session", ...item });
-    expect(calls.map((call) => call.name)).toEqual(["take_request", "from account_keys", "from items"]);
+    // USE-166: a session's analyzed image save then asks for its own image allowance, with no argument, for the share page's line.
+    const asked = item.kind === "image" ? ["take_request", "from account_keys", "from items", "data_budget_for_me"] : ["take_request", "from account_keys", "from items"];
+    expect(calls.map((call) => call.name)).toEqual(asked);
     expect(await opensForOwnerOnly(id, a, b)).toBe(values);
     expect([await keyRow(a), await keyRow(b)]).toEqual(before);
     expect(await itemCount(b)).toBe(0);

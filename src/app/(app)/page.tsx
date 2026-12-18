@@ -48,7 +48,7 @@ async function SavedItems() {
       {first.page ? (
         // Keyed by the account: another account's list is a new list, never
         // this one updated, so nothing it holds can carry over.
-        <ItemList key={first.owner} owner={first.owner} initial={first.page} importBacklog={first.importBacklog} budget={first.budget} serverNow={first.loadedAt} />
+        <ItemList key={first.owner} owner={first.owner} initial={first.page} importBacklog={first.importBacklog} budget={first.budget} dataBudget={first.dataBudget} serverNow={first.loadedAt} />
       ) : (
         <LoadError key={first.owner} owner={first.owner} serverNow={first.loadedAt} />
       )}

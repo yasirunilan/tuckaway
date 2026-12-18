@@ -1,4 +1,4 @@
-import type { CountedKind, RequestVerdict, TakeImageRequest, TakeRequest } from "./requests";
+import type { CountedKind, ImageUnits, RequestVerdict, TakeImageRequest, TakeRequest } from "./requests";
 
 // Stand-ins for the request count (USE-116) in the endpoints' unit tests.
 
@@ -28,15 +28,15 @@ export const allowEveryImageRequest: TakeImageRequest = async () => ({ outcome: 
 /**
  * An image count that answers each call with the next of `verdicts` (the
  * last again once they run out) and records the units it was asked for.
- * `events`, when given, gets "take_image_request" pushed.
+ * `events`, when given, gets "take_image_units" pushed.
  */
-export function recordImageRequests(verdicts: RequestVerdict[] = [{ outcome: "allowed" }], events?: string[]): { take: TakeImageRequest; units: number[] } {
-  const units: number[] = [];
+export function recordImageRequests(verdicts: RequestVerdict[] = [{ outcome: "allowed" }], events?: string[]): { take: TakeImageRequest; units: ImageUnits[] } {
+  const units: ImageUnits[] = [];
   return {
     units,
     take: async (_supabase, count) => {
       units.push(count);
-      events?.push("take_image_request");
+      events?.push("take_image_units");
       return verdicts[Math.min(units.length, verdicts.length) - 1] ?? { outcome: "allowed" };
     },
   };

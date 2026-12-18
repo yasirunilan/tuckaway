@@ -16,6 +16,8 @@ The logo, chosen by the owner on 9 December 2026, is in the app's icons and favi
 
 The state for an item whose saved text won't open is designed for USE-136 (11 December 2026): it says "This item can't be shown". See [This item can't be read (USE-136)](#this-item-cant-be-read-use-136).
 
+The image allowance (USE-166) is designed (17 December 2026), see [Image allowance (USE-166)](#image-allowance-use-166).
+
 ## How to use this file
 
 - Designs are made in Google Stitch. Stitch output is a reference for layout and style only.
@@ -5820,6 +5822,275 @@ Each item in this state is a record in `items.json` with `unreadable: true` (the
 - Designer's decisions, which the owner may change: the words; the row's words in sans `muted`; no reason line in search; "You can still delete it."; the export's line without a summary row.
 - **No picture for an image item in this state**, though its export holds the file. Recommended: keep. It keeps one state for every kind, and part 7 (USE-140) needs it for a picture that won't open.
 - **The architect's question 1** (one state even when the main key is wrong) is the owner's. This design follows its option (a). If (b) is chosen, its notice is designed then.
+
+## Image allowance (USE-166)
+
+*Designer, 17 December 2026.* Each account has an image allowance per billing cycle. It is the owner's number, 300 MB by default, and the owner changes it with one SQL line. What counts: each image the app sends to the account (home, search, the item page, export) and each file the worker reads for it (describing, the clean copy, retries, "Analyze this"). A 304 is free. Deleting never gives anything back. At the allowance, images stop loading and new images wait to be read until the cycle turns. Saving of every kind, notes, links, search, corrections, delete and settings carry on. The architect's plan is the comment e568d2b9 on USE-166. The owner's decisions (17 December 2026) are the comment aa6072de. No Stitch: every state reuses a built layout.
+
+### Decisions (USE-166)
+
+- **One term: "image allowance".** It is defined once wherever it first appears: "Each account has an image allowance of 300 MB a month for loading and reading images". Later it is just "your image allowance". The words never say "egress", "data transfer", "bandwidth", "billing" or "quota".
+- **"Reached", never "used up" or "you used".** "Your image allowance for this month is reached." The sentence states a fact and doesn't say who did it.
+- **"A month" and "this month", with the exact time it starts again.** The period is the billing cycle, not the calendar month, so every sentence that says "this month" also names the time, or sits beside a line that does.
+- **"Load" for pictures shown and exported, "read" for describing.** "Read" is the app's existing word for the AI step ("Reading this image…").
+- **Pause-circle in `pending`, never `danger` or the error icon.** It is a wait with a known end (Limits, section 0). That covers the notice, the lines, the export rows and the thumbnails (in `muted` there).
+- **No "at the latest".** Nothing a person can do ends the hold sooner. Only the owner raising the number does, and a page drawn before that drops the notice at its next load. "At the latest" would add doubt to a time that is exact.
+- **No home warning before it is reached** (owner point 1). Export warns before starting when its images may not fit.
+- **The add sheet doesn't change.** Saving an image while the allowance is reached shows nothing new. Home's notice, behind the sheet, already says "new images are read after that". The new row arrives pending with the still clock. A line in the sheet would add reading to the capture moment and tell nothing new.
+- **The capture-token reply doesn't change.** Telling the token path would need a new service-key read (Done when, rule 2).
+- **Export finishes, not stops** (owner decision 3). The part being built is completed with the images that arrived and becomes the last part.
+
+### 0. Values and rules for every string
+
+| Value | Source | Written |
+|---|---|---|
+| `{time}` | `resets_at` from `data_budget_for_me()`, or `resetsAt` in the image route's 429 `data_budget` | `localDateTime(resetsAt, now)` from `src/lib/limits/limits.ts`: "5:30 on 24 January", or "5:30 tomorrow" / "19:00 today" when it is that close. It uses the browser's own time zone and clock style ("5:30 AM on January 24" in a US browser). Never UTC, never "midnight". In the examples, "5:30 on 24 January" stands for any of these |
+| `{allowance}` | `budget_bytes` | `budget_bytes ÷ 1,000,000`, a whole number, then a no-break space and "MB": "300 MB". **Decimal MB here**, because the owner's number is 300,000,000 bytes (plan section 1). Dividing by 1,048,576, as the space row does, would show "286 MB" |
+| `{used}` | `used_bytes` | The same division, **rounded down**, a whole number. 0 is "0 MB". Above 0 and below 1 MB is "under 1 MB". Over the allowance it shows as it is, not clamped: "302 MB". It is prefixed "about", because a small image counts as a 256 KiB unit |
+| `{left}` | `budget_bytes − used_bytes`, at least 0 | As `{used}` |
+| Reached | the `reached` boolean from the server | Never worked out in the browser from the two numbers |
+
+- **The time is drawn in the browser** (Limits, section 0). Where the server renders first (home, Settings, the item page, the import Start note), it leaves out the clause holding the time, and the browser adds it. The server's version of each line is given below.
+- **No other account's numbers and no app total**, anywhere.
+- **Not live** unless a row below says it is announced.
+
+### 1. Home: the notice (plan state 1)
+
+Shown when `reached` is true. It is not shown while loading, in the empty state, in "Couldn't load your items" or in "This tab is out of date" (the USE-38 rule). It stays while the search box holds a query, so it also covers search results (plan state 3). Layout: the USE-38 [Notice layout](#notice-layout). It sits 16px below the search box, with "Recent" 20px below it. It has a 20px pause-circle in `pending`, line 1 in `label` `pending`, and line 2 in `meta` `muted`. There is no box and no control.
+
+| Element | Exact words |
+|---|---|
+| Line 1 | Images are paused until 5:30 on 24 January |
+| Line 1, server's render | Images are paused |
+| Line 2 | Each account has an image allowance of 300 MB a month for loading and reading images, and yours is reached. Your images are kept and load again then. Saving, notes, links and search work as usual, and new images are read after that, with nothing for you to do. |
+
+- **With an AI notice as well** (USE-38, USE-56, USE-100): both show. The allowance notice comes first, because it explains what is on screen (the thumbnails), and the AI notice follows 16px below it. "Recent" stays 20px below the last notice.
+- **When `{time}` passes with home open:** the notice stays until home is read again, on reload, on "Show more" or when home is shown again (USE-154). It is never announced. Thumbnails that already fell back to the placeholder stay as placeholders until then.
+- **Home learns `reached` and `resets_at`** with the page and with every `GET /api/items` reply, as it does `ai_budget_for_me` (see section 14).
+
+### 2. Home and search: thumbnails and rows (plan states 1 and 3)
+
+| Part | While `reached` is true |
+|---|---|
+| Image row's placeholder | The built [Thumbnail placeholder](#components): 56px, `sunken`, 6px radius. The centred icon is a **20px pause-circle in `muted`** instead of the image icon. The picture is still requested as today, and a picture the browser already holds is drawn over the placeholder, as today. A picture that is refused leaves the placeholder showing. It never shows the browser's broken-image icon (USE-130's rule stands) |
+| Link row's placeholder | Unchanged: the link icon. Links are not affected |
+| Pending image row | The **still clock** in place of the spinner, with "Reading this image…" unchanged, as under the AI pauses (USE-38) |
+| Pending link and note rows | Unchanged: the spinner. They are still read |
+| Import row (plan state 9) | Line 2's icon is the still clock. **Line 3 ("The rest may take about 2 days") is left out**, because the wait is set by the allowance, not by that estimate |
+| Failed and ready rows | Unchanged apart from the placeholder |
+
+- The placeholder's icon is `aria-hidden`, as now. A row's accessible name and description don't change. The notice explains it once, read in page order after the search box.
+- `muted` on `sunken`: 5.1 to 1 light, 5.5 dark. It passes 3 to 1 for an icon.
+- When `reached` is false, or could not be read, every placeholder shows its kind icon, as today. A picture refused part-way through a visit then shows the image icon, which is the existing "didn't load" look and is calm.
+
+### 3. Item page: the image block (plan state 4)
+
+The USE-130 flow is unchanged: a picture that does not load is asked for once more, without a press, so the page learns why. When that answer is the 429 `data_budget`:
+
+| Part | Spec |
+|---|---|
+| Box | The placeholder box stays: `sunken`, 4:3. Its centred icon becomes a **24px pause-circle in `muted`** |
+| Line, 8px below | A 16px pause-circle in `pending`, 8px gap, text in `label`, `foreground`. This is the slot and style of the day's image limit (Limits, section 7) |
+| Exact words | Your image allowance for this month is reached. This image loads again from 5:30 on 24 January. |
+| Buttons | **No "Try again"** and no "View full size" |
+| Focus | Unchanged when the page asked without a press. When the person pressed "Try again" and this is the answer, the button goes and focus moves to the line (`tabindex="-1"`), as for the day's limit (USE-116) |
+
+- A picture the browser already holds shows as usual. No line appears, which is true.
+- The `{time}` comes from the 429's `resetsAt`, so this works even when the page was drawn before the allowance was reached.
+
+### 4. Item page: an image waiting to be read (plan state 5)
+
+For an image item that is pending while `reached` is true. The status block keeps its status line, with the **still clock** in place of the spinner and "Reading this image…" in `pending`. The pending paragraph ("The summary and tags will show here…") is replaced by a notice. It is the slot the AI pauses use (Limits, section 5): 8px below the status line, with "Check now" staying below it.
+
+| Element | Exact words |
+|---|---|
+| Line 1 | Reading images is paused until 5:30 on 24 January |
+| Line 1, server's render | Reading images is paused |
+| Line 2 | Each account has an image allowance of 300 MB a month for loading and reading images, and yours is reached. This image is kept and read after that, with nothing for you to do. |
+
+- **Ranking, one slot:** off, credit, **image allowance**, app, user. The allowance comes before the daily pauses because it lasts longer. A note or a link never shows it.
+- Not announced on arrival. It is read in page order after the status line.
+
+### 5. Item page: "Try again" and "Analyze this" on an image (plan state 6)
+
+**Before the press.** The button is offered as today, because the press works: it queues the image, which then waits. One line tells the person first.
+
+| Where | Line |
+|---|---|
+| Failed image: 8px below the failed paragraph, before "Try again" | `meta`, `muted`, 16px pause-circle in `pending`, 8px gap: "Your image allowance for this month is reached. If you try again now, this image is read after 5:30 on 24 January." |
+| Not-analyzed image (USE-61): 8px below the sending line, before "Analyze this" | The same style: "Your image allowance for this month is reached. If you analyze it now, this image is read after 5:30 on 24 January." |
+| Server's render of either | It stops after "is reached." The browser adds the second sentence |
+
+**After the press**, when the answer is `queued` or `already_pending`, the pending block shows with the section 4 notice, and the line above goes.
+- **Said** (the page's polite status region): "Reading images is paused until 5:30 on 24 January." This replaces "Reading this image…" for this case only.
+- **Focus:** "Check now", as built.
+
+Every other answer is as built (USE-33, USE-61).
+
+### 6. Add sheet (plan state 7)
+
+**Nothing changes.** The sheet shows no new line before or after saving, and the "Saved." announcement is unchanged. The image row arrives as "Uploading…", then pending with the still clock (section 2), under home's notice, which already says that new images are read after that time.
+
+### 7. Android share page (plan state 8)
+
+Saved state only, for an image, when the owner's "Don't analyze new items" setting is off and the save's reply says the allowance is reached (see section 14):
+
+| Element | Spec |
+|---|---|
+| Line | 8px below the privacy line. 16px pause-circle in `pending`, 8px gap, `meta`, `muted` |
+| Exact words | Your image allowance for this month is reached, so this image is read after 5:30 on 24 January. |
+| Item row | Home's row, pending, with the still clock (section 2) |
+
+- Not announced. "Saved." is announced as today, and the line is read after the privacy line.
+- With the setting on, or for a link or a note, there is no line.
+- If the reply carries no time, there is no line. The page never guesses.
+
+### 8. Capture tokens
+
+**The reply doesn't change:** 201, `{ "id": "…", "status": "saved" }`. The image is saved and waits like any other. The person sees why in the app. This keeps the token path from reading the allowance, which would be a new service-key use (Done when, rule 2).
+
+**The image route's 429 body**, for any client:
+
+```json
+{ "error": "data_budget", "message": "This account's image allowance for this month is reached. Images can be loaded again after the time in resetsAt.", "resetsAt": "2027-01-24T00:00:00Z" }
+```
+
+### 9. Screenshot import (plan state 9)
+
+The rules of USE-56 apply, with the allowance ranked after off and credit and before app, user, app_imports and imports. Only analyzed batches change: an import with "Don't analyze" has nothing to read.
+
+| Place | Exact words | Style |
+|---|---|---|
+| Chosen, and "Continue your last import": the note before starting. It **replaces** the USE-56 estimate note | Your image allowance for this month is reached, so these are imported now and read after 5:30 on 24 January. | The page's Note style: 16px pause-circle in `pending`, `meta`, `muted`. In the Import button's `aria-describedby`, where the estimate note was |
+| Reading block, line 1 | Reading images is paused until 5:30 on 24 January | The USE-56 state 7 notice layout, 12px below the counts |
+| Reading block, line 2 | Each account has an image allowance of 300 MB a month for loading and reading images, and yours is reached. The 292 waiting are read after that by themselves, which may take about 2 days. You can close this screen. | |
+| Reading block, one waiting | … The 1 waiting is read after that by itself, which may take about a day. You can close this screen. | |
+| Reading block, no estimate | ", which may take about 2 days" is left out | |
+| Start page note | 292 imported images are waiting. Reading them is paused until 5:30 on 24 January. (one: "1 imported image is waiting. Reading it is paused until 5:30 on 24 January.") | Pause-circle in `pending` in place of the spinner |
+| Server's render | Line 1 "Reading images is paused". The Start note "… Reading them is paused." | |
+| Announcement, once a visit (status) | Reading images paused until 5:30 on 24 January. | One pause announcement a visit, whatever its kind (USE-38) |
+
+Uploads carry on as usual. Nothing about the allowance shows in Running, Paused or Connection lost.
+
+### 10. Export (plan states 10 and 11)
+
+**10a. Before starting, already reached.** The plan has images and `reached` is true. The layout is the weekly image limit's ([Export](#export-use-46), "Weekly image limit"): Plan ready's rows, then, in place of the parts line, paragraph, note and button, a notice.
+
+| Element | Exact words |
+|---|---|
+| Notice line 1 (pause-circle, `label` `pending`) | Images can be exported again from 5:30 on 24 January |
+| Notice line 2 (`meta` `muted`) | Each account has an image allowance of 300 MB a month for loading and reading images, and yours is reached. Your items, notes and links can be exported now. |
+| Primary button | Export without images |
+| Line under it, `meta` `muted` | Your items, notes and links, in one file. Images aren't included, so this doesn't use your image allowance. |
+
+- **If the weekly limit also applies**, show whichever ends later: the allowance's `{time}` or the weekly `fullExportFrom`. Never show both. The other one would then still hold when the first one passes.
+- The plan with no images shows nothing about the allowance.
+
+**10b. Before starting, may not fit** (the one early warning). Shown in Plan ready when `reached` is false and the export's images would count more than `{left}`. Count each planned image as the route will: its bytes rounded up to whole 256 KiB units. It goes 12px below the rows, or below the missing-images line, in the page's Note style: 16px info icon, `meta`, `muted`.
+
+> Your image allowance has about 30 MB left this month, and the images in this export need about 44 MB. If it runs out, the export finishes without the rest of the images.
+
+"Start export" stays. Nothing else changes. The note is not announced. It is added to "Start export"'s `aria-describedby`.
+
+**10c. Reached part-way.** A download is answered 429 `data_budget`. No lane takes another image (the USE-130 rule for the day's limit). Then:
+- The images that already arrived are kept.
+- The part being built is finished with them and becomes **the last part**.
+- Parts after it are not built.
+- Images refused for the allowance are **not** "Couldn't download". They are counted as **Not exported yet**: those planned for this part and every later part.
+- The last part's `missing.json` lists all of their ids, so their items in `items.json` are marked as missing an image, as the line says.
+
+**Part ready, when the allowance ended it:**
+
+| Element | Exact words |
+|---|---|
+| Status line (check-circle, `foreground`) | Part 2 ready (unchanged) |
+| Heading | Your export ends with part 2 (one planned part: "Your export is ready", unchanged) |
+| Paragraph | Your image allowance for this month was reached while this part was built. Save it to finish the export. (one planned part: "Save it now. Your image allowance for this month was reached while it was built.") |
+| Summary rows | As built (Items on part 1, This part, Images in it, Couldn't download, Can't be exported above zero), then **Not exported yet 1,770**: the value in `foreground` with a 16px pause-circle in `pending` after it. Not `danger` |
+| Line under the rows, after any USE-58 lines, 8px apart | 16px pause-circle in `pending`, `meta`, `muted`: "1,770 images weren't downloaded because your image allowance for this month is reached. Their items are in the export, marked as missing an image. Images can be exported again from 5:30 on 24 January: start a new export then." (one: "1 image wasn't downloaded … Its item is in the export, marked as missing an image. …") |
+| Primary button | Save part 2 (one planned part: "Save export", unchanged). The file keeps its planned name, such as `…-part-2-of-5.zip` |
+| Try button | **None** while the allowance is reached, even when "Couldn't download" is above zero. Another try would be refused |
+| Outlined button | Cancel export |
+
+**If the part holds no images** (refused on its first image, part 2 or later), it isn't built. The page goes straight to Done, focus goes to the `h1`, and the Finished announcement is said.
+
+**Done, when the allowance ended it:**
+
+| Element | Exact words |
+|---|---|
+| Paragraph | 3,012 items and 1,210 images in 2 files, named tuckaway-export-2026-12-06-part-1-of-5.zip and so on. Parts 3 to 5 weren't built. (one file: "… in 1 file, tuckaway-export-2026-12-06-part-1-of-5.zip. Parts 2 to 5 weren't built." When the last planned part was built, or for one planned part, the second sentence is left out) |
+| Summary rows | Items / Images / Files / Images not included (USE-58's reasons only, above zero, `danger`, unchanged) / **Not exported yet 1,770** (`foreground`, pause-circle in `pending`) |
+| Line | The Part ready line above, word for word. It follows any USE-58 line, 8px below |
+| Not encrypted, buttons | Unchanged |
+
+**Announcements (status region):**
+
+| Moment | Text |
+|---|---|
+| Part ready, ended by the allowance | Part 2 is ready to save, and it's the last. 1,770 images weren't downloaded: your image allowance for this month is reached. (Then USE-58's counts, each only above zero.) One planned part: "Your export is ready to save. 1,770 images weren't downloaded: …" |
+| Finished | Export finished. Then USE-58's " 4 images couldn't be included." above zero. Then " 1,770 images weren't exported: your image allowance for this month is reached." |
+
+Focus is as built: Part ready puts it on the Save button, and Done on the `h1`.
+
+### 11. Settings: the Limits section (plan state 12)
+
+A fourth row after "Space for images". It uses the same summary-row component, inside the same `dl`.
+
+| Element | Exact words | Follows |
+|---|---|---|
+| Row label | Image allowance | |
+| Row value | About 120 MB of 300 MB (0: "0 MB of 300 MB". Under 1 MB: "Under 1 MB of 300 MB") | `used_bytes`, `budget_bytes` |
+| Row value, reached | Reached: about 302 MB of 300 MB | `reached` |
+| Line 3, `meta` `muted`, 8px below line 2 | Image allowance counts each time Tuckaway loads one of your images for you to see or export, or reads one to describe it, including images deleted since. Images already on this device don't count again. It starts again at 5:30 on 24 January. | `resets_at`. The server renders it up to "don't count again." |
+| Notice, when reached, 16px below line 3 | Section 1's notice, word for word. The reading notice (USE-100) follows 16px below it | `reached` |
+| Couldn't read `data_budget_for_me` | The row, line 3 and the notice are left out. Nothing else changes | |
+
+- A screen reader hears "Image allowance, About 120 MB of 300 MB", or "Image allowance, Reached: about 302 MB of 300 MB". The rows are not live.
+- **At 320px with 200% text the value must wrap.** "Reached: about 302 MB of 300 MB" can't fit beside its label. When the two don't fit on one line, the value drops below the label, left aligned (the export's summary-row rule). The built rows use `whitespace-nowrap` on the value. Apply the drop-below rule to all four rows. It isn't blocking for the three built rows, which are shorter.
+
+### 12. Accessibility, sizes and themes (plan state 13)
+
+- **Contrast**: the existing tokens only. `pending` on `background` is 6.7 to 1 light and 9.3 dark. `muted` on `background` is 5.6 and 6.9. `foreground` is 16.0 and 14.8. The `muted` icon on `sunken` is 5.1 and 5.5.
+- **Not by colour alone**: every state has its words and the pause-circle or the still clock. The thumbnails' pause-circle is a shape, not a colour.
+- **No new controls.** "Export without images" is the built primary button, at least 52px. Nothing new needs a 44px check.
+- **What a screen reader hears:**
+  - The notices are plain `p`s, read in page order (home after the search box, the item page after the status line, Settings after line 3).
+  - Thumbnails don't change a row's name.
+  - The item page's image line is read when focus moves to it after a press.
+  - The import and export announce as in sections 9 and 10.
+  - Item page, after "Try again" or "Analyze this": "Reading images is paused until 5:30 on 24 January."
+- **Phone, 390px:** home's notice line 1 takes one or two lines, and line 2 five or six.
+- **320px with 200% text:** icons keep their size and stay level with the first line. The text wraps under its own indent. Nothing scrolls sideways. Home's notice is about 15 lines (line 1 three, line 2 about twelve), shorter than the USE-69 notice's 21, which was accepted. With an AI notice as well, home's first row starts below the fold at 320px and 200%. That is accepted: it happens only while both hold, and search stays at the top.
+- **Desktop:** the 640px column. Notices line up with "Recent", 12px inside the column.
+- **Dark theme:** tokens only. Check on the real screen in review that the pause-circle in `#A99F92` on `#2E2924` reads as a pause and not as a stain.
+- **Reduced motion:** nothing new moves. The still clock is already the reduced-motion icon.
+
+### 13. Do not approximate
+
+- "Image allowance", "reached" and "a month" / "this month". Never "egress", "data", "bandwidth", "quota", "billing", "used up", "exceeded" or "you used".
+- Every sentence that stops something gives `{time}` in the browser's time, through `localDateTime`. Never UTC, never "midnight", never "at the latest".
+- `{allowance}` and `{used}` are in decimal MB (÷ 1,000,000). `{used}` is rounded down and prefixed "about". "Reached" comes only from the server's `reached`.
+- Pause-circle and `pending`, never `danger` or the error icon, for anything the allowance causes. That includes "Not exported yet" in export.
+- No "Try again" on the item page's picture, and no "Try the N again" in export, while the allowance is reached.
+- Line 2 always says what still works: "Saving, notes, links and search work as usual", or in export, "Your items, notes and links can be exported now".
+- No warning on home before the allowance is reached.
+- The add sheet and the capture-token reply are unchanged.
+- Never another account's figure or the app's total.
+
+### 14. For the architect and developer (USE-166): what the screens need from the server
+
+1. **Home and `GET /api/items`** carry `{ reached, resetsAt }` from `data_budget_for_me()`, read with the session, next to the AI status. That covers sections 1 and 2, and "Show more" and home shown again refresh it.
+2. **The item page's server render** carries `{ reached, resetsAt }` for sections 4 and 5. Section 3 uses the 429's `resetsAt`.
+3. **Settings** reads all four fields.
+4. **The export plan reply** (or the page's server render) carries `{ reached, resetsAt, usedBytes, budgetBytes }` for 10a and 10b. The image download needs a new failure kind for the 429 `data_budget` that carries `resetsAt`. It is not a `slow_down`.
+5. **A session save of an image** learns whether the allowance is reached, for the share page (section 7). Suggested: the capture reply for `auth === "session"` gains `imageWaitsUntil` (the `resets_at`) when the item is an image, is analyzed and `reached` is true, the way `skipAi` is session-only today. The other choice is for the share page to read `data_budget_for_me()` after "Saved". Never on the token path.
+6. **The import page's 30-second check** carries `{ reached, resetsAt }` for section 9.
+7. **The last part's `missing.json`** lists every image not exported because of the allowance (section 10c).
+
+### Decided (USE-166)
+
+- The allowance (300 MB), the free 304, export finishing without the pictures, and the clean copy waiting: the owner, 17 December 2026 (comment aa6072de).
+- The words, the placeholder, no home warning, the unchanged add sheet and token reply: the designer, 17 December 2026. Owner points 1 (no home warning) and 2 ("a month", not "billing month") are open to the owner.
 
 ## Accessibility checks
 

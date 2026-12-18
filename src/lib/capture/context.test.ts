@@ -249,3 +249,22 @@ describe("the confirm deadline (USE-28)", () => {
     await expect(ctx.insertItem(ROW)).rejects.toBeInstanceOf(CaptureBackendError);
   });
 });
+
+// USE-166: the session's own allowance, for the share page's line.
+describe("the session's image allowance", () => {
+  it("is read with the session's own client, with no argument, and is null when the database refuses", async () => {
+    const asked: { name: string; args: unknown }[] = [];
+    let answer: { data: unknown; error: unknown } = {
+      data: [{ used_bytes: 302_000_000, budget_bytes: 300_000_000, resets_at: "2027-01-24T00:00:00+00:00", reached: true }],
+      error: null,
+    };
+    const client = {
+      rpc: (name: string, args: unknown) => (asked.push({ name, args }), { abortSignal: async () => answer }),
+    } as unknown as SupabaseClient;
+    const ctx = sessionContext(USER, client, TEST_TIMEOUT_MS, TEST_TIMEOUT_MS);
+    expect(await ctx.dataBudget?.()).toEqual({ usedBytes: 302_000_000, budgetBytes: 300_000_000, resetsAt: "2027-01-24T00:00:00.000Z", reached: true });
+    expect(asked).toEqual([{ name: "data_budget_for_me", args: undefined }]);
+    answer = { data: null, error: { message: "no" } };
+    expect(await ctx.dataBudget?.()).toBeNull();
+  });
+});

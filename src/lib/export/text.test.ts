@@ -178,3 +178,19 @@ describe("the words for images left out of an export (USE-58)", () => {
     expect(README_TEXT).toContain("chosen by the page, not by you");
   });
 });
+
+describe("what is said when the image allowance ends an export (USE-166)", () => {
+  it("says Part ready is the last, then USE-58's counts", async () => {
+    const { exportEndsSaid } = await import("@/lib/limits/data-budget-words");
+    const { leftOutAnnouncement } = await import("./copy");
+    expect(`${exportEndsSaid(2, 5, 1770)}${leftOutAnnouncement(4, 0)}`).toBe(
+      "Part 2 is ready to save, and it's the last. 1,770 images weren't downloaded: your image allowance for this month is reached. 4 images couldn't be downloaded.",
+    );
+    expect(exportEndsSaid(1, 1, 1)).toBe("Your export is ready to save. 1 image wasn't downloaded: your image allowance for this month is reached.");
+  });
+
+  it("says Finished, then USE-58's count, then the images not exported", () => {
+    expect(finishedAnnouncement(4, 0, 1770)).toBe("Export finished. 4 images couldn't be included. 1,770 images weren't exported: your image allowance for this month is reached.");
+    expect(finishedAnnouncement(0, 0, 1)).toBe("Export finished. 1 image wasn't exported: your image allowance for this month is reached.");
+  });
+});

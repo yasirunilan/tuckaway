@@ -8,6 +8,7 @@ import { requireUser } from "@/lib/auth/session";
 import { signInIfEnded } from "@/lib/auth/session-live";
 import { readOwnBudgetStatus } from "@/lib/budget/status";
 import { readImportBacklog } from "@/lib/import/backlog";
+import { readDataBudget } from "@/lib/limits/data-budget";
 import { readMyLimits } from "@/lib/limits/read";
 import { readSkipAiByDefault } from "@/lib/settings/read";
 import { createClient } from "@/lib/supabase/server";
@@ -50,7 +51,7 @@ async function Import() {
   if (namesBearerScheme((await headers()).get("authorization"))) redirect(SIGN_IN_PATH);
   // Checks the session itself before it reads anything.
   const user = await requireUser();
-  const { setting, backlog, budget, limits, loadedAt } = await readImportState(await createClient(), user.id);
+  const { setting, backlog, budget, limits, dataBudget, loadedAt } = await readImportState(await createClient(), user.id);
   // A read that failed because the session ended goes to sign-in, not to a page that cannot save.
   if (setting === null) await signInIfEnded();
   return (
@@ -61,6 +62,7 @@ async function Import() {
       skipAiByDefault={setting?.skipAiByDefault ?? null}
       backlogWaiting={backlog?.waiting ?? null}
       budget={budget}
+      dataBudget={dataBudget}
       limits={limits}
       serverNow={loadedAt}
     />
@@ -69,7 +71,7 @@ async function Import() {
 
 /** What the page starts from, read with the owner's own client, and when (the paused notice's first render needs the time). */
 async function readImportState(supabase: Awaited<ReturnType<typeof createClient>>, userId: string) {
-  const [setting, backlog, budget, limits] = await Promise.all([
+  const [setting, backlog, budget, limits, dataBudget] = await Promise.all([
     readSkipAiByDefault(supabase, userId),
     readImportBacklog(supabase),
     // The daily AI ceiling (USE-38): the owner's own use and whether reading
@@ -77,6 +79,8 @@ async function readImportState(supabase: Awaited<ReturnType<typeof createClient>
     readOwnBudgetStatus(supabase, Date.now(), { userId }),
     // How many images fit now (USE-102). Read again when images are chosen.
     readMyLimits(supabase),
+    // The image allowance (USE-166): while it is reached, imported images wait to be read.
+    readDataBudget(supabase),
   ]);
-  return { setting, backlog, budget, limits, loadedAt: Date.now() };
+  return { setting, backlog, budget, limits, dataBudget, loadedAt: Date.now() };
 }

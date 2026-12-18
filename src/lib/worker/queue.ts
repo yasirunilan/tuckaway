@@ -27,7 +27,9 @@ import { openOwnerValues, sealDescription, shownWords, type SealedDescription } 
 // the scheduled run's capacity check (USE-108), which reads whole-project
 // totals and answers four numbers (the owner's decision of 16 December 2026).
 // The count of the worker's file reads (count_file_read, USE-108) names the
-// read's user, as the read does.
+// read's user, as the read does, and so does the question asked before each
+// read, whether that user is at their image allowance (file_read_budget,
+// USE-166).
 // Nothing else in the worker can reach the client.
 
 export const ITEM_KINDS = ["note", "link", "image"] as const;
@@ -265,7 +267,13 @@ export type FileRead =
    * another account's or item's, changed, or saved before images were
    * sealed. Only a reader that opens what it reads answers this.
    */
-  | { status: "unreadable" };
+  | { status: "unreadable" }
+  /**
+   * The owner is at their image allowance for the billing cycle (USE-166)
+   * until `resetsAt`, an ISO time. Nothing was asked of storage and nothing
+   * was counted.
+   */
+  | { status: "over_budget"; resetsAt: string };
 
 export type ReadFileOptions = { maxBytes: number; signal?: AbortSignal };
 
@@ -372,9 +380,12 @@ export type Queue = {
   releaseJob(job: ClaimedJob, release: JobRelease): Promise<ReleaseOutcome>;
   /**
    * Read one stored file for a job, and only from the folder of the job's
-   * user. At most `maxBytes` are ever held in memory. Throws `QueueError`
-   * when storage fails or takes too long. The bytes taken from storage are
-   * counted in the egress estimate (`FileReadCount`), whatever the result.
+   * user, and only while that user is under their image allowance (USE-166):
+   * otherwise it answers `over_budget` and storage is not asked. At most
+   * `maxBytes` are ever held in memory. Throws `QueueError` when the
+   * allowance cannot be checked, or storage fails or takes too long. The
+   * bytes taken from storage are counted in the egress estimate and against
+   * the user's allowance (`FileReadCount`), whatever the result.
    */
   readFile(job: ClaimedJob, path: string, options: ReadFileOptions): Promise<FileRead>;
   /**
@@ -945,6 +956,20 @@ export function createQueue(
       // confines a job to its own user's folder, so it comes before anything
       // is asked of storage, whatever the caller has already checked.
       if (!isInOwnFolder(owner.userId, path)) return { status: "refused" };
+
+      // Before the download, for the same user (USE-166): an account at its
+      // image allowance reads nothing until the cycle turns. A check that
+      // fails or takes too long fails the read, as a storage failure does,
+      // so nothing is read unchecked.
+      const { data: reached, error: budgetError } = await bounded("read_file", timeoutMs, (signal) =>
+        client.rpc("file_read_budget", { p_user_id: owner.userId }).abortSignal(signal),
+      );
+      if (budgetError) throw new QueueError("read_file");
+      if (reached !== null) {
+        const at = z.string().refine((value) => Number.isFinite(Date.parse(value))).safeParse(reached);
+        if (!at.success) throw new QueueError("read_file");
+        return { status: "over_budget", resetsAt: new Date(Date.parse(at.data)).toISOString() };
+      }
 
       // Every byte taken from storage left Supabase, so it is egress
       // (USE-108): counted after the read however it ended, too large or

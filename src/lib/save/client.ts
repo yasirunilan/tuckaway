@@ -68,7 +68,9 @@ export type SaveOutcome = "saved" | "signed_out" | "account_changed" | "rejected
 /**
  * A save's outcome. Once saved, `skipAi` is whether the server stored the
  * item as "don't analyze", which may come from the owner's setting; null
- * when the reply did not say.
+ * when the reply did not say. `imageWaitsUntil`, for an image to be read
+ * while the account's image allowance is reached (USE-166): when it will be
+ * read, as an ISO time. Left out otherwise, and when the reply's is not a time.
  */
 /**
  * Too many requests from the account for now, or for today (USE-116). The
@@ -77,7 +79,9 @@ export type SaveOutcome = "saved" | "signed_out" | "account_changed" | "rejected
  */
 export type SlowRefusal = { outcome: "slow_down"; slowDown: SlowDown };
 
-export type SaveResult = { outcome: "saved"; skipAi: boolean | null } | { outcome: Exclude<SaveOutcome, "saved"> } | LimitRefusal | SlowRefusal;
+export type Saved = { outcome: "saved"; skipAi: boolean | null; imageWaitsUntil?: string };
+
+export type SaveResult = Saved | { outcome: Exclude<SaveOutcome, "saved"> } | LimitRefusal | SlowRefusal;
 
 /**
  * Why a save did not happen, as a screen keeps it: the outcome's name, or the
@@ -117,13 +121,14 @@ async function errorCode(response: Response): Promise<unknown> {
   }
 }
 
-async function storedSkipAi(response: Response): Promise<boolean | null> {
-  try {
-    const skipAi = ((await response.json()) as { skipAi?: unknown } | null)?.skipAi;
-    return typeof skipAi === "boolean" ? skipAi : null;
-  } catch {
-    return null;
-  }
+/** What a save's reply says was stored, read field by field. */
+async function savedOf(response: Response): Promise<Saved> {
+  // A reply that is not JSON says nothing more than "saved".
+  const body = (await response.json().catch(() => null)) as { skipAi?: unknown; imageWaitsUntil?: unknown } | null;
+  const skipAi = typeof body?.skipAi === "boolean" ? body.skipAi : null;
+  const waits = body?.imageWaitsUntil;
+  const at = typeof waits === "string" ? Date.parse(waits) : Number.NaN;
+  return Number.isFinite(at) ? { outcome: "saved", skipAi, imageWaitsUntil: new Date(at).toISOString() } : { outcome: "saved", skipAi };
 }
 
 /** A 429 that is one of the account's limits (USE-102), or null for any other. */
@@ -137,7 +142,7 @@ async function limitOf(response: Response): Promise<LimitRefusal | null> {
 
 /** What the app's reply means. 201 is a new item and 200 a repeat of one already saved. */
 async function resultOf(response: Response): Promise<SaveResult> {
-  if (response.status === 201 || response.status === 200) return { outcome: "saved", skipAi: await storedSkipAi(response) };
+  if (response.status === 201 || response.status === 200) return savedOf(response);
   if (response.status === 429) return (await slowedOf(response)) ?? (await limitOf(response)) ?? { outcome: "refused" };
   return { outcome: refusalOf(response.status, response.status === 409 ? await errorCode(response) : undefined) };
 }

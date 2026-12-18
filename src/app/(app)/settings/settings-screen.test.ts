@@ -728,8 +728,8 @@ describe("the limits section (USE-102)", () => {
     expect(at(">Export</h2>")).toBeLessThan(at(">Limits</h2>"));
     expect(at(">Limits</h2>")).toBeLessThan(at(">Capture tokens</h2>"));
     expect(html).toContain("Every account on this Tuckaway has the same limits.");
-    expect(html).toContain('<dt class="text-body-sm text-muted">Items</dt><dd class="text-right font-sans text-body font-medium whitespace-nowrap text-foreground tabular-nums">312 of 500</dd>');
-    expect(html).toContain('<dt class="text-body-sm text-muted">New items today</dt><dd class="text-right font-sans text-body font-medium whitespace-nowrap text-foreground tabular-nums">12 of 50</dd>');
+    expect(html).toContain('<dt class="text-body-sm text-muted">Items</dt><dd class="font-sans text-body font-medium text-foreground tabular-nums">312 of 500</dd>');
+    expect(html).toContain('<dt class="text-body-sm text-muted">New items today</dt><dd class="font-sans text-body font-medium text-foreground tabular-nums">12 of 50</dd>');
   });
 
   it("renders the count line up to 'since.' on the server, leaving the time to the browser", () => {
@@ -756,8 +756,11 @@ describe("the limits section (USE-102)", () => {
     expect(html).toContain(line);
     expect(html.indexOf("including items deleted since.")).toBeLessThan(html.indexOf(line));
     expect(render(initialTokenScreen([]), { limits: { ...LIMITS, filesBytes: max, filesBytesMax: max } })).toContain(">Full: 25.0 MB of 25 MB</dd>");
-    // The value never breaks across lines at 320px; the label wraps instead (design review of PR #119).
-    expect(html).toMatch(/<dd class="[^"]*\bwhitespace-nowrap\b[^"]*">3\.2 MB of 25 MB<\/dd>/);
+    // When the label and the value don't fit on one line, the value drops
+    // below the label, left aligned, for every row (USE-166, which replaced
+    // the one-line value of the design review of PR #119).
+    expect(html).not.toMatch(/<dd class="[^"]*\b(whitespace-nowrap|text-right)\b/);
+    expect(html).toMatch(/<div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1[^"]*"><dt[^>]*>Space for images<\/dt><dd class="[^"]*">3\.2 MB of 25 MB<\/dd>/);
   });
 
   it("couldn't load: the message and Try again, never made-up numbers", () => {
@@ -773,6 +776,94 @@ describe("the limits section (USE-102)", () => {
     expect(html).toContain(">Limits</h2>");
     expect(html).toContain("Every account on this Tuckaway has the same limits.");
     expect(html).not.toContain(" of 50");
+  });
+});
+
+// USE-166: the image allowance in Settings (docs/DESIGN.md, "Image
+// allowance (USE-166)", section 11): a fourth row, a line of its own, and
+// home's notice when it is reached, before the reading notice.
+describe("the image allowance in the limits section", () => {
+  const SPACE: MyLimits = { ...LIMITS, filesBytes: 3 * 1024 * 1024, filesBytesMax: 25 * 1024 * 1024 };
+  const allowance = { usedBytes: 120_400_000, budgetBytes: 300_000_000, resetsAt: "2026-12-24T05:30:00.000Z", reached: false };
+  const drawn = (dataBudget: unknown, limits: MyLimits | null = SPACE, budget: unknown = null) =>
+    withoutFormScript(
+      renderToStaticMarkup(
+        createElement(
+          SaveProvider,
+          { initial: INITIAL_SAVE_STATE },
+          createElement(SettingsScreen, {
+            owner: OWNER,
+            email: "owner@example.com",
+            initial: [],
+            skipAiByDefault: false,
+            searchSendsQueries: false,
+            secondStep: { on: false, since: null },
+            signedInAt: null,
+            serverNow: NOW,
+            limits,
+            budget: budget as Parameters<typeof SettingsScreen>[0]["budget"],
+            dataBudget: dataBudget as Parameters<typeof SettingsScreen>[0]["dataBudget"],
+          }),
+        ),
+      ),
+    );
+  const LINE =
+    "Image allowance counts each time Tuckaway loads one of your images for you to see or export, or reads one to describe it, including images deleted since. Images already on this device don&#x27;t count again.";
+  const NOTICE = "Images are paused</p>";
+  const VALUE = '<dd class="font-sans text-body font-medium text-foreground tabular-nums">';
+
+  it("is the fourth row, after Space for images, about and in decimal MB, in the same list", () => {
+    const html = drawn(allowance);
+    expect(html).toMatch(/>Space for images<\/dt><dd[^>]*>[^<]*<\/dd><\/div><div[^>]*><dt class="text-body-sm text-muted">Image allowance<\/dt><dd[^>]*>About 120 MB of 300 MB<\/dd>/);
+    expect(html.split("<dl").length - 1).toBe(1);
+  });
+
+  it.each([
+    [0, false, "0 MB of 300 MB"],
+    [400_000, false, "Under 1 MB of 300 MB"],
+    [302_900_000, true, "Reached: about 302 MB of 300 MB"],
+  ])("says %s bytes as the designer wrote it", (usedBytes, reached, value) => {
+    expect(drawn({ ...allowance, usedBytes, reached })).toContain(`>Image allowance</dt>${VALUE}${value}</dd>`);
+  });
+
+  it("says Reached only on the server's word, never from the two numbers", () => {
+    const html = drawn({ ...allowance, usedBytes: 400_000_000, reached: false });
+    expect(html).toContain(">About 400 MB of 300 MB</dd>");
+    expect(html).not.toContain(NOTICE);
+  });
+
+  it("has line 3 after the space line, up to 'don't count again.' on the server, the time left to the browser", () => {
+    const html = drawn(allowance);
+    expect(html).toContain(`<p class="mt-2 px-4 text-meta text-muted md:px-0">${LINE}</p>`);
+    expect(html.indexOf("Deleting an image frees its space at once.")).toBeLessThan(html.indexOf(LINE));
+    expect(html).not.toContain("It starts again");
+  });
+
+  it("shows home's notice when reached, 16px below line 3 and before the reading notice", () => {
+    const app = { spentUsd: 0.02, ceilingUsd: 0.1, paused: "app" as const, resumesAt: "2026-12-07T00:00:00.000Z" };
+    const html = drawn({ ...allowance, usedBytes: 302_000_000, reached: true }, SPACE, app);
+    expect(html).toContain(NOTICE);
+    expect(html).toContain(
+      "Each account has an image allowance of 300 MB a month for loading and reading images, and yours is reached. Your images are kept and load again then. Saving, notes, links and search work as usual, and new images are read after that, with nothing for you to do.",
+    );
+    expect(html.indexOf(LINE)).toBeLessThan(html.indexOf(NOTICE));
+    expect(html.indexOf(NOTICE)).toBeLessThan(html.indexOf("Reading is paused for everyone"));
+    expect(html.indexOf("Reading is paused for everyone")).toBeLessThan(html.indexOf('id="tokens-heading"'));
+    expect(html.slice(html.lastIndexOf('<div class="flex items-start gap-2', html.indexOf(NOTICE)), html.indexOf(NOTICE))).toContain("gap-2 mt-4 px-4 md:px-0");
+  });
+
+  it("is left out, row, line and notice, when it could not be read, and nothing else changes", () => {
+    const html = drawn(null);
+    expect(html).not.toContain("Image allowance");
+    expect(html).not.toContain(NOTICE);
+    expect(html).toContain(">Space for images</dt>");
+  });
+
+  it("never uses the words the designer ruled out, nor the colour of an error", () => {
+    const section = (html: string) => html.slice(html.indexOf('id="limits-heading"'), html.indexOf('id="tokens-heading"'));
+    for (const value of [allowance, { ...allowance, usedBytes: 302_000_000, reached: true }]) {
+      expect(section(drawn(value))).not.toMatch(/egress|bandwidth|billing|quota|used up|exceeded|you used|data transfer|text-danger/i);
+    }
   });
 });
 

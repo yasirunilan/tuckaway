@@ -138,6 +138,8 @@ describe("cleaning one stored image", () => {
     ["the file is gone when it is read", { readFile: async (): Promise<FileRead> => ({ status: "missing" }) }, "file_missing", false],
     ["the file is larger than the bucket allows", { readFile: async (): Promise<FileRead> => ({ status: "too_large" }) }, "file_too_large", false],
     ["the read fails", { readFile: async () => Promise.reject(new QueueError("read_file")) }, "file_unreadable", true],
+    // USE-166: nothing was read; the database holds it to the next UTC day with its attempt given back.
+    ["the owner is at their image allowance", { readFile: async (): Promise<FileRead> => ({ status: "over_budget", resetsAt: "2027-01-24T00:00:00.000Z" }) }, "data_budget", true],
     ["the key can't be read", { cleanupKey: async () => Promise.reject(new QueueError("cleanup_key")) }, "database_error", true],
     ["the account's stored key won't open", { cleanupKey: async () => Promise.reject(new AccountKeyError("unwrap_failed")) }, "account_key", false],
     ["the main key is refused", { cleanupKey: async () => Promise.reject(new ContentKeyError("check_failed")) }, "content_key", true],

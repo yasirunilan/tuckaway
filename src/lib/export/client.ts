@@ -6,6 +6,7 @@ import { sessionVerdict, type SessionVerdict } from "@/lib/auth/session-watch";
 import { sniffImage, type Sniffed } from "@/lib/images/sniff";
 import { isUuid } from "@/lib/items/cursor";
 import { imageRoute } from "@/lib/items/image-url";
+import { parseDataBudget, parseDataBudgetReply, type DataBudget } from "@/lib/limits/data-budget";
 import { readSlowDown, type SlowDown } from "@/lib/limits/slow-down";
 import { cleanStoredImage, WEBP_PADDING } from "@/lib/worker/enrichers/image-bytes";
 
@@ -49,10 +50,14 @@ const planReply = z.object({
     today: z.string(),
     week: z.array(dayCount),
   }),
+  // The account's image allowance (USE-166), or null when it could not be
+  // read: the page then says nothing about it.
+  dataBudget: z.unknown().optional().transform((value) => parseDataBudget(value)),
   owner: z.string(),
 });
 
-export type ExportPlan = Omit<z.infer<typeof planReply>, "owner">;
+/** `dataBudget`: the account's image allowance (USE-166), absent or null when it is not known. */
+export type ExportPlan = Omit<z.infer<typeof planReply>, "owner" | "dataBudget"> & { dataBudget?: DataBudget | null };
 
 const itemsReply = z.object({ items: z.array(exportRowReply), nextCursor: z.string().nullable(), owner: z.string() });
 // Each link must be its own item's image route: a reply naming anything else is not used.
@@ -161,9 +166,11 @@ export type Downloaded = { blob: Blob; crc: number; bytes: number; sniffed: Snif
  * may help. `not_clean`: the whole file arrived and is not a whole JPEG, PNG
  * or WebP, so its details cannot be removed; another try would fetch the
  * same bytes (USE-58). `{ slowDown }`: turned away for the account's image
- * limit (USE-130), with how long to wait.
+ * limit (USE-130), with how long to wait. `{ dataBudget }`: refused because
+ * the account's image allowance is reached (USE-166), until `resetsAt`;
+ * nothing was sent, and no try before then would be let in.
  */
-export type DownloadFailure = "refused" | "failed" | "network" | "not_clean" | { slowDown: SlowDown };
+export type DownloadFailure = "refused" | "failed" | "network" | "not_clean" | { slowDown: SlowDown } | { dataBudget: { resetsAt: string } };
 
 // The image route's address, as `imageRoute` writes it. Nothing else is fetched.
 const IMAGE_ROUTE = /^\/api\/items\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/image$/;
@@ -200,6 +207,14 @@ export async function downloadImage(fetcher: Fetcher, link: string, stored: numb
   }
   const slowDown = await readSlowDown(response, Date.now());
   if (slowDown) return { slowDown };
+  if (response.status === 429) {
+    try {
+      const reached = parseDataBudgetReply(await response.clone().json());
+      if (reached) return { dataBudget: reached };
+    } catch {
+      // Not the app's reply: a failed download, as any other 429.
+    }
+  }
   if (!response.ok || !response.body) return "failed";
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];

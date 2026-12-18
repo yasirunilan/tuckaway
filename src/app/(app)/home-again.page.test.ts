@@ -118,6 +118,23 @@ describe("home shown again by Back", () => {
     expect(network.asked).toHaveLength(1);
   });
 
+  // USE-166: home learns the image allowance with every first page it reads.
+  it("shows the image allowance's notice once a newer answer says it is reached, and drops it once one says it is not", async () => {
+    const allowance = { usedBytes: 302_000_000, budgetBytes: 300_000_000, resetsAt: "2026-12-24T00:00:00.000Z", reached: true };
+    const network = server(firstPage(pageOf([3, 2, 1]), { dataBudget: allowance }), firstPage(pageOf([3, 2, 1]), { dataBudget: { ...allowance, usedBytes: 0, reached: false } }));
+    const view = render(home("visible"));
+    await settle();
+    expect(screen.queryByText(/^Images are paused/)).toBeNull();
+    await leave(view);
+    await back(view);
+    await network.answer();
+    expect(screen.getByText(/^Images are paused until /)).toBeTruthy();
+    await leave(view);
+    await back(view);
+    await network.answer();
+    expect(screen.queryByText(/^Images are paused/)).toBeNull();
+  });
+
   it("asks again each time it is shown", async () => {
     const network = server(firstPage(pageOf([4, 3, 2, 1])), firstPage(pageOf([5, 4, 3, 2, 1])));
     const view = render(home("visible"));

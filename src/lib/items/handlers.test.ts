@@ -38,6 +38,7 @@ function fakeDeps(rows: unknown[] | Error, signedIn = true, errorCode?: string):
     takeRequest: allowEveryRequest,
     log: (line) => lines.push(line),
     budget: async () => null,
+    dataBudget: async () => null,
     importBacklog: async () => null,
   };
   return { deps, seen, lines };
@@ -113,6 +114,25 @@ describe("GET /api/items", () => {
     deps.importBacklog = async () => null;
     expect((await (await handleList(get(), deps)).json()).importBacklog).toBeNull();
     expect(asked.at(-1)).toMatchObject({ pace: { when: false } });
+  });
+
+  // USE-166: every reply says whether the rows' pictures will load.
+  it("sends the caller's image allowance with the first page and with every later one, read with their own client", async () => {
+    const allowance = { usedBytes: 302_000_000, budgetBytes: 300_000_000, resetsAt: "2027-01-24T00:00:00.000Z", reached: true };
+    const asked: unknown[] = [];
+    const { deps } = fakeDeps([row(1)]);
+    deps.dataBudget = async (supabase) => (asked.push(supabase), allowance);
+    const who = await deps.authenticate();
+    expect((await (await handleList(get(), deps)).json()).dataBudget).toEqual(allowance);
+    const more = `?cursor=${encodeURIComponent(`2026-12-05T09:00:00.000000Z~${ID}`)}`;
+    expect((await (await handleList(get(more), deps)).json()).dataBudget).toEqual(allowance);
+    expect(asked).toEqual([who?.supabase, who?.supabase]);
+
+    // Not read: the rows still come, with nothing about the allowance.
+    deps.dataBudget = async () => null;
+    const body = await (await handleList(get(), deps)).json();
+    expect(body.items).toHaveLength(1);
+    expect(body.dataBudget).toBeNull();
   });
 
   it("leaves the import row out, and logs a fixed line, when it could not be read: that is not none", async () => {
@@ -385,6 +405,14 @@ describe("fetchFirst (USE-154)", () => {
     }, USER);
     expect(asked).toEqual([["/api/items", USER]]);
     expect(page).toEqual({ items: [item], nextCursor: null, importBacklog: backlog, budget: status });
+  });
+
+  it("takes the image allowance only when every field is usable (USE-166)", async () => {
+    const allowance = { usedBytes: 120_000_000, budgetBytes: 300_000_000, resetsAt: "2027-01-24T00:00:00.000Z", reached: false };
+    expect(await fetchFirst(async () => Response.json({ ...body, dataBudget: allowance }), USER)).toEqual({ items: [item], nextCursor: null, dataBudget: allowance });
+    for (const sent of [null, "reached", { ...allowance, reached: "yes" }, { ...allowance, usedBytes: -1 }, { ...allowance, budgetBytes: 0 }, { ...allowance, resetsAt: "soon" }]) {
+      expect(await fetchFirst(async () => Response.json({ ...body, dataBudget: sent }), USER)).toEqual({ items: [item], nextCursor: null });
+    }
   });
 
   it.each([

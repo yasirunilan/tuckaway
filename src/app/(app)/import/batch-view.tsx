@@ -10,6 +10,8 @@ import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { sessionVerdict } from "@/lib/auth/session-watch";
 import { estimateDays, pauseAnnouncement, pausedNow, readingEstimate, type StartNote } from "@/lib/budget/notice";
 import type { BudgetStatus } from "@/lib/budget/status";
+import type { DataBudget } from "@/lib/limits/data-budget";
+import { allowanceTime, importPausedSaid, importReadingNotice } from "@/lib/limits/data-budget-words";
 import { checkImport, type ReadCounts } from "@/lib/import/client";
 import type { UploadGate } from "@/lib/import/gate";
 import { browserRecordStore, findImport } from "@/lib/import/manifest";
@@ -24,7 +26,7 @@ import { shrinkImage } from "@/lib/save/shrink";
 
 import { PausedNotice, usePauseClock } from "../budget-notice";
 import { useRegion } from "../live-region";
-import { AnalyzeNote, BUTTON_WIDTH, BUTTONS, Confirm, Counts, FailureList, Heading, Note, Page, ProgressBar, SECTION_LABEL, StartNoteLine, StatusLine, StoppedNote } from "./parts";
+import { allowanceHold, AllowanceNotice, AnalyzeNote, BUTTON_WIDTH, BUTTONS, Confirm, Counts, FailureList, Heading, Note, Page, ProgressBar, SECTION_LABEL, StartNoteLine, StatusLine, StoppedNote } from "./parts";
 
 // A running import, and everything after it starts: paused, connection lost,
 // signed out, another account, cancelled and finished (docs/DESIGN.md,
@@ -187,10 +189,12 @@ type Props = {
   onPhase?(phase: Phase): void;
   /** The daily AI ceiling as the page last heard it (USE-38); each check brings it again. */
   budget?: BudgetStatus | null;
+  /** The account's image allowance as the page last heard it (USE-166); each check brings it again. */
+  dataBudget?: DataBudget | null;
   serverNow?: number;
 };
 
-export function BatchView({ owner, started, gate, onImportMore, onOver, onGone, onPhase, budget: firstBudget = null, serverNow = 0 }: Props) {
+export function BatchView({ owner, started, gate, onImportMore, onOver, onGone, onPhase, budget: firstBudget = null, dataBudget: firstDataBudget = null, serverNow = 0 }: Props) {
   const router = useRouter();
   const [store] = useState(() => createImportStore(started.batch));
   const [driver] = useState(() =>
@@ -209,11 +213,14 @@ export function BatchView({ owner, started, gate, onImportMore, onOver, onGone, 
   const [alert, alarm, clearAlert] = useRegion();
   const [reading, setReading] = useState<ReadCounts | null>(null);
   const [budget, setBudget] = useState<BudgetStatus | null>(firstBudget);
+  const [dataBudget, setDataBudget] = useState<DataBudget | null>(firstDataBudget);
   // Every imported image still waiting, from the latest check, for the estimate (USE-56).
   const [importsWaiting, setImportsWaiting] = useState<number | null>(null);
   const clock = usePauseClock(serverNow);
   const paused = pausedNow(budget, clock.now);
-  // A pause is said once in a visit, the first time a check reports one.
+  // The image allowance, when it is what holds the images back (USE-166).
+  const hold = allowanceHold(dataBudget, paused, clock.now);
+  // A pause is said once in a visit, whatever its kind, the first time a check reports one.
   const announcedPause = useRef(false);
   const [confirm, setConfirm] = useState<null | { kind: "cancel" } | { kind: "leave"; href: string }>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -659,14 +666,13 @@ export function BatchView({ owner, started, gate, onImportMore, onOver, onGone, 
           setReading(result.counts);
           // Null for this check when it could not be read: no estimate until the next.
           setImportsWaiting(result.importsWaiting);
-          if (result.budget) {
-            setBudget(result.budget);
-            const now = Date.now();
-            const pausedAt = pausedNow(result.budget, now);
-            if (pausedAt && result.counts.pending > 0 && !announcedPause.current) {
-              announcedPause.current = true;
-              announce(pauseAnnouncement(result.budget, pausedAt, now));
-            }
+          // Null while nothing waits, when it says nothing anyway.
+          setDataBudget(result.dataBudget);
+          if (result.budget) setBudget(result.budget);
+          const said = result.counts.pending > 0 && !announcedPause.current ? pauseSaid(result.budget, result.dataBudget, Date.now()) : null;
+          if (said) {
+            announcedPause.current = true;
+            announce(said);
           }
           if (done && result.counts.pending === 0) {
             if (!allRead.current && result.counts.ready + result.counts.failed > 0) {
@@ -783,6 +789,7 @@ export function BatchView({ owner, started, gate, onImportMore, onOver, onGone, 
           saved={counts.saved}
           reading={reading}
           pause={budget && paused ? { budget, paused, now: clock.now, inBrowser: clock.inBrowser } : null}
+          allowance={hold ? { budgetBytes: hold.budgetBytes, time: clock.inBrowser ? allowanceTime(hold.resetsAt, clock.now) : null } : null}
           days={estimateDays(importsWaiting, budget?.importPace)}
         />
       ) : null}
@@ -1021,12 +1028,27 @@ export function Paragraph({ phase, counts }: { phase: Phase; counts: BatchCounts
   return text ? <p className="mt-3 text-body-sm text-muted">{text}</p> : null;
 }
 
+/**
+ * What a check's pause says, said once a visit whatever its kind, or null
+ * when nothing holds reading back. The image allowance (USE-166) ranks after
+ * "off" and "credit" and before every daily pause. Exported for tests.
+ */
+export function pauseSaid(budget: BudgetStatus | null, dataBudget: DataBudget | null, now: number): string | null {
+  const pausedAt = budget ? pausedNow(budget, now) : null;
+  const held = allowanceHold(dataBudget, pausedAt, now);
+  if (held) return importPausedSaid(allowanceTime(held.resetsAt, now));
+  return budget && pausedAt ? pauseAnnouncement(budget, pausedAt, now) : null;
+}
+
 /** Reading, under the paragraph of Finished and Cancelled: from the server's check. */
 type Pause = { budget: BudgetStatus; paused: NonNullable<BudgetStatus["paused"]>; now: number; inBrowser: boolean };
 
 /**
  * Exported for tests. `days`: how long every imported image still waiting
- * may take (USE-56), or null for no estimate.
+ * may take (USE-56), or null for no estimate. `allowance`: the image
+ * allowance holds the images back (USE-166), with the time it starts again,
+ * or null for the server's render; it wins over `pause`, which the caller
+ * has already ranked.
  */
 export function Reading({
   skipAi,
@@ -1034,6 +1056,7 @@ export function Reading({
   saved,
   reading,
   pause,
+  allowance = null,
   days = null,
 }: {
   skipAi: boolean;
@@ -1041,6 +1064,7 @@ export function Reading({
   saved: number;
   reading: ReadCounts | null;
   pause: Pause | null;
+  allowance?: { budgetBytes: number; time: string | null } | null;
   days?: number | null;
 }) {
   if (saved === 0) return null;
@@ -1073,7 +1097,10 @@ export function Reading({
           { label: "Couldn't read", value: reading?.failed ?? 0, danger: (reading?.failed ?? 0) > 0, icon: (reading?.failed ?? 0) > 0 ? <ErrorIcon /> : undefined },
         ]}
       />
-      {waiting > 0 && pause ? (
+      {waiting > 0 && allowance ? (
+        // While the image allowance holds them back (USE-166), keeping the screen open reads nothing faster.
+        <AllowanceNotice lines={importReadingNotice(allowance.budgetBytes, waiting, days !== null && days >= 1 ? days : null, allowance.time)} className="mt-3" />
+      ) : waiting > 0 && pause ? (
         // While a daily AI ceiling holds reading back, keeping the screen open reads nothing faster (USE-38).
         <PausedNotice budget={pause.budget} paused={pause.paused} now={pause.now} inBrowser={pause.inBrowser} where={{ place: "import", waiting, days }} className="mt-3" />
       ) : (

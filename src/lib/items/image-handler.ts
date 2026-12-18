@@ -23,11 +23,20 @@ import { unreadableLine } from "./unreadable";
 // Since USE-133 (decision 144, threat 239) storage sends no session a file,
 // so the file is read with the service key, in `read-own-image.ts` alone
 // (CLAUDE.md rule 2). The order below is what ties that read to one account,
-// and must not change: the request is counted with the caller's own client
-// first, so an account over its limits reads nothing (USE-116, and USE-166's
-// budget after it); the item is then read with the same client, so row-level
-// security decides whether it exists for them; and only a path that item
-// records, in the caller's own folder, is read.
+// and must not change:
+//   1. the request is counted with the caller's own client first
+//      (`takeImage({ rate: 1, sent: 0 })`), so an account over its limits or
+//      at its image allowance reads nothing (USE-116, USE-166); the item is
+//      then read with the same client, so row-level security decides whether
+//      it exists for them; and only a path that item records, in the
+//      caller's own folder, is read;
+//   2. a 304 returns with no further count: it sends no file, so it costs
+//      nothing against the allowance (the owner's decision of 17 December
+//      2026, USE-166);
+//   3. a file is counted against the allowance before a byte of it is
+//      taken: `takeImage({ rate: units - 1, sent: units })`, made even when
+//      the rate part is 0. Its sent units are counted even when the rate
+//      refuses it, because the file has started to leave storage.
 //
 // Since USE-140 the file is sealed with the account's own key, bound to the
 // item (decision 134). It is read whole, opened, and only then looked at: a
@@ -49,7 +58,7 @@ import { unreadableLine } from "./unreadable";
 // every thumbnail again.
 
 export type ImageDeps = Pick<ItemsDeps, "authenticate" | "log" | "sessionEnded"> & {
-  /** Count image units with the caller's own client (`take_image_request`). */
+  /** Count image units with the caller's own client (`take_image_units`). */
   takeImage: TakeImageRequest;
   /**
    * Read one of the caller's own files (with the service key in the app).
@@ -163,8 +172,9 @@ async function serve(request: Request, id: unknown, deps: ImageDeps): Promise<Re
     // No parameter is accepted, so none can come to name a user, a path or a size.
     if (new URL(request.url).search !== "") return refused(400, "unknown_parameter");
 
-    // The first database call: over the account's limits, nothing is read (USE-116).
-    const verdict = await deps.takeImage(who.supabase, 1);
+    // The first database call: over the account's limits or at its image
+    // allowance, nothing is read (USE-116, USE-166).
+    const verdict = await deps.takeImage(who.supabase, { rate: 1, sent: 0 });
     const turnedAway = refusedRequest(verdict);
     if (turnedAway) {
       log({ outcome: verdict.outcome });
@@ -187,16 +197,15 @@ async function serve(request: Request, id: unknown, deps: ImageDeps): Promise<Re
 
     body = read.body.getReader();
     if (read.length > MAX_IMAGE_BYTES) return refused(500, "server_error", "too_large", found);
-    // A larger file counts one more unit for each 256 KiB it has started, so
-    // the limit caps bytes as well as requests.
-    const extra = imageUnits(read.length) - 1;
-    if (extra > 0) {
-      const more = await deps.takeImage(who.supabase, extra);
-      const stopped = refusedRequest(more);
-      if (stopped) {
-        log({ itemId: item.id, kind: item.kind, outcome: more.outcome });
-        return stopped;
-      }
+    // A larger file counts one more rate unit for each 256 KiB it has
+    // started, so the limit caps bytes as well as requests, and all of its
+    // units count against the allowance. Always asked, even for one unit.
+    const units = imageUnits(read.length);
+    const more = await deps.takeImage(who.supabase, { rate: units - 1, sent: units });
+    const stopped = refusedRequest(more);
+    if (stopped) {
+      log({ itemId: item.id, kind: item.kind, outcome: more.outcome });
+      return stopped;
     }
 
     // The whole file before anything is sent: it is checked only at its end.

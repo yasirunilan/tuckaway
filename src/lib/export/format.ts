@@ -126,7 +126,9 @@ missing.json, in a part where images were left out
 { "part": n, "missing": [ item ids ] }: images planned for this part that are
 not in it, because their files didn't download completely, or are damaged or
 not in JPEG, PNG or WebP format, so any location, time or device details in
-them couldn't be removed. Those items are still in items.json.
+them couldn't be removed. Those items are still in items.json. When the
+image allowance ends an export early, the last part's missing.json also names
+the images it couldn't download and those of the parts that weren't built.
 
 bookmarks.html
 --------------

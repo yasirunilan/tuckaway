@@ -24,6 +24,14 @@ import { createZipWriter } from "./zip";
 // (USE-58); one whose whole file cannot be cleaned is left out at once, never
 // tried again, and named in missing.json too.
 //
+// The account's image allowance (USE-166) can end the export early: an image
+// refused for it stops every lane, no batch after it asks for links, and the
+// part being built is finished with the images that arrived and becomes the
+// last. Its missing.json names every image not exported because of it, in
+// that part and in every planned part after it, which isn't built. A part
+// after the first that would hold no image isn't built at all: the export
+// goes straight to Done.
+//
 // A reply for another account, or a refusal saying the session belongs to
 // another account, stops everything at once and drops every part held
 // (threat 119). A built part makes no request while it waits, so the session
@@ -59,7 +67,15 @@ export type PartCounts = { images: number; imagesTotal: number; bytes: number; b
 /** A built part, held until it is let go. `name` is the export's own file name, nothing more. */
 export type HeldFile = { url: string; name: string; bytes: number };
 
-type Running = { plan: ExportPlan; withImages: boolean; part: number; sent: Sent };
+/**
+ * The image allowance ended the export (USE-166). `resetsAt`: when images can
+ * be exported again. `notExported`: the planned images not downloaded because
+ * of it, in the last part built and in every part after it. `firstFile`: part
+ * 1's name, for Done when the last part held no image and wasn't built.
+ */
+export type Ended = { resetsAt: string; notExported: number; firstFile: string };
+
+type Running = { plan: ExportPlan; withImages: boolean; part: number; sent: Sent; ended?: Ended };
 
 export type ExportState =
   | { phase: "counting" }
@@ -74,7 +90,8 @@ export type ExportState =
   /** `failedIds`: could not be downloaded, and can be tried again. `notCleanIds`: cannot be cleaned, and never are. */
   | (Running & { phase: "part_ready"; file: HeldFile; counts: PartCounts; failedIds: string[]; notCleanIds: string[] })
   | (Running & { phase: "part_saved"; file: HeldFile })
-  | (Running & { phase: "done"; file: HeldFile })
+  /** `file` is null when the allowance ended the export before a part that would have held no image (USE-166). */
+  | (Running & { phase: "done"; file: HeldFile | null })
   | (Running & { phase: "stopped" })
   | (Running & { phase: "limit"; from: string | null })
   /**
@@ -250,12 +267,17 @@ export function createExportRun(deps: RunDeps): ExportRun {
   }
 
   /**
-   * Download `wanted` two at a time. Returns the ids that could not be
+   * Download `wanted` two at a time. `lost`: the ids that could not be
    * downloaded; those whose files cannot be cleaned go into `partNotClean`,
-   * and are not tried again.
+   * and are not tried again. `budget`: when the account's image allowance
+   * refused an image (USE-166), the time it starts again. Nothing more is
+   * then asked for: the images not yet downloaded are neither lost nor tried
+   * again, and the ones that had failed are not tried again either.
    */
-  async function downloadAll(run: Running, wanted: readonly { id: string; bytes: number }[], signal: AbortSignal): Promise<string[]> {
+  async function downloadAll(run: Running, wanted: readonly { id: string; bytes: number }[], signal: AbortSignal): Promise<{ lost: string[]; budget: string | null }> {
     const lost: string[] = [];
+    // Refused for the allowance: no lane takes another image, and no later batch asks for links.
+    let budget: string | null = null;
     let pending: { id: string; bytes: number }[] = [...wanted];
     let round = 0;
     while (pending.length > 0) {
@@ -271,12 +293,16 @@ export function createExportRun(deps: RunDeps): ExportRun {
         let forTheDay: SlowDown | null = null;
         const lane = async () => {
           for (;;) {
-            const image = forTheDay ? undefined : batch[index++];
+            const image = forTheDay || budget ? undefined : batch[index++];
             if (!image) return;
             const link = links.get(image.id);
             // An id with no link is no longer one of the owner's images, or its file is gone.
             const got: Downloaded | DownloadFailure = link ? await deps.download(link, image.bytes, signal) : "failed";
             if (signal.aborted) throw new Stop("aborted");
+            if (typeof got === "object" && "dataBudget" in got) {
+              budget = got.dataBudget.resetsAt;
+              return;
+            }
             if (typeof got === "object" && "slowDown" in got) {
               // Too many image requests. For a minute the build waits it out
               // and spends no try; for the day it stops, as for every other call.
@@ -303,6 +329,7 @@ export function createExportRun(deps: RunDeps): ExportRun {
         };
         await Promise.all(Array.from({ length: LANES }, lane));
         if (forTheDay) throw new Stop("slowed", null, forTheDay, "images");
+        if (budget) return { lost: [...lost, ...failed.map((image) => image.id)], budget };
       }
       if (deferred.length > 0) await untilOnline(signal);
       if (failed.length > 0) {
@@ -318,7 +345,7 @@ export function createExportRun(deps: RunDeps): ExportRun {
       }
       pending = [...deferred, ...failed];
     }
-    return lost;
+    return { lost, budget: null };
   }
 
   /** Every item page, so items.json and the bookmarks are whole before part 1 is written. */
@@ -334,7 +361,8 @@ export function createExportRun(deps: RunDeps): ExportRun {
     }
   }
 
-  function placeOf(plan: ExportPlan, withImages: boolean): (row: ExportRow) => ImagePlace | null {
+  /** `notExported`: images the allowance kept out (USE-166), marked as missing an image. */
+  function placeOf(plan: ExportPlan, withImages: boolean, notExported: ReadonlySet<string>): (row: ExportRow) => ImagePlace | null {
     const where = new Map<string, { part: number; bytes: number }>();
     for (const part of plan.parts) for (const image of part.images) where.set(image.id, { part: part.number, bytes: image.bytes });
     const missing = new Set(plan.missingIds);
@@ -342,18 +370,22 @@ export function createExportRun(deps: RunDeps): ExportRun {
       if (row.kind !== "image") return null;
       if (!withImages) return { part: null, bytes: null, missing: false, leftOut: true };
       const found = where.get(row.id);
-      if (found && !missing.has(row.id)) return { part: found.part, bytes: found.bytes, missing: false, leftOut: false };
+      if (found && !missing.has(row.id) && !notExported.has(row.id)) return { part: found.part, bytes: found.bytes, missing: false, leftOut: false };
       return { part: null, bytes: null, missing: true, leftOut: false };
     };
   }
 
-  /** `left`: the part's images that are not in it, whatever the reason. */
-  function writePart(run: Running, left: readonly string[]): HeldFile {
+  /**
+   * `left`: the part's images that are not in it, whatever the reason, and
+   * when the allowance ended the export, every later part's too.
+   * `notExported`: those the allowance kept out.
+   */
+  function writePart(run: Running, left: readonly string[], notExported: ReadonlySet<string>): HeldFile {
     const { plan, part } = run;
     const zip = createZipWriter(new Date(startedAt));
     const parts = run.withImages ? plan.parts.length : 1;
     if (part === 1 && records) {
-      const place = placeOf(plan, run.withImages);
+      const place = placeOf(plan, run.withImages, notExported);
       const list: ExportRecord[] = records.map((row) => toExportRecord(row, place(row)));
       zip.addText("README.txt", readmeText());
       zip.addText("items.json", itemsJson({ exportedAt: new Date(startedAt).toISOString(), parts, imagesIncluded: run.withImages }, list));
@@ -426,13 +458,30 @@ export function createExportRun(deps: RunDeps): ExportRun {
     try {
       if (run.part === 1 && !records) records = await gather(run, signal);
       if (state.phase === "building") set({ ...state, gathered: null });
-      const failedIds = await downloadAll(run, wanted, signal);
+      const { lost: failedIds, budget } = await downloadAll(run, wanted, signal);
       if (signal.aborted) return;
       // In the plan's order, as missing.json names them.
       const notCleanIds = inPart.filter((image) => partNotClean.has(image.id)).map((image) => image.id);
-      const file = writePart(run, [...failedIds, ...notCleanIds]);
+      let ended: Ended | undefined;
+      let notExportedIds: string[] = [];
+      if (budget) {
+        // Everything of this part that did not arrive, failed or can't be
+        // cleaned, and every image of the parts after it.
+        const failedSet = new Set(failedIds);
+        const here = inPart.filter((image) => !partImages.has(image.id) && !partNotClean.has(image.id) && !failedSet.has(image.id)).map((image) => image.id);
+        const later = run.plan.parts.filter((part) => part.number > run.part).flatMap((part) => part.images.map((image) => image.id));
+        notExportedIds = [...here, ...later];
+        ended = { resetsAt: budget, notExported: notExportedIds.length, firstFile: partFileName(localDate(startedAt), 1, run.plan.parts.length) };
+        // A part after the first with no image in it isn't built: the export is done.
+        if (run.part > 1 && !inPart.some((image) => partImages.has(image.id))) {
+          letGo();
+          return set({ ...run, ended, phase: "done", file: null });
+        }
+      }
+      const endedRun: Running = ended ? { ...run, ended } : run;
+      const file = writePart(endedRun, [...failedIds, ...notCleanIds, ...notExportedIds], new Set(notExportedIds));
       held = file;
-      set({ ...run, phase: "part_ready", file, counts: { ...counts(), failed: failedIds.length }, failedIds, notCleanIds });
+      set({ ...endedRun, phase: "part_ready", file, counts: { ...counts(), failed: failedIds.length }, failedIds, notCleanIds });
     } catch (error) {
       if (signal.aborted && !(error instanceof Stop && error.reason !== "aborted")) return;
       stopWith(run, error instanceof Stop ? error : new Stop("server"));
@@ -442,7 +491,9 @@ export function createExportRun(deps: RunDeps): ExportRun {
   }
 
   function runOf(current: ExportState): Running | null {
-    return "plan" in current && "part" in current ? { plan: current.plan, withImages: current.withImages, part: current.part, sent: current.sent } : null;
+    if (!("plan" in current && "part" in current)) return null;
+    const run: Running = { plan: current.plan, withImages: current.withImages, part: current.part, sent: current.sent };
+    return current.ended ? { ...run, ended: current.ended } : run;
   }
 
   function count() {
@@ -522,7 +573,8 @@ export function createExportRun(deps: RunDeps): ExportRun {
         unreadable: run.sent.unreadable + (run.part === 1 && records ? records.filter((row) => row.unreadable).length : 0),
       };
       if (run.part === 1) records = null;
-      const last = !run.withImages || run.part >= run.plan.parts.length;
+      // Once the allowance ended the export, the part just saved is the last.
+      const last = !run.withImages || run.part >= run.plan.parts.length || run.ended !== undefined;
       set({ ...run, sent, phase: last ? "done" : "part_saved", file });
     },
     next() {

@@ -10,7 +10,7 @@ import { slowDownResponse } from "@/lib/limits/requests";
 import { captureItem, storeUpload } from "./capture";
 import { CaptureRefused, type CaptureContext, type LimitReached } from "./context";
 import type { CaptureLogger } from "./log";
-import { MAX_FILE_BYTES, parseCapture, parseUploadTarget, VALIDATION_MESSAGES, type Parsed } from "./schema";
+import { MAX_FILE_BYTES, parseCapture, parseUploadTarget, VALIDATION_MESSAGES, type CaptureInput, type Parsed } from "./schema";
 
 /**
  * The largest valid request, written the longest way JSON allows, with room
@@ -201,10 +201,22 @@ async function check<T>(request: Request, deps: CaptureDeps, parse: (body: unkno
  * The reply to a save. A session is told whether the item was stored as
  * "don't analyze", so the page draws it as it is. A token's reply never says:
  * it would tell the holder the owner's setting (threat 101).
+ *
+ * A session that saved an image to be read, while its image allowance is
+ * reached, is also told when it will be read (`imageWaitsUntil`, USE-166),
+ * for the share page's line. Not for an imported image: its import says so,
+ * and hundreds of confirms would read it hundreds of times. A token's reply
+ * never says, and a token's request never reads the allowance: that would
+ * be a new use of the service key (CLAUDE.md rule 2).
  */
-function savedBody(ctx: CaptureContext, result: { id: string; skipAi: boolean | null }): Record<string, unknown> {
+async function savedBody(ctx: CaptureContext, input: CaptureInput, result: { id: string; skipAi: boolean | null }): Promise<Record<string, unknown>> {
   const body: Record<string, unknown> = { id: result.id, status: "saved" };
-  if (ctx.auth === "session" && result.skipAi !== null) body.skipAi = result.skipAi;
+  if (ctx.auth !== "session") return body;
+  if (result.skipAi !== null) body.skipAi = result.skipAi;
+  if (input.kind === "image" && input.importId === undefined && result.skipAi === false && ctx.dataBudget) {
+    const allowance = await ctx.dataBudget();
+    if (allowance?.reached) body.imageWaitsUntil = allowance.resetsAt;
+  }
   return body;
 }
 
@@ -271,10 +283,10 @@ export async function handleCaptureRequest(request: Request, deps: CaptureDeps):
 
     switch (result.outcome) {
       case "created":
-        return answer(reply(201, savedBody(ctx, result)), !imported);
+        return answer(reply(201, await savedBody(ctx, input, result)), !imported);
       case "duplicate":
         // A repeat of a request that was already saved. The first one stands.
-        return answer(reply(200, savedBody(ctx, result)));
+        return answer(reply(200, await savedBody(ctx, input, result)));
       case "conflict":
         return answer(refuse(409, "id_conflict"));
       case "unknown_import":

@@ -10,6 +10,9 @@ import type { Enricher, FileEnrichContext } from "./types";
 /** The largest file the worker loads. The same as the bucket's own limit. */
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 
+/** An image job held at its owner's image allowance (USE-166). */
+export const dataBudgetHeld = () => new EnrichError("data_budget", true, { giveBackAttempt: true, notBeforeSeconds: 0, nextUtcDay: true });
+
 /** The title of an image when the model gave none and the owner wrote no note. */
 export const FALLBACK_IMAGE_TITLE = "Saved image";
 
@@ -52,6 +55,11 @@ export const enrichImage: Enricher<FileEnrichContext> = async (item, { readFile 
   // The file won't open with the account's key (USE-140): the same code and
   // permanence as a link or a note that won't open. No model is asked.
   if (file.status === "unreadable") throw new EnrichError("unreadable", false);
+  // The owner is at their image allowance (USE-166): nothing was read and no
+  // model is asked. The job goes back with its attempt and waits for the
+  // next UTC day, so a raised allowance reaches it then; until the cycle
+  // turns it is checked once a day.
+  if (file.status === "over_budget") throw dataBudgetHeld();
 
   const image = checkImage(file.data);
   if (image.status === "not_an_image") throw new EnrichError("not_an_image", false);

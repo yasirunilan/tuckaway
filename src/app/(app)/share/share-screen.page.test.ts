@@ -137,3 +137,39 @@ describe("the share page's preview, left and shown again", () => {
     expect(new Set(revoked).size).toBe(revoked.length);
   });
 });
+
+// USE-166: an image saved while the account's image allowance is reached
+// (docs/DESIGN.md, "Image allowance (USE-166)", section 7).
+describe("the share page's saved image while the image allowance is reached", () => {
+  const LINE = /^Your image allowance for this month is reached, so this image is read after .+ on 24 December\.$/;
+  const saved = async (result: ShareSaveResult) => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await drawn();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await until(() => saving.answers.length === 1);
+    await act(async () => saving.answers[0](result));
+    await until(() => screen.queryByRole("heading", { level: 1, name: "Saved to Tuckaway" }) !== null);
+  };
+
+  it("says when it will be read, under the privacy line, and stops the row's spinner", async () => {
+    await saved({ outcome: "saved", skipAi: false, imageWaitsUntil: "2026-12-24T00:00:00.000Z" });
+    const line = screen.getByText(LINE);
+    const privacy = screen.getByText(/It will be sent to an AI provider/);
+    expect(privacy.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(line.closest("[role=status], [role=alert], [aria-live]")).toBeNull();
+    expect(document.querySelector("ul .animate-spin")).toBeNull();
+    // "Saved." is announced as before.
+    expect(screen.getByText("Saved.")).toBeTruthy();
+  });
+
+  it("says nothing more when the reply gives no time, or the image is not analyzed", async () => {
+    await saved({ outcome: "saved", skipAi: false });
+    expect(screen.queryByText(/image allowance/)).toBeNull();
+    expect(document.querySelector("ul .animate-spin")).not.toBeNull();
+  });
+
+  it("says nothing for an image stored as not analyzed, whatever the reply says", async () => {
+    await saved({ outcome: "saved", skipAi: true, imageWaitsUntil: "2026-12-24T00:00:00.000Z" });
+    expect(screen.queryByText(/image allowance/)).toBeNull();
+  });
+});

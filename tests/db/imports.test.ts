@@ -257,6 +257,8 @@ describe("imports between accounts", () => {
       budget: { spentUsd: 0, ceilingUsd: 0.1, paused: null, resumesAt: null, importPace: { today: 50, perDay: 50, basis: "typical" } },
       importsWaiting: 2,
       skipAi: false,
+      // USE-166: the owner's own image allowance, read with their session while items wait.
+      dataBudget: { usedBytes: 0, budgetBytes: 300_000_000, resetsAt: expect.any(String), reached: false },
     });
     expect(runs.count).toBe(1);
   });
@@ -288,12 +290,36 @@ describe("imports between accounts", () => {
       },
       importsWaiting: 1,
       skipAi: false,
+      // USE-166: the owner's own image allowance, read with their session while items wait.
+      dataBudget: { usedBytes: 0, budgetBytes: 300_000_000, resetsAt: expect.any(String), reached: false },
     });
     expect(runs.count).toBe(0);
 
     const open = await checkImport(b, theirs);
     expect((await open.json()).budget).toEqual({ spentUsd: 0, ceilingUsd: 0.1, paused: null, resumesAt: null, importPace: { today: 50, perDay: 50, basis: "typical" } });
     expect(runs.count).toBe(1);
+  });
+
+  // USE-166: images wait while the owner is at their image allowance, so the check starts no run for them.
+  it("4c. starts no run while the owner is at their image allowance, and says until when; the other account is not stopped", async () => {
+    const mine = await newImport(a);
+    await addImported(a, mine, 1);
+    const theirs = await newImport(b);
+    await addImported(b, theirs, 1);
+    await sql`insert into private.request_counts (user_id, kind, minute_start, minute_count, day, day_count, month_start, month_units, month_read_bytes)
+              values (${a.id}, 'image', now(), 0, (now() at time zone 'utc')::date, 0, private.capacity_count_start((now() at time zone 'utc')::date), 0,
+                      (select account_budget_mb::bigint * 1000000 from private.capacity))
+              on conflict (user_id, kind) do update set month_start = excluded.month_start, month_units = 0, month_read_bytes = excluded.month_read_bytes`;
+    try {
+      const held = await (await checkImport(a, mine)).json();
+      expect(held.dataBudget).toMatchObject({ reached: true, resetsAt: expect.any(String) });
+      expect(runs.count).toBe(0);
+      const open = await (await checkImport(b, theirs)).json();
+      expect(open.dataBudget).toMatchObject({ usedBytes: 0, reached: false });
+      expect(runs.count).toBe(1);
+    } finally {
+      await sql`delete from private.request_counts where user_id = ${a.id} and kind = 'image'`;
+    }
   });
 
   it("5. answers 409 to an import id that is another account's, and nothing else", async () => {
