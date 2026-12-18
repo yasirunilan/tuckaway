@@ -61,6 +61,7 @@ The project's privacy policy, terms of use and public deletion page are static p
 
 - **In this repository,** `pnpm check` runs `tests/companies.test.ts`. It reads that table and fails if a company the test knows is missing from it, if the threat model names a known company elsewhere but neither in the table nor in its list of companies that receive nothing, or if the closing sentence about the policy is gone. A new company means a new row in the table and a new name in the test.
 - **Against the published policy,** no test can compare them, because the site lives in another repository with no CI. That cross-check is QA's written check, recorded on the issue that changes either: every company in the threat model's table is in the policy's "Who else receives your data" with what it receives, every row of the policy's table is in the threat model's, and the companies that receive nothing match the policy's sentences about them.
+- **In the app's settings,** whenever either page's "Last changed" date moves, set `TERMS_VERSION` on Vercel to the later of the two dates and redeploy. See "The privacy policy and terms links (USE-169)".
 - **The website's own promise,** "no analytics, no cookie, no script" (threat 242), holds from the merge of tuckaway-site#4 and the owner's Web Analytics step, and only while Vercel's Web Analytics, Attack Challenge Mode and any firewall challenge rule stay off for `tuckaway-site`. Change the policy first if any of them is turned on.
 
 ## Documentation
@@ -512,7 +513,7 @@ Anyone who can deploy code to the Vercel project can read the key (threat 209), 
 | `AI_GATEWAY_ONLY_PROVIDERS`, `AI_GATEWAY_ZERO_DATA_RETENTION` | No | Production | Only with `gateway`. See "Where saved content goes". Zero data retention needs a paid Vercel account: on free credits leave it blank, or every call is refused and items wait. For the project's own deployment, decided by the owner on 6 December 2026: `AI_GATEWAY_ZERO_DATA_RETENTION=true`, and an `AI_GATEWAY_ONLY_PROVIDERS` list that includes a company offering zero data retention for each model (`azure` for the embedding model). Recommended by the USE-39 live check: `AI_GATEWAY_ONLY_PROVIDERS=anthropic,azure` |
 | `AI_DAILY_CEILING_PER_USER_USD`, `AI_DAILY_CEILING_APP_USD`, `AI_DESCRIBE_INPUT_PRICE_PER_MTOK`, `AI_DESCRIBE_OUTPUT_PRICE_PER_MTOK`, `AI_EMBED_PRICE_PER_MTOK` | No | Production | Blank for $0.10 a user a day, $1.00 a day for the whole app, and the default prices of the default models. The ceilings take up to 4 decimal places. Another model needs its prices. See "The daily AI ceiling" |
 | `SIGN_UPS` | No | Production, optional | Blank keeps sign-ups closed. Exactly `open` opens them, together with the three below; anything else stays closed. Redeploy after a change. See "Opening and closing sign-ups" (USE-106) |
-| `TERMS_URL`, `PRIVACY_URL`, `TERMS_VERSION` | No | Production, optional | Needed only with `SIGN_UPS=open`: the `https` addresses of the terms of use and the privacy policy, and the date of their versions as `YYYY-MM-DD`, which each new account records. Without all three valid, sign-ups stay closed |
+| `TERMS_URL`, `PRIVACY_URL`, `TERMS_VERSION` | No | Production | The `https` addresses of the terms of use and the privacy policy, and the date of their versions as `YYYY-MM-DD`, which each new account records. The two addresses are linked on the sign-in page and in Settings whatever `SIGN_UPS` says, each only when set (USE-169). `SIGN_UPS=open` also needs all three valid, or sign-ups stay closed. Redeploy after a change. See "The privacy policy and terms links (USE-169)" |
 | `TURNSTILE_SITE_KEY` | No: shown to every visitor by Cloudflare's widget | Production only | The site key of your Cloudflare Turnstile widget (USE-103). Read by the server, not built into the scripts. Redeploy after a change. Any value that is not a site key counts as unset, and the log says so once. See "The security check (USE-103)" for the order |
 | `TURNSTILE_SECRET_KEY` | **Yes** | Production only | The same widget's secret key. Sensitive. Read by the create-account step only, to ask Cloudflare about its token. Without it every sign-up is refused, and the log says `bot check refused: no_secret`. Cloudflare's published test secrets are refused in Production |
 | `BOT_CHECK` | No | Never on Vercel | Leave it unset. Only `off` means anything: it switches the create-account step's own check off, for running off-host without Cloudflare (see "The security check (USE-103)"). On Vercel Production it refuses every sign-up instead (`bot check refused: off_in_production`) |
@@ -717,6 +718,24 @@ The count is kept in the database, one row for each account and kind (`private.r
 The numbers are Vercel settings, not database numbers, because only the app's own server spends the allowance: a person who calls the database's counting function with larger numbers changes only that answer, to themselves. Change one by setting it on Vercel, as `<per minute>/<per day>`, and redeploying.
 
 **What they do not cover.** A refused request still counts as an invocation. Page loads and the proxy are not counted. Requests straight to the database API, or reads of its own files straight from storage, with an account's own session load Supabase, not Vercel. 30 accounts working together at their limits could still use up the month's allowance. For any of these, stop the account.
+
+### The privacy policy and terms links (USE-169)
+
+The sign-in page links to the privacy policy and the terms of use under its padlock line, and Settings links to them at its foot, after "Delete account". Each link opens the page in a new tab. The addresses are not in the code: they are the settings `PRIVACY_URL` and `TERMS_URL`. Each shows only when it is set to an `https` address, whatever `SIGN_UPS` says, and with neither set there is no link at all. The create-account step uses the same two addresses for its own links, and `TERMS_VERSION` for the version each new account agrees to. Setting them opens nothing: sign-ups stay closed until `SIGN_UPS=open` (see "Opening and closing sign-ups").
+
+**Setting them, for the project's own deployment.** In Vercel, open the project `tuckaway`, then Settings > Environment Variables. Add these three, for **Production** only, as plain settings (not Sensitive):
+
+| Setting | Value |
+|---|---|
+| `PRIVACY_URL` | `https://usetuckaway.com/privacy` |
+| `TERMS_URL` | `https://usetuckaway.com/terms` |
+| `TERMS_VERSION` | The later of the two pages' "Last changed" dates, written `YYYY-MM-DD`. Read each date at the foot of its page on usetuckaway.com |
+
+Then redeploy: Deployments > the latest Production deployment > Redeploy. A running deployment keeps the values it was built with, so nothing changes until the redeploy finishes. To check, open the app's sign-in page in a private window: "Privacy policy" and "Terms of use" are under the padlock line, and each opens its page in a new tab. Settings shows them under a line after "Delete account".
+
+**`TERMS_VERSION` moves whenever either page's date changes.** Whenever the "Last changed" date of the privacy policy or the terms moves, set `TERMS_VERSION` to the later of the two pages' dates again, and redeploy. Each new account records the version it agreed to, so a date left behind would record that it agreed to the older text. Accounts made before the change keep the version they agreed to; nothing asks them to agree again. A value that is not a real `YYYY-MM-DD` date keeps sign-ups closed while `SIGN_UPS=open`, and the server log says so once.
+
+A value that is not an `https` address, or has a user name or spaces around it, counts as unset: that link doesn't show. Nothing is logged for it.
 
 ### Opening and closing sign-ups
 
@@ -1220,6 +1239,16 @@ Do these after the first deployment and after any change to the settings. Use on
 Newest first.
 
 **Catching up an older copy.** If your copy is several versions behind, apply the notes oldest first, from the bottom of this section up. Some notes say to deploy first and others to push first, and a push from `main` lists every migration your project lacks at once, so read each note before you push.
+
+### USE-169: the app links to the privacy policy and the terms
+
+No migration. **Merge first, then set the three settings and redeploy.** Until the settings are set, the app shows no link, as before.
+
+1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
+2. **Set `PRIVACY_URL`, `TERMS_URL` and `TERMS_VERSION`** on Vercel project `tuckaway`, Production, and redeploy, as "The privacy policy and terms links (USE-169)" says: `https://usetuckaway.com/privacy`, `https://usetuckaway.com/terms`, and the later of the two pages' "Last changed" dates.
+3. **Check it took:** the sign-in page shows "Privacy policy" and "Terms of use" under the padlock line, and Settings shows them after "Delete account".
+
+From then on, move `TERMS_VERSION` whenever either page's "Last changed" date changes, and redeploy.
 
 ### USE-170 and USE-165: the code in the email copies as the code, and the email warns not to give it to anyone
 

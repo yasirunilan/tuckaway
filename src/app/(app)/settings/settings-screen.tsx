@@ -4,9 +4,11 @@ import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, 
 
 import { Button, FOCUS } from "@/components/button";
 import { BlockedIcon, InfoIcon, PlusIcon } from "@/components/icons";
+import { hasPolicyLink, NO_POLICY_LINKS, PolicyLinksLine } from "@/components/policy-link";
 import { signOut } from "@/lib/auth/actions";
 import { initialSecondStepScreen, secondStepReducer, type SecondStepScreen } from "@/lib/auth/second-step-screen";
 import type { SecondStepStatus } from "@/lib/auth/second-step-state";
+import type { PolicyLinks } from "@/lib/auth/sign-up-settings";
 import { activeTokenCount } from "@/lib/auth/sign-out-everywhere";
 import { clearAllImportRecords } from "@/lib/import/manifest";
 import { markSignedOut } from "@/lib/import/writer";
@@ -48,7 +50,8 @@ import { TokenSheet } from "./token-sheet";
 // "Save from other apps" (see ../install-guidance.tsx), the capture-token
 // section, the "Sign-in" section (./second-step.tsx, USE-49) and the account
 // section. The wording and measurements are in docs/DESIGN.md,
-// "Settings and capture tokens". The rules for the token section are in
+// "Settings and capture tokens", and the footer's links in "Policy links
+// (USE-169)". The rules for the token section are in
 // src/lib/tokens/screen.ts; this draws them and makes the calls.
 //
 // A label is text the owner typed, so it is drawn only as a text node inside
@@ -136,6 +139,20 @@ function Account({ email, everywhere }: { email: ReactNode; everywhere: ReactNod
   );
 }
 
+/**
+ * The footer after "Delete account": a hairline, then the links to the
+ * privacy policy and the terms (USE-169). No heading: it is not a setting,
+ * and each link says where it goes. Nothing at all when neither is set.
+ */
+function PolicyFooter({ links }: { links: PolicyLinks }) {
+  if (!hasPolicyLink(links)) return null;
+  return (
+    <div className="mt-10 border-t border-border">
+      <PolicyLinksLine links={links} className="mt-2 px-4 md:px-0" />
+    </div>
+  );
+}
+
 /** "See your capture tokens": the token section's heading comes to the top of the screen and takes focus. */
 function showTokens() {
   const heading = document.getElementById("tokens-heading");
@@ -143,8 +160,8 @@ function showTokens() {
   heading?.focus({ preventScroll: true });
 }
 
-/** While the page is read: the fixed text, then stand-ins. "Sign out" already works. */
-export function SettingsLoading() {
+/** While the page is read: the fixed text, then stand-ins. "Sign out" already works, and so do the policy links. */
+export function SettingsLoading({ policyLinks = NO_POLICY_LINKS }: { policyLinks?: PolicyLinks }) {
   return (
     <>
       <PageHeading />
@@ -177,6 +194,7 @@ export function SettingsLoading() {
       </section>
       <SecondStepLoading headingClassName={SECTION_LABEL} />
       <Account email={<span aria-hidden="true" className="block h-3.5 w-3/5 bg-sunken" />} everywhere={<SignOutEverywhereLoading />} />
+      <PolicyFooter links={policyLinks} />
     </>
   );
 }
@@ -202,6 +220,8 @@ type SettingsScreenProps = {
   budget?: BudgetStatus | null;
   /** The image allowance as the server saw it (USE-166). Null when it could not be read: no row and no notice. */
   dataBudget?: DataBudget | null;
+  /** The policy pages' addresses (USE-169), from the deployment's settings. Nothing about the account. */
+  policyLinks?: PolicyLinks;
   /** For tests: the state to start from. In the app it always starts from `initial`. */
   state?: TokenScreenState;
   /** For tests: the "New items" section's state to start from. */
@@ -243,6 +263,7 @@ function Settings({
   limits,
   budget = null,
   dataBudget = null,
+  policyLinks = NO_POLICY_LINKS,
   state,
   skipAiState,
   everywhereState,
@@ -433,6 +454,8 @@ function Settings({
           />
         }
       />
+
+      <PolicyFooter links={policyLinks} />
 
       {/* "Token revoked." is read out from here. It never holds a label or a token. */}
       <p role="status" className="sr-only">

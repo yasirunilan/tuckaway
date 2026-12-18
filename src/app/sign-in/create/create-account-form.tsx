@@ -2,9 +2,10 @@
 
 import { useActionState, useEffect, useRef, useState } from "react";
 
-import { Button, FOCUS } from "@/components/button";
+import { Button } from "@/components/button";
 import { Checkbox } from "@/components/checkbox";
-import { ExternalLinkIcon, InfoIcon, PadlockIcon } from "@/components/icons";
+import { InfoIcon, PadlockIcon } from "@/components/icons";
+import { PolicyLink } from "@/components/policy-link";
 import { useSecurityCheck } from "@/components/security-check";
 import { TextField } from "@/components/text-field";
 import { refusedAnswer, type RefusedAnswer } from "@/lib/auth/check-answers";
@@ -263,10 +264,15 @@ export function CreateAccountForm({
           className="mt-5"
         />
         {/* Outside the box's label, so a tap meant for the box never opens a page. */}
+        {/* Each opens in a new tab, so the typed address and the tick are still there on return. */}
         {/* In px, as the box and its gap are, so the links line up with the box's text at 200% text too. */}
         <p className={`${agreeError ? "mt-2" : "mt-1"} flex flex-wrap gap-x-4 pl-[36px]`}>
-          <PolicyLink href={termsUrl}>Terms of use</PolicyLink>
-          <PolicyLink href={privacyUrl}>Privacy policy</PolicyLink>
+          <PolicyLink href={termsUrl} tone="accent">
+            Terms of use
+          </PolicyLink>
+          <PolicyLink href={privacyUrl} tone="accent">
+            Privacy policy
+          </PolicyLink>
         </p>
       </form>
       {/* The security check, 16px below the links, only while Cloudflare shows its box (USE-103). */}
@@ -283,24 +289,5 @@ export function CreateAccountForm({
         </p>
       </div>
     </>
-  );
-}
-
-// Opens in a new tab, so the typed address and the tick are still there on return.
-function PolicyLink({ href, children }: { href: string; children: string }) {
-  return (
-    <a
-      href={href}
-      target="_blank"
-      rel="noopener noreferrer"
-      className={`inline-flex min-h-11 items-center text-label font-medium text-accent underline underline-offset-2 ${FOCUS}`}
-    >
-      {/* One run of text, so when the words wrap the icon follows the last word, not the column's edge. */}
-      <span>
-        {children}
-        <span className="sr-only"> (opens in a new tab)</span>
-        <ExternalLinkIcon className="ml-1 inline-block align-[-3px]" />
-      </span>
-    </a>
   );
 }

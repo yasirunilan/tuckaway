@@ -18,6 +18,8 @@ The state for an item whose saved text won't open is designed for USE-136 (11 De
 
 The image allowance (USE-166) is designed (17 December 2026), see [Image allowance (USE-166)](#image-allowance-use-166).
 
+Links to the privacy policy and the terms on the sign-in email step and at the foot of Settings (USE-169, 18 December 2026), see [Policy links (USE-169)](#policy-links-use-169).
+
 ## How to use this file
 
 - Designs are made in Google Stitch. Stitch output is a reference for layout and style only.
@@ -676,6 +678,7 @@ At its own address, suggested `/sign-in/create`, inside the sign-in layout. It i
 * **"Sign in"** goes back to the sign-in email step, with `next` kept.
 * **Return in the email field** does the same as "Send code".
 * **"Send code" is always enabled.** It checks the field and the box in the browser first. A disabled button would not say why, as on the token sheet.
+* **USE-169:** this links line is unchanged. It uses the shared `PolicyLink` in `accent`, with "Terms of use" first; see [Policy links (USE-169)](#policy-links-use-169).
 
 ### 3. Checkbox (new component)
 
@@ -6106,6 +6109,89 @@ A fourth row after "Space for images". It uses the same summary-row component, i
 
 - The allowance (300 MB), the free 304, export finishing without the pictures, and the clean copy waiting: the owner, 17 December 2026 (comment aa6072de).
 - The words, the placeholder, no home warning, the unchanged add sheet and token reply: the designer, 17 December 2026. Owner points 1 (no home warning) and 2 ("a month", not "billing month") are open to the owner.
+
+## Policy links (USE-169)
+
+*Designer, 18 December 2026* (the comment a4743c4c on USE-169), against main at `c279121`. No Stitch render: the change is one line of links in two places, built from parts the app already has. Copy in quotes is exact. The owner's three open points went ahead as recommended (logged as defaults by the coordinator, 18 December 2026): quiet `muted` links, a footer in Settings, and no link to the public delete-account page.
+
+### Decisions (USE-169)
+
+1. **The links show on the sign-in email step and at the foot of Settings.** On sign-in they go under the padlock line ("Private by default…"), because the privacy policy explains that promise. In Settings they go in a footer after "Delete account".
+2. **They open in a new tab, as the create step's links already do.** The public pages have no way back into the app, and an installed app on a phone has no back button. A new tab also keeps the typed address on sign-in. On Android the installed app opens the page in the browser, over the app. For the TWA later, leave usetuckaway.com out of its trusted origins, so the pages open in the browser's own view with its close button; check this on the device when the TWA is built.
+3. **Order: "Privacy policy", then "Terms of use"**, as in the public site's footer. The create step keeps "Terms of use" first, matching the order of its box's words.
+4. **Quiet, not accent.** Here the links are for reference, so they are `muted`, as "Settings" and "Back" are. On the create step they belong to a choice, so they stay `accent`.
+5. **No link to usetuckaway.com/delete-account** from Settings or sign-in. That page only sends people to Settings. The privacy policy links it for anyone who can't sign in, and the Play listing uses it as its web link.
+6. **The create-account step's words don't change.** Only its addresses become the live ones, which is the owner's setting.
+
+### The link (one part, used in both places)
+
+`PolicyLink` in `src/components/policy-link.tsx`, the create step's link with a colour option, so the two can't drift apart.
+
+| Part | Spec |
+| -- | -- |
+| Element | `<a href={url} target="_blank" rel="noopener noreferrer">` |
+| Text | `label` (14px) weight 500, underlined (offset 2px), **`muted`** here (`accent` on the create step) |
+| Icon | 16px external-link icon after the last word, `ml-1`, the text's colour, `aria-hidden` |
+| Name | Its words, then " (opens in a new tab)" as visually hidden text: "Privacy policy (opens in a new tab)" and "Terms of use (opens in a new tab)" |
+| Target | At least 44px tall (`min-h-11`), as wide as its words and icon |
+| Focus | The usual 2px `accent` outline with a 2px offset, for keyboard focus |
+| Line | `flex flex-wrap`, 16px between links (`gap-x-4`), no gap between rows: each link is already 44px tall. No "·" is drawn |
+| Contrast | `muted` on `background`: 5.6 to 1 light, 6.9 dark. The underline means colour isn't the only sign it's a link |
+
+### 1. Sign-in, email step
+
+| Element | Measurement | Text |
+| -- | -- | -- |
+| Padlock line | Unchanged, 32px below the "New to Tuckaway?" line (or below "Send code" / Google) | Private by default. Nobody else using Tuckaway can see what you save. |
+| **Links line** | **8px below the padlock line** (`mt-2`). Starts at the column's left edge, not indented under the padlock text. The page's 40px bottom padding follows | Privacy policy · Terms of use |
+
+* Only on the email step. The code step, the app-code step, the create step (it has its own links) and the closed and full views don't get this line.
+* **Tab order:** after "Create an account" (or after "Send code" / "Continue with Google" when that line isn't shown). These are the last two stops on the page.
+* Nothing is announced. A notice above, such as the Google notices, doesn't change this line.
+
+### 2. Settings, the footer
+
+| Element | Measurement | Text |
+| -- | -- | -- |
+| "Delete account" | Unchanged | Delete account |
+| **Footer hairline** | **40px below "Delete account"** (`mt-10`). 1px `border`. On a phone it runs to the screen's edges, like the section labels' hairlines; on desktop it spans the 640px column | |
+| **Links line** | **8px below the hairline**, 16px side margins on a phone (`px-4 md:px-0`). The page's 40px plus safe-area bottom padding follows | Privacy policy · Terms of use |
+
+* **No heading.** It's a footer, not a setting, and each link's name says where it goes. No `h2` and no landmark label.
+* **"Delete account" is no longer the last control on the page; these two links are.** USE-105's rule was about the account section's order, which hasn't changed.
+* **Every state that shows the Account section shows the footer:** loaded, loading (`SettingsLoading`), and when tokens or the authenticator state couldn't be read. It reads nothing from the account. It goes with everything else when the tab is out of date. The page reads the addresses on the server and passes them to both `SettingsLoading` and `SettingsScreen`.
+* **Tab order:** after "Delete account", last on the page.
+
+### 3. When the settings are unset
+
+`readPolicyLinks()` in `src/lib/auth/sign-up-settings.ts` gives each address on its own, with the check `readSignUpSettings` uses: `https:` only, no user name or password, no spaces around it, at most 2048 characters. Anything else counts as unset. `SIGN_UPS` doesn't affect it.
+
+| `PRIVACY_URL` | `TERMS_URL` | Sign-in | Settings |
+| -- | -- | -- | -- |
+| set | set | Both links | Hairline and both links |
+| set | unset | "Privacy policy" alone | Hairline and "Privacy policy" alone |
+| unset | set | "Terms of use" alone | Hairline and "Terms of use" alone |
+| unset | unset | **No line and no space.** The padlock line is last, as before | **No hairline, no line and no space.** "Delete account" is last, as before |
+
+The create step stays as built: it opens only when both addresses and `TERMS_VERSION` are set, so its links line is always complete.
+
+### 4. Phone, desktop, 320px, 200% text, dark
+
+* **390px:** both links fit on one line in the 342px column (about 230px).
+* **320px:** they still fit on one line (272px column on sign-in, 288px in Settings).
+* **200% text:** the two links stack, each on its own 44px+ row, with the icon after the last word. Nothing scrolls sideways.
+* **Desktop:** sign-in's 400px column; the Settings 640px column. Nothing else changes.
+* **Dark:** tokens only. `muted` `#A99F92` on `#1A1714`, focus `#8FC7B4`.
+* **Offline:** the link still opens a new tab, where the browser shows its own offline page. The app is untouched.
+
+### 5. Do not approximate
+
+* A new tab, with `noopener noreferrer`, the hidden " (opens in a new tab)", and the icon hidden from screen readers.
+* The words "Privacy policy" and "Terms of use", in that order, here.
+* No address in the code: both come from the settings, and an unset one leaves no link, no empty line and no hairline.
+* No link to usetuckaway.com/delete-account.
+* The links never go inside the padlock line's sentence, the checkbox's label or any heading.
+* The proxy and the content security policy don't change. A link to another site needs nothing from either.
 
 ## Accessibility checks
 
