@@ -1051,7 +1051,7 @@ The bucket's restore key goes in the same shell, as `BACKUP_B2_KEY_ID`, `BACKUP_
      --db "$TARGET_DB" --db-ca <the new project's certificate file> --api https://<new project ref>.supabase.co
    ```
    It checks each snapshot's proof, the target (no accounts, no items, the same migration), every object's SHA-256, and then **the main-key check**: the key file's check value must open with its key, and every restored account key must open with a main key given. Any failure stops there with `main_key_check_failed`, having loaded nothing. Then it checks the sign-in rows, identities and authenticator factors as the database would: one that no run of yours would write, such as a sign-in row whose `role` isn't `authenticated`, stops it with `snapshot_rejected`, having loaded nothing; choose an older snapshot with `--at`, replace the writer key, and tell whoever maintains the code. Then it loads the rows in one transaction, checks every reference between them before it commits, revokes every capture token, puts running jobs back in the queue, uploads the images, and prints counts. If a version of the snapshot's name failed its proof, it says so: replace the writer key. `Result: complete.` exits 0. `Result: incomplete.` exits 2 and lists every missing or bad object by its opaque name, never as complete. Anything else exits 1, with nothing loaded unless it says so. It prints no address, account, key or content.
-4. **Set the new deployment's Vercel settings,** the main key's two lines included, then `CRON_SECRET` last, and redeploy.
+4. **Set the new deployment's Vercel settings,** the main key's two lines included. The new project's backup role can't log in yet, because the migration makes it without a password: give it one as in "Setting it up", step 4, and set `BACKUP_DATABASE_URL` and `BACKUP_DATABASE_CA` to the new project's address and certificate. Until then every backup run ends `db_error` and pings `/fail`. Set `CRON_SECRET` last, and redeploy.
 
 After a restore every device signs in again, since no session is kept, and every capture token is revoked: make new ones in Settings. Items deleted before the snapshot stay deleted, and their saves can't come back (threat 115). What was saved after the snapshot is lost, and what was deleted after it comes back (threat 142). Items being described at the snapshot's moment are described again, which sends them to the AI provider again (threat 27).
 
@@ -1092,7 +1092,7 @@ A developer or QA runs this on made-up data before a change to the backup is mer
      --age-key <drill-age-key.txt> --main-key .env.local \
      --db postgresql://postgres:postgres@127.0.0.1:<database port>/postgres --api http://127.0.0.1:<API port>
    ```
-   It prints `Main-key check passed.` and `Result: complete.`.
+   It prints `Main-key check passed. Row checks passed.` and `Result: complete.`.
 7. Sign in again. The items, the picture, word search and search by meaning show what they showed before, and the content reads. The deleted item stays gone: saving it again under its id gets `409`. The old capture token gets `401`.
 8. `pnpm exec supabase stop --no-backup`, and delete the folder, the drill's age key and the second key file.
 
