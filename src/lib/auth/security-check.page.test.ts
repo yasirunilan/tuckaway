@@ -107,6 +107,21 @@ describe("take()", () => {
     expect(fake.resets).toBe(2);
   });
 
+  it("never hands the same token over twice: the next take waits for the widget's next one", async () => {
+    vi.useFakeTimers();
+    try {
+      const { check, options } = await mounted();
+      options().callback("token-1");
+      expect(await check.take()).toEqual({ token: "token-1" });
+      const next = check.take();
+      expect(check.waiting()).toBe(true);
+      options().callback("token-2");
+      expect(await next).toEqual({ token: "token-2" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("waits for a token that is still being made, and is waiting meanwhile", async () => {
     const { check, options } = await mounted();
     const seen: boolean[] = [];
