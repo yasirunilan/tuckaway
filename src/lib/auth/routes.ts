@@ -1,3 +1,5 @@
+import { CLEAR_CACHE_PATH } from "@/lib/security/picture-cache";
+
 export const SIGN_IN_PATH = "/sign-in";
 /**
  * The second step of sign-in, for an account with an authenticator app
@@ -65,6 +67,12 @@ export const PUBLIC_PATHS: readonly string[] = [
   CAPTURE_PATH,
   CAPTURE_UPLOAD_PATH,
   SHARE_TARGET_PATH,
+  // The background clear of this browser's picture cache (USE-173), called
+  // by the sign-in pages, which are reached signed out. It reads no session,
+  // data or storage, and checks its caller itself: it asks for the clear only
+  // on a POST from the app's own page that carries the picture marker
+  // (src/lib/security/picture-cache.ts).
+  CLEAR_CACHE_PATH,
 ];
 
 /**

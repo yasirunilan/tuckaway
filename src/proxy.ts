@@ -2,16 +2,15 @@ import { createServerClient, isChunkLike } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
 import { SESSION_ENDED_COOKIE, SESSION_ENDED_COOKIE_OPTIONS } from "@/lib/auth/ended-marker";
-import { APP_CODE_PATH, decideRoute, NOT_FOUND_BODY, NOT_FOUND_PATH, SIGN_IN_PATH, trailingSlashTarget, UNAUTHORIZED_BODY, type SessionKind } from "@/lib/auth/routes";
+import { APP_CODE_PATH, decideRoute, NOT_FOUND_BODY, NOT_FOUND_PATH, trailingSlashTarget, UNAUTHORIZED_BODY, type SessionKind } from "@/lib/auth/routes";
 import { sessionState } from "@/lib/auth/session-ended";
 import { SECURE_COOKIES } from "@/lib/security/cookie-mode";
 import { turnstileSiteKey } from "@/lib/auth/turnstile-key";
 import { contentSecurityPolicy, CSP_HEADER, IMAGE_REPLY_HEADERS, storageOrigin } from "@/lib/security/headers";
+import { PICTURES_CACHED_COOKIE, PICTURES_CACHED_COOKIE_OPTIONS } from "@/lib/security/picture-cache";
 import { cookieOptions, isSessionCookie, legacySessionCookieName } from "@/lib/supabase/cookie-options";
 import { supabaseEnv } from "@/lib/supabase/env";
 
-const CLEAR_SITE_DATA_HEADER = "Clear-Site-Data";
-const CLEAR_CACHE = '"cache"';
 // The image route, GET /api/items/[id]/image, whatever the id (the route itself refuses one that is not an item).
 const IMAGE_ROUTE_PATH = /^\/api\/items\/[^/]+\/image$/;
 
@@ -161,11 +160,6 @@ export async function proxy(request: NextRequest) {
   // Tells the sign-in page that this device's session was ended, so it can
   // say so and clear this device's import records (see session-signal.tsx).
   if (ended) response.cookies.set(SESSION_ENDED_COOKIE, "1", SESSION_ENDED_COOKIE_OPTIONS);
-  // Pictures are kept in the browser's private cache for a day (USE-130).
-  // Signing out, and landing signed out after a session ended, both end on
-  // the sign-in page, which empties this site's cache, so the next person on
-  // a shared browser cannot be shown them (threat 208).
-  if (session !== "complete" && request.nextUrl.pathname === SIGN_IN_PATH) response.headers.set(CLEAR_SITE_DATA_HEADER, CLEAR_CACHE);
   // A picture passed on to the image route (USE-130, threat 208). A header
   // set here replaces the route handler's own of the same name (seen on the
   // built app), so this one reply gets the picture's policy instead of the
@@ -174,6 +168,13 @@ export async function proxy(request: NextRequest) {
   // for an error. The route reads no nonce, so nothing on it needs one.
   if (passed && request.method === "GET" && IMAGE_ROUTE_PATH.test(request.nextUrl.pathname)) {
     response.headers.set(CSP_HEADER, IMAGE_REPLY_HEADERS[CSP_HEADER]);
+    // This browser may now hold a picture in its cache. The sign-in pages
+    // empty the cache in the background when they find this marker (USE-173,
+    // threat 208). No reply here, or to any page or action, asks for the clear
+    // itself: Chrome holds such a reply for as long as its clear takes, about
+    // 30 seconds in a long-used profile, and Next.js copies a redirect
+    // target's headers onto a server action's reply (threat 244).
+    response.cookies.set(PICTURES_CACHED_COOKIE, "1", PICTURES_CACHED_COOKIE_OPTIONS);
     return response;
   }
   // Replaces the fixed policy from next.config.ts on every reply that passes

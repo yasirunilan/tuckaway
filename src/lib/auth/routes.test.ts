@@ -200,7 +200,9 @@ describe("decideRoute", () => {
   // Changed with USE-119: the two steps of "Continue with Google", which are
   // reached signed out.
   // Changed with USE-106: the create-account step, reached signed out.
-  it("lists exactly the sign-in page, the create-account step, Google's start and return, the worker trigger, the two capture endpoints and the share target's fallback as public", () => {
+  // Changed with USE-173: the background clear of the picture cache, called
+  // by the sign-in pages signed out, which reads nothing.
+  it("lists exactly the sign-in page, the create-account step, Google's start and return, the worker trigger, the two capture endpoints, the share target's fallback and the picture-cache clear as public", () => {
     expect(PUBLIC_PATHS).toEqual([
       "/sign-in",
       "/sign-in/create",
@@ -210,7 +212,15 @@ describe("decideRoute", () => {
       "/api/capture",
       "/api/capture/upload",
       "/share-target",
+      "/api/session/clear-cache",
     ]);
+  });
+
+  // USE-173: matched exactly, as every endpoint is, so nothing beside it or
+  // under it, and not /api/session itself, gets past the gate signed out.
+  it("lets a signed-out caller through to the picture-cache clear and nothing near it", () => {
+    expect(decideRoute("/api/session/clear-cache", "none")).toEqual({ action: "continue" });
+    for (const path of ["/api/session", "/api/session/clear-cache/x", "/api/session/clear-cachex", "/api/session/clear-cache/"]) expect(decideRoute(path, "none"), path).toEqual({ action: "unauthorized" });
   });
 
   // USE-119. Both are reached by any visitor: the start sends a signed-in one

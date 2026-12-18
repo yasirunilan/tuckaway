@@ -6,6 +6,7 @@ import { takeSignInNotice } from "@/lib/auth/ended-marker";
 import { announceSessionChange } from "@/lib/auth/session-watch";
 import { clearAllImportRecords } from "@/lib/import/manifest";
 import { markSignedOut } from "@/lib/import/writer";
+import { clearPicturesIfMarked } from "@/lib/security/picture-cache";
 import { browserCaches, clearInbox } from "@/lib/share/inbox";
 import { leadsToShare } from "@/lib/share/sign-in";
 
@@ -25,9 +26,16 @@ import { leadsToShare } from "@/lib/share/sign-in";
  * awaiting the owner's decision (USE-48, question 2). A session that only
  * expired leaves no marker and keeps its record, so an interrupted import can
  * still be carried on.
+ *
+ * And when this browser may hold pictures of the site, it empties the
+ * browser's cache of them in the background, so the next person on a shared
+ * browser is not shown them (threat 208, USE-173). Not awaited: Chrome holds
+ * that one request for as long as its clear takes, and this page is already
+ * drawn. With no exception for a share: a picture is never what a share waits for.
  */
 export function SessionSignal() {
   useEffect(() => {
+    void clearPicturesIfMarked();
     announceSessionChange();
     if (takeSignInNotice().ended) {
       // The marker first, so a tab that is importing writes no record back after the clear.
