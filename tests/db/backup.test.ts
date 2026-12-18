@@ -546,6 +546,33 @@ describe("as the backup role", () => {
     expect(checked).toBe(true);
   });
 
+  it("rolls the whole load back, naming the key, when an item takes another account's item id (QA's finding 4)", async () => {
+    const prepared = await prepare(a!);
+    // A's note given the id of B's picture item, which is in the project: two rows with one key.
+    const note = prepared.accounts[0].items.find((item) => item.id === a!.itemId)!;
+    const items = note.blocks.find((block) => block.table === "public.items")!;
+    items.rows[0][items.columns.indexOf("id")] = b!.imageItemId;
+    expect(brokenRule(prepared.accounts[0])).toBeNull();
+
+    const rollback = new Error("rollback");
+    let checked = false;
+    await expect(
+      sql.begin(async (tx) => {
+        await remove(tx, a!.id);
+        await expect(loadRows(within(tx), prepared, await columnsOf(tx))).rejects.toMatchObject({
+          code: "snapshot_rejected",
+          message: "snapshot_rejected: public.items, unique key items_pkey: two rows have the same key. The load was rolled back, so nothing was loaded.",
+        });
+        // Nothing of A was loaded, and B's item is as it was.
+        expect(Object.values(await rowsNow(tx, a!.id, false)).every((rows) => rows.length === 0)).toBe(true);
+        expect((await tx`select user_id from public.items where id = ${b!.imageItemId}`).map((row) => row.user_id)).toEqual([b!.id]);
+        checked = true;
+        throw rollback;
+      }),
+    ).rejects.toBe(rollback);
+    expect(checked).toBe(true);
+  });
+
   // Last here: a read cut off ends the reader's connection.
   it("cuts a read off at the time it is given (deadline), and its statement with it", async () => {
     await expect(reader!.accounts(0)).rejects.toMatchObject({ code: "deadline" });

@@ -18,6 +18,7 @@ import {
   ACCOUNT_OBJECT_TABLES,
   byteaFromText,
   checkSnapshotVersion,
+  constraintRefusal,
   createB2Reader,
   decodeCopyField,
   googleIdentityAllowed,
@@ -487,13 +488,15 @@ describe("a restore from the drill's folder", () => {
     for (const key of [`account:${A}`, `item:${A1}`, `item:${A2}`, `item:${A3}`, `file:${A2}`]) expect(run.out).toContain(fixture.names[key]);
   });
 
-  it("refuses an object whose rows name another account", async () => {
-    const fixture = await writeBackup({ change: (kind, _user, item, text) => (kind === "item" && item === A1 ? text.replace(`${A1}\t${A}`, `${A1}\t${B}`) : text) });
+  it("still reports incomplete, leaving the item out, for an object it fetched and decrypted but can't read", async () => {
+    // What the run sealed is not the backup's text: the snapshot's SHA-256 matches, the rows can't be read.
+    const fixture = await writeBackup({ change: (kind, _user, item, text) => (kind === "item" && item === A1 ? "not a backup's rows" : text) });
 
     const run = await restore({ dir: fixture.dir });
 
     expect(run.code).toBe(2);
-    expect(run.out).toContain(fixture.names[`item:${A1}`]);
+    expect(run.out).toContain(`Missing or bad objects (1):\n${fixture.names[`item:${A1}`]}`);
+    expect(run.out).toContain("Result: incomplete.");
     expect(run.project.loaded()!.accounts[0].items.map((item) => item.id)).toEqual([A2]);
   });
 
@@ -772,6 +775,79 @@ describe("the rows' checks (decision 163)", () => {
     expect(run.project.calls).toEqual(["check", "end"]);
   });
 
+  // Postgres reads each of these as true; a run writes only `f` or `\N` (QA's finding 1).
+  const TRUE_SPELLINGS = ["true", "T", "TRUE", "yes", "on", "1", "y", " t", "t ", "tr", "Yes", "ON"];
+  it.each(
+    (
+      [
+        ["is_super_admin", "not a super admin"],
+        ["is_sso_user", "not a single-sign-on user"],
+        ["is_anonymous", "not anonymous"],
+      ] as const
+    ).flatMap(([column, rule]) => TRUE_SPELLINGS.map((spelling) => [column, JSON.stringify(spelling), spelling, rule] as const)),
+  )("refuses %s written %s (snapshot_rejected), as Postgres would read it true", async (column, _shown, spelling, rule) => {
+    const fixture = await writeBackup(signIn({ [column]: spelling }));
+
+    const run = await restore({ dir: fixture.dir });
+
+    expectNothingLoaded(run);
+    expect(run.errors).toBe(`snapshot_rejected: auth.users, rule "${rule}", in object ${fixture.names[`account:${A}`]}. Nothing was loaded.`);
+  });
+
+  it("takes each of those flags left out, as \\N or as f, and nothing else", async () => {
+    const flags = ["is_super_admin", "is_sso_user", "is_anonymous"];
+    for (const value of [undefined, null, "f"]) {
+      const run = await restore({ dir: (await writeBackup(signIn(Object.fromEntries(flags.map((flag) => [flag, value]))))).dir });
+      expect(run.errors).toBe("");
+      expect(run.code).toBe(0);
+    }
+    // False to Postgres too, but not as a run writes it.
+    for (const value of ["false", "0", "n"]) {
+      const run = await restore({ dir: (await writeBackup(signIn({ is_super_admin: value }))).dir });
+      expectNothingLoaded(run);
+      expect(run.errors).toContain('rule "not a super admin"');
+    }
+  });
+
+  it.each<[string, BackupOptions, string, string]>([
+    ["a sign-in row with another account's id", signIn({ id: B }), "auth.users", `account:${A}`],
+    ["an identity row naming another account (QA's)", identities([emailIdentity(A, { user_id: B })]), "auth.identities", `account:${A}`],
+    [
+      "a key row naming another account, which is not taken for a wrong main key",
+      { change: (kind, user, _item, text) => (kind === "account" && user === A ? text.replace(`\n${A}\t${madeUpId()}\t`, `\n${B}\t${madeUpId()}\t`) : text) },
+      "public.account_keys",
+      `account:${A}`,
+    ],
+    ["an item row naming another account", { change: (kind, _user, item, text) => (kind === "item" && item === A1 ? text.replace(`${A1}\t${A}`, `${A1}\t${B}`) : text) }, "public.items", `item:${A1}`],
+  ])("refuses %s at once (snapshot_rejected), naming the table, the rule and the object, and loads nothing", async (_what, options, table, object) => {
+    const fixture = await writeBackup(options);
+
+    const run = await restore({ dir: fixture.dir });
+
+    expectNothingLoaded(run);
+    expect(run.errors).toBe(`snapshot_rejected: ${table}, rule "every row is the account's own", in object ${fixture.names[object]}. Nothing was loaded.`);
+    expect(run.out).not.toContain("Main-key check passed.");
+    expect(run.project.calls).toEqual(["check", "end"]);
+  });
+
+  it("refuses another account's item object listed under this one, in a proven snapshot (snapshot_rejected)", async () => {
+    const fixture = await writeBackup();
+    const later = T0 + HOUR;
+    fixture.at(later);
+    // B's item listed under A, in a snapshot proven with the main key.
+    const [a, b] = fixture.snapshot.accounts;
+    const accounts = [
+      { user: A, objects: [...a.objects, ...b.objects.filter((object) => object.item === B1)] },
+      { user: B, objects: b.objects.filter((object) => object.item !== B1) },
+    ];
+    await putSnapshot(fixture.store, later, buildSnapshot({ at: new Date(later), migration: "20261218150000", commit: null, accounts }));
+
+    const run = await restore({ dir: fixture.dir });
+
+    expectNothingLoaded(run);
+    expect(run.errors).toBe(`snapshot_rejected: public.items, rule "every row is the account's own", in object ${fixture.names[`item:${B1}`]}. Nothing was loaded.`);
+  });
+
   // The failing cases of tests/db/google-identities.test.ts, on A's address at its Workspace domain.
   const email = EMAILS[A];
   it.each<[string, Record<string, unknown>]>([
@@ -892,6 +968,29 @@ describe("its parts", () => {
     expect(downloads).toEqual(["4_z1"]);
   });
 
+  it("name only the table and the key or rule when the target refuses a row while loading (QA's finding 4)", () => {
+    // As postgres.js reports Postgres's errors. The message and detail hold the row: never read.
+    const row = { message: `duplicate key value violates unique constraint, ${A1}`, detail: `Key (id)=(${A1}) already exists.` };
+    const said = (error: Record<string, unknown>) => {
+      const refusal = constraintRefusal(error, "public.items");
+      expect(refusal).toBeInstanceOf(Refused);
+      expect(refusal!.code).toBe("snapshot_rejected");
+      expect(refusal!.message).not.toContain(A1);
+      return refusal!.message;
+    };
+    const rolledBack = "The load was rolled back, so nothing was loaded.";
+
+    expect(said({ code: "23505", constraint_name: "items_pkey", ...row })).toBe(`snapshot_rejected: public.items, unique key items_pkey: two rows have the same key. ${rolledBack}`);
+    expect(said({ code: "23514", constraint_name: "items_kind_check", ...row })).toBe(`snapshot_rejected: public.items, constraint items_kind_check: a row breaks it. ${rolledBack}`);
+    expect(said({ code: "23502", column_name: "user_id", ...row })).toBe(`snapshot_rejected: public.items, column user_id: a row breaks its rule. ${rolledBack}`);
+    // A name that isn't a plain identifier is left out.
+    expect(said({ code: "23505", constraint_name: `items_pkey ${A1}`, ...row })).toBe(`snapshot_rejected: public.items, a row breaks one of its rules. ${rolledBack}`);
+    // Anything else is not a row the target refused.
+    expect(constraintRefusal({ code: "57014", ...row }, "public.items")).toBeNull();
+    expect(constraintRefusal(new Error("Connection terminated"), "public.items")).toBeNull();
+    expect(constraintRefusal(undefined, "public.items")).toBeNull();
+  });
+
   it("decode COPY's text format", () => {
     expect(decodeCopyField("\\N")).toBeNull();
     expect(decodeCopyField("plain")).toBe("plain");
@@ -999,6 +1098,33 @@ describe("the bucket, through B2 (fetch mocked: nothing leaves this process)", (
     expect(urls.filter((url) => url.pathname.endsWith("b2_authorize_account"))).toHaveLength(1);
     // Never a call that changes the bucket.
     for (const url of urls) expect(url.pathname).not.toMatch(/upload|hide|delete|update/);
+  });
+
+  it("stops a download past the size it may have, and reads no further (QA's finding 5)", async () => {
+    let pulls = 0;
+    let cancelled = false;
+    // 4 MiB, a thousand times the limit given: a stand-in for a body without end.
+    const huge = () =>
+      new ReadableStream<Uint8Array>({
+        pull(controller) {
+          pulls += 1;
+          controller.enqueue(new Uint8Array(1024));
+          if (pulls === 4096) controller.close();
+        },
+        cancel() {
+          cancelled = true;
+        },
+      });
+    const { reader } = b2((url) => (url.pathname.endsWith("b2_authorize_account") ? authorize() : new Response(huge())));
+
+    expect((await reader.download("4_z1", 4096))!.byteLength).toBe(4097);
+    expect(cancelled).toBe(true);
+    expect(pulls).toBeLessThan(20);
+
+    // A snapshot listed small, then sent huge: too large, at the limit.
+    const entry = { stamp: STAMP0, name: `runs/${STAMP0}.age`, versions: [] };
+    const version = { fileId: "4_z2", name: entry.name, action: "upload", size: 10, uploadedAt: T0 };
+    expect(await checkSnapshotVersion({ reader, identities: [identity], mainKeys: new Map(), entry, version, limits: { textBytes: 1_000_000, storedBytes: 4096 } })).toEqual({ reason: "too_large" });
   });
 
   it("refuses a key that cannot read files, and an address that is not Backblaze's", async () => {

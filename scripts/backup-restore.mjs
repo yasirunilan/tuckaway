@@ -35,9 +35,12 @@
 //      checks the target: no accounts, no items, and the same newest
 //      migration as the snapshot.
 //   2. Fetches exactly the version of every account and item object the
-//      snapshot names, checks its SHA-256, decrypts it and reads it as
-//      Postgres COPY blocks for the tables it may hold. A bad account object
-//      leaves its whole account out; a bad item object, that item.
+//      snapshot names (from B2, no more bytes than its size), checks its
+//      SHA-256, decrypts it and reads it as Postgres COPY blocks for the
+//      tables it may hold. One that can't be fetched, decrypted or read, or
+//      an item object whose item isn't the one named, leaves out its whole
+//      account, if it is the account's own, or else its item. A row that
+//      names another account stops it at once with `snapshot_rejected`.
 //   3. The main-key check: the key file's check value must open with its
 //      key, and every restored account key must unwrap with a main key
 //      given. Any failure stops here with `main_key_check_failed`, having
@@ -48,7 +51,8 @@
 //      having loaded nothing.
 //   5. Loads the rows in one transaction, with triggers off, leaving out any
 //      item any account's deletions list, and checks every foreign key of
-//      the tables it loaded before it commits (`snapshot_rejected`).
+//      the tables it loaded before it commits. A row a key or constraint of
+//      the target refuses rolls it all back too (`snapshot_rejected`).
 //   6. In a second transaction: every capture token is revoked, running jobs
 //      and clean-ups go back to the queue.
 //   7. Uploads each item's stored image, still sealed, to the path its item
@@ -303,12 +307,13 @@ const valuesOf = (block, column) => {
   return at < 0 ? null : block.rows.map((row) => decodeCopyField(row[at]));
 };
 
-/** Every row of every block names this account. */
-function allOwnedBy(blocks, allowed, userId) {
-  return blocks.every((block) => {
+/** The first table with a row that doesn't name this account, or that has no column to name it; null when every row does. */
+function ownersOtherThan(blocks, allowed, userId) {
+  const found = blocks.find((block) => {
     const values = valuesOf(block, allowed[block.table]);
-    return values !== null && values.every((value) => value === userId);
+    return values === null || values.some((value) => value !== userId);
   });
+  return found ? found.table : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -350,6 +355,30 @@ export function createDirReader(dir) {
       }
     },
   };
+}
+
+/**
+ * A download's body, read no further than `limit` bytes: past it the rest is
+ * never fetched, and the first `limit + 1` bytes are answered, which the
+ * caller refuses as too large (QA's finding 5).
+ */
+async function readBody(response, limit) {
+  if (!response.body) return new Uint8Array(0);
+  const reader = response.body.getReader();
+  const chunks = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    total += value.byteLength;
+    if (total > limit) {
+      await reader.cancel().catch(() => {});
+      break;
+    }
+  }
+  const bytes = Buffer.concat(chunks).subarray(0, Math.min(total, limit + 1));
+  return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 }
 
 const b2Url = (value, hosts) => {
@@ -410,14 +439,21 @@ export function createB2Reader({ keyId, key, bucket }, fetchImpl = fetch) {
       }
       throw new Refused("store_error", "B2's listing did not end.");
     },
-    async download(fileId) {
+    /** One version, by its id. Past `maxBytes` the download stops, and `maxBytes + 1` bytes are answered, for the caller to refuse. */
+    async download(fileId, maxBytes = Infinity) {
       const { token, downloadUrl } = await current();
       const url = new URL("/b2api/v4/b2_download_file_by_id", downloadUrl);
       url.searchParams.set("fileId", fileId);
       const response = await send(url, { headers: { authorization: token } });
       if (response.status === 404) return null;
       if (!response.ok) throw new Refused("store_error", `B2 refused a download (${response.status}).`);
-      const bytes = new Uint8Array(await response.arrayBuffer());
+      let bytes;
+      try {
+        bytes = await readBody(response, maxBytes);
+      } catch {
+        throw new Refused("store_error", "B2 could not be reached.");
+      }
+      if (bytes.byteLength > maxBytes) return bytes;
       const sha1 = response.headers.get("x-bz-content-sha1");
       if (sha1 && /^[0-9a-f]{40}$/.test(sha1) && createHash("sha1").update(bytes).digest("hex") !== sha1) return null;
       return bytes;
@@ -530,7 +566,7 @@ const decryptWith = async (identities, bytes) => {
  */
 export async function checkSnapshotVersion({ reader, identities, mainKeys, entry, version, limits = SNAPSHOT_LIMITS }) {
   if (version.size > limits.storedBytes) return { reason: "too_large" };
-  const bytes = await reader.download(version.fileId);
+  const bytes = await reader.download(version.fileId, limits.storedBytes);
   if (!bytes) return { reason: "not_downloadable" };
   if (bytes.byteLength > limits.storedBytes) return { reason: "too_large" };
   let opened;
@@ -620,7 +656,7 @@ export async function openSnapshot({ reader, identities, mainKeys, at, limits = 
 
 /** One object, exactly the version the snapshot names, checked against its hash, decrypted. Null when missing or bad. */
 async function fetchObject(reader, identities, object) {
-  const bytes = await reader.download(object.versionId);
+  const bytes = await reader.download(object.versionId, object.size);
   if (!bytes || bytes.byteLength !== object.size || createHash("sha256").update(bytes).digest("hex") !== object.sha256) return null;
   try {
     return await decryptWith(identities, bytes);
@@ -683,13 +719,20 @@ export function googleIdentityAllowed(data, accountEmail) {
 const rowsOf = (block) => (block ? block.rows.map((row) => new Map(block.columns.map((column, at) => [column, decodeCopyField(row[at])]))) : []);
 
 /**
+ * A boolean column is false only as a run writes it: left out, null (`\N`)
+ * or `f`. Postgres reads `true`, `T`, `yes`, `on`, `1`, ` t` and more as true,
+ * so anything else is refused, not read as a spelling (QA's finding 1).
+ */
+const isFalse = (row, column) => !row.has(column) || row.get(column) === null || row.get(column) === "f";
+
+/**
  * The first rule an account's rows break, as { table, rule }, or null. The
  * account's own object holds its sign-in rows; `items` are those it loads.
  */
 export function brokenRule(account) {
   const blocks = (table) => account.blocks.find((block) => block.table === table);
   const users = blocks("auth.users");
-  // Every row names the account (allOwnedBy): one row is the account's own.
+  // Every row names the account (ownersOtherThan): one row is the account's own.
   const userRows = rowsOf(users);
   if (userRows.length !== 1) return { table: "auth.users", rule: "one row, the account's own" };
   if (!users.columns.includes("role") || !users.columns.includes("aud")) return { table: "auth.users", rule: "carries role and aud" };
@@ -697,9 +740,9 @@ export function brokenRule(account) {
   const empty = (column) => (user.get(column) ?? "") === "";
   if (user.get("role") !== "authenticated") return { table: "auth.users", rule: "role is authenticated" };
   if (user.get("aud") !== "authenticated") return { table: "auth.users", rule: "aud is authenticated" };
-  if (user.get("is_super_admin") === "t") return { table: "auth.users", rule: "not a super admin" };
-  if (user.has("is_sso_user") && user.get("is_sso_user") !== "f") return { table: "auth.users", rule: "not a single-sign-on user" };
-  if (user.has("is_anonymous") && user.get("is_anonymous") !== "f") return { table: "auth.users", rule: "not anonymous" };
+  if (!isFalse(user, "is_super_admin")) return { table: "auth.users", rule: "not a super admin" };
+  if (!isFalse(user, "is_sso_user")) return { table: "auth.users", rule: "not a single-sign-on user" };
+  if (!isFalse(user, "is_anonymous")) return { table: "auth.users", rule: "not anonymous" };
   if (!ONE_TIME_TOKENS.every(empty)) return { table: "auth.users", rule: "no one-time token" };
   if (!empty("encrypted_password")) return { table: "auth.users", rule: "no password" };
   if (!empty("phone")) return { table: "auth.users", rule: "no phone number" };
@@ -737,15 +780,25 @@ export function brokenRule(account) {
 export async function prepare({ reader, identities, snapshot, mainKeys }) {
   const accounts = [];
   const bad = [];
+  // Null, left out and reported, when storage can't give the object back:
+  // missing, not what the snapshot names, not decryptable or not readable.
   const readRows = async (entry, object, allowed, check) => {
     const bytes = await fetchObject(reader, identities, object);
     if (!bytes) return null;
+    let blocks;
     try {
-      const blocks = parsePayload(gunzipSync(bytes).toString("utf8"), allowed);
-      return allOwnedBy(blocks, allowed, entry.user) && check(blocks) ? blocks : null;
+      blocks = parsePayload(gunzipSync(bytes).toString("utf8"), allowed);
     } catch {
       return null;
     }
+    // Read whole and as the proven snapshot pins it, yet with a row of
+    // another account's: an attack or a run's fault, so nothing in the
+    // snapshot is trusted. Refused at once, before the main-key check, so a
+    // key row of another account's is not taken for a wrong main key
+    // (decision 163).
+    const foreign = ownersOtherThan(blocks, allowed, entry.user);
+    if (foreign) throw new Refused("snapshot_rejected", `snapshot_rejected: ${foreign}, rule "every row is the account's own", in object ${object.name}. Nothing was loaded.`);
+    return check(blocks) ? blocks : null;
   };
 
   // Every account's own object first: an item any account's tombstones list
@@ -909,6 +962,30 @@ async function checkForeignKeys(tx, tables) {
   }
 }
 
+const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_$]{0,62}$/;
+
+/**
+ * A row the target's own constraints refused during the load (SQLSTATE class
+ * 23: a key two rows share, a check, a value that may not be empty), as
+ * `snapshot_rejected` naming the table and the constraint or column (QA's
+ * finding 4); null for any other error. Only those names are read from the
+ * error: its message and detail can hold the row.
+ */
+export function constraintRefusal(error, table) {
+  if (typeof error?.code !== "string" || !error.code.startsWith("23")) return null;
+  const constraint = IDENTIFIER.test(error.constraint_name ?? "") ? error.constraint_name : null;
+  const column = IDENTIFIER.test(error.column_name ?? "") ? error.column_name : null;
+  const broken =
+    error.code === "23505" && constraint
+      ? `unique key ${constraint}: two rows have the same key`
+      : constraint
+        ? `constraint ${constraint}: a row breaks it`
+        : column
+          ? `column ${column}: a row breaks its rule`
+          : "a row breaks one of its rules";
+  return new Refused("snapshot_rejected", `snapshot_rejected: ${table}, ${broken}. The load was rolled back, so nothing was loaded.`);
+}
+
 /** Steps 5 and 6. */
 export async function loadRows(sql, prepared, columns) {
   for (const account of prepared.accounts) {
@@ -926,7 +1003,11 @@ export async function loadRows(sql, prepared, columns) {
     for (const account of prepared.accounts) {
       for (const block of [...account.blocks, ...account.items.flatMap((item) => item.blocks)]) {
         if (block.rows.length === 0) continue;
-        await copyIn(tx, block);
+        try {
+          await copyIn(tx, block);
+        } catch (error) {
+          throw constraintRefusal(error, block.table) ?? error;
+        }
         loaded.add(block.table);
       }
     }
