@@ -60,9 +60,15 @@ describe("the check under runs/", () => {
     expect(check([upload(named(stamp), stamp), hide(named(stamp), stamp + RUNS_CHECK.hiddenBeforeMs - 1)])).toEqual(["runs_hidden_early"]);
   });
 
-  it("looks only at the last 26 hours: what was done before them is missed, as the plan says", () => {
+  it("looks only at the last 36 hours: what was done before them is missed, as the plan says", () => {
+    expect(RUNS_CHECK.windowMs).toBe(36 * 60 * MINUTE);
     const before = NOW - RUNS_CHECK.windowMs - MINUTE;
     expect(check([upload("runs/latest.age", before), upload(named(NOW - 3 * DAY), before, SHA_B), hide(named(NOW - 3 * DAY), before)])).toEqual([]);
     expect(check([upload("runs/latest.age", NOW - RUNS_CHECK.windowMs)])).toEqual(["runs_bad_name"]);
+  });
+
+  it("finds a hide marker 30 hours old, from before the pass a day ago: the alert lets passes be 32 hours apart", () => {
+    const stamp = NOW - 3 * DAY;
+    expect(check([upload(named(stamp), stamp), hide(named(stamp), NOW - 30 * 60 * MINUTE)])).toEqual(["runs_hidden_early"]);
   });
 });

@@ -13,8 +13,13 @@ const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 
 export const RUNS_CHECK = {
-  /** Versions uploaded or hidden this long ago or less are looked at: a day between snapshot passes, and the 6 hours to the next run. */
-  windowMs: 26 * 60 * MINUTE,
+  /**
+   * Versions uploaded or hidden this long ago or less are looked at. Two
+   * snapshot passes can be up to 32 hours apart before the alert says so (a
+   * day, and 8 hours' grace), so 36 leaves nothing between two passes unseen,
+   * with room for the clocks; one event may be reported twice.
+   */
+  windowMs: 36 * 60 * MINUTE,
   /** A stamp further ahead of the run's clock than this. */
   aheadMs: 2 * MINUTE,
   /** An upload further than this before its stamp, or than `lateMs` after it. A run uploads its snapshot within seconds. */

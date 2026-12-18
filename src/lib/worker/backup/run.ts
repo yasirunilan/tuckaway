@@ -88,9 +88,10 @@ export type BackupLimits = {
   /**
    * Past this, the run stops where it is (`timeout`), before the host's own
    * limit: no call starts after it, and a store call, database read or image
-   * read going on is cut off at it. A bookkeeping call already going on has
-   * its own 5 seconds, the alert 5 and closing the database 5, so all of it
-   * ends by 285 of Vercel's 300.
+   * read going on is cut off at it. A bookkeeping call already going on, or
+   * the count of the image bytes a copy cut off there had read, has its own
+   * 5 seconds, the alert 5 and closing the database 5, so all of it ends by
+   * 285 of Vercel's 300.
    */
   hardStopMs: number;
   /** An account is due again this long after a run finished it. */
@@ -218,9 +219,12 @@ export async function runBackup(deps: BackupDeps, limits: BackupLimits = BACKUP_
       throw new Stop("store_error", error instanceof StoreError ? error.code : "store_error");
     }
   };
-  /** A call to the database's bookkeeping, through the queue. */
-  const books = async <T>(call: () => Promise<T>): Promise<T> => {
-    hardStop();
+  /**
+   * A call to the database's bookkeeping, through the queue. With `late`, it
+   * is made even past the hard stop: it has its own 5 seconds (`hardStopMs`).
+   */
+  const books = async <T>(call: () => Promise<T>, { late = false } = {}): Promise<T> => {
+    if (!late) hardStop();
     try {
       return await call();
     } catch {
@@ -351,10 +355,11 @@ export async function runBackup(deps: BackupDeps, limits: BackupLimits = BACKUP_
     } catch (error) {
       failure = { error };
     }
-    // Every image byte read is egress, however the copies ended.
+    // Every image byte read is egress, however the copies ended: counted even
+    // when the hard stop cut a copy off (QA's finding 2).
     if (fileBytes > 0) {
       try {
-        await books(() => deps.queue.countBackupRead(owner, fileBytes));
+        await books(() => deps.queue.countBackupRead(owner, fileBytes), { late: true });
       } catch (error) {
         failure ??= { error };
       }

@@ -595,6 +595,36 @@ describe("limits", () => {
     expect(pings).toEqual([{ kind: "fail", outcome: "timeout" }]);
   });
 
+  it("counts the image bytes a copy read before the hard stop cut it off, and still ends by 285 seconds (QA's finding 2)", async () => {
+    database.during = () => {
+      now = T0 + BACKUP_LIMITS.hardStopMs - 30;
+    };
+    // 4,096 bytes arrive, then nothing more until the read is cut off.
+    books.readFileForBackup = (_owner, _path, { signal, tally }) =>
+      new Promise((_resolve, reject) => {
+        tally(4_096);
+        signal!.addEventListener("abort", () => {
+          now = T0 + BACKUP_LIMITS.hardStopMs;
+          reject(signal!.reason);
+        });
+      });
+    // The count after the hard stop is a bookkeeping call: it has its own 5 seconds.
+    const count = books.countBackupRead.bind(books);
+    books.countBackupRead = async (owner, bytes) => {
+      if (now >= T0 + BACKUP_LIMITS.hardStopMs) now += 5_000;
+      return count(owner, bytes);
+    };
+
+    const result = await runBackup(deps(), { ...BACKUP_LIMITS, copyUntilMs: BACKUP_LIMITS.hardStopMs, newAccountUntilMs: BACKUP_LIMITS.hardStopMs });
+
+    expect(result.outcome).toBe("timeout");
+    // Every account's rows read, and the 4,096 image bytes.
+    expect(world.egress).toBe(world.calls.filter((call) => call.startsWith("read:")).length * 100 + 4_096);
+    expect(lines.at(-1)).toMatchObject({ event: "backup_run", outcome: "timeout", ms: BACKUP_LIMITS.hardStopMs + 5_000 });
+    expect(lines.at(-1)!.ms).toBeLessThanOrEqual(285_000);
+    expect(pings).toEqual([{ kind: "fail", outcome: "timeout" }]);
+  });
+
   it("ends by 285 seconds when a bookkeeping call is still going on at the hard stop", async () => {
     // The rows are read at 268; counting them is a bookkeeping call of 5 seconds, which ends at 273.
     const count = books.countBackupRead.bind(books);
