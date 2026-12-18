@@ -1219,6 +1219,13 @@ Do these after the first deployment and after any change to the settings. Use on
     select count(*) from private.sign_in_emails where sent_at < now() - interval '40 days';
     ```
     It gives `0`, or at most the few records that turned 40 days old since the last scheduled run. Run it again after the next scheduled run, within 30 minutes: then those are gone. A number that does not go down means each run's removal is failing. Nothing else shows that, because the capacity check carries on without it and its log line and ping are as before: tell the team.
+35. **Signing in no longer waits for the browser's cache, and the cache is still emptied after a sign-out** (USE-173, threats 208 and 244). On your computer:
+    ```sh
+    curl -si https://app.usetuckaway.com/sign-in | grep -i '^clear-site-data' || echo "no clear-site-data"
+    curl -si -X POST -H "Origin: https://app.usetuckaway.com" -H "Sec-Fetch-Site: same-origin" \
+      -b "__Host-tuckaway-pictures-cached=1" https://app.usetuckaway.com/api/session/clear-cache | grep -i '^HTTP\|^clear-site-data'
+    ```
+    The first prints `no clear-site-data`. The second prints a `204` line and `clear-site-data: "cache"`, which shows Vercel passes the header on. Then, in the Chrome you use every day: sign in, and the authenticator-code page shows within 2 seconds of entering the email code. Open home so your pictures show, then sign out: the sign-in page shows at once, and in DevTools (Network) a `clear-cache` request is pending for up to about 30 seconds and then answers 204. Anything else: tell the team.
 
 ### Phones
 
@@ -1239,6 +1246,10 @@ Do these after the first deployment and after any change to the settings. Use on
 Newest first.
 
 **Catching up an older copy.** If your copy is several versions behind, apply the notes oldest first, from the bottom of this section up. Some notes say to deploy first and others to push first, and a push from `main` lists every migration your project lacks at once, so read each note before you push.
+
+### USE-173: signing in moves on at once, and the picture cache is emptied in the background
+
+No migration and nothing to set. **Merge**, and Vercel deploys it within a few minutes. Then run health check 35 ("After deploying: health checks"). A browser that showed pictures before the deploy has no marker yet, so its first sign-out after the deploy does not empty its cache; pictures it cached expire within a day as before, and every sign-out after it has shown a picture again does empty it.
 
 ### USE-169: the app links to the privacy policy and the terms
 

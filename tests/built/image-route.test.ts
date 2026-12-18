@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { request } from "node:http";
+import path from "node:path";
 
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
@@ -15,8 +16,9 @@ import { startBuiltApp, type BuiltApp } from "./start-app";
 // it handles; a handler that sets its own header is meant to keep it. Only
 // the built app combines the two, so this is where a picture's reply is
 // checked: it must carry the route's sandboxing policy and its day of
-// private caching, not the page policy and no-store. And the sign-in page,
-// signed out, must clear the browser's cache of this site.
+// private caching, not the page policy and no-store. And a picture's reply
+// marks the browser, which the sign-in pages then empty of the site's cache
+// in the background; no page or action reply asks for that (USE-173).
 //
 // Since USE-140 a picture is stored sealed with its account's key, and the
 // route opens it before it sends a byte. The server here runs with the run's
@@ -224,17 +226,105 @@ describe("sealed pictures on the built app (USE-140)", () => {
   });
 });
 
-describe("the sign-in page and the browser's cache (threat 208)", () => {
-  it("clears the cache of this site for a signed-out visitor", async () => {
-    const reply = await send("/sign-in");
+// USE-173, threats 208 and 244. Chrome holds a reply that asks it to empty
+// the cache until the clear is done, about 30 seconds in a long-used profile,
+// so only the sign-in pages' background POST to the clear endpoint gets one.
+// Next.js renders a server action's redirect by asking for the target page and
+// copies that reply's headers onto the action's, so the action replies are
+// checked here, on the real server, as well as the pages.
+describe("the browser's cache of pictures (threats 208 and 244)", () => {
+  const MARKER = "__Host-tuckaway-pictures-cached";
+  const setCookies = (reply: Reply) => reply.headers.get("set-cookie") ?? [];
+  const asPageFor = (cookie?: string) => ({ origin: BASE, "sec-fetch-site": "same-origin", ...(cookie ? { cookie } : {}) });
+
+  type ServerFunction = { exportedName?: string };
+  const manifest = JSON.parse(readFileSync(path.join(process.cwd(), ".next/server/server-reference-manifest.json"), "utf8")) as { node?: Record<string, ServerFunction> };
+  const idOf = (name: string) => {
+    const id = Object.entries(manifest.node ?? {}).find(([, entry]) => entry.exportedName === name)?.[0];
+    expect(id, name).toBeDefined();
+    return id!;
+  };
+
+  /** A server function called as the page calls it: its id in `Next-Action`, its arguments encoded as React encodes them. */
+  function act(pathname: string, name: string, body: string | FormData, cookie: string) {
+    return fetch(`${BASE}${pathname}`, {
+      method: "POST",
+      redirect: "manual",
+      headers: { "next-action": idOf(name), accept: "text/x-component", origin: BASE, cookie },
+      body,
+    });
+  }
+
+  it("marks the browser on a picture's reply, __Host-, Secure, for 400 days on the whole site", async () => {
+    const reply = await send(`/api/items/${owner.imageItemId}/image`, { cookie: cookieHeader(owner.jar), headers: AS_IMAGE });
     expect(reply.status).toBe(200);
-    expect(one(reply, "clear-site-data")).toBe('"cache"');
+    const lines = setCookies(reply).filter((line) => line.startsWith(`${MARKER}=`));
+    expect(lines).toHaveLength(1);
+    const [pair, ...attributes] = lines[0].split(/;\s*/);
+    expect(pair).toBe(`${MARKER}=1`);
+    expect(attributes.map((part) => part.toLowerCase())).toEqual(expect.arrayContaining(["path=/", "max-age=34560000", "secure", "samesite=lax"]));
+    expect(reply.headers.get("clear-site-data")).toBeUndefined();
   });
 
-  it("does not for a signed-in visitor, who is sent on", async () => {
-    const reply = await send("/sign-in", { cookie: cookieHeader(owner.jar) });
-    expect(reply.status).toBeGreaterThanOrEqual(300);
-    expect(reply.status).toBeLessThan(400);
-    expect(reply.headers.get("clear-site-data")).toBeUndefined();
+  it("does not mark a signed-out visitor's refused request", async () => {
+    const reply = await send(`/api/items/${owner.imageItemId}/image`, { headers: AS_IMAGE });
+    expect(reply.status).toBe(401);
+    expect(setCookies(reply).filter((line) => line.includes("pictures-cached"))).toEqual([]);
+  });
+
+  it("does not ask on the signed-out sign-in pages, which are answered at once", async () => {
+    for (const pathname of ["/sign-in", "/sign-in?signed_out=everywhere", "/sign-in?again=1", "/sign-in/create"]) {
+      const reply = await send(pathname, { cookie: `${MARKER}=1` });
+      expect(reply.status, pathname).toBe(200);
+      expect(reply.headers.get("clear-site-data"), pathname).toBeUndefined();
+    }
+  });
+
+  it("asks on the clear endpoint, for a POST from the app's own page with the marker", async () => {
+    const reply = await send("/api/session/clear-cache", { method: "POST", headers: asPageFor(`${MARKER}=1`) });
+    expect(reply.status).toBe(204);
+    expect(one(reply, "clear-site-data")).toBe('"cache"');
+    expect(one(reply, "cache-control")).toBe("private, no-store");
+  });
+
+  it("does not ask on the clear endpoint without the marker, from another site, or for a GET", async () => {
+    const none = await send("/api/session/clear-cache", { method: "POST", headers: asPageFor() });
+    expect(none.status).toBe(204);
+    const crossSite = await send("/api/session/clear-cache", { method: "POST", headers: { origin: "https://evil.example", "sec-fetch-site": "cross-site", cookie: `${MARKER}=1` } });
+    expect(crossSite.status).toBe(403);
+    const get = await send("/api/session/clear-cache", { headers: asPageFor(`${MARKER}=1`) });
+    expect(get.status).toBe(405);
+    for (const reply of [none, crossSite, get]) expect(reply.headers.get("clear-site-data")).toBeUndefined();
+  });
+
+  it("does not ask on the reply to the email-code check, which signs in", async () => {
+    const email = (await admin.auth.admin.getUserById(owner.id)).data.user!.email!;
+    const link = await admin.auth.admin.generateLink({ type: "magiclink", email });
+    const form = new FormData();
+    form.append("_1_email", email);
+    form.append("_1_code", link.data.properties!.email_otp);
+    form.append("_1_next", "/");
+    form.append("0", JSON.stringify([null, "$K1"]));
+    const reply = await act("/sign-in", "verifyCode", form, `${MARKER}=1`);
+    // Signed in, and sent home by the action's redirect.
+    expect(reply.headers.get("x-action-redirect")).toMatch(/^\/;/);
+    expect(reply.headers.getSetCookie().some((line) => line.startsWith("__Host-tuckaway-auth-token"))).toBe(true);
+    expect(reply.headers.get("clear-site-data")).toBeNull();
+  });
+
+  it("does not ask on the replies to Sign out and Sign in again, which land signed out on sign-in", async () => {
+    // Sessions of their own, so the owner's stays for the other tests.
+    const leaving = await signIn(owner, { secure: true });
+    const out = await act("/settings", "signOut", "[]", `${cookieHeader(leaving.jar)}; ${MARKER}=1`);
+    expect(out.headers.get("x-action-redirect")).toMatch(/^\/sign-in;/);
+    expect(out.headers.get("clear-site-data")).toBeNull();
+
+    const again = await signIn(owner, { secure: true });
+    const form = new FormData();
+    form.append("_1_next", "/");
+    form.append("0", JSON.stringify(["$K1"]));
+    const reply = await act("/delete-account", "signInAgain", form, `${cookieHeader(again.jar)}; ${MARKER}=1`);
+    expect(reply.headers.get("x-action-redirect")).toMatch(/^\/sign-in\?again=1;/);
+    expect(reply.headers.get("clear-site-data")).toBeNull();
   });
 });

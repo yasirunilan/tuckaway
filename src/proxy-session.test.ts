@@ -240,40 +240,88 @@ describe("a picture passed on to the image route", () => {
   });
 });
 
-// USE-130, threat 208: pictures are cached privately by the browser for a
-// day, so the sign-in page empties this site's cache whenever it is reached
-// without a complete session: after signing out, after a session ended
-// elsewhere, and on a shared browser before the next person signs in.
-describe("the sign-in page clears the browser's cache of this site", () => {
-  const signIn = (path = "/sign-in") => new NextRequest(`https://tuckaway.example${path}`, { headers: { cookie: "tuckaway-auth-token=base64-x" } });
-  const cleared = (response: Response) => response.headers.get("clear-site-data");
+// USE-173, threat 244: no reply the proxy handles asks the browser to empty
+// its cache. Chrome holds such a reply for as long as its clear takes, about
+// 30 seconds in a long-used profile, and Next.js copies a redirect target's
+// headers onto a server action's reply, so a header on the sign-in page held
+// the code check and sign-out too. The sign-in pages clear in the background
+// instead (src/lib/security/picture-cache.ts), and the static test there keeps
+// the header's name out of the rest of src/; this checks the replies.
+describe("no reply asks the browser to empty its cache", () => {
+  const SESSIONS = [
+    ["no session", false, "live"],
+    ["a session just found ended", true, "ended"],
+    ["a session that has given only the email code", true, "second_factor_required"],
+    ["a complete session", true, "live"],
+  ] as const;
+  const PATHS = ["/sign-in", "/sign-in?signed_out=everywhere", "/sign-in?next=%2Fsettings", "/sign-in/create", "/sign-in/app-code", "/", "/settings", "/api/items", "/api/session/clear-cache", "/api/items/x/image"];
 
-  it("for a visitor with no session", async () => {
-    fake.signedIn = false;
-    const response = await proxy(new NextRequest("https://tuckaway.example/sign-in"));
-    expect(passed(response)).toBe(true);
-    expect(cleared(response)).toBe('"cache"');
+  it.each(SESSIONS)("for %s, on every page and endpoint, GET and POST", async (_what, signedIn, state) => {
+    fake.signedIn = signedIn;
+    fake.probe = () => Promise.resolve({ data: state, error: null });
+    for (const path of PATHS) {
+      for (const method of ["GET", "POST"]) {
+        const response = await proxy(new NextRequest(`https://tuckaway.example${path}`, { method, headers: { cookie: "tuckaway-auth-token=base64-x; tuckaway-pictures-cached=1" } }));
+        expect([...response.headers.keys()].filter((name) => /^clear-site/i.test(name)), `${method} ${path}`).toEqual([]);
+      }
+    }
+  });
+});
+
+// USE-173: a picture passed on to the image route marks this browser as one
+// that may hold pictures, so the sign-in pages know to empty its cache. The
+// proxy cannot tell the route's 200 from its 304 (or its refusals); it marks
+// them all, which costs nothing more than a clear that finds nothing.
+describe.each(MODES)("the picture marker, in $mode mode", ({ mode }) => {
+  let proxy: Awaited<ReturnType<typeof proxyIn>>;
+  beforeAll(async () => {
+    proxy = await proxyIn(mode);
+  });
+  afterAll(() => {
+    vi.unstubAllEnvs();
+    vi.resetModules();
   });
 
-  it("for a session that has just been found ended", async () => {
-    fake.probe = () => Promise.resolve({ data: "ended", error: null });
-    const response = await proxy(signIn());
-    expect(cleared(response)).toBe('"cache"');
-    expect(marker(response)).toBe(true);
-  });
+  const NAME = mode === "production" ? "__Host-tuckaway-pictures-cached" : "tuckaway-pictures-cached";
+  const session = mode === "production" ? "__Host-tuckaway-auth-token" : "tuckaway-auth-token";
+  const at = (path: string, method = "GET", headers: Record<string, string> = {}) => new NextRequest(`https://tuckaway.example${path}`, { method, headers: { cookie: `${session}=base64-x`, ...headers } });
+  const markers = (response: Response) => response.headers.getSetCookie().filter((line) => line.startsWith(`${NAME}=`) || line.includes("pictures-cached"));
+  const IMAGE = "/api/items/3f2b8c1e-5d4a-4b6f-9a7e-0c1d2e3f4a5b/image";
 
-  it("with a query, as after signing out", async () => {
-    fake.signedIn = false;
-    expect(cleared(await proxy(new NextRequest("https://tuckaway.example/sign-in?signed-out=1")))).toBe('"cache"');
-  });
-
-  it("never for a complete session, and never on another page", async () => {
+  it("is set on a picture passed on, asked for fresh or with the browser's ETag, for 400 days on the whole site", async () => {
+    fake.signedIn = true;
     fake.probe = () => Promise.resolve({ data: "live", error: null });
-    // A complete session is sent on from the sign-in page, its pictures kept.
-    expect(cleared(await proxy(signIn()))).toBeNull();
-    expect(cleared(await proxy(page()))).toBeNull();
+    for (const headers of <Record<string, string>[]>[{}, { "if-none-match": '"abc"' }]) {
+      const response = await proxy(at(IMAGE, "GET", headers));
+      expect(passed(response)).toBe(true);
+      const lines = markers(response);
+      expect(lines).toHaveLength(1);
+      const [pair, ...attributes] = lines[0].split(/;\s*/);
+      expect(pair).toBe(`${NAME}=1`);
+      const lower = attributes.map((part) => part.toLowerCase());
+      expect(lower).toEqual(expect.arrayContaining(["path=/", "max-age=34560000", "samesite=lax"]));
+      expect(lower.includes("secure")).toBe(mode === "production");
+      expect(lower.some((part) => part.startsWith("domain") || part === "httponly")).toBe(false);
+    }
+  });
+
+  it("is not set on a picture refused by the proxy, another address, or another method", async () => {
+    fake.probe = () => Promise.resolve({ data: "live", error: null });
+    fake.signedIn = true;
+    for (const request of [at(IMAGE, "POST"), at(IMAGE, "HEAD"), at(`${IMAGE}/x`), at("/api/items/x/text"), at("/"), at("/sign-in")]) {
+      expect(markers(await proxy(request)), `${request.method} ${request.nextUrl.pathname}`).toEqual([]);
+    }
+    // Signed out: the proxy's own 401.
     fake.signedIn = false;
-    for (const path of ["/", "/settings", "/api/items", "/sign-in/app-code", "/sign-in/google"]) expect(cleared(await proxy(new NextRequest(`https://tuckaway.example${path}`))), path).toBeNull();
+    const refused = await proxy(at(IMAGE));
+    expect(refused.status).toBe(401);
+    expect(markers(refused)).toEqual([]);
+    // Only the email code given: the proxy's own 401 too.
+    fake.signedIn = true;
+    fake.probe = () => Promise.resolve({ data: "second_factor_required", error: null });
+    const halfway = await proxy(at(IMAGE));
+    expect(halfway.status).toBe(401);
+    expect(markers(halfway)).toEqual([]);
   });
 });
 
