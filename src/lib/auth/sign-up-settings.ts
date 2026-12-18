@@ -37,6 +37,19 @@ function versionDate(value: string | undefined): string | null {
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value ? value : null;
 }
 
+/**
+ * The policy pages' addresses for the links on sign-in and in Settings
+ * (USE-169), each on its own: null when unset or not a usable address. Read
+ * whatever SIGN_UPS says, and logged nowhere: a missing link is the whole
+ * answer to a missing setting.
+ */
+export type PolicyLinks = { privacyUrl: string | null; termsUrl: string | null };
+
+/** The policy pages' addresses. Reads only the environment. */
+export function readPolicyLinks(env: Record<string, string | undefined> = process.env): PolicyLinks {
+  return { privacyUrl: httpsAddress(env[PRIVACY_URL_SETTING]), termsUrl: httpsAddress(env[TERMS_URL_SETTING]) };
+}
+
 let reported = false;
 
 /** Whether sign-ups are open, and with which terms. Reads only the environment. */

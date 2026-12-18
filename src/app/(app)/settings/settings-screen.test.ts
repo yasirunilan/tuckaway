@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 import type { SecondStepStatus } from "@/lib/auth/second-step-state";
+import type { PolicyLinks } from "@/lib/auth/sign-up-settings";
 import type { MyLimits } from "@/lib/limits/limits";
 import { INITIAL_SAVE_STATE } from "@/lib/save/state";
 import { initialSkipAiSection, skipAiReducer, type SkipAiAction, type SkipAiSection } from "@/lib/settings/screen";
@@ -53,6 +54,7 @@ function render(
     searchSendsQueries?: boolean;
     secondStep?: SecondStepStatus | null;
     limits?: MyLimits | null;
+    policyLinks?: PolicyLinks;
   } = {},
 ): string {
   const shared = { ...INITIAL_SAVE_STATE, stale: options.stale ?? false };
@@ -71,6 +73,7 @@ function render(
     skipAiState,
     everywhereState: options.everywhere,
     importOnDevice: options.importOnDevice,
+    policyLinks: options.policyLinks,
   };
   return withoutFormScript(renderToStaticMarkup(createElement(SaveProvider, { initial: shared }, createElement(SettingsScreen, props))));
 }
@@ -600,6 +603,66 @@ describe("delete account", () => {
 
   it("is gone with everything else when the tab is out of date", () => {
     expect(render(initialTokenScreen([USED]), { stale: true })).not.toContain("/delete-account");
+  });
+});
+
+describe("the policy links footer (USE-169)", () => {
+  const PRIVACY = "https://example.com/privacy";
+  const TERMS = "https://example.com/terms";
+  const HAIRLINE = '<div class="mt-10 border-t border-border"><p class="flex flex-wrap gap-x-4 mt-2 px-4 md:px-0">';
+  const loading = (policyLinks?: PolicyLinks) => withoutFormScript(renderToStaticMarkup(createElement(SettingsLoading, { policyLinks })));
+  const STATES = [
+    ["loaded", (policyLinks?: PolicyLinks) => render(initialTokenScreen([USED]), { policyLinks })],
+    ["loading", loading],
+    ["with the tokens and the authenticator app unread", (policyLinks?: PolicyLinks) => render(initialTokenScreen(null), { secondStep: null, policyLinks })],
+  ] as const;
+  /** What follows the account section. */
+  const after = (html: string) => html.slice(html.indexOf("</section>", html.indexOf('aria-labelledby="account-heading"')) + "</section>".length);
+  const names = (html: string) => [...html.matchAll(/<a [^>]*>([\s\S]*?)<\/a>/g)].map((match) => match[1].replace(/<svg[\s\S]*?<\/svg>/g, "").replace(/<[^>]+>/g, ""));
+
+  it.each(STATES)("follows Delete account, after a hairline, when %s: the privacy policy, then the terms, last on the page", (_state, draw) => {
+    const html = draw({ privacyUrl: PRIVACY, termsUrl: TERMS });
+    const footer = after(html);
+    expect(footer.startsWith(HAIRLINE)).toBe(true);
+    expect(names(footer)).toEqual(["Privacy policy (opens in a new tab)", "Terms of use (opens in a new tab)"]);
+    expect(footer).toContain(`href="${PRIVACY}" target="_blank" rel="noopener noreferrer"`);
+    expect(footer).toContain(`href="${TERMS}" target="_blank" rel="noopener noreferrer"`);
+    expect(footer).toContain("text-muted");
+    expect(footer).not.toContain("text-accent");
+    // No heading or landmark label, and the two links are the last controls on the page.
+    expect(footer).not.toMatch(/<h[1-6]|aria-label|<footer|<nav/);
+    expect(html.indexOf(">Delete account<")).toBeLessThan(html.indexOf(HAIRLINE));
+    expect(footer.slice(footer.lastIndexOf("</a>"))).not.toMatch(/<(a|button|input)\b/);
+    // Never the public deletion page.
+    expect(html).not.toContain("usetuckaway.com/delete-account");
+  });
+
+  it.each(STATES)("shows only the privacy policy, after its hairline, when only its address is set, when %s", (_state, draw) => {
+    const footer = after(draw({ privacyUrl: PRIVACY, termsUrl: null }));
+    expect(footer.startsWith(HAIRLINE)).toBe(true);
+    expect(names(footer)).toEqual(["Privacy policy (opens in a new tab)"]);
+  });
+
+  it.each(STATES)("shows only the terms, after their hairline, when only their address is set, when %s", (_state, draw) => {
+    const footer = after(draw({ privacyUrl: null, termsUrl: TERMS }));
+    expect(footer.startsWith(HAIRLINE)).toBe(true);
+    expect(names(footer)).toEqual(["Terms of use (opens in a new tab)"]);
+  });
+
+  it.each(STATES)("has no hairline, no line and no link when neither is set, when %s: Delete account stays last", (_state, draw) => {
+    for (const html of [draw({ privacyUrl: null, termsUrl: null }), draw()]) {
+      expect(html).not.toContain('<div class="mt-10 border-t border-border">');
+      expect(html).not.toContain("gap-x-4 mt-2");
+      expect(html).not.toContain("Privacy policy");
+      expect(html).not.toContain("Terms of use");
+      expect(after(html)).not.toMatch(/<(a|button|input)\b/);
+    }
+  });
+
+  it("is gone with everything else when the tab is out of date", () => {
+    const html = render(initialTokenScreen([USED]), { stale: true, policyLinks: { privacyUrl: PRIVACY, termsUrl: TERMS } });
+    expect(html).not.toContain(PRIVACY);
+    expect(html).not.toContain(TERMS);
   });
 });
 

@@ -137,6 +137,74 @@ describe("the sign-in form, the way to create an account", () => {
   });
 });
 
+// USE-169: the links to the privacy policy and the terms, under the padlock
+// line on the email step only, each only when its address is set.
+describe("the sign-in form, the policy links", () => {
+  const PRIVACY = "https://example.com/privacy";
+  const TERMS = "https://example.com/terms";
+  const PADLOCK = "Private by default. Nobody else using Tuckaway can see what you save.";
+  const policyLinks = () => screen.queryAllByRole("link", { name: /\(opens in a new tab\)$/ });
+
+  it("are not there with neither address set: the padlock line is last", () => {
+    render(createElement(SignInForm, { next: "/", signUps: true }));
+    expect(policyLinks()).toEqual([]);
+    expect(screen.queryByText("Privacy policy")).toBeNull();
+    expect(screen.queryByText("Terms of use")).toBeNull();
+    const padlock = screen.getByText(PADLOCK).parentElement!;
+    expect(padlock.nextElementSibling).toBeNull();
+  });
+
+  it("show only the privacy policy when only its address is set, whether or not sign-ups are open", () => {
+    for (const signUps of [false, true]) {
+      const { unmount } = render(createElement(SignInForm, { next: "/", signUps, policyLinks: { privacyUrl: PRIVACY, termsUrl: null } }));
+      expect(policyLinks().map((link) => link.getAttribute("href"))).toEqual([PRIVACY]);
+      expect(screen.getByRole("link", { name: "Privacy policy (opens in a new tab)" })).toBeTruthy();
+      unmount();
+    }
+  });
+
+  it("show only the terms when only their address is set", () => {
+    render(createElement(SignInForm, { next: "/", policyLinks: { privacyUrl: null, termsUrl: TERMS } }));
+    expect(policyLinks().map((link) => link.getAttribute("href"))).toEqual([TERMS]);
+    expect(screen.getByRole("link", { name: "Terms of use (opens in a new tab)" })).toBeTruthy();
+  });
+
+  it("show the privacy policy, then the terms, 8px under the padlock line, last in the tab order, in a new tab; then not on the code step", async () => {
+    auth.requestCode.mockResolvedValue({ step: "code", email: EMAIL, message: CODE_SENT_MESSAGE });
+    const user = userEvent.setup();
+    render(createElement(SignInForm, { next: "/", signUps: true, policyLinks: { privacyUrl: PRIVACY, termsUrl: TERMS } }));
+    const [privacy, terms] = policyLinks();
+    expect(policyLinks().map((link) => link.textContent)).toEqual(["Privacy policy (opens in a new tab)", "Terms of use (opens in a new tab)"]);
+    expect(privacy.getAttribute("href")).toBe(PRIVACY);
+    expect(terms.getAttribute("href")).toBe(TERMS);
+    for (const link of [privacy, terms]) {
+      expect(link.getAttribute("target")).toBe("_blank");
+      expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+      expect(link.className).toContain("text-muted");
+      expect(link.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
+    }
+    // Their own line, right after the padlock line, not inside its sentence.
+    const padlock = screen.getByText(PADLOCK).parentElement!;
+    const line = privacy.parentElement!;
+    expect(line).toBe(terms.parentElement);
+    expect(padlock.nextElementSibling).toBe(line);
+    expect(line.className).toBe("flex flex-wrap gap-x-4 mt-2");
+    expect(padlock.contains(privacy)).toBe(false);
+    // After "Create an account", the last two stops on the page.
+    const create = screen.getByRole("link", { name: "Create an account" });
+    expect(create.compareDocumentPosition(privacy) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const stops = [...document.querySelectorAll("a, button, input")];
+    expect(stops.slice(-2)).toEqual([privacy, terms]);
+    // Never the public deletion page.
+    expect(document.querySelector('a[href*="delete-account"]')).toBeNull();
+
+    await user.type(screen.getByRole("textbox", { name: "Email" }), EMAIL);
+    await user.click(screen.getByRole("button", { name: "Send code" }));
+    await screen.findByRole("textbox", { name: "10-digit code" });
+    expect(policyLinks()).toEqual([]);
+  });
+});
+
 // USE-103: Cloudflare's widget, stood in for by tests/fake-turnstile.ts.
 describe("the sign-in form, the security check", () => {
   const SITE_KEY = "1x00000000000000000000BB";

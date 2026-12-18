@@ -4,6 +4,7 @@ import { useActionState, useEffect, useRef, useState, useSyncExternalStore } fro
 
 import { Button } from "@/components/button";
 import { PadlockIcon } from "@/components/icons";
+import { NO_POLICY_LINKS, PolicyLinksLine } from "@/components/policy-link";
 import { useSecurityCheck } from "@/components/security-check";
 import { TextField } from "@/components/text-field";
 import { refusedAnswer, type RefusedAnswer } from "@/lib/auth/check-answers";
@@ -12,6 +13,7 @@ import { requestCode } from "@/lib/auth/request-code";
 import { safeNextPath, signUpPathFor } from "@/lib/auth/routes";
 import type { Taken } from "@/lib/auth/security-check";
 import { emailSchema } from "@/lib/auth/sign-in-state";
+import type { PolicyLinks } from "@/lib/auth/sign-up-settings";
 import { PRIVACY_LINE } from "@/lib/auth/sign-up-state";
 import { leadsToShare } from "@/lib/share/sign-in";
 
@@ -72,6 +74,9 @@ const noSubscription = () => () => {};
  * Tuckaway? Create an account"; closed, the page is as before.
  * `checkSiteKey`: the security check's site key (USE-103), or null when the
  * deployment has none and the page has no widget.
+ * `policyLinks`: the privacy policy's and the terms' addresses (USE-169),
+ * linked under the padlock line on the email step only; an unset one has no
+ * link, and with neither there is no line.
  */
 export function SignInForm({
   next,
@@ -79,12 +84,14 @@ export function SignInForm({
   google = false,
   signUps = false,
   checkSiteKey = null,
+  policyLinks = NO_POLICY_LINKS,
 }: {
   next: string;
   focusEmail?: boolean;
   google?: boolean;
   signUps?: boolean;
   checkSiteKey?: string | null;
+  policyLinks?: PolicyLinks;
 }) {
   const check = useSecurityCheck(checkSiteKey, "sign_in");
   const [request, requestAction, requesting] = useActionState((previous: RequestState, formData: FormData) => ask(previous, formData, check.take), INITIAL_STATE);
@@ -234,6 +241,8 @@ export function SignInForm({
           <PadlockIcon className="mt-px" />
           <span>{PRIVACY_LINE}</span>
         </p>
+        {/* From the column's edge, not under the padlock line's text: the policy explains its promise. */}
+        <PolicyLinksLine links={policyLinks} className="mt-2" />
       </div>
     </>
   );
