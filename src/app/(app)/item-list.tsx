@@ -1,19 +1,19 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 
-import { Button, FOCUS, TEXT_LINK } from "@/components/button";
-import { ErrorIcon, ImagesIcon, PadlockIcon } from "@/components/icons";
+import { Button, TEXT_LINK } from "@/components/button";
+import { ErrorIcon } from "@/components/icons";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { estimateDays, pausedNow } from "@/lib/budget/notice";
 import type { BudgetStatus } from "@/lib/budget/status";
 import type { ImportBacklog } from "@/lib/import/backlog";
+import type { AiNoteFacts } from "@/lib/guide/ai-note";
 import type { DataBudget } from "@/lib/limits/data-budget";
 import { fetchAgain, fetchMore, type LoadedPage } from "@/lib/items/client";
 import { appendPage, listFor, rowsOf, setMore, startList, withFirstPage, type ListState } from "@/lib/items/list-state";
-import { clearDeletedNotice, newToHome, noteDrawn, openedItem, seenBefore, seenFor } from "@/lib/items/opened";
+import { clearDeletedNotice, deletedNoticeFor, newToHome, noteDrawn, openedItem, seenBefore, seenFor, watchSeen } from "@/lib/items/opened";
 import type { ItemsPage, ListItem } from "@/lib/items/summary";
 import { itemDataText } from "@/lib/limits/slow-down";
 import { addedFor } from "@/lib/save/state";
@@ -22,12 +22,12 @@ import { SEARCHING_LABEL, type SearchState } from "@/lib/search/state";
 import { AllowanceNotice, ImagesPaused } from "./allowance-notice";
 import { PausedNotice, ReadingPaused } from "./budget-notice";
 import { ImportRow } from "./import-row";
-import { InstallHint } from "./install-guidance";
 import { DeletedLine, ItemRow, RETURN_FOCUS_FALLBACK, SectionLabel, useClearDeletedOnLeave, useReturnFocus, useSeen } from "./item-row";
 import { ListSkeleton } from "./list-skeleton";
 import { useSave } from "./save-provider";
 import { SearchArea } from "./search";
 import { SlowDownLine } from "./slow-down-line";
+import { WaysToSave } from "./ways-to-save";
 
 // The times on screen are refreshed twice a minute. The first render in the
 // browser repeats the server's clock and time zone, so the two agree, and the
@@ -108,43 +108,34 @@ export function StaleNotice({
   );
 }
 
-function EmptyState({ owner }: { owner: string }) {
+/** What the guide's AI note says when the server sent nothing for it, as in tests: the setting not known, no policy link. */
+const UNKNOWN_GUIDE: AiNoteFacts = { skipAi: null, searchSendsQueries: false, privacyUrl: null };
+
+/**
+ * Home with nothing in it: the guide (USE-107), whenever the library is
+ * empty, for a new account and after the last item is deleted alike. Nothing
+ * is stored to know whether it was seen.
+ */
+function EmptyState({ owner, guide }: { owner: string; guide: AiNoteFacts }) {
+  // The same test DeletedLine draws its line by, on the server and in the browser.
+  const deleted = useSyncExternalStore(
+    watchSeen,
+    () => deletedNoticeFor(owner) !== null,
+    () => deletedNoticeFor(owner) !== null,
+  );
   return (
     <>
       {/* When the last item was just deleted. */}
       <DeletedLine owner={owner} className="px-6 pt-6 md:px-0" />
-      <EmptyStateBody />
+      {/* 40px below the top bar, or 24px below "Item deleted.". The bottom space keeps the floating Save button off the last button. */}
+      <section className={`px-6 pb-24 md:px-0 md:pb-10 ${deleted ? "pt-6" : "pt-10"}`}>
+        {/* Focused, without an outline, when the last row was deleted and nothing else is left to focus. */}
+        <h2 {...{ [RETURN_FOCUS_FALLBACK]: "" }} tabIndex={-1} className="font-serif text-heading font-medium outline-none">
+          Save your first item
+        </h2>
+        <WaysToSave facts={guide} place="home" />
+      </section>
     </>
-  );
-}
-
-function EmptyStateBody() {
-  return (
-    <section className="px-6 pt-[120px] md:px-0">
-      {/* Focused, without an outline, when the last row was deleted and nothing else is left to focus. */}
-      <h2 {...{ [RETURN_FOCUS_FALLBACK]: "" }} tabIndex={-1} className="font-serif text-heading font-medium outline-none">
-        Nothing saved yet
-      </h2>
-      <p className="mt-3 text-body-sm text-muted">
-        <span className="md:hidden">Tap Save</span>
-        <span className="hidden md:inline">Use Save</span> to keep a link, a note or an image. It will be here when you need it.
-      </p>
-      <p className="mt-6 flex items-start gap-2 text-meta text-muted">
-        <PadlockIcon className="mt-px" />
-        <span>Only you can see what you save.</span>
-      </p>
-      <InstallHint />
-      {/* A new owner with an empty library is who import is for (USE-24). */}
-      <p className="mt-3 flex items-start gap-2 text-meta text-muted">
-        <ImagesIcon className="mt-px" />
-        <span>
-          Have screenshots already?{" "}
-          <Link href="/import" prefetch={false} className={`text-accent underline underline-offset-2 ${FOCUS}`}>
-            Import them
-          </Link>
-        </span>
-      </p>
-    </section>
   );
 }
 
@@ -159,6 +150,8 @@ type ItemListProps = {
   budget?: BudgetStatus | null;
   /** The image allowance as the server last saw it (USE-166). Null when it could not be read. */
   dataBudget?: DataBudget | null;
+  /** What the guide's AI note rests on (USE-107), as the server knew it when home was drawn. */
+  guide?: AiNoteFacts;
   /** For tests: the search to start from. In the app a search always starts empty. */
   search?: SearchState;
 };
@@ -249,7 +242,7 @@ function aroundFrom(page: LoadedPage, owner: string, known: Around | null): Arou
 }
 
 /** What was saved in this visit and the server has not sent yet, then what it sent, newest first. */
-function LoadedList({ owner, initial, serverNow, importBacklog: firstBacklog, budget: firstBudget, dataBudget: firstDataBudget, search }: ItemListProps) {
+function LoadedList({ owner, initial, serverNow, importBacklog: firstBacklog, budget: firstBudget, dataBudget: firstDataBudget, guide = UNKNOWN_GUIDE, search }: ItemListProps) {
   const { dispatch } = useSave();
   const added = useAdded(owner);
   const { now, timeZone } = useClock(serverNow);
@@ -336,9 +329,9 @@ function LoadedList({ owner, initial, serverNow, importBacklog: firstBacklog, bu
 
   // An empty library has nothing to search, and no search box. Imported
   // images still waiting to be read are not nothing: they have their row.
-  // Home shown again does not say "Nothing saved yet" before the server has
+  // Home shown again does not show the guide before the server has
   // answered, unless the last item was deleted in this visit.
-  if (items.length === 0 && !importBacklog) return asking && loaded.length === 0 ? <ListSkeleton /> : <EmptyState owner={owner} />;
+  if (items.length === 0 && !importBacklog) return asking && loaded.length === 0 ? <ListSkeleton /> : <EmptyState owner={owner} guide={guide} />;
 
   // The spacing of the design: 16px under the search box, 20px above
   // "Recent". The image allowance's notice comes first, because it explains

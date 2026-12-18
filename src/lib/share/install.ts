@@ -1,5 +1,6 @@
-// Where the app is open, for the install guidance in settings and on home's
-// empty state (docs/DESIGN.md, "Install guidance"). Chrome offers
+// Where the app is open, for the install guidance in settings and in the
+// guide on home's empty state (docs/DESIGN.md, "Install guidance" and
+// "First screen: ways to save (USE-107)"). Chrome offers
 // installation itself; the app only says how and, when Chrome allows it,
 // opens Chrome's own prompt.
 
@@ -33,10 +34,19 @@ export const INSTALL_COPY: Record<InstallPlace, string> = {
   desktop: "Saving from other apps' Share menu works on Android. Open Tuckaway in Chrome on your phone to install it there.",
 };
 
-/** The one line on home's empty state: only on Android, in a browser tab. */
-export function showsHomeHint(platform: Platform, standalone: boolean): boolean {
-  return platform === "android" && !standalone;
-}
+/**
+ * Row 1 of the guide, "From any app" (USE-107): home's empty state and
+ * `/guide`. Its own words, not the settings section's: the row's heading
+ * already says where saving happens.
+ */
+export const GUIDE_SHARE_COPY: Record<InstallPlace, string> = {
+  prompt: "Install Tuckaway on this phone. Then, in any app, tap Share and choose Tuckaway: two taps, and it's saved.",
+  menu: 'Install Tuckaway on this phone: in Chrome, open the menu (the three dots) and choose "Install app" or "Add to Home screen". Then, in any app, tap Share and choose Tuckaway.',
+  installed: "In any app, tap Share and choose Tuckaway. It saves at once.",
+  just_installed: "Installed. Open Tuckaway from your home screen, then share to it from any app.",
+  ios: "On iPhone and iPad, save from other apps with a Shortcut and a capture token.",
+  desktop: "On an Android phone, open Tuckaway in Chrome and install it. Then, in any app, tap Share and choose Tuckaway.",
+};
 
 /** Chrome's install prompt event, which the DOM types do not include. */
 export type InstallPromptEvent = Event & { prompt(): Promise<void>; userChoice: Promise<{ outcome: "accepted" | "dismissed" }> };

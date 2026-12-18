@@ -188,18 +188,26 @@ describe("the home list, rendered", () => {
     expect(html).toContain('alt=""');
   });
 
-  it("shows the empty state, with no list, when nothing is saved", () => {
+  it("shows the guide, with no rows, no section label and no search box, when nothing is saved (USE-107)", () => {
     const html = render([]);
-    expect(html).toContain("Nothing saved yet");
-    expect(html).toContain("Only you can see what you save.");
-    expect(html).not.toContain("<ul");
+    expect(html).toContain("Save your first item");
+    expect(html).toContain("Keep links, notes and screenshots here. When you need one, search for it.");
+    // The guide's one list is its three ways to save; no item is drawn.
+    expect(html.match(/<ul/g)).toHaveLength(1);
+    expect(html.match(/<li/g)).toHaveLength(3);
+    expect(html).not.toContain("/items/");
     expect(html).not.toContain("Recent");
+    expect(html).not.toContain('role="search"');
+    // 40px below the top bar, with room for the floating Save button below the last button.
+    expect(html).toContain('<section class="px-6 pb-24 md:px-0 md:pb-10 pt-10">');
+    // The padlock line went with the old empty state: it would sit oddly beside "sent to an AI provider".
+    expect(html).not.toContain("Only you can see what you save.");
   });
 
-  it("offers an import on the empty state (USE-24)", () => {
+  it("offers an import on the guide (USE-24, USE-107), and links only to the import and the setting when there is no policy address", () => {
     const html = render([]);
-    expect(html).toContain("Have screenshots already?");
-    expect(hrefs(html)).toEqual(["/import"]);
+    expect(html).toContain("Import screenshots");
+    expect(hrefs(html)).toEqual(["/settings#new-items", "/import"]);
   });
 
   it("draws imported images waiting to be read as one row, first under Recent, linking to the import (USE-24)", () => {
@@ -218,7 +226,7 @@ describe("the home list, rendered", () => {
     const html = renderToStaticMarkup(
       createElement(SaveProvider, { initial: INITIAL_SAVE_STATE }, createElement(ItemList, { owner: ALICE, initial: { items: [], nextCursor: null }, importBacklog: { waiting: 3, total: 3, latest: "2026-12-05T11:59:30+00:00" }, serverNow: NOW })),
     );
-    expect(html).not.toContain("Nothing saved yet");
+    expect(html).not.toContain("Save your first item");
     expect(html).toContain("Reading 3 imported images");
     expect(html).toContain("0 of 3 read · Imported just now");
   });
@@ -274,9 +282,10 @@ describe("the home list after the account changes", () => {
 
   it("shows another account with nothing saved the empty state, not the last account's rows", () => {
     const html = render([], null, BOB, held);
-    expect(html).toContain("Nothing saved yet");
+    expect(html).toContain("Save your first item");
     expect(html).not.toContain("alice");
-    expect(html).not.toContain("<ul");
+    // The guide's ways to save are its only rows: no item is drawn.
+    expect(html).not.toContain("/items/");
   });
 
   it("keeps rows saved before the first list arrived", () => {
@@ -560,9 +569,11 @@ describe("after the item page deleted an item (USE-45)", () => {
   it("shows the line on the empty state when the last item was deleted", () => {
     noteDeleted(ALICE, GONE, "announce");
     const html = render([row(GONE)]);
-    expect(html).toContain("Nothing saved yet");
+    expect(html).toContain("Save your first item");
     expect(html).toContain("Item deleted.");
-    expect(html.indexOf("Item deleted.")).toBeLessThan(html.indexOf("Nothing saved yet"));
+    expect(html.indexOf("Item deleted.")).toBeLessThan(html.indexOf("Save your first item"));
+    // 24px below the line, not 40px below the top bar (USE-107).
+    expect(html).toContain('<section class="px-6 pb-24 md:px-0 md:pb-10 pt-6">');
     expect(html).not.toContain(`/items/${GONE}`);
   });
 

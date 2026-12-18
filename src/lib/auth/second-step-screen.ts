@@ -191,8 +191,12 @@ export function givesUp(sheet: Sheet): boolean {
   return sheet.step === "key" || (sheet.step === "code" && !sheet.busy);
 }
 
-/** The heading each section fragment names. Only these are ever acted on (architect's plan, section 10). */
-const SECTION_FRAGMENTS: Readonly<Record<string, string>> = { "#sign-in": "sign-in-heading" };
+/**
+ * The heading each section fragment names. Only these are ever acted on
+ * (architect's plan, section 10). `#new-items` and `#capture-tokens` come
+ * from the guide's links (USE-107).
+ */
+const SECTION_FRAGMENTS: Readonly<Record<string, string>> = { "#sign-in": "sign-in-heading", "#new-items": "new-items-heading", "#capture-tokens": "tokens-heading" };
 
 /** The id of the heading `hash` names, or null. The fragment's text is never used for anything else. */
 export function sectionForFragment(hash: string): string | null {
