@@ -27,6 +27,14 @@ const ALLOWED = {
   input: isCode,
   counted: isTrue,
   attempt: isCount,
+  accounts: isCount,
+  departed: isCount,
+  left: isCount,
+  uploaded: isCount,
+  hidden: isCount,
+  strays: isCount,
+  repaired: isCount,
+  snapshot: isBoolean,
   removed: isCount,
   notRemoved: isCount,
   skipped: isCount,
@@ -68,6 +76,26 @@ export type LogFields = {
   /** A job's release counted a wrong-setting answer as being about its item (USE-52). Only ever `true`. */
   counted?: true;
   attempt?: number;
+  /**
+   * The daily backup (USE-47), event `backup_run`, counts only: accounts
+   * finished, departed accounts whose objects were hidden, due accounts
+   * left for the next run, objects uploaded, names hidden, names nobody
+   * recorded that were hidden (`strays`), objects found changed in the
+   * bucket and uploaded again (`repaired`), and whether the day's snapshot
+   * was written. `outcome` is `ok`, `partial`, `already_done`,
+   * `not_configured`, `config_error`, `db_error`, `storage_error`,
+   * `store_error`, `timeout` or `tampered`; `setting` names a wrong setting
+   * by its code; `errorCode` is the store's or database's fixed code. Never
+   * an account, a name, a version, a size or an address.
+   */
+  accounts?: number;
+  departed?: number;
+  left?: number;
+  uploaded?: number;
+  hidden?: number;
+  strays?: number;
+  repaired?: number;
+  snapshot?: boolean;
   /**
    * The sweep of unconfirmed uploads (USE-28), counts only: files storage
    * removed, files sent and not removed, names the path rule refused, and

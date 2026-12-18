@@ -51,6 +51,8 @@ export const TOKENS_LINE = "Your capture tokens and settings. A device that save
 export const SIGN_IN_LINE = "Your sign-in. Every device is signed out, this one included.";
 export const WHEN_LINE = "Everything goes at once, except images, which are removed from storage within about a day.";
 export const AI_LINE = "Anything already sent to an AI provider to be read can't be called back.";
+/** Only while the deployment keeps backups (USE-47, DESIGN A7): up to 35 days (decision 155). */
+export const BACKUPS_LINE = "Copies in backups are deleted as the backups expire, within 35 days.";
 export const CODE_LINE_END = "Your account is deleted only when you enter it.";
 
 /** The items line, from the account's item count, or null when it could not be read. */

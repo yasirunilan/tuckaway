@@ -24,6 +24,15 @@ export const DELETE_PARAGRAPH: Record<ItemDetail["kind"], string> = {
   image: "The image file, your note, and any summary, tags and text read from it are deleted from Tuckaway. This can't be undone.",
   note: "The note and any summary and tags are deleted from Tuckaway. This can't be undone.",
 };
+/** Added before "This can't be undone." while the deployment keeps backups (USE-47, the owner's decision of 6 December 2026). */
+export const DELETE_BACKUPS_SENTENCE = "Copies in backups are deleted within 35 days.";
+const CANT_BE_UNDONE = "This can't be undone.";
+
+/** The paragraph for this kind, with the backups sentence when backups are kept. */
+export function deleteParagraph(kind: ItemDetail["kind"], backups: boolean): string {
+  const text = DELETE_PARAGRAPH[kind];
+  return backups ? text.replace(CANT_BE_UNDONE, `${DELETE_BACKUPS_SENTENCE} ${CANT_BE_UNDONE}`) : text;
+}
 export const DELETE_PENDING_LINE = "It's still being read. Reading stops, and nothing from it is kept.";
 // The designer's recommendation, awaiting the owner's decision (USE-45).
 export const DELETE_PROVIDER_LINE = "If it was sent to an AI provider to be read, that provider's copy isn't deleted.";
@@ -54,11 +63,13 @@ type DeleteItemProps = {
   onDeleted(): void;
   /** The session is another account's now. Nothing was deleted. */
   onAccountChanged(): void;
+  /** Whether this deployment keeps backups (USE-47). */
+  backups?: boolean;
   /** For tests: the sheet as it is drawn at a given moment. */
   initial?: { open: boolean; busy?: boolean; problem?: Problem };
 };
 
-export function DeleteItem({ item, owner, onDeleted, onAccountChanged, initial }: DeleteItemProps) {
+export function DeleteItem({ item, owner, onDeleted, onAccountChanged, backups = false, initial }: DeleteItemProps) {
   const [open, setOpen] = useState(initial?.open ?? false);
   const [busy, setBusy] = useState(initial?.busy ?? false);
   const [problem, setProblem] = useState<Problem>(initial?.problem ?? null);
@@ -176,7 +187,7 @@ export function DeleteItem({ item, owner, onDeleted, onAccountChanged, initial }
               <bdi>{detailTitle(item)}</bdi>
             </p>
             <p id={ids.text} className="mt-2 text-body-sm text-muted">
-              {DELETE_PARAGRAPH[item.kind]}
+              {deleteParagraph(item.kind, backups)}
             </p>
             {item.status === "pending" ? (
               <p id={ids.pending} className="mt-2 flex items-start gap-2 text-meta text-muted">

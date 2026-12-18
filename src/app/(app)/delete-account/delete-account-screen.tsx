@@ -9,6 +9,7 @@ import { useSecurityCheck } from "@/components/security-check";
 import { TextField } from "@/components/text-field";
 import {
   AI_LINE,
+  BACKUPS_LINE,
   APP_CODE_FORMAT_TEXT,
   ASK_NOW_TEXT,
   checkSession,
@@ -94,6 +95,8 @@ type DeleteAccountScreenProps = {
   emailSignInAge?: number | null;
   /** The security check's site key (USE-103), or null when the deployment has none. */
   checkSiteKey?: string | null;
+  /** Whether this deployment keeps backups (USE-47): the backups line shows only then. */
+  backups?: boolean;
   /** For tests: the view to start in. */
   initial?: { view: "code"; sentAt: number; waitSeconds?: number; deleting?: boolean; problem?: DeleteProblem };
 };
@@ -125,6 +128,7 @@ function DeleteAccount({
   authenticator,
   emailSignInAge = null,
   checkSiteKey = null,
+  backups = false,
   initial,
   onAccountChanged,
 }: DeleteAccountScreenProps & { onAccountChanged(): void }) {
@@ -293,6 +297,7 @@ function DeleteAccount({
             <Line icon={<PhoneIcon className="mt-0.5" />}>{SIGN_IN_LINE}</Line>
             <Line icon={<ClockIcon className="mt-0.5" />}>{WHEN_LINE}</Line>
             <Line icon={<InfoIcon className="mt-0.5" />}>{AI_LINE}</Line>
+            {backups ? <Line icon={<ClockIcon className="mt-0.5" />}>{BACKUPS_LINE}</Line> : null}
           </ul>
 
           <p className="mt-6 text-meta text-muted">

@@ -30,6 +30,11 @@ import { openOwnerValues, sealDescription, shownWords, type SealedDescription } 
 // read's user, as the read does, and so does the question asked before each
 // read, whether that user is at their image allowance (file_read_budget,
 // USE-166).
+// The daily backup (USE-47) keeps its bookkeeping through calls that each
+// name one account, counts what it read for that account into the egress
+// estimate, and reads an account's stored images with the same check that
+// confines every read to the account's own folder. It reads the rows
+// themselves through its own read-only role, not this client (dump.ts).
 // Nothing else in the worker can reach the client.
 
 export const ITEM_KINDS = ["note", "link", "image"] as const;
@@ -335,7 +340,11 @@ export class QueueError extends Error {
       | "unclaimed_sign_ups"
       | "remove_sign_up"
       | "capacity"
-      | "count_file_read",
+      | "count_file_read"
+      | "backup_objects"
+      | "backup_record"
+      | "count_backup_read"
+      | "read_backup_file",
   ) {
     super(`queue ${operation} failed`);
     this.name = "QueueError";
@@ -540,6 +549,64 @@ export type FileReadCount = {
   countFileRead(owner: FileOwner, bytes: number): Promise<void>;
 };
 
+/** One row of the backup's bookkeeping (USE-47): an object in the bucket, by its opaque name. */
+export type BackupObjectRow = {
+  kind: "account" | "item" | "file";
+  itemId: string | null;
+  name: string;
+  /** SHA-256 of what the copy was made from, hex. */
+  fingerprint: string;
+  /** SHA-256 of the stored copy, hex. */
+  contentSha256: string;
+  versionId: string;
+  size: number;
+  /** On the account row: when a run last finished the whole account, in ms. */
+  checkedAt: number | null;
+};
+
+export type BackupObjectPut = Omit<BackupObjectRow, "checkedAt">;
+
+/**
+ * The daily backup's calls (USE-47, decision 153). Each names one account:
+ * its bookkeeping, what its run read, and its stored images.
+ */
+export type BackupQueue = {
+  /** Every bookkeeping row of the account. Throws `QueueError`. */
+  backupObjectsOf(owner: FileOwner): Promise<BackupObjectRow[]>;
+  /**
+   * Records what was stored for the account, forgets the names hidden, and
+   * with `checked` marks the account finished now. Throws `QueueError`.
+   */
+  backupRecord(owner: FileOwner, put: readonly BackupObjectPut[], forget: readonly string[], checked: boolean): Promise<void>;
+  /**
+   * Adds `bytes` to the cycle's egress count and answers the cycle's
+   * estimate so far in bytes, before the share for everything else. Never
+   * the person's image allowance. Throws `QueueError`.
+   */
+  countBackupRead(owner: FileOwner, bytes: number): Promise<number>;
+  /**
+   * One stored image, for the backup: confined to the account's folder as
+   * `readFile` is, but not held at the person's image allowance (USE-166),
+   * which is for what they look at, and not counted here: `tally` is given
+   * every byte taken, which the run passes to `countBackupRead`.
+   */
+  readFileForBackup(owner: FileOwner, path: string, options: ReadFileOptions & { tally: (bytes: number) => void }): Promise<FileRead>;
+};
+
+const backupRowSchema = z.object({
+  kind: z.enum(["account", "item", "file"]),
+  item_id: z.uuid().nullable(),
+  name: z.string().regex(/^o\/[a-z2-7]{52}$/),
+  fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
+  content_sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  version_id: z.string().regex(/^[\x21-\x7e]{1,1024}$/),
+  size: z.number().int().min(0),
+  checked_at: z.string().nullable(),
+});
+
+/** The most rows one bookkeeping call reads or writes: the database's own limit. */
+const BACKUP_PAGE = 1000;
+
 export type CapacityCheckArgs = { share: number; dbLimit: number; storageLimit: number; egressLimit: number; otherPercent: number };
 export type CapacityAnswer = { db: number; storage: number; egress: number; closed: boolean };
 
@@ -627,7 +694,7 @@ export function createQueue(
     orphanRemoveTimeoutMs = DEFAULT_ORPHAN_REMOVE_TIMEOUT_MS,
     log = createWorkerLogger(),
   }: { timeoutMs?: number; fileTimeoutMs?: number; orphanRemoveTimeoutMs?: number; log?: WorkerLogger } = {},
-): Queue & CleanupQueue & EmbedQueue & OrphanQueue & SignUpQueue & CapacityQueue & FileReadCount {
+): Queue & CleanupQueue & EmbedQueue & OrphanQueue & SignUpQueue & CapacityQueue & FileReadCount & BackupQueue {
   /** `FileReadCount.countFileRead`, below. */
   async function countFileRead(owner: FileOwner, bytes: number): Promise<void> {
     if (bytes === 0) return;
@@ -641,6 +708,46 @@ export function createQueue(
       // account, no size and no error text.
       log({ event: "capacity", outcome: "count_failed" });
     }
+  }
+
+  /**
+   * One file from the bucket, as a stream, so that a file larger than the
+   * limit is never loaded: storage's own record of the size is not relied
+   * on. `taken` hears every byte as it arrives. The caller has checked the
+   * path is in the owner's folder.
+   */
+  async function download(operation: "read_file" | "read_backup_file", path: string, maxBytes: number, signal: AbortSignal | undefined, taken: (bytes: number) => void): Promise<FileRead> {
+    return bounded(operation, fileTimeoutMs, async (timeout): Promise<FileRead> => {
+      const stop = signal ? AbortSignal.any([timeout, signal]) : timeout;
+      const { data, error } = await client.storage.from(BUCKET).download(path, {}, { signal: stop, cache: "no-store" }).asStream();
+      if (error) {
+        if (isNotFound(error)) return { status: "missing" };
+        throw new QueueError(operation);
+      }
+      const reader = data.getReader();
+      const chunks: Uint8Array[] = [];
+      let size = 0;
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          size += value.byteLength;
+          taken(value.byteLength);
+          if (size > maxBytes) return { status: "too_large" };
+          chunks.push(value);
+        }
+      } finally {
+        // Ends the download when reading stopped early; harmless otherwise.
+        reader.cancel().catch(() => {});
+      }
+      const bytes = new Uint8Array(size);
+      let at = 0;
+      for (const chunk of chunks) {
+        bytes.set(chunk, at);
+        at += chunk.byteLength;
+      }
+      return { status: "ok", data: bytes };
+    });
   }
 
   /** `Queue.accountKey`, below. */
@@ -977,36 +1084,8 @@ export function createQueue(
       // so a slow count never fails a read. A missing file reads no body.
       let size = 0;
       try {
-        return await bounded("read_file", fileTimeoutMs, async (timeout): Promise<FileRead> => {
-          const stop = signal ? AbortSignal.any([timeout, signal]) : timeout;
-          // As a stream, so that a file larger than the limit is never loaded:
-          // storage's own record of the size is not relied on.
-          const { data, error } = await client.storage.from(BUCKET).download(path, {}, { signal: stop, cache: "no-store" }).asStream();
-          if (error) {
-            if (isNotFound(error)) return { status: "missing" };
-            throw new QueueError("read_file");
-          }
-          const reader = data.getReader();
-          const chunks: Uint8Array[] = [];
-          try {
-            for (;;) {
-              const { done, value } = await reader.read();
-              if (done) break;
-              size += value.byteLength;
-              if (size > maxBytes) return { status: "too_large" };
-              chunks.push(value);
-            }
-          } finally {
-            // Ends the download when reading stopped early; harmless otherwise.
-            reader.cancel().catch(() => {});
-          }
-          const bytes = new Uint8Array(size);
-          let at = 0;
-          for (const chunk of chunks) {
-            bytes.set(chunk, at);
-            at += chunk.byteLength;
-          }
-          return { status: "ok", data: bytes };
+        return await download("read_file", path, maxBytes, signal, (bytes) => {
+          size += bytes;
         });
       } finally {
         if (size > 0) await countFileRead(owner, size);
@@ -1167,6 +1246,71 @@ export function createQueue(
       const outcome = z.enum(["done", "retry", "failed", "stale", "gone"]).safeParse(data);
       if (error || !outcome.success) throw new QueueError("finish_cleanup");
       return outcome.data;
+    },
+
+    // --- The daily backup (USE-47) -----------------------------------------
+
+    async backupObjectsOf(owner) {
+      const rows: BackupObjectRow[] = [];
+      let after: string | null = null;
+      for (;;) {
+        const from = after;
+        const { data, error } = await bounded("backup_objects", timeoutMs, (signal) =>
+          client.rpc("backup_objects_of", { p_user_id: owner.userId, p_after: from, p_limit: BACKUP_PAGE }).abortSignal(signal),
+        );
+        const page = z.array(backupRowSchema).max(BACKUP_PAGE).safeParse(data);
+        if (error || !page.success) throw new QueueError("backup_objects");
+        for (const row of page.data) {
+          const checkedAt = row.checked_at === null ? null : Date.parse(row.checked_at);
+          if (checkedAt !== null && !Number.isFinite(checkedAt)) throw new QueueError("backup_objects");
+          rows.push({ kind: row.kind, itemId: row.item_id, name: row.name, fingerprint: row.fingerprint, contentSha256: row.content_sha256, versionId: row.version_id, size: row.size, checkedAt });
+        }
+        if (page.data.length < BACKUP_PAGE) return rows;
+        after = page.data[page.data.length - 1].name;
+      }
+    },
+
+    async backupRecord(owner, put, forget, checked) {
+      // In pieces the database takes; the account is marked finished only
+      // with the last one, after everything is recorded.
+      const pieces = Math.max(1, Math.ceil(put.length / BACKUP_PAGE), Math.ceil(forget.length / BACKUP_PAGE));
+      for (let piece = 0; piece < pieces; piece++) {
+        const entries = put.slice(piece * BACKUP_PAGE, (piece + 1) * BACKUP_PAGE).map((entry) => ({
+          kind: entry.kind,
+          item_id: entry.itemId,
+          name: entry.name,
+          fingerprint: entry.fingerprint,
+          content_sha256: entry.contentSha256,
+          version_id: entry.versionId,
+          size: String(entry.size),
+        }));
+        const { error } = await bounded("backup_record", timeoutMs, (signal) =>
+          client
+            .rpc("backup_record", {
+              p_user_id: owner.userId,
+              p_put: entries,
+              p_forget: forget.slice(piece * BACKUP_PAGE, (piece + 1) * BACKUP_PAGE),
+              p_checked: checked && piece === pieces - 1,
+            })
+            .abortSignal(signal),
+        );
+        if (error) throw new QueueError("backup_record");
+      }
+    },
+
+    async countBackupRead(owner, bytes) {
+      const { data, error } = await bounded("count_backup_read", timeoutMs, (signal) =>
+        client.rpc("count_backup_read", { p_user_id: owner.userId, p_bytes: Math.ceil(bytes) }).abortSignal(signal),
+      );
+      const estimate = z.number().int().min(0).safeParse(data);
+      if (error || !estimate.success) throw new QueueError("count_backup_read");
+      return estimate.data;
+    },
+
+    async readFileForBackup(owner, path, { maxBytes, signal, tally }) {
+      // As for readFile: nothing is asked of storage outside the folder.
+      if (!isInOwnFolder(owner.userId, path)) return { status: "refused" };
+      return download("read_backup_file", path, maxBytes, signal, tally);
     },
   };
 }

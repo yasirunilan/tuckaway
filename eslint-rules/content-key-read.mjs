@@ -34,8 +34,9 @@ import { resolveSpecifier, staticString, toPosix } from "./service-client-import
 //     the rule cannot resolve, which could be the module.
 //
 // The names may be written in the reader and its own test, in the owner's
-// script that makes the key and its test, and in scripts/check-live.mjs,
-// which searches public files for the key's value. tests/ is not covered: the
+// script that makes the key and its test, in scripts/check-live.mjs, which
+// searches public files for the key's value, and in the restore tool and its
+// test, which read the owner's key file (USE-47). tests/ is not covered: the
 // test set-up gives every test a made-up key (tests/content-key-env.ts).
 //
 // It is a first notice, like the network rules in eslint.config.mjs, and
@@ -60,6 +61,9 @@ const NAME_FILES = new Set([
   "scripts/content-key.mjs",
   "scripts/content-key.test.ts",
   "scripts/check-live.mjs",
+  // The restore tool reads the owner's key file for the main-key check (USE-47).
+  "scripts/backup-restore.mjs",
+  "scripts/backup-restore.test.ts",
 ]);
 
 const isRequireCall = (node) =>
