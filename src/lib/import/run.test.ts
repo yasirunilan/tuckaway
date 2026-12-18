@@ -14,7 +14,14 @@ function batchOf(count: number): Batch {
 }
 
 const chosen = (count: number) => Array.from({ length: count }, (_, index) => new Blob([`original ${index}`], { type: "image/png" }));
-const shrunk = (index: number) => ({ blob: new Blob([`small ${index}`], { type: "image/webp" }), contentType: "image/webp" as const, width: 1, height: 1 });
+const shrunk = (index: number) => ({
+  blob: new Blob([`small ${index}`], { type: "image/webp" }),
+  contentType: "image/webp" as const,
+  width: 1,
+  height: 1,
+  // The list's small copy, from the same decode (USE-115).
+  small: { blob: new Blob([`list copy ${index}`], { type: "image/webp" }), contentType: "image/webp" as const },
+});
 
 /** Resolves once every queued microtask and timer-free promise has run. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -118,6 +125,21 @@ describe("the import driver", () => {
       expect(files).not.toContain(save.blob);
       expect(await save.blob.text()).toMatch(/^small /);
     }
+  });
+
+  it("passes each file's small copy on with its save, and saves a file whose small copy couldn't be made all the same (USE-115)", async () => {
+    const store = createImportStore(batchOf(3));
+    // Files are prepared one at a time, in order.
+    let prepared = 0;
+    const h = harness(undefined, () => {
+      const index = prepared++;
+      return { ok: true, image: index === 1 ? { ...shrunk(index), small: null } : shrunk(index) };
+    });
+    createDriver(store, chosen(3), h.deps).start();
+    await drain(h, store);
+    expect(countsOf(store.get().entries).saved).toBe(3);
+    const smalls = await Promise.all(h.saves.map(async (save) => [save.id, save.small ? await save.small.blob.text() : null]));
+    expect(Object.fromEntries(smalls)).toEqual({ "item-0": expect.stringMatching(/^list copy /), "item-1": null, "item-2": expect.stringMatching(/^list copy /) });
   });
 
   it("decodes one file at a time and uploads at most two at once", async () => {

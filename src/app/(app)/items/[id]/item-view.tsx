@@ -30,6 +30,8 @@ import { displayTitle, rowView, toListItem, UNREADABLE_TITLE, unreadableListItem
 import type { DataBudget } from "@/lib/limits/data-budget";
 import { allowanceTime, beforePressLine, itemImageLine, readingNotice, readingPausedSaid } from "@/lib/limits/data-budget-words";
 import { itemDataText, pictureText, type SlowDown } from "@/lib/limits/slow-down";
+import { sendSmallCopy } from "@/lib/save/client";
+import { smallCopyOfShown } from "@/lib/save/shrink";
 
 import { useBlobAddress } from "../../blob-address";
 import { PausedNotice, usePauseClock } from "../../budget-notice";
@@ -339,7 +341,9 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
           serverNow={serverNow}
         />
       ) : null}
-      {item.image ? <Picture id={item.id} owner={owner} initialUrl={item.image.url} settle={settle} onUnreadable={pictureCantBeRead} /> : null}
+      {item.image ? (
+        <Picture id={item.id} owner={owner} initialUrl={item.image.url} needsSmall={item.image.small === false} settle={settle} onUnreadable={pictureCantBeRead} />
+      ) : null}
       {item.kind === "link" && item.url ? <LinkBlock address={item.url} finalUrl={item.finalUrl} /> : null}
       {item.note ? (
         <section className={BLOCK}>
@@ -1245,6 +1249,8 @@ type PictureProps = {
   id: string;
   owner: string;
   initialUrl: string | null;
+  /** The picture has no small copy for the home list yet (USE-115): this page makes one once it is shown. */
+  needsSmall: boolean;
   settle: Settle;
   /** The route said the picture's file won't open (USE-140): the page turns into "This item can't be read". */
   onUnreadable: () => void;
@@ -1263,7 +1269,7 @@ type PictureProps = {
  * the router hid the page, while the picture and "View full size" still used
  * it (fix round 2).
  */
-function Picture({ id, owner, initialUrl, settle, onUnreadable }: PictureProps) {
+function Picture({ id, owner, initialUrl, needsSmall, settle, onUnreadable }: PictureProps) {
   // The route's address, as the page arrived with it.
   const [route] = useState(initialUrl);
   // The bytes a check brought: only ever a JPEG, PNG or WebP (`checkImage`).
@@ -1292,6 +1298,8 @@ function Picture({ id, owner, initialUrl, settle, onUnreadable }: PictureProps) 
   const dialog = useRef<HTMLDialogElement>(null);
   // Whether the page is shown: false while the router keeps it, hidden.
   const pageShown = useRef(false);
+  // The small copy has been tried on this page (USE-115).
+  const smallTried = useRef(false);
 
   // A failure offers "Try again". Signed out does not, but a button already
   // offered stays, with focus on it, beside the signed-out line.
@@ -1360,6 +1368,19 @@ function Picture({ id, owner, initialUrl, settle, onUnreadable }: PictureProps) 
     focusView.current = false;
     viewButton.current?.focus();
   }, [phase]);
+
+  // A picture saved without a small copy (by a capture token, before
+  // USE-115, or when its copy failed) gets one here, drawn from the picture
+  // on screen, so nothing is downloaded twice. Only once it is shown: never
+  // while it has failed, is held at the allowance or the session has ended.
+  // Once per page, and every answer is ignored: the list shows its
+  // placeholder until a copy is stored.
+  useEffect(() => {
+    const element = image.current;
+    if (phase !== "shown" || !needsSmall || smallTried.current || !element) return;
+    smallTried.current = true;
+    void smallCopyOfShown(element).then((copy) => (copy ? sendSmallCopy(browserFetch, id, copy, owner) : undefined));
+  }, [phase, needsSmall, id, owner]);
 
   function viewFull() {
     // The same address as the picture on screen, so the browser has it already.

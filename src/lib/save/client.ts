@@ -2,12 +2,15 @@ import { PAGE_ACCOUNT_HEADER } from "@/lib/auth/page-account";
 import { isLimitRefusal, parseLimitRefusal, type LimitRefusal } from "@/lib/limits/limits";
 import { readSlowDown, type SlowDown } from "@/lib/limits/slow-down";
 
+import type { SmallCopy } from "./shrink";
+
 // How the add box saves, from the browser. It goes through the same two
 // endpoints as every other way of saving, so the checks live in one place. An
 // image's bytes go to the app's own upload endpoint, which stores them; the
 // app signs no upload links (USE-101). Every request carries an item id
 // chosen here, which makes a retry harmless: the endpoint answers a repeat
-// with the first save.
+// with the first save. Once an image is saved, its small copy for the home
+// list goes to the item's own endpoint (USE-115).
 
 export type Fetcher = (input: string, init: RequestInit) => Promise<Response>;
 
@@ -30,10 +33,16 @@ export type ImageSave = {
    * The import holds the batch's "don't analyze", so `skipAi` is then not sent.
    */
   importId?: string;
+  /**
+   * The small copy the list shows (USE-115), drawn from the same decode.
+   * Sent only once the image is saved; null or left out sends none.
+   */
+  small?: SmallCopy | null;
 };
 
 const CAPTURE_PATH = "/api/capture";
 const UPLOAD_PATH = "/api/capture/upload";
+const smallImagePath = (id: string) => `/api/items/${encodeURIComponent(id)}/small-image`;
 const REQUEST_TIMEOUT_MS = 15_000;
 // A phone on a slow connection sending a few hundred kilobytes.
 const UPLOAD_TIMEOUT_MS = 90_000;
@@ -164,8 +173,26 @@ export async function saveText(fetcher: Fetcher, input: TextSave, owner: string 
 }
 
 /**
+ * Send an item's small copy to the app (USE-115), with the page's account,
+ * and wait for the answer for at most 15 seconds. Every answer is ignored: an
+ * image without a small copy shows its placeholder in the list, and its item
+ * page sends one later. Never throws.
+ */
+export async function sendSmallCopy(fetcher: Fetcher, id: string, copy: SmallCopy, owner: string | null): Promise<void> {
+  try {
+    const headers: Record<string, string> = { "content-type": copy.contentType };
+    if (owner) headers[PAGE_ACCOUNT_HEADER] = owner;
+    await fetcher(smallImagePath(id), { method: "POST", headers, body: copy.blob, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+  } catch {
+    // Nothing to show: the list keeps its placeholder.
+  }
+}
+
+/**
  * Save an image: send its bytes to the app, which stores them, then confirm.
- * Both requests go to the app only (USE-101). Never throws.
+ * Both requests go to the app only (USE-101). Once it is saved, its small
+ * copy is sent and waited for, so a screen that closes on "Saved" does not
+ * cut it off; it never changes the result. Never throws.
  */
 export async function saveImage(fetcher: Fetcher, input: ImageSave, owner: string | null = null): Promise<SaveResult> {
   try {
@@ -193,7 +220,9 @@ export async function saveImage(fetcher: Fetcher, input: ImageSave, owner: strin
     const base = { kind: "image", id: input.id, contentType: input.contentType };
     const confirm = input.importId === undefined ? withSkipAi(base, input.skipAi) : { ...base, importId: input.importId };
     if (input.note.trim() !== "") confirm.note = input.note;
-    return await resultOf(await post(fetcher, CAPTURE_PATH, confirm, owner));
+    const result = await resultOf(await post(fetcher, CAPTURE_PATH, confirm, owner));
+    if (result.outcome === "saved" && input.small) await sendSmallCopy(fetcher, input.id, input.small, owner);
+    return result;
   } catch {
     return { outcome: "failed" };
   }

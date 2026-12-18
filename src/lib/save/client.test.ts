@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { failureOf, saveImage, saveText, type Fetcher, type ImageSave, type SaveResult } from "./client";
+import { failureOf, saveImage, saveText, sendSmallCopy, type Fetcher, type ImageSave, type SaveResult } from "./client";
 import { fitWithin } from "./shrink";
 
 const ID = "3f2b8c1e-5d4a-4b6f-9a7e-0c1d2e3f4a5b";
@@ -256,6 +256,94 @@ describe("saveImage", () => {
     // removed it, the same id uploads and saves.
     const expired = json(409, { error: "upload_expired", message: "This upload is too old to save. Start again with a new id." });
     expect(await outcome(saveImage(fakeFetch([json(409, { error: "upload_exists" }), expired]).fetcher, image))).toBe("refused");
+  });
+});
+
+describe("the small copy after a save (USE-115)", () => {
+  const SMALL = { blob: new Blob(["small pixels"], { type: "image/webp" }), contentType: "image/webp" as const };
+  const withSmall: ImageSave = { ...image, small: SMALL };
+  const confirmed = (status: 201 | 200) => json(status, { id: ID, status: "saved", skipAi: false });
+
+  it.each([201, 200] as const)("is sent after a %i confirm, to the item's own endpoint, with its exact type and the page's account", async (status) => {
+    const { fetcher, calls } = fakeFetch([uploaded(), confirmed(status), json(201, { result: "attached" })]);
+    expect(await saveImage(fetcher, withSmall, OWNER)).toEqual({ outcome: "saved", skipAi: false });
+    expect(calls.map(({ url, method }) => `${method} ${url}`)).toEqual([`POST /api/capture/upload?id=${ID}`, "POST /api/capture", `POST /api/items/${ID}/small-image`]);
+    expect(calls[2]).toEqual({ url: `/api/items/${ID}/small-image`, method: "POST", type: "image/webp", body: SMALL.blob, account: OWNER });
+  });
+
+  it("is sent as JPEG when it is one", async () => {
+    const jpeg = { blob: new Blob(["j"], { type: "image/jpeg" }), contentType: "image/jpeg" as const };
+    const { fetcher, calls } = fakeFetch([uploaded(), confirmed(201), json(201, {})]);
+    await saveImage(fetcher, { ...image, small: jpeg }, OWNER);
+    expect(calls[2].type).toBe("image/jpeg");
+  });
+
+  it("is waited for before the save answers, so a screen that closes on Saved does not cut it off", async () => {
+    let answerSmall: (response: Response) => void = () => {};
+    const replies = [uploaded(), confirmed(201)];
+    const fetcher: Fetcher = (url) => (url.endsWith("/small-image") ? new Promise((resolve) => (answerSmall = resolve)) : Promise.resolve(replies.shift()!));
+    let done = false;
+    const saving = saveImage(fetcher, withSmall, OWNER).then((result) => ((done = true), result));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(done).toBe(false);
+    answerSmall(json(201, {}));
+    expect(await saving).toEqual({ outcome: "saved", skipAi: false });
+  });
+
+  it("is given at most 15 seconds, and the save answers when they are up", async () => {
+    const ends = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(ends.signal);
+    try {
+      const replies = [uploaded(), confirmed(201)];
+      const fetcher: Fetcher = async (url, init) => {
+        if (!url.endsWith("/small-image")) return replies.shift()!;
+        // Ends only when its signal does, as fetch would.
+        return new Promise((_resolve, reject) => init.signal?.addEventListener("abort", () => reject(init.signal?.reason)));
+      };
+      const saving = saveImage(fetcher, withSmall, OWNER);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(timeout).toHaveBeenLastCalledWith(15_000);
+      ends.abort(new DOMException("The operation timed out.", "TimeoutError"));
+      expect(await saving).toEqual({ outcome: "saved", skipAi: false });
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
+  it.each([
+    ["refused", () => json(422, { error: "not_a_small_image" })],
+    ["over the storage limit", () => json(429, { error: "storage_full", message: "m" })],
+    ["turned away for a minute", () => json(429, { error: "slow_down", message: "m", retryAfter: 30 })],
+    ["signed out", () => json(401, { error: "unauthorized" })],
+    ["failed", () => new Response("down", { status: 500 })],
+    ["lost", () => new TypeError("Failed to fetch")],
+  ])("never changes the result when it is %s", async (_what, reply) => {
+    const { fetcher } = fakeFetch([uploaded(), confirmed(201), reply()]);
+    expect(await saveImage(fetcher, withSmall, OWNER)).toEqual({ outcome: "saved", skipAi: false });
+  });
+
+  it.each([
+    ["a refused upload", [json(422, { error: "unsupported_type" })]],
+    ["a refused confirm", [uploaded(), json(422, { error: "bad" })]],
+    ["the daily limit at the confirm", [uploaded(), json(429, { error: "daily_limit", message: "m", limit: 50, resetsAt: "2026-12-10T00:00:00.000Z" })]],
+    ["a confirm for another account", [uploaded(), json(409, { error: "account_changed" })]],
+    ["a lost confirm", [uploaded(), new TypeError("Failed to fetch")]],
+  ])("is never sent after %s", async (_what, replies) => {
+    const { fetcher, calls } = fakeFetch(replies);
+    expect((await saveImage(fetcher, withSmall, OWNER)).outcome).not.toBe("saved");
+    expect(calls.some((call) => call.url.endsWith("/small-image"))).toBe(false);
+  });
+
+  it("is not sent when there is none", async () => {
+    const { fetcher, calls } = fakeFetch([uploaded(), confirmed(201)]);
+    expect((await saveImage(fetcher, { ...image, small: null }, OWNER)).outcome).toBe("saved");
+    expect(calls).toHaveLength(2);
+  });
+
+  it("names no account when the page does not know it, and puts the id in the path only as itself", async () => {
+    const { fetcher, calls } = fakeFetch([json(201, {})]);
+    await sendSmallCopy(fetcher, "a/b?c", SMALL, null);
+    expect(calls).toEqual([{ url: "/api/items/a%2Fb%3Fc/small-image", method: "POST", type: "image/webp", body: SMALL.blob }]);
   });
 });
 

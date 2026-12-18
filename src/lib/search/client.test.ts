@@ -117,19 +117,26 @@ describe("fetchSearch", () => {
     expect(await fetchSearch(fetcher as Fetcher, QUERY, ALICE, never)).toBeNull();
   });
 
-  it("keeps only reasons it knows, a picture address only when it is the row's own image route, and no markup anywhere", async () => {
+  it("keeps only reasons it knows, a picture address only when it is the row's own small copy's route, and no markup anywhere", async () => {
     const reply = {
       owner: ALICE,
       more: "yes",
-      items: [good({ kind: "image", thumbUrl: "https://evil.example/x.png", match: { in: ["link", "<img>", "note", 5], meaning: "true" } }), good({ id: PICTURE, kind: "image", thumbUrl: `/api/items/${PICTURE}/image` }), good({ kind: "image", thumbUrl: "http://storage.test/sign/a.webp?token=t" })],
+      items: [
+        good({ kind: "image", thumbUrl: "https://evil.example/x.png", match: { in: ["link", "<img>", "note", 5], meaning: "true" } }),
+        good({ id: PICTURE, kind: "image", thumbUrl: `/api/items/${PICTURE}/image?size=small` }),
+        good({ kind: "image", thumbUrl: "http://storage.test/sign/a.webp?token=t" }),
+        // The original's own route: a row shows only its small copy (USE-115).
+        good({ id: PICTURE, kind: "image", thumbUrl: `/api/items/${PICTURE}/image` }),
+      ],
     };
     const result = await fetchSearch(replying(200, reply), QUERY, ALICE, never);
     if (!result || typeof result === "string" || "slowDown" in result) throw new Error("expected rows");
     expect(result.more).toBe(false);
     expect(result.items[0].thumbUrl).toBeNull();
     expect(result.items[0].match).toEqual({ in: ["note", "link"], meaning: false });
-    expect(result.items[1].thumbUrl).toBe(`/api/items/${PICTURE}/image`);
+    expect(result.items[1].thumbUrl).toBe(`/api/items/${PICTURE}/image?size=small`);
     expect(result.items[2].thumbUrl).toBeNull();
+    expect(result.items[3].thumbUrl).toBeNull();
   });
 
   it("reports a search that was given up as such, not as a failure", async () => {

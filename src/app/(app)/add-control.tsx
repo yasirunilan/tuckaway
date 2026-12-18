@@ -183,7 +183,7 @@ export function AddControl() {
       // The row is there before the upload starts, and the sheet is gone.
       dispatch({ type: "add", key, item: toListItem({ ...row, kind: "image", status: "uploading" }, image.previewUrl), announce: "Uploading…" });
       dispatch({ type: "close_if", key });
-      const result = await saveImage((input, init) => fetch(input, init), { id, blob: image.blob, contentType: image.contentType, note: draft.text, skipAi }, sheet.owner);
+      const result = await saveImage((input, init) => fetch(input, init), { id, blob: image.blob, contentType: image.contentType, note: draft.text, skipAi, small: image.small }, sheet.owner);
       if (result.outcome === "saved") {
         const done = settled(result.skipAi);
         dispatch({ type: "update", key, id, change: { status: done.status, notAnalyzed: done.skipAi }, announce: "Saved." });
