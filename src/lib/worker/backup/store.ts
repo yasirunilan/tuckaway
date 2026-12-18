@@ -9,13 +9,18 @@
 /** The newest visible version of one name. */
 export type StoredVersion = { versionId: string; size: number; uploadedAt: number };
 
+// Each call may be given the time left before the run's hard stop
+// (`withinMs`). One that has not finished by then gives up with `deadline`,
+// whatever its own time-outs, so that a slow store cannot keep the run past
+// the host's limit before its log line and alert. With none, only the
+// store's own time-outs apply.
 export type BackupStore = {
   /** Stores `bytes` as a new version of `name` and returns that version's id. */
-  put(name: string, bytes: Uint8Array): Promise<{ versionId: string }>;
+  put(name: string, bytes: Uint8Array, withinMs?: number): Promise<{ versionId: string }>;
   /** Hides `name`, so it no longer lists; its versions are kept until the lifecycle rule removes them. A name that is not there is no error. */
-  hide(name: string): Promise<void>;
+  hide(name: string, withinMs?: number): Promise<void>;
   /** Every name under `prefix` that is not hidden, with its newest version. */
-  list(prefix: string): Promise<Map<string, StoredVersion>>;
+  list(prefix: string, withinMs?: number): Promise<Map<string, StoredVersion>>;
 };
 
 /**
@@ -31,9 +36,11 @@ export type BackupStore = {
  * - `cap_or_denied`: an upload was refused with 403, which is what B2
  *   answers at a usage cap or for a key that may not write.
  * - `store_reply`: a reply was not in the expected form.
- * - `store_error`: anything else from the store, a time-out included.
+ * - `deadline`: the call was cut off at the time it was given.
+ * - `store_error`: anything else from the store, a request's own time-out
+ *   included.
  */
-export const STORE_ERRORS = ["store_auth", "key_scope", "store_address", "cap_or_denied", "store_reply", "store_error"] as const;
+export const STORE_ERRORS = ["store_auth", "key_scope", "store_address", "cap_or_denied", "store_reply", "deadline", "store_error"] as const;
 export type StoreErrorCode = (typeof STORE_ERRORS)[number];
 
 export class StoreError extends Error {

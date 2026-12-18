@@ -136,23 +136,39 @@ type Reply = { status: number; code: string | null; body: unknown };
 type Session = { token: string; apiUrl: URL; bucketId: string };
 type UploadSlot = { url: URL; token: string };
 
+const isDeadline = (error: unknown) => error instanceof StoreError && error.code === "deadline";
+
 export function createB2Store(settings: B2Settings, { fetchImpl = fetch, callTimeoutMs = DEFAULT_CALL_TIMEOUT_MS, uploadTimeoutMs = DEFAULT_UPLOAD_TIMEOUT_MS }: B2Options = {}): BackupStore {
   let session: Promise<Session> | null = null;
   // An upload address takes one upload at a time (B2's auth_token_limit), so
   // uploads side by side each take their own, and give it back afterwards.
   const idleSlots: UploadSlot[] = [];
+  // When a call given `withinMs` must have finished; every request it makes
+  // counts against it.
+  const untilOf = (withinMs: number | undefined) => (withinMs === undefined ? Infinity : Date.now() + withinMs);
 
-  async function send(url: URL, init: RequestInit, timeoutMs: number): Promise<Reply> {
+  /**
+   * One request. It gives up after `timeoutMs`, or at `until` (ms since the
+   * epoch) when that is sooner: then it answers `deadline`, and none starts
+   * once `until` has passed.
+   */
+  async function send(url: URL, init: RequestInit, timeoutMs: number, until: number): Promise<Reply> {
+    const left = until - Date.now();
+    if (left <= 0) throw new StoreError("deadline");
+    const capped = left < timeoutMs;
+    const signal = AbortSignal.timeout(capped ? Math.ceil(left) : timeoutMs);
+    const cutOff = () => capped && signal.aborted;
     let response: Response;
     try {
-      response = await fetchImpl(url, { ...init, redirect: "error", cache: "no-store", signal: AbortSignal.timeout(timeoutMs) });
+      response = await fetchImpl(url, { ...init, redirect: "error", cache: "no-store", signal });
     } catch {
-      throw new StoreError("store_error");
+      throw new StoreError(cutOff() ? "deadline" : "store_error");
     }
     let body: unknown = null;
     try {
       body = await response.json();
     } catch {
+      if (cutOff()) throw new StoreError("deadline");
       body = null;
     }
     if (response.ok) return { status: response.status, code: null, body };
@@ -160,9 +176,9 @@ export function createB2Store(settings: B2Settings, { fetchImpl = fetch, callTim
     return { status: response.status, code: parsed.success ? (parsed.data.code ?? null) : null, body: null };
   }
 
-  async function authorize(): Promise<Session> {
+  async function authorize(until: number): Promise<Session> {
     const basic = Buffer.from(`${settings.keyId}:${settings.key}`, "utf8").toString("base64");
-    const reply = await send(new URL(AUTHORIZE_URL), { method: "GET", headers: { authorization: `Basic ${basic}` } }, callTimeoutMs);
+    const reply = await send(new URL(AUTHORIZE_URL), { method: "GET", headers: { authorization: `Basic ${basic}` } }, callTimeoutMs, until);
     if (reply.status === 401 || reply.status === 403) throw new StoreError("store_auth");
     if (reply.status !== 200) throw new StoreError("store_error");
     const parsed = authorizeSchema.safeParse(reply.body);
@@ -178,9 +194,9 @@ export function createB2Store(settings: B2Settings, { fetchImpl = fetch, callTim
     return { token: parsed.data.authorizationToken, apiUrl, bucketId: buckets[0].id };
   }
 
-  function currentSession(): Promise<Session> {
+  function currentSession(until: number): Promise<Session> {
     if (!session) {
-      const started = authorize();
+      const started = authorize(until);
       session = started;
       // A failed authorization is not kept: the next call tries again.
       started.catch(() => {
@@ -191,11 +207,11 @@ export function createB2Store(settings: B2Settings, { fetchImpl = fetch, callTim
   }
 
   /** One API call, authorized again once when B2 says the token expired. */
-  async function call(init: (session: Session) => { url: URL; init: RequestInit }): Promise<Reply> {
+  async function call(init: (session: Session) => { url: URL; init: RequestInit }, until: number): Promise<Reply> {
     for (let attempt = 0; ; attempt++) {
-      const current = await currentSession();
+      const current = await currentSession(until);
       const request = init(current);
-      const reply = await send(request.url, request.init, callTimeoutMs);
+      const reply = await send(request.url, request.init, callTimeoutMs, until);
       if (reply.status === 401 && (reply.code === "expired_auth_token" || reply.code === "bad_auth_token") && attempt === 0) {
         session = null;
         continue;
@@ -209,12 +225,12 @@ export function createB2Store(settings: B2Settings, { fetchImpl = fetch, callTim
     return new URL(`/b2api/v4/${path}`, current.apiUrl);
   }
 
-  async function newUploadSlot(): Promise<UploadSlot> {
+  async function newUploadSlot(until: number): Promise<UploadSlot> {
     const reply = await call((current) => {
       const url = apiPath(current, "b2_get_upload_url");
       url.searchParams.set("bucketId", current.bucketId);
       return { url, init: { method: "GET", headers: { authorization: current.token } } };
-    });
+    }, until);
     if (reply.status !== 200) throw new StoreError("store_error");
     const parsed = uploadUrlSchema.safeParse(reply.body);
     if (!parsed.success) throw new StoreError("store_reply");
@@ -222,12 +238,13 @@ export function createB2Store(settings: B2Settings, { fetchImpl = fetch, callTim
   }
 
   return {
-    async put(name, bytes) {
+    async put(name, bytes, withinMs) {
+      const until = untilOf(withinMs);
       const sha1 = sha1Hex(bytes);
       // fetch takes a view of a plain ArrayBuffer.
       const body = bytes.slice();
       for (let attempt = 1; ; attempt++) {
-        const slot = idleSlots.pop() ?? (await newUploadSlot());
+        const slot = idleSlots.pop() ?? (await newUploadSlot(until));
         const reply = await send(
           slot.url,
           {
@@ -241,10 +258,11 @@ export function createB2Store(settings: B2Settings, { fetchImpl = fetch, callTim
             body,
           },
           uploadTimeoutMs,
+          until,
         ).catch((error: unknown) => {
           // A failed connection: this address is dropped, and another one is
-          // asked for if a try is left.
-          if (attempt < UPLOAD_TRIES) return null;
+          // asked for if a try, and time, are left.
+          if (attempt < UPLOAD_TRIES && !isDeadline(error)) return null;
           throw error;
         });
         if (reply === null) continue;
@@ -264,7 +282,8 @@ export function createB2Store(settings: B2Settings, { fetchImpl = fetch, callTim
       }
     },
 
-    async hide(name) {
+    async hide(name, withinMs) {
+      const until = untilOf(withinMs);
       const reply = await call((current) => ({
         url: apiPath(current, "b2_hide_file"),
         init: {
@@ -272,14 +291,15 @@ export function createB2Store(settings: B2Settings, { fetchImpl = fetch, callTim
           headers: { authorization: current.token, "content-type": "application/json" },
           body: JSON.stringify({ bucketId: current.bucketId, fileName: name }),
         },
-      }));
+      }), until);
       if (reply.status === 200) return;
       // Nothing by that name, or already hidden: there is nothing to hide.
       if (reply.status === 404 || (reply.status === 400 && (reply.code === "already_hidden" || reply.code === "no_such_file" || reply.code === "file_not_present"))) return;
       throw new StoreError("store_error");
     },
 
-    async list(prefix) {
+    async list(prefix, withinMs) {
+      const until = untilOf(withinMs);
       const found = new Map<string, StoredVersion>();
       let start: string | null = null;
       // A bound on the pages: at 1,000 names a page this is 2 million names,
@@ -293,7 +313,7 @@ export function createB2Store(settings: B2Settings, { fetchImpl = fetch, callTim
           url.searchParams.set("maxFileCount", "1000");
           if (after !== null) url.searchParams.set("startFileName", after);
           return { url, init: { method: "GET", headers: { authorization: current.token } } };
-        });
+        }, until);
         if (reply.status !== 200) throw new StoreError("store_error");
         const parsed = listSchema.safeParse(reply.body);
         if (!parsed.success) throw new StoreError("store_reply");

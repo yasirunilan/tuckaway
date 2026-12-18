@@ -74,7 +74,10 @@ export type BackupLimits = {
   copyUntilMs: number;
   /** No snapshot pass starts after this long. */
   snapshotUntilMs: number;
-  /** Past this, the run stops where it is (`timeout`), before the host's own limit. */
+  /**
+   * Past this, the run stops where it is (`timeout`), before the host's own
+   * limit: no store call starts after it, and one going on is cut off at it.
+   */
   hardStopMs: number;
   /** An account is due again this long after a run finished it. */
   dueAfterMs: number;
@@ -172,13 +175,18 @@ export async function runBackup(deps: BackupDeps, limits: BackupLimits = BACKUP_
   const owned = (userId: string): FileOwner => ({ userId });
   const nameOf = (kind: ObjectKind, userId: string, itemId: string | null) => objectName(deps.recipient, kind, userId, itemId);
 
-  /** A store call, with its failure as the run's. */
-  const store = async <T>(call: () => Promise<T>): Promise<T> => {
+  /**
+   * A store call, given the time left before the hard stop. Cut off there,
+   * the run ends `timeout`, with time for its log line and alert before the
+   * host's limit; any other failure is the run's `store_error`.
+   */
+  const store = async <T>(call: (withinMs: number) => Promise<T>): Promise<T> => {
     hardStop();
     try {
-      return await call();
+      return await call(limits.hardStopMs - elapsed());
     } catch (error) {
       if (error instanceof Stop) throw error;
+      if (error instanceof StoreError && error.code === "deadline") throw new Stop("timeout");
       throw new Stop("store_error", error instanceof StoreError ? error.code : "store_error");
     }
   };
@@ -203,7 +211,7 @@ export async function runBackup(deps: BackupDeps, limits: BackupLimits = BACKUP_
           all = false;
           return;
         }
-        await store(() => deps.store.hide(name));
+        await store((within) => deps.store.hide(name, within));
         hidden.push(name);
         counts.hidden += 1;
       });
@@ -248,13 +256,13 @@ export async function runBackup(deps: BackupDeps, limits: BackupLimits = BACKUP_
 
     const stored = async (kind: ObjectKind, itemId: string | null, fingerprint: string, sealed: Uint8Array) => {
       const name = nameOf(kind, userId, itemId);
-      const { versionId } = await store(() => deps.store.put(name, sealed));
+      const { versionId } = await store((within) => deps.store.put(name, sealed, within));
       put.push({ kind, itemId, name, fingerprint, contentSha256: sha256Hex(sealed), versionId, size: sealed.byteLength });
       counts.uploaded += 1;
       // A new age key names every object anew: the old name goes.
       const old = recorded.get(key(kind, itemId));
       if (old && old.name !== name) {
-        await store(() => deps.store.hide(old.name));
+        await store((within) => deps.store.hide(old.name, within));
         counts.hidden += 1;
         forget.push(old.name);
       }
@@ -324,7 +332,7 @@ export async function runBackup(deps: BackupDeps, limits: BackupLimits = BACKUP_
     const fileItems = new Set(read.files.map((file) => file.itemId));
     const gone = rows.filter((row) => (row.kind === "item" && !read.items.has(row.itemId!)) || (row.kind === "file" && !fileItems.has(row.itemId!)));
     await eachLimited(gone, limits.concurrency * 2, async (row) => {
-      await store(() => deps.store.hide(row.name));
+      await store((within) => deps.store.hide(row.name, within));
       counts.hidden += 1;
       forget.push(row.name);
     });
@@ -343,7 +351,7 @@ export async function runBackup(deps: BackupDeps, limits: BackupLimits = BACKUP_
     const live = accounts.filter((account) => !account.departed);
     const recordedBy = new Map<string, BackupObjectRow[]>();
     for (const account of accounts) recordedBy.set(account.userId, await books(() => deps.queue.backupObjectsOf(owned(account.userId))));
-    const listed = await store(() => deps.store.list(OBJECT_PREFIX));
+    const listed = await store((within) => deps.store.list(OBJECT_PREFIX, within));
 
     // A recorded name must be listed with the recorded version. A version
     // uploaded since this run started is a run's going on at the same time.
@@ -380,7 +388,7 @@ export async function runBackup(deps: BackupDeps, limits: BackupLimits = BACKUP_
     const known = new Set([...recordedBy.values()].flat().map((row) => row.name));
     const strays = [...listed].filter(([name, found]) => !known.has(name) && found.uploadedAt < startedAt - limits.strayAfterMs).map(([name]) => name);
     await eachLimited(strays, limits.concurrency * 2, async (name) => {
-      await store(() => deps.store.hide(name));
+      await store((within) => deps.store.hide(name, within));
       counts.strays += 1;
       counts.hidden += 1;
     });
@@ -402,7 +410,7 @@ export async function runBackup(deps: BackupDeps, limits: BackupLimits = BACKUP_
     const at = new Date(deps.now());
     const snapshot = buildSnapshot({ at, migration, commit: deps.commit, accounts: snapshotAccounts });
     const sealed = await sealText(deps.recipient, JSON.stringify(snapshot));
-    await store(() => deps.store.put(snapshotName(at), sealed));
+    await store((within) => deps.store.put(snapshotName(at), sealed, within));
     counts.snapshot = true;
     return tampered ? "tampered" : "written";
   }
@@ -428,7 +436,7 @@ export async function runBackup(deps: BackupDeps, limits: BackupLimits = BACKUP_
       const due = live.filter((account) => account.checkedAt === null || now - account.checkedAt >= limits.dueAfterMs);
 
       // The newest snapshot: one is due when an account was finished after it.
-      const snapshots = await store(() => deps.store.list(SNAPSHOT_PREFIX));
+      const snapshots = await store((within) => deps.store.list(SNAPSHOT_PREFIX, within));
       const newest = Math.max(-Infinity, ...[...snapshots.values()].map((found) => found.uploadedAt));
       const lastFinished = Math.max(-Infinity, ...live.map((account) => account.checkedAt ?? -Infinity));
       const snapshotStale = newest === -Infinity || lastFinished > newest + limits.clockSkewMs || (live.length === 0 && now - newest >= limits.dueAfterMs);

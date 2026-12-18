@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 
 import { describe, expect, it } from "vitest";
 
-import { createB2Store, encodeFileName, REFUSED_CAPABILITIES } from "./b2";
+import { createB2Store, encodeFileName, REFUSED_CAPABILITIES, type B2Options } from "./b2";
 import { StoreError } from "./store";
 
 // The B2 adapter against a pretend B2: fetch is mocked, and no request
@@ -14,8 +14,8 @@ const API = "https://api005.backblazeb2.com";
 const UPLOAD = "https://pod-000-1005-03.backblaze.com/b2api/v4/b2_upload_file?cvt=c005&bucket=bucket01";
 const JOB_CALLS = ["b2_authorize_account", "b2_get_upload_url", "b2_upload_file", "b2_hide_file", "b2_list_file_names"];
 
-type Call = { url: URL; method: string; headers: Headers; body: unknown; redirect?: string; cache?: string };
-type Answer = (call: Call) => Response | undefined;
+type Call = { url: URL; method: string; headers: Headers; body: unknown; redirect?: string; cache?: string; signal?: AbortSignal };
+type Answer = (call: Call) => Response | Promise<Response> | undefined;
 
 function authorizeBody(overrides: { capabilities?: string[]; buckets?: { id: string; name: string | null }[] | null; namePrefix?: string | null; apiUrl?: string } = {}) {
   return {
@@ -40,7 +40,7 @@ function authorizeBody(overrides: { capabilities?: string[]; buckets?: { id: str
 }
 
 /** A pretend B2. `answer` may answer a call first; otherwise B2's ordinary replies. */
-function b2(answer: Answer = () => undefined, authorize = authorizeBody()) {
+function b2(answer: Answer = () => undefined, authorize = authorizeBody(), options: B2Options = {}) {
   const calls: Call[] = [];
   let uploads = 0;
   const fetchImpl: typeof fetch = async (input, init) => {
@@ -52,6 +52,7 @@ function b2(answer: Answer = () => undefined, authorize = authorizeBody()) {
       body: init?.body,
       redirect: init?.redirect,
       cache: init?.cache,
+      signal: init?.signal ?? undefined,
     };
     calls.push(call);
     const given = answer(call);
@@ -74,7 +75,12 @@ function b2(answer: Answer = () => undefined, authorize = authorizeBody()) {
     if (name === "b2_list_file_names") return Response.json({ files: [], nextFileName: null });
     return Response.json({ status: 404, code: "not_found" }, { status: 404 });
   };
-  return { calls, store: createB2Store(SETTINGS, { fetchImpl, callTimeoutMs: 1000, uploadTimeoutMs: 1000 }) };
+  return { calls, store: createB2Store(SETTINGS, { fetchImpl, callTimeoutMs: 1000, uploadTimeoutMs: 1000, ...options }) };
+}
+
+/** A request B2 never answers, as on a stalled connection. Like fetch, it ends when its signal aborts. */
+function stalled(call: Call): Promise<Response> {
+  return new Promise((_, reject) => call.signal!.addEventListener("abort", () => reject(call.signal!.reason), { once: true }));
 }
 
 const callName = (call: Call) => call.url.pathname.split("/").at(-1)!;
@@ -183,6 +189,36 @@ describe("the B2 store", () => {
     const failing = b2((call) => (callName(call) === "b2_upload_file" ? errorReply(503, "service_unavailable") : undefined));
     expect(await refusedWith(failing.store.put("o/a", new Uint8Array([1])))).toBe("store_error");
     expect(failing.calls.filter((call) => callName(call) === "b2_upload_file")).toHaveLength(3);
+  });
+
+  it("cuts a request off at the time its call was given, answers deadline, and tries no other upload address", async () => {
+    // Each request's own time-out here is a second; the call is given 50 ms.
+    const upload = b2((call) => (callName(call) === "b2_upload_file" ? stalled(call) : undefined));
+    expect(await refusedWith(upload.store.put("o/a", new Uint8Array([1]), 50))).toBe("deadline");
+    expect(upload.calls.filter((call) => callName(call) === "b2_upload_file")).toHaveLength(1);
+
+    // The time is the call's, not each request's: a later page gets what is left.
+    const pages = b2((call) => {
+      if (callName(call) !== "b2_list_file_names") return undefined;
+      return call.url.searchParams.has("startFileName") ? stalled(call) : Response.json({ files: [], nextFileName: "o/b" });
+    });
+    expect(await refusedWith(pages.store.list("o/", 50))).toBe("deadline");
+  });
+
+  it("sends nothing for a call given no time", async () => {
+    const { calls, store } = b2();
+
+    expect(await refusedWith(store.put("o/a", new Uint8Array([1]), 0))).toBe("deadline");
+    expect(await refusedWith(store.hide("o/a", 0))).toBe("deadline");
+    expect(await refusedWith(store.list("o/", 0))).toBe("deadline");
+    expect(calls).toEqual([]);
+  });
+
+  it("answers store_error for a request's own time-out, after trying other upload addresses, when the call has time left", async () => {
+    const { calls, store } = b2((call) => (callName(call) === "b2_upload_file" ? stalled(call) : undefined), undefined, { uploadTimeoutMs: 20 });
+
+    expect(await refusedWith(store.put("o/a", new Uint8Array([1]), 60_000))).toBe("store_error");
+    expect(calls.filter((call) => callName(call) === "b2_upload_file")).toHaveLength(3);
   });
 
   it("refuses an upload reply that does not match what was sent", async () => {

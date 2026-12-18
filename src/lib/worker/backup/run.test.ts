@@ -70,6 +70,25 @@ function deps(overrides: Partial<BackupDeps> = {}): BackupDeps {
 
 const names = (userId: string) => [...world.books.values()].filter((row) => row.userId === userId).map((row) => row.name);
 
+/**
+ * Slow storage: each upload takes `ms`. Given less time than that, an upload
+ * is cut off when the time is up and answers `deadline`, as b2.ts does.
+ */
+function slowStore(ms: number): BackupStore {
+  return {
+    put: async (name, bytes, withinMs = Infinity) => {
+      if (withinMs < ms) {
+        now += withinMs;
+        throw new StoreError("deadline");
+      }
+      now += ms;
+      return store.put(name, bytes);
+    },
+    hide: (name) => store.hide(name),
+    list: (prefix) => store.list(prefix),
+  };
+}
+
 async function latestSnapshot(): Promise<Snapshot> {
   const listed = await store.list("runs/");
   const newest = [...listed].sort(([a], [b]) => a.localeCompare(b)).at(-1)!;
@@ -312,15 +331,8 @@ describe("limits", () => {
   });
 
   it("starts no account after 200 seconds, stays under 300, and the next run finishes", async () => {
-    // Slow storage: each upload takes 90 seconds.
-    const slow: BackupStore = {
-      put: async (name, bytes) => {
-        now += 90_000;
-        return store.put(name, bytes);
-      },
-      hide: (name) => store.hide(name),
-      list: (prefix) => store.list(prefix),
-    };
+    // Each upload takes 90 seconds.
+    const slow = slowStore(90_000);
 
     const first = await runBackup(deps({ store: slow }), { ...BACKUP_LIMITS, concurrency: 1 });
 
@@ -337,6 +349,21 @@ describe("limits", () => {
     }
     expect(world.books.size).toBe(6);
     expect(result.snapshot).toBe(true);
+  });
+
+  it("cuts an upload off at the hard stop, then logs timeout and pings /fail before Vercel's 300 seconds", async () => {
+    // QA's case: each upload takes 79 seconds. The fourth starts at 237,
+    // before the copy limit (240), and would end at 316, after Vercel had
+    // stopped the run with no log line and no alert.
+    const result = await runBackup(deps({ store: slowStore(79_000) }), { ...BACKUP_LIMITS, concurrency: 1 });
+
+    expect(result).toMatchObject({ outcome: "timeout", uploaded: 3, snapshot: false });
+    expect(lines.at(-1)).toMatchObject({ event: "backup_run", outcome: "timeout", ms: BACKUP_LIMITS.hardStopMs });
+    expect(BACKUP_LIMITS.hardStopMs).toBeLessThan(300_000);
+    expect(pings).toEqual([{ kind: "fail", outcome: "timeout" }]);
+
+    now += 6 * HOUR;
+    expect(await runBackup(deps())).toMatchObject({ outcome: "ok", snapshot: true });
   });
 });
 
