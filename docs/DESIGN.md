@@ -18,6 +18,8 @@ The state for an item whose saved text won't open is designed for USE-136 (11 De
 
 The image allowance (USE-166) is designed (17 December 2026), see [Image allowance (USE-166)](#image-allowance-use-166).
 
+Designed overnight on 19 December 2026, while the owner was asleep; the owner may revisit it: what an image row shows with small copies of saved images (USE-115), see [Small copies of saved images (USE-115)](#small-copies-of-saved-images-use-115).
+
 Links to the privacy policy and the terms on the sign-in email step and at the foot of Settings (USE-169, 18 December 2026), see [Policy links (USE-169)](#policy-links-use-169).
 
 Home's empty state is the guide to the ways to save, with what is sent to an AI provider above them, and `/guide` shows it again from Settings (USE-107, built 18 December 2026), see [First screen: ways to save (USE-107)](#first-screen-ways-to-save-use-107).
@@ -6278,6 +6280,72 @@ A fourth row after "Space for images". It uses the same summary-row component, i
 - The allowance (300 MB), the free 304, export finishing without the pictures, and the clean copy waiting: the owner, 17 December 2026 (comment aa6072de).
 - The words, the placeholder, no home warning, the unchanged add sheet and token reply: the designer, 17 December 2026. Owner points 1 (no home warning) and 2 ("a month", not "billing month") are open to the owner.
 
+## Small copies of saved images (USE-115)
+
+*Designer, 19 December 2026, overnight* (the comment 147361bc on USE-115), against main at `5b2ae7f`. **Decided overnight; the owner may revisit.** This covers only what the home list and search results show for an image item. Where the small copy is made is the architect's plan.
+
+**No Stitch render.** Every state reuses parts already built: the [Thumbnail placeholder](#components) (`Thumbnail` in `src/app/(app)/item-row.tsx`) and the image row. A render would only repeat "Home - Loaded", whose failed rows show the placeholder. USE-136 and USE-166 had no render for the same reason.
+
+### What changes on screen
+
+One thing: **an image row with no small copy shows the placeholder and asks for nothing.** Today it loads the full file. Everything else looks as it does now; it just loads less.
+
+### The image row's thumbnail, on home and in search results
+
+| State | Shows | Notes |
+| -- | -- | -- |
+| The small copy is loading, or not yet near the screen | The placeholder: a 56px square, 6px radius, `sunken` fill, with the 20px image icon in `muted`, centred | Unchanged from today. The copy draws over the placeholder when it arrives: no fade, no spinner, no shimmer. `loading="lazy"` as today |
+| The small copy is shown | The small copy, filling the 56px square, cropped from the centre (`object-cover`) | It looks as today. A copy about 400px on its longest side is sharp on a 3× screen (168 device pixels needed) for shapes up to about 2.4 to 1. Phone screenshots, at about 2.2 to 1, are sharp. A longer panorama is a little soft in the crop, which is fine at 56px |
+| No small copy yet | The placeholder with the image icon. **Nothing is asked for, and never the full file** | An image saved before this change, until it gets a copy, and a capture-token save until its copy is made. Once the copy exists, it shows from the next load of home or search. No live update, no words, no "processing" mark |
+| A small copy that can't be shown | The placeholder with the image icon, as for any picture that fails to load | A copy that won't decrypt, isn't in the account's own folder, is missing, or is refused. Never another account's picture, never the browser's broken-image icon. The row's words don't change (next section) |
+| The image allowance is reached (USE-166) | As USE-166 says: where there is a small copy to ask for, the pause-circle in `muted`; where there is none, the image icon ("nothing on hold") | Small copies count toward the allowance (architect note 1) |
+
+**Unchanged:**
+
+* Rows and pages:
+  * A just-saved row: it uses the device's own preview, and nothing is fetched.
+  * The share page's row.
+  * Link rows: the link icon.
+  * Note rows: no thumbnail.
+  * The item page: the full picture, as in USE-130.
+  * Export: the originals only. Small copies are not exported.
+* Accessibility:
+  * `alt=""` on the picture and `aria-hidden` on the icons.
+  * Row names stay the same, and nothing is announced.
+* Themes and text size:
+  * The dark theme: tokens only, `#2E2924` with `#A99F92`, 5.5 to 1.
+  * 200% text: thumbnails stay 56px.
+
+### "This item can't be read" and a small copy
+
+The issue says a small copy copied from another account's folder, or one that won't decrypt, "shows the 'This item can't be read' state, never the other account's image". In the list, that means **the state's right side: the placeholder, never a picture.**
+
+The row's words become "This item can't be shown" only when the app knows the item itself can't be read:
+
+* from its saved text ([USE-136](#this-item-cant-be-read-use-136)), or
+* after its page found that the original picture won't open (USE-140, part 7). The row then shows what the page found, as it does now.
+
+A small copy alone never turns the row, for two reasons:
+
+* An `<img>` can't tell the list why a picture didn't load.
+* The original may be fine, and then the item page shows it in full. Turning the row would tell someone their item is lost when it isn't.
+
+If the architect's plan lets the server learn that a small copy won't open, the row may show the full USE-136 state from its next load, with no new words or layout. The item page never uses the small copy, so it decides from the original, as it does today.
+
+### Notes for the architect (USE-115)
+
+1. **Allowance units.** USE-166 counts each image the route sends in 256 KiB units. A small copy is tens of KB, so counting each as 256 KiB would use the allowance several times faster than its real size and give back much of what this issue saves. Count small copies by their bytes, or by a smaller unit, if possible. No words change either way: "about" already covers the rounding.
+2. **Space for images (USE-101).** Small copies count. The row's words ("Space for images · 3.2 MB of 25 MB") don't change.
+3. **No fallback to the original** in the list or search, for any failure. That includes a copy that would pass the space limit. The list has only two outcomes: the copy, or the placeholder.
+4. **No copy, no address.** A row's `thumbUrl` is null when there is no small copy, so the browser asks for nothing. The row already draws the placeholder for null.
+
+### Do not approximate (USE-115)
+
+* Never load the full file in the list or in search results, not even as a fallback.
+* Never the broken-image icon, and never another account's picture.
+* No new words, spinner or badge on the thumbnail.
+* A failed small copy never turns the row into "This item can't be shown" by itself.
+
 ## Policy links (USE-169)
 
 *Designer, 18 December 2026* (the comment a4743c4c on USE-169), against main at `c279121`. No Stitch render: the change is one line of links in two places, built from parts the app already has. Copy in quotes is exact. The owner's three open points went ahead as recommended (logged as defaults by the coordinator, 18 December 2026): quiet `muted` links, a footer in Settings, and no link to the public delete-account page.
@@ -6367,6 +6435,7 @@ The create step stays as built: it opens only when both addresses and `TERMS_VER
 - Field and outlined button borders are at least 3 to 1 against the page.
 - Every control is at least 44px tall and wide. The smallest are the 44px text buttons and the close button. Text links inside a sentence, such as "Don't analyze new items" in the guide's AI note and "Settings" in a privacy line, are the one exception (WCAG 2.5.8 exempts inline links). Each is underlined, has the visible focus ring, and is the only control on its line.
 - At 200% text size: fields, buttons and rows grow taller and thumbnails keep their size. "Try again" drops below the text when the row is narrower than 320px. Buttons never clip their label, and a field never clips the height of its text.
+- A list never shows a picture from a file that won't open and never falls back to a larger file. A thumbnail alone never turns a row into "This item can't be shown" (USE-115).
 - Screen readers: each row reads kind, title, status, then time. The countdown button announces only when it becomes available. Errors are announced when they appear.
 - Deleting an account asks for a new code from the person's email, says what goes and when before it asks, offers the export first, and says in every failure that nothing was deleted (USE-105).
 - The disabled "Send a new code" label uses `muted`, not a lighter grey.
@@ -6498,6 +6567,7 @@ Three looks were shown on the same home screen before Quiet Paper was taken.
 - An undo or grace period for a deleted account, and deleting accounts in bulk (out of scope in USE-105).
 - Importing an export back in, scheduled exports, and an export of only some items (out of scope in USE-46).
 - Showing on an item that its stored file couldn't be cleaned and still holds whatever details it had. Since USE-58 the owner learns of such files only in the export, as counts.
+- The item page showing an image's small copy while the full picture loads (USE-115).
 - Importing by drag and drop on desktop, and importing anything other than JPEG, PNG and WebP images.
 - Passkeys, Google sign-in, text-message codes, and a "remember this device" choice for the authenticator app (out of scope in USE-49).
 - Settings other than "Don't analyze new items", the install section, capture tokens, the authenticator app and sign out. The "delete what this token added" flow and removing a revoked token for good; only the place for the first is reserved.
