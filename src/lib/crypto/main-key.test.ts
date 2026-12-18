@@ -4,8 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { madeUpContentKey, makeContentKey } from "../../../scripts/content-key.mjs";
 import { seal } from "./envelope";
+import { wrongNextKeys } from "../../../tests/content-key-env";
 import { ContentKeyError, contentKeyLogLine } from "./errors";
-import { readMainKey } from "./main-key";
+import { readMainKey, readMainKeys } from "./main-key";
 
 // The one reader of the main key (USE-134). This file and main-key.ts are
 // the only ones under src/ that may name its two settings.
@@ -180,6 +181,63 @@ describe("the main key", () => {
   });
 });
 
+// Replacing the main key (USE-142, decision 141): CONTENT_KEY_NEXT and its
+// own check value, read beside the main key's two settings.
+type NextSettings = { nextKey?: string; nextCheck?: string; key?: string; check?: string; vercelEnv?: string };
+const withNext = (settings: NextSettings): Env => ({
+  CONTENT_KEY: settings.key,
+  CONTENT_KEY_CHECK: settings.check,
+  CONTENT_KEY_NEXT: settings.nextKey,
+  CONTENT_KEY_NEXT_CHECK: settings.nextCheck,
+  VERCEL_ENV: settings.vercelEnv,
+});
+
+describe("the next main key", () => {
+  const main = makeContentKey("k1");
+  const next = makeContentKey("k2");
+
+  it("is read with its own check value, beside the main key, in production too", () => {
+    const keys = readMainKeys(withNext({ key: main.key, check: main.check, nextKey: next.key, nextCheck: next.check, vercelEnv: "production" }));
+    expect(keys.main.kekId).toBe("k1");
+    expect(keys.next?.kekId).toBe("k2");
+    expect(keys.next?.key.export().equals(Buffer.from(next.key.slice(3), "base64url"))).toBe(true);
+    expect(keys.next?.key.equals(keys.main.key)).toBe(false);
+  });
+
+  it("is none when both of its settings are unset or blank", () => {
+    expect(readMainKeys(env(main)).next).toBeNull();
+    expect(readMainKeys({ ...env(main), CONTENT_KEY_NEXT: " ", CONTENT_KEY_NEXT_CHECK: "\n" }).next).toBeNull();
+  });
+
+  it("may have a lower id than the main key: only its being another id matters", () => {
+    const keys = readMainKeys(withNext({ key: next.key, check: next.check, nextKey: main.key, nextCheck: main.check }));
+    expect([keys.main.kekId, keys.next?.kekId]).toEqual(["k2", "k1"]);
+  });
+
+  it("is checked only after the main key: a wrong main key gives the main key's code", () => {
+    expect(refusal(withNext({ key: main.key, check: makeContentKey("k1").check, nextKey: next.key, nextCheck: "k2.x" }))).toBe("check_failed");
+  });
+
+  it.each(wrongNextKeys({ key: main.key, check: main.check }))("refuses $name with $code, and readMainKey with it", ({ code, settings }) => {
+    expect(refusal(withNext(settings))).toBe(code);
+    // The main key alone is refused too: nothing may be made or opened while either is wrong.
+    expect(() => readMainKey(withNext(settings))).toThrow(new ContentKeyError(code as never));
+  });
+
+  it("refuses a next key written another way: an id with a leading zero, or the whole line", () => {
+    expect(refusal(withNext({ key: main.key, check: main.check, nextKey: `k02.${next.key.slice(3)}`, nextCheck: checkUnder(next.key, "k02") }))).toBe("next_malformed");
+    expect(refusal(withNext({ key: main.key, check: main.check, nextKey: `CONTENT_KEY_NEXT=${next.key}`, nextCheck: next.check }))).toBe("next_malformed");
+  });
+
+  it("reads the settings again when only the next key changes", () => {
+    const first = readMainKeys(env(main));
+    expect(first.next).toBeNull();
+    const second = readMainKeys(withNext({ key: main.key, check: main.check, nextKey: next.key, nextCheck: next.check }));
+    expect(second.next?.kekId).toBe("k2");
+    expect(refusal(withNext({ key: main.key, check: main.check, nextKey: next.key }))).toBe("next_check_missing");
+  });
+});
+
 describe("the log line", () => {
   it("is written once per code in a process, and holds no value from the settings", async () => {
     // A process of its own: the modules, and the codes already written, start afresh.
@@ -200,6 +258,22 @@ describe("the log line", () => {
     // A good key writes nothing.
     fresh.readMainKey(env(made));
     expect(lines).toHaveLength(2);
+  });
+
+  it("names the next key's settings for a fault in the next key, once per code, and holds no value", async () => {
+    vi.resetModules();
+    const fresh = await import("./main-key");
+    const lines: string[] = [];
+    quiet.mockImplementation((line: unknown) => void lines.push(String(line)));
+    const main = makeContentKey("k1");
+    const next = makeContentKey("k2");
+    const wrong = { ...env(main), CONTENT_KEY_NEXT: next.key, CONTENT_KEY_NEXT_CHECK: makeContentKey("k2").check };
+    for (let request = 0; request < 3; request += 1) expect(() => fresh.readMainKeys(wrong)).toThrow();
+    expect(lines).toEqual([contentKeyLogLine("next_check_failed")]);
+    expect(lines[0]).toBe(
+      'content_key refused: next_check_failed. Saving is refused until CONTENT_KEY_NEXT and CONTENT_KEY_NEXT_CHECK are corrected or removed (README, "Replacing the main key").',
+    );
+    for (const value of [main.key, next.key, next.key.slice(3), wrong.CONTENT_KEY_NEXT_CHECK.slice(3)]) expect(lines[0]).not.toContain(value);
   });
 
   it("is not written for a good key", async () => {

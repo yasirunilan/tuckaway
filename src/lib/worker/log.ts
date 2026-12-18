@@ -44,6 +44,8 @@ const ALLOWED = {
   egress: isCount,
   closed: isBoolean,
   ping: isCode,
+  rewrapped: isCount,
+  more: isBoolean,
   ms: isCount,
 } as const;
 
@@ -59,7 +61,8 @@ export type LogFields = {
    * `ok`, `list_failed` or `owners_failed`. For `sign_up_sweep` (USE-106):
    * `ok`, `list_failed` or `remove_failed`. For `capacity` (USE-108): `ok`,
    * `check_failed`, `setting_wrong`, or `count_failed` when the worker could
-   * not count a file read. Never a path, a size or a byte.
+   * not count a file read. For `rewrap` (USE-142): `ok`, `list_failed` or
+   * `rewrap_failed`. Never a path, a size or a byte.
    */
   outcome?: string;
   errorCode?: string;
@@ -118,6 +121,13 @@ export type LogFields = {
   egress?: number;
   closed?: boolean;
   ping?: string;
+  /**
+   * Moving account keys to the next main key (USE-142): rows moved, and
+   * whether the list was longer than one run takes. `skipped` holds the
+   * listed rows not moved. Never which account, and never a key.
+   */
+  rewrapped?: number;
+  more?: boolean;
   ms?: number;
 };
 

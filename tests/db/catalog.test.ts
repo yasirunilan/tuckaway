@@ -394,6 +394,9 @@ describe("the rest of the schema", () => {
   // cross-account tests for the function. One entry per line, in
   // alphabetical order.
   const SERVICE_FUNCTIONS = [
+    // USE-142: the rewrap lane's three, one account at a time (tests/db/rewrap.test.ts).
+    "account_key_for_rewrap",
+    "account_keys_to_rewrap",
     "ai_admit_job",
     "ai_budget_for_job",
     "ai_check_app",
@@ -429,6 +432,7 @@ describe("the rest of the schema", () => {
     // USE-106: the sign-up module's address check, and the scheduled run's
     // removal of sign-ups nobody claimed (tests/db/sign-up.test.ts).
     "remove_unclaimed_sign_up",
+    "rewrap_account_key",
     "sign_up_address_taken",
     "token_account_key",
     "unclaimed_sign_ups",
@@ -564,7 +568,10 @@ describe("the rest of the schema", () => {
   // their owner's rights, because nobody may write account_keys, and each
   // finds its one account itself: the session's, a live token's owner, or a
   // running job's user under its lock (tests/db/account-keys.test.ts).
-  it("gives the content key's four functions exactly their reviewed parameters and callers, with their owner's rights", async () => {
+  // USE-142 added the rewrap lane's three, for the service role only, which
+  // read one account's row and replace it only while it holds what was read
+  // (tests/db/rewrap.test.ts).
+  it("gives the content key's seven functions exactly their reviewed parameters and callers, with their owner's rights", async () => {
     const functions = await sql`
       select p.proname as name, pg_get_function_identity_arguments(p.oid) as arguments, pg_get_function_result(p.oid) as result, p.prosecdef as definer,
              has_function_privilege('anon', p.oid, 'execute') as anon,
@@ -575,10 +582,21 @@ describe("the rest of the schema", () => {
       order by p.proname`;
     const result = "TABLE(kek_id text, wrapped bytea)";
     expect(functions.map((row) => ({ ...row }))).toEqual([
+      { name: "account_key_for_rewrap", arguments: "p_user_id uuid", result, definer: true, anon: false, authenticated: false, service_role: true },
+      { name: "account_keys_to_rewrap", arguments: "p_kek_id text, p_limit integer", result: "SETOF uuid", definer: true, anon: false, authenticated: false, service_role: true },
       // USE-140: the image clean-up's key, for one running claim; it reads and never inserts.
       { name: "cleanup_account_key", arguments: "p_item_id uuid, p_user_id uuid, p_lock_token uuid", result, definer: true, anon: false, authenticated: false, service_role: true },
       { name: "create_account_key", arguments: "p_kek_id text, p_wrapped bytea", result, definer: true, anon: false, authenticated: true, service_role: false },
       { name: "job_account_key", arguments: "p_job_id uuid, p_user_id uuid, p_lock_token uuid, p_kek_id text, p_wrapped bytea", result, definer: true, anon: false, authenticated: false, service_role: true },
+      {
+        name: "rewrap_account_key",
+        arguments: "p_user_id uuid, p_old_kek_id text, p_old_wrapped bytea, p_new_kek_id text, p_new_wrapped bytea",
+        result: "boolean",
+        definer: true,
+        anon: false,
+        authenticated: false,
+        service_role: true,
+      },
       { name: "token_account_key", arguments: "p_token_hash text, p_kek_id text, p_wrapped bytea", result, definer: true, anon: false, authenticated: false, service_role: true },
     ]);
   });

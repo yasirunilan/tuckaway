@@ -5,13 +5,28 @@ import { madeUpContentKey, makeContentKey } from "../scripts/content-key.mjs";
 // test elsewhere that needs the key wrong or missing sets it through here.
 // Every key made here is made up, in memory, for this run only.
 
-/** The two settings and VERCEL_ENV. `undefined` removes a setting. */
-export type MainKeySettings = { key?: string; check?: string; vercelEnv?: string };
+/**
+ * The two settings, the next main key's two while it is being replaced
+ * (USE-142), and VERCEL_ENV. `undefined` removes a setting.
+ */
+export type MainKeySettings = { key?: string; check?: string; nextKey?: string; nextCheck?: string; vercelEnv?: string };
 
-const NAMES = { key: "CONTENT_KEY", check: "CONTENT_KEY_CHECK", vercelEnv: "VERCEL_ENV" } as const;
+const NAMES = {
+  key: "CONTENT_KEY",
+  check: "CONTENT_KEY_CHECK",
+  nextKey: "CONTENT_KEY_NEXT",
+  nextCheck: "CONTENT_KEY_NEXT_CHECK",
+  vercelEnv: "VERCEL_ENV",
+} as const;
 
 export function mainKeySettings(): MainKeySettings {
-  return { key: process.env.CONTENT_KEY, check: process.env.CONTENT_KEY_CHECK, vercelEnv: process.env.VERCEL_ENV };
+  return {
+    key: process.env.CONTENT_KEY,
+    check: process.env.CONTENT_KEY_CHECK,
+    nextKey: process.env.CONTENT_KEY_NEXT,
+    nextCheck: process.env.CONTENT_KEY_NEXT_CHECK,
+    vercelEnv: process.env.VERCEL_ENV,
+  };
 }
 
 export function setMainKey(settings: MainKeySettings): void {
@@ -58,6 +73,35 @@ export function wrongMainKeys(): { name: string; code: string; settings: MainKey
       name: "a made-up key written k00, in production",
       code: "malformed",
       settings: { key: `k00.${madeUp.key.slice(3)}`, check: `k00.${madeUp.check.slice(3)}`, vercelEnv: "production" },
+    },
+  ];
+}
+
+/**
+ * The faults the next main key's settings can have (USE-142), each beside
+ * `main`, the main key's own settings, with the code it gives. Each refuses
+ * all content work, as a wrong main key does.
+ */
+export function wrongNextKeys(main: MainKeySettings): { name: string; code: string; settings: MainKeySettings }[] {
+  const right = makeContentKey("k2");
+  const other = makeContentKey("k2");
+  const otherId = makeContentKey("k3");
+  const mainId = main.key?.split(".")[0] ?? "k0";
+  const sameId = makeContentKey(mainId);
+  const madeUp = madeUpContentKey();
+  const production = makeContentKey("k1");
+  return [
+    { name: "a next check value made with another key", code: "next_check_failed", settings: { ...main, nextKey: other.key, nextCheck: right.check } },
+    { name: "a next check value and no next key", code: "next_missing", settings: { ...main, nextCheck: right.check } },
+    { name: "a next key cut short", code: "next_malformed", settings: { ...main, nextKey: right.key.slice(0, -1), nextCheck: right.check } },
+    { name: "a next key and no next check value", code: "next_check_missing", settings: { ...main, nextKey: right.key } },
+    { name: "the next check value of another key id", code: "next_ids_differ", settings: { ...main, nextKey: right.key, nextCheck: otherId.check } },
+    { name: "a next key with the main key's id", code: "next_same_id", settings: { ...main, nextKey: sameId.key, nextCheck: sameId.check } },
+    // Production refuses a made-up main key first, so this one's main key is a real-looking one.
+    {
+      name: "a made-up next key in production",
+      code: "next_made_up_key",
+      settings: { key: production.key, check: production.check, nextKey: madeUp.key, nextCheck: madeUp.check, vercelEnv: "production" },
     },
   ];
 }

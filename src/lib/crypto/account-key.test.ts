@@ -3,10 +3,21 @@ import { inspect } from "node:util";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { madeUpContentKey } from "../../../scripts/content-key.mjs";
-import { mainKeySettings, withMainKey } from "../../../tests/content-key-env";
-import { AccountKey, bytesForDatabase, keyRowFromDatabase, newWrappedCandidate, openAccountKey, requireMainKey, type WrappedKey } from "./account-key";
-import { EnvelopeError, seal } from "./envelope";
+import { madeUpContentKey, makeContentKey } from "../../../scripts/content-key.mjs";
+import { mainKeySettings, withMainKey, wrongNextKeys } from "../../../tests/content-key-env";
+import {
+  AccountKey,
+  bytesForDatabase,
+  keyRowFromDatabase,
+  mainKeyChange,
+  newWrappedCandidate,
+  openAccountKey,
+  requireMainKey,
+  RewrapError,
+  rewrapAccountKey,
+  type WrappedKey,
+} from "./account-key";
+import { EnvelopeError, open as openWith, seal } from "./envelope";
 import { AccountKeyError, ContentKeyError } from "./errors";
 import { wrapAad } from "./fields";
 
@@ -205,5 +216,136 @@ describe("a key row from the database", () => {
 
   it.each(["k", "k00", "k01", "k001", "k010", "k1000", "K1"])("is refused with the key id %s", (id) => {
     expect(keyRowFromDatabase({ kek_id: id, wrapped: hex })).toBeNull();
+  });
+});
+
+// Replacing the main key (USE-142, decision 141). The run's made-up main key
+// (k0) stays the main key, and a made-up next key with the id k2, made here
+// in memory, is set beside it.
+describe("while the main key is being replaced", () => {
+  const next = makeContentKey("k2");
+  const withNext = <T>(run: () => T | Promise<T>) => withMainKey({ ...mainKeySettings(), nextKey: next.key, nextCheck: next.check }, run);
+
+  it("wraps a new account key with the next main key", async () => {
+    await withNext(() => {
+      const candidate = newWrappedCandidate(A);
+      expect(candidate.kekId).toBe("k2");
+      expect(candidate.wrapped.length).toBe(61);
+      expect(openAccountKey(A, candidate).userId).toBe(A);
+    });
+  });
+
+  it("opens rows under either main key, by the id each row names, and refuses a third id", async () => {
+    const before = newWrappedCandidate(A);
+    const sealed = openAccountKey(A, before).seal("items.user_note", ITEM, "remember");
+    await withNext(() => {
+      const after = newWrappedCandidate(B);
+      expect(openAccountKey(A, before).open("items.user_note", ITEM, sealed).toString()).toBe("remember");
+      expect(openAccountKey(B, after).userId).toBe(B);
+      expect(() => openAccountKey(A, { ...before, kekId: "k3" })).toThrow(new AccountKeyError("other_main_key"));
+      // The row names the key: the main key's row named as the next key's does not open.
+      expect(() => openAccountKey(A, { ...before, kekId: "k2" })).toThrow(new AccountKeyError("unwrap_failed"));
+    });
+  });
+
+  it("says which ids change, and nothing about a key", async () => {
+    expect(mainKeyChange()).toBeNull();
+    await withNext(() => {
+      const change = mainKeyChange();
+      expect(change).toEqual({ from: "k0", to: "k2" });
+      expect(Object.keys(change!).sort()).toEqual(["from", "to"]);
+    });
+  });
+
+  it.each(wrongNextKeys(mainKeySettings()))("is refused with $name ($code): no key is made, opened or rewrapped", async ({ code, settings }) => {
+    const stored = newWrappedCandidate(A);
+    await withMainKey(settings, () => {
+      expect(() => newWrappedCandidate(B)).toThrow(new ContentKeyError(code as never));
+      expect(() => requireMainKey()).toThrow(ContentKeyError);
+      expect(() => mainKeyChange()).toThrow(ContentKeyError);
+      // The made-up next key's case runs with another main key, so the row is not under it.
+      if (code !== "next_made_up_key") {
+        expect(() => openAccountKey(A, stored)).toThrow(new ContentKeyError(code as never));
+        expect(() => rewrapAccountKey(A, stored)).toThrow(new ContentKeyError(code as never));
+      }
+    });
+  });
+});
+
+describe("rewrapping an account key", () => {
+  const next = makeContentKey("k2");
+  const withNext = <T>(run: () => T | Promise<T>) => withMainKey({ ...mainKeySettings(), nextKey: next.key, nextCheck: next.check }, run);
+
+  it("gives the same account key under the next main key: what it sealed before still opens", async () => {
+    const stored = newWrappedCandidate(A);
+    const before = openAccountKey(A, stored);
+    const sealed = before.seal("items.source_url", ITEM, "https://example.com/");
+    const fingerprint = before.fingerprint("note", "hotel");
+    const vector = before.scramble([0.25, -0.5, 1]);
+    await withNext(() => {
+      const moved = rewrapAccountKey(A, stored);
+      expect(moved.kekId).toBe("k2");
+      expect(moved.wrapped.length).toBe(61);
+      expect(moved.wrapped.equals(stored.wrapped)).toBe(false);
+      const after = openAccountKey(A, moved);
+      expect(after.open("items.source_url", ITEM, sealed).toString()).toBe("https://example.com/");
+      expect(after.fingerprint("note", "hotel")).toBe(fingerprint);
+      expect(after.scramble([0.25, -0.5, 1])).toEqual(vector);
+    });
+  });
+
+  it("opens under the next main key only, and for the same account only", async () => {
+    const stored = newWrappedCandidate(A);
+    const moved = await withNext(() => rewrapAccountKey(A, stored));
+    const next2 = createSecretKey(Buffer.from(next.key.slice(3), "base64url"));
+    // Sealed with the next key itself, bound to its id and A.
+    expect(() => openWith(next2, moved.wrapped, wrapAad("k2", A))).not.toThrow();
+    expect(() => openWith(next2, moved.wrapped, wrapAad("k2", B))).toThrow(EnvelopeError);
+    await withNext(() => {
+      expect(() => openAccountKey(B, moved)).toThrow(new AccountKeyError("unwrap_failed"));
+      // Under the main key's id it does not open: it was not sealed with the main key.
+      expect(() => openAccountKey(A, { ...moved, kekId: "k0" })).toThrow(new AccountKeyError("unwrap_failed"));
+    });
+    // Once the next key is gone, as before the switch, the moved row is under a key the app does not hold.
+    expect(() => openAccountKey(A, moved)).toThrow(new AccountKeyError("other_main_key"));
+    // After the switch, with the next key as the main key, it opens.
+    await withMainKey({ key: next.key, check: next.check }, () => {
+      expect(openAccountKey(A, moved).userId).toBe(A);
+    });
+  });
+
+  it("is refused with no next key, for a row already under the next key, and for a row of another account", async () => {
+    const stored = newWrappedCandidate(A);
+    expect(() => rewrapAccountKey(A, stored)).toThrow(new RewrapError("no_next_key"));
+    await withNext(() => {
+      const fresh = newWrappedCandidate(B);
+      expect(() => rewrapAccountKey(B, fresh)).toThrow(new RewrapError("not_under_main_key"));
+      expect(() => rewrapAccountKey(B, stored)).toThrow(new AccountKeyError("unwrap_failed"));
+      expect(() => rewrapAccountKey(A, { ...stored, kekId: "k3" })).toThrow(new RewrapError("not_under_main_key"));
+    });
+  });
+
+  it("is refused for a row that opens to anything but 32 bytes", async () => {
+    await withNext(() => {
+      for (const length of [31, 33]) expect(() => rewrapAccountKey(A, sealedRow(A, length))).toThrow(new AccountKeyError("unwrap_failed"));
+    });
+  });
+
+  it("puts no key, wrapped or not, into what it throws", async () => {
+    const stored = newWrappedCandidate(A);
+    await withNext(() => {
+      for (const row of [{ ...stored, kekId: "k2" }, stored].map((r) => ({ ...r, wrapped: Buffer.from(r.wrapped) }))) {
+        row.wrapped[40] ^= 1;
+        try {
+          rewrapAccountKey(A, row);
+          throw new Error("not refused");
+        } catch (error) {
+          const text = `${String(error)} ${JSON.stringify(error)} ${inspect(error)}`;
+          for (const secret of [next.key.slice(3), stored.wrapped.toString("hex"), stored.wrapped.toString("base64"), mainKeySettings().key!.slice(3)]) {
+            expect(text).not.toContain(secret);
+          }
+        }
+      }
+    });
   });
 });

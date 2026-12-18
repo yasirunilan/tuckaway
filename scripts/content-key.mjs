@@ -5,7 +5,12 @@
 //   pnpm content-key:new --out ~/tuckaway-content-key.txt [--id k1]
 //     A new key, written with its check value to a new file outside the
 //     repository and every other checkout of it, readable by you only. Prints
-//     the file's path and the check value, never the key.
+//     the file's path and the check value, never the key. A key with an id
+//     other than k1 is one that replaces the main key (USE-142): its two
+//     values go on Vercel first as CONTENT_KEY_NEXT and
+//     CONTENT_KEY_NEXT_CHECK, which the file and the output say. The file
+//     keeps the names CONTENT_KEY and CONTENT_KEY_CHECK, which is what the
+//     offline copies hold once the key is the main key.
 //
 //   pnpm content-key:new --made-up --out .env.local
 //     A made-up key with the id k0, for `pnpm dev` on this computer. Fills in
@@ -41,6 +46,8 @@ const ID_FORM = "A key id is k and a number from 1 to 999 with no leading zero, 
 const CHECK_TEXT = "tuckaway content key check 1";
 const KEY_NAME = "CONTENT_KEY";
 const CHECK_NAME = "CONTENT_KEY_CHECK";
+// The next main key's check value, while it replaces the main key (USE-142).
+const NEXT_CHECK_NAME = "CONTENT_KEY_NEXT_CHECK";
 const ROOT = path.resolve(import.meta.dirname, "..");
 const NO_CHECKOUTS = "git could not list this repository's checkouts, so nothing was written. Run this where `git worktree list` works.";
 const GIT_TIMEOUT_MS = 5000;
@@ -226,9 +233,15 @@ export function fillIn(text, values) {
   return lines.join("\n");
 }
 
-function keyFile(made, date) {
+function keyFile(made, date, replacing) {
   return [
     `# Tuckaway content key, made ${date}. This file holds the main key: keep it secret.`,
+    ...(replacing
+      ? [
+          "# It replaces the main key: on Vercel, set these two values first as CONTENT_KEY_NEXT",
+          '# and CONTENT_KEY_NEXT_CHECK (README, "Replacing the main key").',
+        ]
+      : []),
     "# Copy both lines into your password manager, and onto paper or an offline drive,",
     "# next to the backup key. Losing every copy of CONTENT_KEY loses every saved item",
     "# for good, backups included: nobody can recover it. Then delete this file",
@@ -281,10 +294,17 @@ function makeNew(options, { log, root, now }) {
     throw new Refused("The key must not be written inside the repository, or inside any other checkout of it, where it could be committed. Choose a file in your home folder.");
   }
   const made = makeContentKey(id);
-  writeNew(target, keyFile(made, date));
+  // k1 is the first main key; any other replaces one (USE-142).
+  const replacing = id !== "k1";
+  writeNew(target, keyFile(made, date, replacing));
   log(`Wrote ${target}, readable by you only. It holds CONTENT_KEY, which this command never shows.`);
-  log('Next: README, "The content key", step 2. The check value, which is not secret:');
-  log(`${CHECK_NAME}=${made.check}`);
+  if (replacing) {
+    log('Next: README, "Replacing the main key", step 2. It goes on Vercel as CONTENT_KEY_NEXT, with this check value, which is not secret:');
+    log(`${NEXT_CHECK_NAME}=${made.check}`);
+  } else {
+    log('Next: README, "The content key", step 2. The check value, which is not secret:');
+    log(`${CHECK_NAME}=${made.check}`);
+  }
 }
 
 /** Replace a file's text in place, and make it readable by its owner only. */

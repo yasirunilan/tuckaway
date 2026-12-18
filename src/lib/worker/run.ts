@@ -11,7 +11,8 @@ import { createRunState, enrichers as defaultEnrichers, INPUT_TYPES, processJob,
 import type { EnricherRegistry } from "./enrichers/types";
 import type { WorkerLogger } from "./log";
 import { runOrphanLane } from "./orphans";
-import { MAX_SKIPPED_JOBS, type ClaimedJob, type CleanupQueue, type EmbedQueue, type OrphanQueue, type Queue, type SignUpQueue } from "./queue";
+import { MAX_SKIPPED_JOBS, type ClaimedJob, type CleanupQueue, type EmbedQueue, type OrphanQueue, type Queue, type RewrapQueue, type SignUpQueue } from "./queue";
+import { runRewrapLane } from "./rewrap";
 import { runSignUpLane } from "./sign-ups";
 
 /**
@@ -176,6 +177,13 @@ export type WorkerDeps = {
    * coming.
    */
   capacity?: Omit<CapacityLaneDeps, "log" | "now">;
+  /**
+   * Moving account keys to the next main key (USE-142): given, and with
+   * a next main key set, the run moves up to 50 accounts' keys across,
+   * beside its other work. Only the secret-protected worker route gives it
+   * (start.ts), as for the sweep.
+   */
+  rewrap?: RewrapQueue;
 };
 
 /**
@@ -276,8 +284,12 @@ export async function runWorker(deps: WorkerDeps, options: Partial<WorkerOptions
   // runs whatever the AI's state, the content key or the window. Its two
   // calls have their own time limits, well inside the clean-up's.
   const capacity = deps.capacity ? runCapacityLane({ ...deps.capacity, log: deps.log, now: deps.now }) : Promise.resolve();
+  // Moving account keys (USE-142) makes no AI call and only rewrites the
+  // wrapping of keys, so it runs whatever the AI's state, and stops starting
+  // steps when the window closes. With a main key refused it does nothing.
+  const rewrap = deps.rewrap ? runRewrapLane({ queue: deps.rewrap, log: deps.log, now: deps.now }, { open }) : Promise.resolve();
   const finish = async (status: WorkerResult["status"]): Promise<WorkerResult> => {
-    await Promise.all([lane, sweep, capacity]);
+    await Promise.all([lane, sweep, capacity, rewrap]);
     deps.log({ event: "run_finished", outcome: status, ms: deps.now() - started });
     return { status, ...counts };
   };

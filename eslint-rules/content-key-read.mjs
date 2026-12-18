@@ -6,8 +6,9 @@ import { resolveSpecifier, staticString, toPosix } from "./service-client-import
 // (USE-134, threat 209). This rule refuses, in every file outside tests/:
 //
 //   * the names of its settings, CONTENT_KEY and anything that starts with it
-//     such as CONTENT_KEY_CHECK, written as a name, a string or a template
-//     part: `process.env.CONTENT_KEY`, `process.env["CONTENT_KEY"]`,
+//     such as CONTENT_KEY_CHECK, and CONTENT_KEY_NEXT and CONTENT_KEY_NEXT_CHECK
+//     while the main key is replaced (USE-142), written as a name, a string or
+//     a template part: `process.env.CONTENT_KEY`, `process.env["CONTENT_KEY"]`,
 //     `env[`CONTENT_KEY`]`, `const { CONTENT_KEY } = process.env`. A string
 //     is refused only when it is the name and nothing else, so a message
 //     that mentions the setting is not. Files outside src/ count too:
@@ -110,7 +111,7 @@ const rule = {
     },
     schema: [],
     messages: {
-      name: "Only src/lib/crypto/main-key.ts reads the content main key's settings (CONTENT_KEY, CONTENT_KEY_CHECK). Use an account's key from @/lib/crypto.",
+      name: "Only src/lib/crypto/main-key.ts reads the content main key's settings (CONTENT_KEY, CONTENT_KEY_CHECK, CONTENT_KEY_NEXT, CONTENT_KEY_NEXT_CHECK). Use an account's key from @/lib/crypto.",
       import: "src/lib/crypto/main-key may be loaded only inside src/lib/crypto/. Use @/lib/crypto.",
       reexport: "src/lib/crypto/main-key, and what it gives, must not be exported or re-exported.",
       passed: "What src/lib/crypto/main-key gives may only be called where it is loaded: it cannot be exported, stored or passed on.",
