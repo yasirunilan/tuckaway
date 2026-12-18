@@ -52,7 +52,6 @@ const POLICY_COMPANIES = [
   "Vercel",
   "Vercel AI Gateway",
   "Supabase",
-  // Named from before backups start, in the "being set up" version (USE-176, USE-47).
   "Backblaze",
   "Cloudflare",
   "Resend",
@@ -72,6 +71,8 @@ const POLICY_COMPANIES = [
 const KNOWN: { name: string; pattern: RegExp; receives: boolean }[] = [
   { name: "Vercel", pattern: /\bVercel\b/, receives: true },
   { name: "Supabase", pattern: /\bSupabase\b/, receives: true },
+  // The name only, not "B2" (its storage service): the README's deploy steps
+  // are named B1, B2 and so on, and the threat model cites them ("step B8").
   { name: "Backblaze", pattern: /\bBackblaze\b/, receives: true },
   { name: "Cloudflare", pattern: /\b(Cloudflare|Turnstile)\b/, receives: true },
   { name: "Resend", pattern: /\bResend\b/, receives: true },
