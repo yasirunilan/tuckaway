@@ -70,6 +70,15 @@ describe("pnpm check:live --local", () => {
     expect(run.status).toBe(0);
   });
 
+  // USE-142: the key replacing the main key is searched for in the same way.
+  it("finds the next main key, given as its whole line, and fails", () => {
+    const run = checkLive({ [`${KEY}_NEXT`]: `${KEY}_NEXT=${built.key}` });
+    expect(run.out).toContain(`  ${KEY}_NEXT: FOUND`);
+    expect(run.out).toContain(`  ${KEY}: not checked (not set in this shell)`);
+    expect(run.status).toBe(1);
+    expect(run.printed).not.toContain(built.key.slice(3, 11));
+  });
+
   it("prints no part of the key, either way it is given", () => {
     for (const value of [`${KEY}=${built.key}`, built.key]) {
       const run = checkLive({ [KEY]: value });

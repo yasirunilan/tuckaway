@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 
 import { generateToken, hashToken } from "@/lib/tokens/format";
 
-import { makeContentKey } from "../../scripts/content-key.mjs";
+import { madeUpContentKey, makeContentKey } from "../../scripts/content-key.mjs";
 import { cookieHeader, signIn, type SessionUser } from "../db/app-session";
 import { admin, createUserWithData, deleteUser, parkQueuedJobs, PNG } from "../db/helpers";
 import { describeBuildKey, findBuildKey } from "./build-key";
@@ -25,6 +25,8 @@ const local = inject("supabase");
 const sql = postgres(local.dbUrl, { max: 1, onnotice: () => {} });
 const FIXED = 'content_key refused: check_failed. Saving is refused until CONTENT_KEY and CONTENT_KEY_CHECK are corrected (README, "The content key").';
 const SERVER_ERROR = { error: "server_error", message: "The item could not be saved. Try again." };
+const FIXED_NEXT =
+  'content_key refused: next_check_failed. Saving is refused until CONTENT_KEY_NEXT and CONTENT_KEY_NEXT_CHECK are corrected or removed (README, "Replacing the main key").';
 
 type Reply = { status: number; body: string };
 
@@ -119,6 +121,42 @@ describe("the content key on the built app", () => {
     expect(await keyRows(refused.id)).toEqual([]);
     expect(await itemCount(refused.id)).toBe(before);
   });
+
+  // USE-142: while the main key is being replaced, on servers of their own.
+  it("wraps a new account's key with the next main key while one is set, and a wrong next key refuses every save with its own fixed line", async () => {
+    const main = madeUpContentKey();
+    const next = makeContentKey("k2");
+    const settings = { CONTENT_KEY: main.key, CONTENT_KEY_CHECK: main.check, CONTENT_KEY_NEXT: next.key, CONTENT_KEY_NEXT_CHECK: next.check, SUPABASE_SECRET_KEY: local.serviceRoleKey };
+    const user = await signIn(await createUserWithData("built-key-next"), { secure: true });
+    await parkQueuedJobs(user);
+    await sql`delete from public.account_keys where user_id = ${user.id}`;
+    try {
+      const wrong = await startBuiltApp({ ...settings, CONTENT_KEY_NEXT_CHECK: makeContentKey("k2").check });
+      try {
+        const replies = [
+          await post(wrong.base, "/api/capture", note(), { ...asPage(wrong.base, user), "content-type": "application/json" }),
+          await post(wrong.base, "/api/capture", note(), { ...asPage(wrong.base, user), "content-type": "application/json" }),
+        ];
+        for (const reply of replies) expect(reply.status).toBe(500);
+        const log = readFileSync(wrong.log, "utf8");
+        expect(log.split("\n").filter((line) => line.includes("content_key refused"))).toEqual([FIXED_NEXT]);
+        for (const value of [next.key.slice(3), main.key.slice(3)]) expect(log).not.toContain(value);
+        expect(await keyRows(user.id)).toEqual([]);
+      } finally {
+        wrong.stop();
+      }
+      const app = await startBuiltApp(settings);
+      try {
+        const reply = await post(app.base, "/api/capture", note(), { ...asPage(app.base, user), "content-type": "application/json" });
+        expect(reply.status).toBe(201);
+        expect(await keyRows(user.id)).toEqual([{ kek_id: "k2", bytes: 61 }]);
+      } finally {
+        app.stop();
+      }
+    } finally {
+      await deleteUser(user);
+    }
+  }, 120_000);
 
   it("keeps the key's code out of every script a browser downloads", () => {
     // Strings only src/lib/crypto/ holds. The server's code has them, so

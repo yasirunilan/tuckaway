@@ -24,6 +24,7 @@
   "tests/db/release.test.ts": "claims from the job queue and runs the worker, which claims from both queues",
   "tests/db/request-limits.test.ts": "times one account's requests while another account's count is held",
   "tests/db/retry.test.ts": "runs the worker, which claims from both queues, and takes the claim lock",
+  "tests/db/rewrap.test.ts": "lists every account key under its own main key ids and moves each one, and runs the worker, which claims from both queues",
   "tests/db/scrambled-vectors.test.ts": "runs the worker, which claims from both queues, and queues embed-only work for every account with a candidate item",
   "tests/db/sealed-descriptions.test.ts": "runs the worker, which claims from both queues",
   "tests/db/sealed-images.test.ts": "runs the worker, which claims from both queues, and takes clean-ups' leases by hand",

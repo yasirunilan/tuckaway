@@ -8,9 +8,12 @@ export {
   AccountKey,
   bytesForDatabase,
   keyRowFromDatabase,
+  mainKeyChange,
   newWrappedCandidate,
   openAccountKey,
   requireMainKey,
+  RewrapError,
+  rewrapAccountKey,
   WRAPPED_KEY_BYTES,
   type WrappedKey,
 } from "./account-key";

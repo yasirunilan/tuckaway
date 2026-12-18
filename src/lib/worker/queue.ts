@@ -30,6 +30,10 @@ import { openOwnerValues, sealDescription, shownWords, type SealedDescription } 
 // read's user, as the read does, and so does the question asked before each
 // read, whether that user is at their image allowance (file_read_budget,
 // USE-166).
+// While the main key is being replaced (USE-142), the scheduled run lists the
+// accounts whose key is still under the old main key (ids only, as the
+// sweep's list), then reads and rewrites each one's row with calls that name
+// that one account.
 // Nothing else in the worker can reach the client.
 
 export const ITEM_KINDS = ["note", "link", "image"] as const;
@@ -335,7 +339,10 @@ export class QueueError extends Error {
       | "unclaimed_sign_ups"
       | "remove_sign_up"
       | "capacity"
-      | "count_file_read",
+      | "count_file_read"
+      | "rewrap_list"
+      | "rewrap_read"
+      | "rewrap_write",
   ) {
     super(`queue ${operation} failed`);
     this.name = "QueueError";
@@ -540,6 +547,20 @@ export type FileReadCount = {
   countFileRead(owner: FileOwner, bytes: number): Promise<void>;
 };
 
+/**
+ * Moving account keys to the next main key (USE-142, decision 141). The
+ * database lists the accounts (ids only) and replaces a row only while it
+ * still holds what was read; every other call names one account.
+ */
+export type RewrapQueue = {
+  /** Up to `limit` (1 to 100) accounts whose key is wrapped with the main key `kekId`, oldest key first. Ids only. Throws `QueueError`. */
+  accountKeysToRewrap(kekId: string, limit: number): Promise<string[]>;
+  /** The account's stored row, null when it has none. Throws `QueueError`, and `AccountKeyError` for a row that is not a wrapped key. */
+  accountKeyForRewrap(userId: string): Promise<WrappedKey | null>;
+  /** Replaces the account's row with `next` if it still holds exactly `old`. True when it was replaced. Throws `QueueError`. */
+  rewrapAccountKey(userId: string, old: WrappedKey, next: WrappedKey): Promise<boolean>;
+};
+
 export type CapacityCheckArgs = { share: number; dbLimit: number; storageLimit: number; egressLimit: number; otherPercent: number };
 export type CapacityAnswer = { db: number; storage: number; egress: number; closed: boolean };
 
@@ -627,7 +648,7 @@ export function createQueue(
     orphanRemoveTimeoutMs = DEFAULT_ORPHAN_REMOVE_TIMEOUT_MS,
     log = createWorkerLogger(),
   }: { timeoutMs?: number; fileTimeoutMs?: number; orphanRemoveTimeoutMs?: number; log?: WorkerLogger } = {},
-): Queue & CleanupQueue & EmbedQueue & OrphanQueue & SignUpQueue & CapacityQueue & FileReadCount {
+): Queue & CleanupQueue & EmbedQueue & OrphanQueue & SignUpQueue & CapacityQueue & FileReadCount & RewrapQueue {
   /** `FileReadCount.countFileRead`, below. */
   async function countFileRead(owner: FileOwner, bytes: number): Promise<void> {
     if (bytes === 0) return;
@@ -1128,6 +1149,42 @@ export function createQueue(
     async removeUnclaimedSignUp(userId) {
       const { data, error } = await bounded("remove_sign_up", timeoutMs, (signal) => client.rpc("remove_unclaimed_sign_up", { p_user_id: userId }).abortSignal(signal));
       if (error || typeof data !== "boolean") throw new QueueError("remove_sign_up");
+      return data;
+    },
+
+    // --- Moving account keys to the next main key (USE-142) -----------------
+
+    async accountKeysToRewrap(kekId, limit) {
+      const { data, error } = await bounded("rewrap_list", timeoutMs, (signal) =>
+        client.rpc("account_keys_to_rewrap", { p_kek_id: kekId, p_limit: limit }).abortSignal(signal),
+      );
+      const rows = z.array(z.uuid()).safeParse(data);
+      if (error || !rows.success) throw new QueueError("rewrap_list");
+      return rows.data;
+    },
+
+    async accountKeyForRewrap(userId) {
+      const { data, error } = await bounded("rewrap_read", timeoutMs, (signal) => client.rpc("account_key_for_rewrap", { p_user_id: userId }).abortSignal(signal));
+      if (error || !Array.isArray(data) || data.length > 1) throw new QueueError("rewrap_read");
+      if (data.length === 0) return null;
+      const row = keyRowFromDatabase(data[0]);
+      if (!row) throw new AccountKeyError("malformed_row");
+      return row;
+    },
+
+    async rewrapAccountKey(userId, old, next) {
+      const { data, error } = await bounded("rewrap_write", timeoutMs, (signal) =>
+        client
+          .rpc("rewrap_account_key", {
+            p_user_id: userId,
+            p_old_kek_id: old.kekId,
+            p_old_wrapped: bytesForDatabase(old.wrapped),
+            p_new_kek_id: next.kekId,
+            p_new_wrapped: bytesForDatabase(next.wrapped),
+          })
+          .abortSignal(signal),
+      );
+      if (error || typeof data !== "boolean") throw new QueueError("rewrap_write");
       return data;
     },
 

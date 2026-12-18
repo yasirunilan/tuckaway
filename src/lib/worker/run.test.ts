@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { maxDuration as captureMaxDuration } from "@/app/api/capture/route";
 import { maxDuration as importCheckMaxDuration } from "@/app/api/imports/[id]/check/route";
@@ -10,7 +10,8 @@ import type { AiAdapter } from "@/lib/ai/adapter";
 import { AiCallError } from "@/lib/ai/errors";
 import { AccountKey, newWrappedCandidate, openAccountKey, sealFile } from "@/lib/crypto";
 
-import { withMainKey, wrongMainKeys } from "../../../tests/content-key-env";
+import { makeContentKey } from "../../../scripts/content-key.mjs";
+import { mainKeySettings, withMainKey, wrongMainKeys } from "../../../tests/content-key-env";
 import { EMBED_JOB_TIMEOUT_MS } from "./embed-only";
 import { cameraPng, PNG_SAMPLE } from "./enrichers/image-samples";
 import {
@@ -27,6 +28,7 @@ import {
   type JobResult,
   type OrphanQueue,
   type Queue,
+  type RewrapQueue,
   type WorkerItem,
 } from "./queue";
 import { DEFAULT_DB_TIMEOUT_MS, DEFAULT_WORKER_OPTIONS, MAX_EMBED_ONLY_PER_RUN, MAX_RUN_CONCURRENCY, readWorkerOptions, runWorker, WORKER_LIMITS, WorkerConfigError } from "./run";
@@ -1123,5 +1125,61 @@ describe("the sweep of unconfirmed uploads in a run (USE-28)", () => {
     const result = await runWorker({ ...workerDeps, orphans: orphans.queue, now: () => (clock += 1000) }, { runBudgetMs: 300, minRemainingMs: 100 });
     expect(result.orphansRemoved).toBe(0);
     expect(orphans.left()).toHaveLength(5);
+  });
+});
+
+// USE-142: account keys move to the next main key on the scheduled run, beside its other work.
+describe("moving account keys to the next main key in a run (USE-142)", () => {
+  const next = makeContentKey("k2");
+  const OWNER = uuid(980);
+
+  function memoryKeys() {
+    const rows = new Map([[OWNER, newWrappedCandidate(OWNER)]]);
+    const queue: RewrapQueue = {
+      accountKeysToRewrap: async (kekId) => [...rows].filter(([, row]) => row.kekId === kekId).map(([id]) => id),
+      accountKeyForRewrap: async (userId) => rows.get(userId) ?? null,
+      rewrapAccountKey: async (userId, old, moved) => {
+        if (rows.get(userId)?.wrapped.equals(old.wrapped) !== true) return false;
+        rows.set(userId, moved);
+        return true;
+      },
+    };
+    return { queue, rows };
+  }
+
+  it("is left out unless the run is given it", async () => {
+    const keys = memoryKeys();
+    const { deps: workerDeps, lines } = deps(memoryQueue(["one"]).queue, okAi());
+    await withMainKey({ ...mainKeySettings(), nextKey: next.key, nextCheck: next.check }, () => runWorker(workerDeps));
+    expect(lines.some((line) => line.event === "rewrap")).toBe(false);
+    expect(keys.rows.get(OWNER)?.kekId).toBe("k0");
+  });
+
+  it("moves keys beside the rounds, and the run ends after it", async () => {
+    const keys = memoryKeys();
+    const { deps: workerDeps, lines } = deps(memoryQueue(["one"]).queue, okAi());
+    const result = await withMainKey({ ...mainKeySettings(), nextKey: next.key, nextCheck: next.check }, () => runWorker({ ...workerDeps, rewrap: keys.queue }));
+    expect(result).toMatchObject({ status: "ok", done: 1 });
+    expect(keys.rows.get(OWNER)?.kekId).toBe("k2");
+    const ends = lines.map((line) => line.event).filter((event) => event === "rewrap" || event === "run_finished");
+    expect(ends).toEqual(["rewrap", "run_finished"]);
+    expect(lines.find((line) => line.event === "rewrap")).toMatchObject({ outcome: "ok", rewrapped: 1, skipped: 0, more: false });
+    expect(JSON.stringify(lines)).not.toContain(OWNER);
+  });
+
+  it("moves nothing, and claims nothing, when the next key is wrong", async () => {
+    const keys = memoryKeys();
+    const memory = memoryQueue(["one"]);
+    const { deps: workerDeps, lines } = deps(memory.queue, okAi());
+    const wrong = { ...mainKeySettings(), nextKey: next.key, nextCheck: makeContentKey("k2").check };
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const result = await withMainKey(wrong, () => runWorker({ ...workerDeps, rewrap: keys.queue }));
+      expect(result).toMatchObject({ status: "content_key", claimed: 0 });
+    } finally {
+      quiet.mockRestore();
+    }
+    expect(keys.rows.get(OWNER)?.kekId).toBe("k0");
+    expect(lines.some((line) => line.event === "rewrap")).toBe(false);
   });
 });

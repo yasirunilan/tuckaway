@@ -64,7 +64,8 @@ export async function startBuiltApp(env: Record<string, string> = {}): Promise<B
   const made = madeUpContentKey();
   const child = spawn(process.execPath, [path.join(ROOT, "node_modules", "next", "dist", "bin", "next"), "start", "-p", String(port), "-H", "127.0.0.1"], {
     cwd: ROOT,
-    env: { ...process.env, CONTENT_KEY: made.key, CONTENT_KEY_CHECK: made.check, ...NO_SECURITY_CHECK, ...env, NODE_ENV: "production" },
+    // No next main key (USE-142) unless `env` sets one, whatever .env.local holds.
+    env: { ...process.env, CONTENT_KEY: made.key, CONTENT_KEY_CHECK: made.check, CONTENT_KEY_NEXT: "", CONTENT_KEY_NEXT_CHECK: "", ...NO_SECURITY_CHECK, ...env, NODE_ENV: "production" },
     stdio: ["ignore", "ignore", "pipe"],
   });
   child.stderr?.on("data", (chunk: Buffer) => {
