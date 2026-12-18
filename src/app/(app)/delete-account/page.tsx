@@ -26,7 +26,8 @@ export default function DeleteAccountPage() {
       <DeleteAccountTopBar />
       <main className="mx-auto w-full pb-[calc(2.5rem+env(safe-area-inset-bottom))] md:w-[640px]">
         {/* Reading the session needs the request, so the page sits inside a boundary. */}
-        <Suspense fallback={<DeleteAccountIntro />}>
+        {/* The loading view is made when the app is built, and the settings change only with a new deployment, so it agrees with the page. */}
+        <Suspense fallback={<DeleteAccountIntro backups={backupsKept()} />}>
           <DeleteAccount />
         </Suspense>
       </main>

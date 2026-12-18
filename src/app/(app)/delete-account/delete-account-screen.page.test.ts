@@ -24,7 +24,7 @@ vi.mock("@/lib/auth/actions", () => ({ deleteAccount: mocks.deleteAccount, signI
 vi.mock("@/lib/import/writer", () => ({ markSignedOut: mocks.markSignedOut }));
 vi.mock("@/lib/import/manifest", () => ({ clearAllImportRecords: mocks.clearAllImportRecords }));
 
-const { DeleteAccountScreen } = await import("./delete-account-screen");
+const { DeleteAccountIntro, DeleteAccountScreen } = await import("./delete-account-screen");
 
 const OWNER = "11111111-1111-4111-8111-111111111111";
 const EMAIL = "owner@example.test";
@@ -122,6 +122,31 @@ describe("the first view", () => {
     page();
     expect(screen.getAllByRole("listitem")).toHaveLength(5);
     expect(document.body.textContent).not.toContain("backups");
+  });
+
+  // USE-47: restoring a backup made before the deletion would bring the
+  // account back, so while backups are kept the opening line doesn't say
+  // nobody can. The loading view says the same as the page.
+  const OPENING = "This deletes your Tuckaway account and everything in it. It can't be undone, and nobody can bring it back.";
+  const OPENING_WITH_BACKUPS = "This deletes your Tuckaway account and everything in it. It can't be undone.";
+
+  it("opens with “nobody can bring it back” only while no backups are kept", () => {
+    const kept = page({ backups: true });
+    expect(screen.getByText(OPENING_WITH_BACKUPS).tagName).toBe("P");
+    expect(document.body.textContent).not.toContain("nobody can bring it back");
+    kept.unmount();
+    page();
+    expect(screen.getByText(OPENING).tagName).toBe("P");
+  });
+
+  it("says the same opening line while the page loads", () => {
+    const kept = render(createElement(DeleteAccountIntro, { backups: true }));
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Delete your account");
+    expect(screen.getByText(OPENING_WITH_BACKUPS).tagName).toBe("P");
+    expect(document.body.textContent).not.toContain("nobody can bring it back");
+    kept.unmount();
+    render(createElement(DeleteAccountIntro));
+    expect(screen.getByText(OPENING).tagName).toBe("P");
   });
 
   it("goes in tab order: Download everything, Email me a code, Cancel", async () => {

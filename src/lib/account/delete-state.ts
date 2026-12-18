@@ -45,7 +45,16 @@ export type DeleteAccountResult = { ok: true } | { ok: false; error: DeleteAccou
 // ---------------------------------------------------------------------------
 
 export const PAGE_TITLE = "Delete your account";
-export const PAGE_PARAGRAPH = "This deletes your Tuckaway account and everything in it. It can't be undone, and nobody can bring it back.";
+/**
+ * The opening paragraph, on the page and while it loads. While the deployment
+ * keeps backups (USE-47, DESIGN A7) it leaves out "nobody can bring it back":
+ * restoring a backup made before the deletion would bring the account back.
+ */
+export function pageParagraph(backups: boolean): string {
+  return backups
+    ? "This deletes your Tuckaway account and everything in it. It can't be undone."
+    : "This deletes your Tuckaway account and everything in it. It can't be undone, and nobody can bring it back.";
+}
 export const EXPORT_LINE = "Download everything you've saved first if you want to keep it. After your account is deleted, there is nothing to download.";
 export const TOKENS_LINE = "Your capture tokens and settings. A device that saves with a token stops at once.";
 export const SIGN_IN_LINE = "Your sign-in. Every device is signed out, this one included.";

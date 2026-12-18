@@ -20,7 +20,7 @@ import {
   emailMeLabel,
   EXPORT_LINE,
   itemsLine,
-  PAGE_PARAGRAPH,
+  pageParagraph,
   PAGE_TITLE,
   runDeleteAccount,
   SEND_PROBLEM_TEXT,
@@ -71,12 +71,12 @@ const BUTTONS = "mt-6 flex flex-col gap-3 peer-[:not(:empty)]:mt-3 md:flex-row";
 
 const fetcher = (input: string, init: RequestInit) => fetch(input, init);
 
-/** The fixed text, while the page is read. */
-export function DeleteAccountIntro() {
+/** The fixed text, while the page is read. `backups` as on the page. */
+export function DeleteAccountIntro({ backups = false }: { backups?: boolean }) {
   return (
     <div className="px-4 md:px-0">
       <h1 className="mt-6 font-serif text-heading font-medium">{PAGE_TITLE}</h1>
-      <p className="mt-3 text-body-sm">{PAGE_PARAGRAPH}</p>
+      <p className="mt-3 text-body-sm">{pageParagraph(backups)}</p>
       <div aria-hidden="true" className="mt-8 h-40 rounded-control bg-sunken" />
     </div>
   );
@@ -280,7 +280,7 @@ function DeleteAccount({
       <div className="px-4 md:px-0">
         <Fragment key="ask-upper">
           <h1 className="mt-6 font-serif text-heading font-medium">{PAGE_TITLE}</h1>
-          <p className="mt-3 text-body-sm">{PAGE_PARAGRAPH}</p>
+          <p className="mt-3 text-body-sm">{pageParagraph(backups)}</p>
 
           <p className={`mt-8 ${SECTION_LABEL}`}>Keep a copy</p>
           <p className="mt-4 text-body-sm text-muted">{EXPORT_LINE}</p>
