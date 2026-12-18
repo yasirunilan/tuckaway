@@ -72,7 +72,6 @@ describe("the backup's settings", () => {
     ["no key", { BACKUP_B2_KEY: "" }, "store_key"],
     ["a bucket name B2 reserves", { BACKUP_B2_BUCKET: "b2-tuckaway" }, "store_bucket"],
     ["a bucket name with a dot", { BACKUP_B2_BUCKET: "tuckaway.backups" }, "store_bucket"],
-    ["an age private key in place of the public one", { BACKUP_AGE_RECIPIENT: "AGE-SECRET-KEY-1QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ" }, "age_recipient"],
     ["an age recipient with a wrong checksum", { BACKUP_AGE_RECIPIENT: "age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq" }, "age_recipient"],
     ["no alert address with B2", { BACKUP_HEALTHCHECK_URL: "" }, "healthcheck_url"],
     ["an alert address over http", { BACKUP_HEALTHCHECK_URL: "http://hc-ping.example.com/x" }, "healthcheck_url"],
@@ -83,6 +82,16 @@ describe("the backup's settings", () => {
     expect(answer).toEqual({ status: "config_error", setting: code });
     const text = JSON.stringify(answer);
     for (const value of [PASSWORD, KEY, KEY_ID, BUCKET, PING]) expect(text).not.toContain(value);
+  });
+
+  it("name the setting, and never its value, for an age private key in place of the public one", async () => {
+    // Made at run time, so no key is ever written into the repository.
+    const identity = await generateX25519Identity();
+    expect(identity.startsWith("AGE-SECRET-KEY-1")).toBe(true);
+    const answer = readBackupConfig(settings({ BACKUP_AGE_RECIPIENT: identity }));
+
+    expect(answer).toEqual({ status: "config_error", setting: "age_recipient" });
+    expect(JSON.stringify(answer)).not.toContain(identity);
   });
 
   it("refuse the drill's folder store outside `next dev`, on Vercel, and for a relative folder", () => {
