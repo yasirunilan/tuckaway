@@ -95,9 +95,20 @@ const NOTIFICATIONS = ["password_changed", "email_changed", "mfa_factor_enrolled
 // Only these two emails may carry the sign-in code. A reset makes the same
 // code as a sign-in request, so its email carries it too (threat 36).
 const WITH_CODE = new Set(["mailer_templates_magic_link_content", "mailer_templates_recovery_content"]);
-const CODE = "{{ .Token }}";
-// What would put a link, or something that becomes one, into an email.
-const LINK_MARKERS = ["href", "http", "ConfirmationURL", "TokenHash", "RedirectTo", "SiteURL"];
+// The code's length, which the sign-in screen asks for (src/lib/auth/config.test.ts
+// holds the two together). The code's markup below prints exactly this many
+// digits, and the sign-in service sends nothing at all for a code of another
+// length, because a slice past the end of the code fails the email (threat 243).
+export const CODE_LENGTH = 10;
+// The code, one digit at a time, with a zero-width non-joiner between each two
+// (decision 147, threat 243). Mail apps' phone-number matchers count spaces,
+// dashes and the other zero-width characters as phone punctuation, but not
+// this one, so no app finds a phone number in it and makes it a link. It is
+// invisible, a copy keeps the code one word, and the code field drops it. The
+// entity is written out, never the character itself.
+export const CODE_MARKUP = Array.from({ length: CODE_LENGTH }, (_, digit) => `{{ slice .Token ${digit} ${digit + 1} }}`).join("&zwnj;");
+// What would put a link, or something that becomes one, into an email, in any case.
+const LINK_MARKERS = ["href", "http", "ConfirmationURL", "TokenHash", "RedirectTo", "SiteURL"].map((marker) => marker.toLowerCase());
 
 // The code settings the threat model allows (USE-119). A code lives exactly
 // 10 minutes: long enough for a slow email, short enough that one left
@@ -235,7 +246,9 @@ export function buildPayload(root) {
 /** What is wrong with a payload, as messages that name a setting, never a body. */
 export function payloadProblems(payload) {
   const problems = [];
-  if (payload.mailer_otp_length !== 10) problems.push("mailer_otp_length must be 10, the length the sign-in screen asks for (threat 147).");
+  if (payload.mailer_otp_length !== CODE_LENGTH) {
+    problems.push(`mailer_otp_length must be ${CODE_LENGTH}, the length the sign-in screen asks for (threat 147).`);
+  }
   const lifetime = payload.mailer_otp_exp;
   if (lifetime !== CODE_LIFETIME_S) {
     problems.push(`mailer_otp_exp must be ${CODE_LIFETIME_S} seconds, the lifetime the sign-up sweep and the code step count on (threat 35).`);
@@ -258,10 +271,21 @@ export function payloadProblems(payload) {
       problems.push(`${key} is empty.`);
       continue;
     }
-    const hasCode = value.includes(CODE);
-    if (WITH_CODE.has(key) && !hasCode) problems.push(`${key} does not contain ${CODE}.`);
-    if (!WITH_CODE.has(key) && value.includes(".Token")) problems.push(`${key} carries a code, and only the sign-in and reset emails may.`);
-    for (const marker of LINK_MARKERS) if (value.includes(marker)) problems.push(`${key} contains "${marker}": no email may carry a link.`);
+    // Only the code's markup may run in a template. Any other action could
+    // drop or cut the code, or print a link the checks below can't see; and a
+    // template the service can't parse is replaced by its default, which
+    // holds a link (threat 243).
+    if (WITH_CODE.has(key)) {
+      const around = value.split(CODE_MARKUP);
+      if (around.length !== 2) problems.push(`${key} does not hold the code's markup exactly once.`);
+      else if (around.join("").includes("{{")) problems.push(`${key} holds a template action besides the code's markup.`);
+    } else if (value.includes(".Token")) {
+      problems.push(`${key} carries a code, and only the sign-in and reset emails may.`);
+    } else if (value.includes("{{")) {
+      problems.push(`${key} holds a template action, and only the code emails may, for the code alone.`);
+    }
+    const lower = value.toLowerCase();
+    for (const marker of LINK_MARKERS) if (lower.includes(marker)) problems.push(`${key} contains "${marker}": no email may carry a link.`);
   }
   return problems;
 }

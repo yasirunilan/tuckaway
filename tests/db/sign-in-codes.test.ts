@@ -7,7 +7,7 @@ import { afterAll, describe, expect, inject, it } from "vitest";
 import { CODE_SENT_MESSAGE } from "@/lib/auth/sign-in-state";
 
 import { admin, anon, createAccount, signInWithCode } from "./helpers";
-import { mailAfter, waitForMail, type Mail } from "./mail";
+import { codeIn, mailAfter, waitForMail } from "./mail";
 
 // USE-31 and USE-119, threat 36: a stranger who knows the owner's address
 // cannot keep the owner from signing in by asking for codes or password resets.
@@ -52,12 +52,6 @@ const askForReset = (email: string) => stranger().auth.resetPasswordForEmail(ema
 async function signsIn(email: string, token: string): Promise<string | null> {
   const { data } = await stranger().auth.verifyOtp({ email, token, type: "email" });
   return data.session?.user.id ?? null;
-}
-
-function codeIn(mail: Mail): string {
-  const codes = mail.text.match(/\b\d{10}\b/g);
-  expect(codes).toHaveLength(1);
-  return codes![0];
 }
 
 /** What the service keeps about an address's code: the code's hash and when it was sent. */

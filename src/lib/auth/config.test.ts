@@ -3,7 +3,7 @@ import { join, relative } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { CODE_LIFETIME_S } from "../../../scripts/hosted-auth.mjs";
+import { CODE_LENGTH as SCRIPT_CODE_LENGTH, CODE_LIFETIME_S, CODE_MARKUP } from "../../../scripts/hosted-auth.mjs";
 
 import { CODE_LENGTH, RESEND_WAIT_SECONDS } from "./sign-in-state";
 import { SIGN_UP_CODE_MESSAGE } from "./sign-up-state";
@@ -70,16 +70,22 @@ function withoutBareParagraphs(html: string): string {
 
 // The code's paragraph, exactly as designed (docs/DESIGN.md, "5. Sign-in
 // email"). Its style loads nothing and sets no colour, so the mail app's own
-// text colour works in light and dark.
-const CODE_PARAGRAPH = `<p style="font-family: Menlo, Consolas, 'Courier New', monospace; font-size: 28px; line-height: 1.2; letter-spacing: 0.12em; word-break: break-all;">{{ .Token }}</p>`;
+// text colour works in light and dark. The code is printed digit by digit, in
+// the markup the hosted-settings script checks (USE-170, decision 147).
+const CODE_PARAGRAPH = `<p style="font-family: Menlo, Consolas, 'Courier New', monospace; font-size: 28px; line-height: 1.2; letter-spacing: 0.12em; word-break: break-all;">${CODE_MARKUP}</p>`;
+// The warning directly under the code, word for word as the owner approved
+// (USE-165). Its `<strong>` is the only markup a code email holds besides
+// bare paragraphs and the code's style, and only in this paragraph.
+const WARNING_PARAGRAPH = "<p><strong>Don't give this code to anyone, even if they say they're from Tuckaway.</strong> Anyone who has it can sign in to your account.</p>";
 
-/** What is wrong with the markup of an email that carries the code: one designed paragraph, the rest bare. */
+/** What is wrong with the markup of an email that carries the code: one designed paragraph, the warning under it, the rest bare. */
 function codeEmailMarkupProblems(html: string): string[] {
   const problems: string[] = [];
   // In any case or spacing: QA on PR #60 found a check of lower case only.
   if ((html.match(/style\s*=/gi)?.length ?? 0) !== 1) problems.push("not exactly one style");
   if (html.split(CODE_PARAGRAPH).length !== 2) problems.push("not exactly one code paragraph as designed");
-  if (/[<>]/.test(withoutBareParagraphs(html.replace(CODE_PARAGRAPH, "")))) problems.push("markup other than bare paragraphs");
+  if (html.split(`${CODE_PARAGRAPH}\n${WARNING_PARAGRAPH}\n`).length !== 2) problems.push("not exactly one warning, directly under the code");
+  if (/[<>]/.test(withoutBareParagraphs(html.replace(CODE_PARAGRAPH, "").replace(WARNING_PARAGRAPH, "")))) problems.push("markup other than bare paragraphs");
   return problems;
 }
 
@@ -174,8 +180,14 @@ describe("sign-in settings in supabase/config.toml", () => {
     for (const name of files) {
       const html = readFileSync(join(directory, name), "utf8");
       expect(html, name).not.toMatch(/href|https?:|ConfirmationURL|SiteURL|RedirectTo|TokenHash/i);
-      if (CODE_EMAILS.includes(name.replace(/\.html$/, ""))) expect(html.match(/\{\{.*?\}\}/g), name).toEqual(["{{ .Token }}"]);
-      else expect(html, name).not.toContain("{{");
+      if (CODE_EMAILS.includes(name.replace(/\.html$/, ""))) {
+        // Ten one-digit slices of the code, in order, and no other action (USE-170).
+        const slices = Array.from({ length: CODE_LENGTH }, (_, digit) => `{{ slice .Token ${digit} ${digit + 1} }}`);
+        expect(html.match(/\{\{.*?\}\}/g), name).toEqual(slices);
+      } else expect(html, name).not.toContain("{{");
+      // The separators between the digits are written as `&zwnj;`, never as
+      // the invisible character, which nobody reviewing the file could see.
+      expect(html, name).not.toMatch(/\p{Cf}/u);
     }
   });
 
@@ -279,6 +291,8 @@ describe("sign-in settings in supabase/config.toml", () => {
   it("uses codes of the length the sign-in screen asks for", () => {
     expect(Number(email.otp_length)).toBe(CODE_LENGTH);
     expect(CODE_LENGTH).toBe(10);
+    // The code emails print exactly this many digits (USE-170).
+    expect(SCRIPT_CODE_LENGTH).toBe(CODE_LENGTH);
   });
 
   // USE-119, decided by the owner on 9 December 2026, replacing decision 74.
@@ -339,8 +353,18 @@ describe("sign-in settings in supabase/config.toml", () => {
     [`<p><img src=x></p>`, "markup other than bare paragraphs"],
     [`<p><!-- x --></p>`, "markup other than bare paragraphs"],
     [`<p>x</P>`, "markup other than bare paragraphs"],
+    [`<p><strong>x</strong></p>`, "markup other than bare paragraphs"],
+    [WARNING_PARAGRAPH, "markup other than bare paragraphs"],
   ])("would refuse a code email that also held %s", (extra, problem) => {
     expect(codeEmailMarkupProblems(`${template("recovery")}${extra}\n`)).toContain(problem);
+  });
+
+  it.each([
+    ["moved to the end", (html: string) => `${html.replace(`${WARNING_PARAGRAPH}\n`, "")}${WARNING_PARAGRAPH}\n`],
+    ["with other words", (html: string) => html.replace("Anyone who has it", "Whoever has it")],
+    ["in bold throughout", (html: string) => html.replace("Tuckaway.</strong> Anyone who has it can sign in to your account.", "Tuckaway. Anyone who has it can sign in to your account.</strong>")],
+  ])("would refuse the warning %s", (_, change) => {
+    expect(codeEmailMarkupProblems(change(template("magic_link")))).toContain("not exactly one warning, directly under the code");
   });
 
   it("would refuse the code's paragraph with any other style", () => {

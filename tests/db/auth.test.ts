@@ -9,10 +9,11 @@ import { NextRequest } from "next/server";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 
+import { codeSchema } from "@/lib/auth/sign-in-state";
 import { cookieOptions } from "@/lib/supabase/cookie-options";
 
 import { admin, createAccount, createUserWithData, deleteUser, type TestUser } from "./helpers";
-import { mailAfter, waitForMail, type Mail } from "./mail";
+import { codeIn, copiedCodeIn, mailAfter, waitForMail, type Mail } from "./mail";
 
 const local = inject("supabase");
 const sql = postgres(local.dbUrl, { max: 1, onnotice: () => {} });
@@ -73,11 +74,24 @@ function expectNoCodeAndNoLink(mail: Mail) {
  */
 function codeEmail(code: string, middle: string[], last: string): { text: string; html: string } {
   const style = "font-family: Menlo, Consolas, 'Courier New', monospace; font-size: 28px; line-height: 1.2; letter-spacing: 0.12em; word-break: break-all;";
+  // The digits one at a time, with a zero-width non-joiner between each two:
+  // the template's entity in the HTML, the character in the text (USE-170).
+  // Rendered, not the service's default, which carries a link.
+  const digits = code.split("");
+  // The warning directly under the code, its first sentence bold (USE-165).
+  const warning = ["Don't give this code to anyone, even if they say they're from Tuckaway.", "Anyone who has it can sign in to your account."];
   const expiry = "It works once and expires 10 minutes after it was sent. A new code replaces the one before it, so if you have more than one code, try the newest first, then any that arrived at the same time.";
-  const paragraphs = ["Your Tuckaway sign-in code is", code, expiry, ...middle, last];
+  const after = [expiry, ...middle, last];
   return {
-    text: paragraphs.join("\n\n"),
-    html: paragraphs.map((words) => (words === code ? `<p style="${style}">${words}</p>` : `<p>${words}</p>`)).join(" "),
+    // The service sends HTML only. The text is the mail catcher's rendering of
+    // it, which marks bold with asterisks; it is not a part of the email.
+    text: ["Your Tuckaway sign-in code is", digits.join("\u200C"), `*${warning[0]}* ${warning[1]}`, ...after].join("\n\n"),
+    html: [
+      "<p>Your Tuckaway sign-in code is</p>",
+      `<p style="${style}">${digits.join("&zwnj;")}</p>`,
+      `<p><strong>${warning[0]}</strong> ${warning[1]}</p>`,
+      ...after.map((words) => `<p>${words}</p>`),
+    ].join(" "),
   };
 }
 
@@ -202,15 +216,14 @@ describe("the owner, whose account has no password", () => {
     const mail = await waitForMail(owner.email);
     expect(mail).toHaveLength(1);
     expect(mail[0].subject).toBe("Your Tuckaway sign-in code");
-    const codes = mail[0].text.match(/\b\d{10}\b/g);
-    expect(codes).toHaveLength(1);
+    const code = codeIn(mail[0]);
     for (const body of [mail[0].text, mail[0].html]) {
       expect(body).not.toMatch(/https?:|href|token_hash|\/verify/i);
     }
 
     // Verified by a different client than the one that asked, as two separate requests would be.
     const jar: Jar = new Map();
-    const signedIn = await clientWithJar(jar).auth.verifyOtp({ email: owner.email, token: codes![0], type: "email" });
+    const signedIn = await clientWithJar(jar).auth.verifyOtp({ email: owner.email, token: code, type: "email" });
     expect(signedIn.error).toBeNull();
     expect(signedIn.data.session?.user.id).toBe(owner.id);
     expect(jar.size).toBeGreaterThan(0);
@@ -274,10 +287,27 @@ describe("the owner, whose account has no password", () => {
     const owner = await createOwner("owner");
     await visitor().auth.signInWithOtp({ email: owner.email, options: { shouldCreateUser: false } });
     const [mail] = await waitForMail(owner.email);
-    const code = mail.text.match(/\b\d{10}\b/)![0];
-    const designed = codeEmail(code, [], "If you didn't ask for it, you can ignore this email. Nobody can sign in without this code.");
+    const designed = codeEmail(codeIn(mail), [], "If you didn't ask for it, you can ignore this email. Nobody can sign in without this code.");
     expect(mail.text.trim()).toBe(designed.text);
     expect(mail.html.replace(/\s+/g, " ").trim()).toBe(designed.html);
+  });
+
+  // USE-170: a copy of the code holds the invisible separators between its
+  // digits. The code step's rule drops them, and the code signs in first time.
+  it("signs in with the code as copied from the email, separators and all", async () => {
+    const owner = await createOwner("owner");
+    await visitor().auth.signInWithOtp({ email: owner.email, options: { shouldCreateUser: false } });
+    const [mail] = await waitForMail(owner.email);
+    const copied = copiedCodeIn(mail);
+    expect(copied).toHaveLength(19);
+    expect(copied).toMatch(/^(\d\u200C){9}\d$/u);
+
+    const entered = codeSchema.safeParse(copied);
+    expect(entered.success).toBe(true);
+    const jar: Jar = new Map();
+    const signedIn = await clientWithJar(jar).auth.verifyOtp({ email: owner.email, token: entered.data!, type: "email" });
+    expect(signedIn.error).toBeNull();
+    expect(signedIn.data.session?.user.id).toBe(owner.id);
   });
 
   it("has the old refresh token rejected after signing out", async () => {
@@ -531,12 +561,11 @@ describe("the sign-in service, called directly", () => {
     for (const body of [mail[0].text, mail[0].html]) {
       expect(body).not.toMatch(/https?:|href|token_hash|\/verify/i);
     }
-    const codes = mail[0].text.match(/\b\d{10}\b/g);
-    expect(codes).toHaveLength(1);
     // The designer's words (docs/DESIGN.md, "6. Reset email"). They name nobody.
     // The HTML too, whole, so nothing that loads or tracks can ride along.
+    const code = codeIn(mail[0]);
     const designed = codeEmail(
-      codes![0],
+      code,
       ["This code was sent because a password reset was asked for. Tuckaway has no passwords, so there is nothing to reset."],
       "If you didn't ask for this, you can ignore this email. Nobody can sign in without this code.",
     );
@@ -544,7 +573,7 @@ describe("the sign-in service, called directly", () => {
     expect(mail[0].html.replace(/\s+/g, " ").trim()).toBe(designed.html);
 
     // It signs in on the sign-in screen, which checks a code as type "email".
-    const signedIn = await visitor().auth.verifyOtp({ email: owner.email, token: codes![0], type: "email" });
+    const signedIn = await visitor().auth.verifyOtp({ email: owner.email, token: code, type: "email" });
     expect(signedIn.data.session?.user.id).toBe(owner.id);
     expect((await storedAccount(owner.id)).password).toBe("");
   });

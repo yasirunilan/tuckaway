@@ -10,7 +10,7 @@ import { createQueue } from "@/lib/worker/queue";
 
 import { NO_EMAIL_SHARE, readEmailShare, setEmailShare, type EmailShare } from "./email-share";
 import { admin, anon, createAccount, deleteAccount } from "./helpers";
-import { mailAfter, waitForMail } from "./mail";
+import { codeIn, mailAfter, waitForMail } from "./mail";
 
 // New sign-ups can't use up the day's sign-in emails (USE-104, decision 138,
 // threat 231). The count is kept by a trigger on the sign-in service's own
@@ -94,9 +94,7 @@ async function minutePassed(id: string) {
 async function codeFromMail(email: string): Promise<string> {
   const mail = await waitForMail(email);
   expect(mail).toHaveLength(1);
-  const code = mail[0].text.match(/\b\d{10}\b/)?.[0];
-  expect(code).toBeDefined();
-  return code!;
+  return codeIn(mail[0]);
 }
 
 /** Enters `code` for `email` from a fresh browser, as verifyCode does. */
