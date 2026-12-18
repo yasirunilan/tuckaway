@@ -10,7 +10,7 @@ import { SIGN_UP_HOLD_MS } from "@/lib/auth/sign-up-state";
 
 import { NO_EMAIL_SHARE, readEmailShare, setEmailShare, type EmailShare } from "./email-share";
 import { admin, anon, createAccount, createUserWithData, deleteAccount, deleteUser, parkQueuedJobs, sealedItem, signInWithCode, type TestUser } from "./helpers";
-import { mailAfter, waitForMail } from "./mail";
+import { codeIn, mailAfter, waitForMail } from "./mail";
 import { totp } from "./totp";
 
 // Creating an account from the sign-in page (USE-106, threats 37 and 226 to
@@ -137,10 +137,9 @@ async function madeSignUp(name: string): Promise<{ email: string; id: string }> 
 async function signInFromMail(email: string): Promise<SupabaseClient> {
   expect(await requestCode(email)).toMatchObject({ step: "code", email });
   const [mail] = await waitForMail(email);
-  const code = mail.text.match(/\b\d{10}\b/)?.[0];
-  expect(code).toBeDefined();
+  const code = codeIn(mail);
   const client = createClient(local.url, local.anonKey, { auth: { persistSession: false, autoRefreshToken: false } });
-  const { data, error } = await client.auth.verifyOtp({ email, token: code!, type: "email" });
+  const { data, error } = await client.auth.verifyOtp({ email, token: code, type: "email" });
   expect(error).toBeNull();
   expect(data.session).not.toBeNull();
   return client;

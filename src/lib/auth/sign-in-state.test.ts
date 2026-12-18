@@ -84,6 +84,14 @@ describe("the code field's rule", () => {
     expect(codeSchema.safeParse("12345678901").success).toBe(false);
     expect(CODE_LENGTH).toBe(10);
   });
+
+  // USE-170: the email prints a zero-width non-joiner between every two digits,
+  // so a copy of the code holds them. Made-up digits.
+  it("accepts a code copied from the email, with its separators", () => {
+    const copied = "1234567890".split("").join("‌");
+    expect(copied).toHaveLength(19);
+    expect(codeSchema.safeParse(copied).data).toBe("1234567890");
+  });
 });
 
 // The designer's words, which must not be approximated (docs/DESIGN.md,
