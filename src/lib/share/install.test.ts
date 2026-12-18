@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { INSTALL_COPY, installEvents, installPlace, platformOf, showsHomeHint, watchInstallEvents, type InstallState } from "./install";
+import { GUIDE_SHARE_COPY, INSTALL_COPY, installEvents, installPlace, platformOf, watchInstallEvents, type InstallState } from "./install";
 
 const ANDROID = "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36";
 const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/19.0 Mobile/15E148 Safari/604.1";
@@ -39,12 +39,20 @@ describe("the settings section", () => {
   });
 });
 
-describe("home's install line", () => {
-  it("shows only on Android in a browser tab", () => {
-    expect(showsHomeHint("android", false)).toBe(true);
-    expect(showsHomeHint("android", true)).toBe(false);
-    expect(showsHomeHint("ios", false)).toBe(false);
-    expect(showsHomeHint("desktop", false)).toBe(false);
+describe("the guide's first row (USE-107)", () => {
+  it("uses the design's words for every place", () => {
+    expect(GUIDE_SHARE_COPY).toEqual({
+      prompt: "Install Tuckaway on this phone. Then, in any app, tap Share and choose Tuckaway: two taps, and it's saved.",
+      menu: 'Install Tuckaway on this phone: in Chrome, open the menu (the three dots) and choose "Install app" or "Add to Home screen". Then, in any app, tap Share and choose Tuckaway.',
+      installed: "In any app, tap Share and choose Tuckaway. It saves at once.",
+      just_installed: "Installed. Open Tuckaway from your home screen, then share to it from any app.",
+      ios: "On iPhone and iPad, save from other apps with a Shortcut and a capture token.",
+      desktop: "On an Android phone, open Tuckaway in Chrome and install it. Then, in any app, tap Share and choose Tuckaway.",
+    });
+  });
+
+  it("says the same as settings once Tuckaway has just been installed", () => {
+    expect(GUIDE_SHARE_COPY.just_installed).toBe(INSTALL_COPY.just_installed);
   });
 });
 

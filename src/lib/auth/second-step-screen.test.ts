@@ -58,9 +58,11 @@ describe("the section", () => {
     expect(signInTooOld(null, NOW)).toBe(true);
   });
 
-  it("acts on the #sign-in fragment, and on no other", () => {
+  it("acts on the #sign-in fragment and the guide's two (USE-107), and on no other", () => {
     expect(sectionForFragment("#sign-in")).toBe("sign-in-heading");
-    for (const hash of ["", "#", "#tokens-heading", "#sign-in-heading", "#Sign-in", "#constructor", "#__proto__", "#toString"]) expect(sectionForFragment(hash), hash).toBeNull();
+    expect(sectionForFragment("#new-items")).toBe("new-items-heading");
+    expect(sectionForFragment("#capture-tokens")).toBe("tokens-heading");
+    for (const hash of ["", "#", "#tokens-heading", "#new-items-heading", "#sign-in-heading", "#Sign-in", "#New-items", "#capture-tokens/", "#constructor", "#__proto__", "#toString"]) expect(sectionForFragment(hash), hash).toBeNull();
   });
 });
 

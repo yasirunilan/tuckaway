@@ -89,6 +89,15 @@ export function ExportTopBar() {
   );
 }
 
+/** Ways to save (USE-107): "Back", a step back in history, or Settings, which links to it, when there is none. */
+export function GuideTopBar() {
+  return (
+    <TopBar>
+      <HistoryBack fallback="/settings" />
+    </TopBar>
+  );
+}
+
 /**
  * Delete account (USE-105): "Back", a step back in history, or Settings when
  * there is none. While "Deleting…" shows, the page keeps this and the

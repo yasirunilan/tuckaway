@@ -93,7 +93,7 @@ async function settledLog(): Promise<string> {
 
 describe("every page, for every kind of visitor", () => {
   it("covers the pages of the build, the app-code step among them", () => {
-    expect(PAGES).toEqual(expect.arrayContaining(["/", "/settings", "/delete-account", "/items/[id]", "/sign-in", "/sign-in/app-code"]));
+    expect(PAGES).toEqual(expect.arrayContaining(["/", "/settings", "/delete-account", "/guide", "/items/[id]", "/sign-in", "/sign-in/app-code"]));
   });
 
   it("draws what each visitor may see, so the pages that read the clock were rendered", () => {
@@ -118,6 +118,14 @@ describe("every page, for every kind of visitor", () => {
     }
     const signedOut = new URL(reply("signed out", "/delete-account").location ?? "", BASE);
     expect([signedOut.pathname, signedOut.searchParams.get("next")]).toEqual(["/sign-in", "/delete-account"]);
+    // USE-107: the guide again, drawn for a signed-in account with its AI note, and sign-in first for anyone else.
+    for (const who of ["without the authenticator app", "with both codes"] as const) {
+      expect(reply(who, "/guide").status, who).toBe(200);
+      expect(reply(who, "/guide").body, who).toContain("What&#x27;s sent to an AI provider");
+      expect(reply(who, "/guide").body, who).toContain("<title>Ways to save · Tuckaway</title>");
+    }
+    const guideSignedOut = new URL(reply("signed out", "/guide").location ?? "", BASE);
+    expect([guideSignedOut.pathname, guideSignedOut.searchParams.get("next")]).toEqual(["/sign-in", "/guide"]);
   });
 
   it("logs no prerender error", async () => {

@@ -201,8 +201,9 @@ export function SecondStep({ owner, screen, act, signedInAt, activeTokens, impor
     };
   }, [act]);
 
-  // Arriving with #sign-in (after "Sign in again"): the heading comes to the
-  // top and takes focus, and the fragment leaves the address. Only the fixed
+  // Arriving with #sign-in (after "Sign in again"), or with the guide's
+  // #new-items or #capture-tokens (USE-107): the heading comes to the top and
+  // takes focus, and the fragment leaves the address. Only the fixed
   // list is acted on; the fragment's text is used for nothing else.
   useEffect(() => {
     const id = sectionForFragment(window.location.hash);
