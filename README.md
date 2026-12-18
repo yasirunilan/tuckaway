@@ -522,6 +522,17 @@ While a new key is set as `CONTENT_KEY_NEXT`, every new account's key is wrapped
    select kek_id, count(*) from account_keys group by kek_id;
    ```
    With 30 accounts one run moves them all. Each run writes one line to Vercel's logs, `"event":"rewrap"`, with counts only. After any redeploy, wait for one more run and check again, because a server started before step 2 could still have made a `k1` key.
+
+   **If the `k1` count stops falling and never reaches 0**, and each run's `rewrap` line says `"outcome":"rewrap_failed"` with `skipped` equal to that count, those rows do not open with `k1`, so they can never be moved. An account can cause this itself, by storing a value of its own as its key before its first save (threat 212); its saves have failed with `account_key` ever since, so it should have saved nothing. Do not switch yet. List those rows with the number of items each account has:
+   ```sql
+   select k.user_id, k.created_at, (select count(*) from items i where i.user_id = k.user_id) as items
+   from account_keys k where k.kek_id = 'k1' order by k.created_at;
+   ```
+   A row whose `items` is `0` holds nothing that needs its key: delete it, and that account gets a new key under `k2` at its next save:
+   ```sql
+   delete from account_keys k where k.kek_id = 'k1' and k.user_id = '<the user_id>' and not exists (select 1 from items i where i.user_id = k.user_id);
+   ```
+   It should say `DELETE 1`. If any such row's account has items, delete nothing and tell the team. Then run health check 36 again until it shows only `k2`.
 4. **Switch.** On Vercel, Production:
    - remove `CONTENT_KEY` and add it again with the k2 key, type **Sensitive**: `grep '^CONTENT_KEY=' ~/tuckaway-content-key-k2.txt | cut -d= -f2- | tr -d '\n' | vercel env add CONTENT_KEY production --sensitive`;
    - set `CONTENT_KEY_CHECK` to the k2 check value;
@@ -1266,7 +1277,7 @@ Do these after the first deployment and after any change to the settings. Use on
     ```sql
     select kek_id, count(*) from account_keys group by kek_id;
     ```
-    One row, with your main key's id (`k1` unless you have replaced it). While you are replacing the main key, the old id's count falls by up to 50 every 15 minutes until only the new id is left: that is when you may switch (step 3 of "Replacing the main key"). Any other id, or two ids when you are not replacing it, means some accounts' saves fail: tell the team. In Vercel's logs there should be no `content_key refused` line.
+    One row, with your main key's id (`k1` unless you have replaced it). While you are replacing the main key, the old id's count falls by up to 50 every 15 minutes until only the new id is left: that is when you may switch (step 3 of "Replacing the main key"). If the old id's count stops falling above 0 while the next key is set, and the scheduled run's `rewrap` line says `"outcome":"rewrap_failed"`, those rows do not open with the old key and will never move: follow step 3 for them, and do not switch until they are gone. Any other id, or two ids when you are not replacing it, means some accounts' saves fail: tell the team. In Vercel's logs there should be no `content_key refused` line.
 
 ### Phones
 
