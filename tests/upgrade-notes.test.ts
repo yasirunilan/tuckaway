@@ -285,6 +285,55 @@ describe("the README's upgrade note for USE-99", () => {
   });
 });
 
+// USE-115's push is still the owner's to do, from its branch before the merge,
+// as USE-166's was: the rules every such note keeps, and the branch's own.
+describe("the README's upgrade note for USE-115, the push before the merge", () => {
+  const heading = "### USE-115: the home list shows small copies of pictures";
+  const migration = "20261219120000_small_images.sql";
+  const note = section(heading);
+  const text = note.join("\n");
+
+  it("names only its own migration, which this checkout holds, and has the push list it alone", () => {
+    const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])];
+    expect(named).toEqual([migration]);
+    expect(readdirSync(path.join(root, "supabase", "migrations"))).toContain(migration);
+    expect(text).toContain(`should list exactly one migration to apply, \`${migration}\``);
+    expect(text).toContain("If it lists any other migration, answer no and tell the team.");
+  });
+
+  it("pushes once, runs nothing after the push on its line, and puts the checkout back on main on a line of its own", () => {
+    const blocks = shellBlocks(note);
+    const pushes = blocks.flatMap((block) => block.filter((line) => /\bsupabase db push\b/.test(line)));
+    expect(pushes).toHaveLength(1);
+    expect(pushes[0].split(/&&|\|\||;/).at(-1)?.trim()).toBe("pnpm exec supabase db push --remote");
+    const block = blocks.find((lines) => lines.includes(pushes[0]))!;
+    expect(block.slice(block.indexOf(pushes[0]) + 1).filter((line) => /^git switch main\b/.test(line))).toHaveLength(1);
+  });
+
+  it("pushes from its own branch, only once that is up to date with main, and nothing from main until the merge", () => {
+    expect(shellBlocks(note).flat()[0]).toContain("git switch --detach origin/use-115-small-images &&");
+    expect(text).toContain("Push only when the pull request says its branch is up to date with `main`,");
+    expect(text).toContain("Until this pull request merges, push nothing from `main`.");
+  });
+
+  it("tells the owner to run nothing the CLI suggests when the branch lacks a migration the hosted project has", () => {
+    expect(text).toContain("Remote migration versions not found in local migrations directory");
+    expect(text).toContain("Run none of the commands it suggests");
+    expect(text).toContain("supabase migration repair");
+  });
+
+  it("says to push before deploying, because the new app needs the migration", () => {
+    expect(text).toContain("**push it before you deploy this version.**");
+    expect(text).toContain("never merge first");
+  });
+
+  it("points to health check 43, which counts the small copies and any missing", () => {
+    expect(text).toContain("health check 43");
+    const checks = readme.slice(readme.indexOf("### After deploying: health checks"), readme.indexOf("## Upgrade notes"));
+    expect(checks.some((line) => line.startsWith("43. **Small copies of pictures are in place**"))).toBe(true);
+  });
+});
+
 describe("the README's upgrade notes, for an older copy", () => {
   it("open with how to catch up: oldest first, reading each note before pushing", () => {
     const intro = section("## Upgrade notes").join("\n").split("\n### ")[0];

@@ -154,13 +154,15 @@ describe("every table, including ones added in future", () => {
     );
   });
 
-  it("has no text, text list or tsvector column on items, item_content or item_embeddings but kind, status, file_path and model (USE-143)", async () => {
+  // small_file_path (USE-115) is a name the database makes from the item's own
+  // ids, like file_path: never content, and its check holds it to that.
+  it("has no text, text list or tsvector column on items, item_content or item_embeddings but kind, status, file_path, small_file_path and model (USE-143)", async () => {
     const columns = await sql`
       select table_name || '.' || column_name as name from information_schema.columns
        where table_schema = 'public' and table_name in ('items', 'item_content', 'item_embeddings')
          and (data_type in ('text', 'character varying', 'character', 'tsvector', 'json', 'jsonb') or (data_type = 'ARRAY' and udt_name not in ('_int4')))
        order by 1`;
-    expect(columns.map((row) => row.name)).toEqual(["item_content.model", "item_embeddings.model", "items.file_path", "items.kind", "items.status"]);
+    expect(columns.map((row) => row.name)).toEqual(["item_content.model", "item_embeddings.model", "items.file_path", "items.kind", "items.small_file_path", "items.status"]);
     // The positive side: the sealed columns are there to be found by the same read.
     const [{ count }] = await sql`
       select count(*)::int as count from information_schema.columns
@@ -175,6 +177,44 @@ describe("every table, including ones added in future", () => {
     expect(trigger.definition).toBe(
       "CREATE TRIGGER item_content_touch_updated_at BEFORE UPDATE OF title_sealed, summary_sealed, item_type_sealed, tags_sealed, extracted_text_sealed, model ON public.item_content FOR EACH ROW EXECUTE FUNCTION private.touch_updated_at()",
     );
+  });
+
+  it("holds an item's small copy's name to the two its own ids make, on an image with an original, found by an index of its own (USE-115)", async () => {
+    const [shape] = await sql`select pg_get_constraintdef(oid) as definition from pg_constraint where conrelid = 'public.items'::regclass and conname = 'items_small_file_path_shape'`;
+    expect(shape.definition).toBe(
+      "CHECK (((small_file_path IS NULL) OR ((kind = 'image'::text) AND (file_path IS NOT NULL) AND ((small_file_path = ((((user_id)::text || '/'::text) || (id)::text) || '.small.jpg'::text)) OR (small_file_path = ((((user_id)::text || '/'::text) || (id)::text) || '.small.webp'::text))))))",
+    );
+    const [index] = await sql`select indexdef from pg_indexes where schemaname = 'public' and indexname = 'items_user_small_file_idx'`;
+    expect(index.indexdef).toBe("CREATE INDEX items_user_small_file_idx ON public.items USING btree (user_id, small_file_path) WHERE (small_file_path IS NOT NULL)");
+    // No role writes it but attach_small_image.
+    const [grants] = await sql`
+      select has_column_privilege('authenticated', 'public.items', 'small_file_path', 'insert') as insert,
+             has_column_privilege('authenticated', 'public.items', 'small_file_path', 'update') as update,
+             has_column_privilege('authenticated', 'public.items', 'small_file_path', 'select') as select`;
+    expect({ ...grants }).toEqual({ insert: false, update: false, select: true });
+  });
+
+  it("moves an item's updated_at on every change but the small copy's name (USE-115)", async () => {
+    const [trigger] = await sql`
+      select pg_get_triggerdef(t.oid) as definition from pg_trigger t
+       where t.tgrelid = 'public.items'::regclass and t.tgname = 'items_touch_updated_at'`;
+    expect(trigger.definition).toBe(
+      "CREATE TRIGGER items_touch_updated_at BEFORE UPDATE ON public.items FOR EACH ROW WHEN ((NOT (old.small_file_path IS DISTINCT FROM new.small_file_path))) EXECUTE FUNCTION private.touch_updated_at()",
+    );
+  });
+
+  it("keeps the small copies' sent bytes on the image count with their own cycle, both or neither (USE-115)", async () => {
+    const checks = await sql`
+      select pg_get_constraintdef(oid) as definition from pg_constraint
+       where conrelid = 'private.request_counts'::regclass and pg_get_constraintdef(oid) like '%month_sent%' order by 1`;
+    expect(checks.map((row) => row.definition)).toEqual(["CHECK (((month_sent_start IS NULL) = (month_sent_bytes IS NULL)))", "CHECK ((month_sent_bytes >= 0))"]);
+    const columns = await sql`
+      select column_name, data_type, is_nullable from information_schema.columns
+       where table_schema = 'private' and table_name = 'request_counts' and column_name like 'month_sent%' order by 1`;
+    expect(columns.map((row) => ({ ...row }))).toEqual([
+      { column_name: "month_sent_bytes", data_type: "bigint", is_nullable: "YES" },
+      { column_name: "month_sent_start", data_type: "date", is_nullable: "YES" },
+    ]);
   });
 
   it("lets the items bucket take only the sealed label (USE-143, threat 217)", async () => {
@@ -209,7 +249,7 @@ describe("every table, including ones added in future", () => {
       select pg_get_function_result(p.oid) as result from pg_proc p join pg_namespace n on n.oid = p.pronamespace
       where n.nspname = 'public' and p.proname = 'search_sealed_items'`;
     expect(row.result).toBe(
-      "TABLE(id uuid, kind text, status text, skip_ai boolean, created_at timestamp with time zone, file_path text, matched text[], " +
+      "TABLE(id uuid, kind text, status text, skip_ai boolean, created_at timestamp with time zone, file_path text, small_file_path text, matched text[], " +
         "source_url_sealed bytea, user_note_sealed bytea, owner_title_sealed bytea, title_sealed bytea)",
     );
   });
@@ -299,8 +339,12 @@ describe("the rest of the schema", () => {
   const API_FUNCTIONS = [
     { name: "ai_budget_for_me", arguments: "", definer: true },
     { name: "analyze_item", arguments: "p_item_id uuid", definer: true },
+    // USE-115: records the caller's own item's small copy, once its file is checked (tests/db/small-images.test.ts).
+    { name: "attach_small_image", arguments: "p_item_id uuid, p_extension text", definer: true },
     { name: "check_import", arguments: "p_import_id uuid", definer: true },
     { name: "correct_item", arguments: "p_item_id uuid, p_owner_title_sealed bytea, p_owner_tags_added_sealed bytea, p_owner_tags_removed_sealed bytea, p_head_words integer[], p_words_version smallint, p_expected_updated_at timestamp with time zone, p_expected_owner_changed_at timestamp with time zone", definer: true },
+    // USE-115: the image route's count of a small copy sent, by its bytes, for auth.uid() only (tests/db/small-images.test.ts, tests/db/data-budget.test.ts).
+    { name: "count_small_image_sent", arguments: "p_bytes integer", definer: true },
     // USE-134: the account's own content key, made once, for auth.uid() only (tests/db/account-keys.test.ts).
     { name: "create_account_key", arguments: "p_kek_id text, p_wrapped bytea", definer: true },
     // USE-166: the caller's own image allowance, for auth.uid() only (tests/db/data-budget.test.ts).
@@ -325,8 +369,15 @@ describe("the rest of the schema", () => {
   // The uuid parameters a user may pass: an item id and an import id, each
   // checked against auth.uid() inside its function (tests/db/retry.test.ts,
   // tests/db/imports.test.ts, tests/db/delete.test.ts, tests/db/correct.test.ts,
-  // tests/db/analyze.test.ts). Never a user.
-  const UUID_PARAMETERS: Record<string, string[]> = { retry_item: ["p_item_id"], analyze_item: ["p_item_id"], check_import: ["p_import_id"], delete_item: ["p_item_id"], correct_item: ["p_item_id"] };
+  // tests/db/analyze.test.ts, tests/db/small-images.test.ts). Never a user.
+  const UUID_PARAMETERS: Record<string, string[]> = {
+    retry_item: ["p_item_id"],
+    analyze_item: ["p_item_id"],
+    attach_small_image: ["p_item_id"],
+    check_import: ["p_import_id"],
+    delete_item: ["p_item_id"],
+    correct_item: ["p_item_id"],
+  };
 
   it("exposes exactly the reviewed functions to signed-in users", async () => {
     const functions = await sql`
@@ -727,8 +778,9 @@ describe("the rest of the schema", () => {
         cmd: "INSERT",
         roles: ["authenticated"],
         qual: null,
+        // USE-115: and the small copy's name beside the original's.
         with_check:
-          "((bucket_id <> 'items'::text) OR (name ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.(jpg|png|webp)$'::text))",
+          "((bucket_id <> 'items'::text) OR (name ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.(jpg|png|webp)$'::text) OR (name ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.small\\.(jpg|webp)$'::text))",
       },
       { policyname: "items_files_guard", cmd: "ALL", roles: ["authenticated"], qual: "( SELECT guard.request_allowed() AS request_allowed)", with_check: "( SELECT guard.request_allowed() AS request_allowed)" },
       // USE-133: a session sees a row of the items bucket only to upload, look up,

@@ -365,6 +365,109 @@ describe("the shared estimate", () => {
   });
 });
 
+// USE-115, decision 166: the small copies the image route sends count their
+// stored bytes, on their own cycle, beside the originals' units and the
+// worker's reads, in the allowance and the shared estimate.
+describe("small copies sent", () => {
+  const small = (user: { client: TestUser["client"] }, bytes: number) => user.client.rpc("count_small_image_sent", { p_bytes: bytes });
+  type Sent = { sent_day_units: number | null; month_sent_start: string | null; month_sent_bytes: string | null };
+  const sent = async (user: { id: string }): Promise<Sent | null> =>
+    (await sql<Sent[]>`select sent_day_units, month_sent_start::text, month_sent_bytes::text from private.request_counts where user_id = ${user.id} and kind = 'image'`)[0] ?? null;
+  const egress = async () => (await queue.checkCapacity({ share: 80, dbLimit: 9e15, storageLimit: 9e15, egressLimit: 9e15, otherPercent: 25 })) && Number((await sql`select egress_bytes::text from private.capacity`)[0].egress_bytes);
+
+  it("counts each one's exact bytes in A's allowance, one sent slot each, beside the units and reads, and nothing of B's", async () => {
+    expect((await small(a, 30_029)).error).toBeNull();
+    expect((await small(a, 61_469)).error).toBeNull();
+    expect(await sent(a)).toMatchObject({ sent_day_units: 2, month_sent_bytes: String(30_029 + 61_469) });
+    expect((await mine(a)).used_bytes).toBe(30_029 + 61_469);
+    expect(await mine(b)).toMatchObject({ used_bytes: 0 });
+    expect(await sent(b)).toBeNull();
+    await take(a, 0, 1);
+    await countRead(a.id, 5000);
+    expect((await mine(a)).used_bytes).toBe(UNIT + 5000 + 30_029 + 61_469);
+    expect(await fileBudget(a.id)).toBeNull();
+  });
+
+  it.each([29, 61_470, 0, -1])("refuses %i bytes, counting nothing", async (bytes) => {
+    expect((await small(a, bytes)).error?.code).toBe("22023");
+    expect(await row(a)).toBeNull();
+  });
+
+  it("lets only a signed-in session count its own, and grants no role the estimate's helper", async () => {
+    const rows = await sql`
+      select p.oid::regprocedure::text as name,
+             has_function_privilege('anon', p.oid, 'execute') as anon,
+             has_function_privilege('authenticated', p.oid, 'execute') as authenticated,
+             has_function_privilege('service_role', p.oid, 'execute') as service_role,
+             p.prosecdef as definer
+        from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+       where (n.nspname = 'public' and p.proname in ('count_small_image_sent', 'attach_small_image')) or (n.nspname = 'private' and p.proname = 'capacity_served')
+       order by 1`;
+    expect(rows.map((r) => ({ ...r }))).toEqual([
+      { name: "attach_small_image(uuid,text)", anon: false, authenticated: true, service_role: false, definer: true },
+      { name: "count_small_image_sent(integer)", anon: false, authenticated: true, service_role: false, definer: true },
+      { name: "private.capacity_served(date)", anon: false, authenticated: false, service_role: false, definer: false },
+    ]);
+    expect((await admin.rpc("count_small_image_sent", { p_bytes: 1000 })).error).not.toBeNull();
+    expect((await anon.rpc("count_small_image_sent", { p_bytes: 1000 })).error).not.toBeNull();
+  });
+
+  it("counts nothing past the day's 400th sent unit, shared with the originals, and starts again the next UTC day", async () => {
+    expect((await small(a, 1000)).error).toBeNull();
+    await sql`update private.request_counts set sent_day_units = 399 where user_id = ${a.id} and kind = 'image'`;
+    expect((await small(a, 1000)).error).toBeNull();
+    expect(await sent(a)).toMatchObject({ sent_day_units: 400, month_sent_bytes: "2000" });
+    expect((await small(a, 1000)).error).toBeNull();
+    expect(await sent(a)).toMatchObject({ sent_day_units: 400, month_sent_bytes: "2000" });
+    // An original's sent unit past the 400th counts nothing either.
+    await take(a, 0, 1);
+    expect((await row(a))?.month_units).toBe("0");
+
+    await sql`update private.request_counts set sent_day = sent_day - 1 where user_id = ${a.id} and kind = 'image'`;
+    expect((await small(a, 1000)).error).toBeNull();
+    expect(await sent(a)).toMatchObject({ sent_day_units: 1, month_sent_bytes: "3000" });
+  });
+
+  it("starts the bytes again in a new cycle, and counts them while the originals' count is of an earlier one", async () => {
+    await take(a, 0, 3);
+    expect((await small(a, 5000)).error).toBeNull();
+    // Both as if counted in the cycle before.
+    await sql`update private.request_counts set month_start = month_start - 40, month_sent_start = month_sent_start - 40 where user_id = ${a.id} and kind = 'image'`;
+    expect((await mine(a)).used_bytes).toBe(0);
+    expect((await small(a, 700)).error).toBeNull();
+    expect(await sent(a)).toMatchObject({ month_sent_bytes: "700" });
+    expect((await mine(a)).used_bytes).toBe(700);
+  });
+
+  it("holds A at the allowance when small copies reach it, in the route's first count and the worker's question, and leaves B", async () => {
+    await sql`update private.capacity set account_budget_mb = 10`;
+    expect((await take(a, 1, 0)).units.allowed).toBe(true);
+    await sql`update private.request_counts set month_sent_start = month_start, month_sent_bytes = ${10 * MB} where user_id = ${a.id} and kind = 'image'`;
+    const { units } = await take(a, 1, 0);
+    expect(units.allowed).toBe(false);
+    expect(new Date(units.budget_resets_at!).toISOString()).toBe(await turnover());
+    expect((await mine(a)).reached).toBe(true);
+    expect(await fileBudget(a.id)).not.toBeNull();
+    expect((await take(b, 1, 0)).units.allowed).toBe(true);
+    expect(await fileBudget(b.id)).toBeNull();
+  });
+
+  it("raises the shared estimate by exactly 1.25 times a small copy's bytes, and keeps a deleted account's", async () => {
+    const before = await egress();
+    expect((await small(a, 40_000)).error).toBeNull();
+    expect(await egress()).toBe(before + 50_000);
+
+    const c = await signedIn("allowance-small-departed");
+    expect((await small(c, 40_000)).error).toBeNull();
+    const served = await egress();
+    expect(served).toBe(before + 100_000);
+    const kept = await counted();
+    await deleteAccount(c.id);
+    expect(await counted()).toBe(kept + 40_000);
+    expect(await egress()).toBe(served);
+  });
+});
+
 describe("the clean-up held at the allowance", () => {
   it("goes back in the queue until the next UTC midnight with its attempt given back, and only for its own account", async () => {
     const token = randomUUID();

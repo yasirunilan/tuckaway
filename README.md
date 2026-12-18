@@ -762,7 +762,7 @@ Every account, the owner's included, has a limit a minute and a limit a UTC day 
 | Export | the plan, each page of item records and each batch of image addresses | `REQUEST_LIMIT_EXPORT` | 30 / 200 |
 | The item page's data | "Show more" on home, home shown again after another page, an item, its whole text | `REQUEST_LIMIT_ITEM` | 60 / 1,000 |
 | Capture | `POST /api/capture` and `POST /api/capture/upload`, from the app's pages and from capture tokens together | `REQUEST_LIMIT_CAPTURE` | 60 / 300 |
-| Images | every picture the app shows or exports, `GET /api/items/<id>/image`, counted in **units of 256 KiB**: one more for each 256 KiB a file has started, so a 0.3 MB screenshot is 2 units, and one unit for each request that gets as far as the count (see below) | `REQUEST_LIMIT_IMAGE` | 200 / 400 units (the owner's decision of 10 December 2026, USE-130). A day above 400 is not counted beyond 400 in the egress estimate. Raising it needs a migration raising `private.capacity_image_units_per_day()` too. |
+| Images | every picture the app shows or exports, `GET /api/items/<id>/image`, counted in **units of 256 KiB**: one more for each 256 KiB a file has started, so a 0.3 MB screenshot is 2 units and a small copy in the list or search (USE-115) 1, though in the allowance and the egress estimate a small copy counts its real size, and one unit for each request that gets as far as the count (see below) | `REQUEST_LIMIT_IMAGE` | 200 / 400 units (the owner's decision of 10 December 2026, USE-130). A day above 400 is not counted beyond 400 in the egress estimate. Raising it needs a migration raising `private.capacity_image_units_per_day()` too. |
 
 They guard the Vercel Hobby plan's monthly allowance, which every account shares, and the database behind it: one account at the first four limits makes at most about 54,000 requests a month, about 5% of the million, and the image limit adds at most 12,000. A first look at a home page of 30 screenshots is about 60 image units, and a whole 25 MB library on a new device about 100 to 200; the browser then keeps each picture for a day, so a typical day is 10 to 60. At the day's 400 units one account takes at most about 100 MB a day, about 3 GB a month of Vercel's 10 GB of Fast Origin Transfer. "Try again", "Analyze this", correcting and deleting an item, imports' checks and sign-in keep their own limits and are not counted here.
 
@@ -837,7 +837,7 @@ Tuckaway runs on free plans with tight caps, and scales only if people use it (t
 |---|---|---|---|
 | Supabase database, 500 MB | After a grace period the organisation is restricted: every request can be answered `402` until the next billing cycle. The quota is the cycle's average daily size | 30 accounts, 500 items and 50 new items a day each (USE-102). **Sign-ups close at 80%** (USE-108), measured every 15 minutes | Over 250 MB, or growing more than 25 MB a week for 2 weeks in a row |
 | Supabase file storage, 1 GB | The same restriction | 25 MB of images for each account (USE-101). **Sign-ups close at 80%** | Over 500 MB, or growing more than 40 MB a week for 2 weeks in a row |
-| Supabase egress, 5 GB a month (and 5 GB of cached egress, counted with it) | The same restriction | Images are kept by the browser for a day (USE-130), image requests limited to 400 units of 256 KiB a day for each account, 100 exported images a week (USE-117), each account's image allowance, 300 MB a billing cycle (USE-166, below). **Sign-ups close at 80% of the app's own estimate** (below) | Over 2.5 GB by the 15th of a month, or over 4 GB in a month |
+| Supabase egress, 5 GB a month (and 5 GB of cached egress, counted with it) | The same restriction | The home list and search show small copies of pictures, at most 400 pixels and 60 KiB each: 30 measured <N> KB in all on <date> (USE-115). A picture saved with a capture token or before USE-115 shows a placeholder until its page is opened. Images are kept by the browser for a day (USE-130), image requests limited to 400 units of 256 KiB a day for each account (a small copy is 1 unit, and counts its real size in the estimate and the allowance), 100 exported images a week (USE-117), each account's image allowance, 300 MB a billing cycle (USE-166, below). **Sign-ups close at 80% of the app's own estimate** (below) | Over 2.5 GB by the 15th of a month, or over 4 GB in a month |
 | Supabase monthly active users, 50,000 | The same restriction | 30 accounts | Far away: none |
 | Supabase: a free project with no activity for 7 days | The project is paused until you restore it | The scheduled run calls the database 96 times a day | None: see "What can pause the deployment" |
 | Vercel Hobby: active CPU 4 hours, provisioned memory 360 GB-hours, function invocations 1 million, fast origin transfer 10 GB, fast data transfer 100 GB, a month | Vercel can pause the whole Hobby team: every deployment answers `503 DEPLOYMENT_PAUSED`, usually for 30 days, and it doesn't resume by itself (threat 94) | Each account's request limits (USE-116), the worker's caps, the 15-minute schedule. **Not measured by the app**: check the Usage page (below) | Active CPU, memory or invocations over half the allowance by the 15th of a month |
@@ -851,7 +851,7 @@ The other signals in "Many users" (the whole-app AI ceiling reached on 3 days in
 
 - **the database's size**, as Supabase measures it (every database the app's role can see);
 - **the stored files**, every file in every bucket;
-- **this billing cycle's egress, an estimate:** counted where Supabase sends bytes: the image units the image route sent this cycle (a revalidation, when the browser's copy is still good, sends none; each 256 KiB, rounded up, and at most 400 of one account's a UTC day), plus the bytes the worker read from storage this cycle (it reads each image to describe it and again for its clean copy), all times 1.25 for what the app can't count, such as data replies and sign-in. It is not Supabase's own number, which only a token that can change the whole Supabase account could read (the owner's decision of 16 December 2026). Uploads, copies and deletes in storage add nothing, and no delete of an item, a file or an account takes anything off. Downloads a signed-in browser makes straight from storage are not seen, and since USE-133 they are refused (threat 239), so every file storage sends the app is counted. Compare it with the Usage page weekly during the closed test (USE-112), and lower `CAPACITY_SHARE` if the Usage page is higher.
+- **this billing cycle's egress, an estimate:** counted where Supabase sends bytes: the image units the image route sent this cycle (a revalidation, when the browser's copy is still good, sends none; each 256 KiB, rounded up, and at most 400 of one account's a UTC day) and the real size of each small copy it sent (USE-115), within the same 400 a day, plus the bytes the worker read from storage this cycle (it reads each image to describe it and again for its clean copy), all times 1.25 for what the app can't count, such as data replies and sign-in. It is not Supabase's own number, which only a token that can change the whole Supabase account could read (the owner's decision of 16 December 2026). Uploads, copies and deletes in storage add nothing, and no delete of an item, a file or an account takes anything off. Downloads a signed-in browser makes straight from storage are not seen, and since USE-133 they are refused (threat 239), so every file storage sends the app is counted. Compare it with the Usage page weekly during the closed test (USE-112), and lower `CAPACITY_SHARE` if the Usage page is higher.
 
 When any of them is at or over the share of its free limit (`CAPACITY_SHARE`, 80% when blank), sign-ups close: the create-account step says "Sign-ups are closed" to every address, makes no account, and a sign-up whose code hasn't been entered yet can't finish. Everyone who has an account carries on as before, and `pnpm owner:create` still makes accounts. **They stay closed until you reopen them,** even when the number falls back, for example when egress starts again at the next billing cycle.
 
@@ -894,7 +894,7 @@ While `CAPACITY_PING_URL` is blank, the check still runs and still closes sign-u
 
 ### Each account's image allowance
 
-Since USE-166 each account has an **image allowance** for each billing cycle: 300 MB by default, the same number for every account. It counts what the egress estimate above counts, for that account alone: each picture the app sends it (home, search, the item page, export; a revalidation sends nothing and costs nothing) and each file the worker reads for it (describing, the clean copy, retries, "Analyze this"). Deleting an item, a file or the account's pictures gives nothing back. It starts again with the billing cycle, at 00:00 UTC on the day after the cycle's first day (`cycle_day`, above). One account at its allowance is 7.5% of the free 5 GB with the 1.25 factor, so 11 accounts at theirs close sign-ups and about 14 could use up the free egress (threat 240): for many accounts, the latch and the warning above stay the response.
+Since USE-166 each account has an **image allowance** for each billing cycle: 300 MB by default, the same number for every account. It counts what the egress estimate above counts, for that account alone: each picture the app sends it (home, search, the item page, export; a small copy in the list counts its real size; a revalidation sends nothing and costs nothing) and each file the worker reads for it (describing, the clean copy, retries, "Analyze this"). Deleting an item, a file or the account's pictures gives nothing back. It starts again with the billing cycle, at 00:00 UTC on the day after the cycle's first day (`cycle_day`, above). One account at its allowance is 7.5% of the free 5 GB with the 1.25 factor, so 11 accounts at theirs close sign-ups and about 14 could use up the free egress (threat 240): for many accounts, the latch and the warning above stay the response.
 
 **At the allowance,** the account's pictures stop showing (a placeholder with a pause sign shows instead, and pictures its devices already hold still show), and new or retried pictures wait to be described. Saving of every kind, notes, links (described as usual), search, corrections, delete, export without pictures and Settings carry on. The person sees when it starts again, in their own time, and Settings shows their own figure ("About 120 MB of 300 MB"). Nobody sees another account's figure.
 
@@ -1286,6 +1286,15 @@ Do these after the first deployment and after any change to the settings. Use on
     select kek_id, count(*) from account_keys group by kek_id;
     ```
     One row, with your main key's id (`k1` unless you have replaced it). While you are replacing the main key, the old id's count falls by up to 50 every 15 minutes until only the new id is left: that is when you may switch (step 3 of "Replacing the main key"). If the old id's count stops falling above 0 while the next key is set, and the scheduled run's `rewrap` line says `"outcome":"rewrap_failed"`, those rows do not open with the old key and will never move: follow step 3 for them, and do not switch until they are gone. Any other id, or two ids when you are not replacing it, means some accounts' saves fail: tell the team. In Vercel's logs there should be no `content_key refused` line.
+43. **Small copies of pictures are in place** (USE-115, threats 250 to 252). In the SQL Editor:
+    ```sql
+    select count(*) filter (where kind = 'image') as images,
+           count(*) filter (where small_file_path is not null) as small_copies,
+           count(*) filter (where small_file_path is not null and not exists (
+             select 1 from storage.objects o where o.bucket_id = 'items' and o.name = i.small_file_path)) as missing
+      from public.items i;
+    ```
+    `missing` is `0`, and `small_copies` is at most `images`. It shows counts only, no account or item. Then, on your phone: save a picture with the add button and reload home: its row shows the picture. Open an older picture's page, go back and reload: its row shows it too. In Chrome on your computer, open home with DevTools (Network, "Img", "Disable cache") and reload: every picture's request ends in `?size=small`, none is over 61 kB, and 30 come to less than 2 MB. Settings' "Image allowance" figure grows by about the size of what loaded, not 256 KB a picture. Anything else: tell the team.
 
 ### Phones
 
@@ -1306,6 +1315,38 @@ Do these after the first deployment and after any change to the settings. Use on
 Newest first.
 
 **Catching up an older copy.** If your copy is several versions behind, apply the notes oldest first, from the bottom of this section up. Some notes say to deploy first and others to push first, and a push from `main` lists every migration your project lacks at once, so read each note before you push.
+
+### USE-115: the home list shows small copies of pictures
+
+**Push first, from the pull request's branch, then merge.** The migration is `20261219120000_small_images.sql`, and the new app needs it: **push it before you deploy this version.** Push it only once USE-47's migration is on the hosted project and merged into `main`, so that this branch holds it and the push lists this one alone.
+
+**Why the app on `main` keeps working on the new database.** The migration adds a column to `items` and two to a `private` table the app never reads, adds three functions, and changes seven the app on `main` uses, each with the same name, arguments, answers and grants:
+
+- `delete_item`: it also waits while an item's small copy is stored. The app on `main` stores none.
+- `list_orphan_files` and `orphan_file_owners`, the sweep's: a small copy an item records is in use. There are none until the new app makes them.
+- `search_sealed_items`: one more result column, `small_file_path`, which the app on `main` leaves out. A search during the switch may fail once.
+- `check_capacity`, `private.data_budget_used` and `private.capacity_keep_departed`, behind the estimate and the allowance: they add the small copies' bytes, which are 0 until the new app sends any.
+
+The two triggers it recreates, and the storage rule that now also takes a small copy's name, behave the same for everything the app on `main` does. The new app reads `small_file_path` and calls the new functions, so it does not work against the old database: never merge first.
+
+1. **Push only when the pull request says its branch is up to date with `main`,** from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
+   ```sh
+   git fetch origin && git switch --detach origin/use-115-small-images && pnpm install && pnpm exec supabase db push --remote
+   git switch main && pnpm install
+   ```
+   It asks for the database password and should list exactly one migration to apply, `20261219120000_small_images.sql`. Then answer yes.
+   - If it lists any other migration, answer no and tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, the branch lacks a migration the hosted project has. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
+   - If it stops with anything else, tell the team.
+2. **Until this pull request merges, push nothing from `main`.** The hosted project then holds a migration that `main` lacks, so `db push` from `main` stops with the same message.
+3. **Check it took,** in the SQL Editor:
+   ```sql
+   select proname from pg_proc where proname in ('attach_small_image', 'capacity_served', 'count_small_image_sent') order by proname;
+   ```
+   gives the three names. Tell the team it is applied; the team merges, and Vercel deploys within a few minutes.
+4. **After the deploy, run health check 43.**
+
+- **What changes now.** A picture saved with the add button, by share or by screenshot import shows a small copy in the home list and search. One saved with a capture token, or before this version, shows the placeholder until its page is opened once, and its small copy from then on. A small copy counts its real size in Settings' "Image allowance".
 
 ### USE-142: the main key can be replaced without encrypting anything again
 

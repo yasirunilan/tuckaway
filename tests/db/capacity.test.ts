@@ -154,12 +154,21 @@ const servedUnits = async () =>
          where kind = 'image' and month_start >= private.capacity_cycle_start((now() at time zone 'utc')::date, 1::smallint)`
     )[0].n,
   );
+/** The small copies' bytes the image route sent this cycle, every account, as check_capacity sums them, at cycle day 1 (USE-115). */
+const servedSmallBytes = async () =>
+  Number(
+    (
+      await sql`
+        select coalesce(sum(month_sent_bytes), 0)::text as n from private.request_counts
+         where kind = 'image' and month_sent_start >= private.capacity_cycle_start((now() at time zone 'utc')::date, 1::smallint)`
+    )[0].n,
+  );
 /** The egress check_capacity should store at cycle day 1 and a factor of 1.25, worked out here. */
 const expectedEgress = async () => {
   const start = await cycleStart(1);
   const count = await counted();
   const inCycle = count.start !== null && count.start >= start ? count.bytes : 0;
-  return Math.ceil(((await servedUnits()) * UNIT + inCycle) * 1.25);
+  return Math.ceil(((await servedUnits()) * UNIT + (await servedSmallBytes()) + inCycle) * 1.25);
 };
 /** Run the check, and answer the egress it stored. */
 const egressNow = async () => {
@@ -369,6 +378,36 @@ describe("the egress estimate", () => {
     expect(await requestCounts().then((rows) => rows.filter((row) => row.user_id === a.id))).toEqual(aRow);
   });
 
+  // USE-115, decision 166: a small copy counts its stored length, not 256 KiB.
+  // Sizes that are multiples of 4, so that 1.25 times them is whole.
+  it("counts the small copies the image route sent by their real bytes, and keeps a deleted account's", async () => {
+    const e = await signedIn("capacity-small");
+    const before = await egressNow();
+    expect(before).toBe(await expectedEgress());
+    for (const bytes of [30_028, 61_468]) expect((await e.client.rpc("count_small_image_sent", { p_bytes: bytes })).error).toBeNull();
+    const served = await egressNow();
+    expect(served).toBe(before + (30_028 + 61_468) * 1.25);
+    expect(served).toBe(await expectedEgress());
+    // No unit of 256 KiB was counted for them.
+    expect((await month(e))?.month_units).toBe("0");
+
+    const beforeDelete = await counted();
+    await deleteAccount(e.id);
+    expect(await month(e)).toBeUndefined();
+    expect((await counted()).bytes).toBe(beforeDelete.bytes + 30_028 + 61_468);
+    expect(await egressNow()).toBe(served);
+  });
+
+  it("does not carry a deleted account's small copies' bytes from an earlier cycle (USE-115)", async () => {
+    const f = await signedIn("capacity-small-old");
+    expect((await f.client.rpc("count_small_image_sent", { p_bytes: 5000 })).error).toBeNull();
+    await sql`update private.request_counts set month_start = month_start - 40, month_sent_start = month_sent_start - 40 where user_id = ${f.id} and kind = 'image'`;
+    const before = await counted();
+    await deleteAccount(f.id);
+    expect(await month(f)).toBeUndefined();
+    expect(await counted()).toEqual(before);
+  });
+
   it("does not carry a deleted account's units from an earlier cycle", async () => {
     const d = await signedIn("capacity-d");
     expect((await takeImage(d, 5)).error).toBeNull();
@@ -508,7 +547,7 @@ describe("the egress estimate", () => {
     }
   });
 
-  it("has no trigger on storage's files that counts anything, and one on request_counts that keeps a deleted account's units", async () => {
+  it("has no trigger on storage's files that counts anything, and one on request_counts that keeps a deleted account's units and small copies' bytes", async () => {
     // Ours, whatever they are named: a function outside storage's own schema that touches the capacity row or its count.
     const ours = await sql`
       select t.tgname as name, p.prosrc ~* 'capacity' as counts from pg_trigger t
@@ -525,7 +564,8 @@ describe("the egress estimate", () => {
     expect(triggers.map((row) => ({ ...row }))).toEqual([
       {
         name: "request_counts_capacity_keep",
-        def: "CREATE TRIGGER request_counts_capacity_keep AFTER DELETE ON private.request_counts FOR EACH ROW WHEN (((old.kind = 'image'::text) AND (old.month_units > 0))) EXECUTE FUNCTION private.capacity_keep_departed()",
+        // USE-115: a row with only small copies' bytes is kept too.
+        def: "CREATE TRIGGER request_counts_capacity_keep AFTER DELETE ON private.request_counts FOR EACH ROW WHEN (((old.kind = 'image'::text) AND ((old.month_units > 0) OR (old.month_sent_bytes > 0)))) EXECUTE FUNCTION private.capacity_keep_departed()",
       },
     ]);
   });
@@ -828,7 +868,7 @@ describe("who can call what", () => {
              p.prosecdef as definer
         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
        where n.nspname = 'private'
-         and p.proname in ('reopen_signups', 'signups_closed_by_capacity', 'capacity_cycle_start', 'capacity_count_start', 'capacity_add_counted', 'capacity_keep_departed', 'capacity_image_units_per_day')
+         and p.proname in ('reopen_signups', 'signups_closed_by_capacity', 'capacity_cycle_start', 'capacity_count_start', 'capacity_add_counted', 'capacity_keep_departed', 'capacity_image_units_per_day', 'capacity_served')
        order by 1`;
     expect(rows.map((row) => ({ ...row }))).toEqual([
       { name: "capacity_add_counted", anon: false, authenticated: false, service_role: false, definer: false },
@@ -836,6 +876,8 @@ describe("who can call what", () => {
       { name: "capacity_cycle_start", anon: false, authenticated: false, service_role: false, definer: false },
       { name: "capacity_image_units_per_day", anon: false, authenticated: false, service_role: false, definer: false },
       { name: "capacity_keep_departed", anon: false, authenticated: false, service_role: false, definer: true },
+      // USE-115: every account's image bytes in the estimate, read by check_capacity only.
+      { name: "capacity_served", anon: false, authenticated: false, service_role: false, definer: false },
       { name: "reopen_signups", anon: false, authenticated: false, service_role: false, definer: false },
       { name: "signups_closed_by_capacity", anon: false, authenticated: false, service_role: false, definer: true },
     ]);
