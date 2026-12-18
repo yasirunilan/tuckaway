@@ -11,7 +11,7 @@ import { describe, expect, it } from "vitest";
 // directory" and suggested a repair that would mark that migration reverted
 // there, and the command that put the owner's checkout back on main ran only
 // after a push that worked. These hold every such note to QA's fix, USE-136's,
-// both parts of USE-137's, USE-140's, USE-106's and USE-104's too. Once the
+// both parts of USE-137's, USE-140's, USE-106's, USE-104's and USE-166's too. Once the
 // owner has applied one and it is merged, its note says how to push from main
 // instead, for someone running their own copy, and the same rules still hold.
 // Every note here is applied and merged now, so each pushes from main.
@@ -56,7 +56,15 @@ function shellBlocks(lines: string[]): string[][] {
   return blocks;
 }
 
-const NOTES: { issue: string; heading: string; migration: string; applied: string; appliedWhat?: string }[] = [
+const NOTES: { issue: string; heading: string; migration: string; applied: string; appliedWhat?: string; alsoListed?: string }[] = [
+  {
+    issue: "USE-166",
+    heading: "### USE-166: one account can't use up everyone's free data transfer in a billing month",
+    migration: "20261217110000_data_budget.sql",
+    applied: "18 Dec 2026",
+    // USE-99's needs nothing first, so a push from main may take it too.
+    alsoListed: "USE-99's `20261218100000_sign_in_emails_sweep.sql`",
+  },
   {
     issue: "USE-104",
     heading: "### USE-104: new sign-ups can't use up the day's sign-in emails, so existing users always get their code",
@@ -134,7 +142,7 @@ describe.each(NOTES)("the README's upgrade note for $issue, the owner's push", (
 
 // Every push here is done, each on its own date, and each note now says how
 // to push from main, for someone running their own copy.
-describe.each(NOTES)("the README's upgrade note for $issue, applied and merged", ({ heading, migration, applied, appliedWhat }) => {
+describe.each(NOTES)("the README's upgrade note for $issue, applied and merged", ({ heading, migration, applied, appliedWhat, alsoListed }) => {
   const text = section(heading).join("\n");
 
   it("says the owner applied it, and pushes from main, never from the deleted branch", () => {
@@ -146,7 +154,8 @@ describe.each(NOTES)("the README's upgrade note for $issue, applied and merged",
   });
 
   it("lists the migrations the project lacks, its own among them, and sends any other to its own note first", () => {
-    expect(text).toContain(`lists the migrations your project lacks, \`${migration}\` among them. If it lists any other, answer no, do what that migration's own note in this section asks before it is applied, then run both lines again and answer yes.`);
+    const other = alsoListed ? `any other than ${alsoListed}` : "any other";
+    expect(text).toContain(`lists the migrations your project lacks, \`${migration}\` among them. If it lists ${other}, answer no, do what that migration's own note in this section asks before it is applied, then run both lines again and answer yes.`);
   });
 });
 
@@ -207,5 +216,80 @@ describe("the README's upgrade note for USE-104", () => {
     // Nothing lies between USE-108's and this one.
     const migrations = readdirSync(path.join(root, "supabase", "migrations")).filter((file) => file.endsWith(".sql")).sort();
     expect(migrations.slice(migrations.indexOf("20261216170000_capacity.sql") + 1, migrations.indexOf(migration) + 1)).toEqual([migration]);
+  });
+});
+
+// USE-166's push is done (18 Dec 2026). Its migration goes after USE-133's,
+// and USE-99's comes after it; the note names both.
+describe("the README's upgrade note for USE-166", () => {
+  const { heading, migration } = NOTES.find((note) => note.issue === "USE-166")!;
+  const text = section(heading).join("\n");
+
+  it("names its own migration with USE-133's, which goes first, and USE-99's, which comes next", () => {
+    const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])].sort();
+    expect(named).toEqual(["20261217100000_image_reads_through_the_app.sql", migration, "20261218100000_sign_in_emails_sweep.sql"]);
+    const migrations = readdirSync(path.join(root, "supabase", "migrations")).filter((file) => file.endsWith(".sql")).sort();
+    expect(migrations.slice(migrations.indexOf("20261217100000_image_reads_through_the_app.sql") + 1, migrations.indexOf("20261218100000_sign_in_emails_sweep.sql") + 1)).toEqual([
+      migration,
+      "20261218100000_sign_in_emails_sweep.sql",
+    ]);
+  });
+
+  it("says to push before deploying, because the new app needs the migration", () => {
+    expect(text).toContain("**push it before you deploy this version.**");
+  });
+});
+
+// USE-99's migration changes nothing the app calls, so it is merged first and
+// pushed from main, as USE-133's is: never from a branch.
+describe("the README's upgrade note for USE-99", () => {
+  const heading = "### USE-99: sign-in email records go 40 days after the email, on every scheduled run";
+  const note = section(heading);
+  const text = note.join("\n");
+
+  it("names only its own migration, which this checkout holds", () => {
+    const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])];
+    expect(named).toEqual(["20261218100000_sign_in_emails_sweep.sql"]);
+    expect(readdirSync(path.join(root, "supabase", "migrations"))).toContain(named[0]);
+  });
+
+  it("merges first, then pushes once from an up-to-date main, never from a branch", () => {
+    expect(text).toContain("**Merge first, then push from `main`.**");
+    const lines = shellBlocks(note).flat();
+    expect(lines).toEqual(["git fetch origin && git switch main && git pull --ff-only && pnpm install", "pnpm exec supabase db push --remote"]);
+    expect(text).not.toMatch(/origin\/use-\d+/);
+  });
+
+  it("tells the owner to run nothing the CLI suggests when the checkout lacks a migration the hosted project has", () => {
+    expect(text).toContain("Remote migration versions not found in local migrations directory");
+    expect(text).toContain("run none of the commands it suggests");
+    expect(text).toContain("supabase migration repair");
+  });
+
+  it("checks for the marker the migration puts in check_capacity", () => {
+    const sql = readFileSync(path.join(root, "supabase", "migrations", "20261218100000_sign_in_emails_sweep.sql"), "utf8");
+    const body = sql.slice(sql.indexOf("as $$"), sql.lastIndexOf("$$;"));
+    expect(body).toContain("USE-99");
+    expect(text).toContain("prosrc like '%USE-99%'");
+  });
+
+  // A failing removal is swallowed by the capacity check, so the count of old
+  // rows is the only sign of it, and it stays a standing health check.
+  it("points to health check 34, which counts the records older than 40 days", () => {
+    const query = "select count(*) from private.sign_in_emails where sent_at < now() - interval '40 days';";
+    expect(text).toContain("health check 34");
+    const checks = readme.slice(readme.indexOf("### After deploying: health checks"), readme.indexOf("## Upgrade notes"));
+    const start = checks.findIndex((line) => line.startsWith("34. **"));
+    expect(start).toBeGreaterThan(0);
+    expect(checks.slice(start, start + 4).map((line) => line.trim())).toContain(query);
+  });
+});
+
+describe("the README's upgrade notes, for an older copy", () => {
+  it("open with how to catch up: oldest first, reading each note before pushing", () => {
+    const intro = section("## Upgrade notes").join("\n").split("\n### ")[0];
+    expect(intro).toContain("**Catching up an older copy.**");
+    expect(intro).toContain("apply the notes oldest first");
+    expect(intro).toContain("read each note before you push");
   });
 });

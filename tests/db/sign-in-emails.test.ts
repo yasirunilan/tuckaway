@@ -6,6 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from "v
 
 import { makeSignUpAccount } from "@/lib/auth/sign-up";
 import type { SignUpSettings } from "@/lib/auth/sign-up-settings";
+import { createQueue } from "@/lib/worker/queue";
 
 import { NO_EMAIL_SHARE, readEmailShare, setEmailShare, type EmailShare } from "./email-share";
 import { admin, anon, createAccount, deleteAccount } from "./helpers";
@@ -479,6 +480,106 @@ describe("keeping 40 days", () => {
     } finally {
       release();
       await holder;
+    }
+  });
+});
+
+// USE-99: the policy says a record goes 40 days after its email, so every
+// scheduled run removes the older ones too, in its capacity check, even when
+// no email is sent. The check is called here as the run calls it, through the
+// worker's own queue with the service key, with limits nothing on a local
+// stack reaches, so the latch is never set.
+describe("keeping 40 days, on every scheduled run", () => {
+  const queue = createQueue(admin);
+  const HUGE = 9_000_000_000_000_000;
+  const scheduledRun = () => queue.checkCapacity({ share: 80, dbLimit: HUGE, storageLimit: HUGE, egressLimit: HUGE, otherPercent: 25 });
+  const ages = async () => {
+    const [row] = await sql`select count(*) filter (where sent_at < now() - interval '40 days')::int as old,
+                                   count(*) filter (where sent_at >= now() - interval '40 days')::int as kept
+                              from private.sign_in_emails`;
+    return { ...row };
+  };
+
+  it("removes a 41-day-old row on a run with no email sent, and keeps a 39-day-old one", async () => {
+    await insertRows(1, "now() - interval '41 days'");
+    await insertRows(1, "now() - interval '39 days'");
+    expect(await ages()).toEqual({ old: 1, kept: 1 });
+    const answer = await scheduledRun();
+    expect(answer.closed).toBe(false);
+    expect(await ages()).toEqual({ old: 0, kept: 1 });
+  });
+
+  it("removes at most 1,000 a run, so a backlog goes over the next runs", async () => {
+    await insertRows(1_001, "now() - interval '41 days'");
+    await insertRows(1, "now() - interval '39 days'");
+    await scheduledRun();
+    expect(await ages()).toEqual({ old: 1, kept: 1 });
+    await scheduledRun();
+    expect(await ages()).toEqual({ old: 0, kept: 1 });
+  });
+
+  it("skips an old row another transaction holds, and never waits for it", async () => {
+    await insertRows(2, "now() - interval '41 days'");
+    const [held] = await sql`select ctid::text as ctid from private.sign_in_emails limit 1`;
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    let locked!: () => void;
+    const isLocked = new Promise<void>((resolve) => (locked = resolve));
+    const holder = sql.begin(async (tx) => {
+      await tx.unsafe(`select 1 from private.sign_in_emails where ctid = '${held.ctid}'::tid for update`);
+      locked();
+      await released;
+    });
+    try {
+      await isLocked;
+      const started = Date.now();
+      await scheduledRun();
+      expect(Date.now() - started).toBeLessThan(5_000);
+      expect(await ages()).toEqual({ old: 1, kept: 0 });
+    } finally {
+      release();
+      await holder;
+    }
+  });
+
+  it("never holds up a sign-in code while a run's removal is still open", async () => {
+    await insertRows(2, "now() - interval '41 days'");
+    const { email, id } = await tester("sweep-open");
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    let swept!: () => void;
+    const isSwept = new Promise<void>((resolve) => (swept = resolve));
+    // The run's call, left uncommitted: its removed rows stay locked.
+    const run = sql.begin(async (tx) => {
+      await tx`select * from public.check_capacity(80, ${HUGE}::bigint, ${HUGE}::bigint, ${HUGE}::bigint, 25)`;
+      swept();
+      await released;
+    });
+    try {
+      await isSwept;
+      const started = Date.now();
+      await requestCode(email);
+      await waitForMail(email);
+      expect(Date.now() - started).toBeLessThan(5_000);
+      expect(await rowsOf(id)).toEqual([{ kind: "code", new_account: true }]);
+    } finally {
+      release();
+      await run;
+    }
+    expect(await ages()).toEqual({ old: 0, kept: 1 });
+  });
+
+  it("still answers the capacity check when the removal fails, and removes nothing", async () => {
+    await insertRows(1, "now() - interval '41 days'");
+    await sql.unsafe(`create function private.sign_in_emails_refuse_delete() returns trigger language plpgsql as $$ begin raise exception 'refused'; end $$`);
+    await sql.unsafe(`create trigger sign_in_emails_refuse_delete before delete on private.sign_in_emails for each row execute function private.sign_in_emails_refuse_delete()`);
+    try {
+      const answer = await scheduledRun();
+      expect(answer.closed).toBe(false);
+      expect(await ages()).toEqual({ old: 1, kept: 0 });
+    } finally {
+      await sql.unsafe(`drop trigger sign_in_emails_refuse_delete on private.sign_in_emails`);
+      await sql.unsafe(`drop function private.sign_in_emails_refuse_delete()`);
     }
   });
 });
