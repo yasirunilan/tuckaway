@@ -111,7 +111,7 @@ describe("a first run", () => {
     const snapshot = await latestSnapshot();
     expect(snapshot).toMatchObject({ format: SNAPSHOT_FORMAT, version: 1, migration: "20261218150000", commit: "abc1234" });
     expect(snapshot.counts).toMatchObject({ accounts: 2, items: 3, files: 1, objects: 6 });
-    const listed = snapshot.accounts.flatMap((account) => account.objects.map((object) => [object.name, object.versionId]));
+    const listed = snapshot.accounts.flatMap((account) => account.objects.map((object) => [object.name, object.versionId] as const));
     expect(new Map(listed)).toEqual(new Map([...world.books.values()].map((row) => [row.name, row.versionId])));
   });
 });
@@ -153,6 +153,18 @@ describe("the runs after it", () => {
 
     expect(result).toMatchObject({ outcome: "ok", uploaded: 1 });
     expect(world.calls.filter((call) => call.startsWith("file:"))).toEqual([`file:${A}`]);
+  });
+
+  it("take an account finished within a minute of the snapshot as in it, and one finished later as not", async () => {
+    await runBackup(deps());
+    // The database's clock a little ahead of the bucket's.
+    for (const row of world.books.values()) if (row.kind === "account") row.checkedAt = now + 30_000;
+    now += HOUR;
+    expect((await runBackup(deps())).outcome).toBe("already_done");
+
+    for (const row of world.books.values()) if (row.kind === "account") row.checkedAt = now - 30 * 60_000;
+    now += HOUR;
+    expect(await runBackup(deps())).toMatchObject({ outcome: "ok", accounts: 0, snapshot: true });
   });
 
   it("write the snapshot a run before them could not finish", async () => {
@@ -279,6 +291,24 @@ describe("limits", () => {
     now += 6 * HOUR;
     const next = await runBackup(deps());
     expect(next).toMatchObject({ outcome: "ok", uploaded: 1, snapshot: true });
+  });
+
+  it("counts every byte it read into the egress estimate: the rows, and an image even when its copy then fails", async () => {
+    await runBackup(deps());
+    // Each made-up account's rows are 100 bytes; A's one image is 4.
+    expect(world.egress).toBe(2 * 100 + 4);
+
+    world.egress = 0;
+    world.calls.length = 0;
+    world.users.get(A)!.items.get(A2)!.image!.version = "v2";
+    now += DAY;
+    const failing: BackupStore = { put: () => Promise.reject(new StoreError("cap_or_denied")), hide: (name) => store.hide(name), list: (prefix) => store.list(prefix) };
+
+    const result = await runBackup(deps({ store: failing }));
+
+    expect(result.outcome).toBe("store_error");
+    expect(world.calls).toContain(`file:${A}`);
+    expect(world.egress).toBe(world.calls.filter((call) => call.startsWith("read:")).length * 100 + 4);
   });
 
   it("starts no account after 200 seconds, stays under 300, and the next run finishes", async () => {

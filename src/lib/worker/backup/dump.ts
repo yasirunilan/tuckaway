@@ -28,8 +28,8 @@ export const ITEM_TABLES = { items: "id", item_content: "item_id", item_embeddin
 
 /**
  * Public tables deliberately not backed up. None today. A public table in
- * none of the three lists stops the run (`unknown_table`), and the catalog
- * test fails, until it is listed.
+ * none of the three lists stops the run (`unknown_table`), and
+ * tests/db/backup.test.ts fails, until it is listed.
  */
 export const EXCLUDED_TABLES: readonly string[] = [];
 

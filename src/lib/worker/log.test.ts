@@ -82,6 +82,46 @@ describe("the worker logger", () => {
     expect(JSON.parse(lines[1])).toEqual({ source: "worker", event: "orphan_sweep" });
   });
 
+  // USE-47: the backup's line is counts and fixed codes only.
+  it("keeps the backup run's counts and codes, and drops a name, a version or an id given in their place", () => {
+    const { lines, log } = capture();
+    log({ event: "backup_run", outcome: "partial", errorCode: "cap_or_denied", accounts: 3, departed: 1, left: 2, uploaded: 9, hidden: 4, strays: 0, repaired: 0, snapshot: false, ms: 1200 });
+    expect(JSON.parse(lines[0])).toEqual({
+      source: "worker",
+      event: "backup_run",
+      outcome: "partial",
+      errorCode: "cap_or_denied",
+      accounts: 3,
+      departed: 1,
+      left: 2,
+      uploaded: 9,
+      hidden: 4,
+      strays: 0,
+      repaired: 0,
+      snapshot: false,
+      ms: 1200,
+    });
+    const name = `o/${"a".repeat(52)}`;
+    log({
+      event: "backup_run",
+      outcome: "tampered",
+      accounts: ITEM as unknown as number,
+      uploaded: -1,
+      hidden: Number.NaN,
+      repaired: name as unknown as number,
+      snapshot: "yes" as unknown as boolean,
+      errorCode: "4_z27c88f1d182b150646ff0b16_f200ec353a2184825_d20180606_m193526_c001_v0001039_t0028",
+      name,
+      bucket: "tuckaway-backups-example",
+      userId: ITEM,
+    } as LogFields);
+    expect(lines[1]).not.toContain(ITEM);
+    expect(lines[1]).not.toContain("o/");
+    expect(lines[1]).not.toContain("tuckaway-backups");
+    expect(lines[1]).not.toContain("4_z");
+    expect(JSON.parse(lines[1])).toEqual({ source: "worker", event: "backup_run", outcome: "tampered" });
+  });
+
   it("drops every field that is not on the allow-list", () => {
     const { lines, log } = capture();
     const fields = {

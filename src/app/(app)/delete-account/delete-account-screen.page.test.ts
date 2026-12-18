@@ -112,6 +112,18 @@ describe("the first view", () => {
     expect(screen.getByRole("button", { name: "Email me a code" }).className).not.toContain("danger");
   });
 
+  // USE-47: the backups line, only while the deployment keeps backups.
+  it("says copies in backups go within 35 days only while backups are kept", () => {
+    const LINE = "Copies in backups are deleted as the backups expire, within 35 days.";
+    const kept = page({ backups: true });
+    expect(screen.getAllByRole("listitem")).toHaveLength(6);
+    expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toContain(LINE);
+    kept.unmount();
+    page();
+    expect(screen.getAllByRole("listitem")).toHaveLength(5);
+    expect(document.body.textContent).not.toContain("backups");
+  });
+
   it("goes in tab order: Download everything, Email me a code, Cancel", async () => {
     const user = userEvent.setup();
     page();

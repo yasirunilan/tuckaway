@@ -90,6 +90,13 @@ export type BackupLimits = {
   strayAfterMs: number;
   /** A version uploaded after the run started, less this, is a run's going on at the same time, not a replacement. */
   inFlightMs: number;
+  /**
+   * How far apart the database's clock (when an account was finished) and
+   * the bucket's (when the snapshot was stored) may be: an account finished
+   * within this of the newest snapshot counts as in it, so a little skew
+   * does not make every run write another snapshot.
+   */
+  clockSkewMs: number;
 };
 
 export const BACKUP_LIMITS: BackupLimits = {
@@ -104,6 +111,7 @@ export const BACKUP_LIMITS: BackupLimits = {
   fileMaxBytes: 16 * 1024 * 1024,
   strayAfterMs: 60 * 60 * 1000,
   inFlightMs: 60_000,
+  clockSkewMs: 60_000,
 };
 
 export type BackupDeps = {
@@ -423,7 +431,7 @@ export async function runBackup(deps: BackupDeps, limits: BackupLimits = BACKUP_
       const snapshots = await store(() => deps.store.list(SNAPSHOT_PREFIX));
       const newest = Math.max(-Infinity, ...[...snapshots.values()].map((found) => found.uploadedAt));
       const lastFinished = Math.max(-Infinity, ...live.map((account) => account.checkedAt ?? -Infinity));
-      const snapshotStale = newest === -Infinity || lastFinished > newest || (live.length === 0 && now - newest >= limits.dueAfterMs);
+      const snapshotStale = newest === -Infinity || lastFinished > newest + limits.clockSkewMs || (live.length === 0 && now - newest >= limits.dueAfterMs);
 
       if (departed.length === 0 && due.length === 0 && !snapshotStale) return "already_done";
 

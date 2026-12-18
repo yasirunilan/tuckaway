@@ -6,7 +6,7 @@ import type { ItemDetail } from "@/lib/items/detail";
 import { INITIAL_SAVE_STATE } from "@/lib/save/state";
 
 import { SaveProvider } from "../../save-provider";
-import { DELETE_PARAGRAPH, DELETE_PENDING_LINE, DELETE_PROVIDER_LINE, DeleteItem } from "./delete-item";
+import { DELETE_BACKUPS_SENTENCE, DELETE_PARAGRAPH, DELETE_PENDING_LINE, DELETE_PROVIDER_LINE, DeleteItem, deleteParagraph } from "./delete-item";
 import { ItemScreen } from "./item-view";
 
 vi.mock("next/navigation", () => ({
@@ -100,6 +100,16 @@ describe("the confirmation", () => {
     expect(visibleText(html)).toContain("Delete this item?");
     expect(visibleText(html)).toContain(DELETE_PARAGRAPH[kind]);
     expect(DELETE_PARAGRAPH[kind]).toContain("This can't be undone.");
+  });
+
+  // USE-47: only while the deployment keeps backups, the owner's decision of 6 December 2026.
+  it.each(["link", "image", "note"] as const)("says copies in backups go within 35 days for a %s, only while backups are kept", (kind) => {
+    expect(DELETE_BACKUPS_SENTENCE).toBe("Copies in backups are deleted within 35 days.");
+    expect(deleteParagraph(kind, false)).toBe(DELETE_PARAGRAPH[kind]);
+    expect(deleteParagraph(kind, true)).toBe(DELETE_PARAGRAPH[kind].replace("This can't be undone.", "Copies in backups are deleted within 35 days. This can't be undone."));
+    const kept = renderToStaticMarkup(createElement(DeleteItem, { item: detail({ kind }), owner: OWNER, onDeleted: noop, onAccountChanged: noop, backups: true, initial: { open: true } }));
+    expect(visibleText(kept)).toContain(deleteParagraph(kind, true));
+    expect(visibleText(sheet(detail({ kind })))).not.toContain(DELETE_BACKUPS_SENTENCE);
   });
 
   it("is an alert dialog named by its heading and described by its paragraph and lines, never by the title", () => {

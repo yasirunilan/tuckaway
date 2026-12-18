@@ -67,6 +67,7 @@ export async function startBackupRun(env: Record<string, string | undefined> = p
       ping: async (kind: PingKind, outcome: BackupOutcome) => (config.ping ? sendBackupPing(config.ping, kind, outcome) : "failed"),
     });
   } finally {
-    await database.close();
+    // A connection that will not close cleanly does not change the outcome.
+    await database.close().catch(() => {});
   }
 }

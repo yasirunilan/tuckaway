@@ -829,6 +829,25 @@ describe("an item whose saved content can't be read", () => {
   });
 });
 
+// USE-47: the confirmation says copies in backups go within 35 days, and
+// only while this deployment keeps backups.
+describe("the delete confirmation's backups sentence", () => {
+  afterEach(() => resetOpened());
+
+  it.each([
+    [true, true],
+    [false, false],
+    [undefined, false],
+  ])("with backups kept %s, is shown: %s", async (backups, shown) => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    render(createElement(SaveProvider, null, createElement(ItemScreen, { owner: OWNER, initial: detail({ kind: "note", status: "ready", url: null, note: "A note" }), backups })));
+    await user.click(screen.getByRole("button", { name: "Delete item" }));
+    const text = screen.getByRole("alertdialog").textContent ?? "";
+    expect(text.includes("Copies in backups are deleted within 35 days. This can't be undone.")).toBe(shown);
+    expect(text).toContain("This can't be undone.");
+  });
+});
+
 // USE-140: a picture whose file won't open with the account's key. Only the
 // picture's own check learns it, so the page turns then, and no reply about
 // the item that comes later can turn it back.

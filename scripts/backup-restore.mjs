@@ -763,7 +763,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     const identities = await readAgeIdentities(readFileSync(options.ageKey), askPassphrase);
 
     const { stamp, snapshot } = await openSnapshot(reader, identities, options.at);
-    log(`Snapshot ${stamp}, made ${snapshot.createdAt}, at migration ${snapshot.migration}: ${snapshot.counts.accounts} accounts, ${snapshot.counts.items} items, ${snapshot.counts.files} images.`);
+    log(`Snapshot ${stamp}, made ${snapshot.createdAt}, at migration ${snapshot.migration}: accounts ${snapshot.counts.accounts}, items ${snapshot.counts.items}, images ${snapshot.counts.files}.`);
     opened = target(options.db, options.dbCa ? readFileSync(options.dbCa, "utf8") : null);
     const columns = await opened.check(snapshot);
 

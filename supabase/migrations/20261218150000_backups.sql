@@ -29,7 +29,7 @@
 do $$
 begin
   if not exists (select 1 from pg_catalog.pg_roles where rolname = 'tuckaway_backup') then
-    create role tuckaway_backup nologin;
+    create role tuckaway_backup nologin nosuperuser nocreatedb nocreaterole noreplication noinherit bypassrls connection limit 2;
   end if;
 end
 $$;
@@ -38,8 +38,17 @@ $$;
 -- alone: the deployer sets them. BYPASSRLS because every public table has
 -- row-level security: without it a copy would quietly read no rows, so the
 -- job also turns row_security off in each transaction, which makes a role
--- without BYPASSRLS fail with an error instead (threat 141).
-alter role tuckaway_backup nosuperuser nocreatedb nocreaterole noreplication bypassrls noinherit connection limit 2;
+-- without BYPASSRLS fail with an error instead (threat 141). Only a
+-- superuser may name SUPERUSER or REPLICATION in ALTER ROLE, and postgres
+-- is not one, so a role made by hand with either stops the migration here.
+alter role tuckaway_backup nocreatedb nocreaterole bypassrls noinherit connection limit 2;
+do $$
+begin
+  if exists (select 1 from pg_catalog.pg_roles where rolname = 'tuckaway_backup' and (rolsuper or rolreplication)) then
+    raise exception 'tuckaway_backup is a superuser or a replication role: drop it, and push this migration again';
+  end if;
+end
+$$;
 alter role tuckaway_backup set default_transaction_read_only = on;
 alter role tuckaway_backup set statement_timeout = '120s';
 alter role tuckaway_backup set idle_in_transaction_session_timeout = '30s';
@@ -77,8 +86,9 @@ create table private.backup_objects (
   fingerprint    bytea not null constraint backup_objects_fingerprint check (octet_length(fingerprint) = 32),
   -- SHA-256 of the stored copy itself, as uploaded (encrypted).
   content_sha256 bytea not null constraint backup_objects_content_sha256 check (octet_length(content_sha256) = 32),
-  -- B2's fileId for the version uploaded.
-  version_id     text not null constraint backup_objects_version_id check (version_id ~ '^[\x21-\x7e]{1,1024}$'),
+  -- B2's fileId for the version uploaded. Postgres takes at most 255 as a
+  -- regular expression's count, so the length is checked on its own.
+  version_id     text not null constraint backup_objects_version_id check (octet_length(version_id) between 1 and 1024 and version_id ~ '^[\x21-\x7e]+$'),
   size           bigint not null constraint backup_objects_size check (size >= 0),
   written_at     timestamptz not null default now(),
   -- On the account row only: when a run last finished the whole account.
@@ -350,7 +360,8 @@ begin
        or coalesce(v_entry ->> 'name', '') !~ '^o/[a-z2-7]{52}$'
        or coalesce(v_entry ->> 'fingerprint', '') !~ '^[0-9a-f]{64}$'
        or coalesce(v_entry ->> 'content_sha256', '') !~ '^[0-9a-f]{64}$'
-       or coalesce(v_entry ->> 'version_id', '') !~ '^[\x21-\x7e]{1,1024}$'
+       or coalesce(v_entry ->> 'version_id', '') !~ '^[\x21-\x7e]+$'
+       or pg_catalog.octet_length(v_entry ->> 'version_id') > 1024
        or coalesce(v_entry ->> 'size', '') !~ '^[0-9]{1,15}$'
        or ((v_entry ->> 'kind') = 'account') <> (pg_catalog.jsonb_typeof(v_entry -> 'item_id') is distinct from 'string')
        or (pg_catalog.jsonb_typeof(v_entry -> 'item_id') = 'string'

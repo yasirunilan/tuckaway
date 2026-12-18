@@ -90,7 +90,7 @@ export class FakeBooks implements BackupQueue {
     this.world.calls.push(`books:${userId}`);
     return [...this.world.books.values()]
       .filter((row) => row.userId === userId)
-      .map(({ userId: _owner, ...row }) => ({ ...row }))
+      .map((row) => ({ kind: row.kind, itemId: row.itemId, name: row.name, fingerprint: row.fingerprint, contentSha256: row.contentSha256, versionId: row.versionId, size: row.size, checkedAt: row.checkedAt }))
       .sort((a, b) => a.name.localeCompare(b.name));
   }
 
