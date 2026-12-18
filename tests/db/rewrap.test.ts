@@ -1,4 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { NextRequest } from "next/server";
@@ -58,6 +60,7 @@ const sql = postgres(local.dbUrl, { max: 2, onnotice: () => {} });
 
 const { proxy } = await import("@/proxy");
 const { POST: captureRoute } = await import("@/app/api/capture/route");
+const { POST: uploadRoute } = await import("@/app/api/capture/upload/route");
 const { GET: listRoute } = await import("@/app/api/items/route");
 const { GET: detailRoute } = await import("@/app/api/items/[id]/route");
 const { GET: imageRoute } = await import("@/app/api/items/[id]/image/route");
@@ -230,14 +233,16 @@ async function send(user: Account, method: string, path: string, handler: Handle
   return withJar(user.session.jar, () => handler(request, context), Object.fromEntries(headers));
 }
 
-/** A save with a capture token, as a phone sends it. */
-async function tokenSave(user: Account, note: string): Promise<Response> {
-  const headers = new Headers({ host: HOST, "content-type": "application/json", authorization: `Bearer ${user.token}` });
-  const request = new NextRequest(`${SITE}/api/capture`, { method: "POST", headers, body: JSON.stringify({ id: randomUUID(), kind: "note", note }) });
+/** A request with a capture token, as a phone sends it. */
+async function tokenPost(user: Account, path: string, handler: (request: NextRequest) => Promise<Response>, body: BodyInit, type = "application/json"): Promise<Response> {
+  const headers = new Headers({ host: HOST, "content-type": type, authorization: `Bearer ${user.token}` });
+  const request = new NextRequest(`${SITE}${path}`, { method: "POST", headers, body });
   const gate = await proxy(request);
   if (gate.headers.get("x-middleware-next") !== "1") return gate;
-  return withJar(undefined, () => captureRoute(request));
+  return withJar(undefined, () => handler(request));
 }
+
+const tokenSave = (user: Account, note: string) => tokenPost(user, "/api/capture", captureRoute, JSON.stringify({ id: randomUUID(), kind: "note", note }));
 
 const sessionSave = (user: Account, note: string) =>
   send(user, "POST", "/api/capture", captureRoute as Handler, { body: JSON.stringify({ id: randomUUID(), kind: "note", note, skipAi: true }) });
@@ -668,5 +673,154 @@ describe("after the switch", () => {
     await withMainKey(SWITCHED, async () => {
       expect((await sessionSave(left, "a note under the new key")).status).toBe(201);
     });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// README, "Replacing the main key", step 3: a row that never opens
+// ---------------------------------------------------------------------------
+
+const README = readFileSync(join(process.cwd(), "README.md"), "utf8").split("\n");
+
+/** Each SQL block of a README section, its lines trimmed and joined, as the owner pastes it. */
+function sqlBlocks(heading: string): string[] {
+  const start = README.indexOf(heading);
+  if (start < 0) throw new Error(`The README has no heading ${heading}.`);
+  const blocks: string[] = [];
+  let fenced = false;
+  let block: string[] | null = null;
+  for (const line of README.slice(start + 1)) {
+    const fence = /^\s*```(\S*)\s*$/.exec(line);
+    if (!fenced && /^#{1,3} /.test(line)) break;
+    if (fence && !fenced) {
+      fenced = true;
+      block = fence[1] === "sql" ? [] : null;
+    } else if (fence) {
+      if (block) blocks.push(block.map((part) => part.trim()).join("\n"));
+      fenced = false;
+      block = null;
+    } else if (block) {
+      block.push(line);
+    }
+  }
+  return blocks;
+}
+
+// QA found the first form of the delete checked items only, and removed the
+// key of an account whose unconfirmed picture was still stored sealed with it
+// (USE-142, QA round 2). These run the README's own two statements, and pin
+// the places the statements must check.
+describe("README step 3: removing a row under the old key that never opens", () => {
+  const blocks = sqlBlocks("### Replacing the main key");
+  const lists = blocks.filter((block) => block.startsWith("select k.user_id"));
+  const deletes = blocks.filter((block) => block.startsWith("delete from account_keys"));
+
+  it("prints one list and one delete, the delete naming the account in one place", () => {
+    expect(lists).toHaveLength(1);
+    expect(deletes).toHaveLength(1);
+    expect(deletes[0].split("'<the user_id>'")).toHaveLength(2);
+  });
+
+  it("deletes only a row whose account has nothing under its key: not one with an item, one with an unconfirmed picture, or one under another id", async () => {
+    const plain = async (name: string) => {
+      const id = await createAccount(`rewrap-readme-${name}-${randomUUID()}@example.test`);
+      made.push(id);
+      return id;
+    };
+    const [nothing, withItem, elsewhere] = await Promise.all([plain("nothing"), plain("item"), plain("elsewhere")]);
+    // QA's case: a picture uploaded through the app under a key that opened,
+    // its save not confirmed yet, and then the account's row replaced.
+    const uploader = await account("readme-file");
+    const withFile = uploader.id;
+    const picture = randomUUID();
+    expect((await tokenPost(uploader, `/api/capture/upload?id=${picture}`, uploadRoute, PNG as BodyInit, "image/png")).status).toBe(201);
+    const uploaderRow = (await keyRow(withFile))!;
+    expect(uploaderRow.kek_id).toBe("k41");
+    const ours = [nothing, withItem, withFile, elsewhere];
+    const doesNotOpen = () => Buffer.concat([Buffer.from([1]), randomBytes(60)]);
+
+    const ROLLED_BACK = new Error("rolled back on purpose");
+    const run = sql.begin(async (tx) => {
+      // Rows that open with no key: one an account stored as its own first
+      // key, or one the service key replaced (threats 212 and 236).
+      for (const [id, kekId] of [[nothing, "k1"], [withItem, "k1"], [elsewhere, "k2"]] as const) {
+        await tx`insert into public.account_keys (user_id, kek_id, wrapped) values (${id}, ${kekId}, ${doesNotOpen()})`;
+      }
+      await tx`update public.account_keys set kek_id = 'k1', wrapped = ${doesNotOpen()} where user_id = ${withFile}`;
+      const note = randomUUID();
+      await tx`insert into public.items (id, user_id, kind, skip_ai, user_note_sealed)
+               values (${note}, ${withItem}, 'note', true, ${sealContent(madeUpAccountKey(withItem), "items.user_note", note, "A made-up note")})`;
+
+      const listed = [...(await tx.unsafe(lists[0]))].filter((row) => ours.includes(row.user_id));
+      const seen = Object.fromEntries(listed.map((row) => [row.user_id, { items: Number(row.items), files: Number(row.files), nothingEncrypted: row.nothing_encrypted }]));
+      expect(seen).toEqual({
+        [nothing]: { items: 0, files: 0, nothingEncrypted: true },
+        [withItem]: { items: 1, files: 0, nothingEncrypted: false },
+        [withFile]: { items: 0, files: 1, nothingEncrypted: false },
+      });
+
+      const remove = async (id: string) => (await tx.unsafe(deletes[0].replace("'<the user_id>'", `'${id}'`))).count;
+      expect(await remove(withItem)).toBe(0);
+      expect(await remove(withFile)).toBe(0);
+      expect(await remove(elsewhere)).toBe(0);
+      expect(await remove(nothing)).toBe(1);
+      const left = await tx`select user_id, kek_id from public.account_keys where user_id in ${tx(ours)}`;
+      expect(Object.fromEntries(left.map((row) => [row.user_id, row.kek_id]))).toEqual({ [withItem]: "k1", [withFile]: "k1", [elsewhere]: "k2" });
+      throw ROLLED_BACK;
+    });
+    // A failed check inside is thrown as itself; only the planned error means it ran to the end.
+    const outcome = await run.then(
+      () => new Error("the transaction was not rolled back"),
+      (error: unknown) => error,
+    );
+    if (outcome !== ROLLED_BACK) throw outcome;
+
+    // Rolled back: the planted rows are gone, and the uploader's own row is
+    // back as it was. With the key the picture was sealed with, its save is
+    // confirmed and it opens: what the delete must not have taken.
+    for (const id of [nothing, withItem, elsewhere]) expect(await keyRow(id)).toBeNull();
+    expect(await keyRow(withFile)).toEqual(uploaderRow);
+    const confirmed = await tokenPost(uploader, "/api/capture", captureRoute, JSON.stringify({ id: picture, kind: "image", contentType: "image/png" }));
+    expect(confirmed.status).toBe(201);
+    const shown = await send(uploader, "GET", `/api/items/${picture}/image`, imageRoute as Handler, { id: picture });
+    expect(shown.status).toBe(200);
+    expect(Buffer.from(await shown.arrayBuffer()).equals(PNG)).toBe(true);
+  });
+
+  it("checks every place that holds data under an account's key: items, what cannot exist without them, and the account's folder in the one bucket", async () => {
+    // Sealed values (bytea), vectors scrambled with the key and word
+    // fingerprints made with it, in the app's own schemas. A table added
+    // here needs its own clause in both statements, unless its rows cannot
+    // exist without an item of the same account.
+    const holding = await sql`
+      select distinct c.relname::text as table
+      from pg_attribute a
+      join pg_class c on c.oid = a.attrelid
+      join pg_namespace n on n.oid = c.relnamespace
+      join pg_type t on t.oid = a.atttypid
+      where n.nspname in ('public', 'private', 'guard') and c.relkind in ('r', 'p') and a.attnum > 0 and not a.attisdropped
+        and (t.typname in ('bytea', 'vector') or (t.typname = '_int4' and a.attname like '%words'))
+      order by 1`;
+    expect(holding.map((row) => row.table)).toEqual(["account_keys", "item_content", "item_embeddings", "items"]);
+    const tied = await sql`
+      select c.relname::text as table, p.relname::text as parent, k.confdeltype as on_delete,
+             (select array_agg(a.attname::text order by a.attname) from pg_attribute a where a.attrelid = k.conrelid and a.attnum = any (k.conkey)) as columns
+      from pg_constraint k
+      join pg_class c on c.oid = k.conrelid
+      join pg_class p on p.oid = k.confrelid
+      where k.contype = 'f' and c.relnamespace = 'public'::regnamespace and c.relname in ('item_content', 'item_embeddings')
+      order by 1`;
+    expect(tied.map((row) => ({ ...row }))).toEqual([
+      { table: "item_content", parent: "items", on_delete: "c", columns: ["item_id", "user_id"] },
+      { table: "item_embeddings", parent: "items", on_delete: "c", columns: ["item_id", "user_id"] },
+    ]);
+    // Files: the one bucket, and every name the app writes is in the account's own folder.
+    expect((await sql`select id from storage.buckets order by id`).map((row) => row.id)).toEqual(["items"]);
+    const [{ names }] = await sql`select with_check as names from pg_policies where schemaname = 'storage' and policyname = 'items_files_app_names'`;
+    expect(names).toContain("[0-9a-f]{12}/[0-9a-f]{8}");
+    for (const statement of [lists[0], deletes[0]]) {
+      expect(statement).toContain("not exists (select 1 from items i where i.user_id = k.user_id)");
+      expect(statement).toContain("not exists (select 1 from storage.objects o where o.bucket_id = 'items' and o.name like k.user_id::text || '/%')");
+    }
   });
 });

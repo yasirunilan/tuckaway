@@ -523,16 +523,24 @@ While a new key is set as `CONTENT_KEY_NEXT`, every new account's key is wrapped
    ```
    With 30 accounts one run moves them all. Each run writes one line to Vercel's logs, `"event":"rewrap"`, with counts only. After any redeploy, wait for one more run and check again, because a server started before step 2 could still have made a `k1` key.
 
-   **If the `k1` count stops falling and never reaches 0**, and each run's `rewrap` line says `"outcome":"rewrap_failed"` with `skipped` equal to that count, those rows do not open with `k1`, so they can never be moved. An account can cause this itself, by storing a value of its own as its key before its first save (threat 212); its saves have failed with `account_key` ever since, so it should have saved nothing. Do not switch yet. List those rows with the number of items each account has:
+   **If the `k1` count stops falling and never reaches 0**, and each run's `rewrap` line says `"outcome":"rewrap_failed"` with `skipped` equal to that count, those rows do not open with `k1`, so they can never be moved. An account can cause this itself, by storing a value of its own as its key before its first save (threat 212): its saves and uploads have failed with `account_key` ever since, so nothing of it is encrypted. A row replaced after the account had saved does the same (threat 236), and then what the account saved needs the old row back from a backup. Do not switch yet.
+
+   Everything encrypted with an account's key is in one of two places: its items (with their descriptions, search words and vectors, which cannot exist without the item), and its files in storage, in the `items` bucket under its own folder. A file can be there with no item: a picture that was uploaded but whose save was not confirmed. The app accepts that confirm for 23 hours, and the scheduled run removes such a file after a day. List the rows, counting both:
    ```sql
-   select k.user_id, k.created_at, (select count(*) from items i where i.user_id = k.user_id) as items
+   select k.user_id, k.created_at,
+     (select count(*) from items i where i.user_id = k.user_id) as items,
+     (select count(*) from storage.objects o where o.bucket_id = 'items' and o.name like k.user_id::text || '/%') as files,
+     not exists (select 1 from items i where i.user_id = k.user_id)
+       and not exists (select 1 from storage.objects o where o.bucket_id = 'items' and o.name like k.user_id::text || '/%') as nothing_encrypted
    from account_keys k where k.kek_id = 'k1' order by k.created_at;
    ```
-   A row whose `items` is `0` holds nothing that needs its key: delete it, and that account gets a new key under `k2` at its next save:
+   A row whose `nothing_encrypted` is `true` (no item and no file) has nothing that needs its key. Delete it, and that account gets a new key under `k2` at its next save:
    ```sql
-   delete from account_keys k where k.kek_id = 'k1' and k.user_id = '<the user_id>' and not exists (select 1 from items i where i.user_id = k.user_id);
+   delete from account_keys k where k.kek_id = 'k1' and k.user_id = '<the user_id>'
+     and not exists (select 1 from items i where i.user_id = k.user_id)
+     and not exists (select 1 from storage.objects o where o.bucket_id = 'items' and o.name like k.user_id::text || '/%');
    ```
-   It should say `DELETE 1`. If any such row's account has items, delete nothing and tell the team. Then run health check 36 again until it shows only `k2`.
+   It should say `DELETE 1`. `DELETE 0` means the row is not one to delete (or the id was mistyped): run the list again. If any row has items or files, even files alone, delete nothing for it and tell the team: an unconfirmed picture needs the key it was encrypted with. Then run health check 36 again until it shows only `k2`.
 4. **Switch.** On Vercel, Production:
    - remove `CONTENT_KEY` and add it again with the k2 key, type **Sensitive**: `grep '^CONTENT_KEY=' ~/tuckaway-content-key-k2.txt | cut -d= -f2- | tr -d '\n' | vercel env add CONTENT_KEY production --sensitive`;
    - set `CONTENT_KEY_CHECK` to the k2 check value;
