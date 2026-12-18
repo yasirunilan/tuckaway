@@ -12,9 +12,6 @@ import "server-only";
 export const B2_BUCKET_SETTING = "BACKUP_B2_BUCKET";
 export const AGE_RECIPIENT_SETTING = "BACKUP_AGE_RECIPIENT";
 
-/** How long a copy in a backup can outlast its deletion, in days: up to a day to the next run, 30 days, and B2's own daily rule run (decision 155). */
-export const BACKUP_DELETION_DAYS = 35;
-
 export function backupsKept(env: Record<string, string | undefined> = process.env): boolean {
   return (env[B2_BUCKET_SETTING] ?? "").trim() !== "" && (env[AGE_RECIPIENT_SETTING] ?? "").trim() !== "";
 }
