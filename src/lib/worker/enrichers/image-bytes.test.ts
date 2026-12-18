@@ -552,6 +552,9 @@ describe("a 10 MB file built to make the walk expensive", () => {
     return memory.heapUsed + memory.arrayBuffers;
   };
 
+  // Building a 10 MB file and walking it twice, which a busy machine
+  // stretches past the usual limit of five seconds (USE-158). The walk is
+  // bounded below in CPU time; the test's own limit is set well beyond it.
   it.each(FILES)("%s: bounded memory and time", (_name, make, expected) => {
     const file = make();
     expect(file.length).toBeGreaterThan(8 * 1024 * 1024);
@@ -570,7 +573,7 @@ describe("a 10 MB file built to make the walk expensive", () => {
     // efficiency core under load, 19 December 2026.
     expect(cpuMs(() => checkImage(file))).toBeLessThan(2000);
     if (result.status === "ok") expect(result.data.length).toBeLessThanOrEqual(file.length + 64);
-  });
+  }, 60_000);
 
   it("refuses at the limit on parts, and accepts one part fewer", () => {
     const padded = (count: number) => statusOf(join(jpegBody, fill([0xff, 0xdd, 0, 4, 0, 0], count * 6), end));

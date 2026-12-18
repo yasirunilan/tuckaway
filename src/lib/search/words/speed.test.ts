@@ -23,6 +23,10 @@ function cuttingMs(text: string): { whole: number; sixteenth: number } {
   return { whole, sixteenth: part };
 }
 
+// Each test cuts the longest text and its sixteenth at least six times each,
+// which a busy machine stretches past the usual limit of five seconds. The
+// time that matters is checked in CPU time; each test's own limit, which is
+// wall-clock time, is set well beyond it.
 describe("cutting the longest page text", () => {
   it("takes under 100 ms of CPU time for English prose, and time in step with its length", () => {
     const docs = readdirSync("docs")
@@ -35,7 +39,7 @@ describe("cutting the longest page text", () => {
     const { whole, sixteenth } = cuttingMs(text);
     expect(whole).toBeLessThan(100);
     expect(whole / sixteenth).toBeLessThan(SIXTEENFOLD_LIMIT);
-  });
+  }, 60_000);
 
   // Text that makes the parser look ahead and back: hosts, numbers,
   // hyphens, tags, links and addresses that never finish. Postgres takes time
@@ -46,5 +50,5 @@ describe("cutting the longest page text", () => {
   it.each(GUESS_UNITS)("takes time in step with its length for %s repeated", (unit) => {
     const { whole, sixteenth } = cuttingMs(fill(unit));
     expect(whole / sixteenth).toBeLessThan(SIXTEENFOLD_LIMIT);
-  });
+  }, 60_000);
 });

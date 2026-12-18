@@ -532,7 +532,7 @@ describe("a 10 MB file built to make the walk expensive (threat 49)", () => {
     const [whole, sixteenth] = leastCpuMs([() => cleanStoredImage(file), () => cleanStoredImage(part)], 2);
     expect(whole / sixteenth).toBeLessThan(SIXTEENFOLD_LIMIT);
     expect(whole).toBeLessThan(2000);
-  }, 30_000);
+  }, 60_000);
 
   it("refuses at the limit on parts, as the model's walk does", () => {
     const padded = (count: number) => cleanStoredImage(join(jpegBody, fill([0xff, 0xdd, 0, 4, 0, 0], count * 6), end)).status;
