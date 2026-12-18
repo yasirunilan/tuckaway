@@ -13,8 +13,8 @@ import { describe, expect, it } from "vitest";
 // after a push that worked. These hold every such note to QA's fix, USE-136's,
 // both parts of USE-137's, USE-140's, USE-106's and USE-104's too. Once the
 // owner has applied one and it is merged, its note says how to push from main
-// instead, for someone running their own copy, as USE-157's and USE-136's do,
-// and the same rules still hold.
+// instead, for someone running their own copy, and the same rules still hold.
+// Every note here is applied and merged now, so each pushes from main.
 
 const root = process.cwd();
 const readme = readFileSync(path.join(root, "README.md"), "utf8").split("\n");
@@ -56,37 +56,50 @@ function shellBlocks(lines: string[]): string[][] {
   return blocks;
 }
 
-const NOTES = [
+const NOTES: { issue: string; heading: string; migration: string; applied: string; appliedWhat?: string }[] = [
   {
     issue: "USE-104",
     heading: "### USE-104: new sign-ups can't use up the day's sign-in emails, so existing users always get their code",
     migration: "20261216180000_sign_in_emails.sql",
+    applied: "17 Dec 2026",
   },
   {
     issue: "USE-106",
     heading: "### USE-106: a new person can create an account with an email code, and sign-ups stay closed until you open them",
     migration: "20261216100000_sign_ups.sql",
+    applied: "16 Dec 2026",
   },
   {
     issue: "USE-140",
     heading: "### USE-140: saved images are stored encrypted, and still show, export and get described as today",
     migration: "20261216090000_sealed_images.sql",
+    applied: "16 Dec 2026",
   },
   {
     issue: "USE-137, part 2",
     heading: "### USE-137, part 2: links and notes are stored encrypted, whichever way they are saved",
     migration: "20261212090000_sealed_notes_and_links.sql",
+    applied: "12 Dec 2026",
   },
   {
     issue: "USE-137, part 1",
     heading: "### USE-137, part 1: descriptions, final links and corrections are stored encrypted, and search uses fingerprints",
     migration: "20261211120000_sealed_descriptions.sql",
+    applied: "12 Dec 2026",
+    // Part 1's push applied USE-138's migration with its own.
+    appliedWhat: "`20261211110000_search_fingerprints.sql` (USE-138) and `20261211120000_sealed_descriptions.sql`",
   },
-  { issue: "USE-157", heading: "### USE-157: the slowest known text's search words take a quarter of the time", migration: "20261211100000_search_words_stand_ins.sql" },
+  {
+    issue: "USE-157",
+    heading: "### USE-157: the slowest known text's search words take a quarter of the time",
+    migration: "20261211100000_search_words_stand_ins.sql",
+    applied: "11 Dec 2026",
+  },
   {
     issue: "USE-136",
     heading: "### USE-136: every screen reads encrypted items, and shows \"This item can't be shown\" when one won't decrypt",
     migration: "20261211105000_sealed_content_columns.sql",
+    applied: "11 Dec 2026",
   },
 ];
 
@@ -119,13 +132,13 @@ describe.each(NOTES)("the README's upgrade note for $issue, the owner's push", (
   });
 });
 
-// USE-157's and USE-136's pushes are done (11 Dec 2026), and their notes now
-// say how to push from main, for someone running their own copy.
-describe.each(NOTES.filter((note) => note.issue === "USE-157" || note.issue === "USE-136"))("the README's upgrade note for $issue, applied and merged", ({ heading, migration }) => {
+// Every push here is done, each on its own date, and each note now says how
+// to push from main, for someone running their own copy.
+describe.each(NOTES)("the README's upgrade note for $issue, applied and merged", ({ heading, migration, applied, appliedWhat }) => {
   const text = section(heading).join("\n");
 
   it("says the owner applied it, and pushes from main, never from the deleted branch", () => {
-    expect(text).toContain(`**The owner applied \`${migration}\` to the hosted project on 11 Dec 2026, so nothing is left to do there.**`);
+    expect(text).toContain(`**The owner applied ${appliedWhat ?? `\`${migration}\``} to the hosted project on ${applied}, so nothing is left to do there.**`);
     expect(shellBlocks(section(heading)).flat()[0]).toContain("git switch --detach origin/main &&");
     expect(text).not.toMatch(/origin\/use-\d+/);
     expect(text).not.toContain("Until this pull request merges");
@@ -149,46 +162,30 @@ describe("the README's upgrade note for USE-137, part 1", () => {
   });
 });
 
-describe("the README's upgrade note for USE-137, part 2, the owner's push still to come", () => {
+// Part 2's push is done (12 Dec 2026); the note still names its own migration alone.
+describe("the README's upgrade note for USE-137, part 2", () => {
   const { heading, migration } = NOTES.find((note) => note.issue === "USE-137, part 2")!;
   const text = section(heading).join("\n");
 
-  it("has the push list exactly its own migration, the one the hosted project lacks", () => {
+  it("names only its own migration, the next after part 1's", () => {
     const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])];
     expect(named).toEqual([migration]);
-    expect(text).toContain(`should list exactly one migration to apply, \`${migration}\``);
-    expect(text).toContain("If it lists any other migration, answer no and tell the team.");
-    // Part 1's is the last one applied there. Every migration after it up to
-    // this one would be listed by the push too; a later issue's comes after.
+    // Part 1's is the one before it; a later issue's comes after.
     const migrations = readdirSync(path.join(root, "supabase", "migrations")).filter((file) => file.endsWith(".sql")).sort();
     expect(migrations.slice(migrations.indexOf("20261211120000_sealed_descriptions.sql") + 1, migrations.indexOf(migration) + 1)).toEqual(named);
   });
-
-  it("pushes from its own branch, only once that is up to date with main, and nothing from main until the merge", () => {
-    expect(shellBlocks(section(heading)).flat()[0]).toContain("git switch --detach origin/use-137-sealed-notes-and-links &&");
-    expect(text).toContain("Push only when the pull request says its branch is up to date with `main`,");
-    expect(text).toContain("Until this pull request merges, push nothing from `main`.");
-  });
 });
 
-describe("the README's upgrade note for USE-140, the owner's push still to come", () => {
+// USE-140's push is done (16 Dec 2026); its migration's own stop is still named in its words.
+describe("the README's upgrade note for USE-140", () => {
   const { heading, migration } = NOTES.find((note) => note.issue === "USE-140")!;
   const text = section(heading).join("\n");
 
-  it("has the push list exactly its own migration, the one the hosted project lacks", () => {
+  it("names only its own migration, the next after USE-137, part 2's", () => {
     const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])];
     expect(named).toEqual([migration]);
-    expect(text).toContain(`should list exactly one migration to apply, \`${migration}\``);
-    expect(text).toContain("If it lists any other migration, answer no and tell the team.");
-    // USE-137, part 2's is the last one applied there.
     const migrations = readdirSync(path.join(root, "supabase", "migrations")).filter((file) => file.endsWith(".sql")).sort();
     expect(migrations.slice(migrations.indexOf("20261212090000_sealed_notes_and_links.sql") + 1, migrations.indexOf(migration) + 1)).toEqual(named);
-  });
-
-  it("pushes from its own branch, only once that is up to date with main, and nothing from main until the merge", () => {
-    expect(shellBlocks(section(heading)).flat()[0]).toContain("git switch --detach origin/use-140-sealed-images &&");
-    expect(text).toContain("Push only when the pull request says its branch is up to date with `main`,");
-    expect(text).toContain("Until this pull request merges, push nothing from `main`.");
   });
 
   it("names the migration's own stop in its own words", () => {
@@ -198,25 +195,17 @@ describe("the README's upgrade note for USE-140, the owner's push still to come"
   });
 });
 
-// USE-104's push follows USE-105's and USE-108's, which are on the hosted
-// project first, so it lists its own migration alone.
-describe("the README's upgrade note for USE-104, the owner's push still to come", () => {
+// USE-104's push is done (17 Dec 2026). Its migration goes after USE-105's and
+// USE-108's, and the note still names them.
+describe("the README's upgrade note for USE-104", () => {
   const { heading, migration } = NOTES.find((note) => note.issue === "USE-104")!;
   const text = section(heading).join("\n");
 
-  it("has the push list exactly its own migration, with USE-105's and USE-108's applied first", () => {
-    expect(text).toContain(`should list exactly one migration to apply, \`${migration}\``);
-    expect(text).toContain("If it lists any other migration, answer no and tell the team.");
+  it("names its own migration with USE-105's and USE-108's, which go first", () => {
     const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])].sort();
     expect(named).toEqual(["20261216160000_delete_account.sql", "20261216170000_capacity.sql", migration]);
-    // Every migration after USE-108's up to this one would be listed by the push too.
+    // Nothing lies between USE-108's and this one.
     const migrations = readdirSync(path.join(root, "supabase", "migrations")).filter((file) => file.endsWith(".sql")).sort();
     expect(migrations.slice(migrations.indexOf("20261216170000_capacity.sql") + 1, migrations.indexOf(migration) + 1)).toEqual([migration]);
-  });
-
-  it("pushes from its own branch, only once that is up to date with main, and nothing from main until the merge", () => {
-    expect(shellBlocks(section(heading)).flat()[0]).toContain("git switch --detach origin/use-104-sign-up-email-limits &&");
-    expect(text).toContain("Push only when the pull request says its branch is up to date with `main`,");
-    expect(text).toContain("Until this pull request merges, push nothing from `main`.");
   });
 });
