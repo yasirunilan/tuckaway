@@ -25,15 +25,26 @@ export const AI_NOTE_HEADING = "What's sent to an AI provider";
 const SKIP_AI: AiNoteLink = { link: "skip-ai" };
 const PRIVACY: AiNoteLink = { link: "privacy" };
 
+/** The search sentence the owner approved (USE-107, decision 1): the first sentence of "Off", and of "not known", while search is sent. */
+const SAVED_AND_SEARCHED = "What you save and what you type in search are sent to an AI provider, so that your items can be described and found.";
+
 /**
- * Line 2 of the note, in parts. Without a privacy policy address the clause
- * that holds the link is left out, and the sentence before it ends there.
- * While search sends what is typed and the setting is known, the note says
- * so: it never lets "Don't analyze new items" read as covering search.
+ * Line 2 of the note, in parts. Without a privacy policy address only the
+ * words that hold the link are left out; what is said about search always
+ * stays. While search sends what is typed, every state says so, the setting
+ * not known included (USE-175): the note never lets "Don't analyze new items"
+ * read as covering search.
  */
 export function aiNote({ skipAi, searchSendsQueries, privacyUrl }: AiNoteFacts): AiNote {
   const policy = privacyUrl !== null;
   if (skipAi === null) {
+    if (searchSendsQueries) {
+      // The setting can't be read, so the note says what it covers rather than which way it is: search is sent either way.
+      return {
+        icon: "info",
+        parts: [SAVED_AND_SEARCHED, " If ", SKIP_AI, " is on in Settings, what you save isn't sent, but what you type in search is still sent", ...(policy ? ["; the ", PRIVACY, " names the providers."] : ["."])],
+      };
+    }
     return {
       icon: "info",
       parts: ["Unless ", SKIP_AI, " is on in Settings, what you save is sent to an AI provider, so that it can be described and found by search.", ...(policy ? [" The ", PRIVACY, " names the providers."] : [])],
@@ -46,8 +57,6 @@ export function aiNote({ skipAi, searchSendsQueries, privacyUrl }: AiNoteFacts):
     }
     return { icon: "eye-off", parts: [...notSent, ...(policy ? [" The ", PRIVACY, " says more."] : [])] };
   }
-  const sent = searchSendsQueries
-    ? "What you save and what you type in search are sent to an AI provider, so that your items can be described and found."
-    : "What you save is sent to an AI provider, so that it can be described and found by search.";
+  const sent = searchSendsQueries ? SAVED_AND_SEARCHED : "What you save is sent to an AI provider, so that it can be described and found by search.";
   return { icon: "info", parts: [sent, " To keep new items from it, turn on ", SKIP_AI, " in Settings", ...(policy ? ["; the ", PRIVACY, " names the providers."] : ["."])] };
 }

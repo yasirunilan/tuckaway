@@ -8,7 +8,9 @@ import { resetOpened } from "@/lib/items/opened";
 
 // The guide (USE-107) on a simulated page: what a screen reader meets and in
 // which order, the first row by device, "Save something" and where focus goes
-// after the first save, and that nothing is stored to show it. How it looks
+// after the first save, and that nothing is stored to show it. Since USE-175
+// also the AI note's search sentence in every state, and which action may
+// hyphenate its label. How it looks
 // at each width and text size is checked by hand in a browser
 // (docs/ARCHITECTURE.md, "How behaviour is tested").
 
@@ -121,6 +123,19 @@ describe("home with nothing saved: the guide", () => {
     expect(note.compareDocumentPosition(screen.getByRole("list")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+  it("says that what is typed in search is sent when the setting can't be read and an embedding model is set (USE-175)", async () => {
+    await drawHome({ skipAi: null, searchSendsQueries: true, privacyUrl: POLICY });
+    const note = screen.getByRole("heading", { name: "What's sent to an AI provider" }).nextElementSibling!;
+    expect(note.textContent).toBe(
+      "What you save and what you type in search are sent to an AI provider, so that your items can be described and found. If Don't analyze new items is on in Settings, what you save isn't sent, but what you type in search is still sent; the privacy policy (opens in a new tab) names the providers.",
+    );
+    // Both sentences name search: without either, the setting could be read as keeping searches private.
+    const [sent, setting] = note.textContent!.split(/(?<=\.) /);
+    expect(sent).toMatch(/what you type in search are sent/);
+    expect(setting).toMatch(/what you type in search is still sent/);
+    expect(within(note as HTMLElement).getByRole("link", { name: "Don't analyze new items" }).getAttribute("href")).toBe("/settings#new-items");
+  });
+
   it("gives every action its name from its text, never from aria-label", async () => {
     await drawHome();
     const list = within(screen.getByRole("list"));
@@ -131,6 +146,19 @@ describe("home with nothing saved: the guide", () => {
       expect(action.textContent).not.toBe("");
     }
     expect(screen.getByRole("link", { name: "Import screenshots" }).getAttribute("href")).toBe("/import");
+  });
+
+  it("hyphenates only \"Import screenshots\", the one label with a word too long for its button, so the others still break at a space (USE-175)", async () => {
+    onDevice(IPHONE);
+    await drawHome();
+    const list = within(screen.getByRole("list"));
+    const actions = [...list.getAllByRole("button"), ...list.getAllByRole("link")];
+    // Breaking anywhere stays every action's last resort.
+    expect(actions.map((action) => [action.textContent, action.classList.contains("hyphens-auto"), action.classList.contains("wrap-anywhere")])).toEqual([
+      ["Save something", false, true],
+      ["Set up a capture token", false, true],
+      ["Import screenshots", true, true],
+    ]);
   });
 
   it("opens the add sheet from \"Save something\", and after the first save focus goes to the Save button and the guide is gone", async () => {
@@ -259,11 +287,36 @@ describe("the guide again, on /guide", () => {
     );
   });
 
+  it("says that what is typed in search is sent when the setting can't be read, with no privacy policy address too (USE-175)", async () => {
+    await drawGuide("page", { skipAi: null, searchSendsQueries: true, privacyUrl: null });
+    expect(screen.getByRole("heading", { name: "What's sent to an AI provider" }).nextElementSibling!.textContent).toBe(
+      "What you save and what you type in search are sent to an AI provider, so that your items can be described and found. If Don't analyze new items is on in Settings, what you save isn't sent, but what you type in search is still sent.",
+    );
+    expect(screen.queryByRole("link", { name: /privacy policy/ })).toBeNull();
+  });
+
   it("says the setting is on, and that searches are still sent, when they are", async () => {
     await drawGuide("page", { skipAi: true, searchSendsQueries: true, privacyUrl: null });
     expect(screen.getByRole("heading", { name: "What's sent to an AI provider" }).nextElementSibling!.textContent).toBe(
       "Don't analyze new items is on, so what you save isn't sent to an AI provider, and search finds it by its link and your note. What you type in search is still sent, to find items by meaning.",
     );
     expect(screen.queryByRole("link", { name: /privacy policy/ })).toBeNull();
+  });
+});
+
+describe("the AI note in every state, on home and on /guide (USE-175)", () => {
+  // The setting off, on or not known; an embedding model set or not; a privacy policy address or none.
+  const STATES: AiNoteFacts[] = [false, true, null].flatMap((skipAi) => [true, false].flatMap((searchSendsQueries) => [POLICY, null].map((privacyUrl) => ({ skipAi, searchSendsQueries, privacyUrl }))));
+  const namesSearch = () => /what you type in search/i.test(screen.getByRole("heading", { name: "What's sent to an AI provider" }).nextElementSibling!.textContent!);
+
+  // So no state suggests that searches are private while they are sent.
+  it.each(STATES)("on home, setting $skipAi, search sent $searchSendsQueries, policy $privacyUrl: says what is typed in search is sent exactly when it is", async (facts) => {
+    await drawHome(facts);
+    expect(namesSearch()).toBe(facts.searchSendsQueries);
+  });
+
+  it.each(STATES)("on /guide, setting $skipAi, search sent $searchSendsQueries, policy $privacyUrl: says what is typed in search is sent exactly when it is", async (facts) => {
+    await drawGuide("page", facts);
+    expect(namesSearch()).toBe(facts.searchSendsQueries);
   });
 });
