@@ -1,4 +1,4 @@
-import { checkImage } from "@/lib/worker/enrichers/image-bytes";
+import { checkImage } from "@/lib/images/image-bytes";
 
 import type { ShrunkImage } from "./shrink";
 

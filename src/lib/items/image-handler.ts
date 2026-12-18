@@ -1,11 +1,12 @@
 import { accountChanged } from "@/lib/auth/page-account";
 import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
 import { signedOutIfEnded } from "@/lib/auth/session-ended";
-import { openFile, SealedValueError } from "@/lib/crypto";
+import { openFile, openSmallFile, SealedValueError } from "@/lib/crypto";
+import { SMALL_IMAGE_STORED_MAX_BYTES } from "@/lib/images/small-size";
 import { sniffImage } from "@/lib/images/sniff";
-import { imageUnits, refusedRequest, type TakeImageRequest } from "@/lib/limits/requests";
+import { imageUnits, refusedRequest, type CountSmallImageSent, type TakeImageRequest } from "@/lib/limits/requests";
 import { IMAGE_REPLY_HEADERS } from "@/lib/security/headers";
-import { isOwnImagePath } from "@/lib/storage-path";
+import { isOwnImagePath, smallImageExtensionOf } from "@/lib/storage-path";
 import type { OwnImage } from "@/lib/storage/read-own-image";
 import { namesBearerScheme } from "@/lib/tokens/format";
 
@@ -56,15 +57,32 @@ import { unreadableLine } from "./unreadable";
 // A picture is cached privately by the browser for a day, then revalidated
 // with its ETag: a 304 carries no bytes, so a library view does not download
 // every thumbnail again.
+//
+// `?size=small` (USE-115, decisions 165 and 166, threats 250 and 251): the
+// item's small copy, the only picture the home list and search ask for. The
+// same order, with three differences:
+//   * only the one name derived for the item that the item records as its
+//     small copy is read (`smallImageExtensionOf`); an item with none
+//     answers 404 `not_found` and nothing is read. Never the original
+//     instead: the list then shows its placeholder;
+//   * a stored small copy over SMALL_IMAGE_STORED_MAX_BYTES is never sent
+//     nor counted, and one within it is counted by its stored length
+//     (`count_small_image_sent`), before a byte of it is taken, in place of
+//     the second `takeImage`;
+//   * it is opened for its own field, `storage.items.small`, so an original's
+//     sealed bytes, another item's or another account's copy won't open.
+// Any other parameter is refused.
 
 export type ImageDeps = Pick<ItemsDeps, "authenticate" | "log" | "sessionEnded"> & {
   /** Count image units with the caller's own client (`take_image_units`). */
   takeImage: TakeImageRequest;
+  /** Count a small copy sent by its stored length, with the caller's own client (`count_small_image_sent`, USE-115). */
+  countSmallSent: CountSmallImageSent;
   /**
    * Read one of the caller's own files (with the service key in the app).
    * Called only after `takeImage` has let the request in and the caller's
    * own item, read with their session, has given `path`, which has passed
-   * `isOwnImagePath`.
+   * `isOwnImagePath`, or for `?size=small` is the item's own small copy.
    */
   readImage(who: Who, path: string, ifNoneMatch: string | null): Promise<OwnImage>;
   /**
@@ -78,6 +96,8 @@ export type ImageDeps = Pick<ItemsDeps, "authenticate" | "log" | "sessionEnded">
 
 /** The largest file served: the bucket's own limit, 40 image units. */
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+/** The one parameter accepted: the small copy's (USE-115). */
+export const SMALL_QUERY = "?size=small";
 /** How long the browser keeps a picture before it asks again. A picture's file never changes but for the worker's clean copy, which changes its ETag. */
 export const IMAGE_MAX_AGE_SECONDS = 86_400;
 
@@ -169,8 +189,11 @@ async function serve(request: Request, id: unknown, deps: ImageDeps): Promise<Re
       log({ outcome: "account_changed" });
       return changed;
     }
-    // No parameter is accepted, so none can come to name a user, a path or a size.
-    if (new URL(request.url).search !== "") return refused(400, "unknown_parameter");
+    // Only the small copy's one parameter is accepted (USE-115), so none can
+    // come to name a user, a path or another size.
+    const query = new URL(request.url).search;
+    if (query !== "" && query !== SMALL_QUERY) return refused(400, "unknown_parameter");
+    const small = query === SMALL_QUERY;
 
     // The first database call: over the account's limits or at its image
     // allowance, nothing is read (USE-116, USE-166).
@@ -181,14 +204,24 @@ async function serve(request: Request, id: unknown, deps: ImageDeps): Promise<Re
       return turnedAway;
     }
 
-    // Its id, kind and file only: a picture opens no content (USE-136).
+    // Its id, kind and files only: a picture opens no content (USE-136).
     const item = await loadItemRef(who.supabase, who.userId, id);
     if (!item) return refused(404, "not_found");
     const found = { id: item.id, kind: item.kind };
     if (item.kind !== "image") return refused(404, "not_found", "not_an_image_item", found);
-    if (!item.file_path || !isOwnImagePath(who.userId, item.file_path)) return refused(404, "not_found", "path_refused", found);
+    let path: string;
+    if (small) {
+      // The small copy the item records, under the one name derived for it,
+      // or nothing: never the original instead (threat 250).
+      const small_file_path = item.small_file_path ?? null;
+      if (small_file_path === null || smallImageExtensionOf(who.userId, item.id, small_file_path) === null) return refused(404, "not_found", "no_small_copy", found);
+      path = small_file_path;
+    } else {
+      if (!item.file_path || !isOwnImagePath(who.userId, item.file_path)) return refused(404, "not_found", "path_refused", found);
+      path = item.file_path;
+    }
 
-    const read = await deps.readImage(who, item.file_path, request.headers.get("if-none-match"));
+    const read = await deps.readImage(who, path, request.headers.get("if-none-match"));
     if (read === "missing" || read === "refused") return refused(404, "not_found", read === "missing" ? "file_missing" : "path_refused", found);
     if (read === "failed") return refused(500, "server_error", "read_failed", found);
 
@@ -196,12 +229,14 @@ async function serve(request: Request, id: unknown, deps: ImageDeps): Promise<Re
     if (read.status === 304) return new Response(null, { status: 304, headers: cacheHeaders });
 
     body = read.body.getReader();
-    if (read.length > MAX_IMAGE_BYTES) return refused(500, "server_error", "too_large", found);
+    if (read.length > (small ? SMALL_IMAGE_STORED_MAX_BYTES : MAX_IMAGE_BYTES)) return refused(500, "server_error", "too_large", found);
+    // A small copy counts its stored length in the allowance and the
+    // estimate, and the one rate unit the first count took (decision 166).
     // A larger file counts one more rate unit for each 256 KiB it has
     // started, so the limit caps bytes as well as requests, and all of its
     // units count against the allowance. Always asked, even for one unit.
     const units = imageUnits(read.length);
-    const more = await deps.takeImage(who.supabase, { rate: units - 1, sent: units });
+    const more = small ? await deps.countSmallSent(who.supabase, read.length) : await deps.takeImage(who.supabase, { rate: units - 1, sent: units });
     const stopped = refusedRequest(more);
     if (stopped) {
       log({ itemId: item.id, kind: item.kind, outcome: more.outcome });
@@ -220,7 +255,7 @@ async function serve(request: Request, id: unknown, deps: ImageDeps): Promise<Re
     if (typeof key === "string") return unreadable(key);
     let opened: Buffer;
     try {
-      opened = openFile(key, item.id, sealed);
+      opened = small ? openSmallFile(key, item.id, sealed) : openFile(key, item.id, sealed);
     } catch (error) {
       if (error instanceof SealedValueError) return unreadable("unreadable");
       throw error;
@@ -228,8 +263,9 @@ async function serve(request: Request, id: unknown, deps: ImageDeps): Promise<Re
 
     const sniffed = sniffImage(opened);
     // Never sent as anything but what its bytes are, and only when they are
-    // what the path's extension says: storage's label is not read.
-    if (sniffed.extension === "bin" || !item.file_path.endsWith(`.${sniffed.extension}`)) return refused(404, "not_found", "not_an_image", found);
+    // what the path's extension says: storage's label is not read. A small
+    // copy's name ends in .jpg or .webp, so a PNG is never sent as one.
+    if (sniffed.extension === "bin" || !path.endsWith(`.${sniffed.extension}`)) return refused(404, "not_found", "not_an_image", found);
 
     return new Response(new Uint8Array(opened), {
       status: 200,

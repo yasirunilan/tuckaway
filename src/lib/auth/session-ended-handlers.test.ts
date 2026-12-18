@@ -105,6 +105,7 @@ describe("the item endpoints", () => {
     const response = await handleItemImage(get(`/api/items/${ITEM}/image`), ITEM, {
       authenticate: async () => ({ userId: USER, supabase: refusedClient() }),
       takeImage: allowEveryImageRequest,
+      countSmallSent: async () => ({ outcome: "allowed" }),
       readImage,
       accountKey: async () => "account_key" as const,
       log: () => {},

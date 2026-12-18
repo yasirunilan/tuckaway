@@ -3,8 +3,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
 
+import { SMALL_IMAGE_MAX_BYTES, SMALL_IMAGE_STORED_MAX_BYTES, SMALL_IMAGE_STORED_MIN_BYTES } from "@/lib/images/small-size";
+
 import {
   badSettingMessage,
+  countSmallImageSent,
   DEFAULT_REQUEST_LIMITS,
   IMAGE_UNIT_BYTES,
   imageUnits,
@@ -221,6 +224,49 @@ describe("image units (USE-130)", () => {
     const asked: unknown[] = [];
     await takeSessionImageRequest(client({ data: ROW, error: null }, asked), { rate: 0, sent: 2 });
     expect(asked).toEqual([{ name: "take_image_units", args: { p_units: 0, p_sent_units: 2, p_per_minute: 50, p_per_day: 100 } }]);
+  });
+});
+
+describe("countSmallImageSent (USE-115)", () => {
+  it("holds the sizes the database takes: 30 to 61,469 bytes, a 60 KiB copy sealed", () => {
+    expect([SMALL_IMAGE_STORED_MIN_BYTES, SMALL_IMAGE_MAX_BYTES, SMALL_IMAGE_STORED_MAX_BYTES]).toEqual([30, 61_440, 61_469]);
+  });
+
+  it("asks count_small_image_sent for the stored length, and names no user", async () => {
+    const asked: unknown[] = [];
+    expect(await countSmallImageSent(client({ data: null, error: null }, asked), 30_123)).toEqual({ outcome: "allowed" });
+    expect(asked).toEqual([{ name: "count_small_image_sent", args: { p_bytes: 30_123 } }]);
+  });
+
+  it.each([30, 61_469])("takes %i bytes, the ends of the range", async (bytes) => {
+    expect(await countSmallImageSent(client({ data: null, error: null }), bytes)).toEqual({ outcome: "allowed" });
+  });
+
+  it.each([29, 61_470, 0, -1, 1.5, Number.NaN, 262_144])("asks nothing, and fails, for %d bytes", async (bytes) => {
+    const asked: unknown[] = [];
+    await expect(countSmallImageSent(client({ data: null, error: null }, asked), bytes)).rejects.toBeInstanceOf(RequestCountError);
+    expect(asked).toEqual([]);
+  });
+
+  it.each(["session_ended", "second_factor_required"])("answers signed out when the database refused the session (%s)", async (code) => {
+    expect(await countSmallImageSent(client({ data: null, error: { code, message: SENTINEL } }), 100)).toEqual({ outcome: "signed_out" });
+  });
+
+  it.each([
+    ["an error", { data: null, error: { code: "22023", message: SENTINEL } }],
+    ["a row it can't use", { data: { allowed: true }, error: null }],
+    ["a word", { data: "counted", error: null }],
+  ])("fails, carrying nothing from the answer, on %s", async (_name, answer) => {
+    const failure = await countSmallImageSent(client(answer), 100).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(RequestCountError);
+    expect(String((failure as Error).message)).not.toContain(SENTINEL);
+  });
+
+  it("fails when the call itself throws", async () => {
+    const throwing = () => {
+      throw new Error(SENTINEL);
+    };
+    await expect(countSmallImageSent(client(throwing), 100)).rejects.toBeInstanceOf(RequestCountError);
   });
 });
 

@@ -4,7 +4,7 @@ import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, describe, expect, inject, it, vi } from "vitest";
 
 import { cleanOne } from "@/lib/worker/cleanup";
-import { cleanStoredImage } from "@/lib/worker/enrichers/image-bytes";
+import { cleanStoredImage } from "@/lib/images/image-bytes";
 import { WEBP_LOSSLESS_SAMPLE, webpChunk, webpFile } from "@/lib/worker/enrichers/image-samples";
 import { createWorkerLogger } from "@/lib/worker/log";
 import { createQueue } from "@/lib/worker/queue";

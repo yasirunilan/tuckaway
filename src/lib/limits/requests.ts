@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
 import { isSecondFactorRequired, isSessionEnded } from "@/lib/auth/session-ended";
+import { SMALL_IMAGE_STORED_MAX_BYTES, SMALL_IMAGE_STORED_MIN_BYTES } from "@/lib/images/small-size";
 
 import { dataBudgetResponse } from "./data-budget";
 
@@ -238,6 +239,28 @@ export type TakeImageRequest = (supabase: SupabaseClient, units: ImageUnits) => 
 
 /** The app's: the deployment's image limit, read for each request, then the count. */
 export const takeSessionImageRequest: TakeImageRequest = async (supabase, units) => takeImageRequest(supabase, units, requestLimitOrReport("image"));
+
+/**
+ * Count one small copy the image route sent (USE-115, decision 166), with
+ * the caller's own client: `count_small_image_sent` answers for
+ * `auth.uid()` only. It uses one of the account's sent slots of the UTC day
+ * and adds `bytes`, the copy's stored length, to its allowance and the
+ * egress estimate; it never refuses, because the file has already been
+ * read. The rate was counted by the route's first count. Throws
+ * `RequestCountError` for a length outside 30 to 61,469 bytes, without
+ * asking, and when the database gives no usable answer.
+ */
+export async function countSmallImageSent(supabase: SupabaseClient, bytes: number, timeoutMs: number = REQUEST_COUNT_TIMEOUT_MS): Promise<Extract<RequestVerdict, { outcome: "allowed" | "signed_out" }>> {
+  if (!Number.isInteger(bytes) || bytes < SMALL_IMAGE_STORED_MIN_BYTES || bytes > SMALL_IMAGE_STORED_MAX_BYTES) throw new RequestCountError();
+  const answer = await answerOf(() => supabase.rpc("count_small_image_sent", { p_bytes: bytes }).abortSignal(AbortSignal.timeout(timeoutMs)));
+  if (answer === SIGNED_OUT) return { outcome: "signed_out" };
+  // A function that returns nothing answers nothing.
+  if (answer !== null && answer !== undefined) throw new RequestCountError();
+  return { outcome: "allowed" };
+}
+
+/** What the image route is given for a small copy: count it with the caller's own client. */
+export type CountSmallImageSent = (supabase: SupabaseClient, bytes: number) => Promise<Extract<RequestVerdict, { outcome: "allowed" | "signed_out" }>>;
 
 /** Fixed words, for every caller: the app's own pages show their own. */
 export const SLOW_DOWN_MESSAGE = "Too many requests. Try again after the number of seconds in Retry-After.";

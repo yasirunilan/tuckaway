@@ -1,0 +1,820 @@
+-- Small copies of saved pictures for the home list and search (USE-115,
+-- decisions 164 to 166, threats 250 to 252).
+--
+--   * items.small_file_path: the name of the item's small copy, beside its
+--     original; set only by attach_small_image, and no API role may write it
+--   * items_touch_updated_at: attaching a small copy is not an edit
+--   * attach_small_image: records the caller's own stored small copy
+--   * items_files_app_names: a session may also store the two small names
+--   * delete_item: refuses while either small name is stored
+--   * list_orphan_files, orphan_file_owners: a recorded small copy is in use
+--   * search_sealed_items: also answers small_file_path
+--   * request_counts.month_sent_start, month_sent_bytes: the real bytes of
+--     the small copies the image route sent, kept under their own cycle
+--   * capacity_served: every account's share of the egress estimate
+--   * data_budget_used, check_capacity, capacity_keep_departed and its
+--     trigger: count those bytes too
+--   * count_small_image_sent: the image route's count of one small copy sent
+--
+-- The browser makes the small copy, at most 400 pixels on its longest side
+-- and 60 KiB (decision 164); POST /api/items/<id>/small-image checks it,
+-- keeps only the parts on the stored-copy list, seals it with the account's
+-- key under its own field (storage.items.small) and stores it with the
+-- caller's session, then calls attach_small_image (decision 165). The home
+-- list and search ask only for /api/items/<id>/image?size=small, and only
+-- for an item that records one; the route never falls back to the original.
+-- A small copy sent counts one unit of the image limit, and its stored
+-- length, not 256 KiB, in the account's allowance and the egress estimate
+-- (decision 166).
+--
+-- Rule 1: no new table. small_file_path is a column of items, which already
+-- has its non-null user_id and row-level security; the new columns of
+-- request_counts sit on the account's own image row, which no API role or
+-- the service role can reach. Rule 8: the column holds a name made from the
+-- two ids, never content; the check below allows only those two names. The
+-- file it names is sealed.
+--
+-- The app before USE-115 keeps working on this schema, so the owner pushes
+-- this migration first (README, the USE-115 upgrade note): it never names
+-- the new columns, never stores a .small. name and never calls the new
+-- functions; the replaced functions keep their names, arguments, answers
+-- and grants; the new counting terms are 0 until a small copy is sent; and
+-- search_sealed_items gains one result column, which the app's zod schema
+-- drops. The new app reads the new column and calls the new functions, so
+-- it needs this migration.
+
+-- ---------------------------------------------------------------------------
+-- items.small_file_path: the name of the item's small copy
+--
+-- One of the two names derived from the item, in its owner's folder:
+-- "<user id>/<item id>.small.jpg" or ".small.webp", and only on an image
+-- item with an original. The ids are lower-case text, as uuid::text writes
+-- them and as the app's own paths are. Sessions keep their table-wide
+-- select; no role is granted insert or update on it, so only
+-- attach_small_image, with the owner's rights, sets it.
+-- ---------------------------------------------------------------------------
+alter table public.items add column small_file_path text;
+
+alter table public.items add constraint items_small_file_path_shape check (
+  small_file_path is null or (kind = 'image' and file_path is not null and small_file_path in (
+    user_id::text || '/' || id::text || '.small.jpg', user_id::text || '/' || id::text || '.small.webp')));
+
+-- The sweep's second anti-join, as items_user_file_idx serves the first.
+create index items_user_small_file_idx on public.items (user_id, small_file_path) where small_file_path is not null;
+
+-- ---------------------------------------------------------------------------
+-- items_touch_updated_at: as in 20261204170000_initial_schema.sql, except
+-- that attaching a small copy leaves updated_at alone
+--
+-- updated_at is what the item page's correct guards against (USE-50): a
+-- small copy made while the page is open must not turn the owner's next
+-- save into "changed elsewhere". Nothing else writes small_file_path.
+-- ---------------------------------------------------------------------------
+drop trigger items_touch_updated_at on public.items;
+
+create trigger items_touch_updated_at
+  before update on public.items
+  for each row
+  when (old.small_file_path is not distinct from new.small_file_path)
+  execute function private.touch_updated_at();
+
+-- ---------------------------------------------------------------------------
+-- items_files_app_names: as in 20261208080000_orphan_files.sql, and the two
+-- names of an item's small copy
+--
+-- "<user id>/<item id>.small.<jpg|webp>": JPEG or WebP only, the two types a
+-- browser's canvas writes. Still restrictive, so it narrows the folder
+-- policy and the session guard and widens nothing. The folder policy keeps
+-- every name in the caller's own folder, and the 25 MB trigger counts the
+-- small copies with the rest.
+-- ---------------------------------------------------------------------------
+alter policy items_files_app_names on storage.objects
+  with check (
+    bucket_id <> 'items'
+    or name ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(jpg|png|webp)$'
+    or name ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.small\.(jpg|webp)$'
+  );
+
+-- ---------------------------------------------------------------------------
+-- attach_small_image: record the caller's own stored small copy
+--
+-- For auth.uid() only, on an item id and an extension, and nothing else:
+-- the name is derived here, so a caller can only ever name their own
+-- folder and their own item. Returns one of these fixed words and never
+-- raises on its input:
+--   attached   the item now records "<uid>/<item id>.small.<extension>"
+--   not_found  no such item for the caller: another account's, one deleted
+--              and one that never existed
+--   not_image  the item is a link or a note
+--   exists     the item already records a small copy (of either type)
+--   missing    no file of that name is stored
+--   invalid    an extension other than jpg or webp, or a stored file
+--              without the sealed label or outside 30 to 61,469 bytes
+--   expired    the file was stored more than 23 hours ago, the confirm's
+--              deadline, so the sweep (which lists files over 24 hours old
+--              that no item names) can never race an attach
+--
+-- 30 bytes is the smallest sealed file (29 bytes of envelope and one of
+-- picture); 61,469 is the endpoint's 61,440-byte limit sealed. The bytes
+-- themselves can't be read here: the route opens them with the caller's
+-- key and refuses anything that won't open (threat 251).
+--
+-- Locks the caller's item, as delete_item does, so an attach and a delete
+-- of the same item take turns. The owner's rights: it reads storage.objects
+-- and writes a column no role may write.
+-- ---------------------------------------------------------------------------
+create function public.attach_small_image(p_item_id uuid, p_extension text)
+returns text
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_uid   uuid := auth.uid();
+  v_kind  text;
+  v_file  text;
+  v_small text;
+  v_name  text;
+  v_label text;
+  v_bytes bigint;
+  v_made  timestamptz;
+begin
+  if v_uid is null or p_item_id is null then
+    return 'not_found';
+  end if;
+  if p_extension is null or p_extension not in ('jpg', 'webp') then
+    return 'invalid';
+  end if;
+
+  select i.kind, i.file_path, i.small_file_path into v_kind, v_file, v_small
+    from public.items i
+   where i.id = p_item_id and i.user_id = v_uid
+     for update;
+  if not found then
+    return 'not_found';
+  end if;
+  if v_kind <> 'image' or v_file is null then
+    return 'not_image';
+  end if;
+  if v_small is not null then
+    return 'exists';
+  end if;
+
+  v_name := v_uid::text || '/' || p_item_id::text || '.small.' || p_extension;
+  select o.metadata ->> 'mimetype', private.object_bytes(o.metadata), o.created_at
+    into v_label, v_bytes, v_made
+    from storage.objects o
+   where o.bucket_id = 'items' and o.name = v_name;
+  if not found then
+    return 'missing';
+  end if;
+  if v_label is distinct from 'application/octet-stream' or v_bytes < 30 or v_bytes > 61469 then
+    return 'invalid';
+  end if;
+  -- The clock, not the transaction's start, as the confirm's deadline.
+  if v_made is null or v_made < pg_catalog.clock_timestamp() - interval '23 hours' then
+    return 'expired';
+  end if;
+
+  update public.items i set small_file_path = v_name
+   where i.id = p_item_id and i.user_id = v_uid;
+  return 'attached';
+end;
+$$;
+
+-- The explicit revoke from public is required (see the queue migration).
+-- The service role gets nothing: it has no auth.uid().
+revoke all on function public.attach_small_image(uuid, text) from public, anon, authenticated, service_role;
+grant execute on function public.attach_small_image(uuid, text) to authenticated;
+
+-- ---------------------------------------------------------------------------
+-- delete_item: as in 20261206220000_delete_item.sql, and for an item with a
+-- stored file, `file_present` also while either of its small names is
+-- stored, attached or not
+--
+-- The app removes the original and both small names in one call first
+-- (src/lib/items/delete.ts), so this is a fault; a direct caller of the
+-- database API cannot leave a small copy behind with no item naming it. A
+-- small name stored under a link's or a note's id, which no app call
+-- makes, is left to the sweep, so it can't hold up that item's delete.
+-- ---------------------------------------------------------------------------
+create or replace function public.delete_item(p_item_id uuid)
+returns text
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_uid  uuid := auth.uid();
+  v_path text;
+begin
+  if v_uid is null or p_item_id is null then
+    return 'not_found';
+  end if;
+
+  select i.file_path into v_path
+    from public.items i
+   where i.id = p_item_id and i.user_id = v_uid
+     for update;
+  if not found then
+    return 'not_found';
+  end if;
+
+  if v_path is not null and exists (
+    select 1 from storage.objects o where o.bucket_id = 'items' and o.name in (v_path, v_uid::text || '/' || p_item_id::text || '.small.jpg', v_uid::text || '/' || p_item_id::text || '.small.webp')
+  ) then
+    return 'file_present';
+  end if;
+
+  delete from public.items i where i.id = p_item_id and i.user_id = v_uid;
+
+  insert into public.item_deletions (item_id, user_id)
+  values (p_item_id, v_uid)
+  on conflict (item_id) do nothing;
+
+  return 'deleted';
+end;
+$$;
+
+-- create or replace keeps the grants; they are repeated so this file reads
+-- alone. The explicit revoke from public is required (see the queue migration).
+revoke execute on function public.delete_item(uuid)
+  from public, anon, authenticated, service_role;
+
+grant execute on function public.delete_item(uuid)
+  to authenticated;
+
+-- ---------------------------------------------------------------------------
+-- list_orphan_files: as in 20261208090000_orphan_sweep_names.sql, and a
+-- name an item records as its small copy is in use too
+--
+-- A small copy stored and never attached, or whose item or account is gone,
+-- is listed once it is more than 24 hours old, like an upload never
+-- confirmed. attach_small_image refuses a file over 23 hours old.
+-- ---------------------------------------------------------------------------
+create or replace function public.list_orphan_files(p_user_id uuid, p_after text, p_limit integer)
+returns setof text
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_folder text;
+begin
+  if p_user_id is null or p_limit is null or p_limit < 1 or p_limit > 100 then
+    raise exception 'list_orphan_files: invalid arguments' using errcode = '22023';
+  end if;
+  v_folder := p_user_id::text || '/';
+
+  return query
+  select o.name
+    from storage.objects o
+   where o.bucket_id = 'items'
+     and o.name collate "C" >= v_folder
+     and o.name collate "C" < p_user_id::text || '0'
+     and pg_catalog.starts_with(o.name, v_folder)
+     and o.name collate "C" > coalesce(p_after, '')
+     and o.created_at < pg_catalog.clock_timestamp() - interval '24 hours'
+     and private.in_own_folder(p_user_id, o.name)
+     and not exists (
+       select 1 from public.items i
+        where i.user_id = p_user_id and i.file_path = o.name)
+     and not exists (
+       select 1 from public.items i
+        where i.user_id = p_user_id and i.small_file_path = o.name)
+   order by o.name collate "C"
+   limit p_limit;
+end;
+$$;
+
+-- ---------------------------------------------------------------------------
+-- orphan_file_owners: as in 20261209010000_deleted_account_files.sql, and a
+-- name an item records as its small copy is in use too
+-- ---------------------------------------------------------------------------
+create or replace function public.orphan_file_owners(p_limit integer)
+returns setof uuid
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+begin
+  if p_limit is null or p_limit < 1 or p_limit > 50 then
+    raise exception 'orphan_file_owners: invalid arguments' using errcode = '22023';
+  end if;
+
+  return query
+  select c.id
+    from (select o.name,
+                 o.created_at,
+                 case when pg_catalog.split_part(o.name, '/', 1)
+                           ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+                      then pg_catalog.split_part(o.name, '/', 1)::uuid
+                 end as id
+            from storage.objects o
+           where o.bucket_id = 'items'
+             and o.created_at < pg_catalog.clock_timestamp() - interval '24 hours') c
+   where c.id is not null
+     and private.in_own_folder(c.id, c.name)
+     and not exists (
+       select 1 from public.items i
+        where i.user_id = c.id and i.file_path = c.name)
+     and not exists (
+       select 1 from public.items i
+        where i.user_id = c.id and i.small_file_path = c.name)
+   group by c.id
+   order by pg_catalog.min(c.created_at), c.id
+   limit p_limit;
+end;
+$$;
+
+-- create or replace keeps the grants; they are repeated so this file reads
+-- alone. The explicit revoke from public is required (see the queue migration).
+revoke execute on function public.orphan_file_owners(integer) from public, anon, authenticated;
+revoke execute on function public.list_orphan_files(uuid, text, integer) from public, anon, authenticated;
+grant execute on function public.orphan_file_owners(integer) to service_role;
+grant execute on function public.list_orphan_files(uuid, text, integer) to service_role;
+
+-- ---------------------------------------------------------------------------
+-- search_sealed_items: as in 20261216150000_no_readable_content.sql, with
+-- small_file_path after file_path in its result, so a result row shows the
+-- small copy as a home row does. The result type changes, so the function
+-- is dropped and made again: the same arguments and body, apart from the
+-- result, the `page` step and the last select.
+-- ---------------------------------------------------------------------------
+drop function public.search_sealed_items(int4[], int4[], int4[], int4[], int4[], double precision[], text, double precision, double precision, integer);
+
+create function public.search_sealed_items(
+  p_title int4[],
+  p_about int4[],
+  p_text int4[],
+  p_note int4[],
+  p_link int4[],
+  p_embedding double precision[],
+  p_embedding_model text,
+  p_min_similarity double precision,
+  p_strong_similarity double precision,
+  p_limit integer
+)
+returns table (
+  id uuid,
+  kind text,
+  status text,
+  skip_ai boolean,
+  created_at timestamptz,
+  file_path text,
+  small_file_path text,
+  matched text[],
+  source_url_sealed bytea,
+  user_note_sealed bytea,
+  owner_title_sealed bytea,
+  title_sealed bytea
+)
+language plpgsql
+stable
+set search_path = ''
+as $$
+#variable_conflict use_column
+declare
+  v_uid     uuid := auth.uid();
+  v_limit   integer := least(greatest(coalesce(p_limit, 50), 1), 51);
+  -- null means "no meaning match is close enough"
+  v_floor   double precision := least(greatest(coalesce(p_min_similarity, 1), 0), 1);
+  -- The similarity that counts as much as holding every term. Null or NaN
+  -- means the floor + 0.15; then at least the floor + 0.01, at most 1. NaN
+  -- is sorted above every number by greatest and least, so it is caught first.
+  v_strong  double precision;
+  -- What meaning is scaled over. Never 0, even with a floor of 1.
+  v_span    double precision;
+  -- How many fingerprints each list holds, and how many terms that is.
+  v_len     integer := coalesce(pg_catalog.cardinality(p_title), -1);
+  v_n       integer := v_len / 2;
+  v_own     int4[]  := p_note || p_link;
+  v_head    int4[]  := p_title || p_about;
+  v_vector  extensions.vector;
+  v_dims    integer := 0;
+begin
+  if v_uid is null then
+    return;
+  end if;
+
+  -- The app makes at most 12 terms from a query, two fingerprints for each.
+  -- One fixed message, which quotes no value.
+  if v_len not between 0 and 24
+     or v_len % 2 <> 0
+     or pg_catalog.cardinality(p_about) is distinct from v_len
+     or pg_catalog.cardinality(p_text) is distinct from v_len
+     or pg_catalog.cardinality(p_note) is distinct from v_len
+     or pg_catalog.cardinality(p_link) is distinct from v_len
+     or pg_catalog.array_position(v_own || v_head || p_text, null) is not null
+  then
+    raise exception using errcode = '22023',
+      message = 'a search takes five lists of the same length, two fingerprints for each of at most 12 terms';
+  end if;
+
+  v_strong := case
+                when p_strong_similarity is null or p_strong_similarity = 'NaN'::double precision then v_floor + 0.15
+                else p_strong_similarity
+              end;
+  v_strong := least(greatest(v_strong, v_floor + 0.01), 1);
+  v_span := greatest(v_strong - v_floor, 0.01);
+
+  -- The query vector is used only when it can be compared: one dimension,
+  -- 1 to 4096 finite numbers that fit the stored type, and a model named.
+  if p_embedding is not null
+     and p_embedding_model is not null
+     and pg_catalog.array_ndims(p_embedding) = 1
+     and pg_catalog.cardinality(p_embedding) between 1 and 4096
+     and not exists (
+       select 1 from pg_catalog.unnest(p_embedding) as x(value)
+        where x.value is null or x.value = 'NaN'::double precision or pg_catalog.abs(x.value) > 1e30
+     )
+  then
+    begin
+      v_vector := p_embedding::extensions.vector;
+      v_dims := pg_catalog.cardinality(p_embedding);
+    exception when others then
+      -- Not re-raised and not reported: the message would hold the values.
+      v_vector := null;
+    end;
+  end if;
+
+  if v_n = 0 and v_vector is null then
+    return;
+  end if;
+
+  return query
+  with scored as materialized (
+    -- The items that hold any of the terms, with how many, how well and in
+    -- which fields.
+    select i.id, i.created_at, t.*
+      from public.items i
+      left join public.item_content ic on ic.item_id = i.id and ic.user_id = v_uid
+      cross join lateral (
+        -- The query's fingerprints that the item holds: a handful at most,
+        -- so the terms are looked for among these. `offset 0` keeps this a
+        -- step of its own: without it Postgres folds the three lists into
+        -- each place below that names one, and makes them again for every
+        -- term and field.
+        select i.own_words operator(extensions.&) v_own as own,
+               ic.head_words operator(extensions.&) v_head as head,
+               ic.text_words operator(extensions.&) p_text as body
+        offset 0
+      ) h
+      cross join lateral (
+        -- Each field's weight is the one ts_rank gave it in the readable word
+        -- search that USE-143 dropped.
+        select pg_catalog.count(*) filter (where q.title or q.about or q.body or q.note or q.link) as terms,
+               pg_catalog.sum(q.title::int * 1.0 + q.note::int * 1.0 + q.about::int * 0.4 + q.body::int * 0.2 + q.link::int * 0.1) as rank,
+               pg_catalog.bool_or(q.title) as in_title,
+               pg_catalog.bool_or(q.about) as in_about,
+               pg_catalog.bool_or(q.body) as in_body,
+               pg_catalog.bool_or(q.note) as in_note,
+               pg_catalog.bool_or(q.link) as in_link
+          from (
+            select (p_title[k] = any (h.head) or p_title[v_n + k] = any (h.head)) is true as title,
+                   (p_about[k] = any (h.head) or p_about[v_n + k] = any (h.head)) is true as about,
+                   (p_text[k] = any (h.body) or p_text[v_n + k] = any (h.body)) is true as body,
+                   (p_note[k] = any (h.own) or p_note[v_n + k] = any (h.own)) is true as note,
+                   (p_link[k] = any (h.own) or p_link[v_n + k] = any (h.own)) is true as link
+              from pg_catalog.generate_series(1, v_n) as k
+          ) q
+      ) t
+     where i.user_id = v_uid
+       and (pg_catalog.cardinality(h.own) > 0 or pg_catalog.cardinality(h.head) > 0 or pg_catalog.cardinality(h.body) > 0)
+  ),
+  keyword as (
+    -- Items holding more of the terms come first, then the better rank.
+    select s.id, s.terms, s.rank
+      from scored s
+     order by s.terms desc, s.rank desc, s.created_at desc, s.id desc
+     limit 100
+  ),
+  semantic as (
+    -- An exact scan over the caller's vectors of this model and size. The
+    -- size filter means the distance operator never sees two lengths.
+    select n.item_id as id,
+           1 - n.distance as similarity
+      from (
+        select e.item_id,
+               e.embedding operator(extensions.<=>) v_vector as distance
+          from public.item_embeddings e
+         where v_vector is not null
+           and e.user_id = v_uid
+           and e.model = p_embedding_model
+           and e.dimensions = v_dims
+         order by 2, 1
+         limit 50
+      ) n
+     -- Similarity is 1 - distance. A NaN distance (a zero vector) fails this.
+     where n.distance <= 1 - v_floor
+  ),
+  merged as (
+    -- One score on one absolute scale (USE-42): the share of the terms the
+    -- item holds (0 to 1), plus its similarity scaled from 0 at the floor to
+    -- 1 at the strong mark (0 to 1). Neither part depends on the other
+    -- results or on any other rows, so the best of a set of weak matches is
+    -- not lifted, and another user's items cannot move the order. With no
+    -- vector the score is the share of the terms, so the order is the
+    -- keyword order above.
+    select coalesce(k.id, s.id) as id,
+           (case when v_n > 0 then coalesce(k.terms, 0)::double precision / v_n else 0 end)
+             + (case when s.id is null then 0
+                     else least(greatest((s.similarity - v_floor) / v_span, 0), 1) end) as score,
+           coalesce(k.terms, 0) as terms,
+           s.similarity,
+           k.rank,
+           s.id is not null as by_meaning
+      from keyword k
+      full join semantic s on s.id = k.id
+  ),
+  page as (
+    select i.id, i.kind, i.status, i.skip_ai, i.created_at, i.file_path, i.small_file_path,
+           i.source_url_sealed, i.user_note_sealed,
+           ic.owner_title_sealed, ic.title_sealed,
+           w.in_title, w.in_about, w.in_body, w.in_note, w.in_link,
+           m.score, m.terms, m.similarity, m.rank, m.by_meaning
+      from merged m
+      join public.items i on i.id = m.id and i.user_id = v_uid
+      left join public.item_content ic on ic.item_id = i.id and ic.user_id = v_uid
+      left join scored w on w.id = m.id
+     -- On a tie, the item holding more of the words goes first: a word the
+     -- user typed being there is stronger evidence than a similarity.
+     order by m.score desc, m.terms desc, m.similarity desc nulls last, m.rank desc nulls last, i.created_at desc, i.id desc
+     limit v_limit
+  )
+  select p.id, p.kind, p.status,
+         p.skip_ai, p.created_at, p.file_path, p.small_file_path,
+         pg_catalog.array_remove(array[
+           case when p.in_title then 'title' end,
+           case when p.in_about then 'description' end,
+           case when p.in_body then 'text' end,
+           case when p.in_note then 'note' end,
+           case when p.in_link then 'link' end,
+           case when p.by_meaning then 'meaning' end
+         ], null),
+         p.source_url_sealed,
+         -- Only a note's note can be a row's title. The database cannot cut
+         -- a sealed note, so it is sent whole, and only for notes.
+         case when p.kind = 'note' then p.user_note_sealed end,
+         p.owner_title_sealed, p.title_sealed
+    from page p
+   order by p.score desc, p.terms desc, p.similarity desc nulls last, p.rank desc nulls last, p.created_at desc, p.id desc;
+end;
+$$;
+
+revoke execute on function public.search_sealed_items(int4[], int4[], int4[], int4[], int4[], double precision[], text, double precision, double precision, integer)
+  from public, anon, authenticated, service_role;
+grant execute on function public.search_sealed_items(int4[], int4[], int4[], int4[], int4[], double precision[], text, double precision, double precision, integer)
+  to authenticated;
+
+-- ---------------------------------------------------------------------------
+-- request_counts: the real bytes of the small copies sent
+--
+-- On the image kind's row only, beside month_units: month_sent_bytes is the
+-- stored, sealed length of each small copy the image route sent in the
+-- cycle that starts on month_sent_start. Their own cycle, so neither
+-- count_image_sent nor count_file_read has to change: each starts again on
+-- its own at a new cycle, and an earlier one (the owner moved cycle_day
+-- back) keeps adding, as month_units does.
+-- ---------------------------------------------------------------------------
+alter table private.request_counts
+  add column month_sent_start date,
+  add column month_sent_bytes bigint check (month_sent_bytes >= 0),
+  add constraint request_counts_sent_bytes_pair check ((month_sent_start is null) = (month_sent_bytes is null));
+
+-- ---------------------------------------------------------------------------
+-- capacity_served: every account's image bytes in the egress estimate for
+-- the cycle that starts on `p_cycle`
+--
+-- The image route's units of replies that carried an original, at 256 KiB
+-- each, plus the real bytes of the small copies it sent, each from a row
+-- whose count is of this cycle. Made in numeric, so it never overflows.
+-- Read without a lock. check_capacity's own sum before USE-115, with the
+-- small copies' bytes added; no role is granted it.
+-- ---------------------------------------------------------------------------
+create function private.capacity_served(p_cycle date)
+returns numeric
+language sql
+stable
+set search_path = ''
+as $$
+  select coalesce(pg_catalog.sum(case when r.month_start >= p_cycle then r.month_units::numeric * 262144 else 0 end), 0)
+       + coalesce(pg_catalog.sum(case when r.month_sent_start >= p_cycle then r.month_sent_bytes::numeric else 0 end), 0)
+    from private.request_counts r
+   where r.kind = 'image'
+$$;
+revoke all on function private.capacity_served(date) from public, anon, authenticated, service_role;
+
+-- ---------------------------------------------------------------------------
+-- data_budget_used: as in 20261217110000_data_budget.sql, plus the real
+-- bytes of the small copies sent to the account in the cycle
+--
+-- Each part is taken only when its own cycle is this one: an account whose
+-- pictures this cycle were all small copies has a month_start from an
+-- earlier cycle, and its small copies still count.
+-- ---------------------------------------------------------------------------
+create or replace function private.data_budget_used(p_user_id uuid, p_cycle date)
+returns bigint
+language sql
+stable
+set search_path = ''
+as $$
+  select coalesce((
+    select least((case when r.month_start >= p_cycle then r.month_units::numeric * 262144 + coalesce(r.month_read_bytes, 0) else 0 end)
+                 + (case when r.month_sent_start >= p_cycle then r.month_sent_bytes::numeric else 0 end), 9000000000000000)::bigint
+      from private.request_counts r
+     where r.user_id = p_user_id and r.kind = 'image'
+  ), 0)
+$$;
+revoke all on function private.data_budget_used(uuid, date) from public, anon, authenticated, service_role;
+
+-- ---------------------------------------------------------------------------
+-- check_capacity: as in 20261218100000_sign_in_emails_sweep.sql, with the
+-- image route's share made by capacity_served, so the small copies' real
+-- bytes are in the egress estimate
+-- ---------------------------------------------------------------------------
+create or replace function public.check_capacity(
+  p_share integer,
+  p_db_limit bigint,
+  p_storage_limit bigint,
+  p_egress_limit bigint,
+  p_other_percent integer
+)
+returns table (db_percent integer, storage_percent integer, egress_percent integer, closed boolean)
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_cycle     date;
+  v_db        bigint;
+  v_storage   bigint;
+  v_served    numeric;
+  v_counted   numeric;
+  v_egress    bigint;
+  v_over      text;
+  v_closed    boolean;
+begin
+  if p_share is null or p_share < 50 or p_share > 95
+     or p_db_limit is null or p_db_limit < 1
+     or p_storage_limit is null or p_storage_limit < 1
+     or p_egress_limit is null or p_egress_limit < 1
+     or p_other_percent is null or p_other_percent < 0 or p_other_percent > 100 then
+    raise exception 'check_capacity: invalid arguments' using errcode = '22023';
+  end if;
+
+  -- USE-99: sign-in email records older than 40 days.
+  begin
+    delete from private.sign_in_emails
+     where ctid in (select e.ctid
+                      from private.sign_in_emails e
+                     where e.sent_at < pg_catalog.now() - interval '40 days'
+                     order by e.sent_at
+                     limit 1000
+                       for update skip locked);
+  exception when others then
+    null;
+  end;
+
+  v_cycle := private.capacity_count_start((pg_catalog.now() at time zone 'utc')::date);
+  if v_cycle is null then
+    raise exception 'check_capacity: no capacity row' using errcode = 'P0002';
+  end if;
+
+  select coalesce(pg_catalog.sum(pg_catalog.pg_database_size(d.oid)), 0)::bigint into v_db
+    from pg_catalog.pg_database d
+   where pg_catalog.has_database_privilege(d.oid, 'CONNECT');
+
+  select coalesce(pg_catalog.sum(private.object_bytes(o.metadata)), 0)::bigint into v_storage
+    from storage.objects o;
+
+  -- USE-115: the units of originals sent, and the small copies' real bytes.
+  v_served := private.capacity_served(v_cycle);
+
+  select case when c.counted_cycle_start >= v_cycle then c.counted_cycle_bytes else 0 end::numeric into v_counted
+    from private.capacity c where c.id for update;
+
+  v_egress := least(pg_catalog.ceil((v_served + coalesce(v_counted, 0)) * (100 + p_other_percent) / 100), 9000000000000000000)::bigint;
+
+  if v_db::numeric * 100 >= p_share::numeric * p_db_limit then
+    v_over := 'database';
+  elsif v_storage::numeric * 100 >= p_share::numeric * p_storage_limit then
+    v_over := 'storage';
+  elsif v_egress::numeric * 100 >= p_share::numeric * p_egress_limit then
+    v_over := 'egress';
+  end if;
+
+  update private.capacity c set
+    checked_at    = pg_catalog.now(),
+    db_bytes      = v_db,
+    storage_bytes = v_storage,
+    egress_bytes  = v_egress,
+    closed_at     = coalesce(c.closed_at, case when v_over is null then null else pg_catalog.now() end),
+    closed_for    = coalesce(c.closed_for, v_over)
+   where c.id
+  returning c.closed_at is not null into v_closed;
+
+  db_percent      := least(pg_catalog.floor(v_db::numeric * 100 / p_db_limit), 2147483647)::integer;
+  storage_percent := least(pg_catalog.floor(v_storage::numeric * 100 / p_storage_limit), 2147483647)::integer;
+  egress_percent  := least(pg_catalog.floor(v_egress::numeric * 100 / p_egress_limit), 2147483647)::integer;
+  closed          := v_closed;
+  return next;
+end
+$$;
+
+-- create or replace keeps the grants; stated again so this file alone shows them.
+revoke all on function public.check_capacity(integer, bigint, bigint, bigint, integer) from public, anon, authenticated, service_role;
+grant execute on function public.check_capacity(integer, bigint, bigint, bigint, integer) to service_role;
+
+-- ---------------------------------------------------------------------------
+-- capacity_keep_departed: as in 20261216170000_capacity.sql, and a deleted
+-- account's small copies' bytes stay counted too, unless they belong to a
+-- past cycle. The trigger also fires for a row with only those bytes.
+-- ---------------------------------------------------------------------------
+create or replace function private.capacity_keep_departed()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  perform private.capacity_add_counted(old.month_units::numeric * 262144, old.month_start);
+  perform private.capacity_add_counted(old.month_sent_bytes::numeric, old.month_sent_start);
+  return null;
+end
+$$;
+revoke all on function private.capacity_keep_departed() from public, anon, authenticated, service_role;
+
+drop trigger request_counts_capacity_keep on private.request_counts;
+
+create trigger request_counts_capacity_keep
+  after delete on private.request_counts
+  for each row
+  when (old.kind = 'image' and (old.month_units > 0 or old.month_sent_bytes > 0))
+  execute function private.capacity_keep_departed();
+
+-- ---------------------------------------------------------------------------
+-- count_small_image_sent: count one small copy the image route sent
+--
+-- For auth.uid() only. `p_bytes` is the small copy's stored, sealed length,
+-- 30 to 61,469; the route counts it after its first count let the request
+-- in and before it takes a byte of the file. It uses one of the account's
+-- capacity_image_units_per_day() sent slots of the UTC day (sent_day_units,
+-- shared with count_image_sent), and adds the bytes to month_sent_bytes;
+-- past the day's last slot it counts nothing, so a signed-in person who
+-- calls it straight adds at most 400 × 61,469 bytes, about 25 MB, a day to
+-- their own allowance and the shared estimate. The rate was counted by the
+-- route's first count. It never refuses: the file has already been read.
+--
+-- Makes the image row if there is none, and locks that row only: never the
+-- capacity row, so a picture request never waits for check_capacity.
+-- ---------------------------------------------------------------------------
+create function public.count_small_image_sent(p_bytes integer)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_user     uuid := auth.uid();
+  v_today    date := (pg_catalog.now() at time zone 'utc')::date;
+  v_cycle    date;
+  v_sent_day date;
+  v_sent     integer;
+begin
+  if v_user is null then
+    raise exception 'count_small_image_sent needs a signed-in account' using errcode = '42501';
+  end if;
+  if p_bytes is null or p_bytes < 30 or p_bytes > 61469 then
+    raise exception 'bytes must be from 30 to 61469' using errcode = '22023';
+  end if;
+  v_cycle := coalesce(private.capacity_count_start(v_today), private.capacity_cycle_start(v_today, 1::smallint));
+
+  insert into private.request_counts (user_id, kind, minute_start, minute_count, day, day_count, month_start, month_units, month_read_bytes)
+  values (v_user, 'image', pg_catalog.now(), 0, v_today, 0, v_cycle, 0, 0)
+  on conflict (user_id, kind) do nothing;
+
+  select r.sent_day, r.sent_day_units into v_sent_day, v_sent
+    from private.request_counts r
+   where r.user_id = v_user and r.kind = 'image'
+     for update;
+  if not found then
+    return;
+  end if;
+  if v_sent_day = v_today and v_sent >= private.capacity_image_units_per_day() then
+    return;
+  end if;
+
+  update private.request_counts c set
+    sent_day         = v_today,
+    sent_day_units   = (case when c.sent_day = v_today then c.sent_day_units else 0 end) + 1,
+    month_sent_start = greatest(coalesce(c.month_sent_start, v_cycle), v_cycle),
+    month_sent_bytes = case when c.month_sent_start is null or c.month_sent_start < v_cycle then p_bytes
+                            else least(c.month_sent_bytes::numeric + p_bytes, 9000000000000000)::bigint end
+   where c.user_id = v_user and c.kind = 'image';
+end
+$$;
+revoke all on function public.count_small_image_sent(integer) from public, anon, authenticated, service_role;
+grant execute on function public.count_small_image_sent(integer) to authenticated;

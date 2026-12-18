@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { A, B, FILE, REFUSED_PATHS } from "../../../tests/storage-path-cases";
+import { A, B, FILE, REFUSED_PATHS, REFUSED_SMALL_PATHS, SMALL } from "../../../tests/storage-path-cases";
 import { checkedEtag, readOwnImage, type ReadOwnImageInput } from "./read-own-image";
 
 const STORAGE = "http://127.0.0.1:54321";
@@ -105,6 +105,24 @@ describe("readOwnImage (USE-130, USE-133)", () => {
     const { fetcher, seen } = answering(() => file());
     expect(await readOwnImage(input(fetcher, { path }))).toBe("refused");
     expect(seen).toEqual([]);
+  });
+
+  // USE-115: a small copy's own name is read too, still only in the caller's own folder.
+  it("reads an app-made small copy in the caller's own folder, as it reads a picture", async () => {
+    const { fetcher, seen } = answering(() => file());
+    expect(await readOwnImage(input(fetcher, { path: `${A}/${SMALL}` }))).toMatchObject({ status: 200, length: 4 });
+    expect(seen[0].url).toBe(`${STORAGE}/storage/v1/object/authenticated/items/${A}/${SMALL}`);
+  });
+
+  it.each(REFUSED_SMALL_PATHS.filter(([name]) => name !== "the original's name"))("asks storage nothing, nor reads the key, when a small copy's path is %s", async (_name, path) => {
+    const read: string[] = [];
+    const env = new Proxy(ENV, {
+      get: (target, name: string) => (read.push(name), target[name as keyof typeof ENV]),
+    });
+    const { fetcher, seen } = answering(() => file());
+    expect(await readOwnImage(input(fetcher, { path, env }))).toBe("refused");
+    expect(seen).toEqual([]);
+    expect(read).toEqual([]);
   });
 
   it("asks storage nothing for another user's file, or a name the app does not give", async () => {

@@ -5,7 +5,8 @@ import { cookieSessionEnded, signInIfEnded } from "@/lib/auth/session-live";
 import { readOwnBudgetStatus, type BudgetStatus } from "@/lib/budget/status";
 import { readImportBacklog, type ImportBacklog } from "@/lib/import/backlog";
 import { readDataBudget, type DataBudget } from "@/lib/limits/data-budget";
-import { takeSessionImageRequest, takeSessionRequest } from "@/lib/limits/requests";
+import { readMyLimits } from "@/lib/limits/read";
+import { countSmallImageSent, takeSessionImageRequest, takeSessionRequest } from "@/lib/limits/requests";
 import { readSkipAiByDefault } from "@/lib/settings/read";
 import type { SkipAiValue } from "@/lib/settings/version";
 import { readOwnImage } from "@/lib/storage/read-own-image";
@@ -18,6 +19,7 @@ import type { ItemsDeps } from "./handlers";
 import type { ImageDeps } from "./image-handler";
 import { ItemsBackendError, listItems } from "./list";
 import { isUnreadable, readKeyOnce } from "./sealed-read";
+import { attachSmallWithSession, storeSmallWithSession, type SmallImageDeps } from "./small-image-handler";
 import type { ItemsPage } from "./summary";
 
 /** What the items route runs with in the app. The user's own client, never the service key. */
@@ -102,9 +104,31 @@ export const itemDetailDeps: ItemDetailDeps = { ...itemsDeps, now: Date.now };
 export const imageDeps: ImageDeps = {
   authenticate: itemsDeps.authenticate,
   takeImage: takeSessionImageRequest,
+  countSmallSent: countSmallImageSent,
   readImage: (who, path, ifNoneMatch) => readOwnImage({ storageUrl: supabaseEnv().url, userId: who.userId, path, ifNoneMatch }),
   // With the session's own client, never made: the same reader every read of sealed content uses.
   accountKey: (who) => readKeyOnce(who.supabase, who.userId)(),
+  log: itemsDeps.log,
+  now: Date.now,
+  sessionEnded: cookieSessionEnded,
+};
+
+/**
+ * What the small copy's endpoint runs with in the app (USE-115): the
+ * session's own client for every step, the count, the item, the key, the
+ * store and the attach. The service key is not used on this path.
+ */
+export const smallImageDeps: SmallImageDeps = {
+  authenticate: itemsDeps.authenticate,
+  takeRequest: takeSessionRequest,
+  // With the session's own client, never made.
+  accountKey: (who) => readKeyOnce(who.supabase, who.userId)(),
+  storeSmall: (who, path, sealed) =>
+    storeSmallWithSession(who.supabase, path, sealed, async () => {
+      const limits = await readMyLimits(who.supabase);
+      return limits?.filesBytes == null || limits.filesBytesMax == null ? null : limits.filesBytesMax - limits.filesBytes;
+    }),
+  attachSmall: (who, itemId, extension) => attachSmallWithSession(who.supabase, itemId, extension),
   log: itemsDeps.log,
   now: Date.now,
   sessionEnded: cookieSessionEnded,

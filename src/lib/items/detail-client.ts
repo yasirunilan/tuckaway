@@ -80,8 +80,10 @@ export function toDetail(value: unknown): ItemDetail | null {
   let image: ItemDetail["image"] = null;
   if (item.image !== null) {
     if (typeof item.image !== "object") return null;
-    // A picture is loaded only from its own item's image route.
-    image = { url: safeImageRoute((item.image as { url?: unknown }).url, item.id) };
+    const given = item.image as { url?: unknown; small?: unknown };
+    // A picture is loaded only from its own item's image route. Whether it
+    // has a small copy (USE-115) is kept only when the reply says it plainly.
+    image = { url: safeImageRoute(given.url, item.id), ...(typeof given.small === "boolean" ? { small: given.small } : {}) };
   }
   if (item.unreadable === true) {
     // An item whose content can't be read (USE-136) keeps nothing of its

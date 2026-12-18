@@ -21,7 +21,7 @@ import {
   webpChunk,
   webpExtendedHeader,
   webpFile,
-} from "./image-samples";
+} from "@/lib/worker/enrichers/image-samples";
 
 const SENTINEL = "PRIVATE-SENTINEL-51.5007N-0.1246W";
 const latin1 = (data: Uint8Array) => Buffer.from(data).toString("latin1");

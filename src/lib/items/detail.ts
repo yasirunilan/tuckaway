@@ -42,7 +42,7 @@ const contentSchema = z.object({
 // row is read through the caller's own session like the item, so row-level
 // security decides that it exists; the item can only name its owner's token.
 const COLUMNS =
-  "id, kind, status, source_url_sealed, final_url_sealed, user_note_sealed, skip_ai, created_at, file_path, " +
+  "id, kind, status, source_url_sealed, final_url_sealed, user_note_sealed, skip_ai, created_at, file_path, small_file_path, " +
   "item_content(title_sealed, summary_sealed, tags_sealed, extracted_text_sealed, owner_title_sealed, owner_tags_added_sealed, owner_tags_removed_sealed, updated_at, owner_changed_at), " +
   "capture_tokens(label)";
 
@@ -61,6 +61,8 @@ const rowSchema = z.object({
   skip_ai: z.boolean(),
   created_at: z.string().refine((value) => toCursorTime(value) !== null),
   file_path: z.string().nullable(),
+  // The picture's small copy (USE-115). Absent only in rows made up by unit tests.
+  small_file_path: z.string().nullish(),
   // One object or a list of at most one, depending on how the database API reads the relationship.
   item_content: z.union([contentSchema, z.array(contentSchema)]).nullable(),
   // Null when a session saved the item, or when the token has been deleted.
@@ -104,6 +106,8 @@ export type ReadableItem = {
   skip_ai: boolean;
   created_at: string;
   file_path: string | null;
+  /** The picture's small copy (USE-115). Absent only in items made up by unit tests. */
+  small_file_path?: string | null;
   item_content: OpenedContent | OpenedContent[] | null;
   capture_tokens?: Token | Token[] | null;
   source_url_sealed?: never;
@@ -142,8 +146,11 @@ export type ItemDetail = {
   /**
    * Image items only. `url` is the item's own image route (USE-130), or null
    * when the item has no file in the owner's folder. Never a storage link.
+   * `small` (USE-115): whether the item has a small copy for the home list.
+   * When it is false the page makes one from the picture it shows; left out
+   * (an older reply, or one made up by a unit test), the page makes none.
    */
-  image: { url: string | null } | null;
+  image: { url: string | null; small?: boolean } | null;
   /**
    * Its saved content can't be read (USE-136): the page shows one fixed
    * state, its kind and date, and Delete. Every field of content is then
@@ -207,20 +214,32 @@ export async function loadItem(supabase: SupabaseClient, userId: string, id: unk
   return row ?? null;
 }
 
-const refSchema = z.object({ id: z.string().refine(isUuid), kind: z.enum(["link", "image", "note"]), file_path: z.string().nullable() });
+const refSchema = z.object({
+  id: z.string().refine(isUuid),
+  kind: z.enum(["link", "image", "note"]),
+  file_path: z.string().nullable(),
+  // The picture's small copy (USE-115). Absent only in rows made up by unit tests.
+  small_file_path: z.string().nullish(),
+});
 
-/** What delete and the image route need of an item, and nothing of its content. */
+/** What delete, the image route and the small copy's endpoint need of an item, and nothing of its content. */
 export type ItemRef = z.infer<typeof refSchema>;
 
 /**
  * The item with `id`, if the caller owns it, as `loadItem` finds it, but
- * only its id, kind and file path: delete and the image route never open
- * content, so they work on an item that can't be read (USE-136), and a
- * thumbnail does not read the whole page text.
+ * only its id, kind and two file paths: delete, the image route and the
+ * small copy's endpoint never open content, so they work on an item that
+ * can't be read (USE-136), and a thumbnail does not read the whole page text.
  */
 export async function loadItemRef(supabase: SupabaseClient, userId: string, id: unknown, timeoutMs: number = BACKEND_TIMEOUT_MS): Promise<ItemRef | null> {
   if (!isUuid(id)) return null;
-  const { data, error } = await supabase.from("items").select("id, kind, file_path").eq("id", id).eq("user_id", userId).limit(1).abortSignal(AbortSignal.timeout(timeoutMs));
+  const { data, error } = await supabase
+    .from("items")
+    .select("id, kind, file_path, small_file_path")
+    .eq("id", id)
+    .eq("user_id", userId)
+    .limit(1)
+    .abortSignal(AbortSignal.timeout(timeoutMs));
   // The error is dropped, not passed on: it can quote a row.
   if (error) throw new ItemsBackendError();
   const parsed = z.array(refSchema).max(1).safeParse(data);
@@ -287,6 +306,7 @@ export async function openItem(row: StoredItem, key: ReadKey, writeLine: (line: 
     skip_ai: row.skip_ai,
     created_at: row.created_at,
     file_path: row.file_path,
+    small_file_path: row.small_file_path ?? null,
     item_content:
       content === null
         ? null
@@ -369,7 +389,8 @@ export function toItemDetail(row: ReadableItem, userId: string | null = null): I
     tags: tags.filter((tag) => tag !== ""),
     text: text === null ? null : takeCodePoints(text, TEXT_START_CODE_POINTS),
     tokenLabel: tokenLabelOf(row),
-    image: row.kind === "image" ? { url: userId === null ? null : imageUrlOf(userId, row) } : null,
+    // `small` says only whether a small copy is recorded, never its name.
+    image: row.kind === "image" ? { url: userId === null ? null : imageUrlOf(userId, row), small: typeof row.small_file_path === "string" } : null,
     unreadable: false,
   };
 }

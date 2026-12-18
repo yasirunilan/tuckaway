@@ -1,6 +1,6 @@
 import "server-only";
 
-import { isOwnImagePath } from "@/lib/storage-path";
+import { isOwnImagePath, isOwnSmallImagePath } from "@/lib/storage-path";
 import { serviceStorageHeaders } from "@/lib/supabase/service";
 
 // The only module that reads a stored picture's bytes for a browser (USE-130,
@@ -13,10 +13,12 @@ import { serviceStorageHeaders } from "@/lib/supabase/service";
 //   - the image route has counted the request (`take_image_request`) and read
 //     the item with the caller's own session, under row-level security, and
 //     the path is that item's recorded file;
-//   - `isOwnImagePath` here, before the key is read or storage is asked: an
-//     app-made picture directly in the signed-in caller's own folder;
-//   - the file is sealed with the caller's account key for that item
-//     (USE-140), so another account's or item's file won't open.
+//   - `isOwnImagePath` or `isOwnSmallImagePath` here, before the key is read
+//     or storage is asked: an app-made picture, or its small copy (USE-115),
+//     directly in the signed-in caller's own folder;
+//   - the file is sealed with the caller's account key for that item and
+//     its own field (USE-140, USE-115), so another account's or item's file,
+//     or an original read as a small copy, won't open.
 //
 // With no service key (a preview deployment), the read fails: it never falls
 // back to the session.
@@ -71,7 +73,7 @@ export type ReadOwnImageInput = {
 
 /** Read one of the signed-in caller's own pictures, with the service key. Never throws. */
 export async function readOwnImage(input: ReadOwnImageInput): Promise<OwnImage> {
-  if (!isOwnImagePath(input.userId, input.path)) return "refused";
+  if (!isOwnImagePath(input.userId, input.path) && !isOwnSmallImagePath(input.userId, input.path)) return "refused";
   let base: URL;
   try {
     base = new URL(input.storageUrl);
