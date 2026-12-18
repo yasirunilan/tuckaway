@@ -6,7 +6,7 @@ Tuckaway is a private, open-source app for the things you want to keep: links, s
 
 ## Status
 
-Early development. The foundations are built: the data model with per-user access rules, the tests that prove users cannot reach each other's data, the AI adapter, and sign-in. Saving works: a capture endpoint for a signed-in session or a capture token, a background worker that describes notes, links and images, a home screen that lists what is saved, adds to it and searches it, a page for one saved item where its title and tags can be corrected, and a settings page that creates and revokes capture tokens. AI spending stops at a daily ceiling per user (Phase 2); a ceiling for the whole deployment is planned (USE-100). Someone who knows the owner's address cannot keep the owner from signing in by asking for codes (Phase 2; the hosted settings are in "On a hosted Supabase project"). The app installs from Chrome and appears in Android's share sheet (checked in desktop Chrome only; the phone check is on the post-deploy list). Deploying on free plans (Vercel Hobby and Supabase Free) is written down below and the code for it is in place, but it has not yet been tried on a live address. Checked once against a live model (Claude Haiku 5.5 and text-embedding-3-small through Vercel AI Gateway, 5 December 2026) on a local database. That check found that a long page in a script such as Sinhala and a screenshot full of text lost their descriptions, and that some billed tokens were not counted. The fixes were checked once against the same live model on the same day: the long Sinhala page ended ready with a title, summary, tags, page text and a vector from one describe and one embed request (5.1 s), the text-dense screenshot ended ready with a real description and about 12,700 characters of its text from one cut request that was kept (14.3 s, against 43 s and the placeholder title before), the gateway accepted the setting that switches reasoning off and reported 0 reasoning tokens on the 2 requests where that was recorded, the model kept the field order in the 2 replies whose key order was recorded, and the app's token counters equalled the gateway's numbers exactly (compared in total for the first of two runs and request by request for the second). Still unverified: an embedding refused by a live model and the shorter second embed request, the short second describe request, a hosted database, any other provider or model, a provider that answers "too many requests", and memory during a real call. The describe request was checked again with the same model and gateway on 7 December 2026, after saved content was kept apart from the app's instructions (USE-40), for $0.0119530 over two runs. Titles and summaries came in the item's own language, Sinhala included, with every tag in English, and none of six made-up hostile items was obeyed. Stored images now lose their location, time and device details in the background, whatever saved them, and an export holds clean copies only (USE-58). Each account now gets its own content key the first time it saves, stored only wrapped with a main key that the database never sees (USE-134). Since USE-137 every new item's link, note and description, and the owner's own title and tags for it, are stored encrypted with that key, whichever way the item was saved. Since USE-140 so is every new saved image, and the person who saved it sees it as before, through the app. Since USE-139 each item's search-by-meaning vector is stored scrambled with that key, and search scrambles its query the same way, so it finds the same items as before. That hides the vectors but is weaker than encryption: it still shows which of one account's items are alike. From the push of USE-143's migration on, no readable copy of saved content is left in the database's tables or storage: the readable columns and the database's word index are gone, and the image bucket takes only encrypted files. Before that push the owner deletes the items saved before encryption was complete, and the migration refuses to run while any readable value is left (see "USE-143" under "Upgrade notes" for the steps and for when it reached the hosted project). `docs/ARCHITECTURE.md` has the exact state.
+Early development. The foundations are built: the data model with per-user access rules, the tests that prove users cannot reach each other's data, the AI adapter, and sign-in. Saving works: a capture endpoint for a signed-in session or a capture token, a background worker that describes notes, links and images, a home screen that lists what is saved, adds to it and searches it, a page for one saved item where its title and tags can be corrected, and a settings page that creates and revokes capture tokens. AI spending stops at a daily ceiling per user (Phase 2); a ceiling for the whole deployment is planned (USE-100). Someone who knows the owner's address cannot keep the owner from signing in by asking for codes (Phase 2; the hosted settings are in "On a hosted Supabase project"). The app installs from Chrome and appears in Android's share sheet (checked in desktop Chrome only; the phone check is on the post-deploy list). Deploying on free plans (Vercel Hobby and Supabase Free) is written down below and the code for it is in place, but it has not yet been tried on a live address. Checked once against a live model (Claude Haiku 5.5 and text-embedding-3-small through Vercel AI Gateway, 5 December 2026) on a local database. That check found that a long page in a script such as Sinhala and a screenshot full of text lost their descriptions, and that some billed tokens were not counted. The fixes were checked once against the same live model on the same day: the long Sinhala page ended ready with a title, summary, tags, page text and a vector from one describe and one embed request (5.1 s), the text-dense screenshot ended ready with a real description and about 12,700 characters of its text from one cut request that was kept (14.3 s, against 43 s and the placeholder title before), the gateway accepted the setting that switches reasoning off and reported 0 reasoning tokens on the 2 requests where that was recorded, the model kept the field order in the 2 replies whose key order was recorded, and the app's token counters equalled the gateway's numbers exactly (compared in total for the first of two runs and request by request for the second). Still unverified: an embedding refused by a live model and the shorter second embed request, the short second describe request, a hosted database, any other provider or model, a provider that answers "too many requests", and memory during a real call. The describe request was checked again with the same model and gateway on 7 December 2026, after saved content was kept apart from the app's instructions (USE-40), for $0.0119530 over two runs. Titles and summaries came in the item's own language, Sinhala included, with every tag in English, and none of six made-up hostile items was obeyed. Stored images now lose their location, time and device details in the background, whatever saved them, and an export holds clean copies only (USE-58). Each account now gets its own content key the first time it saves, stored only wrapped with a main key that the database never sees (USE-134). Since USE-137 every new item's link, note and description, and the owner's own title and tags for it, are stored encrypted with that key, whichever way the item was saved. Since USE-140 so is every new saved image, and the person who saved it sees it as before, through the app. Since USE-139 each item's search-by-meaning vector is stored scrambled with that key, and search scrambles its query the same way, so it finds the same items as before. That makes the vectors hard to undo without the key, but not proof against a statistical attack, and is weaker than encryption: it still shows which of one account's items are alike. From the push of USE-143's migration on, no readable copy of saved content is left in the database's tables or storage: the readable columns and the database's word index are gone, and the image bucket takes only encrypted files. Before that push the owner deletes the items saved before encryption was complete, and the migration refuses to run while any readable value is left (see "USE-143" under "Upgrade notes" for the steps and for when it reached the hosted project). `docs/ARCHITECTURE.md` has the exact state.
 
 ## Principles
 
@@ -948,7 +948,7 @@ Do these after the first deployment and after any change to the settings. Use on
     ```
     It shows counts and codes only, never a path. After the runs that follow a deployment, every row should be `done`, or `failed` with a code for a file that cannot be cleaned (`not_an_image`, `clean_unverified`, `file_missing`, and since USE-140 `unreadable` for a picture saved before it that was still waiting); such a file stays as it was saved and an export leaves it out. Rows that stay `queued` or `failed` with another code are worth a look in the worker's logs (`"event":"image_cleanup"`). Then check the hosted storage's switch to the clean copy, which was tested only on the local stack: save a made-up photo that carries a location (a picture you drew, with a location added by a photo editor) with a capture token, since the app's own pages redraw a picture before upload. Before its clean-up runs, open Storage > `items` in the dashboard, select the file and copy a signed URL. Once its row is `done`, download that same URL: a photo viewer should show no location on it. Write down whether it did.
 13. **No second code within a minute, and a new code replaces the old one** (USE-31 and USE-119, threat 36). At least a minute after the last code you asked for (steps 6 and 11), open `https://<app>` in a private window and ask for a code. Within the minute, ask again for the same address from a second private window or on your phone. No second email should arrive. Once the minute is over, ask again: a second email should arrive. In the second window, the code from the first email should now get "That code is wrong or has expired.", and the code from the second email should sign you in. If a second email arrives within the minute, or the first code still works after the second arrived, the settings are not set: run `pnpm hosted:auth <project ref>` again, and check "Minimum interval between emails" in the SMTP settings.
-14. **A password reset carries a working code.** Run this before Supabase's CAPTCHA is on (step 6 of "The security check (USE-103)"): once it is on, the request below is refused with `{"code":400,"error_code":"captcha_failed",…}`, which is right, and step 30 checks that instead. A minute after step 13, ask Supabase directly for a password reset for your address:
+14. **A password reset carries a working code.** Run this before Supabase's CAPTCHA is on (step 6 of "The security check (USE-103)"): once it is on, the request below is refused with `{"code":400,"error_code":"captcha_failed",…}`, which is right, and health check 32 checks that instead. A minute after step 13, ask Supabase directly for a password reset for your address:
     ```sh
     curl -s -X POST "https://<project ref>.supabase.co/auth/v1/recover" \
       -H "apikey: <publishable key>" -H "Content-Type: application/json" -d '{"email": "<your address>"}'
@@ -1277,21 +1277,19 @@ The migration is `20261217100000_image_reads_through_the_app.sql`. It adds one s
 
 ### USE-104: new sign-ups can't use up the day's sign-in emails, so existing users always get their code
 
-**Push first, from the pull request's branch, then merge.** The migration is `20261216180000_sign_in_emails.sql`. Push it only once USE-105's `20261216160000_delete_account.sql` and USE-108's `20261216170000_capacity.sql` are both on the hosted project: the branch holds them, so the push then lists this one alone. Pushing before the merge is safe: the app on `main` now, USE-105 and USE-108 included, reads the three new answers as "Sign-ups are closed", and nothing else in it calls what the migration adds or changes. The migration keeps USE-108's latch: while it is set, `sign_up_state()` still answers `closed`. Nothing is opened by it, and there is nothing to delete first and no Vercel or Supabase setting to change: `pnpm hosted:auth` already keeps the 20 emails an hour.
+**The owner applied `20261216180000_sign_in_emails.sql` to the hosted project on 17 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. It goes after USE-105's `20261216160000_delete_account.sql` and USE-108's `20261216170000_capacity.sql`. Applying it before you deploy this version is safe: the app before it, USE-105 and USE-108 included, reads the three new answers as "Sign-ups are closed", and nothing else in it calls what the migration adds or changes. The migration keeps USE-108's latch: while it is set, `sign_up_state()` still answers `closed`. Nothing is opened by it, and there is nothing to delete first and no Vercel or Supabase setting to change: `pnpm hosted:auth` already keeps the 20 emails an hour.
 
-1. **Push only when the pull request says its branch is up to date with `main`,** from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
+1. **Apply it** from `main`, from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
    ```sh
-   git fetch origin && git switch --detach origin/use-104-sign-up-email-limits && pnpm install && pnpm exec supabase db push --remote
-   git switch main && pnpm install
+   git fetch origin && git switch --detach origin/main && pnpm install && pnpm exec supabase db push --remote
+   git switch main && git pull && pnpm install
    ```
-   It asks for the database password and should list exactly one migration to apply, `20261216180000_sign_in_emails.sql`. Then answer yes.
-   - If it lists any other migration, answer no and tell the team. USE-105's or USE-108's migration in the list means that issue's push has not been done yet, and it goes first, from `main`.
-   - If it stops with `Remote migration versions not found in local migrations directory`, the branch lacks a migration the hosted project has. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on the hosted project as reverted. Tell the team.
-   - If it stops with anything else, tell the team.
-2. **Until this pull request merges, push nothing from `main`.** The hosted project then holds a migration that `main` lacks, so `db push` from `main` stops with the same message.
-3. **Check it took,** in the SQL Editor: `select public.sign_up_state();` should give `open`, or `closed` while USE-108's latch is set (`select closed_at from private.capacity;` then shows a time), or `full` at 30 accounts; the app's own switch keeps sign-ups closed whichever it is. `select * from private.sign_up_email_limits();` should give one row, `10`, `50`, `2400`. Tell the team it is applied; the team merges, and Vercel deploys within a few minutes. Until the deploy, the app running now reads the three new answers as "Sign-ups are closed", which is safe.
-4. **In Resend's dashboard,** note when its daily and monthly counts start again, and tell the team if it isn't 00:00 UTC and the 1st.
-5. **After the push,** run the trigger check under "On a hosted Supabase project", which now lists seven rows, `count_sign_in_email` among them.
+   `pnpm exec supabase db push --remote` asks for the database password and lists the migrations your project lacks, `20261216180000_sign_in_emails.sql` among them. If it lists any other, answer no, do what that migration's own note in this section asks before it is applied, then run both lines again and answer yes. From `main` today it lists every later migration too, each with its own note in this section: take those notes oldest first. USE-105's or USE-108's migration in the list means that issue's note goes first.
+
+   If it stops with `Remote migration versions not found in local migrations directory`, your checkout lacks a migration your project has, such as one pushed from a branch. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on your project as reverted. Get a checkout that holds that migration first.
+2. **Check it took,** in the SQL Editor: `select public.sign_up_state();` should give `open`, or `closed` while USE-108's latch is set (`select closed_at from private.capacity;` then shows a time), or `full` at 30 accounts; the app's own switch keeps sign-ups closed whichever it is. `select * from private.sign_up_email_limits();` should give one row, `10`, `50`, `2400`. Then deploy this version. Until the deploy, the app running before it reads the three new answers as "Sign-ups are closed", which is safe.
+3. **In Resend's dashboard,** note when its daily and monthly counts start again, and tell the team if it isn't 00:00 UTC and the 1st.
+4. **After the push,** run the trigger check under "On a hosted Supabase project", which now lists seven rows, `count_sign_in_email` among them.
 
 - **What changes now.** Nothing anyone sees while sign-ups are closed. Every sign-in email is counted, with no address, and the create-account step will say "Sign-ups are full for now" when new accounts have used their share. To change the share, see "Opening and closing sign-ups".
 
@@ -1431,50 +1429,48 @@ The migration is `20261216160000_delete_account.sql`. It adds `public.delete_own
    - `old_search_gone`: `true`;
    - `filenodes`: every number different from query A's.
 
+   The owner's first `VACUUM FULL` run on 16 December 2026 didn't rewrite the tables: the file numbers were unchanged, and this comparison is what caught it. So don't skip it.
+
    Then run health check 29: `select title from item_content limit 1` must answer `column "title" does not exist`. Save a link, a note and a picture, and find each by a word and by meaning (health checks 25, 26 and 27). In the Storage browser, open the picture's file: it shows only bytes. Any other result: tell the team.
 
    Last, the coordinator writes below when the hosted provider's backups from before the push were made and when they age out: until then they hold readable copies, which the app can't reach (threat 237).
 
-   - Backups from before the push: not yet recorded.
+   - Backups from before the push: none. The owner checked Database → Backups on 16 December 2026 (Free plan), and Tuckaway's own backup (USE-47) was not running yet.
 
 ### USE-106: a new person can create an account with an email code, and sign-ups stay closed until you open them
 
-**Only the owner applies `20261216100000_sign_ups.sql` to the hosted project, from the pull request's branch before the merge.** Nothing is opened by it: sign-ups stay closed until `SIGN_UPS=open` is set on Vercel (USE-113). There is nothing to delete first, and no Vercel setting to change.
+**The owner applied `20261216100000_sign_ups.sql` to the hosted project on 16 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. Apply it before you deploy this version. Nothing is opened by it: sign-ups stay closed until `SIGN_UPS=open` is set on Vercel (USE-113). There is nothing to delete first, and no Vercel setting to change.
 
-1. **Push only when the pull request says its branch is up to date with `main`,** from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
+1. **Apply it** from `main`, from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
    ```sh
-   git fetch origin && git switch --detach origin/use-106-sign-up && pnpm install && pnpm exec supabase db push --remote
-   git switch main && pnpm install
+   git fetch origin && git switch --detach origin/main && pnpm install && pnpm exec supabase db push --remote
+   git switch main && git pull && pnpm install
    ```
-   It asks for the database password and should list exactly one migration to apply, `20261216100000_sign_ups.sql`. Then answer yes.
-   - If it lists any other migration, answer no and tell the team.
-   - If it stops with `Remote migration versions not found in local migrations directory`, the branch lacks a migration the hosted project has. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on the hosted project as reverted. Tell the team.
-   - If it stops with anything else, tell the team.
-2. **Until this pull request merges, push nothing from `main`.** The hosted project then holds a migration that `main` lacks, so `db push` from `main` stops with the same message.
-3. **Tell the team it is applied.** The team merges the pull request, and Vercel deploys it within a few minutes.
-4. **After the deploy,** run health check 28 and the trigger check under "On a hosted Supabase project", which now lists six rows. Leave "Allow new users to sign up" Off in Supabase, for good.
+   `pnpm exec supabase db push --remote` asks for the database password and lists the migrations your project lacks, `20261216100000_sign_ups.sql` among them. If it lists any other, answer no, do what that migration's own note in this section asks before it is applied, then run both lines again and answer yes. From `main` today it lists every later migration too, each with its own note in this section: take those notes oldest first.
+
+   If it stops with `Remote migration versions not found in local migrations directory`, your checkout lacks a migration your project has, such as one pushed from a branch. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on your project as reverted. Get a checkout that holds that migration first.
+2. **Then deploy this version.**
+3. **After the deploy,** run health check 28 and the trigger check under "On a hosted Supabase project", which now lists six rows. Leave "Allow new users to sign up" Off in Supabase, for good.
 
 - **What changes now.** The sign-in page's quiet line reads "Private by default. Nobody else using Tuckaway can see what you save." Nothing else on it changes while sign-ups are closed. `/sign-in/create` exists and says "Sign-ups are closed". The scheduled run also looks for sign-ups nobody claimed, and finds none.
 - **The SQL Editor step to change a limit now has four numbers** (`accounts_max` added). The three-number version fails once this is applied.
 
 ### USE-140: saved images are stored encrypted, and still show, export and get described as today
 
-**Only the owner applies `20261216090000_sealed_images.sql` to the hosted project, from the pull request's branch before the merge.** It lets the `items` bucket take the label every encrypted file is stored with, and adds the function the worker's image clean-up reads its account's key with. It first checks that the bucket keeps no earlier versions of a file, and stops if it does: the coordinator checked that on 16 Dec 2026, and hosted storage answered `DISABLED` (off). There is nothing to delete first, and no Vercel setting to change.
+**The owner applied `20261216090000_sealed_images.sql` to the hosted project on 16 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. Apply it before you deploy this version. It lets the `items` bucket take the label every encrypted file is stored with, and adds the function the worker's image clean-up reads its account's key with. It first checks that the bucket keeps no earlier versions of a file, and stops if it does: the coordinator checked that on 16 Dec 2026, and hosted storage answered `DISABLED` (off). There is nothing to delete first, and no Vercel setting to change.
 
-1. **Push only when the pull request says its branch is up to date with `main`,** from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
+1. **Apply it** from `main`, from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
    ```sh
-   git fetch origin && git switch --detach origin/use-140-sealed-images && pnpm install && pnpm exec supabase db push --remote
-   git switch main && pnpm install
+   git fetch origin && git switch --detach origin/main && pnpm install && pnpm exec supabase db push --remote
+   git switch main && git pull && pnpm install
    ```
-   It asks for the database password and should list exactly one migration to apply, `20261216090000_sealed_images.sql`. Then answer yes.
-   - If it lists any other migration, answer no and tell the team.
-   - If it stops with `Remote migration versions not found in local migrations directory`, the branch lacks a migration the hosted project has. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on the hosted project as reverted. Tell the team.
+   `pnpm exec supabase db push --remote` asks for the database password and lists the migrations your project lacks, `20261216090000_sealed_images.sql` among them. If it lists any other, answer no, do what that migration's own note in this section asks before it is applied, then run both lines again and answer yes. From `main` today it lists every later migration too, each with its own note in this section: take those notes oldest first.
    - If it stops with `the items bucket keeps earlier versions of files`, nothing was applied. Leave the bucket as it is and tell the team.
-   - If it stops with anything else, tell the team.
-2. **Until this pull request merges, push nothing from `main`.** The hosted project then holds a migration that `main` lacks, so `db push` from `main` stops with the same message.
-3. **Tell the team it is applied.** The team merges the pull request, and Vercel deploys it within a few minutes. The app as it is now keeps working after the push. If the app were merged first, every image save would fail until the push.
-4. **During the deploy,** an image whose upload and save are answered by different versions fails once with "start again"; trying again works. Save nothing in those two minutes.
-5. **After the deploy,** run health check 27.
+
+   If it stops with `Remote migration versions not found in local migrations directory`, your checkout lacks a migration your project has, such as one pushed from a branch. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on your project as reverted. Get a checkout that holds that migration first.
+2. **Then deploy this version.** The app before it keeps working after the push. If the app were deployed first, every image save would fail until the push.
+3. **During the deploy,** an image whose upload and save are answered by different versions fails once with "start again"; trying again works. Save nothing in those two minutes.
+4. **After the deploy,** run health check 27.
 
 Pictures saved before this show "This item can't be shown" on their page, are left out of an export (listed in `missing.json`), and are not described again; their row on home shows the kind's icon. The owner accepted this on 11 Dec 2026; USE-143 deletes them. A browser that showed one before the deploy can keep showing it from its own cache until that is cleared. From here on, fix forward: an older version of the app can't describe or clean the images saved since.
 
@@ -1491,45 +1487,41 @@ Pictures saved before this show "This item can't be shown" on their page, are le
 
 ### USE-137, part 2: links and notes are stored encrypted, whichever way they are saved
 
-**Only the owner applies `20261212090000_sealed_notes_and_links.sql` to the hosted project, from the pull request's branch before the merge.** There is nothing to delete first, and no Vercel setting to change.
+**The owner applied `20261212090000_sealed_notes_and_links.sql` to the hosted project on 12 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. Apply it before you deploy this version. There is nothing to delete first, and no Vercel setting to change.
 
-1. **Push only when the pull request says its branch is up to date with `main`,** from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
+1. **Apply it** from `main`, from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
    ```sh
-   git fetch origin && git switch --detach origin/use-137-sealed-notes-and-links && pnpm install && pnpm exec supabase db push --remote
-   git switch main && pnpm install
+   git fetch origin && git switch --detach origin/main && pnpm install && pnpm exec supabase db push --remote
+   git switch main && git pull && pnpm install
    ```
-   It asks for the database password and should list exactly one migration to apply, `20261212090000_sealed_notes_and_links.sql`. Then answer yes.
-   - If it lists any other migration, answer no and tell the team.
-   - If it stops with `Remote migration versions not found in local migrations directory`, the branch lacks a migration the hosted project has. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on the hosted project as reverted. Tell the team.
-   - If it stops with anything else, tell the team.
-2. **Until this pull request merges, push nothing from `main`.** The hosted project then holds a migration that `main` lacks, so `db push` from `main` stops with the same message.
-3. **Tell the team it is applied.** The team merges the pull request, and Vercel deploys it within a few minutes. Until then saving with a capture token fails; saving in the app works.
-4. **Two minutes after the deploy,** run health check 25. Save nothing in those two minutes: the last run of the old version could fail to describe it.
+   `pnpm exec supabase db push --remote` asks for the database password and lists the migrations your project lacks, `20261212090000_sealed_notes_and_links.sql` among them. If it lists any other, answer no, do what that migration's own note in this section asks before it is applied, then run both lines again and answer yes. From `main` today it lists every later migration too, each with its own note in this section: take those notes oldest first.
+
+   If it stops with `Remote migration versions not found in local migrations directory`, your checkout lacks a migration your project has, such as one pushed from a branch. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on your project as reverted. Get a checkout that holds that migration first.
+2. **Then deploy this version.** Until the deploy, saving with a capture token fails; saving in the app works.
+3. **Two minutes after the deploy,** run health check 25. Save nothing in those two minutes: the last run of the old version could fail to describe it.
 
 From here on, fix forward: an older version of the app can't describe the items saved since. A note saved before this with "Don't analyze" on is still not found by its words.
 
 ### USE-137, part 1: descriptions, final links and corrections are stored encrypted, and search uses fingerprints
 
-**Done: the owner applied both on 12 Dec 2026.** Kept for the record. **Only the owner applies these two migrations to the hosted project, from the pull request's branch before the merge:** `20261211110000_search_fingerprints.sql` (USE-138) and `20261211120000_sealed_descriptions.sql`. The first turns on `intarray`, which comes with Postgres and needs no setting. **From this version on, losing both copies of the main key loses saved content for good.**
+**The owner applied `20261211110000_search_fingerprints.sql` (USE-138) and `20261211120000_sealed_descriptions.sql` to the hosted project on 12 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. Apply both before you deploy this version. The first turns on `intarray`, which comes with Postgres and needs no setting. **From this version on, losing both copies of the main key loses saved content for good.**
 
 1. **Check both offline copies of the main key** with `pnpm content-key:check` ("The content key"). Each must print `match`.
-2. **Delete every saved item in the app, then save nothing until step 6.** In SQL Editor, this should show `0`:
+2. **Delete every saved item in the app, then save nothing until step 5.** In SQL Editor, this should show `0`:
    ```sql
    select count(*) from public.item_content;
    ```
-3. **Push only when the pull request says its branch is up to date with `main`,** from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
+3. **Apply both** from `main`, from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
    ```sh
-   git fetch origin && git switch --detach origin/use-137-sealed-descriptions && pnpm install && pnpm exec supabase db push --remote
-   git switch main && pnpm install
+   git fetch origin && git switch --detach origin/main && pnpm install && pnpm exec supabase db push --remote
+   git switch main && git pull && pnpm install
    ```
-   It asks for the database password and should list exactly the two files above. Then answer yes.
-   - If it lists any other migration, answer no and tell the team.
-   - If it stops with `item_content is not empty`, an item was described meanwhile. Delete it and run both lines again: it now lists only the second file.
-   - If it stops with `Remote migration versions not found in local migrations directory`, the branch lacks a migration the hosted project has. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on the hosted project as reverted. Tell the team.
-   - If it stops with anything else, tell the team.
-4. **Until this pull request merges, push nothing from `main`.** The hosted project then holds migrations that `main` lacks, so `db push` from `main` stops with the same message.
-5. **Tell the team it is applied.** The team merges the pull request, and Vercel deploys it within a few minutes. Until then corrections fail and items wait to be described.
-6. **After the deploy,** run health check 25 (since part 2, it also checks the note itself).
+   `pnpm exec supabase db push --remote` asks for the database password and lists the migrations your project lacks, `20261211120000_sealed_descriptions.sql` among them. If it lists any other, answer no, do what that migration's own note in this section asks before it is applied, then run both lines again and answer yes. From `main` today it lists every later migration too, each with its own note in this section: take those notes oldest first.
+   - If it stops with `item_content is not empty`, an item was described meanwhile. Delete it and run both lines again: it no longer lists the first file.
+
+   If it stops with `Remote migration versions not found in local migrations directory`, your checkout lacks a migration your project has, such as one pushed from a branch. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on your project as reverted. Get a checkout that holds that migration first.
+4. **Then deploy this version.** Until the deploy, corrections fail and items wait to be described.
+5. **After the deploy,** run health check 25 (since part 2, it also checks the note itself).
 
 From here on, fix forward: an older version of the app can't describe or correct items.
 
@@ -1541,25 +1533,23 @@ Nothing to do on its own: its migration, `20261211110000_search_fingerprints.sql
 
 ### USE-136: every screen reads encrypted items, and shows "This item can't be shown" when one won't decrypt
 
-**Only the owner applies `20261211105000_sealed_content_columns.sql` to the hosted project, from the pull request's branch before the merge.** The two migrations before it, `20261211090000_canonical_key_ids.sql` (USE-153, below) and `20261211100000_search_words_stand_ins.sql` (USE-157, below), were applied there on 11 Dec 2026, so this is the only one the push should list. It adds an empty encrypted twin beside each column of saved content, with checks on its shape, and rebuilds `search_items` to return them (see "Reading sealed content" in docs/ARCHITECTURE.md, section 6). Nothing is encrypted yet (USE-137). The new app reads columns the old schema doesn't have, so a merge before the push would make home, search and items answer errors until the push: push first. No Vercel setting is needed.
+**The owner applied `20261211105000_sealed_content_columns.sql` to the hosted project on 11 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. The migration adds an empty encrypted twin beside each column of saved content, with checks on its shape, and rebuilds `search_items` to return them (see "Reading sealed content" in docs/ARCHITECTURE.md, section 6). Nothing is encrypted by it (USE-137 does that). The new app reads columns the old schema doesn't have, so a deploy before the push would make home, search and items answer errors until the push: push first. No Vercel setting is needed.
 
-1. **Push only when the pull request says its branch is up to date with `main`.** The branch must hold every migration the hosted project has, so the team merges `main` into it before asking you.
-2. **Apply it** from the pull request's branch, without changing your own checkout, from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
+1. **If you have not applied USE-153's and USE-157's migrations, do step 1 of each of their notes first.** Their `20261211090000_canonical_key_ids.sql` (USE-153, below) and `20261211100000_search_words_stand_ins.sql` (USE-157, below) go before this one, and the push in the next step applies them too.
+2. **Apply it** from `main`, from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
    ```sh
-   git fetch origin && git switch --detach origin/use-136-sealed-reads && pnpm install && pnpm exec supabase db push --remote
-   git switch main && pnpm install
+   git fetch origin && git switch --detach origin/main && pnpm install && pnpm exec supabase db push --remote
+   git switch main && git pull && pnpm install
    ```
-   `pnpm exec supabase db push --remote` asks for the database password and should list exactly one migration to apply, `20261211105000_sealed_content_columns.sql`. Then answer yes. The running app is not affected: the migration adds empty columns and checks, and `search_items` keeps what that app reads. Each new check reads its table once under a lock: milliseconds at today's size.
-   - If it lists any other migration, answer no and tell the team.
-   - If it stops with `Remote migration versions not found in local migrations directory`, the branch lacks a migration the hosted project has. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on the hosted project as reverted. Tell the team.
+   `pnpm exec supabase db push --remote` asks for the database password and lists the migrations your project lacks, `20261211105000_sealed_content_columns.sql` among them. If it lists any other, answer no, do what that migration's own note in this section asks before it is applied, then run both lines again and answer yes. From `main` today it lists this migration and every later one, each with its own note in this section: take those notes oldest first. This migration alone doesn't affect the running app: it adds empty columns and checks, and `search_items` keeps what that app reads. Each new check reads its table once under a lock: milliseconds at today's size.
+
+   If it stops with `Remote migration versions not found in local migrations directory`, your checkout lacks a migration your project has, such as one pushed from a branch. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on your project as reverted. Get a checkout that holds that migration first.
 3. **Check it** in SQL Editor. It should show `11`:
    ```sql
    select count(*) as sealed_columns from information_schema.columns
     where table_schema = 'public' and table_name in ('items', 'item_content') and column_name like '%\_sealed';
    ```
-4. **Until this pull request merges, push nothing from `main`.** The hosted project then holds a migration that `main` lacks, so `db push` from `main` stops with the same message. If another note asks you to push in that time, tell the team.
-5. **Tell the team it is applied.** The team merges the pull request, and Vercel deploys it within a few minutes.
-6. **After the deploy,** open home and one item, search for a word you know is saved, and start an export and cancel it. Everything shows as before, since nothing is encrypted yet. If a tab was already on the export page, reload it first: a page loaded before the deploy refuses the new records, and its export stops with an error.
+4. **After you deploy this version,** open home and one item, search for a word you know is saved, and start an export and cancel it. Everything shows as before. If a tab was already on the export page, reload it first: a page loaded before the deploy refuses the new records, and its export stops with an error.
 
 ### USE-157: the slowest known text's search words take a quarter of the time
 
@@ -1606,9 +1596,10 @@ Nothing to do on its own: its migration, `20261211110000_search_fingerprints.sql
    select count(*) as items, coalesce(sum(char_length(extracted_text)), 0) as text_characters from public.item_content;
    ```
    On a laptop's local stack, 1,000 items with 20,000 characters of page text each took 2.1 s to 3.4 s in different runs; expect perhaps two to three times that on the hosted project. Apply it at a quiet moment.
-2. **Apply it** from the pull request's branch, without changing your own checkout, from the repository's folder on your computer:
+2. **Apply it** from the pull request's branch, without changing your own checkout, from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`, also when the push stops early (a wrong password, a network error, or answering no):
    ```sh
-   git fetch origin && git switch --detach origin/use-145-bounded-search-words && pnpm install && pnpm exec supabase db push --remote && git switch main && pnpm install
+   git fetch origin && git switch --detach origin/use-145-bounded-search-words && pnpm install && pnpm exec supabase db push --remote
+   git switch main && pnpm install
    ```
    `pnpm exec supabase db push --remote` asks for the database password and should list one migration to apply, `20261210110000_bounded_search_words.sql` (if it lists earlier ones too, they were never applied: stop and tell the team); answer yes. Then tell the team it is applied.
 3. **Run health check 22** if you have not run it since USE-135: the break characters rest on the same character tables, so its fingerprint should equal the local one.

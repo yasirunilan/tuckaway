@@ -193,4 +193,12 @@ describe("what is said when the image allowance ends an export (USE-166)", () =>
     expect(finishedAnnouncement(4, 0, 1770)).toBe("Export finished. 4 images couldn't be included. 1,770 images weren't exported: your image allowance for this month is reached.");
     expect(finishedAnnouncement(0, 0, 1)).toBe("Export finished. 1 image wasn't exported: your image allowance for this month is reached.");
   });
+
+  it("tells a reader of README.txt why missing.json names those images, without USE-58's word for a failure", () => {
+    const flat = README_TEXT.replace(/\s+/g, " ");
+    expect(flat).toContain(
+      "When the image allowance ends an export early, the last part's missing.json also names the images that weren't downloaded because of it, including those planned for the parts that weren't built.",
+    );
+    expect(flat).not.toContain("the images it couldn't download");
+  });
 });

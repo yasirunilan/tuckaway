@@ -263,6 +263,8 @@ describe("the space for images (USE-101)", () => {
     expect(limitRows({ ...LIMITS, filesBytes: MAX, filesBytesMax: MAX })[2].value).toBe("Full: 25.0 MB of 25 MB");
     expect(limitRows({ ...LIMITS, filesBytes: Math.floor(31.47 * MIB), filesBytesMax: MAX })[2].value).toBe("Full: 31.4 MB of 25 MB");
     expect(limitRows({ ...LIMITS, filesBytes: 0, filesBytesMax: MAX })[2].value).toBe("0 MB of 25 MB");
+    // It starts the row, so it takes a capital there, as the image allowance's row does.
+    expect(limitRows({ ...LIMITS, filesBytes: 1, filesBytesMax: MAX })[2].value).toBe("Under 0.1 MB of 25 MB");
     expect(limitRows(LIMITS)).toHaveLength(2);
     expect(SPACE_LINE).toBe("Space for images counts images still uploading or not yet saved. Links and notes don't use it. Deleting an image frees its space at once.");
   });

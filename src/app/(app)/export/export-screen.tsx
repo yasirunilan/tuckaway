@@ -1030,6 +1030,8 @@ export function PlanReady({ plan, onStart, now }: { plan: ExportPlan; onStart(wi
   // The one early warning (USE-166, 10b): the images may not all fit in what is left.
   const needed = fits && budget && !budget.reached && plan.images > 0 ? allowanceNeeded(plan) : 0;
   const mayNotFit = budget && needed > 0 && needed > budget.budgetBytes - budget.usedBytes ? exportMayNotFit(budget.budgetBytes - budget.usedBytes, needed) : null;
+  // While the image allowance is reached too, pictures don't keep loading in the app, so the weekly notice drops that reason.
+  const weeklyReason = budget?.reached ? "" : ", so pictures keep loading in the app for the rest of the month";
   return (
     <>
       <Rows
@@ -1105,7 +1107,7 @@ export function PlanReady({ plan, onStart, now }: { plan: ExportPlan; onStart(wi
               <p className="mt-1 text-meta text-muted">
                 {cap === 0
                   ? "This Tuckaway is set not to export images."
-                  : `You can export up to ${n(cap)} images in 7 days, so pictures keep loading in the app for the rest of the month. ${n(left)} ${left === 1 ? "is" : "are"} left this week, and your library has ${n(plan.images)}.`}
+                  : `You can export up to ${n(cap)} images in 7 days${weeklyReason}. ${n(left)} ${left === 1 ? "is" : "are"} left this week, and your library has ${n(plan.images)}.`}
               </p>
             </div>
           </div>

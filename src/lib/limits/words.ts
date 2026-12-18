@@ -221,7 +221,9 @@ export function limitRows(limits: MyLimits): { label: string; value: string }[] 
   ];
   if (limits.filesBytes !== null && limits.filesBytesMax !== null) {
     const spaceValue = `${usedMb(limits.filesBytes)} of ${limitMb(limits.filesBytesMax)}`;
-    rows.push({ label: "Space for images", value: limits.filesBytes >= limits.filesBytesMax ? `Full: ${spaceValue}` : spaceValue });
+    // The value starts the row, so "under 0.1 MB" takes a capital there, as "Under 1 MB of 300 MB" does in the next row.
+    const startsRow = spaceValue.charAt(0).toUpperCase() + spaceValue.slice(1);
+    rows.push({ label: "Space for images", value: limits.filesBytes >= limits.filesBytesMax ? `Full: ${spaceValue}` : startsRow });
   }
   return rows;
 }

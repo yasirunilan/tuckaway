@@ -87,6 +87,16 @@ describe("before starting, with the allowance reached (10a)", () => {
     const words = text(ready(later));
     expect(words).toContain("You can export up to 200 images in 7 days");
     expect(words).not.toContain("image allowance of");
+    // Pictures don't keep loading while the allowance is reached, so line 2 doesn't say they do.
+    expect(words).toContain("You can export up to 200 images in 7 days. 1 is left this week, and your library has 2.");
+    expect(words).not.toContain("keep loading");
+    const many = plan({ images: 300, dataBudget: reached, imageAllowance: { left: 150, fullExportFrom: "2027-01-30", cap: 200, today: "2027-01-20", week: [] } });
+    expect(text(ready(many))).toContain("You can export up to 200 images in 7 days. 150 are left this week, and your library has 300.");
+    // With the allowance not reached, the weekly notice keeps its reason.
+    const weeklyOnly = plan({ images: 300, imageAllowance: { left: 150, fullExportFrom: "2027-01-30", cap: 200, today: "2027-01-20", week: [] } });
+    expect(text(ready(weeklyOnly))).toContain(
+      "You can export up to 200 images in 7 days, so pictures keep loading in the app for the rest of the month. 150 are left this week, and your library has 300.",
+    );
     // Images not exported here at all, or never within a week: the weekly words stand.
     expect(imagesHeld(plan({ dataBudget: reached, imageAllowance: { left: 0, fullExportFrom: null, cap: 0, today: "2027-01-20", week: [] } }), NOW)?.kind).toBe("weekly");
     expect(imagesHeld(plan({ dataBudget: reached, imageAllowance: { left: 1, fullExportFrom: null, cap: 200, today: "2027-01-20", week: [] } }), NOW)?.kind).toBe("weekly");
