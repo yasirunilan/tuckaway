@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { ACCOUNT_TABLES, type CopyBlock, EXCLUDED_TABLES, ITEM_TABLES, openBackupDatabase, type BackupDatabase } from "@/lib/worker/backup/dump";
 import { payloadText } from "@/lib/worker/backup/objects";
 
-import { ACCOUNT_OBJECT_TABLES, ITEM_OBJECT_TABLES, loadRows, parsePayload } from "../../scripts/backup-restore.mjs";
+import { ACCOUNT_OBJECT_TABLES, brokenRule, ITEM_OBJECT_TABLES, loadRows, parsePayload } from "../../scripts/backup-restore.mjs";
 import { admin, anon, createUserWithData, deleteAccount, parkQueuedJobs, type TestUser } from "./helpers";
 
 // USE-47: the daily backup's side of the database (decisions 151 to 157,
@@ -158,6 +158,20 @@ describe("the backup role", () => {
       select n.nspname as schema, p.proname as name from pg_proc p join pg_namespace n on n.oid = p.pronamespace
        where n.nspname in ('public', 'backup') and has_function_privilege(${ROLE}, p.oid, 'execute') order by 1, 2`;
     expect(functions.map((row) => `${row.schema}.${row.name}`)).toEqual(BACKUP_FUNCTIONS.map((name) => `backup.${name}`));
+  });
+
+  it("may run no function with its owner's rights in public or private, and in backup only the backup's own", async () => {
+    // There are such functions, for the app's roles and the worker: none is this role's.
+    const [{ n }] = await sql`
+      select count(*)::int as n from pg_proc p join pg_namespace n on n.oid = p.pronamespace where p.prosecdef and n.nspname in ('public', 'private')`;
+    expect(n).toBeGreaterThan(10);
+    const runs = await sql`
+      select n.nspname as schema, p.proname as name from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+       where p.prosecdef and n.nspname in ('public', 'private', 'backup') and has_function_privilege(${ROLE}, p.oid, 'execute') order by 1, 2`;
+    expect(runs.filter((row) => row.schema !== "backup")).toEqual([]);
+    // A positive case: it does run the backup's.
+    expect(runs.map((row) => row.name)).toEqual(expect.arrayContaining(["accounts", "auth_user"]));
+    for (const row of runs) expect(BACKUP_FUNCTIONS).toContain(row.name);
   });
 
   it("is the only role that can use the schema backup or run its functions, each with a pinned search path", async () => {
@@ -360,6 +374,31 @@ describe("as the backup role", () => {
     expect((await sql`select count(*)::int as n from public.item_deletions where user_id = ${a!.id}`)[0].n).toBe(1);
   });
 
+  it("still cannot write to any public table with read-only turned off in its own session (threat 141)", async () => {
+    const tables = await sql`
+      select c.relname as name, (select a.attname from pg_attribute a where a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped order by a.attnum limit 1) as column
+        from pg_class c join pg_namespace n on n.oid = c.relnamespace
+       where n.nspname = 'public' and c.relkind in ('r', 'p') order by 1`;
+    expect(tables.length).toBeGreaterThan(10);
+    // Read-only is only the role's default: its session can turn it off.
+    await direct!.unsafe("set default_transaction_read_only = off");
+    try {
+      const [{ setting }] = await direct!`select current_setting('transaction_read_only') as setting`;
+      expect(setting).toBe("off");
+      // A positive case: it still reads.
+      const [{ n }] = await direct!`select count(*)::int as n from public.items where user_id = ${a!.id}`;
+      expect(n).toBe(2);
+      for (const { name, column } of tables) {
+        const table = `public."${name}"`;
+        for (const statement of [`insert into ${table} default values`, `update ${table} set "${column}" = "${column}" where false`, `delete from ${table} where false`]) {
+          await expect(direct!.unsafe(statement), statement).rejects.toMatchObject({ code: "42501" });
+        }
+      }
+    } finally {
+      await direct!.unsafe("reset default_transaction_read_only");
+    }
+  });
+
   it("fails, rather than reads nothing, when row-level security would hide rows (threat 141)", async () => {
     // The job turns row-level security off in each transaction. With BYPASSRLS that reads every row ...
     const [{ n }] = await direct!.begin("read only", async (tx) => {
@@ -395,65 +434,79 @@ describe("as the backup role", () => {
     expect((await reader!.accounts()).map((account) => account.userId)).not.toContain(gone.id);
   });
 
-  it("gives the restore tool rows it loads back as they were, its devices' tokens revoked", async () => {
-    // Read as a run would, written into an object's text and parsed by the restore tool.
-    const read = await reader!.readAccount(a!.id, (found) => ({ account: true, items: [...found.items.keys()] }));
-    const prepared = {
+  const TABLES = [...Object.keys(ACCOUNT_OBJECT_TABLES), ...Object.keys(ITEM_OBJECT_TABLES)];
+
+  /** One account's rows read as a run would, written into objects' text and parsed by the restore tool. */
+  async function prepare(user: TestUser) {
+    const read = await reader!.readAccount(user.id, (found) => ({ account: true, items: [...found.items.keys()] }));
+    return {
       accounts: [
         {
-          user: a!.id,
+          user: user.id,
           blocks: parsePayload(payloadText(read.account!), ACCOUNT_OBJECT_TABLES),
           items: [...read.itemBlocks].map(([id, blocks]) => ({ id, blocks: parsePayload(payloadText(blocks), ITEM_OBJECT_TABLES) })),
         },
       ],
       bad: [],
     };
-    const tables = [...Object.keys(ACCOUNT_OBJECT_TABLES), ...Object.keys(ITEM_OBJECT_TABLES)];
-    // Every row of the account, table by table. `kept` reads the sign-in rows as the backup keeps them:
-    // codes and links blank, the verified authenticator only.
-    const rowsNow = async (tx: postgres.TransactionSql, kept: boolean) => {
-      const out: Record<string, unknown> = {};
-      for (const table of tables) {
-        const source =
-          kept && table === "auth.users" ? "backup.auth_user($1)" : kept && table === "auth.mfa_factors" ? "backup.auth_factors($1)" : table;
-        const column = table === "auth.users" ? "id" : "user_id";
-        const [row] = await tx.unsafe(
-          `select coalesce(jsonb_agg(to_jsonb(t) order by to_jsonb(t)::text), '[]'::jsonb) as rows from ${source} t where t.${column} = $1`,
-          [a!.id],
-        );
-        out[table] = row.rows;
-      }
-      return out;
-    };
+  }
+
+  /** Every row of the account, table by table. `kept` reads the sign-in rows as the backup keeps them: codes and links blank, the verified authenticator only. */
+  async function rowsNow(tx: postgres.TransactionSql, userId: string, kept: boolean) {
+    const out: Record<string, unknown[]> = {};
+    for (const table of TABLES) {
+      const source = kept && table === "auth.users" ? "backup.auth_user($1)" : kept && table === "auth.mfa_factors" ? "backup.auth_factors($1)" : table;
+      const column = table === "auth.users" ? "id" : "user_id";
+      const [row] = await tx.unsafe(`select coalesce(jsonb_agg(to_jsonb(t) order by to_jsonb(t)::text), '[]'::jsonb) as rows from ${source} t where t.${column} = $1`, [userId]);
+      out[table] = row.rows;
+    }
+    return out;
+  }
+
+  /** The account deleted, and whatever its deletion left, the item tables first. */
+  async function remove(tx: postgres.TransactionSql, userId: string) {
+    await tx`delete from auth.users where id = ${userId}`;
+    for (const table of TABLES.filter((name) => name.startsWith("public.")).reverse()) await tx.unsafe(`delete from ${table} where user_id = $1`, [userId]);
+    expect(Object.values(await rowsNow(tx, userId, false)).every((rows) => rows.length === 0)).toBe(true);
+  }
+
+  /** The target's columns, as the restore tool reads them. */
+  async function columnsOf(tx: postgres.TransactionSql) {
+    const columns = new Map<string, string[]>();
+    for (const row of await tx`
+      select n.nspname || '.' || c.relname as "table", a.attname as "column"
+        from pg_attribute a join pg_class c on c.oid = a.attrelid join pg_namespace n on n.oid = c.relnamespace
+       where n.nspname in ('auth', 'public') and a.attnum > 0 and not a.attisdropped and a.attgenerated = ''`) {
+      columns.set(row.table, [...(columns.get(row.table) ?? []), row.column]);
+    }
+    return columns;
+  }
+
+  // The tool's two transactions, each a savepoint of the test's own.
+  const within = (tx: postgres.TransactionSql) => ({ begin: (run: (inner: postgres.TransactionSql) => Promise<unknown>) => tx.savepoint(run) });
+
+  it("gives the restore tool rows it loads back as they were, its devices' tokens revoked", async () => {
+    const prepared = await prepare(a!);
+    // Rows as Supabase writes them pass the tool's checks (decision 163): an email identity, a verified authenticator.
+    expect(brokenRule(prepared.accounts[0])).toBeNull();
 
     // In one transaction, rolled back: the account deleted, loaded back, compared.
     const rollback = new Error("rollback");
     let compared = false;
     await expect(
       sql.begin(async (tx) => {
-        const before = await rowsNow(tx, true);
-        expect((before["public.items"] as unknown[]).length).toBe(2);
-        expect((before["auth.mfa_factors"] as unknown[]).length).toBe(1);
+        const before = await rowsNow(tx, a!.id, true);
+        expect(before["public.items"].length).toBe(2);
+        expect(before["auth.identities"].length).toBe(1);
+        expect(before["auth.mfa_factors"].length).toBe(1);
         expect((before["auth.users"] as { confirmation_token: string }[])[0].confirmation_token).toBe("");
 
-        await tx`delete from auth.users where id = ${a!.id}`;
-        // Whatever the account's deletion left, the item tables first.
-        for (const table of tables.filter((name) => name.startsWith("public.")).reverse()) await tx.unsafe(`delete from ${table} where user_id = $1`, [a!.id]);
-        expect(Object.values(await rowsNow(tx, false)).every((rows) => (rows as unknown[]).length === 0)).toBe(true);
-
-        const columns = new Map<string, string[]>();
-        for (const row of await tx`
-          select n.nspname || '.' || c.relname as "table", a.attname as "column"
-            from pg_attribute a join pg_class c on c.oid = a.attrelid join pg_namespace n on n.oid = c.relnamespace
-           where n.nspname in ('auth', 'public') and a.attnum > 0 and not a.attisdropped and a.attgenerated = ''`) {
-          columns.set(row.table, [...(columns.get(row.table) ?? []), row.column]);
-        }
-        // The tool's two transactions, each a savepoint of this one.
-        const counts = await loadRows({ begin: (run: (inner: postgres.TransactionSql) => Promise<unknown>) => tx.savepoint(run) }, prepared, columns);
+        await remove(tx, a!.id);
+        const counts = await loadRows(within(tx), prepared, await columnsOf(tx));
         expect(counts.tokens).toBeGreaterThan(0);
 
-        const after = await rowsNow(tx, false);
-        const unrevoked = (rows: unknown) => (rows as { revoked_at: string | null }[]).map((row) => ({ ...row, revoked_at: null }));
+        const after = await rowsNow(tx, a!.id, false);
+        const unrevoked = (rows: unknown[]) => (rows as { revoked_at: string | null }[]).map((row) => ({ ...row, revoked_at: null }));
         expect((after["public.capture_tokens"] as { revoked_at: string | null }[]).every((row) => row.revoked_at !== null)).toBe(true);
         expect({ ...after, "public.capture_tokens": unrevoked(after["public.capture_tokens"]) }).toEqual({ ...before, "public.capture_tokens": unrevoked(before["public.capture_tokens"]) });
         compared = true;
@@ -464,6 +517,55 @@ describe("as the backup role", () => {
     // Rolled back: the account is as it was.
     expect((await sql`select count(*)::int as n from public.capture_tokens where user_id = ${a!.id} and revoked_at is null`)[0].n).toBeGreaterThan(0);
     expect((await sql`select count(*)::int as n from auth.mfa_factors where user_id = ${a!.id}`)[0].n).toBe(2);
+  });
+
+  it("rolls the whole load back, naming the key, when a row points at another account's item (decision 163)", async () => {
+    const prepared = await prepare(a!);
+    // A's content row moved onto B's picture item, which has none: no item of A's has that id.
+    const content = prepared.accounts[0].items.flatMap((item) => item.blocks).find((block) => block.table === "public.item_content")!;
+    content.rows[0][content.columns.indexOf("item_id")] = b!.imageItemId;
+    // Every check before the load still passes: only the database's keys tell.
+    expect(brokenRule(prepared.accounts[0])).toBeNull();
+
+    const rollback = new Error("rollback");
+    let checked = false;
+    await expect(
+      sql.begin(async (tx) => {
+        await remove(tx, a!.id);
+        await expect(loadRows(within(tx), prepared, await columnsOf(tx))).rejects.toMatchObject({
+          code: "snapshot_rejected",
+          message: "snapshot_rejected: public.item_content, foreign key item_content_item_id_user_id_fkey: a row points at no row. The load was rolled back, so nothing was loaded.",
+        });
+        // Nothing of A was loaded, and no capture token anywhere was revoked by it.
+        expect(Object.values(await rowsNow(tx, a!.id, false)).every((rows) => rows.length === 0)).toBe(true);
+        expect((await tx`select count(*)::int as n from public.capture_tokens where user_id = ${b!.id} and revoked_at is null`)[0].n).toBeGreaterThan(0);
+        checked = true;
+        throw rollback;
+      }),
+    ).rejects.toBe(rollback);
+    expect(checked).toBe(true);
+  });
+
+  // Last here: a read cut off ends the reader's connection.
+  it("cuts a read off at the time it is given (deadline), and its statement with it", async () => {
+    await expect(reader!.accounts(0)).rejects.toMatchObject({ code: "deadline" });
+    await expect(reader!.newestMigration(0)).rejects.toMatchObject({ code: "deadline" });
+    await expect(reader!.readAccount(a!.id, () => ({ account: true, items: [] }), 0)).rejects.toMatchObject({ code: "deadline" });
+
+    // A read that waits on a lock, given half a second: cut off long before the lock's own 5 seconds.
+    const started = Date.now();
+    await sql.begin(async (tx) => {
+      await tx`lock table public.items in access exclusive mode`;
+      await expect(reader!.readAccount(a!.id, (found) => ({ account: true, items: [...found.items.keys()] }), 500)).rejects.toMatchObject({ code: "deadline" });
+      expect(Date.now() - started).toBeLessThan(2_000);
+      // Its statement ends too, at the same half second, while the lock is still held: nothing of the role's waits on.
+      let waiting = -1;
+      for (let tries = 0; tries < 20 && waiting !== 0; tries++) {
+        if (tries > 0) await new Promise((resolve) => setTimeout(resolve, 100));
+        waiting = (await tx`select count(*)::int as n from pg_stat_activity where usename = ${ROLE} and wait_event_type = 'Lock'`)[0].n;
+      }
+      expect(waiting).toBe(0);
+    });
   });
 });
 

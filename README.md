@@ -977,7 +977,7 @@ Once you set it up, the app backs itself up on its own Vercel schedule, at 01:20
 | The age key, from `age-keygen` | Opens every backup | Your password manager and paper, next to the main key's copies. Only its public half, `age1…`, goes on Vercel, as `BACKUP_AGE_RECIPIENT`. Never on any server, in a repository or in Linear |
 | The writer key, `tuckaway-backup-writer` | Upload, hide and list in the one bucket. It can't read, download or delete anything, or change a lock or the bucket. The run refuses a key that can do more | Vercel only: `BACKUP_B2_KEY_ID` and `BACKUP_B2_KEY` |
 | The restore key, `tuckaway-backup-restore` | List and download in the one bucket. B2 can't pause a key, so it stays valid; it reads only ciphertext | Your password manager and paper, with the age key. Never on Vercel |
-| The main key, `CONTENT_KEY` | Opens each account's key, so the restored content | Its two offline copies ("The content key") and Vercel. Never in the bucket |
+| The main key, `CONTENT_KEY` | Opens each account's key, so the restored content, and proves a snapshot is your deployment's own | Its two offline copies ("The content key") and Vercel. Never in the bucket |
 | B2's master key | Makes the two keys and sets the lock | Your password manager, or make a new one afterwards, which voids it |
 | The role's password, `tuckaway_backup` | Reads the database, read only | Vercel only, inside `BACKUP_DATABASE_URL` |
 
@@ -1023,25 +1023,26 @@ Each run writes one line to Vercel's logs, with counts and fixed codes only, suc
 | `already_done` | Nothing due: each account was copied in the last 20 hours | None |
 | `partial` | Time, or the 90% egress stop, left accounts or images for the next run | None |
 | `not_configured` | No backup setting is set | None |
-| `config_error` | A setting is missing or not in its form. `setting` names it by a fixed code: `database_url`, `database_ca`, `store_key_id`, `store_key`, `store_bucket`, `age_recipient`, `healthcheck_url`, `fake_store` or `supabase` | `/fail` |
+| `config_error` | A setting is missing or not in its form. `setting` names it by a fixed code: `database_url`, `database_ca`, `store_key_id`, `store_key`, `store_bucket`, `age_recipient`, `healthcheck_url`, `content_key` (the main key, which proves each snapshot), `fake_store` or `supabase` | `/fail` |
 | `db_error` | Reading the database failed. `"errorCode":"unknown_table"` means a public table the backup doesn't know: the code must list it before backups can run | `/fail` |
 | `storage_error` | Reading a stored image failed | `/fail` |
 | `store_error` | B2 refused or failed. `cap_or_denied` is a refused upload: past the free storage, or a key without the right capability; `key_scope` is a writer key that can do more than it should or isn't limited to the bucket | `/fail` |
-| `timeout` | The run stopped itself before Vercel's limit | `/fail` |
-| `tampered` | A copy the app recorded was hidden, missing or replaced in the bucket. The run uploaded it again; find out who else holds the writer key (threat 247) | `/fail` |
+| `timeout` | The run stopped itself 270 seconds after the request, before Vercel's limit; the next run goes on from there | `/fail` |
+| `snapshot_too_large` | The snapshot would be larger than the restore tool takes (64 MiB stored, 256 MiB unzipped), so none was stored. Backups have outgrown this design: tell whoever maintains the code | `/fail` |
+| `tampered` | Someone else changed the bucket: a copy the app recorded was hidden, missing or replaced, which the run uploaded again, or something under `runs/` was uploaded or hidden that no run makes, which a restore refuses. Replace the writer key now (threat 247) | `/fail` |
 
 #### Restoring from a backup
 
 A restore loads a snapshot into a new, empty Supabase project, from your own computer, with `pnpm backup:restore`. It needs three things, none of which is on any server that holds the backups:
 
 1. **The backup's own key: the age key file,** given as `--age-key <file>`. It stays on your computer.
-2. **The main key, from one of your two offline copies:** a file holding its `CONTENT_KEY=` and `CONTENT_KEY_CHECK=` lines, given as `--main-key <file>`. A snapshot from within 30 days of a main-key replacement can hold keys wrapped with the old main key: give both files, `--main-key <old> --main-key <new>`. After the restore, the new deployment's Vercel settings need every main key the tool used, or the content can't be read: one key as `CONTENT_KEY` and `CONTENT_KEY_CHECK`, or, with two, the old one there and the new one as `CONTENT_KEY_NEXT` and `CONTENT_KEY_NEXT_CHECK`, and then finish "Replacing the main key" from its step 3. **Losing both offline copies of the main key loses every item for good, backups included: a backup holds each account's key only wrapped with the main key. Nobody can recover it.**
+2. **The main key, from one of your two offline copies:** a file holding its `CONTENT_KEY=` and `CONTENT_KEY_CHECK=` lines, given as `--main-key <file>`. It also proves the snapshot is your deployment's own: the tool uses a snapshot only if its proof checks with the main key it names, and refuses one made with a key you didn't give (`needs_main_key`, naming its id). A snapshot from within 30 days of a main-key replacement can hold keys wrapped with the old main key: give both files, `--main-key <old> --main-key <new>`. If you replaced the main key because you think the old one leaked, give the new one alone and restore a snapshot made after the switch: whoever held the old key and the writer key could have made the older ones. After the restore, the new deployment's Vercel settings need every main key the tool used, or the content can't be read: one key as `CONTENT_KEY` and `CONTENT_KEY_CHECK`, or, with two, the old one there and the new one as `CONTENT_KEY_NEXT` and `CONTENT_KEY_NEXT_CHECK`, and then finish "Replacing the main key" from its step 3. **Losing both offline copies of the main key loses every item for good, backups included: a backup holds each account's key only wrapped with the main key. Nobody can recover it.**
 3. **The new project's secret key,** as `SUPABASE_SECRET_KEY`, set in the shell for this one command: the tool uploads the images with it (rule 2's restore exception). It is the new project's secret key on Vercel too, as in step A7.
 
 The bucket's restore key goes in the same shell, as `BACKUP_B2_KEY_ID`, `BACKUP_B2_KEY` and `BACKUP_B2_BUCKET`. Close that terminal when the restore is done.
 
 1. **Make the new project** as in "A. The Supabase project", and push every migration from a checkout of the deployed commit: the target must be at the snapshot's migration, or the tool refuses with `migration_mismatch`, naming both. Leave `CRON_SECRET` off its Vercel project until the restore is finished, so no scheduled run sweeps an image whose item is not back yet (threat 197).
-2. **Choose the snapshot.** `pnpm backup:restore --list`, with the restore key in the shell as in step 3, lists the snapshots, oldest first, and changes nothing. Without `--at <stamp>` the tool takes the newest.
+2. **Choose the snapshot.** `pnpm backup:restore --list`, with the restore key in the shell as in step 3, lists the snapshots, oldest first, with every version of each, and changes nothing. It can't tell yours from one someone else uploaded: the restore checks each snapshot's proof with your main key and uses only one that passes. Without `--at <stamp>` the tool takes the newest snapshot. If no version of the newest passes, it stops with `newer_snapshots_failed`, loading nothing, and names each newer snapshot with its reason and the newest that passed. `needs_main_key` or `not_decryptable` means you didn't give a key it needs: add that key file and run it again. `proof_fails`, `malformed` or `too_large` means someone else uploaded it (if every snapshot fails with `proof_fails`, first check that you gave this deployment's main key): run it again with `--at <the stamp it named>`, and replace the writer key (threat 247).
 3. **Restore.** Paste each value when the shell waits, in this order: the restore key's id, the restore key, the new project's secret key, and the new project's Session pooler address with its database password in it (`postgresql://postgres.<new project ref>:<database password>@<pooler host>:5432/postgres`). `read -rs` keeps them off the screen and out of your shell's history.
    ```sh
    read -rs BACKUP_B2_KEY_ID; read -rs BACKUP_B2_KEY; read -rs SUPABASE_SECRET_KEY; read -rs TARGET_DB
@@ -1049,7 +1050,7 @@ The bucket's restore key goes in the same shell, as `BACKUP_B2_KEY_ID`, `BACKUP_
    pnpm backup:restore --age-key <age key file> --main-key <main key file> \
      --db "$TARGET_DB" --db-ca <the new project's certificate file> --api https://<new project ref>.supabase.co
    ```
-   It checks the snapshot, the target (no accounts, no items, the same migration), every object's SHA-256, and then **the main-key check**: the key file's check value must open with its key, and every restored account key must open with a main key given. Any failure stops there with `main_key_check_failed`, having loaded nothing. Then it loads the rows in one transaction, revokes every capture token, puts running jobs back in the queue, uploads the images, and prints counts. `Result: complete.` exits 0. `Result: incomplete.` exits 2 and lists every missing or bad object by its opaque name, never as complete. Anything else exits 1, with nothing loaded unless it says so. It prints no address, account, key or content.
+   It checks each snapshot's proof, the target (no accounts, no items, the same migration), every object's SHA-256, and then **the main-key check**: the key file's check value must open with its key, and every restored account key must open with a main key given. Any failure stops there with `main_key_check_failed`, having loaded nothing. Then it checks the sign-in rows, identities and authenticator factors as the database would: one that no run of yours would write, such as a sign-in row whose `role` isn't `authenticated`, stops it with `snapshot_rejected`, having loaded nothing; choose an older snapshot with `--at`, replace the writer key, and tell whoever maintains the code. Then it loads the rows in one transaction, checks every reference between them before it commits, revokes every capture token, puts running jobs back in the queue, uploads the images, and prints counts. If a version of the snapshot's name failed its proof, it says so: replace the writer key. `Result: complete.` exits 0. `Result: incomplete.` exits 2 and lists every missing or bad object by its opaque name, never as complete. Anything else exits 1, with nothing loaded unless it says so. It prints no address, account, key or content.
 4. **Set the new deployment's Vercel settings,** the main key's two lines included, then `CRON_SECRET` last, and redeploy.
 
 After a restore every device signs in again, since no session is kept, and every capture token is revoked: make new ones in Settings. Items deleted before the snapshot stay deleted, and their saves can't come back (threat 115). What was saved after the snapshot is lost, and what was deleted after it comes back (threat 142). Items being described at the snapshot's moment are described again, which sends them to the AI provider again (threat 27).
@@ -1058,7 +1059,7 @@ After a restore every device signs in again, since no session is kept, and every
 
 If the tool can't run, the same steps work with B2's tool, age and psql. With the restore key authorized (`b2 account authorize`):
 
-1. `b2 ls --long --versions b2://tuckaway-backups-ikdp78/runs/` lists the snapshots, with each version's file id first. `b2 file download b2id://<file id> snapshot.age`, then `age -d -i <age key file> snapshot.age | gunzip > snapshot.json`. It lists each account's objects, each with its `name`, `versionId`, `sha256` and, for an item or a file, its `item`.
+1. `b2 ls --long --versions b2://tuckaway-backups-ikdp78/runs/` lists the snapshots, with each version's file id first. Choose a snapshot whose name has a single version, uploaded within minutes of its stamp. `b2 file download b2id://<file id> snapshot.age`, then `age -d -i <age key file> snapshot.age | gunzip | tail -n +3 > snapshot.json`: the first two lines are the format and the proof, which only the tool checks. It lists each account's objects, each with its `name`, `versionId`, `sha256` and, for an item or a file, its `item`.
 2. For each object: `b2 file download b2id://<versionId> <name>.age`, and check `shasum -a 256 <name>.age` against its `sha256`. An account or item object opens with `age -d -i <age key file> <name>.age | gunzip > <name>.sql`; a file object with `age -d -i <age key file> <name>.age > <name>.bin`, and it stays sealed.
 3. Leave out every item whose id is in its account's `item_deletions` rows. Load the rest in one transaction, account objects first: `psql '<new project address>' --single-transaction -v ON_ERROR_STOP=1 -c 'set session_replication_role = replica' -f <account>.sql -f <item>.sql …`. Each file is COPY blocks for psql.
 4. Then, in SQL Editor, as the tool does:
@@ -1074,7 +1075,7 @@ If the tool can't run, the same steps work with B2's tool, age and psql. With th
      -H "apikey: $SUPABASE_SECRET_KEY" -H "content-type: application/octet-stream" --data-binary @<name>.bin
    ```
 
-This skips the main-key check: before relying on it, start the app with the main key and open a few items.
+This checks neither the snapshot's proof nor the sign-in rows, and skips the main-key check. After step 3, in SQL Editor, `select count(*) from auth.users where role is distinct from 'authenticated' or aud is distinct from 'authenticated' or coalesce(encrypted_password, '') <> '';` must answer 0; if it doesn't, the snapshot isn't one your deployment made: delete the new project and start again from an older snapshot. Before relying on it, start the app with the main key and open a few items.
 
 #### The restore drill
 
@@ -1085,7 +1086,7 @@ A developer or QA runs this on made-up data before a change to the backup is mer
 3. `pnpm dev`. Sign in with a made-up `example.com` address, save a few notes and a picture, let them be described, delete one, make a capture token, and note what the items, the picture, a word search and a search by meaning show.
 4. Back up: `curl -s -X POST -H "authorization: Bearer <the CRON_SECRET>" http://localhost:3000/api/backup/run` answers `"outcome":"ok"`.
 5. Empty the project with `pnpm db:reset`; the folder is outside the database and stays.
-6. Restore with a wrong main key first: a second file from `pnpm content-key:new --made-up --out <outside the repository>`. It must stop with `main_key_check_failed`, exit 1 and load nothing. Then with `.env.local` itself as the main key:
+6. Restore with a wrong main key first: a second file from `pnpm content-key:new --made-up --out <outside the repository>`. It must stop with `snapshot_unverified`, the snapshot's reason `proof_fails`, exit 1 and load nothing. Then with `.env.local` itself as the main key:
    ```sh
    SUPABASE_SECRET_KEY=<the stack's service role key> pnpm backup:restore --from-dir <the folder> \
      --age-key <drill-age-key.txt> --main-key .env.local \
@@ -1095,14 +1096,14 @@ A developer or QA runs this on made-up data before a change to the backup is mer
 7. Sign in again. The items, the picture, word search and search by meaning show what they showed before, and the content reads. The deleted item stays gone: saving it again under its id gets `409`. The old capture token gets `401`.
 8. `pnpm exec supabase stop --no-backup`, and delete the folder, the drill's age key and the second key file.
 
-The developer ran this for USE-47 on 18 December 2026; the PR records what it showed. `BACKUP_FAKE_STORE_DIR` works only under `pnpm dev`, never in a build or on Vercel.
+The developer ran this for USE-47 on 19 December 2026; the PR records what it showed. `BACKUP_FAKE_STORE_DIR` works only under `pnpm dev`, never in a build or on Vercel.
 
 #### Replacing a backup key
 
 - **The writer key:** make a new one with step 3's `b2 key create … tuckaway-backup-writer …` (any new name works), put it on Vercel, redeploy, wait for a run that answers `ok`, then delete the old key under Application Keys. Do it once a year, and at once if you think it leaked (threat 247): keys can't be changed, only replaced.
 - **The restore key:** the same, kept offline.
 - **The age key:** make a new one, set `BACKUP_AGE_RECIPIENT` to its public half, and redeploy. Object names depend on the key, so the next runs upload everything again under new names and hide the old ones, which go 30 days later. Keep the old age key until the last snapshot made with it has aged out, about 31 days.
-- **The role's password:** `alter role tuckaway_backup password '<new>';`, then the new `BACKUP_DATABASE_URL`, and redeploy.
+- **The role's password:** `alter role tuckaway_backup password '<new>';`, then the new `BACKUP_DATABASE_URL`, and redeploy. A new password doesn't end a session that is already open, so if you think the old one leaked, also, in SQL Editor: `select pg_terminate_backend(pid) from pg_stat_activity where usename = 'tuckaway_backup';` ends the role's sessions, with their locks and temporary tables. Then `select count(*) from pg_largeobject_metadata where lomowner = 'tuckaway_backup'::regrole;` must answer 0. If it doesn't, the role was used to take database space (threat 141): remove it with `grant tuckaway_backup to postgres; set role tuckaway_backup; select lo_unlink(oid) from pg_largeobject_metadata where lomowner = 'tuckaway_backup'::regrole; reset role; revoke tuckaway_backup from postgres;`.
 
 ### Which AI setting to start with
 
