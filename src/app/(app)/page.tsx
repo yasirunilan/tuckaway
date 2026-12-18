@@ -1,6 +1,8 @@
 import { Suspense } from "react";
 
+import { readPolicyLinks } from "@/lib/auth/sign-up-settings";
 import { loadFirstPage } from "@/lib/items/deps";
+import { searchSendsQueries } from "@/lib/search/meaning";
 
 import { AddControl, SkipAiSetting } from "./add-control";
 import { ImportRecordGuard } from "./import-guard";
@@ -39,6 +41,8 @@ function HomeMain() {
 async function SavedItems() {
   // Checks the session itself before it reads anything.
   const first = await loadFirstPage();
+  // For the guide's AI note (USE-107): the setting as it stands, and two deployment settings that hold nothing of the account.
+  const guide = { skipAi: first.skipAi?.skipAiByDefault ?? null, searchSendsQueries: searchSendsQueries(), privacyUrl: readPolicyLinks().privacyUrl };
   return (
     <>
       {/* Loads the page again if the session stops being this account's. */}
@@ -48,7 +52,7 @@ async function SavedItems() {
       {first.page ? (
         // Keyed by the account: another account's list is a new list, never
         // this one updated, so nothing it holds can carry over.
-        <ItemList key={first.owner} owner={first.owner} initial={first.page} importBacklog={first.importBacklog} budget={first.budget} dataBudget={first.dataBudget} serverNow={first.loadedAt} />
+        <ItemList key={first.owner} owner={first.owner} initial={first.page} importBacklog={first.importBacklog} budget={first.budget} dataBudget={first.dataBudget} guide={guide} serverNow={first.loadedAt} />
       ) : (
         <LoadError key={first.owner} owner={first.owner} serverNow={first.loadedAt} />
       )}

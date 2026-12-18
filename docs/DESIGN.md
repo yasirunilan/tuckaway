@@ -20,6 +20,8 @@ The image allowance (USE-166) is designed (17 December 2026), see [Image allowan
 
 Links to the privacy policy and the terms on the sign-in email step and at the foot of Settings (USE-169, 18 December 2026), see [Policy links (USE-169)](#policy-links-use-169).
 
+Home's empty state is the guide to the ways to save, with what is sent to an AI provider above them, and `/guide` shows it again from Settings (USE-107, built 18 December 2026), see [First screen: ways to save (USE-107)](#first-screen-ways-to-save-use-107).
+
 ## How to use this file
 
 - Designs are made in Google Stitch. Stitch output is a reference for layout and style only.
@@ -372,7 +374,7 @@ A pending or failed item with no title shows its raw link or note as the title. 
 
 **Thumbnail placeholder.** 56px square, 6px radius, `sunken` fill, the kind icon centred in `muted`. Shown while an image is loading, when it fails to load, and when the item has no image.
 
-**Empty state.** Left aligned, 24px side margins, about 120px below the top bar. Heading in `heading`, one paragraph in `body-sm` colour `muted`, then an optional quiet line with an icon in `meta`. No illustration.
+**Empty state.** Left aligned, 24px side margins, about 120px below the top bar. Heading in `heading`, one paragraph in `body-sm` colour `muted`, then an optional quiet line with an icon in `meta`. No illustration. The empty home is the guide of USE-107, 40px below the top bar.
 
 **Sheet.** Slides up from the bottom over a `scrim`. `background` fill, 12px top radius, 1px `border` top line, 16px side padding, 20px top padding, bottom padding 16px plus the safe area. Height fits its content. Header row: heading on the left, a 44px close button on the right. Focus moves into the sheet when it opens and returns to the control that opened it. Escape, the close button and a tap on the scrim all close it.
 
@@ -914,7 +916,7 @@ The top bar's only action on a phone is a text button, "Settings", in `muted`. I
 | State | What shows |
 |---|---|
 | Loading, first visit | Top bar, a skeleton block in place of the search box, section label, six skeleton rows. The Save button works |
-| Empty | Stitch: Home - Empty. No section label and no search box |
+| Empty | The guide: see [First screen: ways to save (USE-107)](#first-screen-ways-to-save-use-107). No section label and no search box. |
 | Loaded | Stitch: Home - Loaded. Newest first |
 | More to load | An outlined "Show more" button, full width, 16px below the last row |
 | Loading more | The button reads "Loading…" and is disabled |
@@ -934,15 +936,12 @@ Coming back from an item, home shows what it showed before: the same rows with e
 | Element | Text |
 |---|---|
 | Section label | Recent |
-| Empty heading | Nothing saved yet |
-| Empty paragraph | Tap Save to keep a link, a note or an image. It will be here when you need it. |
-| Empty quiet line, padlock icon | Only you can see what you save. |
 | Save button | Save |
 | Top bar action | Settings |
 | Section label, items saved while the list could not load | Saved in this visit |
 | Time | Just now, 5 minutes ago, 2 hours ago, Yesterday, 3 days ago, then a date such as 12 Nov, or 12 Nov 2025 for an earlier year |
 
-On desktop the empty paragraph reads "Use Save to keep a link, a note or an image. It will be here when you need it."
+The empty state's words are the guide's: see [First screen: ways to save (USE-107)](#first-screen-ways-to-save-use-107).
 
 Item rows and their status wording are in [Components](#components).
 
@@ -1034,6 +1033,172 @@ Home is built to this section. These are the places where the build differs from
 - **Top bar on desktop.** The Save button sits 8px to the left of "Settings" ("Sign out" until USE-17).
 - **The wordmark is a link to home** with the accessible name "Tuckaway, home", not underlined.
 - **Image size.** A chosen image is redrawn so its longest side is at most 2000px and saved as WebP, or as JPEG where the browser cannot write WebP.
+
+## First screen: ways to save (USE-107)
+
+Designed on 16 December 2026 against main at `73d550e`. No Stitch render. The first screen is home's empty state, rebuilt from existing parts: the heading and paragraph, a list of rows with the token row's measurements, outlined buttons, and a privacy note in the done line's pattern. Every state is specified below in words, from the tokens in this file. Copy in tables and quotes is exact.
+
+### Decisions (USE-107)
+
+* **The guide is home's empty state.** It shows whenever the library is empty: for a new account, and after the last item is deleted. So nothing has to be stored to know whether someone has seen it. There is no flag, cookie or count, and no tracking (the issue's last "Done when"). Once one item exists, home is home as today.
+* **Three ways, each a row with one action,** in the same order on every device: from another app, with the Save button, and screenshots already on the phone. Two-tap sharing comes first because the app is used mostly on Android phones. On other devices that row says how it works on Android, and has no button.
+* **What is sent to AI is said above the ways** (owner question 2). It is read before any of the ways is used, not found after scrolling past them.
+
+| Variant | What shows | Verdict |
+| -- | -- | -- |
+| A. The AI note under the paragraph, above the ways | Heading, paragraph, AI note, three rows | **Taken.** "Before the first item is read" holds for anyone who reads from the top. It is two sentences, so the first row's button stays in the first screen at 390px |
+| B. The AI note after the ways | Heading, paragraph, three rows, AI note | Not taken. On a phone it falls below the first screen, after the buttons that save |
+| C. A screen before home that must be dismissed | One screen of text and "Got it" | Not taken. It is a tour, which is out of scope, it adds a tap before the first save, and it needs a stored "seen" flag |
+
+* **The empty state's padlock line goes,** and so do its two quiet lines (install and import). The rows replace the quiet lines, and the AI note replaces the padlock line, which would sit oddly beside "sent to an AI provider" (owner question 5 on USE-106 covers its words where it stays).
+* **The same guide again from Settings,** as a page, `/guide`, linked from "Save from other apps".
+
+### 1. Layout (home, empty library)
+
+Phone: 24px side margins, as the empty state. From 768px, the 640px column. Top to bottom:
+
+| Element | Measurement and style | Text |
+| -- | -- | -- |
+| Deleted line, after deleting the last item | As today (USE-45) | Item deleted. |
+| Heading, the `h2` | 40px below the top bar (was 120px), or 24px below the deleted line. `heading` | Save your first item |
+| Paragraph | 12px below. `body-sm`, `muted` | Keep links, notes and screenshots here. When you need one, search for it. |
+| AI note | 20px below. Section 3 |  |
+| Ways | 24px below. A `ul` of three rows, with a 1px `border` hairline above the first row, between rows and below the last. Section 2 |  |
+| Bottom padding | 96px, as home's list, so the floating Save button never covers the last button |  |
+
+No search box and no section label, as in today's empty state. The top bar and the floating Save button are unchanged.
+
+### 2. The rows
+
+Each row: 16px top and bottom padding. On the left, a 20px icon in `muted`, top-aligned with the row's heading. 12px gap. Then the text column:
+
+| Part | Style |
+| -- | -- |
+| Row heading, an `h3` | `body` weight 500, `foreground` |
+| Sentence | 4px below. `body-sm`, `muted` |
+| Action, when the row has one | 12px below the sentence. **Button, outlined**, 48px tall, with a 20px icon, as wide as its label plus 16px side padding, left aligned, at every width |
+
+When the text column would be narrower than 200px (320px at 200% text), the icon moves above the heading, 8px above it, and the text takes the row's full width.
+
+**Row 1, from another app** (share icon). The heading is drawn by the server. The sentence and the action depend on the device, as Settings' "Save from other apps" does (`installPlace`), so they are drawn after load. Until then, a `sunken` bar 44px tall stands in for them, so the rows below don't jump far.
+
+| Row heading | From any app |
+| -- | -- |
+
+| Device | Sentence | Action |
+| -- | -- | -- |
+| Android, Chrome offers installation now | Install Tuckaway on this phone. Then, in any app, tap Share and choose Tuckaway: two taps, and it's saved. | "Install Tuckaway" (phone icon). It opens Chrome's own install prompt |
+| Android, the prompt is not available | Install Tuckaway on this phone: in Chrome, open the menu (the three dots) and choose "Install app" or "Add to Home screen". Then, in any app, tap Share and choose Tuckaway. | "Install from Google Play" (external-link icon), only while the deployment has a Play listing address (USE-74). Otherwise none |
+| Android, installed and open from the home screen | In any app, tap Share and choose Tuckaway. It saves at once. | None. The action is in the other app |
+| Just installed in this visit | Installed. Open Tuckaway from your home screen, then share to it from any app. | None. Focus moves to this sentence and it is announced politely, as in Settings |
+| iPhone or iPad | On iPhone and iPad, save from other apps with a Shortcut and a capture token. | "Set up a capture token" (key icon), a link to Settings with the "Capture tokens" heading at the top and focused |
+| Desktop | On an Android phone, open Tuckaway in Chrome and install it. Then, in any app, tap Share and choose Tuckaway. | None |
+
+**Row 2, with the Save button** (plus icon).
+
+| Part | Text |
+| -- | -- |
+| Row heading | With the Save button |
+| Sentence, phone | Tap Save to paste a link, write a note or choose an image. |
+| Sentence, from 768px | Use Save to paste a link, write a note or choose an image. |
+| Action (plus icon) | Save something. It opens the add sheet, as the Save button does |
+
+**Row 3, screenshots you already have** (images icon).
+
+| Part | Text |
+| -- | -- |
+| Row heading | Screenshots you already have |
+| Sentence | Bring in hundreds at once. Each is made smaller and has its location removed on this device first. |
+| Action (images icon) | Import screenshots. A link to `/import`, as in Settings |
+
+### 3. The AI note
+
+The done line's pattern: a 16px icon, aligned with line 1, then an 8px gap. Line 1 is in `label` weight 500, `foreground`. Line 2 sits 4px below line 1's text, in `body-sm` `muted`. No box and no colour. Line 1 is an `h3`.
+
+| Line 1 | What's sent to an AI provider |
+| -- | -- |
+
+Line 2 by state. Bracketed words are links.
+
+| "Don't analyze new items" | Search sends what is typed (an embedding model is set) | Icon | Line 2 |
+| -- | -- | -- | -- |
+| Off | Yes | info | What you save and what you type in search are sent to an AI provider, so that your items can be described and found. To keep new items from it, turn on [Don't analyze new items] in Settings; the [privacy policy] names the providers. |
+| Off | No | info | What you save is sent to an AI provider, so that it can be described and found by search. To keep new items from it, turn on [Don't analyze new items] in Settings; the [privacy policy] names the providers. |
+| On | Yes | crossed eye | [Don't analyze new items] is on, so what you save isn't sent to an AI provider, and search finds it by its link and your note. What you type in search is still sent, to find items by meaning; the [privacy policy] names the providers. |
+| On | No | crossed eye | [Don't analyze new items] is on, so what you save isn't sent to an AI provider, and search finds it by its link and your note. The [privacy policy] says more. |
+| Not known | Either | info | Unless [Don't analyze new items] is on in Settings, what you save is sent to an AI provider, so that it can be described and found by search. The [privacy policy] names the providers. |
+
+* **[Don't analyze new items]** links to Settings, with the "New items" heading at the top and focused (`tabindex="-1"`, no outline), as "See your capture tokens" does. It sits in a line of text, so it is underlined, in `accent`.
+* **[privacy policy]** goes to the deployment's privacy policy address (USE-99) in a new tab. Its name is "privacy policy", then " (opens in a new tab)" as visually hidden text. Underlined, in `accent`. When the deployment has no address, the clause that holds it is left out. The sentence then ends at "Settings." or "by its link and your note.", and in the last row it is "Unless … found by search." alone.
+* **"Search sends what is typed"** is the same test as the Settings line about searching (USE-55): an embedding model is set.
+* **The note never changes while the page is open.** If the setting is changed in another tab, it is right at the next load.
+
+### 4. After the first save
+
+* The list replaces the guide, as it replaces today's empty state: the new item at the top under "Recent", pending (or "Not analyzed"), with the search box above it. Home then looks as it does today.
+* If the add sheet was opened by "Save something", that button is gone when the sheet closes after saving. Focus goes to the floating Save button (on desktop, the top bar's Save), and "Saved." is announced as today.
+* Deleting the last item brings the guide back, with "Item deleted." above its heading.
+
+### 5. The guide again: Settings and `/guide`
+
+**In Settings,** at the end of "Save from other apps", 12px below its paragraph or button: a text button, a link to `/guide`, `accent`, `label` weight 500, at least 44px tall, not underlined (it stands alone), left aligned. Text: "All the ways to save".
+
+**The page `/guide`.** It uses the import page's layout: 16px side margins on a phone, the 640px column from 768px, and 40px plus the safe area at the bottom. Top bar: the wordmark and "Back" (a step back in history, or Settings). Browser tab title: "Ways to save · Tuckaway".
+
+| Element | Text |
+| -- | -- |
+| Heading, the `h1`, 24px below the top bar | Ways to save |
+| Paragraph, AI note and rows | As on home, with two changes. Row 2 has no button, and its sentence reads "On your list, tap Save to paste a link, write a note or choose an image." (from 768px, "use Save"): there is no add sheet on this page. The AI note's line 1 and the row headings are `h2`, under the page's `h1` |
+
+### 6. Focus and announcements
+
+* **Home, arriving:** focus goes where home puts it today. There is nothing to announce. Reading order: the heading, the paragraph, the AI note, then the rows, each heading then its sentence then its button. The floating Save button comes after the list.
+* **The list** is a `ul`, so a screen reader says "list, 3 items". Each row heading is an `h3` under the `h2`.
+* **Row 1's sentence**, drawn after load, is not announced, except "Installed. …", which is announced politely once and takes focus, as in Settings.
+* **"Save something"** is a button with `aria-haspopup="dialog"`. Its name is its label. "Install Tuckaway" opens Chrome's prompt. "Import screenshots", "Install from Google Play" and "Set up a capture token" are links. "Install from Google Play" says in its name that it opens a new tab.
+* **Names come from text,** never from `aria-label`.
+
+### 7. Phone, desktop, 320px, 200% text and dark theme
+
+* **390px.** The column is 342px. The heading, the paragraph, the AI note (about five lines) and row 1 with its button fit in the first screen of an 844px-tall phone. Rows 2 and 3 are one scroll away. The floating Save button sits over the space at the bottom, not over a button.
+* **320px.** The column is 272px, and each row's text column is 240px. Every sentence wraps, and nothing scrolls sideways.
+* **200% text.** The side margins grow with the text, as the empty state's do. At 320px the column is 224px, so the icon moves above each row's heading (section 2). Buttons grow and never clip their labels. Icons keep their size. The AI note's icon stays aligned with line 1.
+* **Desktop.** The 640px column. Buttons are as wide as their labels. The Save button is in the top bar, and row 2's button opens the 480px dialog.
+* **Dark theme.** Tokens only. The sentences and line 2 are `muted` `#A99F92`, 6.9 to 1. The links are `accent` `#8FC7B4`, 9.4 to 1. Hairlines are `border` `#3A342D`.
+
+### 8. Do not approximate
+
+* The guide is the empty state, with no stored flag, cookie or count anywhere.
+* The AI note sits above the ways, says what is sent, and links to the switch and the privacy policy. It never says or suggests that searches are private while an embedding model is set.
+* Each row has at most one action, and row 1 never offers a button that can't work on that device.
+* Once one item exists, home is exactly as today.
+* The words in the tables, word for word.
+
+### 9. For the architect and developer (USE-107): what the screens assume
+
+* **A1.** Home already holds the setting (`skipAi`). It also needs whether search sends what is typed (as Settings has `searchSendsQueries`), and the privacy policy address. Both are deployment values with no per-user data.
+* **A2.** The Play listing address is a deployment value (USE-74). Without it, the "Install from Google Play" action is not drawn.
+* **A3.** Settings' "New items" heading takes `tabindex="-1"`, and the link that lands on it focuses it, as the "Capture tokens" heading does.
+* **A4.** Nothing new is stored, in the browser or on the server.
+* **A5.** The share page's privacy line (USE-22) is unchanged. A new account's first share, made straight after signing up through a share, is still told there, while the item is pending, before it is read.
+
+### Decided by the owner (USE-107, 16 December 2026)
+
+1. **Search is named in the AI note** while an embedding model is set ("What you save and what you type in search are sent…").
+2. **The AI note goes above the ways to save** (variant A).
+3. **The guide shows on any empty library,** not only for new accounts.
+4. **"Install from Google Play"** is offered when Chrome doesn't offer installation, once the Play listing is public (USE-74). Until then the Chrome menu instructions stand alone.
+
+### Built in USE-107
+
+Where the build settles something the design left open. Each needs the designer's review.
+
+* **"Install from Google Play" is not built.** The Play listing is not public, and no deployment setting holds its address yet (USE-74 names none). Row 1 on Android without Chrome's prompt has no button until both exist.
+* **No privacy policy address, "On" and search sends what is typed.** Section 3 says the sentence then ends at "by its link and your note.", which would drop "What you type in search is still sent" and break section 8's second rule. The build drops only the clause with the link: "… by its link and your note. What you type in search is still sent, to find items by meaning."
+* **The links' addresses.** "Don't analyze new items" goes to `/settings#new-items`, and "Set up a capture token" to `/settings#capture-tokens`. Settings acts on these two fragments as it does on `#sign-in` (USE-49): the heading comes to the top, takes focus, and the fragment leaves the address. No other fragment is acted on.
+* **The row's wrap.** The text column wraps below the icon when it would be narrower than 80px plus 7.5rem, which is 200px at the default text size and 320px at 200%, as section 2 asks.
+* **`/guide` while it loads.** The `h1` is drawn at once; a `sunken` bar 56px tall, 24px below it, stands in for the rest, as on the import page.
+* **Focus after the first save.** When the control that opened the sheet is gone, focus goes to whichever Save button is shown: the floating one on a phone, the top bar's from 768px.
 
 ## Settings and capture tokens (USE-17)
 
@@ -1476,7 +1641,7 @@ Everything that came from a page, a picture or a model is shown as plain text. T
 
 - Every row on home and in search results is a link to its item. See [Item row](#components).
 - The top bar has the wordmark on the left and one action on the right: the `muted` text button "Back" with a 16px left-arrow icon, the same control in the same place as on settings. There is no Save button on this page, on phone or desktop. The top bar is therefore set per page, not once for the whole signed-in area; see [Top bar per page](#top-bar-per-page).
-- **Back returns to where the person was.** When they came from home in this visit, "Back" goes one step back in history, exactly like the browser's back button, and home shows what it showed before: the same rows, with every page loaded by "Show more"; or the same search query and results; at the same scroll position; with keyboard focus on the row that was opened. The list is then brought up to date in place (USE-154): what was saved meanwhile, and imported images read meanwhile, take their place in it, the rows on screen stay where they are when the list is scrolled down, and nothing says so. The row that was opened stays, with focus on it, even when the item is now counted in the import row, as an imported image is after "Analyze this" or "Try again"; it folds into that row the next time home is read. The one exception: after more than five pages (150 items) were saved meanwhile, the list starts over from the newest. Home that was empty shows the loading list until it knows, never "Nothing saved yet" first. When the page was opened directly (a new tab, a reload, a bookmark), "Back" is a plain link to `/`.
+- **Back returns to where the person was.** When they came from home in this visit, "Back" goes one step back in history, exactly like the browser's back button, and home shows what it showed before: the same rows, with every page loaded by "Show more"; or the same search query and results; at the same scroll position; with keyboard focus on the row that was opened. The list is then brought up to date in place (USE-154): what was saved meanwhile, and imported images read meanwhile, take their place in it, the rows on screen stay where they are when the list is scrolled down, and nothing says so. The row that was opened stays, with focus on it, even when the item is now counted in the import row, as an imported image is after "Analyze this" or "Try again"; it folds into that row the next time home is read. The one exception: after more than five pages (150 items) were saved meanwhile, the list starts over from the newest. Home that was empty shows the loading list until it knows, never the guide (USE-107) first. When the page was opened directly (a new tab, a reload, a bookmark), "Back" is a plain link to `/`.
 - Home's list, the search query and its results are kept in memory for this step only. Never in the address, never in storage. A reload of home starts fresh, as before.
 - If the item's status changed while it was open, its row shows the new status on return.
 - A thumbnail that cannot be loaded (the session ended, the account's image limit, a missing file) falls back to its placeholder. It never shows a broken image. Since USE-130 a thumbnail's address does not run out: the browser keeps the picture for a day and asks again after that.
@@ -2109,8 +2274,9 @@ Chrome on Android offers installation itself. The app adds a way to find it, in 
 
 - If the person dismisses Chrome's prompt, the button stays while Chrome still offers it, and is replaced by the second row's text when Chrome stops offering it.
 - Whether Chrome also shows its own small install bar is the developer's call; the design works either way.
+- Since USE-107, the section ends with the link "All the ways to save" to `/guide`.
 
-**Home empty state line.** Only on Android, in a browser tab (not the installed app), and only while home is empty. A quiet line under the empty paragraph, as the existing padlock line: 16px phone icon, "Install Tuckaway to save from any app's Share menu." and an underlined text link "How" that goes to the settings section. It leaves with the empty state.
+**Home empty state line.** Since USE-107 the install guidance on home is row 1 of the guide.
 
 ### Manifest, app name and icon
 
@@ -2274,7 +2440,7 @@ Stitch: Import - Start, Import - Running, Import - Paused, connection lost, Impo
 |---|---|---|
 | Settings, section "Import" (third, see [Settings page order](#settings-page-order)) | Paragraph in `body-sm` `muted`: "Bring in screenshots you already have, hundreds at a time." Then an outlined button, 48px, full width on a phone and as wide as its label from 768px, 20px images icon: "Import screenshots". It is a link to `/import` | Always findable, where owners look for one-off tasks |
 | Settings, same section, while this device holds an unfinished import | The paragraph reads "Your last import didn't finish: 143 of 400 saved." and the button reads "Continue import". While the app still keeps the import page (USE-149), "Continue import" shows it: a kept import, paused, carries on with "Resume", without choosing the images again. | So the interrupted import is not lost behind a screen nobody revisits |
-| Home's empty state | A quiet line under the existing padlock line (and under the install line on Android): 16px images icon, "Have screenshots already?" then an underlined text link "Import them" to `/import` | A new owner with an empty library is the person import is for. It leaves with the empty state |
+| Home's empty state | Row 3 of the guide (USE-107). | A new owner with an empty library is the person import is for. It leaves with the empty state |
 | Home, while imported images wait to be read | The import row (below). It is a link to `/import` | |
 
 Not in the add sheet: the sheet is for one thing at a time, and a second image button there would add a choice to every save. Not in the top bar.
@@ -3128,7 +3294,7 @@ Contents, top to bottom:
 ### After deleting
 
 - **Leaving the item page.** When the owner came from home or from search in this visit, the page goes one step back in history, exactly as "Back" does, and home shows what it showed before, without the deleted row: the same loaded pages, query and scroll position, with nothing fetched again. When the page was opened directly (a new tab, a reload, a link), it replaces its own history entry with home, so the browser's Back does not land on the deleted address. In the first case the deleted address stays as a Forward step, and going Forward shows "Page not found", as the issue asks.
-- **The deleted line on home.** Stitch: Home - After delete. 12px below the search box; the section label keeps its own 16px top space below it: 16px check-circle icon, 8px gap, "Item deleted." in `label` weight 500, `foreground`. Not a toast: no box, no close button, and it does not fade. It goes when the owner types in the search box, saves, presses "Show more", or leaves home. On the empty state (the last item was deleted) it sits 24px below the top bar, above "Nothing saved yet", with the empty state's 24px side margins.
+- **The deleted line on home.** Stitch: Home - After delete. 12px below the search box; the section label keeps its own 16px top space below it: 16px check-circle icon, 8px gap, "Item deleted." in `label` weight 500, `foreground`. Not a toast: no box, no close button, and it does not fade. It goes when the owner types in the search box, saves, presses "Show more", or leaves home. On the empty state (the last item was deleted) it sits 24px below the top bar, above the guide's "Save your first item" (USE-107), with the empty state's 24px side margins.
 - **Search results.** The deleted row is removed from the results and the count line drops by one ("3 matches" becomes "2 matches") without searching again. If it was the only match, the "No matches" state shows. The deleted line sits under the search box as above.
 - **Home's import row** is not refreshed by a delete, as it is not refreshed by anything else; its count is right at the next load.
 - **Other tabs** that show the item keep showing it until they are reloaded or a press reaches the server; a press there that is answered "not found" shows "Page not found". A row for it on another tab's home opens "Page not found". Live updates are not designed.
@@ -6197,7 +6363,7 @@ The create step stays as built: it opens only when both addresses and `TERMS_VER
 
 - Text contrast is at least 4.5 to 1 for every pair in the colour table, in both themes.
 - Field and outlined button borders are at least 3 to 1 against the page.
-- Every control is at least 44px tall and wide. The smallest are the 44px text buttons and the close button. Text links inside a sentence, such as "How" on home's empty state and "Settings" in a privacy line, are the one exception (WCAG 2.5.8 exempts inline links). Each is underlined, has the visible focus ring, and is the only control on its line.
+- Every control is at least 44px tall and wide. The smallest are the 44px text buttons and the close button. Text links inside a sentence, such as "Don't analyze new items" in the guide's AI note and "Settings" in a privacy line, are the one exception (WCAG 2.5.8 exempts inline links). Each is underlined, has the visible focus ring, and is the only control on its line.
 - At 200% text size: fields, buttons and rows grow taller and thumbnails keep their size. "Try again" drops below the text when the row is narrower than 320px. Buttons never clip their label, and a field never clips the height of its text.
 - Screen readers: each row reads kind, title, status, then time. The countdown button announces only when it becomes available. Errors are announced when they appear.
 - Deleting an account asks for a new code from the person's email, says what goes and when before it asks, offers the export first, and says in every failure that nothing was deleted (USE-105).
@@ -6205,6 +6371,7 @@ The create step stays as built: it opens only when both addresses and `TERMS_VER
 - A field in error still shows focus: the `danger` border stays and the `accent` outline is added.
 - A button that shows a busy label, such as "Loading…" or "Checking…", keeps keyboard focus while busy and after. It is marked `aria-disabled`, never `disabled`.
 - A link that leaves the app says so in its name: where it goes and that it opens a new tab.
+- A first screen that says what is sent to an AI provider says it before the ways to save, and is built without storing whether it was seen.
 - A box that records agreement is never ticked for the person, and its links are outside its label.
 - A step that cannot create accounts says so to everyone, the same way, whatever address is typed.
 - Two buttons with the same visible label on one page ("Show all", "Try again") have different accessible names.

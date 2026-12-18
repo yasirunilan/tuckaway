@@ -90,7 +90,7 @@ describe("home's paused notice", () => {
     expect(draw([ready()], user)).not.toContain("Reading is paused");
     expect(draw([pending()], { ...user, resumesAt: "2026-12-05T11:00:00.000Z" })).not.toContain("Reading is paused");
     expect(draw([pending()], null)).not.toContain("Reading is paused");
-    expect(draw([], user)).toContain("Nothing saved yet");
+    expect(draw([], user)).toContain("Save your first item");
   });
 
   it("counts folded imported images as waiting", () => {

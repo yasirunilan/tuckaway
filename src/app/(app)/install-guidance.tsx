@@ -3,13 +3,14 @@
 import Link from "next/link";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 
-import { Button, FOCUS } from "@/components/button";
+import { Button, TEXT_LINK } from "@/components/button";
 import { PhoneIcon } from "@/components/icons";
-import { INSTALL_COPY, installEvents, installPlace, platformOf, showsHomeHint, type Platform } from "@/lib/share/install";
+import { INSTALL_COPY, installEvents, installPlace, platformOf, type InstallPlace, type Platform } from "@/lib/share/install";
 
 // The install guidance of docs/DESIGN.md, "Install guidance": a section in
-// settings and one line on home's empty state. Both depend on the device, so
-// neither is drawn on the server; the first render in the browser adds them.
+// settings, and row 1 of the guide on home's empty state and `/guide`
+// (USE-107, ./ways-to-save.tsx). Both depend on the device, so neither is
+// drawn on the server; the first render in the browser adds them.
 
 const never = () => () => {};
 const NO_EVENTS = { prompt: null, justInstalled: false };
@@ -32,24 +33,37 @@ function useDevice(): Device {
 
 export const INSTALL_SECTION_ID = "save-from-other-apps";
 
-/** Settings: "Save from other apps". */
-export function InstallSection() {
+/**
+ * Where the page is open, or null on the server and in the first render.
+ * `install` opens Chrome's own prompt, when Chrome offers it.
+ */
+export function useInstallPlace(): { place: InstallPlace | null; install(): Promise<void> } {
   const where = useDevice();
   const events = useSyncExternalStore(installEvents.subscribe, installEvents.get, () => NO_EVENTS);
-  const paragraph = useRef<HTMLParagraphElement>(null);
   const place = where ? installPlace({ ...where, promptAvailable: events.prompt !== null, justInstalled: events.justInstalled }) : null;
+  return { place, install };
+}
 
-  // Just installed: focus moves to the paragraph, which is announced.
+async function install() {
+  const prompt = installEvents.get().prompt;
+  if (!prompt) return;
+  installEvents.used();
+  await prompt.prompt().catch(() => {});
+}
+
+/** Just installed: focus moves to the returned element, which is announced. */
+export function useFocusWhenInstalled<T extends HTMLElement>(place: InstallPlace | null) {
+  const element = useRef<T>(null);
   useEffect(() => {
-    if (place === "just_installed") paragraph.current?.focus();
+    if (place === "just_installed") element.current?.focus();
   }, [place]);
+  return element;
+}
 
-  async function install() {
-    const prompt = installEvents.get().prompt;
-    if (!prompt) return;
-    installEvents.used();
-    await prompt.prompt().catch(() => {});
-  }
+/** Settings: "Save from other apps". */
+export function InstallSection() {
+  const { place, install } = useInstallPlace();
+  const paragraph = useFocusWhenInstalled<HTMLParagraphElement>(place);
 
   return (
     // 40px below "New items", which comes first on the page.
@@ -69,24 +83,11 @@ export function InstallSection() {
             Install Tuckaway
           </Button>
         ) : null}
+        {/* The guide again (USE-107): 12px below the paragraph or the button. Drawn by the server, so it is there before either. */}
+        <Link href="/guide" prefetch={false} className={`mt-3 ${TEXT_LINK}`}>
+          All the ways to save
+        </Link>
       </div>
     </section>
-  );
-}
-
-/** Home's empty state: one quiet line, on Android in a browser tab only. */
-export function InstallHint() {
-  const where = useDevice();
-  if (!where || !showsHomeHint(where.platform, where.standalone)) return null;
-  return (
-    <p className="mt-3 flex items-start gap-2 text-meta text-muted">
-      <PhoneIcon className="mt-px" />
-      <span>
-        Install Tuckaway to save from any app&apos;s Share menu.{" "}
-        <Link href={`/settings#${INSTALL_SECTION_ID}`} prefetch={false} className={`text-accent underline underline-offset-2 ${FOCUS}`}>
-          How
-        </Link>
-      </span>
-    </p>
   );
 }

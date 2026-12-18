@@ -58,7 +58,8 @@ function home(mode: "visible" | "hidden", props: Partial<ListProps> = {}) {
 }
 
 const settle = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 10))));
-const titles = () => [...document.querySelectorAll("main li a")].filter((link) => link.checkVisibility()).map((link) => link.textContent?.replace("Note: ", ""));
+// A row's link is its title, in a paragraph; the guide's links (USE-107) stand alone in their rows.
+const titles = () => [...document.querySelectorAll("main li p > a")].filter((link) => link.checkVisibility()).map((link) => link.textContent?.replace("Note: ", ""));
 
 /** A server that answers each request with the next of `answers`, when they are let go. */
 function server(...answers: (() => Response)[]) {
@@ -352,7 +353,7 @@ describe("home shown again by Back", () => {
 
 describe("home that was empty, shown again by Back", () => {
   const EMPTY = { initial: pageOf([]) };
-  const nothing = () => screen.queryByRole("heading", { name: "Nothing saved yet" });
+  const nothing = () => screen.queryByRole("heading", { name: "Save your first item" });
   const loading = () => screen.queryByText("Loading your items…");
 
   it.each([
@@ -670,13 +671,13 @@ describe("home shown again while imported images are read", () => {
       await back(view, only);
       await network.answer();
       expect(titles()).toEqual(["Reading 10 imported images"]);
-      expect(screen.queryByRole("heading", { name: "Nothing saved yet" })).toBeNull();
+      expect(screen.queryByRole("heading", { name: "Save your first item" })).toBeNull();
       // None: the row goes.
       await leave(view, only);
       await back(view, only);
       await network.answer();
       expect(titles()).toEqual([]);
-      expect(screen.getByRole("heading", { name: "Nothing saved yet" })).toBeTruthy();
+      expect(screen.getByRole("heading", { name: "Save your first item" })).toBeTruthy();
     });
   });
 });
@@ -806,7 +807,7 @@ describe("home that the router has let go of, made again by Back", () => {
     const view = render(home("visible", start));
     view.rerender(gone());
     await back(view, start);
-    expect(screen.queryByRole("heading", { name: "Nothing saved yet" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Save your first item" })).toBeNull();
     await network.answer();
     expect(titles()).toEqual(["Item 1"]);
   });
@@ -866,6 +867,6 @@ describe("home kept by the browser itself, with its whole document", () => {
     // A link shows it, still empty: nothing is asked, so nothing is waited for.
     await back(view, { ...empty, serverNow: LOADED_AT + 60_000 });
     expect(screen.queryByText("Loading your items…")).toBeNull();
-    expect(screen.getByRole("heading", { name: "Nothing saved yet" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Save your first item" })).toBeTruthy();
   });
 });

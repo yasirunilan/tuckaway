@@ -106,8 +106,8 @@ describe("coming back to home from an item", () => {
     openThenGoBack(B);
     noteDeleted(OWNER, B.id, "announce");
     await showHome(home([B]));
-    expect(screen.queryAllByRole("link").filter((link) => link.closest("li"))).toEqual([]);
-    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Nothing saved yet" }));
+    expect(screen.queryAllByRole("link").filter((link) => link.getAttribute("href")?.startsWith("/items/"))).toEqual([]);
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Save your first item" }));
   });
 });
 

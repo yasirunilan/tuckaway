@@ -38,12 +38,26 @@ const UNUSABLE_IMAGE = "That file can't be saved as an image. Choose a different
 const MAX_NOTE_LENGTH = 10_000;
 
 const SAVE_BUTTON = `items-center gap-2 rounded-control bg-accent font-medium text-on-accent hover:bg-accent-hover active:bg-accent-hover ${FOCUS}`;
+/** The two Save buttons on the page, the floating one and the top bar's: one of them is shown at any width. */
+const saveButtons = new Set<HTMLElement>();
+function saveButton(element: HTMLElement | null) {
+  if (!element) return;
+  saveButtons.add(element);
+  return () => {
+    saveButtons.delete(element);
+  };
+}
+
+/** The Save button on screen now: the floating one on a phone, the top bar's on desktop. */
+function shownSaveButton(): HTMLElement | undefined {
+  return [...saveButtons].find((button) => button.isConnected && (button.checkVisibility?.() ?? true));
+}
 
 /** The Save button of the top bar. Desktop only: on a phone it floats at the bottom. */
 export function TopBarSave() {
   const { dispatch } = useSave();
   return (
-    <button type="button" onClick={() => dispatch({ type: "open" })} className={`hidden min-h-11 px-4 text-body-sm md:inline-flex ${SAVE_BUTTON}`}>
+    <button type="button" ref={saveButton} onClick={() => dispatch({ type: "open" })} className={`hidden min-h-11 px-4 text-body-sm md:inline-flex ${SAVE_BUTTON}`}>
       <PlusIcon size={20} />
       Save
     </button>
@@ -108,7 +122,12 @@ export function AddControl() {
       opener.current = null;
       const now = document.activeElement;
       const lost = now === null || now === document.body || element.contains(now);
-      if (back?.isConnected && lost) back.focus();
+      if (!back || !lost) return;
+      if (back.isConnected) back.focus();
+      // The control that opened the sheet is gone, as the guide's "Save
+      // something" goes once the first item is saved (USE-107): the Save
+      // button on screen takes focus.
+      else shownSaveButton()?.focus();
     }
   }, [sheet.open, sheet.key]);
 
@@ -195,6 +214,7 @@ export function AddControl() {
       {sheet.stale ? null : (
         <button
           type="button"
+          ref={saveButton}
           onClick={() => dispatch({ type: "open" })}
           className={`fixed right-4 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-10 inline-flex min-h-14 px-5 text-body md:hidden ${SAVE_BUTTON}`}
         >

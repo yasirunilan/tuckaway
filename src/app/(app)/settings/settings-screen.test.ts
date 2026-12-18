@@ -439,6 +439,16 @@ describe("the New items section", () => {
       expect(html).toMatch(/<section id="save-from-other-apps" aria-labelledby="install-heading" class="mt-10 /);
       // tabindex -1: "See your capture tokens" in the sign-out-everywhere sheet moves focus here.
       expect(html).toContain('<h2 id="tokens-heading" tabindex="-1" class="mt-10 ');
+      // tabindex -1: the guide's "Don't analyze new items" moves focus here (USE-107).
+      expect(html).toContain('<h2 id="new-items-heading" tabindex="-1" class="outline-none ');
+    }
+  });
+
+  it("ends Save from other apps with the link to the guide, drawn by the server before the device is known (USE-107)", () => {
+    for (const html of [render(initialTokenScreen([])), withoutFormScript(renderToStaticMarkup(createElement(SettingsLoading)))]) {
+      const install = html.match(/<section id="save-from-other-apps"[\s\S]*?<\/section>/)?.[0] ?? "";
+      expect(install).toMatch(/<a class="mt-3 inline-flex items-center [^"]*text-accent[^"]*" href="\/guide">All the ways to save<\/a><\/div><\/section>$/);
+      expect(install).not.toContain("underline");
     }
   });
 
