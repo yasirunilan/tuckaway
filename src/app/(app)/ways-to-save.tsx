@@ -25,7 +25,11 @@ const TEXT_IN_LINE = `text-accent underline underline-offset-2 ${FOCUS}`;
  * The outlined button, as wide as its label plus 16px a side, at every width.
  * The padding and the gap stay in px, so at 200% text on a 320px phone the
  * label has the room; a word still too long for the column breaks rather
- * than push the button past the column's edge.
+ * than push the button past the column's edge. Breaking anywhere is the last
+ * resort: the one label with a word that long, "Import screenshots",
+ * hyphenates first. Only it takes `hyphens-auto`: on the others Chrome would
+ * also split a word on a line that breaks at a space today ("Set up a cap- /
+ * ture token").
  */
 const ACTION = `inline-flex min-h-12 max-w-full items-center gap-[8px] rounded-control border border-border-strong px-[16px] text-left text-body-sm font-medium wrap-anywhere text-accent ${FOCUS}`;
 
@@ -44,7 +48,8 @@ export function WaysToSave({ facts, place }: { facts: AiNoteFacts; place: GuideP
         <SaveRow level={level} place={place} />
         <Row icon={ImagesIcon} level={level} heading="Screenshots you already have">
           <p className="mt-1 text-body-sm text-muted">Bring in hundreds at once. Each is made smaller and has its location removed on this device first.</p>
-          <Link href="/import" prefetch={false} className={`mt-3 ${ACTION}`}>
+          {/* At 320px with 200% text "screenshots" is wider than the button: it breaks as "screen-shots", by the page's lang="en", not as "screenshot / s". */}
+          <Link href="/import" prefetch={false} className={`mt-3 hyphens-auto ${ACTION}`}>
             <ImagesIcon size={20} />
             Import screenshots
           </Link>

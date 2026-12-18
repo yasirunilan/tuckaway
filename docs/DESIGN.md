@@ -814,7 +814,7 @@ Each view replaces the heading and everything below it. The wordmark and the tag
 2. **The box's words:** "I'm 18 or over, I agree to the terms of use, and I've read the privacy policy."
 3. **The closed view promises nothing:** "Tuckaway isn't taking new accounts right now.", with no date and no waiting list.
 4. **"Create an account" is hidden on sign-in while sign-ups are closed.**
-5. **The padlock line,** on sign-in and on this step, is "Private by default. Nobody else using Tuckaway can see what you save." Home's own line is USE-107's question.
+5. **The padlock line,** on sign-in and on this step, is "Private by default. Nobody else using Tuckaway can see what you save." Home's padlock line was removed in USE-107; the AI note replaces it.
 
 ### Built in USE-106
 
@@ -1118,7 +1118,7 @@ The done line's pattern: a 16px icon, aligned with line 1, then an 8px gap. Line
 | Line 1 | What's sent to an AI provider |
 | -- | -- |
 
-Line 2 by state. Bracketed words are links.
+Line 2 by state. Bracketed words are links. Since USE-175 (18 December 2026), "Not known" has a row for each search case, following owner decision 1.
 
 | "Don't analyze new items" | Search sends what is typed (an embedding model is set) | Icon | Line 2 |
 | -- | -- | -- | -- |
@@ -1126,10 +1126,11 @@ Line 2 by state. Bracketed words are links.
 | Off | No | info | What you save is sent to an AI provider, so that it can be described and found by search. To keep new items from it, turn on [Don't analyze new items] in Settings; the [privacy policy] names the providers. |
 | On | Yes | crossed eye | [Don't analyze new items] is on, so what you save isn't sent to an AI provider, and search finds it by its link and your note. What you type in search is still sent, to find items by meaning; the [privacy policy] names the providers. |
 | On | No | crossed eye | [Don't analyze new items] is on, so what you save isn't sent to an AI provider, and search finds it by its link and your note. The [privacy policy] says more. |
-| Not known | Either | info | Unless [Don't analyze new items] is on in Settings, what you save is sent to an AI provider, so that it can be described and found by search. The [privacy policy] names the providers. |
+| Not known | Yes | info | What you save and what you type in search are sent to an AI provider, so that your items can be described and found. If [Don't analyze new items] is on in Settings, what you save isn't sent, but what you type in search is still sent; the [privacy policy] names the providers. |
+| Not known | No | info | Unless [Don't analyze new items] is on in Settings, what you save is sent to an AI provider, so that it can be described and found by search. The [privacy policy] names the providers. |
 
 * **[Don't analyze new items]** links to Settings, with the "New items" heading at the top and focused (`tabindex="-1"`, no outline), as "See your capture tokens" does. It sits in a line of text, so it is underlined, in `accent`.
-* **[privacy policy]** goes to the deployment's privacy policy address (USE-99) in a new tab. Its name is "privacy policy", then " (opens in a new tab)" as visually hidden text. Underlined, in `accent`. When the deployment has no address, the clause that holds it is left out. The sentence then ends at "Settings." or "by its link and your note.", and in the last row it is "Unless … found by search." alone.
+* **[privacy policy]** goes to the deployment's privacy policy address (USE-99) in a new tab. Its name is "privacy policy", then " (opens in a new tab)" as visually hidden text. Underlined, in `accent`. When the deployment has no address, only the words that hold that link are left out; what is said about search always stays. Line 2 then ends at "in Settings." (Off), "by its link and your note." (On, search not sent), "to find items by meaning." (On, search sent), "is still sent." (Not known, search sent) or "found by search." (Not known, search not sent).
 * **"Search sends what is typed"** is the same test as the Settings line about searching (USE-55): an embedding model is set.
 * **The note never changes while the page is open.** If the setting is changed in another tab, it is right at the next load.
 
@@ -1194,11 +1195,12 @@ Line 2 by state. Bracketed words are links.
 Where the build settles something the design left open. Each needs the designer's review.
 
 * **"Install from Google Play" is not built.** The Play listing is not public, and no deployment setting holds its address yet (USE-74 names none). Row 1 on Android without Chrome's prompt has no button until both exist.
-* **No privacy policy address, "On" and search sends what is typed.** Section 3 says the sentence then ends at "by its link and your note.", which would drop "What you type in search is still sent" and break section 8's second rule. The build drops only the clause with the link: "… by its link and your note. What you type in search is still sent, to find items by meaning."
+* **No privacy policy address, "On" and search sends what is typed.** Section 3 said the sentence then ends at "by its link and your note.", which would drop "What you type in search is still sent" and break section 8's second rule. The build drops only the clause with the link: "… by its link and your note. What you type in search is still sent, to find items by meaning."
 * **The links' addresses.** "Don't analyze new items" goes to `/settings#new-items`, and "Set up a capture token" to `/settings#capture-tokens`. Settings acts on these two fragments as it does on `#sign-in` (USE-49): the heading comes to the top, takes focus, and the fragment leaves the address. No other fragment is acted on.
 * **The row's wrap.** The text column wraps below the icon when it would be narrower than 80px plus 7.5rem, which is 200px at the default text size and 320px at 200%, as section 2 asks.
 * **`/guide` while it loads.** The `h1` is drawn at once; a `sunken` bar 56px tall, 24px below it, stands in for the rest, as on the import page.
 * **Focus after the first save.** When the control that opened the sheet is gone, focus goes to whichever Save button is shown: the floating one on a phone, the top bar's from 768px.
+* **Action buttons: px padding and gap, and long words.** The padding and the gap stay in px (16px a side, 8px), so at 200% text on a 320px phone the label has the room; the 48px minimum height still grows with the text. A word too long for its button breaks at a hyphen first, and anywhere only as a last resort, so nothing is clipped. Only "Import screenshots" has such a word, so only that link hyphenates: at 320px with 200% text it reads "Import / screen- / shots". The other labels aren't hyphenated, so "Set up a capture token" still breaks at a space.
 
 ## Settings and capture tokens (USE-17)
 
