@@ -6,7 +6,14 @@ import { inspect } from "node:util";
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { apiError, buildPayload, expectedRedirect, main, OTP_PER_5_MINUTES, parseRef, parseToml, payloadProblems, readBack, readToken, VERIFY_PER_5_MINUTES } from "./hosted-auth.mjs";
+import {
+  apiError,
+  buildPayload,
+  CODE_LENGTH,
+  CODE_MARKUP,
+  expectedRedirect,
+  main,
+  OTP_PER_5_MINUTES, parseRef, parseToml, payloadProblems, readBack, readToken, VERIFY_PER_5_MINUTES } from "./hosted-auth.mjs";
 
 // USE-93: the script that applies the sign-in emails and code settings to a
 // hosted project. USE-95: its main routine too, with fetch replaced and fake
@@ -92,26 +99,77 @@ describe("the checks on a payload", () => {
 
   it("refuses a sign-in email without the code", () => {
     const problems = payloadProblems({ ...good, mailer_templates_magic_link_content: "<p>Hello</p>" });
-    expect(problems).toEqual(["mailer_templates_magic_link_content does not contain {{ .Token }}."]);
+    expect(problems).toEqual(["mailer_templates_magic_link_content does not hold the code's markup exactly once."]);
   });
 
   it("refuses a reset email without the code", () => {
     expect(payloadProblems({ ...good, mailer_templates_recovery_content: "<p>Hello</p>" })).toHaveLength(1);
   });
 
-  it("refuses a code in any other email", () => {
-    const problems = payloadProblems({ ...good, mailer_templates_invite_content: "<p>{{ .Token }}</p>" });
+  it.each(["<p>{{ .Token }}</p>", "<p>{{ slice .Token 0 1 }}</p>", `<p>${CODE_MARKUP}</p>`])("refuses a code in any other email: %s", (body) => {
+    const problems = payloadProblems({ ...good, mailer_templates_invite_content: body });
     expect(problems).toEqual([expect.stringContaining("mailer_templates_invite_content carries a code")]);
   });
 
-  it.each(['<a href="x">x</a>', "{{ .ConfirmationURL }}", "{{ .TokenHash }}", "{{ .SiteURL }}", "https://example.com/"])(
-    "refuses a link in any email: %s",
-    (body) => {
-      const problems = payloadProblems({ ...good, mailer_templates_magic_link_content: `<p>{{ .Token }}</p>${body}` });
-      expect(problems.length).toBeGreaterThan(0);
-      expect(problems.every((problem) => problem.startsWith("mailer_templates_magic_link_content"))).toBe(true);
-    },
-  );
+  it.each([
+    '<a href="x">x</a>',
+    '<a HREF="x">x</a>',
+    "HTTPS://example.com/",
+    "{{ .ConfirmationURL }}",
+    "{{ .TokenHash }}",
+    "{{ .SiteURL }}",
+    "https://example.com/",
+  ])("refuses a link in any email, in any case: %s", (body) => {
+    const problems = payloadProblems({ ...good, mailer_templates_magic_link_content: `<p>${CODE_MARKUP}</p>${body}` });
+    expect(problems.length).toBeGreaterThan(0);
+    expect(problems.every((problem) => problem.startsWith("mailer_templates_magic_link_content"))).toBe(true);
+  });
+
+  it('refuses a link in a notice, in any case: <a HREF="x">', () => {
+    const problems = payloadProblems({ ...good, mailer_templates_invite_content: '<p><a HREF="x">x</a></p>' });
+    expect(problems).toEqual(['mailer_templates_invite_content contains "href": no email may carry a link.']);
+  });
+
+  // USE-170, threat 243: the code emails hold the code's markup exactly, once,
+  // and no other template action, so the code cannot be dropped, cut short or
+  // reordered, and no action can print a link the other checks can't see.
+  describe("on the code's markup", () => {
+    const slices = Array.from({ length: CODE_LENGTH }, (_, digit) => `{{ slice .Token ${digit} ${digit + 1} }}`);
+    const once = "mailer_templates_recovery_content does not hold the code's markup exactly once.";
+    const besides = "mailer_templates_recovery_content holds a template action besides the code's markup.";
+    const withCode = (code: string) => String(good.mailer_templates_recovery_content).replace(CODE_MARKUP, code);
+
+    it("is ten one-digit slices of the code, joined by the zero-width non-joiner's entity, in order", () => {
+      expect(CODE_LENGTH).toBe(10);
+      expect(CODE_MARKUP).toBe(slices.join("&zwnj;"));
+      expect(CODE_MARKUP).not.toMatch(/\p{Cf}/u);
+    });
+
+    it("is in both code emails exactly once", () => {
+      for (const key of ["mailer_templates_magic_link_content", "mailer_templates_recovery_content"]) {
+        expect(String(good[key]).split(CODE_MARKUP), key).toHaveLength(2);
+      }
+    });
+
+    it.each([
+      ["the whole code in one action", "{{ .Token }}", [once]],
+      ["one slice missing", slices.slice(1).join("&zwnj;"), [once]],
+      ["two slices out of order", [slices[1], slices[0], ...slices.slice(2)].join("&zwnj;"), [once]],
+      ["nine digits in one slice", "{{ slice .Token 0 9 }}", [once]],
+      ["the code twice", `${CODE_MARKUP}</p><p>${CODE_MARKUP}`, [once]],
+      ["a plain space between digits", slices.join(" "), [once]],
+      ["the whole code beside the markup", `${CODE_MARKUP}{{ .Token }}`, [besides]],
+      ["another action beside the markup", `${CODE_MARKUP}{{ printf "%s" "x" }}`, [besides]],
+      ["an action that builds a link marker", `${CODE_MARKUP}{{ printf "h%s" "ref" }}`, [besides]],
+    ])("refuses %s", (_, code, problems) => {
+      expect(payloadProblems({ ...good, mailer_templates_recovery_content: withCode(code) })).toEqual(problems);
+    });
+
+    it("refuses any template action in a notice", () => {
+      const problems = payloadProblems({ ...good, mailer_templates_password_changed_notification_content: '<p>{{ printf "%s" "x" }}</p>' });
+      expect(problems).toEqual(["mailer_templates_password_changed_notification_content holds a template action, and only the code emails may, for the code alone."]);
+    });
+  });
 
   it("refuses an empty body", () => {
     expect(payloadProblems({ ...good, mailer_templates_confirmation_content: " " })).toEqual(["mailer_templates_confirmation_content is empty."]);
@@ -249,6 +307,7 @@ describe("the read-back", () => {
     const printed = readBack(held, payload).lines.join("\n");
     expect(printed).not.toContain(smtpPassword);
     expect(printed).not.toContain("{{ .Token }}");
+    expect(printed).not.toContain("slice .Token");
     expect(printed).not.toContain("<p");
     expect(printed).toContain("  smtp_host: \"smtp.example.com\"");
   });
@@ -526,6 +585,7 @@ describe("the script", () => {
     expect(text).not.toContain(patchSecret);
     expect(text).not.toContain(getSecret);
     expect(text).not.toContain("{{ .Token }}");
+    expect(text).not.toContain("slice .Token");
   }
 
   it.each(PRINTING)("catches a reply printed with console.%s", (method) => {

@@ -4078,7 +4078,7 @@ The owner decided on 7 December 2026: codes are 10 digits (60); no CAPTCHA (61);
 
 Stitch: Sign in - Code, 10 digits, wait 30 minutes; Sign in - Code, service busy; Sign in - Code, service busy, dark; Sign in - Code, short wait (variant, not taken). All phone width, drawn before the change to 60 minutes; the words here are the text. The email step, the wrong-length error and the two emails change words only and are specified here.
 
-Copy in the tables and the email blocks is exact. In the emails, `{code}` stands for the 10 digits; the templates write `{{ .Token }}`.
+Copy in the tables and the email blocks is exact. In the emails, `{code}` stands for the 10 digits; the templates write them one at a time, `{{ slice .Token 0 1 }}` to `{{ slice .Token 9 10 }}`, joined by `&zwnj;` (USE-170; `{{ .Token }}` before).
 
 ### Decisions
 
@@ -4174,6 +4174,8 @@ The field stays one field in the `code` style (Geist Mono 20px, 0.12em letter sp
 
 Supabase sends HTML only. The plain text below is what the email reads as, and what a mail app that shows text only displays. The template is `supabase/templates/magic_link.html` and, on the hosted project, the "Magic Link" template.
 
+Warning under the code added in USE-165. Code changed so mail apps don't make it a link in USE-170.
+
 | | |
 |---|---|
 | Subject | Your Tuckaway sign-in code |
@@ -4185,6 +4187,8 @@ Your Tuckaway sign-in code is
 
 {code}
 
+Don't give this code to anyone, even if they say they're from Tuckaway. Anyone who has it can sign in to your account.
+
 It works once and expires 10 minutes after it was sent. A new code replaces the one before it, so if you have more than one code, try the newest first, then any that arrived at the same time.
 
 If you didn't ask for it, you can ignore this email. Nobody can sign in without this code.
@@ -4194,18 +4198,23 @@ HTML:
 
 ```html
 <p>Your Tuckaway sign-in code is</p>
-<p style="font-family: Menlo, Consolas, 'Courier New', monospace; font-size: 28px; line-height: 1.2; letter-spacing: 0.12em; word-break: break-all;">{{ .Token }}</p>
+<p style="font-family: Menlo, Consolas, 'Courier New', monospace; font-size: 28px; line-height: 1.2; letter-spacing: 0.12em; word-break: break-all;">{{ slice .Token 0 1 }}&zwnj;{{ slice .Token 1 2 }}&zwnj;{{ slice .Token 2 3 }}&zwnj;{{ slice .Token 3 4 }}&zwnj;{{ slice .Token 4 5 }}&zwnj;{{ slice .Token 5 6 }}&zwnj;{{ slice .Token 6 7 }}&zwnj;{{ slice .Token 7 8 }}&zwnj;{{ slice .Token 8 9 }}&zwnj;{{ slice .Token 9 10 }}</p>
+<p><strong>Don't give this code to anyone, even if they say they're from Tuckaway.</strong> Anyone who has it can sign in to your account.</p>
 <p>It works once and expires 10 minutes after it was sent. A new code replaces the one before it, so if you have more than one code, try the newest first, then any that arrived at the same time.</p>
 <p>If you didn't ask for it, you can ignore this email. Nobody can sign in without this code.</p>
 ```
 
-- The code is `{{ .Token }}`, whole, on a line of its own: no spaces, no link, no image. No colour is set anywhere, so the mail app's own text colour works in its light and dark modes. `word-break: break-all` lets the code wrap only when it is wider than the screen, as at 200% text in a mail app; copying it still gives one run of digits.
+- The code is the 10 digits, whole, on a line of its own: no spaces, no link, no image. No colour is set anywhere, so the mail app's own text colour works in its light and dark modes. `word-break: break-all` lets the code wrap only when it is wider than the screen, as at 200% text in a mail app; copying it still gives one run of digits.
+- **Since USE-170** the code is printed one digit at a time, with an invisible zero-width non-joiner (`&zwnj;`) between each two, because Gmail on the web took the 10 digits for a phone number and made them a link. The look is unchanged: one run of 10 digits, no grouping, every gap today's 0.12em, the same font, size, weight and baseline, and no colour, background or box. A copy holds the digits and the invisible separators, which the code field drops. Nothing hidden is added near the code.
+- **The warning sits directly under the code (USE-165),** where the reader is looking when someone asks for the code, and where it shows next to the code in a notification or the inbox preview. A normal paragraph, the size of the rest of the email; only its first sentence is bold, with `<strong>`, so it stands out without colour. No icon, box, capitals or "Warning:" label, no digits and no web address. "Even if they say they're from Tuckaway" holds because Tuckaway never asks anyone for their code (the owner's confirmation on USE-165). Its words, straight apostrophes included, are the owner's approved text.
 - "Expires 10 minutes after it was sent" (60 in USE-31), not "in 10 minutes": the email may be read later than it was sent, and the service counts from the sending.
 - "Try the newest first, then any that arrived at the same time": requests that arrive together each send a code, and only one of them works (threat 149).
 
 ### 6. Reset email
 
 The password-reset email now carries the sign-in code, so a reset request from anyone puts a working code in the owner's inbox instead of only starting the wait. The template is `supabase/templates/recovery.html` and, on the hosted project, the "Reset Password" template. It replaces USE-29's notice, which had no code.
+
+Warning under the code added in USE-165. Code changed so mail apps don't make it a link in USE-170.
 
 | | |
 |---|---|
@@ -4218,6 +4227,8 @@ Your Tuckaway sign-in code is
 
 {code}
 
+Don't give this code to anyone, even if they say they're from Tuckaway. Anyone who has it can sign in to your account.
+
 It works once and expires 10 minutes after it was sent. A new code replaces the one before it, so if you have more than one code, try the newest first, then any that arrived at the same time.
 
 This code was sent because a password reset was asked for. Tuckaway has no passwords, so there is nothing to reset.
@@ -4229,13 +4240,14 @@ HTML:
 
 ```html
 <p>Your Tuckaway sign-in code is</p>
-<p style="font-family: Menlo, Consolas, 'Courier New', monospace; font-size: 28px; line-height: 1.2; letter-spacing: 0.12em; word-break: break-all;">{{ .Token }}</p>
+<p style="font-family: Menlo, Consolas, 'Courier New', monospace; font-size: 28px; line-height: 1.2; letter-spacing: 0.12em; word-break: break-all;">{{ slice .Token 0 1 }}&zwnj;{{ slice .Token 1 2 }}&zwnj;{{ slice .Token 2 3 }}&zwnj;{{ slice .Token 3 4 }}&zwnj;{{ slice .Token 4 5 }}&zwnj;{{ slice .Token 5 6 }}&zwnj;{{ slice .Token 6 7 }}&zwnj;{{ slice .Token 7 8 }}&zwnj;{{ slice .Token 8 9 }}&zwnj;{{ slice .Token 9 10 }}</p>
+<p><strong>Don't give this code to anyone, even if they say they're from Tuckaway.</strong> Anyone who has it can sign in to your account.</p>
 <p>It works once and expires 10 minutes after it was sent. A new code replaces the one before it, so if you have more than one code, try the newest first, then any that arrived at the same time.</p>
 <p>This code was sent because a password reset was asked for. Tuckaway has no passwords, so there is nothing to reset.</p>
 <p>If you didn't ask for this, you can ignore this email. Nobody can sign in without this code.</p>
 ```
 
-- The first three paragraphs are the sign-in email's, word for word, so the two emails look alike in the inbox and in a notification: the code is what matters there.
+- The first four paragraphs are the sign-in email's, word for word, the code drawn the same way and the warning in the same place, so the two emails look alike in the inbox and in a notification: the code is what matters there.
 - "Was asked for" names nobody. The owner may have asked (the README's check after deploying does), or not.
 - A subject without "sign-in code" would hide the newest code from someone looking for it.
 
@@ -4277,13 +4289,13 @@ HTML:
 - The busy notice is never red and never marks the field as wrong, and focus goes to "Sign in".
 - "Send a new code" waits the service's whole interval, 60 seconds since USE-119, counted down as m:ss in tabular figures: "1:00", then "0:59" … "0:01". Never rounded to minutes, never "seconds" in words.
 - One run of 10 digits: no grouping in the field or the email, no `maxlength`, spaces and invisible characters removed.
-- Both emails: the subject "Your Tuckaway sign-in code", the code whole on a line of its own, no link, "expires 10 minutes after it was sent" (USE-119), "A new code replaces the one before it, so if you have more than one code, try the newest first, then any that arrived at the same time".
+- Both emails: the subject "Your Tuckaway sign-in code", the code whole on a line of its own with no grouping and no colour, the warning directly under it word for word with only its first sentence bold (USE-165), no link, "expires 10 minutes after it was sent" (USE-119), "A new code replaces the one before it, so if you have more than one code, try the newest first, then any that arrived at the same time".
 
 ### Open points (USE-31)
 
 - **Threat 149's wording** is settled: the code step and both emails name codes that arrived at the same time (see Decisions above; the owner's decision 74).
 - **The code shows in the email's preview line and in phone notifications,** as it does today, for up to 10 minutes since USE-119 (60 in USE-31). That lets the owner read it without leaving Tuckaway, and lets anyone who can see the phone's lock screen read it too. Moving the code below a longer first paragraph would keep it out of previews, at the cost of opening the email at every sign-in. Not changed. Accepted by the owner on 7 December 2026 (72), for up to 60 minutes with decision 74, and up to 10 since decision 115. Android's "hide sensitive content" setting for notifications keeps it off the lock screen (USE-26's post-deploy list).
-- **Ten digits in a row can look like a phone number** to some mail apps, which may underline the code and offer to call it. Copying still works with a long press. QA to check on the owner's Android phone, in Gmail.
+- **Ten digits in a row can look like a phone number** to some mail apps, which may underline the code and offer to call it. Copying still works with a long press. QA to check on the owner's Android phone, in Gmail. **Fixed in USE-170:** Gmail on the web did make it a `tel:` link (found by the owner on 17 December 2026); the code is now printed with an invisible separator between its digits (§5).
 - **Fixed in USE-75:** the text field's side padding was 1rem until it was focused and 15px when focused or in error, so at large text sizes the text jumped sideways when the field took focus, and at 320px with 200% text the app code's sixth digit was hidden while the field was not focused. It is now 16px, in px, at rest, in the text field, the text area (the add sheet) and the edit sheet's title and add fields (see Text field under [Components](#components)).
 
 ## Authenticator app second step (USE-49)
