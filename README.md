@@ -57,11 +57,11 @@ Both gateway settings are blank in `.env.example`, so a new deployment asks for 
 
 ### Changing the policy pages
 
-The project's privacy policy, terms of use and public deletion page are static pages on the landing site, `usetuckaway.com/privacy`, `/terms` and `/delete-account`, in the separate `tuckaway-site` repository (decision 146). The threat model's section "Companies that receive users' data" lists exactly the companies the privacy policy names, with what each receives. A change to one changes the other in the same piece of work.
+The project's privacy policy, terms of use and public deletion page are static pages on the landing site, `usetuckaway.com/privacy`, `/terms` and `/delete-account`, in the separate `tuckaway-site` repository (decision 146), from the merge of tuckaway-site#4 (USE-99). Until then they are not published. The threat model's section "Companies that receive users' data" lists exactly the companies the privacy policy names, with what each receives. A change to one changes the other in the same piece of work.
 
 - **In this repository,** `pnpm check` runs `tests/companies.test.ts`. It reads that table and fails if a company the test knows is missing from it, if the threat model names a known company elsewhere but neither in the table nor in its list of companies that receive nothing, or if the closing sentence about the policy is gone. A new company means a new row in the table and a new name in the test.
 - **Against the published policy,** no test can compare them, because the site lives in another repository with no CI. That cross-check is QA's written check, recorded on the issue that changes either: every company in the threat model's table is in the policy's "Who else receives your data" with what it receives, every row of the policy's table is in the threat model's, and the companies that receive nothing match the policy's sentences about them.
-- **The website's own promise,** "no analytics, no cookie, no script" (threat 242), holds only while Vercel's Web Analytics, Attack Challenge Mode and any firewall challenge rule stay off for `tuckaway-site`. Change the policy first if any of them is turned on.
+- **The website's own promise,** "no analytics, no cookie, no script" (threat 242), holds from the merge of tuckaway-site#4 and the owner's Web Analytics step, and only while Vercel's Web Analytics, Attack Challenge Mode and any firewall challenge rule stay off for `tuckaway-site`. Change the policy first if any of them is turned on.
 
 ## Documentation
 
@@ -1195,6 +1195,11 @@ Do these after the first deployment and after any change to the settings. Use on
     select account_budget_mb from private.capacity;
     ```
     It shows your number, `300` unless you changed it. Then run the "who is near it" query under "Each account's image allowance": it prints `0` and `0`, unless someone really is near. Then, in the app: home shows your pictures, Settings > Limits shows a fourth row, "Image allowance", with "of 300 MB", and saving a made-up picture and opening it on its own page both work. Health check 30's capacity line is still as it should be (`closed_at` empty, the check "up"). Anything else: tell the team.
+34. **Sign-in email records go after 40 days** (USE-99, threat 231). In the SQL Editor:
+    ```sql
+    select count(*) from private.sign_in_emails where sent_at < now() - interval '40 days';
+    ```
+    It gives `0`, or at most the few records that turned 40 days old since the last scheduled run. Run it again after the next scheduled run, within 30 minutes: then those are gone. A number that does not go down means each run's removal is failing. Nothing else shows that, because the capacity check carries on without it and its log line and ping are as before: tell the team.
 
 ### Phones
 
@@ -1234,11 +1239,11 @@ The migration is `20261218100000_sign_in_emails_sweep.sql`. It replaces `check_c
    ```sql
    select prosrc like '%USE-99%' as sweeps from pg_proc where oid = 'public.check_capacity(integer, bigint, bigint, bigint, integer)'::regprocedure;
    ```
-   gives `true`. After the next scheduled run, within 15 minutes, this gives `0`:
+   gives `true`. After the next scheduled run, within 15 minutes, health check 34 gives `0`:
    ```sql
    select count(*) from private.sign_in_emails where sent_at < now() - interval '40 days';
    ```
-   Tell the team it is applied.
+   Tell the team it is applied. From then on, health check 34 is how you see that the removal keeps working.
 
 - **What changes now.** Nothing anyone sees. The capacity check's log line and its ping are as before.
 
@@ -1260,7 +1265,7 @@ The migration is `20261218100000_sign_in_emails_sweep.sql`. It replaces `check_c
    git fetch origin && git switch --detach origin/main && pnpm install && pnpm exec supabase db push --remote
    git switch main && git pull && pnpm install
    ```
-   `pnpm exec supabase db push --remote` asks for the database password and lists the migrations your project lacks, `20261217110000_data_budget.sql` among them. If it lists any other, answer no, do what that migration's own note in this section asks before it is applied, then run both lines again and answer yes. From `main` today it also lists USE-99's `20261218100000_sign_in_emails_sweep.sql`, which can go in the same push. USE-133's migration in the list means its note goes first, and it says deploy, then push. Deploying `main` brings this version too, which shows no pictures until this migration is applied, so push straight after that deploy, with USE-133's and this one in the same push.
+   `pnpm exec supabase db push --remote` asks for the database password and lists the migrations your project lacks, `20261217110000_data_budget.sql` among them. If it lists any other than USE-99's `20261218100000_sign_in_emails_sweep.sql`, answer no, do what that migration's own note in this section asks before it is applied, then run both lines again and answer yes. From `main` today it also lists USE-99's `20261218100000_sign_in_emails_sweep.sql`, which can go in the same push. USE-133's migration in the list means its note goes first, and it says deploy, then push. Deploying `main` brings this version too, which shows no pictures until this migration is applied, so push straight after that deploy, with USE-133's and this one in the same push.
 
    If it stops with `Remote migration versions not found in local migrations directory`, your checkout lacks a migration your project has, such as one pushed from a branch. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on your project as reverted. Get a checkout that holds that migration first.
 2. **Check it took,** in the SQL Editor: `select account_budget_mb from private.capacity;` gives `300`. Then deploy this version.

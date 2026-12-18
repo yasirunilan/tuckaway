@@ -127,6 +127,6 @@ describe("the threat model's companies that receive users' data", () => {
   });
 
   it("says the policy names exactly these, and that a change to one changes the other", () => {
-    expect(section).toContain("The privacy policy at usetuckaway.com/privacy names exactly these. A change to one changes the other in the same piece of work.");
+    expect(section).toContain("The privacy policy at usetuckaway.com/privacy, from the merge of tuckaway-site#4 (USE-99), names exactly these. A change to one changes the other in the same piece of work.");
   });
 });
