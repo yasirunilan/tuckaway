@@ -29,6 +29,9 @@ describe("CPU time", () => {
     expect(cpuMs(() => busy(20_000_000))).toBeGreaterThan(0);
   });
 
+  // Twenty measurements, each of at least trustedMs() of CPU time: 1 s in all
+  // on macOS, and 5 s at Linux's slowest tick of 100 Hz, before a busy machine
+  // stretches it in wall time. So it has a limit of its own (USE-158).
   it("gives work far shorter than a tick its own share, every time", () => {
     // One run at a time, Linux reads this as 0 nearly always, and otherwise
     // as a whole tick.
@@ -37,7 +40,7 @@ describe("CPU time", () => {
       expect(ms).toBeGreaterThan(0);
       expect(ms).toBeLessThan(0.5);
     }
-  });
+  }, 60_000);
 
   it("runs short work until a measurement can be trusted", () => {
     let runs = 0;
@@ -71,6 +74,8 @@ describe("CPU time", () => {
     expect(ms).toBeLessThan(50);
   });
 
+  // Eight measurements: 0.4 s of CPU time on macOS and 2 s at 100 Hz, so a
+  // limit of its own as well.
   it("measures each work in turn, round by round, after a run of each to warm up", () => {
     const calls: string[] = [];
     const works = [
@@ -93,5 +98,5 @@ describe("CPU time", () => {
 
     const [whole, part] = leastCpuMs(works, 2);
     expect(whole).toBeGreaterThan(part);
-  });
+  }, 60_000);
 });
