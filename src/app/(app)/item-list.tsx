@@ -13,7 +13,7 @@ import type { AiNoteFacts } from "@/lib/guide/ai-note";
 import type { DataBudget } from "@/lib/limits/data-budget";
 import { fetchAgain, fetchMore, type LoadedPage } from "@/lib/items/client";
 import { appendPage, listFor, rowsOf, setMore, startList, withFirstPage, type ListState } from "@/lib/items/list-state";
-import { clearDeletedNotice, deletedNoticeFor, newToHome, noteDrawn, openedItem, seenBefore, seenFor, watchSeen } from "@/lib/items/opened";
+import { clearDeletedNotice, deletedNoticeFor, newToHome, noteDrawn, noteHomeRead, openedToKeep, seenBefore, seenFor, watchSeen, type SeenRow } from "@/lib/items/opened";
 import type { ItemsPage, ListItem } from "@/lib/items/summary";
 import { itemDataText } from "@/lib/limits/slow-down";
 import { addedFor } from "@/lib/save/state";
@@ -179,14 +179,16 @@ export function ItemList(props: ItemListProps) {
  * itself kept, with its whole document, asks too. With no answer, or a
  * refusal, home stays as it is. `onPage` is handed the rows saved in this
  * visit as they were when home asked: the server had those that it had
- * stored by then.
+ * stored by then. And what the item page had seen by then, which the answer
+ * is newer than, and the item the person opened, when this is the Back from
+ * it (USE-161).
  */
 function useFirstPageAgain(
   owner: string,
   serverNow: number,
   held: ListState,
   added: readonly ListItem[],
-  onPage: (page: LoadedPage, saved: readonly ListItem[]) => void,
+  onPage: (page: LoadedPage, saved: readonly ListItem[], seen: ReadonlyMap<string, SeenRow>, opened: string | null) => void,
 ): boolean {
   const { dispatch } = useSave();
   const [asking, setAsking] = useState(false);
@@ -200,21 +202,34 @@ function useFirstPageAgain(
     async function ask() {
       setAsking(true);
       const saved = latest.current.added;
+      // The answer is newer than what the item page has seen so far, but not
+      // always than what it sees from now on, such as the reply to a
+      // correction saved as Back was pressed (USE-161).
+      const seen = seenFor(owner);
+      // The item the person opened, when this is the Back from it. Read as
+      // home asks: under StrictMode it asks twice, and drops the first answer.
+      const opened = openedToKeep();
       // Once home is left, no further page is read.
       const read = async (input: string, init: RequestInit) => (current ? fetch(input, init) : Promise.reject(new Error("home was left")));
       const page = await fetchAgain(read, owner, latest.current.held);
+      // Taken or not, this was the answer to the Back from the item: a later
+      // Back, as from another page, keeps its row no longer.
+      if (opened) noteHomeRead(opened.shown);
       // Home was left meanwhile, or a newer page came: the next showing asks again.
       if (!current) return;
       setAsking(false);
       if (page === "account_changed") dispatch({ type: "account_changed" });
-      else if (page !== null && typeof page === "object" && "items" in page) latest.current.onPage(page, saved);
+      else if (page !== null && typeof page === "object" && "items" in page) latest.current.onPage(page, saved, seen, opened?.id ?? null);
     }
     const onPageShow = (event: PageTransitionEvent) => {
       if (event.persisted) void ask();
     };
 
-    if (newToHome(owner, serverNow)) noteDrawn(owner, serverNow);
-    else void ask();
+    if (newToHome(owner, serverNow)) {
+      noteDrawn(owner, serverNow);
+      // Home was read for a link: a later Back keeps the opened row no longer (USE-161).
+      noteHomeRead();
+    } else void ask();
     window.addEventListener("pageshow", onPageShow);
     return () => {
       current = false;
@@ -269,12 +284,13 @@ function LoadedList({ owner, initial, serverNow, importBacklog: firstBacklog, bu
 
   /**
    * A newer first page has come: home shows what is saved now (USE-154).
-   * After Back, the row the person opened stays, and `saved` are the rows
-   * saved in this visit as they were when home asked.
+   * After Back, `saved` are the rows saved in this visit and `seen` what the
+   * item page had seen, as they were when home asked, and the row of
+   * `opened`, the item the person comes back from, stays (USE-161).
    */
-  function takeFirstPage(page: LoadedPage, by: "back" | "link", saved: readonly ListItem[] = added) {
-    setOlder((before) => seenBefore(before, seenFor(owner), page.items));
-    setHeld((before) => withFirstPage(before, owner, page, by, saved, by === "back" ? openedItem() : null));
+  function takeFirstPage(page: LoadedPage, by: "back" | "link", saved: readonly ListItem[] = added, seen = seenFor(owner), opened: string | null = null) {
+    setOlder((before) => seenBefore(before, seen, page.items));
+    setHeld((before) => withFirstPage(before, owner, page, by, saved, opened));
     setAround((before) => aroundFrom(page, owner, before));
   }
   // With home drawn again by the server, as for a link to home.
@@ -284,7 +300,7 @@ function LoadedList({ owner, initial, serverNow, importBacklog: firstBacklog, bu
     takeFirstPage(first, "link");
   }
   // Or in answer to this, when home is shown again.
-  const asking = useFirstPageAgain(owner, serverNow, list, added, (page, saved) => takeFirstPage(page, "back", saved));
+  const asking = useFirstPageAgain(owner, serverNow, list, added, (page, saved, seen, opened) => takeFirstPage(page, "back", saved, seen, opened));
   // The user's own pause and "off" only while something waits: with nothing
   // pending there is nothing paused to explain. AI credit that has run out,
   // and the whole app's pause (USE-100), are shown to every signed-in user,
