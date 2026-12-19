@@ -225,7 +225,8 @@ describe("what storage sends the app (USE-183, threat 258)", () => {
     await sql.end();
   });
 
-  it("sends none of a picture whose own count is refused: ten refusals of a 4 MiB picture, under 512 KiB from storage in all", async () => {
+  // Each records what it measured, for the pull request and QA (`--reporter=verbose` shows it).
+  it("sends none of a picture whose own count is refused: ten refusals of a 4 MiB picture, under 512 KiB from storage in all", async ({ annotate }) => {
     // The first count's unit is let in; the file's other units then pass the day's limit.
     const rest = imageUnits(FOUR_MIB + SEALED_OVERHEAD) - 1;
     expect(IMAGE_LIMIT.perDay - 2 + 1 + rest).toBeGreaterThan(IMAGE_LIMIT.perDay);
@@ -237,16 +238,18 @@ describe("what storage sends the app (USE-183, threat 258)", () => {
       expect(JSON.parse(reply.body.toString())).toMatchObject({ error: "slow_down" });
     }
     const grown = storageBytesSent() - before;
+    await annotate(`storage sent ${grown} bytes for ten refused reads`, "storage-bytes");
     expect(grown, `storage sent ${grown} bytes for ten refused reads`).toBeLessThan(512 * 1024);
   });
 
-  it("sends the picture once, and no more, for a read that is let in", async () => {
+  it("sends the picture once, and no more, for a read that is let in", async ({ annotate }) => {
     await standAt(0);
     const before = storageBytesSent();
     const reply = await ask();
     expect(reply.status).toBe(200);
     expect(reply.body.byteLength).toBe(FOUR_MIB);
     const grown = storageBytesSent() - before;
+    await annotate(`storage sent ${grown} bytes for one read of a file of ${FOUR_MIB + SEALED_OVERHEAD}`, "storage-bytes");
     expect(grown, `storage sent ${grown} bytes for one read of a file of ${FOUR_MIB + SEALED_OVERHEAD}`).toBeGreaterThanOrEqual(FOUR_MIB);
     expect(grown, `storage sent ${grown} bytes for one read of a file of ${FOUR_MIB + SEALED_OVERHEAD}`).toBeLessThan(FOUR_MIB + 512 * 1024);
   });
