@@ -13,7 +13,7 @@ import {
   CODE_MARKUP,
   expectedRedirect,
   main,
-  OTP_PER_5_MINUTES, parseRef, parseToml, payloadProblems, readBack, readToken, VERIFY_PER_5_MINUTES } from "./hosted-auth.mjs";
+  OTP_PER_5_MINUTES, parseRef, parseToml, payloadProblems, readBack, readToken, TOKEN_REFRESH_PER_5_MINUTES, VERIFY_PER_5_MINUTES } from "./hosted-auth.mjs";
 
 // USE-93: the script that applies the sign-in emails and code settings to a
 // hosted project. USE-95: its main routine too, with fetch replaced and fake
@@ -61,6 +61,15 @@ describe("the payload", () => {
     expect(OTP_PER_5_MINUTES).toBe(10);
     expect(payload.rate_limit_otp).toBe(10);
     expect(config["auth.rate_limit"].sign_in_sign_ups).toBe(30);
+  });
+
+  // USE-123, threat 253 and decision 167: sent so that a change made in the
+  // dashboard shows. The local value is separate, and held at the same 150
+  // for now (src/lib/auth/config.test.ts).
+  it("sends the service's own limit on session refreshes, 150", () => {
+    expect(TOKEN_REFRESH_PER_5_MINUTES).toBe(150);
+    expect(payload.rate_limit_token_refresh).toBe(150);
+    expect(config["auth.rate_limit"].token_refresh).toBe(150);
   });
 
   // USE-103: the CAPTCHA is turned on in the dashboard, after the app sends tokens.
@@ -224,6 +233,18 @@ describe("the checks on a payload", () => {
     ]);
   });
 
+  // USE-123, threat 253: no upper bound, because a higher value only refills
+  // faster and costs no security.
+  it.each([150, 151, 300, 1800])("accepts %i session refreshes per network address in 5 minutes", (refresh) => {
+    expect(payloadProblems({ ...good, rate_limit_token_refresh: refresh })).toEqual([]);
+  });
+
+  it.each([0, -1, 149, 2.5, "150", Number.NaN, null, undefined])("refuses %o session refreshes per network address in 5 minutes, sending nothing", (refresh) => {
+    expect(payloadProblems({ ...good, rate_limit_token_refresh: refresh })).toEqual([
+      "rate_limit_token_refresh must be at least 150 session refreshes per network address in 5 minutes (threat 253).",
+    ]);
+  });
+
   it("never quotes a body in what it reports", () => {
     const secretish = "<p>do-not-print-me</p>";
     const problems = payloadProblems({ ...good, mailer_templates_magic_link_content: secretish });
@@ -317,6 +338,35 @@ describe("the read-back", () => {
     const { lines, mismatches } = readBack({ ...held, rate_limit_otp: 30 }, payload);
     expect(mismatches).toEqual(["rate_limit_otp"]);
     expect(lines).toContain("  rate_limit_otp: 30  DIFFERS, sent 10");
+  });
+
+  // USE-123, threat 253 and decision 167. Any value but the one sent fails,
+  // a higher one too, so that the dashboard and the repository agree.
+  describe("for the limit on session refreshes", () => {
+    const refreshLines = (project: Record<string, unknown>) => readBack(project, payload).lines.filter((line) => line.startsWith("  rate_limit_token_refresh:"));
+
+    it("shows 150 when the project holds it", () => {
+      expect(readBack(held, payload).mismatches).toEqual([]);
+      expect(refreshLines(held)).toEqual(["  rate_limit_token_refresh: 150"]);
+    });
+
+    it("fails when the project holds a lower limit", () => {
+      const lower = { ...held, rate_limit_token_refresh: 30 };
+      expect(readBack(lower, payload).mismatches).toEqual(["rate_limit_token_refresh"]);
+      expect(refreshLines(lower)).toEqual(["  rate_limit_token_refresh: 30  DIFFERS, sent 150"]);
+    });
+
+    it("fails when the project holds a higher limit", () => {
+      const higher = { ...held, rate_limit_token_refresh: 1800 };
+      expect(readBack(higher, payload).mismatches).toEqual(["rate_limit_token_refresh"]);
+      expect(refreshLines(higher)).toEqual(["  rate_limit_token_refresh: 1800  DIFFERS, sent 150"]);
+    });
+
+    it("fails when the reply leaves it out", () => {
+      const missing = Object.fromEntries(Object.entries(held).filter(([key]) => key !== "rate_limit_token_refresh"));
+      expect(readBack(missing, payload).mismatches).toEqual(["rate_limit_token_refresh"]);
+      expect(refreshLines(missing)).toEqual(["  rate_limit_token_refresh: not in the reply  DIFFERS, sent 150"]);
+    });
   });
 
   // USE-103: the CAPTCHA, read back only.
@@ -495,7 +545,8 @@ describe("the script", () => {
   const patchSecret = ["patch", "reply", "p".repeat(20)].join("-");
   const getSecret = ["get", "reply", "g".repeat(20)].join("-");
   const patchReply = { ...payload, smtp_pass: patchSecret };
-  const getReply = { ...payload, smtp_pass: getSecret, smtp_host: "smtp.example.com", disable_signup: true };
+  // Holds the session-refresh limit a hosted project has by default (USE-123).
+  const getReply = { ...payload, rate_limit_token_refresh: 150, smtp_pass: getSecret, smtp_host: "smtp.example.com", disable_signup: true };
 
   // Every console method that prints what it is given. console.debug and
   // console.dir are their own functions, not console.log, so each is spied.
@@ -611,13 +662,15 @@ describe("the script", () => {
     expect(patchInit.method).toBe("PATCH");
     expect(patchInit.headers).toMatchObject({ authorization: `Bearer ${sampleToken}`, "content-type": "application/json" });
     expect(JSON.parse(String(patchInit.body))).toEqual(payload);
-    // USE-117's code-check limit and USE-119's code settings, in the one PATCH.
+    // USE-117's code-check limit, USE-119's code settings and USE-123's
+    // session-refresh limit, in the one PATCH.
     expect(JSON.parse(String(patchInit.body))).toMatchObject({
       rate_limit_verify: 60,
       smtp_max_frequency: 60,
       mailer_otp_exp: 600,
       mailer_otp_length: 10,
       rate_limit_email_sent: 20,
+      rate_limit_token_refresh: 150,
     });
     expect(getUrl).toBe(url);
     expect(getInit.method).toBeUndefined();
@@ -627,6 +680,7 @@ describe("the script", () => {
     expect(printed).toContain("PATCH status: 200");
     expect(printed).toContain("Every setting the script sent reads back as sent.");
     expect(printed).toContain("Clipboard cleared.");
+    expect(printed).toContain("  rate_limit_token_refresh: 150");
     expect(printed).toContain("  disable_signup: true");
     expect(printed).toContain("  external_phone_enabled: unknown");
     expectNothingSecretPrinted();
@@ -744,6 +798,25 @@ describe("the script", () => {
     expect(output()).toContain("1 setting(s) did not read back as sent.");
     expect(printed).not.toContain("Every setting the script sent reads back as sent.");
     expect(readFileSync(clipboard, "utf8")).toBe("");
+    expectNothingSecretPrinted();
+  });
+
+  // USE-123, threat 253: a session-refresh limit changed in the dashboard, or
+  // one the Management API leaves out of its reply, fails the run once the
+  // wait is over, like any other value the script sent.
+  it.each([
+    ["changed in the dashboard", 30, "  rate_limit_token_refresh: 30  DIFFERS, sent 150"],
+    ["left out of the reply", undefined, "  rate_limit_token_refresh: not in the reply  DIFFERS, sent 150"],
+  ])("fails after 60 s when the session-refresh limit is %s", async (_, value, line) => {
+    // JSON leaves out a key whose value is undefined.
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) =>
+      init?.method === "PATCH" ? Response.json(patchReply) : Response.json({ ...getReply, rate_limit_token_refresh: value }),
+    );
+    expect(await runWaiting([ref], fromStdin(sampleToken))).toEqual({ code: 1, waited: 60 });
+    expect(printed).toContain("Gave up waiting after 60 s.");
+    expect(printed).toContain(line);
+    expect(printed).toContain("1 setting(s) did not read back as sent. Stop and tell the team (threats 36 and 148).");
+    expect(printed).not.toContain("Every setting the script sent reads back as sent.");
     expectNothingSecretPrinted();
   });
 
