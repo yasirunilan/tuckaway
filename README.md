@@ -1517,7 +1517,7 @@ The migration is `20261219115000_backups.sql`. It adds the read-only role `tucka
    git fetch origin && git switch main && git pull --ff-only && pnpm install
    pnpm exec supabase db push --remote
    ```
-   It asks for the database password and lists the migrations to apply: `20261219115000_backups.sql`, with USE-174's `20261219110000_play_test_notice.sql` before it if USE-174's pull request is merged and its note isn't done yet. Both can go in this one push. Then answer yes, and if USE-174's was in the list, do step 3 of its note too.
+   It asks for the database password and lists the migrations to apply: `20261219115000_backups.sql`, with USE-174's `20261219110000_play_test_notice.sql` before it if USE-174's note below isn't done yet. Both can go in this one push. Then answer yes, and if USE-174's was in the list, do step 3 of its note too.
    - If it lists any other migration, answer no and tell the team.
    - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
    - If it stops with `tuckaway_backup is a superuser or a replication role`, a role of that name was made by hand with more power than it may have. Tell the team: it has to be dropped (`drop role tuckaway_backup;`) before the push is run again.

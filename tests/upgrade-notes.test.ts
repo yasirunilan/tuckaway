@@ -386,16 +386,25 @@ describe("the README's upgrade note for USE-174", () => {
 // first and pushed from main, as USE-168's is. Its file was renamed on 19
 // December 2026 to go after the hosted project's newest: the note must name the
 // file this checkout holds, or the owner looks for one the push never lists.
+// USE-174's sorts just before it, so until USE-174's note is done a push from
+// main lists the two together.
 describe("the README's upgrade note for USE-47", () => {
   const heading = "### USE-47: daily encrypted backups to Backblaze B2";
   const migration = "20261219115000_backups.sql";
   const note = section(heading);
   const text = note.join("\n");
 
-  it("names its own migration, which this checkout holds, and besides it only USE-174's, which may go in the same push", () => {
+  it("names its own migration, and USE-174's, the one before, which this checkout holds too", () => {
     const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])].sort();
-    expect(named).toEqual(["20261219110000_play_test_notice.sql", migration]);
-    expect(readdirSync(path.join(root, "supabase", "migrations"))).toContain(migration);
+    expect(named).toEqual([PLAY_TEST_NOTICE, migration]);
+    expect(nextToEachOther(PLAY_TEST_NOTICE, migration)).toEqual([PLAY_TEST_NOTICE, migration]);
+  });
+
+  it("says USE-174's migration may be listed before its own, that both can go in one push, and sends the owner to USE-174's check", () => {
+    expect(text).toContain(
+      `lists the migrations to apply: \`${migration}\`, with USE-174's \`${PLAY_TEST_NOTICE}\` before it if USE-174's note below isn't done yet. Both can go in this one push. Then answer yes, and if USE-174's was in the list, do step 3 of its note too.`,
+    );
+    expect(text).not.toContain("should list exactly one migration");
   });
 
   it("merges first, then pushes once from an up-to-date main, never from a branch", () => {
