@@ -709,3 +709,307 @@ describe("deleting while the worker works on the account (threat 92)", () => {
     expect(await leftOf(r.id)).toEqual({});
   });
 });
+
+// ---------------------------------------------------------------------------
+// Threat 92, USE-168 (decision 171): the account's request counts. A call
+// that writes its account's request_counts row twice in one transaction
+// takes a key-share lock on auth.users at the second write, because Postgres
+// checks the row's foreign key again once the row is the transaction's own;
+// verify_capture_token writes the token after its count. The deletion used to
+// take both of those before the counts, and QA saw it deadlock with picture
+// requests (USE-166). It takes the counts first now, so it waits for such a
+// call while it holds nothing.
+
+/** Limits nothing here reaches. */
+const NO_LIMIT = 9999999;
+
+/** The step-0 lock of private.delete_account_now, as the migration writes it. */
+const COUNTS_FIRST = "perform 1 from private.request_counts r where r.user_id = p_user order by r.kind for update;";
+
+type Counted = Racer & { tokenId: string };
+
+type CountsCall = {
+  name: string;
+  /** With the account's claims and role, as the Data API runs it; otherwise as the owner. */
+  asAccount: boolean;
+  first: (tx: postgres.TransactionSql, r: Counted) => Promise<string>;
+  second: (tx: postgres.TransactionSql, r: Counted) => Promise<string>;
+};
+
+const imageUnits = (units: number, sent: number) => async (tx: postgres.TransactionSql) => {
+  const [row] = await tx`select allowed from public.take_image_units(${units}, ${sent}, ${NO_LIMIT}, ${NO_LIMIT})`;
+  return `allowed:${row.allowed}`;
+};
+
+/** Each call split between its two writes, where a deletion can come in. */
+const COUNTS_CALLS: CountsCall[] = [
+  // The steps of QA's deadlock.mjs: the route's first call, then its second for a file of up to 256 KiB.
+  { name: "take_image_units (1, 0) then (0, 1)", asAccount: true, first: imageUnits(1, 0), second: imageUnits(0, 1) },
+  // The route's second call for a file over 256 KiB.
+  { name: "take_image_units (1, 0) then (1, 2)", asAccount: true, first: imageUnits(1, 0), second: imageUnits(1, 2) },
+  {
+    name: "take_image_units (1, 0) then take_image_request (1)",
+    asAccount: true,
+    first: imageUnits(1, 0),
+    second: async (tx) => {
+      const [row] = await tx`select allowed from public.take_image_request(1, ${NO_LIMIT}, ${NO_LIMIT})`;
+      return `allowed:${row.allowed}`;
+    },
+  },
+  // verify_capture_token's two steps: the capture counted, then the token's last use written.
+  {
+    name: "a token capture's count, then its token",
+    asAccount: false,
+    first: async (tx, r) => {
+      const [row] = await tx`select private.count_request(${r.id}::uuid, 'capture', ${NO_LIMIT}, ${NO_LIMIT}) as wait`;
+      return `wait:${row.wait}`;
+    },
+    second: async (tx, r) => {
+      await tx`select private.touch_capture_token(${r.tokenId}::uuid, ${r.id}::uuid)`;
+      const [row] = await tx`select last_used_at is not null as touched from public.capture_tokens where id = ${r.tokenId}`;
+      return `touched:${row.touched}`;
+    },
+  },
+];
+
+/**
+ * Run `call.first` in a transaction on `conn` and keep it open, as holdOpen
+ * does; `finish` runs `call.second` and commits, and resolves with its answer
+ * or its error code. Resolves once the first write has run, with the
+ * transaction's process id.
+ */
+async function holdBetween(conn: postgres.Sql, call: CountsCall, r: Counted) {
+  let go!: () => void;
+  const gate = new Promise<void>((resolve) => (go = resolve));
+  let held!: (value: { pid: number; first: string }) => void;
+  const ready = new Promise<{ pid: number; first: string }>((resolve) => (held = resolve));
+  const done = outcome(
+    conn.begin(async (tx) => {
+      // A cycle is found after deadlock_timeout (1 s); this only keeps anything else from hanging.
+      await tx`set local lock_timeout = '20s'`;
+      if (call.asAccount) {
+        await tx`select set_config('request.jwt.claims', ${JSON.stringify(r.claims)}, true)`;
+        await tx`set local role authenticated`;
+      }
+      const [{ pid }] = await tx`select pg_backend_pid() as pid`;
+      held({ pid: pid as number, first: await call.first(tx, r) });
+      await gate;
+      return call.second(tx, r);
+    }),
+  );
+  const first = await Promise.race([ready, done]);
+  if (typeof first === "string") throw new Error(`the held call ended before its second write: ${first}`);
+  return { ...first, finish: () => (go(), done) };
+}
+
+/**
+ * Start a deletion of the account on `sql`, as the owner, in a transaction of
+ * its own: private.delete_account_now, or the control's temporary function,
+ * made in the same transaction so that it is on the connection that runs it.
+ * Resolves with the transaction's process id just before the deletion is
+ * sent; `answer` is its answer or its error code.
+ */
+async function startDeletion(id: string, control?: string) {
+  let started!: (pid: number) => void;
+  const ready = new Promise<number>((resolve) => (started = resolve));
+  const answer = outcome(
+    sql.begin(async (tx) => {
+      await tx`set local lock_timeout = '20s'`;
+      if (control) await tx.unsafe(control);
+      const [{ pid }] = await tx`select pg_backend_pid() as pid`;
+      started(pid as number);
+      const [row] = control ? await tx`select pg_temp.delete_account_without_counts(${id}::uuid) as answer` : await tx`select private.delete_account_now(${id}::uuid) as answer`;
+      return row.answer as string;
+    }),
+  );
+  const pid = await Promise.race([ready, answer]);
+  if (typeof pid === "string") throw new Error(`the deletion ended before it was sent: ${pid}`);
+  return { pid, answer };
+}
+
+/**
+ * Wait until `waiter` waits for a lock `holder` holds, asking every 25 ms on
+ * `third`. The 15 s only bounds the wait: nothing depends on how long it takes.
+ */
+async function blockedBy(waiter: number, holder: number, ended: Promise<string>) {
+  let end: string | undefined;
+  void ended.then((value) => (end = value));
+  const deadline = Date.now() + 15_000;
+  for (;;) {
+    const [row] = await third`select ${holder}::int = any(pg_blocking_pids(${waiter}::int)) as blocked`;
+    if (row.blocked) return;
+    if (end !== undefined) throw new Error(`the deletion ended without waiting for the open call: ${end}`);
+    if (Date.now() > deadline) throw new Error("the deletion never waited for the open call");
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+
+/**
+ * The held call's first write on `other`; a deletion on `sql`, once it waits
+ * for that call; then the call's second write and commit. Resolves with the
+ * call's answer and the deletion's, each an error code when it failed.
+ */
+async function heldThroughDeletion(call: CountsCall, r: Counted, control?: string): Promise<[string, string]> {
+  const held = await holdBetween(other, call, r);
+  try {
+    expect(held.first).toMatch(/^(allowed:true|wait:0)$/);
+    const deleting = await startDeletion(r.id, control);
+    await blockedBy(deleting.pid, held.pid, deleting.answer);
+    return await Promise.all([held.finish(), deleting.answer]);
+  } finally {
+    // Ends the held call when a step above failed too, so that the next case finds `other` free.
+    await held.finish();
+  }
+}
+
+/** private.delete_account_now as it is now, without the step-0 lock: the order before USE-168, as a temporary function. */
+async function withoutCountsFirst(): Promise<string> {
+  const [row] = await sql`select prosrc from pg_proc where oid = 'private.delete_account_now(uuid)'::regprocedure`;
+  const body = row.prosrc as string;
+  expect(body.split(COUNTS_FIRST)).toHaveLength(2);
+  const old = body
+    .split("\n")
+    .filter((line) => line.trim() !== COUNTS_FIRST)
+    .join("\n");
+  expect(old).not.toContain("private.request_counts");
+  expect(old).not.toContain("$old$");
+  return `create or replace function pg_temp.delete_account_without_counts(p_user uuid) returns text language plpgsql set search_path = '' as $old$${old}$old$`;
+}
+
+describe("a deletion and the account's request counts (USE-168, threat 92)", () => {
+  const made: string[] = [];
+
+  afterAll(async () => {
+    // A control round whose deletion was the side aborted leaves its account.
+    for (const id of made) await deleteAccount(id);
+  });
+
+  /**
+   * A racer() account with both its request_counts rows, capture and image,
+   * each made and committed before the case. Without them the held call would
+   * write a new row, which the deletion cannot see, and the case would prove
+   * nothing; and the race's token capture would make the account's capture
+   * row, the one cycle through these rows that threat 92 leaves (an account's
+   * first counted capture), so the race could fail by chance. Its token has
+   * never been used, so a capture writes it.
+   */
+  async function counted(): Promise<Counted> {
+    const r = await racer();
+    made.push(r.id);
+    await sql.begin(async (tx) => {
+      await tx`select set_config('request.jwt.claims', ${JSON.stringify(r.claims)}, true)`;
+      await tx`set local role authenticated`;
+      await tx`select * from public.take_image_units(1, 0, ${NO_LIMIT}, ${NO_LIMIT})`;
+    });
+    await sql`select private.count_request(${r.id}::uuid, 'capture', ${NO_LIMIT}, ${NO_LIMIT})`;
+    const rows = await sql`select kind from private.request_counts where user_id = ${r.id} order by kind`;
+    expect(rows.map((row) => row.kind)).toEqual(["capture", "image"]);
+    const [token] = await sql`select id, last_used_at from public.capture_tokens where user_id = ${r.id}`;
+    expect(token.last_used_at).toBeNull();
+    return { ...r, tokenId: token.id as string };
+  }
+
+  it.each(COUNTS_CALLS.map((call) => [call.name, call] as const))(
+    "%s, held open between its writes until the deletion waits for it: neither side deadlocks, and the deletion ends `deleted`",
+    async (_name, call) => {
+      const r = await counted();
+      const [second, deleted] = await heldThroughDeletion(call, r);
+      expect(second).toMatch(/^(allowed:true|touched:true)$/);
+      expect(deleted).toBe("deleted");
+      expect(await leftOf(r.id)).toEqual({});
+    },
+    60_000,
+  );
+
+  // The negative control: the same steps against the deletion with the step-0
+  // lock taken out, made from the function as it is now, so that every run
+  // shows the steps reach the cycle, and this fails if the lock is removed.
+  it.each(COUNTS_CALLS.map((call) => [call.name, call] as const))(
+    "%s, against the deletion without the counts lock: they deadlock, and Postgres aborts one side",
+    async (_name, call) => {
+      const control = await withoutCountsFirst();
+      const r = await counted();
+      const [second, deleted] = await heldThroughDeletion(call, r, control);
+      // Either side may be the one aborted: the one whose deadlock check finds the cycle.
+      if (deleted === "error:40P01") {
+        expect(second).toMatch(/^(allowed:true|touched:true)$/);
+      } else {
+        expect(second).toBe("error:40P01");
+        expect(deleted).toBe("deleted");
+      }
+    },
+    60_000,
+  );
+
+  it("a deletion, three picture counts and a token capture of the account at the same moment, 25 times: always `deleted`, and never a deadlock", async () => {
+    const seen: Record<string, number> = {};
+    for (let round = 0; round < ROUNDS; round += 1) {
+      const r = await counted();
+      const pictures = async () => {
+        const answers: string[] = [];
+        for (let i = 0; i < 3; i += 1) {
+          answers.push(
+            await outcome(
+              other.begin(async (tx) => {
+                await tx`set local lock_timeout = '20s'`;
+                await tx`select set_config('request.jwt.claims', ${JSON.stringify(r.claims)}, true)`;
+                await tx`set local role authenticated`;
+                return imageUnits(1, 2)(tx);
+              }),
+            ),
+          );
+        }
+        return answers;
+      };
+      const [deleted, counts, capture] = await Promise.all([
+        outcome(
+          sql.begin(async (tx) => {
+            await tx`set local lock_timeout = '20s'`;
+            const [row] = await tx`select private.delete_account_now(${r.id}::uuid) as answer`;
+            return row.answer as string;
+          }),
+        ),
+        pictures(),
+        outcome(
+          third.begin(async (tx) => {
+            await tx`set local lock_timeout = '20s'`;
+            const [row] = await tx`select user_id from public.verify_capture_token(${r.tokenHash}, ${NO_LIMIT}, ${NO_LIMIT})`;
+            return row.user_id === r.id ? "found" : row.user_id === null ? "none" : "another account";
+          }),
+        ),
+      ]);
+      expect(deleted).toBe("deleted");
+      for (const answer of [...counts, capture]) tally(seen, answer);
+      expect(await leftOf(r.id)).toEqual({});
+    }
+    // A call that came after the deletion fails its foreign key or finds no token; none deadlocks.
+    expect(Object.keys(seen).filter((key) => !/^(allowed:true|found|none|error:23503)$/.test(key))).toEqual([]);
+  }, 120_000);
+
+  it("keeps its owner's rights and its pinned search path", async () => {
+    const [row] = await sql`select prosecdef as definer, proconfig::text[] as config from pg_proc where oid = 'private.delete_account_now(uuid)'::regprocedure`;
+    expect({ ...row }).toEqual({ definer: true, config: ['search_path=""'] });
+  });
+
+  // Each of these must take the account's row as the first lock of a call of
+  // its own (decision 171), or it can meet a deletion in a cycle again. A new
+  // writer fails this test until it is checked against that order.
+  it("names every function that writes request_counts", async () => {
+    const rows = await sql`
+      select n.nspname || '.' || p.proname as name, p.prosrc as body
+        from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+       where n.nspname in ('public', 'private')`;
+    const writes = /\b(insert\s+into|update|delete\s+from|merge\s+into)\s+private\.request_counts\b|\bprivate\.(count_request|count_request_units|count_image_sent)\s*\(/i;
+    const writers = rows.filter((row) => writes.test((row.body as string).replace(/\/\*[\s\S]*?\*\//g, "").replace(/--[^\n]*/g, ""))).map((row) => row.name as string);
+    expect([...new Set(writers)].sort()).toEqual([
+      "private.count_image_sent",
+      "private.count_request",
+      "private.count_request_units",
+      "public.count_file_read",
+      "public.take_image_request",
+      "public.take_image_units",
+      "public.take_request",
+      "public.verify_capture_token",
+    ]);
+  });
+});
