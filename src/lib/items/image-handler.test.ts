@@ -228,13 +228,15 @@ describe("GET /api/items/[id]/image (USE-130)", () => {
   });
 
   // USE-183: the database answers a revalidation from storage's own record
-  // of the file, so storage is not asked for it.
-  it("answers the browser's copy 304 with its ETag and the same caching, and no body, and asks storage nothing and reads no key", async () => {
+  // of the file, so storage is not asked for it. The 304 carries the tag a
+  // 200 would, the stored file's, whatever form the browser sent it in
+  // (RFC 9110, 15.4.5).
+  it("answers the browser's copy 304 with the stored file's ETag and the same caching, and no body, and asks storage nothing and reads no key", async () => {
     for (const tag of [ETAG, `W/${ETAG}`]) {
-      const { deps, asked, events, files } = setup({ file: [{ outcome: "not_modified" }] });
+      const { deps, asked, events, files } = setup({ file: [{ outcome: "not_modified", etag: ETAG }] });
       const response = await ask(deps, { headers: { "if-none-match": tag } });
       expect(response.status).toBe(304);
-      expect(response.headers.get("etag")).toBe(tag);
+      expect(response.headers.get("etag"), tag).toBe(ETAG);
       expect(response.headers.get("cache-control")).toBe(`private, max-age=${IMAGE_MAX_AGE_SECONDS}`);
       expect(response.headers.get("x-content-type-options")).toBe("nosniff");
       expect(await response.text()).toBe("");
@@ -247,8 +249,23 @@ describe("GET /api/items/[id]/image (USE-130)", () => {
   // USE-166, the owner's decision 2: a revalidation sends no file, so it
   // makes the first count alone, which uses the rate and nothing of the
   // image allowance; the file's count answers it with nothing more counted.
+  it("gives a 304 the stored tag as it is stored, and only when it is one checked ETag: storage's record is not trusted", async () => {
+    for (const [stored, sent] of [
+      [`W/${ETAG}`, `W/${ETAG}`],
+      ["unquoted", null],
+      ['"a"\r\nset-cookie: b=c', null],
+      [`"${"a".repeat(201)}"`, null],
+    ] as const) {
+      const { deps } = setup({ file: [{ outcome: "not_modified", etag: stored }] });
+      const response = await ask(deps, { headers: { "if-none-match": ETAG } });
+      expect(response.status, stored).toBe(304);
+      expect(response.headers.get("etag"), stored).toBe(sent);
+      expect(response.headers.get("set-cookie"), stored).toBeNull();
+    }
+  });
+
   it("makes one count of its own for a 304, with no sent units", async () => {
-    const { deps, units } = setup({ file: [{ outcome: "not_modified" }] });
+    const { deps, units } = setup({ file: [{ outcome: "not_modified", etag: ETAG }] });
     expect((await ask(deps, { headers: { "if-none-match": ETAG } })).status).toBe(304);
     expect(units).toEqual([FIRST]);
   });

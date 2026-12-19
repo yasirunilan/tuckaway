@@ -244,7 +244,7 @@ describe("the file's count (USE-183)", () => {
   });
 
   it.each([
-    ["the stored file, as the browser has it", { ...NOTHING, outcome: "not_modified", etag: TAG }, { outcome: "not_modified" }],
+    ["the stored file, as the browser has it", { ...NOTHING, outcome: "not_modified", etag: TAG }, { outcome: "not_modified", etag: TAG }],
     ["no such picture", { ...NOTHING, outcome: "missing" }, { outcome: "missing" }],
     ["a size outside the bucket's limit", { ...NOTHING, outcome: "unusable" }, { outcome: "unusable" }],
     ["a refusal for the rate", { ...NOTHING, outcome: "slow_down", retry_after_seconds: 30 }, { outcome: "slow_down", retryAfter: 30 }],
@@ -280,7 +280,8 @@ describe("the file's count (USE-183)", () => {
     ["refused at the allowance with no time", { data: { ...NOTHING, outcome: "data_budget", retry_after_seconds: 5 }, error: null }],
     ["refused at the allowance with a time that is not one", { data: { ...NOTHING, outcome: "data_budget", retry_after_seconds: 5, budget_resets_at: "soon" }, error: null }],
     ["no such picture, with a size", { data: { ...NOTHING, outcome: "missing", file_bytes: 5 }, error: null }],
-    ["the stored file, with a wait", { data: { ...NOTHING, outcome: "not_modified", retry_after_seconds: 0 }, error: null }],
+    ["the stored file, with a wait", { data: { ...NOTHING, outcome: "not_modified", retry_after_seconds: 0, etag: TAG }, error: null }],
+    ["the stored file, with no tag", { data: { ...NOTHING, outcome: "not_modified" }, error: null }],
   ])("fails, carrying nothing from the answer, on %s", async (_what, answer) => {
     const failure = await takeImageFile(client(answer), ITEM, null, LIMIT).catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(RequestCountError);

@@ -254,14 +254,19 @@ export const MAX_IMAGE_FILE_BYTES = MAX_IMAGE_UNITS * IMAGE_UNIT_BYTES;
  * - `allowed`: all of the file's units were counted as sent, so the read
  *   may take up to `bytes`, and no more;
  * - `not_modified`: the browser's copy is the stored file, and nothing more
- *   was counted;
+ *   was counted; `etag` is the stored file's own tag, the one a 200 carries;
  * - `missing`: the caller has no such picture, or storage no file for it;
  * - `unusable`: storage records a size outside 1 byte to 10 MiB;
  * - or a refusal, as the first count gives it: `slow_down` for the rest of
  *   the file's rate units (no sent units counted), `data_budget` at the
  *   image allowance, `signed_out`.
  */
-export type ImageFileVerdict = { outcome: "allowed"; bytes: number } | { outcome: "not_modified" } | { outcome: "missing" } | { outcome: "unusable" } | RequestRefusal;
+export type ImageFileVerdict =
+  | { outcome: "allowed"; bytes: number }
+  | { outcome: "not_modified"; etag: string }
+  | { outcome: "missing" }
+  | { outcome: "unusable" }
+  | RequestRefusal;
 
 const ITEM_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const fileRow = z.object({
@@ -298,7 +303,7 @@ export async function takeImageFile(
   if (answer === SIGNED_OUT) return SIGNED_OUT;
   const row = fileRow.safeParse(answer);
   if (!row.success) throw new RequestCountError();
-  const { outcome, retry_after_seconds: seconds, budget_resets_at: resetsAt, file_bytes: bytes } = row.data;
+  const { outcome, retry_after_seconds: seconds, budget_resets_at: resetsAt, file_bytes: bytes, etag } = row.data;
   if (outcome === "allowed") {
     if (seconds !== 0 || resetsAt !== null || bytes === null || bytes < 1 || bytes > MAX_IMAGE_FILE_BYTES) throw new RequestCountError();
     return { outcome, bytes };
@@ -313,6 +318,10 @@ export async function takeImageFile(
     return { outcome, retryAfter: seconds, resetsAt: new Date(Date.parse(resetsAt)).toISOString() };
   }
   if (seconds !== null || resetsAt !== null) throw new RequestCountError();
+  if (outcome === "not_modified") {
+    if (etag === null) throw new RequestCountError();
+    return { outcome, etag };
+  }
   return { outcome };
 }
 

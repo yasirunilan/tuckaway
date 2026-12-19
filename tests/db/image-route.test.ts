@@ -570,7 +570,7 @@ describe("a picture is counted before storage is asked for it (USE-183, threats 
     expect(await sent(a)).toEqual({ month_units: String(imageUnits(stored.size)), month_read_bytes: "0" });
   });
 
-  it("answers a revalidation of the stored file 304 from the database's record, strong or weak, asking storage nothing and counting nothing sent", async () => {
+  it("answers a revalidation of the stored file 304 from the database's record, strong or weak, with the stored file's own ETag, asking storage nothing and counting nothing sent", async () => {
     const first = await picture(a, aPicture);
     const etag = first.headers.get("etag")!;
     await first.arrayBuffer();
@@ -579,7 +579,8 @@ describe("a picture is counted before storage is asked for it (USE-183, threats 
     for (const tag of [`"${bare(etag)}"`, `W/"${bare(etag)}"`]) {
       const again = await picture(a, aPicture, { headers: { "if-none-match": tag } });
       expect(again.status, tag).toBe(304);
-      expect(again.headers.get("etag")).toBe(tag);
+      // The tag the 200 carried, the stored file's, not the form the browser sent (RFC 9110).
+      expect(again.headers.get("etag"), tag).toBe(etag);
       expect((await again.arrayBuffer()).byteLength).toBe(0);
     }
     expect(reads).toEqual([]);

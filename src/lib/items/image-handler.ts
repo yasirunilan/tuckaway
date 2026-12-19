@@ -199,7 +199,12 @@ async function serve(request: Request, id: unknown, deps: ImageDeps): Promise<Re
     // against the allowance. Only one checked ETag is passed on.
     const copy = checkedEtag(request.headers.get("if-none-match"));
     const file = await deps.takeImageFile(who.supabase, item.id, copy);
-    if (file.outcome === "not_modified") return new Response(null, { status: 304, headers: { ...IMAGE_HEADERS, ...(copy ? { etag: copy } : {}) } });
+    if (file.outcome === "not_modified") {
+      // The tag a 200 carries, the stored file's, not the form the browser
+      // sent (RFC 9110, 15.4.5); checked as storage's reply tag is.
+      const stored = checkedEtag(file.etag);
+      return new Response(null, { status: 304, headers: { ...IMAGE_HEADERS, ...(stored ? { etag: stored } : {}) } });
+    }
     if (file.outcome === "missing") return refused(404, "not_found", "file_missing", found);
     if (file.outcome === "unusable") return refused(500, "server_error", "too_large", found);
     if (file.outcome !== "allowed") {
