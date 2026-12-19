@@ -31,6 +31,8 @@ describe("readImportBacklog", () => {
     ],
     ["the answer is not one", () => ({ data: [{ waiting: "3" }], error: null })],
     ["the answer has no time", () => ({ data: [{ waiting: 3, total: 10, latest: null }], error: null })],
+    // `import_backlog` sums up the caller's images in one row: more is not its answer (USE-161).
+    ["the answer has more than one row", () => ({ data: [{ waiting: 3, total: 10, latest: LATEST }, { waiting: 1, total: 1, latest: LATEST }], error: null })],
   ])("is undefined when %s", async (_what, reply) => {
     expect(await readImportBacklog(answering(reply))).toBeUndefined();
   });
