@@ -1,11 +1,17 @@
-import { describe, expect, it } from "vitest";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 
-import { chromeArguments, findChrome, NO_CHROME, usualPlaces } from "./built/chrome";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { chromeArguments, chromeEnvironment, findChrome, NO_CHROME, reaperCommand, usualPlaces } from "./built/chrome";
 
 // Which Chrome the page check runs, and how (USE-167). It never runs one
 // with the person's own profile or with a debugging port, and it fails rather
 // than skips when there is none. Needs no Chrome: the lookup is given what
-// exists, and nothing is started.
+// exists, and nothing is started. The reaper's shell script is run, with
+// stand-ins for the commands it would use.
 
 const MAC = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Users/someone/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium"];
 const LINUX = ["/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/chromium", "/usr/bin/chromium-browser"];
@@ -74,5 +80,125 @@ describe("Chrome's arguments", () => {
   it("refuse a profile folder that is not an absolute path, which would not be the new one", () => {
     expect(() => chromeArguments("")).toThrow("Chrome needs a new profile folder of its own, as an absolute path.");
     expect(() => chromeArguments("profile")).toThrow("Chrome needs a new profile folder of its own, as an absolute path.");
+  });
+
+  it("let no host name but the app's resolve, and turn autofill's queries off", () => {
+    expect(args.filter((arg) => arg.startsWith("--host-resolver-rules"))).toEqual(["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost"]);
+    expect(args).toContain("--disable-features=AutofillServerCommunication");
+  });
+});
+
+describe("Chrome's environment", () => {
+  const secretish = (name: string) => /KEY|SECRET|TOKEN/i.test(name);
+  const shell: NodeJS.ProcessEnv = {
+    NODE_ENV: "test",
+    PATH: "/usr/local/bin:/usr/bin:/bin",
+    HOME: "/Users/someone",
+    TMPDIR: "/var/folders/xy/T",
+    LANG: "en_GB.UTF-8",
+    LC_ALL: "en_GB.UTF-8",
+    CONTENT_KEY: "made-up",
+    CONTENT_KEY_CHECK: "made-up",
+    SUPABASE_SECRET_KEY: "made-up",
+    GH_TOKEN: "made-up",
+    AGENT_SESSION_ACCESS_TOKEN: "made-up",
+    SSH_AUTH_SOCK: "/private/tmp/agent.sock",
+    CHROME_PATH: "/opt/chrome/chrome",
+  };
+
+  it("passes on PATH, TMPDIR and the locale alone, with a HOME of its own", () => {
+    expect(chromeEnvironment("/tmp/tuckaway-chrome-abc123/home", shell)).toEqual({
+      NODE_ENV: "test",
+      PATH: "/usr/local/bin:/usr/bin:/bin",
+      TMPDIR: "/var/folders/xy/T",
+      LANG: "en_GB.UTF-8",
+      LC_ALL: "en_GB.UTF-8",
+      HOME: "/tmp/tuckaway-chrome-abc123/home",
+    });
+  });
+
+  it("holds no name with KEY, SECRET or TOKEN in it, from this run's own environment either", () => {
+    // This run's environment holds the made-up content key (tests/content-key-setup.ts), so the check cannot pass on one that had none.
+    expect(Object.keys(process.env).filter(secretish)).toEqual(expect.arrayContaining(["CONTENT_KEY", "CONTENT_KEY_CHECK"]));
+    expect(Object.keys(chromeEnvironment("/tmp/tuckaway-chrome-abc123/home")).filter(secretish)).toEqual([]);
+    expect(Object.keys(chromeEnvironment("/tmp/tuckaway-chrome-abc123/home", shell)).filter(secretish)).toEqual([]);
+  });
+
+  it("refuses a home folder that is not an absolute path", () => {
+    expect(() => chromeEnvironment("", shell)).toThrow("Chrome needs a home folder of its own, as an absolute path.");
+    expect(() => chromeEnvironment("home", shell)).toThrow("Chrome needs a home folder of its own, as an absolute path.");
+  });
+});
+
+describe("the reaper", () => {
+  // Stand-ins named pgrep, pkill, rm and sleep, alone on the reaper's PATH,
+  // that only write down how they were called: nothing is killed or removed.
+  let bin = "";
+  let calls = "";
+  beforeAll(() => {
+    bin = mkdtempSync(path.join(tmpdir(), "tuckaway-reaper-test-"));
+    calls = path.join(bin, "calls");
+    for (const name of ["pgrep", "pkill", "rm", "sleep"]) {
+      // pgrep finds nothing, as when Chrome has gone.
+      writeFileSync(path.join(bin, name), `#!/bin/sh\necho "${name} $*" >> '${calls}'\nexit ${name === "pgrep" ? 1 : 0}\n`, { mode: 0o755 });
+    }
+  });
+  afterAll(() => rmSync(bin, { recursive: true, force: true }));
+
+  function run(profile: string, watched: number, temp: string) {
+    rmSync(calls, { force: true });
+    const { file, args, env } = reaperCommand(profile, watched, temp, { NODE_ENV: "test", PATH: bin });
+    const ran = spawnSync(file, args, { env, timeout: 3_000 });
+    return { status: ran.status, calls: existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n") : [] };
+  }
+
+  const TEMP = "/nowhere/temp";
+  // No process has this number, so the reaper goes straight on.
+  const GONE = 2_147_483_647;
+
+  it("kills what is left of Chrome and removes the folder once the test process has gone", () => {
+    const folder = `${TEMP}/tuckaway-chrome-Ab3dE9`;
+    expect(run(folder, GONE, TEMP)).toEqual({ status: 0, calls: [`pgrep -f ${folder}`, `pkill -KILL -f ${folder}`, "sleep 1", `rm -rf ${folder}`] });
+  });
+
+  it("takes a folder that mkdtemp makes in this computer's temporary folder", () => {
+    const temp = path.resolve(tmpdir());
+    const folder = mkdtempSync(path.join(temp, "tuckaway-chrome-"));
+    try {
+      expect(run(folder, GONE, temp)).toEqual({ status: 0, calls: expect.arrayContaining([`pkill -KILL -f ${folder}`, `rm -rf ${folder}`]) });
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  });
+
+  // Watched here is the test process, which is running: should the check
+  // ever let one of these through, the reaper waits, and still acts on none.
+  it.each([
+    ["an empty folder", ""],
+    ["the root", "/"],
+    ["the temporary folder itself", TEMP],
+    ["the prefix without mkdtemp's six characters", `${TEMP}/tuckaway-chrome-`],
+    ["five characters", `${TEMP}/tuckaway-chrome-abc12`],
+    ["seven characters", `${TEMP}/tuckaway-chrome-abc1234`],
+    ["six characters that climb out of the folder", `${TEMP}/tuckaway-chrome-a/../x`],
+    ["a pattern", `${TEMP}/tuckaway-chrome-abc12*`],
+    ["another name", `${TEMP}/tuckaway-cache-abc123`],
+    ["a folder further down", `${TEMP}/x/tuckaway-chrome-abc123`],
+    ["a folder beside the temporary one", `${TEMP}x/tuckaway-chrome-abc123`],
+    ["a folder elsewhere", "/elsewhere/tuckaway-chrome-abc123"],
+  ])("refuses %s, with status 2, and calls nothing", (_, folder) => {
+    expect(run(folder, process.pid, TEMP)).toEqual({ status: 2, calls: [] });
+  });
+
+  it.each([
+    ["empty", ""],
+    ["relative", "temp"],
+  ])("refuses a temporary folder that is %s", (_, temp) => {
+    expect(run(`${temp}/tuckaway-chrome-abc123`, process.pid, temp)).toEqual({ status: 2, calls: [] });
+  });
+
+  it("has a command line that `pgrep -f tuckaway-chrome-` does not find, so that it finds Chrome alone", () => {
+    const { file, args } = reaperCommand("/nowhere/temp/tuckaway-chrome-Ab3dE9", process.pid, "/nowhere/temp");
+    expect([file, ...args].join(" ")).not.toContain("tuckaway-chrome-");
   });
 });

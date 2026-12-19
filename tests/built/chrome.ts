@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import type { Readable, Writable } from "node:stream";
@@ -17,7 +17,8 @@ import type { Readable, Writable } from "node:stream";
 // Chrome always gets a new, empty profile in a temporary folder, removed when
 // it closes: the default profile is the person's own, which may be signed in
 // to the live app. It is driven through the pipe alone, never a debugging
-// port, which any process on the computer could use.
+// port, which any process on the computer could use. It is given only the
+// part of the environment it needs, and reaches no host but the app's.
 
 export const NO_CHROME =
   'No Chrome for the page check. Install Google Chrome, or set CHROME_PATH to a Chrome or Chromium program (README, "Checks").';
@@ -54,8 +55,14 @@ const KEPT = new Set(["Page.lifecycleEvent", "Runtime.bindingCalled", "Audits.is
 // folder), kills any still there after 5 seconds, and removes the folder. It
 // stops as soon as the folder is gone, as after close(). It is given the
 // folder in its environment, not its arguments, so `pgrep -f tuckaway-chrome-`
-// finds Chrome alone.
+// finds Chrome alone. Before anything else it refuses, with status 2, any
+// folder but a new one of mkdtemp's straight under the temporary folder: an
+// empty or wider value would have `pkill -f` and `rm -rf` reach far more.
+// "chrome" is quoted in that check only so that this text, which is on the
+// reaper's command line, holds no `tuckaway-chrome-` for pgrep to find.
 const REAPER = `
+case "$TEMP_FOLDER" in /?*) ;; *) exit 2 ;; esac
+case "$PROFILE_FOLDER" in "$TEMP_FOLDER"/tuckaway-"chrome"-[[:alnum:]][[:alnum:]][[:alnum:]][[:alnum:]][[:alnum:]][[:alnum:]]) ;; *) exit 2 ;; esac
 while kill -0 "$1" 2>/dev/null; do [ -d "$PROFILE_FOLDER" ] || exit 0; sleep 1; done
 for _ in 1 2 3 4 5; do pgrep -f "$PROFILE_FOLDER" >/dev/null || break; sleep 1; done
 pkill -KILL -f "$PROFILE_FOLDER"
@@ -121,8 +128,45 @@ export function chromeArguments(profileDir: string): string[] {
     "--mute-audio",
     "--use-mock-keychain",
     "--password-store=basic",
+    // Chrome calls Google for itself even with the flags above: the time, the
+    // accounts signed in, Safe Browsing's key, and autofill's queries, which
+    // carry hashes of the app's forms. Every host name but the app's fails to
+    // resolve, so none of it leaves the computer; the app is on 127.0.0.1.
+    // A tab sent to any other host would still have Chrome look up google.com,
+    // outside this rule, for its error page: the pages here never leave 127.0.0.1.
+    "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost",
+    "--disable-features=AutofillServerCommunication",
     "about:blank",
   ];
+}
+
+// All that Chrome needs of the test process's environment: PATH, for Linux's
+// google-chrome, which is a shell script, and TMPDIR and the locale, so that
+// it runs as it otherwise would. The run's made-up content keys, and anything
+// else the person's shell exports, never reach the browser.
+const PASSED_ON = /^(PATH|TMPDIR|LANG|LC_[A-Z]+)$/;
+
+/**
+ * Chrome's whole environment: what it needs from `env`, and `home` as its
+ * HOME, a folder inside its profile, so that what Chrome keeps in a home
+ * (Linux's certificate store, for one) goes with the profile and never lands
+ * in the person's own.
+ */
+export function chromeEnvironment(home: string, env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  if (!path.isAbsolute(home)) throw new Error("Chrome needs a home folder of its own, as an absolute path.");
+  const passed = Object.entries(env).filter(([name, value]) => PASSED_ON.test(name) && value !== undefined);
+  // NODE_ENV only because the project's types require it of every environment.
+  return { ...Object.fromEntries(passed), HOME: home, NODE_ENV: env.NODE_ENV };
+}
+
+/** How the reaper is started for `profile`: the shell, its arguments, and its whole environment. */
+export function reaperCommand(profile: string, watched: number, temp: string, env: NodeJS.ProcessEnv = process.env) {
+  return {
+    file: "/bin/sh",
+    args: ["-c", REAPER, "tuckaway-reaper", String(watched)],
+    // Only what the shell needs, so none of the run's keys reach it; NODE_ENV because the project's types require it.
+    env: { PATH: env.PATH, NODE_ENV: env.NODE_ENV, PROFILE_FOLDER: profile, TEMP_FOLDER: temp },
+  };
 }
 
 /** A violation as the page reported it, in its `securitypolicyviolation` event. Lines and columns count from 1. */
@@ -272,8 +316,12 @@ export type Chrome = {
 /** Starts Chrome headless with a new empty profile, and waits until it answers. */
 export async function launchChrome(): Promise<Chrome> {
   const program = findChrome();
-  const profile = mkdtempSync(path.join(tmpdir(), "tuckaway-chrome-"));
-  const child = spawn(program, chromeArguments(profile), { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"] });
+  // Resolved, so the profile's path begins with exactly what the reaper is told is the temporary folder.
+  const temp = path.resolve(tmpdir());
+  const profile = mkdtempSync(path.join(temp, "tuckaway-chrome-"));
+  const home = path.join(profile, "home");
+  mkdirSync(home);
+  const child = spawn(program, chromeArguments(profile), { env: chromeEnvironment(home), stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"] });
   let stderrTail = "";
   const keepStderr = (chunk: Buffer) => {
     stderrTail = (stderrTail + chunk.toString("utf8")).slice(-STDERR_KEPT);
@@ -301,9 +349,8 @@ export async function launchChrome(): Promise<Chrome> {
     return done;
   };
   const removeProfile = () => rmSync(profile, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
-  // Only what the shell needs, so none of the run's keys reach it; NODE_ENV because the project's types require it.
-  const reaperEnv = { PATH: process.env.PATH, NODE_ENV: process.env.NODE_ENV, PROFILE_FOLDER: profile };
-  const reaper = spawn("/bin/sh", ["-c", REAPER, "tuckaway-reaper", String(process.pid)], { detached: true, stdio: "ignore", env: reaperEnv });
+  const watch = reaperCommand(profile, process.pid, temp);
+  const reaper = spawn(watch.file, watch.args, { detached: true, stdio: "ignore", env: watch.env });
   // Without it, close() still removes the folder after a run that ends normally.
   reaper.once("error", () => {});
   reaper.unref();
