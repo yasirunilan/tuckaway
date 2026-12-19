@@ -58,8 +58,9 @@ function post(fetcher: Fetcher, path: string, body: unknown, owner: string | nul
  *   request would get the same answer. A 409 `id_conflict` is one of these.
  * - `refused`: said no for now (a conflict); trying again can work. A 429
  *   that names one of the account's limits is not this: it comes back as
- *   `daily_limit` or `item_limit` (USE-102), as `storage_full` (USE-101), or
- *   as `slow_down` with its wait (USE-116).
+ *   `daily_limit` or `item_limit` (USE-102), as `storage_full` (USE-101), as
+ *   `import_cap` for an import's save (USE-189), or as `slow_down` with its
+ *   wait (USE-116).
  * - `server`: the server or storage failed.
  * - `failed`: no usable answer arrived, so the connection is the likely cause.
  */

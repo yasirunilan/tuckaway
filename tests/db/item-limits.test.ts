@@ -259,10 +259,15 @@ describe("today: new items a UTC day", () => {
 
   it("counts imported images and saves alike", async () => {
     const importId = await newImport(a);
-    await standAt(a, 0, limits.perDay - 2);
+    // Since USE-189 an import's save is refused from the cap on, 40 of the
+    // day's 50 (tests/db/import-cap.test.ts): the imported image goes in just
+    // under it, and other saves fill the day.
+    const [{ cap }] = await sql`select private.import_cap(${limits.perDay}) as cap`;
+    await standAt(a, 0, cap - 1);
     expect((await importInsert(a, importId)).error).toBeNull();
-    expect((await sessionInsert(a)).error).toBeNull();
+    for (let n = cap; n < limits.perDay; n += 1) expect((await sessionInsert(a)).error).toBeNull();
     expect((await importInsert(a, importId)).error).toMatchObject({ code: "TI003" });
+    expect((await sessionInsert(a)).error).toMatchObject({ code: "TI003" });
     const [row] = await sql`select captures, imported from public.usage where user_id = ${a.id} and day = ${utcToday()}::date`;
     expect({ ...row }).toEqual({ captures: limits.perDay - 1, imported: 1 });
   });

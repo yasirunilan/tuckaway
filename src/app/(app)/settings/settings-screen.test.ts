@@ -39,7 +39,7 @@ const NEVER = token(2, { label: "iPad", createdAt: "2026-11-28T09:00:00Z" });
 const REVOKED = token(3, { label: "Old phone", createdAt: "2026-11-01T09:00:00Z", lastUsedAt: "2026-11-30T09:00:00Z", revokedAt: "2026-12-01T09:00:00Z" });
 
 // What `my_limits()` says for an account part of the way to both limits (USE-102).
-const LIMITS: MyLimits = { items: 312, itemsMax: 500, itemsToday: 12, itemsPerDay: 50, filesBytes: null, filesBytesMax: null, resetsAt: "2026-12-06T00:00:00.000Z" };
+const LIMITS: MyLimits = { items: 312, itemsMax: 500, itemsToday: 12, itemsPerDay: 50, importCap: 40, filesBytes: null, filesBytesMax: null, resetsAt: "2026-12-06T00:00:00.000Z" };
 
 type Everywhere = { open: boolean; busy?: boolean; problem?: "offline" | "server_error" | "signed_out" };
 
