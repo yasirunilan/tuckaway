@@ -573,6 +573,31 @@ describe("as the backup role", () => {
     expect(checked).toBe(true);
   });
 
+  it("rolls the whole load back, naming the column, when a row holds a value its type can't (QA's round 3, finding 2)", async () => {
+    const prepared = await prepare(a!);
+    // Not a uuid, in a uuid column no check before the load reads.
+    const note = prepared.accounts[0].items.find((item) => item.id === a!.itemId)!;
+    const items = note.blocks.find((block) => block.table === "public.items")!;
+    items.rows[0][items.columns.indexOf("import_id")] = "zzz";
+    expect(brokenRule(prepared.accounts[0])).toBeNull();
+
+    const rollback = new Error("rollback");
+    let checked = false;
+    await expect(
+      sql.begin(async (tx) => {
+        await remove(tx, a!.id);
+        await expect(loadRows(within(tx), prepared, await columnsOf(tx))).rejects.toMatchObject({
+          code: "snapshot_rejected",
+          message: "snapshot_rejected: public.items, column import_id: a value its type can't hold. The load was rolled back, so nothing was loaded.",
+        });
+        expect(Object.values(await rowsNow(tx, a!.id, false)).every((rows) => rows.length === 0)).toBe(true);
+        checked = true;
+        throw rollback;
+      }),
+    ).rejects.toBe(rollback);
+    expect(checked).toBe(true);
+  });
+
   // Last here: a read cut off ends the reader's connection.
   it("cuts a read off at the time it is given (deadline), and its statement with it", async () => {
     await expect(reader!.accounts(0)).rejects.toMatchObject({ code: "deadline" });

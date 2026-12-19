@@ -18,12 +18,12 @@ import {
   ACCOUNT_OBJECT_TABLES,
   byteaFromText,
   checkSnapshotVersion,
-  constraintRefusal,
   createB2Reader,
   decodeCopyField,
   googleIdentityAllowed,
   imagePathFor,
   ITEM_OBJECT_TABLES,
+  loadRefusal,
   main,
   PAYLOAD_HEADER,
   parseArgs,
@@ -819,6 +819,24 @@ describe("the rows' checks (decision 163)", () => {
       `account:${A}`,
     ],
     ["an item row naming another account", { change: (kind, _user, item, text) => (kind === "item" && item === A1 ? text.replace(`${A1}\t${A}`, `${A1}\t${B}`) : text) }, "public.items", `item:${A1}`],
+    // QA round 3: the developer's choice that a block with no owner column is refused like one naming another account.
+    [
+      "an item block with no owner column",
+      {
+        change: (kind, _user, item, text) => {
+          if (kind !== "item" || item !== A1) return text;
+          const lines = text.split("\n");
+          const head = lines.findIndex((line) => line.startsWith('COPY "public"."items" ('));
+          const columns = /\((.*)\) FROM stdin;$/.exec(lines[head])![1].split(", ");
+          const at = columns.indexOf('"user_id"');
+          lines[head] = `COPY "public"."items" (${columns.filter((_, i) => i !== at).join(", ")}) FROM stdin;`;
+          for (let i = head + 1; lines[i] !== "\\."; i++) lines[i] = lines[i].split("\t").filter((_, j) => j !== at).join("\t");
+          return lines.join("\n");
+        },
+      },
+      "public.items",
+      `item:${A1}`,
+    ],
   ])("refuses %s at once (snapshot_rejected), naming the table, the rule and the object, and loads nothing", async (_what, options, table, object) => {
     const fixture = await writeBackup(options);
 
@@ -968,11 +986,11 @@ describe("its parts", () => {
     expect(downloads).toEqual(["4_z1"]);
   });
 
-  it("name only the table and the key or rule when the target refuses a row while loading (QA's finding 4)", () => {
-    // As postgres.js reports Postgres's errors. The message and detail hold the row: never read.
-    const row = { message: `duplicate key value violates unique constraint, ${A1}`, detail: `Key (id)=(${A1}) already exists.` };
+  it("name only the table and the key, rule or column when the target refuses a row while loading", () => {
+    // As postgres.js reports Postgres's errors. The message, detail and context hold the row: never printed.
+    const row = { message: `duplicate key value violates unique constraint, ${A1}`, detail: `Key (id)=(${A1}) already exists.`, where: `COPY items, line 1: "${A1}"` };
     const said = (error: Record<string, unknown>) => {
-      const refusal = constraintRefusal(error, "public.items");
+      const refusal = loadRefusal(error, "public.items");
       expect(refusal).toBeInstanceOf(Refused);
       expect(refusal!.code).toBe("snapshot_rejected");
       expect(refusal!.message).not.toContain(A1);
@@ -985,10 +1003,22 @@ describe("its parts", () => {
     expect(said({ code: "23502", column_name: "user_id", ...row })).toBe(`snapshot_rejected: public.items, column user_id: a row breaks its rule. ${rolledBack}`);
     // A name that isn't a plain identifier is left out.
     expect(said({ code: "23505", constraint_name: `items_pkey ${A1}`, ...row })).toBe(`snapshot_rejected: public.items, a row breaks one of its rules. ${rolledBack}`);
+
+    // A value its column's type can't hold (QA's round 3, finding 2): Postgres names the column only in COPY's context line, before the value.
+    const value = (code: string, where: string) => said({ code, message: `invalid input syntax for type uuid: "${A1}zzz"`, where });
+    expect(value("22P02", `COPY items, line 1, column import_id: "${A1}zzz"`)).toBe(`snapshot_rejected: public.items, column import_id: a value its type can't hold. ${rolledBack}`);
+    expect(value("22007", `COPY items, line 3, column created_at: "${A1}"`)).toBe(`snapshot_rejected: public.items, column created_at: a value its type can't hold. ${rolledBack}`);
+    expect(value("22004", `COPY items, line 1, column import_id: null input`)).toBe(`snapshot_rejected: public.items, column import_id: a value its type can't hold. ${rolledBack}`);
+    // A line, not a column, or a column whose name isn't a plain identifier: the table only.
+    expect(value("22P04", `COPY items, line 1: "${A1}\tzzz"`)).toBe(`snapshot_rejected: public.items, a row breaks one of its rules. ${rolledBack}`);
+    expect(value("22P02", `COPY items, line 1, column import id: "${A1}"`)).toBe(`snapshot_rejected: public.items, a row breaks one of its rules. ${rolledBack}`);
+    expect(value("22P02", `${A1}, COPY items, line 1, column import_id: "zzz"`)).toBe(`snapshot_rejected: public.items, a row breaks one of its rules. ${rolledBack}`);
+
     // Anything else is not a row the target refused.
-    expect(constraintRefusal({ code: "57014", ...row }, "public.items")).toBeNull();
-    expect(constraintRefusal(new Error("Connection terminated"), "public.items")).toBeNull();
-    expect(constraintRefusal(undefined, "public.items")).toBeNull();
+    expect(loadRefusal({ code: "57014", ...row }, "public.items")).toBeNull();
+    expect(loadRefusal({ code: "42P01", ...row }, "public.items")).toBeNull();
+    expect(loadRefusal(new Error("Connection terminated"), "public.items")).toBeNull();
+    expect(loadRefusal(undefined, "public.items")).toBeNull();
   });
 
   it("decode COPY's text format", () => {

@@ -51,8 +51,9 @@
 //      having loaded nothing.
 //   5. Loads the rows in one transaction, with triggers off, leaving out any
 //      item any account's deletions list, and checks every foreign key of
-//      the tables it loaded before it commits. A row a key or constraint of
-//      the target refuses rolls it all back too (`snapshot_rejected`).
+//      the tables it loaded before it commits. A row the target refuses, for
+//      a key, a constraint or a value its column's type can't hold, rolls it
+//      all back too (`snapshot_rejected`).
 //   6. In a second transaction: every capture token is revoked, running jobs
 //      and clean-ups go back to the queue.
 //   7. Uploads each item's stored image, still sealed, to the path its item
@@ -963,26 +964,35 @@ async function checkForeignKeys(tx, tables) {
 }
 
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_$]{0,62}$/;
+// Postgres names the column of a value its type refused only in COPY's
+// context line, `COPY <table>, line <n>, column <column>: "<value>"`. The
+// name is read, and only when it is a plain identifier; the value never is.
+const COPY_COLUMN = /^COPY [^\n,]+, line \d+, column ([A-Za-z_][A-Za-z0-9_$]{0,62}):/;
 
 /**
- * A row the target's own constraints refused during the load (SQLSTATE class
- * 23: a key two rows share, a check, a value that may not be empty), as
- * `snapshot_rejected` naming the table and the constraint or column (QA's
- * finding 4); null for any other error. Only those names are read from the
- * error: its message and detail can hold the row.
+ * A row the target refused during the load, as `snapshot_rejected` naming the
+ * table and the key, constraint or column; null for any other error. SQLSTATE
+ * class 23 is a key two rows share, a check or a value that may not be empty
+ * (QA's round 2, finding 4); class 22 is a value its column's type can't hold,
+ * such as `zzz` for a uuid (QA's round 3, finding 2). Only names that are
+ * plain identifiers are read from the error: its message, detail and context
+ * can hold the row.
  */
-export function constraintRefusal(error, table) {
-  if (typeof error?.code !== "string" || !error.code.startsWith("23")) return null;
+export function loadRefusal(error, table) {
+  const code = typeof error?.code === "string" ? error.code : "";
+  if (!code.startsWith("23") && !code.startsWith("22")) return null;
   const constraint = IDENTIFIER.test(error.constraint_name ?? "") ? error.constraint_name : null;
-  const column = IDENTIFIER.test(error.column_name ?? "") ? error.column_name : null;
+  const column = IDENTIFIER.test(error.column_name ?? "") ? error.column_name : (COPY_COLUMN.exec(typeof error.where === "string" ? error.where : "")?.[1] ?? null);
   const broken =
-    error.code === "23505" && constraint
+    code === "23505" && constraint
       ? `unique key ${constraint}: two rows have the same key`
       : constraint
         ? `constraint ${constraint}: a row breaks it`
-        : column
-          ? `column ${column}: a row breaks its rule`
-          : "a row breaks one of its rules";
+        : column && code.startsWith("22")
+          ? `column ${column}: a value its type can't hold`
+          : column
+            ? `column ${column}: a row breaks its rule`
+            : "a row breaks one of its rules";
   return new Refused("snapshot_rejected", `snapshot_rejected: ${table}, ${broken}. The load was rolled back, so nothing was loaded.`);
 }
 
@@ -1006,7 +1016,7 @@ export async function loadRows(sql, prepared, columns) {
         try {
           await copyIn(tx, block);
         } catch (error) {
-          throw constraintRefusal(error, block.table) ?? error;
+          throw loadRefusal(error, block.table) ?? error;
         }
         loaded.add(block.table);
       }
