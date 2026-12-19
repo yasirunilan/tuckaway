@@ -6404,7 +6404,7 @@ The ids are in the [screen table](#stitch-project). The words table below is the
 5. **"Join the group" records nothing.** Only "Become a tester" and "No thanks" close the invitation, with the same single record, for good, on every device.
 6. **After "Become a tester", the invitation stays until home is next loaded.** "No thanks" goes. A line under the links says the invitation won't show again, and what to do if Google Play turns the person away. Someone who skipped the group can still reach "Join the group".
 7. **"No thanks" answers at once.** A done line replaces the invitation, and the record is sent in the background.
-8. **The words say who sees what:** joining the group shows whoever runs this Tuckaway the person's Google name and email address.
+8. **The words say who sees what:** joining the group shows whoever runs this Tuckaway the person's name, profile picture, email address, the date they joined and their email setting for the group.
 9. **On Android, wherever Tuckaway runs:** in a browser tab and in the app installed from Chrome. The page can't tell that app from the Play app, so it may show in the Play app too (product owner, 19 December 2026). Never on iPhone, iPad or a computer.
 10. **In the page as first drawn.** Android is decided on the server, so the list never jumps when the invitation appears.
 11. **Not on the empty-library guide or on `/guide`** (USE-107). When a first save turns the guide into the list, the invitation shows from the next load of home.
@@ -6471,7 +6471,7 @@ Phone at 390px. Stitch: Home - Play test invitation, two steps, for the layout; 
 | -- | -- |
 | Line 1 (`h2`) | Help bring Tuckaway to Google Play |
 | Paragraph | Before Tuckaway can be on Google Play, it needs testers. It's the same Tuckaway, with your Tuckaway account and items. |
-| Step 1 | First, join the test's Google Group. Joining shows whoever runs this Tuckaway your Google name and email address. |
+| Step 1 | First, join the test's Google Group. Joining shows whoever runs this Tuckaway your name, profile picture, email address, the date you joined and your email setting for the group. |
 | Group link, visible | Join the group |
 | Group link, accessible name | Join the group on Google Groups (opens in a new tab) |
 | Between the steps | Opened in a new tab. When you've joined the group, go on to the next step. |

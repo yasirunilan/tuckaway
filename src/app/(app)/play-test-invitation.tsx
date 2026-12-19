@@ -20,7 +20,7 @@ import { ACTION } from "./ways-to-save";
 const WORDS = {
   heading: "Help bring Tuckaway to Google Play",
   paragraph: "Before Tuckaway can be on Google Play, it needs testers. It's the same Tuckaway, with your Tuckaway account and items.",
-  step1: "First, join the test's Google Group. Joining shows whoever runs this Tuckaway your Google name and email address.",
+  step1: "First, join the test's Google Group. Joining shows whoever runs this Tuckaway your name, profile picture, email address, the date you joined and your email setting for the group.",
   group: "Join the group",
   groupHidden: " on Google Groups (opens in a new tab)",
   between: "Opened in a new tab. When you've joined the group, go on to the next step.",
