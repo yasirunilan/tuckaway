@@ -1005,6 +1005,7 @@ describe("a deletion and the account's request counts (USE-168, threat 92)", () 
       "private.count_request",
       "private.count_request_units",
       "public.count_file_read",
+      "public.count_small_image_sent",
       "public.take_image_request",
       "public.take_image_units",
       "public.take_request",
