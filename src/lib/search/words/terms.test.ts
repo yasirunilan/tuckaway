@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
+import { cpuMs } from "../../../../tests/cpu-time";
 import { BREAK_RANGES, chineseProse, cyrillicProse, englishProse, INDEX_UNITS, isBreak, RULE_TEXTS, TEXT_CHARS, unitName } from "../../../../tests/fixtures/index-cases";
 import { repeatTo, seededRandom } from "../../../../tests/fixtures/word-cases";
 import { madeUpAccountKey, wrapAccountKey } from "../../../../tests/sealed";
@@ -157,10 +158,10 @@ describe("200,000 characters of hostile text", () => {
     return openAccountKey(account.userId, wrapAccountKey(account));
   })();
 
-  it.each(INDEX_UNITS.map((unit) => [unitName(unit), unit] as const))("of %s become fingerprints in under a second", (_name, unit) => {
+  // This thread's CPU time, which a busy machine does not stretch as it does
+  // the wall clock (USE-158).
+  it.each(INDEX_UNITS.map((unit) => [unitName(unit), unit] as const))("of %s become fingerprints in under a second of CPU time", (_name, unit) => {
     const text = repeatTo(unit, TEXT_CHARS);
-    const started = performance.now();
-    textWords(key, text);
-    expect(performance.now() - started).toBeLessThan(1_000);
+    expect(cpuMs(() => textWords(key, text))).toBeLessThan(1_000);
   });
 });

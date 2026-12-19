@@ -44,9 +44,11 @@ const READS: [name: string, source: string][] = [
 ];
 
 describe("the content main key's settings", () => {
+  // The first case starts ESLint, which a busy machine stretches past the
+  // usual limit of five seconds (USE-158).
   it.each(READS)("cannot be read in the app's code through %s", async (_name, source) => {
     expect(await violations("src/lib/capture/handlers.ts", source)).toEqual(["name"]);
-  });
+  }, 60_000);
 
   it.each([
     ["the rest of src/lib/crypto", "src/lib/crypto/account-key.ts"],

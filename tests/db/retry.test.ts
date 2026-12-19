@@ -212,8 +212,14 @@ async function removeItem(user: TestUser, itemId: string) {
 
 type JobRow = { id: string; status: string; attempts: number; max_attempts: number; run_after: string; claimed_at: string | null; locked_at: string | null; lock_token: string | null; last_error: string | null; created_at: string; user_id: string };
 
-async function jobsOf(itemId: string): Promise<JobRow[]> {
-  const { data, error } = await admin.from("jobs").select("*").eq("item_id", itemId).order("created_at");
+/**
+ * The item's jobs, oldest first, or by status, and by id where those tie. A
+ * race's two jobs are both stamped by the database's clock milliseconds apart,
+ * which can tie or, when the clock is set back, swap them (USE-121): the race
+ * tests order by status, which tells their jobs apart whatever the clock did.
+ */
+async function jobsOf(itemId: string, order: "created_at" | "status" = "created_at"): Promise<JobRow[]> {
+  const { data, error } = await admin.from("jobs").select("*").eq("item_id", itemId).order(order).order("id");
   if (error) throw new Error(`jobs: ${error.message}`);
   return data as JobRow[];
 }
@@ -826,7 +832,7 @@ describe("races", () => {
       );
       tally(outcomes, `${retried}/${failed}`);
       expect(failed).toBe("failed");
-      const jobs = await jobsOf(running.itemId);
+      const jobs = await jobsOf(running.itemId, "status");
       if (retried === "queued") {
         // The failure came first and the retry queued after it.
         expect(await statusOf(running.itemId)).toBe("pending");
@@ -888,7 +894,7 @@ describe("races", () => {
         ]);
         return [...answers, running.itemId] as const;
       });
-      const jobs = await jobsOf(itemId);
+      const jobs = await jobsOf(itemId, "status");
       tally(outcomes, `${retried}/${claimed}/${jobs[0].status}`);
       expect(claimed).toBe("claimed:0");
       if (jobs[0].status === "running") {

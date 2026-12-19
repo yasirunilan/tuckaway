@@ -63,6 +63,8 @@ describe("the lint rule for those modules", () => {
     return result.messages.filter((message) => message.ruleId === RULE).map((message) => message.message);
   }
 
+  // The first case starts ESLint, which a busy machine stretches past the
+  // usual limit of five seconds (USE-158).
   it.each([
     ["a page", "src/app/(app)/page.tsx", `import { openTokenContext } from "@/lib/capture/token-context";\nexport default openTokenContext;`],
     ["another endpoint", "src/app/api/items/route.ts", `import { authenticate } from "@/lib/capture/authenticate";\nexport const GET = authenticate;`],
@@ -74,7 +76,7 @@ describe("the lint rule for those modules", () => {
     const found = await violations(file, source);
     expect(found).toHaveLength(1);
     expect(found[0]).toContain("Only the capture endpoints accept a capture token");
-  });
+  }, 60_000);
 
   it.each([
     ["the capture wiring", "src/lib/capture/deps.ts", `import { authenticate } from "./authenticate";\nimport { openTokenContext } from "./token-context";\nexport const x = [authenticate, openTokenContext];`],
