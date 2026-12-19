@@ -320,6 +320,45 @@ describe("the README's upgrade note for USE-168", () => {
   });
 });
 
+// USE-47's migration changes nothing the app before it calls, so it is merged
+// first and pushed from main, as USE-168's is. Its file was renamed on 19
+// December 2026 to go after the hosted project's newest: the note must name the
+// file this checkout holds, or the owner looks for one the push never lists.
+describe("the README's upgrade note for USE-47", () => {
+  const heading = "### USE-47: daily encrypted backups to Backblaze B2";
+  const migration = "20261219115000_backups.sql";
+  const note = section(heading);
+  const text = note.join("\n");
+
+  it("names its own migration, which this checkout holds, and besides it only USE-174's, which may go in the same push", () => {
+    const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])].sort();
+    expect(named).toEqual(["20261219110000_play_test_notice.sql", migration]);
+    expect(readdirSync(path.join(root, "supabase", "migrations"))).toContain(migration);
+  });
+
+  it("merges first, then pushes once from an up-to-date main, never from a branch", () => {
+    expect(text).toContain("**Merge first, then push from `main`.**");
+    const lines = shellBlocks(note).flat();
+    expect(lines).toEqual(["git fetch origin && git switch main && git pull --ff-only && pnpm install", "pnpm exec supabase db push --remote"]);
+    expect(text).not.toMatch(/origin\/use-\d+/);
+  });
+
+  it("tells the owner to run nothing the CLI suggests when the checkout lacks a migration the hosted project has", () => {
+    expect(text).toContain("Remote migration versions not found in local migrations directory");
+    expect(text).toContain("run none of the commands it suggests");
+    expect(text).toContain("supabase migration repair");
+  });
+
+  it("names the migration's own stop in its own words, and counts the functions it makes", () => {
+    const sql = readFileSync(path.join(root, "supabase", "migrations", migration), "utf8");
+    expect(text).toContain("`tuckaway_backup is a superuser or a replication role`");
+    expect(sql).toContain("raise exception 'tuckaway_backup is a superuser or a replication role: ");
+    const made = sql.match(/^create function backup\.\w+\(/gm) ?? [];
+    expect(made.length).toBeGreaterThan(0);
+    expect(text).toContain(`gives \`false\` and \`${made.length}\`.`);
+  });
+});
+
 describe("the README's upgrade notes, for an older copy", () => {
   it("open with how to catch up: oldest first, reading each note before pushing", () => {
     const intro = section("## Upgrade notes").join("\n").split("\n### ")[0];

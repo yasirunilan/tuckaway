@@ -1485,7 +1485,7 @@ Newest first.
 
 ### USE-47: daily encrypted backups to Backblaze B2
 
-The migration is `20261218150000_backups.sql`. It adds the read-only role `tuckaway_backup`, which can't log in until you give it a password; the schema `backup`, whose seven functions only that role can run; the table `private.backup_objects`, where the backup records what it stored; and three functions for it that only the service role may call. It changes no table and no function the app before it calls, so both orders work. **Merge first, then push from `main`.** Nothing is backed up until you set the backup settings: until then the new `backup` schedule, four runs a day (about 124 a month), answers `not_configured` and reads nothing.
+The migration is `20261219115000_backups.sql`. It adds the read-only role `tuckaway_backup`, which can't log in until you give it a password; the schema `backup`, whose seven functions only that role can run; the table `private.backup_objects`, where the backup records what it stored; and three functions for it that only the service role may call. It changes no table and no function the app before it calls, so both orders work. **Merge first, then push from `main`.** Nothing is backed up until you set the backup settings: until then the new `backup` schedule, four runs a day (about 124 a month), answers `not_configured` and reads nothing.
 
 1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
 2. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. Run the first line, then the second:
@@ -1493,9 +1493,9 @@ The migration is `20261218150000_backups.sql`. It adds the read-only role `tucka
    git fetch origin && git switch main && git pull --ff-only && pnpm install
    pnpm exec supabase db push --remote
    ```
-   It asks for the database password and should list exactly one migration to apply, `20261218150000_backups.sql`. Then answer yes.
+   It asks for the database password and lists the migrations to apply: `20261219115000_backups.sql`, with USE-174's `20261219110000_play_test_notice.sql` before it if USE-174's pull request is merged and its note isn't done yet. Both can go in this one push. Then answer yes, and if USE-174's was in the list, do step 3 of its note too.
    - If it lists any other migration, answer no and tell the team.
-   - If it stops with `Remote migration versions not found in local migrations directory`, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
    - If it stops with `tuckaway_backup is a superuser or a replication role`, a role of that name was made by hand with more power than it may have. Tell the team: it has to be dropped (`drop role tuckaway_backup;`) before the push is run again.
    - If it stops with anything else, tell the team.
 3. **Check it took,** in the SQL Editor:
