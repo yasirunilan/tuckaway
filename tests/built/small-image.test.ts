@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { request } from "node:http";
 
+import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 
 import { CAMERA_LATITUDE, CAMERA_TIMES, cameraJpeg, cameraWebp, makeExtendedWebp, WEBP_SAMPLE } from "@/lib/worker/enrichers/image-samples";
@@ -211,6 +212,9 @@ describe("POST /api/items/[id]/small-image on the built app (USE-115)", () => {
 });
 
 describe("GET /api/items/[id]/image?size=small, as Next.js hands the address over (USE-115)", () => {
+  const sql = postgres(local.dbUrl, { max: 1, onnotice: () => {} });
+  afterAll(() => sql.end());
+
   // QA on PR #161, finding 4: Next.js tidies the address before the route
   // sees it, so `?size=small&` and `?size=%73mall` arrive as `?size=small`:
   // the same request, for the same session's own copy, counted the same.
@@ -218,11 +222,15 @@ describe("GET /api/items/[id]/image?size=small, as Next.js hands the address ove
     const id = await picture(owner);
     expect((await sendSmall(id, WEBP_SAMPLE, asPage(owner))).status).toBe(201);
     const stored = (await storedAt(smallName(owner, id)))!.length;
-    const used = async () => (await owner.client.rpc("data_budget_for_me")).data[0].used_bytes as number;
+    // The small copies' own count, which only count_small_image_sent writes.
+    // The whole allowance would also take the worker's reads of the picture
+    // saved through the app above, which can land at any moment.
+    const sentBytes = async () =>
+      Number((await sql`select coalesce(month_sent_bytes, 0)::text as n from private.request_counts where user_id = ${owner.id} and kind = 'image'`)[0]?.n ?? 0);
     const ask = (user: SessionUser, query: string) =>
       send(`/api/items/${id}/image${query}`, { headers: { cookie: cookieHeader(user.jar), "sec-fetch-site": "same-origin", "sec-fetch-dest": "image" } });
 
-    const before = await used();
+    const before = await sentBytes();
     const plain = await ask(owner, "?size=small");
     expect(plain.status).toBe(200);
     expect(plain.body.equals(Buffer.from(WEBP_SAMPLE))).toBe(true);
@@ -234,7 +242,7 @@ describe("GET /api/items/[id]/image?size=small, as Next.js hands the address ove
       expect((await ask(other, query)).status, `${query}, another account`).toBe(404);
     }
     // Each was counted as ?size=small is: the stored copy's length.
-    expect(await used()).toBe(before + 3 * stored);
+    expect(await sentBytes()).toBe(before + 3 * stored);
 
     for (const query of ["?size=smal", "?size=small&x=1"]) {
       const reply = await ask(owner, query);
