@@ -137,7 +137,8 @@ async function fullAccount(name: string): Promise<Full> {
   const [{ email }] = await sql`select email from auth.users where id = ${user.id}`;
   await sql`insert into public.items (user_id, kind, user_note_sealed, skip_ai) values (${user.id}, 'note', ${SEALED}, false)`;
   await sql`insert into public.usage (user_id, day, captures) values (${user.id}, (now() at time zone 'utc')::date - 1, 3) on conflict do nothing`;
-  await sql`insert into public.user_settings (user_id, skip_ai_by_default) values (${user.id}, false) on conflict (user_id) do nothing`;
+  // The Play test invitation closed (USE-174): the record goes with the row.
+  await sql`insert into public.user_settings (user_id, skip_ai_by_default, play_test_notice_closed) values (${user.id}, false, true) on conflict (user_id) do nothing`;
   await sql`insert into public.imports (user_id, skip_ai) values (${user.id}, false)`;
   await sql`insert into public.item_deletions (user_id, item_id) values (${user.id}, ${randomUUID()})`;
   await sql`insert into public.queue_served (user_id, last_served_at) values (${user.id}, now()) on conflict (user_id) do nothing`;

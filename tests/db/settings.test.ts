@@ -160,16 +160,20 @@ describe("the setting itself", () => {
     expect((await withJar(a.jar, () => loadFirstPage())).skipAi).toEqual({ skipAiByDefault: false, updatedAt: null });
   });
 
-  it("grants signed-in users exactly: read user_id, the setting and updated_at; write the setting only", async () => {
+  it("grants signed-in users exactly: read user_id, the two settings and updated_at; write the two settings only", async () => {
     const columns = await sql`
       select privilege_type, column_name from information_schema.role_column_grants
        where table_schema = 'public' and table_name = 'user_settings' and grantee = 'authenticated'
        order by privilege_type, column_name`;
+    // play_test_notice_closed: the invitation to the Play test closed (USE-174).
     expect(columns.map((row) => `${row.privilege_type} ${row.column_name}`)).toEqual([
+      "INSERT play_test_notice_closed",
       "INSERT skip_ai_by_default",
+      "SELECT play_test_notice_closed",
       "SELECT skip_ai_by_default",
       "SELECT updated_at",
       "SELECT user_id",
+      "UPDATE play_test_notice_closed",
       "UPDATE skip_ai_by_default",
     ]);
     const tables = await sql`
