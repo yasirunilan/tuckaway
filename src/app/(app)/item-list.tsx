@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 
 import { Button, TEXT_LINK } from "@/components/button";
 import { ErrorIcon } from "@/components/icons";
+import type { PlayTestLinks } from "@/lib/android/play-test";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { estimateDays, pausedNow } from "@/lib/budget/notice";
 import type { BudgetStatus } from "@/lib/budget/status";
@@ -24,6 +25,7 @@ import { PausedNotice, ReadingPaused } from "./budget-notice";
 import { ImportRow } from "./import-row";
 import { DeletedLine, ItemRow, RETURN_FOCUS_FALLBACK, SectionLabel, useClearDeletedOnLeave, useReturnFocus, useSeen } from "./item-row";
 import { ListSkeleton } from "./list-skeleton";
+import { PlayTestInvitation } from "./play-test-invitation";
 import { useSave } from "./save-provider";
 import { SearchArea } from "./search";
 import { SlowDownLine } from "./slow-down-line";
@@ -152,6 +154,8 @@ type ItemListProps = {
   dataBudget?: DataBudget | null;
   /** What the guide's AI note rests on (USE-107), as the server knew it when home was drawn. */
   guide?: AiNoteFacts;
+  /** The links of the invitation to the Play test (USE-174), when the server drew it. Never on the guide. */
+  playTest?: PlayTestLinks | null;
   /** For tests: the search to start from. In the app a search always starts empty. */
   search?: SearchState;
 };
@@ -257,7 +261,7 @@ function aroundFrom(page: LoadedPage, owner: string, known: Around | null): Arou
 }
 
 /** What was saved in this visit and the server has not sent yet, then what it sent, newest first. */
-function LoadedList({ owner, initial, serverNow, importBacklog: firstBacklog, budget: firstBudget, dataBudget: firstDataBudget, guide = UNKNOWN_GUIDE, search }: ItemListProps) {
+function LoadedList({ owner, initial, serverNow, importBacklog: firstBacklog, budget: firstBudget, dataBudget: firstDataBudget, guide = UNKNOWN_GUIDE, playTest = null, search }: ItemListProps) {
   const { dispatch } = useSave();
   const added = useAdded(owner);
   const { now, timeZone } = useClock(serverNow);
@@ -274,6 +278,9 @@ function LoadedList({ owner, initial, serverNow, importBacklog: firstBacklog, bu
   const items = useSeen(owner, loaded, older);
   useReturnFocus(owner, loaded);
   useClearDeletedOnLeave();
+  // The invitation to the Play test (USE-174) keeps the links home was first
+  // drawn with: home's data read again mid-visit does not take it away.
+  const [invitationLinks] = useState(playTest);
   // "Show more" keeps the budget up to date too: its reply carries it while a
   // row waits, and the image allowance always (USE-166).
   const [heldAround, setAround] = useState(() => aroundFrom(first, owner, null));
@@ -372,7 +379,15 @@ function LoadedList({ owner, initial, serverNow, importBacklog: firstBacklog, bu
     // Under "imports" every other row is still read, and keeps its spinner.
     <ReadingPaused value={paused !== null && !importsOnly}>
       <ImagesPaused value={imagesPaused}>
-        <SearchArea owner={owner} now={now} timeZone={timeZone} initial={search} notice={notice}>
+        <SearchArea
+          owner={owner}
+          now={now}
+          timeZone={timeZone}
+          initial={search}
+          notice={notice}
+          // After the notices, before "Recent" (USE-174).
+          invitation={invitationLinks ? <PlayTestInvitation owner={owner} links={invitationLinks} current={playTest} afterNotice={notice !== null} /> : null}
+        >
           {(searching) => (
             <RecentList
               list={list}

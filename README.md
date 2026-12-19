@@ -281,6 +281,16 @@ Steps 1 to 4 need no Google Play account.
 7. **Install from Play.** Add your Google account to the internal testers and open the opt-in link on the phone. Uninstall the build from step 4 first: it carries another signature, so Play cannot update it. Your session survives, because it lives in Chrome. Run the phone checks again. Once the Play app works, remove the app installed from Chrome, or the share sheet shows Tuckaway twice.
 8. **Later updates.** Web changes need nothing. Rebuild the Android app (`bubblewrap update`, which raises the version code, then `bubblewrap build`, then upload to the same track) only when the name, icons, colours or share target change, when Google Play's yearly target-API rule moves (each 31 August; upgrade Bubblewrap first), or for a security release of Bubblewrap's Android library.
 
+### Inviting Android users to the closed test (USE-174)
+
+Google lets a new personal developer account publish on Play only after a closed test with at least 12 testers who stay in for 14 days (USE-112). The app can invite its own users: a notice on home, on Android only, in Chrome and in the app installed from Chrome, with two links in order: the test's Google Group, then Play's opt-in page. The page can't tell the Play app from the app installed from Chrome, so the notice may show in the Play app too; one tap closes it there. It is off until you set both links. Tuckaway records only that each account closed it, as one of the account's settings: "No thanks" and following the Play link record the same thing, and the group link records nothing. The app sends nothing to anyone.
+
+1. **First:** the closed-test release is published (Play Console shows the opt-in link only once the app's status is "Published"), `ANDROID_APP_PACKAGE` is set, and `20261219110000_play_test_notice.sql` is pushed (upgrade note "USE-174"). If the privacy policy is to gain a line about the group, publish it now.
+2. **The group.** A closed test admits only the people on its email lists or in its Google Groups, so people you don't know join through a Google Group. Make one in your Google account where anyone can join, only managers can see the members, there is no welcome message, and only you can post. On the closed track's Testers tab in Play Console, add the group's email address. As its manager you see each member's Google name and email address.
+3. **The links.** On Vercel, Production, set `PLAY_TEST_GROUP_URL` to the group's address, `https://groups.google.com/g/<name>` with nothing after the name, and `PLAY_TEST_OPT_IN_URL` to the link testers join with on the web, from the Testers tab. Redeploy, and run health check 44.
+4. **Play's reviewer.** Before you apply for production access (USE-74), sign in once as the account you give Google's reviewers and press "No thanks", so they don't meet the notice in the Play app.
+5. **Turn it off** once the production release is live (USE-74): blank `PLAY_TEST_OPT_IN_URL`, redeploy, and delete the group. Accounts that closed it keep that record.
+
 ## Importing screenshots
 
 Settings > Import, or "Import screenshots" on an empty home, opens `/import`. Choose up to 1,000 JPEG, PNG or WebP images at once (Shift or Ctrl/Cmd click in the system picker). Each is made smaller (at most 2,000 pixels on its long side) and has its location removed on the device, then goes to the app, which stores it (at most 4 MB). A "Don't analyze" switch applies to the whole import and is fixed when it starts; turning "Don't analyze new items" on in Settings while it runs stops the analysis of the rest. Keep the page open while it runs; if it is interrupted (a closed tab, a reload, a sign-out), open Import again and choose the same images: the ones already saved are skipped. Leaving the page for another one in the app pauses the import. Coming back while the app still keeps the page shows it paused, and it never carries on by itself: "Resume" carries it on once it has checked that this device hasn't signed out since, that you are still signed in as the same account, and, where this browser can keep its record, that this device still holds the import (USE-149). No upload starts while the page is hidden (one or two already on their way finish), and signing out on this device stops an import that is running.
@@ -582,6 +592,7 @@ While a new key is set as `CONTENT_KEY_NEXT`, every new account's key is wrapped
 | `BACKUP_FAKE_STORE_DIR` | No | Never on Vercel | Leave it unset. Only for "The restore drill" under `pnpm dev`; anywhere else it stops every backup with `config_error` |
 | `GOOGLE_SIGN_IN` | No | Production, optional | `on` shows "Continue with Google" and opens its two steps; anything else, or blank, leaves them off. Set it only after "Continue with Google (optional)" steps 1 to 7, then redeploy |
 | `ANDROID_APP_PACKAGE`, `ANDROID_APP_SHA256` | No: served publicly at `/.well-known/assetlinks.json` | Production, optional | Blank unless you build the Android app. Both or neither. See "Android app (Play Store)" |
+| `PLAY_TEST_OPT_IN_URL`, `PLAY_TEST_GROUP_URL` | No: shown to the people who see the invitation | Production, optional | Blank: nobody sees the invitation to the Android app's closed test. To turn it on, set both: the closed test's opt-in link from Play Console, exactly `https://play.google.com/apps/testing/` and your `ANDROID_APP_PACKAGE`, and the test's Google Group, exactly `https://groups.google.com/g/<name>`. With the first set, anything else in either turns the invitation off, and the log names the setting once. Push USE-174's migration first. Redeploy after a change. See "Inviting Android users to the closed test (USE-174)" |
 | `REQUEST_LIMIT_SEARCH`, `REQUEST_LIMIT_EXPORT`, `REQUEST_LIMIT_ITEM`, `REQUEST_LIMIT_CAPTURE`, `REQUEST_LIMIT_IMAGE` | No | Production, optional | Each account's requests of one kind, written `<per minute>/<per day>`, such as `20/300`; for images, units of 256 KiB. A day above 400 is not counted beyond 400 in the egress estimate. Raising it needs a migration raising `private.capacity_image_units_per_day()` too. Blank uses the defaults in the table below. A value in any other form refuses those requests with a server error, and the log names the setting once, without its value. See "Request limits for each account" |
 | `CAPTURE_TOKEN_DAILY_CAP`, `EXPORT_WEEKLY_IMAGE_CAP`, `SEARCH_MIN_SIMILARITY`, `SEARCH_STRONG_SIMILARITY`, `SEARCH_DAILY_EMBED_CAP`, `SEARCH_EMBED_TIMEOUT_MS`, `WORKER_RUN_CONCURRENCY`, `WORKER_GLOBAL_CONCURRENCY`, `WORKER_PER_USER_CONCURRENCY` | No | Production, optional | Blank uses the defaults in `.env.example`. `SEARCH_DAILY_EMBED_CAP` is at most 1000, the most the database counts (USE-100). `SEARCH_STRONG_SIMILARITY` must be above `SEARCH_MIN_SIMILARITY`; both were measured for text-embedding-3-small and must be measured again when the embedding model changes. Keep `WORKER_PER_USER_CONCURRENCY` below `WORKER_GLOBAL_CONCURRENCY` once more than one account saves, so that one account cannot hold every slot. Do not raise `WORKER_GLOBAL_CONCURRENCY` on Hobby without measuring memory |
 
@@ -1443,6 +1454,8 @@ Do these after the first deployment and after any change to the settings. Use on
     ```
     One row, with your main key's id (`k1` unless you have replaced it). While you are replacing the main key, the old id's count falls by up to 50 every 15 minutes until only the new id is left: that is when you may switch (step 3 of "Replacing the main key"). If the old id's count stops falling above 0 while the next key is set, and the scheduled run's `rewrap` line says `"outcome":"rewrap_failed"`, those rows do not open with the old key and will never move: follow step 3 for them, and do not switch until they are gone. Any other id, or two ids when you are not replacing it, means some accounts' saves fail: tell the team. In Vercel's logs there should be no `content_key refused` line.
 
+<!-- Health check 37 is kept for work in progress elsewhere; these are 38 to 42 so that the references to them hold. -->
+
 38. **The bucket, the lock and the account** (USE-47, decision 152 and question 160). In step 3 of "Backups (USE-47)", while the master key is authorized, run `b2 bucket get tuckaway-backups-ikdp78`. It should show `"bucketType": "allPrivate"`, default encryption `SSE-B2`, `"isFileLockEnabled": true` with a default retention of mode `governance` for 30 days, and exactly two lifecycle rules: `o/` with `daysFromHidingToDeleting` 30 and no `daysFromUploadingToHiding`, and `runs/` with `daysFromUploadingToHiding` 30 and `daysFromHidingToDeleting` 1. In the B2 web console, the account shows no payment method, and Caps & Alerts shows the storage used, under 10 GB.
 39. **The two keys can do only what they should** (threats 140 and 247). In step 3, with the master key authorized, `b2 key list --long` shows `tuckaway-backup-writer` with exactly `listFiles, writeFiles` and `tuckaway-backup-restore` with exactly `listBuckets, listFiles, readFiles`, each restricted to `tuckaway-backups-ikdp78` and with no name prefix, and no other key but the master key. The writer key is on Vercel and nowhere else; the restore key is in your password manager and on paper, with the age key.
 40. **The backup role on the hosted project** (threat 141). In the SQL Editor:
@@ -1462,6 +1475,17 @@ Do these after the first deployment and after any change to the settings. Use on
     The first prints a number; the second fails with `permission denied for schema auth`. If the login fails with a certificate error, stop and report it on USE-47: don't turn the check off.
 41. **The first backup** (decisions 151 and 153). After the deployment with the settings, wait for the next scheduled time (01:20, 07:20, 13:20 or 19:20 UTC), or run one: `curl -s -X POST -H "authorization: Bearer <cron secret>" https://<app>/api/backup/run`, which can take up to 5 minutes. It answers `"outcome":"ok"` and `"snapshot":true`, and Vercel's Logs show the same in a `backup_run` line; a second call at once answers `already_done`. The Schedules tab shows `backup`, and Healthchecks shows a ping on the `backup` check. In the B2 web console, Browse Files shows `runs/` with one snapshot and `o/` with the objects; open one file under `o/`: its details show Object Lock `governance` until about 30 days from now. That proves the bucket's default lock applies to the run's uploads, which send no lock of their own.
 42. **The restore drill, with the real backup** (decision 71, threat 142). Within a week of the first backup, and then every 3 months: on your computer, in a fresh checkout of the deployed commit with its own local stack (`pnpm db:start`, then `pnpm db:reset`), run step 3 of "Restoring from a backup" with the restore key, your age key and one of the main key's offline copies, with `--db postgresql://postgres:postgres@127.0.0.1:54322/postgres --api http://127.0.0.1:54321` and the local stack's service role key as `SUPABASE_SECRET_KEY`. It must print `Main-key check passed.` and `Result: complete.`, with the snapshot's counts. Record the date and the counts on USE-47, and alternate the main key's copy each time, so both are proven. Don't start the app on that stack with the live main key. Then `pnpm exec supabase stop --no-backup`, which deletes the local copy.
+
+<!-- Health check 43 is kept for work in progress elsewhere; this one is 44 so that the references to it hold. -->
+
+44. **The invitation to the Play test (USE-174).** After setting both links and redeploying. You need two accounts that haven't closed it, each with at least one item; `pnpm owner:create` makes a second, and it can be the account you give Play's reviewers.
+    - On an Android phone, in a Chrome tab, signed in as the first: home shows the invitation under the search box, with the group link first and the Play link second. Typing in search hides it; clearing the box brings it back.
+    - The group link opens your group in a new tab. Back in Tuckaway, a line under it says to go on to the next step. Reload: the invitation is still there.
+    - The Play link opens Google's opt-in page for your package in a new tab. Back in Tuckaway, "No thanks" has gone and a line under the links says the invitation won't show again. Reload: gone. The same account in the app installed from Chrome, on another device, or after clearing the site's data and signing in again: still gone.
+    - Signed in as the second, in the app installed from Chrome: it shows. "No thanks" replaces it at once with a line saying it won't show again. Reload: gone.
+    - On a computer and on an iPhone it never shows.
+    - Vercel's logs hold no line starting `PLAY_TEST_`.
+    - To end it, blank `PLAY_TEST_OPT_IN_URL` and redeploy: nobody sees it.
 
 ### Phones
 
@@ -1508,6 +1532,28 @@ The migration is `20261219115000_backups.sql`. It adds the read-only role `tucka
 - **What changes now.** Nothing anyone sees. Vercel's Schedules tab lists `backup`, and its runs log `"outcome":"not_configured"`.
 - **To start backups,** follow "Backups (USE-47)", steps 1 to 7. Step 6 goes on the day the site's policy, terms and deletion page change to the version that says backups are running.
 
+### USE-174: Android users can be invited to the Play closed test, once you set its links
+
+The migration is `20261219110000_play_test_notice.sql`. It adds one column to `user_settings`, `play_test_notice_closed`, off by default, which each signed-in person can read and set on their own row only. The app before it never names the column, and this version never reads or writes it while `PLAY_TEST_OPT_IN_URL` is blank, so both orders work. **Merge first, then push from `main`.** Set the links only after the push, as "Inviting Android users to the closed test (USE-174)" says.
+
+1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
+2. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. Run the first line, then the second:
+   ```sh
+   git fetch origin && git switch main && git pull --ff-only && pnpm install
+   pnpm exec supabase db push --remote
+   ```
+   It asks for the database password and lists the migrations to apply: `20261219110000_play_test_notice.sql`, with USE-168's `20261219100000_delete_account_counts_first.sql` before it if USE-168's note below isn't done yet. Both can go in this one push. Then answer yes, and if USE-168's was in the list, do step 3 of its note too.
+   - If it lists any other migration, answer no and tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
+   - If it stops with anything else, tell the team.
+3. **Check it took,** in the SQL Editor:
+   ```sql
+   select privilege_type from information_schema.role_column_grants where table_schema = 'public' and table_name = 'user_settings' and column_name = 'play_test_notice_closed' and grantee = 'authenticated' order by 1;
+   ```
+   gives `INSERT`, `SELECT` and `UPDATE`. Tell the team it is applied.
+
+- **What changes now.** Nothing anyone sees until you set `PLAY_TEST_OPT_IN_URL`.
+
 ### USE-168: deleting an account no longer meets a picture request or a token capture in a deadlock
 
 The migration is `20261219100000_delete_account_counts_first.sql`. It replaces `private.delete_account_now`, the one account deletion behind Settings and `private.delete_account`, with the same argument, answer and owner's rights, and no grant, and adds one step at its start: it locks the account's request counts before anything else. It adds no table, column or grant, and nothing in the app changes, so both orders work. **Merge first, then push from `main`.** Until the push, a deletion can still meet a picture request in a deadlock, and the app tries it once more, as before.
@@ -1518,7 +1564,7 @@ The migration is `20261219100000_delete_account_counts_first.sql`. It replaces `
    git fetch origin && git switch main && git pull --ff-only && pnpm install
    pnpm exec supabase db push --remote
    ```
-   It asks for the database password and should list exactly one migration to apply, `20261219100000_delete_account_counts_first.sql`. Then answer yes.
+   It asks for the database password and lists the migrations to apply: `20261219100000_delete_account_counts_first.sql`, with USE-174's `20261219110000_play_test_notice.sql` after it if USE-174's note above isn't done yet. Both can go in this one push. Then answer yes, and if USE-174's was in the list, do step 3 of its note too.
    - If it lists any other migration, answer no and tell the team.
    - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
    - If it stops with anything else, tell the team.
