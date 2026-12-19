@@ -69,7 +69,8 @@ function sentBy(page: ItemsPage, added: readonly ListItem[]): Set<string> {
  * page. After "Analyze this" or "Try again" an imported image waits to be
  * read again, and the server's list then counts it in the import row, not as
  * a row; nor does a row deleted in another tab come. The row stays where the
- * person left it, with focus on it, until home is next read without it.
+ * person left it, with focus on it, for the Back from its item only: the next
+ * time home is read, it goes (USE-161).
  */
 function withOpened<Page extends ItemsPage>(page: Page, held: ListState, opened: string | null): Page {
   const row = opened === null ? undefined : held.loaded.find((item) => item.id === opened);
@@ -107,7 +108,7 @@ export function readsOn(held: ListState, owner: string, page: ItemsPage): boolea
  * After Back: those the server had stored when home asked for the page. The
  * page answers for each of these, whatever the device's clock said when it
  * was saved: one it leaves out is further down, or was deleted meanwhile.
- * `opened`, after Back: the item the person opened (`withOpened`).
+ * `opened`, after the Back from it: the item the person opened (`withOpened`).
  */
 export function withFirstPage(held: ListState, owner: string, first: FirstPage, by: "back" | "link", added: readonly ListItem[] = [], opened: string | null = null): ListState {
   if (held.owner !== owner) return startList(owner, first, added);
