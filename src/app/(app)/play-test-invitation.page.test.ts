@@ -219,6 +219,15 @@ describe("the invitation to the Play test", () => {
     await network.answer();
     expect(noThanks()).toBeNull();
     expect(regions()[1].textContent).toBe(`${FOLLOWED}${HINT}`);
+    // The line and the hint in one text column beside the icon, so that the
+    // hint lines up with the line's words at any text size: no padding of
+    // its own, which would grow with the text while the icon does not.
+    const followed = within(regions()[1]).getByText(FOLLOWED);
+    const hint = within(regions()[1]).getByText(HINT);
+    expect(hint.parentElement).toBe(followed.parentElement);
+    expect(followed.parentElement!.querySelector("svg")).toBeNull();
+    expect(followed.parentElement!.parentElement!.querySelector(":scope > svg")).not.toBeNull();
+    expect(hint.className).not.toMatch(/(^|\s)p[lsx]?-/);
     expect(document.activeElement).toBe(playLink());
     // Everything else stays, both links included.
     expect(groupLink()).toBeTruthy();
@@ -284,10 +293,38 @@ describe("the invitation to the Play test", () => {
     render(home());
     fireEvent.click(noThanks()!);
     await settle();
-    await network.answer();
+    const done = screen.getByText(CLOSED).closest("p")!;
+    expect(document.activeElement).toBe(done);
+    const focused: EventTarget[] = [];
+    const onFocus = (event: FocusEvent) => focused.push(event.target!);
+    document.addEventListener("focusin", onFocus);
+    try {
+      await network.answer();
+    } finally {
+      document.removeEventListener("focusin", onFocus);
+    }
     expect(screen.queryByText(CLOSED)).toBeNull();
     const line = screen.getByText(FAILED).closest("p")!;
     expect(document.activeElement).toBe(line);
+    // A new element, and a move of focus a screen reader announces: new words
+    // in the element that already had focus would be read by no one.
+    expect(line).not.toBe(done);
+    expect(focused).toEqual([line]);
+  });
+
+  it.each([
+    ["no answer", undefined, FAILED],
+    ["a session that has ended", status(401, { error: "unauthorized", message: "Sign in first." }), SIGNED_OUT],
+  ])("No thanks then %s after focus has moved on: the line changes, and focus stays where the person put it", async (_what, answer, words) => {
+    const network = server(...(answer ? [answer] : []));
+    render(home());
+    fireEvent.click(noThanks()!);
+    await settle();
+    const box = screen.getByRole("textbox", { name: "Search everything you've saved" });
+    box.focus();
+    await network.answer();
+    expect(screen.getByText(words)).toBeTruthy();
+    expect(document.activeElement).toBe(box);
   });
 
   it("No thanks then the invitation turned off meanwhile: the done line stays, with no failure", async () => {

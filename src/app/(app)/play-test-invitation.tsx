@@ -116,7 +116,10 @@ export function PlayTestInvitation({ owner, links, current, afterNotice }: Props
       // and only while it is still there. A 404 means the invitation was
       // turned off meanwhile, so the line stays true.
       if (answer === "failed" || answer === "signed_out") {
-        focusLine.current = true;
+        // The answer can come up to 10 seconds later: focus follows only if
+        // the done line still has it, never pulled back from where the
+        // person has moved on to.
+        focusLine.current = line.current !== null && document.activeElement === line.current;
         setPhase((now) => (now.kind === "line" ? { kind: "line", line: answer } : now));
       }
     });
@@ -148,13 +151,15 @@ export function PlayTestInvitation({ owner, links, current, afterNotice }: Props
         </div>
       );
     }
+    // Keyed, so that a failure draws a new element rather than new words in
+    // the one that has focus: focusing that again would not be announced.
     return phase.line === "closed" ? (
-      <p ref={line} tabIndex={-1} className={`flex items-start gap-2 text-label font-medium text-foreground outline-none ${place}`}>
+      <p key="closed" ref={line} tabIndex={-1} className={`flex items-start gap-2 text-label font-medium text-foreground outline-none ${place}`}>
         <CheckCircleIcon className="mt-0.5" />
         <span>{WORDS.closed}</span>
       </p>
     ) : (
-      <p ref={line} tabIndex={-1} className={`flex items-start gap-2 text-label text-danger outline-none ${place}`}>
+      <p key="failed" ref={line} tabIndex={-1} className={`flex items-start gap-2 text-label text-danger outline-none ${place}`}>
         <ErrorIcon className="mt-0.5" />
         <span>{WORDS.failed}</span>
       </p>
@@ -197,12 +202,15 @@ export function PlayTestInvitation({ owner, links, current, afterNotice }: Props
         </div>
         <div role="status">
           {phase.play === "closed" ? (
-            <div className="mt-3">
-              <p className="flex items-start gap-2 text-label font-medium text-foreground">
-                <CheckCircleIcon className="mt-0.5" />
-                <span>{WORDS.followed}</span>
-              </p>
-              <p className="mt-1 pl-6 text-meta text-muted">{WORDS.hint}</p>
+            // One text column beside the icon, as home's notices: the hint
+            // lines up with the line's words at any text size, while the
+            // icon stays 16px.
+            <div className="mt-3 flex items-start gap-2">
+              <CheckCircleIcon className="mt-0.5" />
+              <div className="min-w-0">
+                <p className="text-label font-medium text-foreground">{WORDS.followed}</p>
+                <p className="mt-1 text-meta text-muted">{WORDS.hint}</p>
+              </div>
             </div>
           ) : phase.play === "signed_out" ? (
             <div className="mt-3">
