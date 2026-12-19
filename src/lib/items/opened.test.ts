@@ -10,7 +10,8 @@ import {
   noteSeen,
   noticeShown,
   openedFromList,
-  openedItem,
+  openedToKeep,
+  noteHomeRead,
   replacementPath,
   resetOpened,
   seenFor,
@@ -102,16 +103,57 @@ describe("the row that was opened", () => {
   });
 
   it("names the item last opened, also once focus has gone back to it (USE-154)", () => {
-    expect(openedItem()).toBeNull();
+    expect(openedToKeep()).toBeNull();
     noteOpened(ID);
     go(`/items/${ID}`, false);
     go("/", true);
     takeReturnFocus();
-    expect(openedItem()).toBe(ID);
+    expect(openedToKeep()?.id).toBe(ID);
     noteOpened(ID2);
-    expect(openedItem()).toBe(ID2);
+    expect(openedToKeep()?.id).toBe(ID2);
     noteOpened("../x");
-    expect(openedItem()).toBe(ID2);
+    expect(openedToKeep()?.id).toBe(ID2);
+  });
+
+  // USE-161: the row is kept by the answer to the Back from the item, and no later one.
+  it("is kept until home has read its list since the item was last shown", () => {
+    noteOpened(ID);
+    go(`/items/${ID}`, false);
+    go("/", true);
+    const back = openedToKeep();
+    expect(back?.id).toBe(ID);
+    noteHomeRead(back?.shown);
+    expect(openedToKeep()).toBeNull();
+    // Settings, then Back.
+    go("/settings", false);
+    go("/", true);
+    expect(openedToKeep()).toBeNull();
+    // Forward to the item, then Back.
+    go(`/items/${ID}`, true);
+    go("/", true);
+    expect(openedToKeep()?.id).toBe(ID);
+    // A link to home.
+    noteHomeRead();
+    expect(openedToKeep()).toBeNull();
+    noteOpened(ID);
+    expect(openedToKeep()?.id).toBe(ID);
+  });
+
+  it("goes by when the item was last shown, in whatever order the answers come", () => {
+    noteOpened(ID);
+    go(`/items/${ID}`, false);
+    go("/", true);
+    const earlier = openedToKeep()?.shown;
+    // Forward to the item, and Back again, before the first Back's answer came.
+    go(`/items/${ID}`, true);
+    go("/", true);
+    const later = openedToKeep()?.shown;
+    noteHomeRead(earlier);
+    expect(openedToKeep()?.id).toBe(ID);
+    noteHomeRead(later);
+    expect(openedToKeep()).toBeNull();
+    noteHomeRead(earlier);
+    expect(openedToKeep()).toBeNull();
   });
 
   it("listens to history once, however many rows are opened", () => {
