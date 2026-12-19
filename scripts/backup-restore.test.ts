@@ -18,12 +18,14 @@ import {
   ACCOUNT_OBJECT_TABLES,
   byteaFromText,
   checkSnapshotVersion,
+  checkTarget,
   createB2Reader,
   decodeCopyField,
   googleIdentityAllowed,
   imagePathFor,
   ITEM_OBJECT_TABLES,
   loadRefusal,
+  loadRows,
   main,
   PAYLOAD_HEADER,
   parseArgs,
@@ -1160,5 +1162,45 @@ describe("the bucket, through B2 (fetch mocked: nothing leaves this process)", (
   it("refuses a key that cannot read files, and an address that is not Backblaze's", async () => {
     await expect(b2(() => authorize(["listFiles"])).reader.listVersions("runs/")).rejects.toThrow(Refused);
     await expect(b2(() => authorize(undefined, "https://api.example.com")).reader.listVersions("runs/")).rejects.toThrow(Refused);
+  });
+});
+
+// QA round 4: the target's two schema checks, which no test reached.
+describe("the target's schema checks", () => {
+  /** A stand-in for postgres.js's tagged template: answers each query in turn, and records a transaction begun. */
+  const fakeSql = (answers: unknown[][]) => {
+    const asked: string[] = [];
+    const sql = Object.assign(
+      async (strings: TemplateStringsArray) => {
+        asked.push(strings.join("?"));
+        return answers.shift() ?? [];
+      },
+      {
+        begin: async () => {
+          asked.push("begin");
+          throw new Error("no load expected");
+        },
+      },
+    );
+    return { sql, asked };
+  };
+
+  it("refuses a target at another migration (migration_mismatch), and takes one at the snapshot's", async () => {
+    const other = fakeSql([[{ users: 0 }], [{ items: 0 }], [{ version: "20261218120000" }]]);
+    await expect(checkTarget(other.sql, { migration: "20261218150000" })).rejects.toMatchObject({ code: "migration_mismatch" });
+    expect(other.asked).toHaveLength(3);
+
+    const same = fakeSql([[{ users: 0 }], [{ items: 0 }], [{ version: "20261218150000" }], []]);
+    await expect(checkTarget(same.sql, { migration: "20261218150000" })).resolves.toBeInstanceOf(Map);
+  });
+
+  it("refuses a block naming a column the target lacks (columns_differ) before the load begins", async () => {
+    const { sql, asked } = fakeSql([]);
+    const prepared = { accounts: [{ user: A, blocks: [{ table: "public.items", columns: ["id", "user_id", "small_file_path"], rows: [] }], items: [], deleted: 0 }], bad: [] };
+    await expect(loadRows(sql, prepared, new Map([["public.items", ["id", "user_id"]]]))).rejects.toMatchObject({
+      code: "columns_differ",
+      message: "The target's public.items has no column small_file_path. Nothing was loaded.",
+    });
+    expect(asked).toEqual([]);
   });
 });
