@@ -15,6 +15,11 @@
 //   - the limit on code requests per network address, `OTP_PER_5_MINUTES`
 //     (USE-103, threat 230). Not from supabase/config.toml either, which
 //     keeps the service's default for the database tests;
+//   - the limit on session refreshes per network address,
+//     `TOKEN_REFRESH_PER_5_MINUTES`, the service's own default, so that a
+//     change made in the dashboard shows at the next run (USE-123, threat 253,
+//     decision 167). Not from supabase/config.toml either, though the local
+//     stack holds the same value;
 //   - the subject and body of every email template, from supabase/config.toml
 //     and supabase/templates/;
 //   - the four notification emails, all on, the authenticator-app ones
@@ -88,6 +93,17 @@ export const VERIFY_PER_5_MINUTES = 60;
 // (threat 230). The owner's decision of 16 December 2026, recorded on USE-103.
 export const OTP_PER_5_MINUTES = 10;
 const MAX_OTP_PER_5_MINUTES = 30;
+
+// Session refreshes per network address in 5 minutes
+// (`rate_limit_token_refresh`), the service's own default. The app's server
+// refreshes every visitor's session, so every refresh counts against the
+// host's few addresses; at the 30-account cap the busiest likely hour uses
+// about 15% of it. Raising it would only refill faster: the service fixes the
+// burst at 30 whatever the setting, and the burst runs out first. It is sent
+// so that a change made in the dashboard shows. Anything lower is refused; a
+// higher value costs no security, so there is no upper bound (threat 253,
+// decision 167).
+export const TOKEN_REFRESH_PER_5_MINUTES = 150;
 
 // The email templates, by their name in supabase/config.toml and in the API.
 const TEMPLATES = ["magic_link", "recovery", "confirmation", "invite", "email_change", "reauthentication"];
@@ -220,6 +236,7 @@ export function buildPayload(root) {
     rate_limit_email_sent: Number(config["auth.rate_limit"]?.email_sent),
     rate_limit_verify: VERIFY_PER_5_MINUTES,
     rate_limit_otp: OTP_PER_5_MINUTES,
+    rate_limit_token_refresh: TOKEN_REFRESH_PER_5_MINUTES,
     // USE-119, threat 200. Off on every project, Google or not.
     external_google_skip_nonce_check: false,
     security_manual_linking_enabled: false,
@@ -264,6 +281,10 @@ export function payloadProblems(payload) {
   const otp = payload.rate_limit_otp;
   if (!Number.isInteger(otp) || otp < 1 || otp > MAX_OTP_PER_5_MINUTES) {
     problems.push(`rate_limit_otp must be 1 to ${MAX_OTP_PER_5_MINUTES} code requests per network address in 5 minutes (threat 230).`);
+  }
+  const refresh = payload.rate_limit_token_refresh;
+  if (!Number.isInteger(refresh) || refresh < TOKEN_REFRESH_PER_5_MINUTES) {
+    problems.push(`rate_limit_token_refresh must be at least ${TOKEN_REFRESH_PER_5_MINUTES} session refreshes per network address in 5 minutes (threat 253).`);
   }
   for (const [key, value] of Object.entries(payload)) {
     if (!key.endsWith("_content")) continue;
