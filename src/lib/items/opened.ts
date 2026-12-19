@@ -7,7 +7,7 @@ import type { ListItem, TitleSource } from "./summary";
 //
 // It holds four things. Which row was opened, so that "Back" can go one step
 // back in history and the list can put focus back on that row, and keep the
-// row when home reads its list again (USE-154). What the item
+// row when home reads its list on the Back from it (USE-161). What the item
 // page last saw of an item, so that a row whose item became ready while it
 // was open says so on return. Which items the item page deleted (USE-45). And
 // when the newest page home has drawn was read (USE-154). The last three are
@@ -15,23 +15,31 @@ import type { ListItem, TitleSource } from "./summary";
 
 export const itemPath = (id: string): string | null => (isUuid(id) ? `/items/${id}` : null);
 
-type Opened = { id: string; path: string; returned: boolean };
+type Opened = { id: string; path: string; returned: boolean; shown: number };
 
 let opened: Opened | null = null;
 let listening = false;
+// Each time an item opened from the list is shown, from the list or by a
+// step through history onto it, takes the next number, kept as its `shown`.
+// Home keeps the item's row only until it has read its list since then
+// (USE-161): `readSince` is the last number it has.
+let showings = 0;
+let readSince = 0;
 
 /** A row was pressed and the app is on its way to that item. */
 export function noteOpened(id: string): void {
   const path = itemPath(id);
   if (!path) return;
-  opened = { id, path, returned: false };
+  opened = { id, path, returned: false, shown: ++showings };
   if (!listening && typeof window !== "undefined") {
     listening = true;
     // A step through history away from the item, by "Back" or by the
     // browser's own buttons. A new navigation to the list (the wordmark)
-    // does not fire this.
+    // does not fire this. A step onto the item shows it again.
     window.addEventListener("popstate", () => {
-      if (opened) opened.returned = window.location.pathname !== opened.path;
+      if (!opened) return;
+      opened.returned = window.location.pathname !== opened.path;
+      if (!opened.returned) opened.shown = ++showings;
     });
   }
 }
@@ -41,9 +49,21 @@ export function openedFromList(pathname: string): boolean {
   return opened !== null && opened.path === pathname;
 }
 
-/** The item last opened from the list in this visit, or null. */
-export function openedItem(): string | null {
-  return opened?.id ?? null;
+/**
+ * The item last opened from the list in this visit, and when it was last
+ * shown, until home has read its list since then: the answer to the Back from
+ * the item keeps its row (USE-161). Otherwise null.
+ */
+export function openedToKeep(): { id: string; shown: number } | null {
+  return opened !== null && opened.shown > readSince ? { id: opened.id, shown: opened.shown } : null;
+}
+
+/**
+ * Home has read its list since the opened item was `shown`, or, with none
+ * given, since every time so far: a later Back keeps the row no longer.
+ */
+export function noteHomeRead(shown = showings): void {
+  readSince = Math.max(readSince, shown);
 }
 
 /** Once: the path of the item that was opened and has now been returned from through history. Otherwise null. */
@@ -223,6 +243,8 @@ export function replacementPath(rows: readonly { id: string }[], path: string, i
 /** For tests: forget everything. */
 export function resetOpened(): void {
   opened = null;
+  showings = 0;
+  readSince = 0;
   seen = null;
   drawn = null;
   deleted = null;
