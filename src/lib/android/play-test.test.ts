@@ -6,11 +6,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 let playTestLinks: typeof import("./play-test").playTestLinks;
 let isAndroidUserAgent: typeof import("./play-test").isAndroidUserAgent;
+let resetPlayTestReports: typeof import("./play-test").resetPlayTestReports;
 
 beforeEach(async () => {
-  // Each test starts with nothing reported yet.
+  // Each test starts with a fresh copy of the module and nothing reported yet.
   vi.resetModules();
-  ({ playTestLinks, isAndroidUserAgent } = await import("./play-test"));
+  ({ playTestLinks, isAndroidUserAgent, resetPlayTestReports } = await import("./play-test"));
+  resetPlayTestReports();
 });
 
 const PACKAGE = "com.example.tuckaway";
@@ -124,14 +126,13 @@ describe("playTestLinks", () => {
     expect(lines).toEqual([GROUP_LINE]);
   });
 
-  it("names both settings when both are at fault, each once", async () => {
+  it("names both settings when both are at fault, each once", () => {
     const { answers, lines } = askTwice({ ...ANDROID, PLAY_TEST_OPT_IN_URL: "https://play.google.com/apps/testing/com.example.other", PLAY_TEST_GROUP_URL: "https://example.org/g/x" });
     expect(answers).toEqual([null, null]);
     expect(lines).toEqual([OPT_IN_LINE, GROUP_LINE]);
 
-    // No Android app and no group, in a new process.
-    vi.resetModules();
-    ({ playTestLinks } = await import("./play-test"));
+    // No Android app and no group, as in a new process.
+    resetPlayTestReports();
     const blank = askTwice({ PLAY_TEST_OPT_IN_URL: OPT_IN, PLAY_TEST_GROUP_URL: "" });
     expect(blank.answers).toEqual([null, null]);
     expect(blank.lines).toEqual([PACKAGE_LINE, GROUP_LINE]);
@@ -143,6 +144,17 @@ describe("playTestLinks", () => {
     playTestLinks({ ...ANDROID, PLAY_TEST_OPT_IN_URL: "https://play.google.com/apps/testing/x.y", PLAY_TEST_GROUP_URL: "" }, log);
     playTestLinks({ ...ANDROID, PLAY_TEST_OPT_IN_URL: "https://play.google.com/apps/testing/x.y", PLAY_TEST_GROUP_URL: "" }, log);
     expect(log.mock.calls).toEqual([[GROUP_LINE], [OPT_IN_LINE]]);
+  });
+
+  it("reports a fault once for the whole server, though Next.js bundles a copy of this module for each route that uses it", async () => {
+    const home = playTestLinks;
+    vi.resetModules();
+    const { playTestLinks: endpoint } = await import("./play-test");
+    expect(endpoint).not.toBe(home);
+    const log = vi.fn();
+    const env = { ...ANDROID, PLAY_TEST_OPT_IN_URL: OPT_IN, PLAY_TEST_GROUP_URL: "" };
+    expect([home(env, log), endpoint(env, log), home(env, log)]).toEqual([null, null, null]);
+    expect(log.mock.calls).toEqual([[GROUP_LINE]]);
   });
 
   it("writes to the server's error log by default", () => {

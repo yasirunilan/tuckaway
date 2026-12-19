@@ -32,12 +32,28 @@ const LINES = {
   group: "PLAY_TEST_GROUP_URL is blank or not a Google Group address; the Play test invitation is off. See .env.example.",
 } as const;
 
-const reported = new Set<keyof typeof LINES>();
+type Fault = keyof typeof LINES;
 
-function report(fault: keyof typeof LINES, log: (line: string) => void) {
+// Kept on the process, not in this module: Next.js bundles a copy of the
+// module for each route that uses it, home's page and the close endpoint
+// among them, and each copy would report the same fault again.
+const REPORTED = Symbol.for("tuckaway.play-test.reported");
+const processWide = globalThis as typeof globalThis & Record<symbol, Set<Fault> | undefined>;
+
+function reportedFaults(): Set<Fault> {
+  return (processWide[REPORTED] ??= new Set());
+}
+
+function report(fault: Fault, log: (line: string) => void) {
+  const reported = reportedFaults();
   if (reported.has(fault)) return;
   reported.add(fault);
   log(LINES[fault]);
+}
+
+/** Tests only: each fault is reported again, as in a new process. */
+export function resetPlayTestReports(): void {
+  reportedFaults().clear();
 }
 
 /** The Android app's package, or null when there is none. */
