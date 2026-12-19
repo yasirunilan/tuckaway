@@ -148,6 +148,22 @@ async function anotherDevice(user: TestUser): Promise<SupabaseClient> {
   return signInWithCode(email);
 }
 
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Until a save of `user`'s waits on the account's own lock, held elsewhere. */
+async function waitForLockWaiter(user: TestUser) {
+  for (let tries = 0; tries <= 100; tries += 1) {
+    const [{ n }] = await sql`
+      select count(*)::int as n from pg_catalog.pg_locks l
+       where l.locktype = 'advisory' and l.objsubid = 1 and not l.granted
+         and l.classid = ((private.item_limit_lock_key(${user.id}::uuid) >> 32) & 4294967295)::bigint::oid
+         and l.objid = (private.item_limit_lock_key(${user.id}::uuid) & 4294967295)::bigint::oid`;
+    if (n === 1) return;
+    await pause(50);
+  }
+  throw new Error("no save waited on the account's lock");
+}
+
 function pageRequest(path: string, body: unknown, user: TestUser): Request {
   return new Request(`http://localhost:3000${path}`, {
     method: "POST",
@@ -299,32 +315,20 @@ describe("an import's saves", () => {
     expect(await imported(a, importId)).toMatchObject({ code: "TI005", details: String(limits.cap) });
   });
 
-  // The cap is read under the account's own lock, taken by every save, so a
-  // save is counted after any other save of the account has ended. The
-  // transaction carries A's claims, as in tests/db/item-limits.test.ts, so a
-  // save of A's can be held open while the import's save waits behind it.
-  it("wait on the account's own lock while another save of the account is open, then count that save", async () => {
+  // The cap is read under the account's own lock, which every save takes. A
+  // save of A's held open on the same day would hold A's usage row, which the
+  // trigger writes before it takes the lock, so the import's save would wait
+  // on the row instead (tests/db/item-limits.test.ts says why the row orders
+  // saves of one day and the lock those on either side of midnight). So the
+  // transaction holds the lock alone, as a save across midnight would.
+  it("wait on the account's own lock while another transaction holds it, then meet the cap", async () => {
     const importId = await newImport(a);
-    await setDay(a, limits.cap - 1);
-    const claims = JSON.stringify({ role: "authenticated", sub: a.id });
-    const waiting = async () =>
-      (
-        await sql`
-          select count(*)::int as n from pg_catalog.pg_locks l
-           where l.locktype = 'advisory' and l.objsubid = 1 and not l.granted
-             and l.classid = ((private.item_limit_lock_key(${a.id}::uuid) >> 32) & 4294967295)::bigint::oid
-             and l.objid = (private.item_limit_lock_key(${a.id}::uuid) & 4294967295)::bigint::oid`
-      )[0].n as number;
+    await setDay(a, limits.cap);
     let save: Promise<Save> | undefined;
     await sql.begin(async (tx) => {
-      await tx`select pg_catalog.set_config('request.jwt.claims', ${claims}, true)`;
-      // The day's 40th new item, not yet committed.
-      await tx`insert into public.items (user_id, kind, user_note_sealed, skip_ai) values (${a.id}, 'note', ${SEALED_SHAPE}, true)`;
+      await tx`select pg_catalog.pg_advisory_xact_lock(private.item_limit_lock_key(${a.id}::uuid))`;
       save = imported(a, importId);
-      for (let tries = 0; (await waiting()) !== 1; tries += 1) {
-        if (tries > 100) throw new Error("the imported save never waited on the account's lock");
-        await new Promise((resolve) => setTimeout(resolve, 50));
-      }
+      await waitForLockWaiter(a);
     });
     expect(await save).toMatchObject({ code: "TI005", details: String(limits.cap) });
     expect(await day(a)).toEqual({ captures: limits.cap, imported: 0 });
@@ -355,18 +359,30 @@ describe("imports at the same moment", () => {
     expect(await day(a)).toEqual({ captures: 0, imported: limits.cap });
   });
 
+  // A's lock is held while every save is sent, the imported ones first, so all
+  // of them are waiting when it is let go and go in the order they came:
+  // without the cap the imports, ahead in the line, would take the whole of
+  // the day's last 15. Each is an import of its own, as from many tabs: saves
+  // of one import also wait on its row, which would put the others first.
   it("imports and other saves at once, from 35: the day ends at exactly 50, imports take at most 5, and only the day refuses other saves", async () => {
-    const importId = await newImport(a);
+    const importIds = await Promise.all(Array.from({ length: 30 }, () => newImport(a)));
     await setDay(a, 35);
-    // The imports are sent first, so that without the cap they would take most of the room.
-    const imports = Array.from({ length: 10 }, () => imported(a, importId));
-    const others = Array.from({ length: 15 }, (_, n) => [() => tokenSave(a), () => note(a), () => sharedImage(a)][n % 3]());
-    const [importSaves, otherSaves] = await Promise.all([Promise.all(imports), Promise.all(others)]);
-    const importsIn = savedCount(importSaves);
+    let importSaves: Promise<Save[]> | undefined;
+    let otherSaves: Promise<Save[]> | undefined;
+    await sql.begin(async (tx) => {
+      await tx`select pg_catalog.pg_advisory_xact_lock(private.item_limit_lock_key(${a.id}::uuid))`;
+      importSaves = Promise.all(importIds.map((importId) => imported(a, importId)));
+      await waitForLockWaiter(a);
+      await pause(300);
+      otherSaves = Promise.all(Array.from({ length: 15 }, (_, n) => [() => tokenSave(a), () => note(a), () => sharedImage(a)][n % 3]()));
+      await pause(500);
+    });
+    const [imports, others] = [await importSaves!, await otherSaves!];
+    const importsIn = savedCount(imports);
     expect(importsIn).toBeLessThanOrEqual(limits.cap - 35);
-    expect(importSaves.filter((save) => save.code !== null).every((save) => save.code === "TI005" || save.code === "TI003")).toBe(true);
-    expect(savedCount(otherSaves)).toBe(limits.perDay - 35 - importsIn);
-    expect(otherSaves.filter((save) => save.code !== null).every((save) => save.code === "TI003" || save.code === "daily_limit")).toBe(true);
+    expect(imports.filter((save) => save.code !== null).every((save) => save.code === "TI005" || save.code === "TI003")).toBe(true);
+    expect(savedCount(others)).toBe(limits.perDay - 35 - importsIn);
+    expect(others.filter((save) => save.code !== null).every((save) => save.code === "TI003" || save.code === "daily_limit")).toBe(true);
     expect(await day(a)).toEqual({ captures: limits.perDay - importsIn, imported: importsIn });
   });
 });
@@ -396,7 +412,8 @@ describe("two accounts", () => {
 });
 
 describe("my_limits", () => {
-  it("carries the cap after the day's limit, for the caller only", async () => {
+  // Made again with the new column, so its grants were stated again: still only for signed-in users.
+  it("carries the cap after the day's limit, for the caller only, and still answers no visitor or service role", async () => {
     await setDay(a, 7, 5);
     await setDay(b, 1);
     const mine = await a.client.rpc("my_limits");
@@ -408,9 +425,6 @@ describe("my_limits", () => {
     expect(result).toBe(
       "TABLE(items bigint, items_max integer, items_today integer, items_per_day integer, import_cap integer, files_bytes bigint, files_bytes_max bigint, resets_at timestamp with time zone)",
     );
-  });
-
-  it("gives nothing to a signed-out visitor or to the service role, as before", async () => {
     expect((await anon.rpc("my_limits")).error).not.toBeNull();
     expect((await admin.rpc("my_limits")).error).not.toBeNull();
     for (const [role, allowed] of [
