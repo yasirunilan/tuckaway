@@ -427,7 +427,7 @@ describe("small copies sent", () => {
         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
        where (n.nspname = 'public' and p.proname in ('count_small_image_sent', 'attach_small_image'))
           or (n.nspname = 'private' and p.proname in ('capacity_served', 'image_sent_room', 'count_image_sent'))
-       order by 1 collate "C"`;
+       order by p.oid::regprocedure::text collate "C"`;
     expect(rows.map((r) => ({ ...r }))).toEqual([
       { name: "attach_small_image(uuid,text)", anon: false, authenticated: true, service_role: false, definer: true },
       { name: "count_small_image_sent(integer)", anon: false, authenticated: true, service_role: false, definer: true },

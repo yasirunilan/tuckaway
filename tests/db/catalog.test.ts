@@ -208,7 +208,7 @@ describe("every table, including ones added in future", () => {
       select pg_get_constraintdef(oid) as definition from pg_constraint
        where conrelid = 'private.request_counts'::regclass
          and (pg_get_constraintdef(oid) like '%month_sent%' or pg_get_constraintdef(oid) like '%sent_day_small%')
-       order by 1 collate "C"`;
+       order by pg_get_constraintdef(oid) collate "C"`;
     expect(checks.map((row) => row.definition)).toEqual([
       "CHECK (((month_sent_start IS NULL) = (month_sent_bytes IS NULL)))",
       "CHECK (((sent_day IS NULL) = (sent_day_small_bytes IS NULL)))",
