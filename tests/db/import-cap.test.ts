@@ -54,6 +54,8 @@ beforeAll(async () => {
     if (error) throw new Error(`token: ${error.message}`);
     tokens.set(user.id, hash);
   }
+  // The two items each account starts with went in with the service key, which counts them in the day.
+  await sql`delete from public.usage where user_id in (${a.id}, ${b.id})`;
 });
 
 afterEach(async () => {
@@ -298,25 +300,34 @@ describe("an import's saves", () => {
   });
 
   // The cap is read under the account's own lock, taken by every save, so a
-  // save is counted after any other save of the account has ended.
-  it("wait on the account's own lock while another transaction holds it, then meet the cap", async () => {
+  // save is counted after any other save of the account has ended. The
+  // transaction carries A's claims, as in tests/db/item-limits.test.ts, so a
+  // save of A's can be held open while the import's save waits behind it.
+  it("wait on the account's own lock while another save of the account is open, then count that save", async () => {
     const importId = await newImport(a);
-    await setDay(a, limits.cap);
-    const waiting = () => sql`
-      select count(*)::int as n from pg_catalog.pg_locks l
-       where l.locktype = 'advisory' and l.objsubid = 1 and not l.granted
-         and l.classid = ((private.item_limit_lock_key(${a.id}::uuid) >> 32) & 4294967295)::bigint::oid
-         and l.objid = (private.item_limit_lock_key(${a.id}::uuid) & 4294967295)::bigint::oid`;
+    await setDay(a, limits.cap - 1);
+    const claims = JSON.stringify({ role: "authenticated", sub: a.id });
+    const waiting = async () =>
+      (
+        await sql`
+          select count(*)::int as n from pg_catalog.pg_locks l
+           where l.locktype = 'advisory' and l.objsubid = 1 and not l.granted
+             and l.classid = ((private.item_limit_lock_key(${a.id}::uuid) >> 32) & 4294967295)::bigint::oid
+             and l.objid = (private.item_limit_lock_key(${a.id}::uuid) & 4294967295)::bigint::oid`
+      )[0].n as number;
     let save: Promise<Save> | undefined;
     await sql.begin(async (tx) => {
-      await tx`select pg_catalog.pg_advisory_xact_lock(private.item_limit_lock_key(${a.id}::uuid))`;
+      await tx`select pg_catalog.set_config('request.jwt.claims', ${claims}, true)`;
+      // The day's 40th new item, not yet committed.
+      await tx`insert into public.items (user_id, kind, user_note_sealed, skip_ai) values (${a.id}, 'note', ${SEALED_SHAPE}, true)`;
       save = imported(a, importId);
-      for (let tries = 0; (await waiting())[0].n !== 1; tries += 1) {
+      for (let tries = 0; (await waiting()) !== 1; tries += 1) {
         if (tries > 100) throw new Error("the imported save never waited on the account's lock");
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
     });
     expect(await save).toMatchObject({ code: "TI005", details: String(limits.cap) });
+    expect(await day(a)).toEqual({ captures: limits.cap, imported: 0 });
   });
 });
 

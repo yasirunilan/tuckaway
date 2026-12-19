@@ -56,6 +56,8 @@ describe("the import cap on the built app", () => {
   it("saves an import's 40th image, refuses its 41st with 429 import_cap, and still saves a link and a token's note", async () => {
     const page = { cookie: cookieHeader(user.jar), origin: app.base, "sec-fetch-site": "same-origin", "x-tuckaway-account": user.id };
     const [{ cap, per_day: perDay }] = await sql`select private.import_cap(l.items_per_day) as cap, l.items_per_day as per_day from private.account_limits() l`;
+    // In place of the day the account's two starting items began, which the service key's inserts counted.
+    await sql`delete from public.usage where user_id = ${user.id}`;
     await sql`insert into public.usage (user_id, day, imported) values (${user.id}, (now() at time zone 'utc')::date, ${cap - 1})`;
 
     const importId = randomUUID();
