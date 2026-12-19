@@ -1,11 +1,12 @@
-import { localTime, spaceMayRunOut, type Binding, type Fit, type ImportStop, type LimitRefusal, type MyLimits } from "./limits";
+import { importCapOf, localTime, spaceMayRunOut, type Binding, type Fit, type ImportDay, type ImportStop, type LimitRefusal, type MyLimits } from "./limits";
 
 // The words for the account's limits, word for word from docs/DESIGN.md,
-// "Limits" (USE-102 for items, USE-101 for space). Every number comes from
-// the server: the reply's `limit` or `limitBytes`, or `my_limits()`. None is
-// written here. A number that is not known leaves its words out rather than
-// guessing. Times are the browser's own (`localTime`), and say "from",
-// because saving opens exactly then.
+// "Limits" (USE-102 for items, USE-101 for space, USE-189 for the part of the
+// day imports may use). Every number comes from the server: the reply's
+// `limit` or `limitBytes`, or `my_limits()`. None is written here. A number
+// that is not known leaves its words out rather than guessing. Times are the
+// browser's own (`localTime`), and say "from", because saving opens exactly
+// then.
 
 const n = (value: number) => value.toLocaleString("en-GB");
 const items = (count: number) => `${n(count)} ${count === 1 ? "item" : "items"}`;
@@ -47,8 +48,10 @@ export function sheetLimitText(refusal: LimitRefusal, now: number, options: Time
     const way = hasText ? "Delete images you don't need, or remove the image to save just the note." : "Delete images you don't need to make room.";
     return { icon: "info", text: `Couldn't save this image: there isn't enough space left for images${space}. ${way}` };
   }
-  if (refusal.outcome === "daily_limit") {
-    const limit = refusal.limit === null ? "the daily limit of new items" : `the daily limit of ${n(refusal.limit)} new items`;
+  if (refusal.outcome === "daily_limit" || refusal.outcome === "import_cap") {
+    // The sheet never names an import, so the cap (USE-189) never reaches it. If it did: the day's words without a number.
+    const number = refusal.outcome === "daily_limit" ? refusal.limit : null;
+    const limit = number === null ? "the daily limit of new items" : `the daily limit of ${n(number)} new items`;
     return { icon: "pause", text: `Couldn't save: you've reached ${limit}. You can save again from ${localTime(refusal.resetsAt, now, options)}.` };
   }
   const limit = refusal.limit === null ? "its limit of items" : `its limit of ${items(refusal.limit)}`;
@@ -68,8 +71,10 @@ export function shareLimitView(refusal: LimitRefusal, now: number, options: Time
       paragraph: `Nothing was saved. ${room} Delete images you don't need, then share it again. Links and text can still be shared.`,
     };
   }
-  if (refusal.outcome === "daily_limit") {
-    const perDay = refusal.limit === null ? "" : ` You can save ${n(refusal.limit)} new items a day.`;
+  if (refusal.outcome === "daily_limit" || refusal.outcome === "import_cap") {
+    // The share page never names an import, so the cap (USE-189) never reaches it. If it did: the day's words without a number.
+    const number = refusal.outcome === "daily_limit" ? refusal.limit : null;
+    const perDay = number === null ? "" : ` You can save ${n(number)} new items a day.`;
     return {
       icon: "pause",
       heading: "Today's saving limit is reached",
@@ -78,6 +83,24 @@ export function shareLimitView(refusal: LimitRefusal, now: number, options: Time
   }
   const holds = refusal.limit === null ? "" : ` Tuckaway holds up to ${items(refusal.limit)} for each account.`;
   return { icon: "info", heading: "Your library is full", paragraph: `Nothing was saved.${holds} Delete items you don't need, then share it again.` };
+}
+
+/**
+ * " Imports stop at 40 of them, so the last 10 are kept for everything else
+ * you save later today." (USE-189), after an import of `fits` images. With
+ * nothing to import today, the clause names what is left of the day: "so the
+ * 7 left are kept". The clause is there only while the library can still
+ * hold that many after this import's images, so the words never promise
+ * room the item limit won't keep. Empty when nothing of the day is kept from
+ * imports: the note then reads as it did before.
+ */
+function capSentence(limits: MyLimits, fits: number): string {
+  const cap = importCapOf(limits);
+  if (cap === null) return "";
+  const kept = fits === 0 ? Math.max(0, limits.itemsPerDay - limits.itemsToday) : limits.itemsPerDay - cap;
+  const which = fits === 0 ? `the ${n(kept)} left` : `the last ${n(kept)}`;
+  const holds = Math.max(0, limits.itemsMax - limits.items) - fits >= kept;
+  return ` Imports stop at ${n(cap)} of them${holds ? `, so ${which} ${kept === 1 ? "is" : "are"} kept for everything else you save later today` : ""}.`;
 }
 
 /**
@@ -90,6 +113,7 @@ export function fitNote(fit: Fit, limits: MyLimits, chosen: number, now: number,
   if (fit.binding === null) return null;
   const binding: Binding = fit.binding;
   const these = chosen === 1 ? "this" : "these";
+  const already = limits.itemsToday > 0 ? `, and ${n(limits.itemsToday)} ${limits.itemsToday === 1 ? "is" : "are"} saved already` : "";
   if (fit.fits === 0) {
     switch (binding) {
       case "daily":
@@ -97,6 +121,13 @@ export function fitNote(fit: Fit, limits: MyLimits, chosen: number, now: number,
           icon: "pause",
           blocking: true,
           text: `None of these fit today. Your account takes ${n(limits.itemsPerDay)} new items a day, and they're all saved already. Choose ${these} again from ${localTime(limits.resetsAt, now, options)}.`,
+        };
+      case "import_cap":
+        // The day has room, but only for other saves (USE-189).
+        return {
+          icon: "pause",
+          blocking: true,
+          text: `None of these fit today. Your account takes ${n(limits.itemsPerDay)} new items a day${already}.${capSentence(limits, 0)} Choose ${these} again from ${localTime(limits.resetsAt, now, options)}.`,
         };
       case "items":
         return { icon: "info", blocking: true, text: `None of these fit. Your library has reached its limit of ${items(limits.itemsMax)}. Delete items you don't need, then choose ${these} again.` };
@@ -111,12 +142,12 @@ export function fitNote(fit: Fit, limits: MyLimits, chosen: number, now: number,
   const fits = fit.fits;
   const verb = fits === 1 ? "fits" : "fit";
   const first = fits === 1 ? "The first 1 is imported now" : `The first ${n(fits)} are imported now`;
-  if (binding === "daily") {
-    const already = limits.itemsToday > 0 ? `, and ${n(limits.itemsToday)} ${limits.itemsToday === 1 ? "is" : "are"} saved already` : "";
+  if (binding === "daily" || binding === "import_cap") {
+    const cap = binding === "import_cap" ? capSentence(limits, fits) : "";
     return {
       icon: "pause",
       blocking: false,
-      text: `Only ${n(fits)} of these ${verb} today. Your account takes ${n(limits.itemsPerDay)} new items a day${already}. ${first}; the rest can be imported from ${localTime(limits.resetsAt, now, options)}.`,
+      text: `Only ${n(fits)} of these ${verb} today. Your account takes ${n(limits.itemsPerDay)} new items a day${already}.${cap} ${first}; the rest can be imported from ${localTime(limits.resetsAt, now, options)}.`,
     };
   }
   // The item limit. Space never cuts an import part of the way before it starts: it is full or it is not.
@@ -154,20 +185,48 @@ export type LimitEnd = {
 };
 
 /**
+ * "40 of the day's 50 new items, so the last 10 are kept for everything else
+ * you save later today" (USE-189). The clause only when the library could
+ * still hold them after the import, as the import planned it.
+ */
+function dayPart(day: ImportDay): string {
+  const kept = day.perDay - day.cap;
+  const clause = day.keptFits ? `, so the last ${n(kept)} ${kept === 1 ? "is" : "are"} kept for everything else you save later today` : "";
+  return `${n(day.cap)} of the day's ${n(day.perDay)} new items${clause}`;
+}
+
+/**
+ * The first sentence of an import's end at the cap (USE-189). Its numbers
+ * are the ones the import planned with; without them, or when the refusal
+ * names another cap, no number is guessed.
+ */
+function capStopped(limit: number | null, day: ImportDay | null): string {
+  if (day === null || (limit !== null && limit !== day.cap)) return "Imports leave room in the day for everything else you save.";
+  return `Imports stop at ${dayPart(day)}.`;
+}
+
+/**
  * The end state of an import a limit stopped, whether it was the planned cut
  * or a refusal part of the way (docs/DESIGN.md, "Limits", section 4). "The
  * other N" is the Left count. With nothing saved the words name the images
  * instead (USE-91), and never say that saved ones are skipped. "Choose the
- * same images" stays plural (USE-88).
+ * same images" stays plural (USE-88). `day`: today's room for imports as the
+ * import planned with it, for the cap's words (USE-189).
  */
-export function limitEnd(stop: ImportStop, counts: StopCounts, now: number, options: TimeOptions = {}): LimitEnd {
+export function limitEnd(stop: ImportStop, counts: StopCounts, now: number, options: TimeOptions = {}, day: ImportDay | null = null): LimitEnd {
   const none = counts.saved === 0;
   const heading = none ? "Nothing was imported" : `${n(counts.saved)} of ${n(counts.total)} imported`;
   const progress = `${n(counts.saved)} of ${n(counts.total)} imported.`;
   const skipped = none ? "" : " The ones already saved are skipped.";
   const one = counts.left === 1;
-  if (stop.outcome === "daily_limit") {
-    const reached = stop.limit === null ? "Today's limit of new items is reached." : `Today's limit of ${n(stop.limit)} new items is reached.`;
+  if (stop.outcome === "daily_limit" || stop.outcome === "import_cap") {
+    // The cap is a wait, as the day's limit is: imports open again with the day (USE-189).
+    const reached =
+      stop.outcome === "import_cap"
+        ? capStopped(stop.limit, day)
+        : stop.limit === null
+          ? "Today's limit of new items is reached."
+          : `Today's limit of ${n(stop.limit)} new items is reached.`;
     const rest = none ? `The ${images(counts.left)}` : `The other ${n(counts.left)}`;
     return {
       kind: "daily",
@@ -205,6 +264,17 @@ export function limitEnd(stop: ImportStop, counts: StopCounts, now: number, opti
     paragraph: `Your library has reached ${limit}, so ${rest} ${one ? "wasn't" : "weren't"} imported. To import ${one ? "it" : "them"}, delete items you don't need, then open Import and choose the same images.${skipped}`,
     announcement: `Import stopped. ${progress} Your library is full.`,
   };
+}
+
+/**
+ * The paragraph of a finished import that saved exactly what imports had
+ * left today (docs/DESIGN.md, "Limits", section 4, USE-189), or null when
+ * Finished reads as before: the import was not planned that way, or the day
+ * it was planned in is over.
+ */
+export function importsDoneText(day: ImportDay | null, now: number, options: TimeOptions = {}): string | null {
+  if (day === null || !day.fillsCap || !(Date.parse(day.resetsAt) > now)) return null;
+  return `Imports are done for today: they stop at ${dayPart(day)}. You can import more from ${localTime(day.resetsAt, now, options)}.`;
 }
 
 /**

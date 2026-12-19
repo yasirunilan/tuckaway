@@ -18,7 +18,7 @@ import { browserRecordStore, findImport } from "@/lib/import/manifest";
 import { createDriver, createImportStore, type ImportStore } from "@/lib/import/run";
 import { createRecordWriter } from "@/lib/import/writer";
 import { IMPORT_WAITING_STATUS, IMPORT_WAITING_TEXT } from "@/lib/limits/slow-down";
-import { limitEnd, type LimitEnd } from "@/lib/limits/words";
+import { importsDoneText, limitEnd, type LimitEnd } from "@/lib/limits/words";
 import { countsOf, failureLists, isUnfinished, quarterAnnouncement, type Batch, type Counts as BatchCounts, type Phase, type QuarterMemory } from "@/lib/import/state";
 import { saveImage } from "@/lib/save/client";
 import { prepareImage } from "@/lib/save/prepare";
@@ -738,6 +738,8 @@ export function BatchView({ owner, started, gate, onImportMore, onOver, onGone, 
   const lists = failureLists(batch.entries);
   // The end state when one of the account's limits stopped the import (USE-102).
   const end = limitEndOf(batch, clock.now);
+  // Every image saved, and they were all imports had left today (USE-189): nothing more fits today.
+  const doneToday = doneTodayOf(batch, counts, clock.now);
   // The note before starting stays while uploading, and goes for the rest of
   // the visit once the Reading block takes over, "Try 9 again" included.
   const [noteDone, setNoteDone] = useState(false);
@@ -750,7 +752,13 @@ export function BatchView({ owner, started, gate, onImportMore, onOver, onGone, 
       <Heading headingRef={heading} afterStatus>
         {end?.heading ?? headingOf(phase, counts)}
       </Heading>
-      {end ? <p className="mt-3 text-body-sm text-muted">{end.paragraph}</p> : <Paragraph phase={phase} counts={counts} />}
+      {end ? (
+        <p className="mt-3 text-body-sm text-muted">{end.paragraph}</p>
+      ) : doneToday ? (
+        <p className="mt-3 text-body-sm text-muted">{doneToday}</p>
+      ) : (
+        <Paragraph phase={phase} counts={counts} />
+      )}
 
       {phase === "account_changed" ? null : (
         <>
@@ -842,9 +850,12 @@ export function BatchView({ owner, started, gate, onImportMore, onOver, onGone, 
             >
               Go to your items
             </Link>
-            <Button variant="outlined" onClick={() => finish("more")} className={BUTTON_WIDTH}>
-              Import more
-            </Button>
+            {/* Not when imports are done for today: whatever is chosen next wouldn't fit (USE-189). */}
+            {doneToday ? null : (
+              <Button variant="outlined" onClick={() => finish("more")} className={BUTTON_WIDTH}>
+                Import more
+              </Button>
+            )}
           </>
         ) : null}
         {phase === "finished" && counts.failed > 0 ? (
@@ -929,7 +940,17 @@ function Spinner() {
 /** The end state of an import a limit stopped, or null for any other. Exported for tests. */
 export function limitEndOf(batch: Batch, now: number): LimitEnd | null {
   if (batch.phase !== "limited" || !batch.limit) return null;
-  return limitEnd(batch.limit, countsOf(batch.entries), now);
+  return limitEnd(batch.limit, countsOf(batch.entries), now, {}, batch.day);
+}
+
+/**
+ * Finished's paragraph when every image was saved and they were exactly
+ * what imports had left today (docs/DESIGN.md, "Limits", section 4,
+ * USE-189), or null when Finished reads as before. Exported for tests.
+ */
+export function doneTodayOf(batch: Batch, counts: BatchCounts, now: number): string | null {
+  if (batch.phase !== "finished" || counts.failed > 0 || counts.saved === 0) return null;
+  return importsDoneText(batch.day, now);
 }
 
 function Status({ phase, saved, end }: { phase: Phase; saved: number; end: LimitEnd | null }) {

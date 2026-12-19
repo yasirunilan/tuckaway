@@ -112,16 +112,19 @@ async function addImported(user: TestUser, importId: string, count: number): Pro
 
 /**
  * `count` imported images inserted with the service key. Since USE-102 an
- * account holds at most 500 items and adds 50 a day, so only the service key,
- * which those limits do not bind, can fill an import to its 1,000.
+ * account holds at most 500 items and adds 50 a day, and since USE-189 its
+ * own session imports at most 40 of them, so only the service key, which
+ * those limits do not bind, can fill an import to its 1,000. The trigger
+ * queues their jobs as it does for the owner's.
  */
-async function seedImported(user: TestUser, importId: string, count: number) {
+async function seedImported(user: TestUser, importId: string, count: number): Promise<string[]> {
   const rows = Array.from({ length: count }, () => {
     const id = randomUUID();
     return { id, user_id: user.id, kind: "image", file_path: `${user.id}/${id}.png`, import_id: importId };
   });
   const { error } = await admin.from("items").insert(rows);
   if (error) throw new Error(`seed imported: ${error.message}`);
+  return rows.map((row) => row.id);
 }
 
 /** One imported image inserted with the service key: the import's cap binds it as it binds the owner. */
@@ -568,7 +571,8 @@ describe("claiming: imported images are background work", () => {
 
   it("10a. takes a link saved after 50 imported images first", async () => {
     const own = await newImport(a, false);
-    const images = await addImported(a, own, 50);
+    // A day's worth, more than the account's own session may import since USE-189.
+    const images = await seedImported(a, own, 50);
     await makeDue(images);
     const note = await addNote(a);
 

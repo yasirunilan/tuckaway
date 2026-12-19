@@ -62,6 +62,8 @@ const HTTP_MESSAGES = {
   // the reply's `limit` and `resetsAt` (docs/DESIGN.md, "Limits").
   daily_limit: "This account has reached its daily limit of new items. Try again after the time in resetsAt.",
   item_limit: "This account has reached its limit of items. Delete items in Tuckaway to save more.",
+  // USE-189. Only an import's save gets it; the import page shows its own words.
+  import_cap: "This import has reached the part of today's new items that imports can use. The rest of the day is kept for other saves. Try again after the time in resetsAt.",
   // USE-101. The app's own pages show their own words, with the space from `limitBytes`.
   storage_full: "There isn't enough space left in this account for this image. Delete images in Tuckaway to make room. Links and notes can still be saved.",
   server_error: "The item could not be saved. Try again.",
@@ -86,10 +88,11 @@ function refuse(status: number, code: ErrorCode): Response {
  * A save refused by one of the account's limits (USE-102): 429, with the
  * number that was passed when it is known. Today's limit also says when
  * saving opens again, the next UTC midnight, as `resetsAt` and as
- * `Retry-After`. The item limit has no time: only deleting makes room. A
- * client never retries either by itself. A token's own daily ceiling
- * (`over_limit`, lower than the account's limit) is answered as today's limit
- * is, with the ceiling as `limit`.
+ * `Retry-After`, and so does the part of the day imports may use (USE-189).
+ * The item limit has no time: only deleting makes room. A client never
+ * retries any of them by itself. A token's own daily ceiling (`over_limit`,
+ * lower than the account's limit) is answered as today's limit is, with the
+ * ceiling as `limit`.
  */
 function limitReached(result: LimitReached | { outcome: "over_limit"; limit: number | null }, now: number): Response {
   const body: Record<string, unknown> = { error: result.outcome, message: HTTP_MESSAGES[result.outcome] };
@@ -299,6 +302,7 @@ export async function handleCaptureRequest(request: Request, deps: CaptureDeps):
         return answer(refuse(409, "upload_expired"));
       case "daily_limit":
       case "item_limit":
+      case "import_cap":
         return answer(limitReached(result, deps.now()));
       default:
         return answer(refuse(400, result.outcome));
