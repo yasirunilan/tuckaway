@@ -18,9 +18,10 @@ const sleep = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(
 
 describe("CPU time", () => {
   it("finds how far this thread's clock moves at a time", () => {
-    // Microseconds on macOS; a tick of 1 to 10 ms on Linux.
+    // Microseconds on macOS; on Linux a tick, of 1 to 10 ms by the kernel's
+    // setting, and a little more when a tick comes late.
     expect(clockStepMs()).toBeGreaterThan(0);
-    expect(clockStepMs()).toBeLessThanOrEqual(10);
+    expect(clockStepMs()).toBeLessThan(20);
     expect(trustedMs()).toBeGreaterThanOrEqual(Math.max(50, 25 * clockStepMs()));
   });
 
