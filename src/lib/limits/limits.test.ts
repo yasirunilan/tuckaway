@@ -186,8 +186,14 @@ describe("the import cap (USE-189)", () => {
     expect(day(saved(12), 29)).toBe(false);
     // Cut by the library, which holds fewer.
     expect(day(saved(12, { items: 480 }), 28)).toBe(false);
-    // The library holds exactly these: they all fit, and use the cap.
-    expect(day(saved(12, { items: 472 }), 28)).toBe(true);
+    // The library holds exactly these: they all fit and use the cap, but fill
+    // the library too, so nothing more can be imported tomorrow either.
+    expect(day(saved(12, { items: 472 }), 28)).toBe(false);
+    // The design review's case: 488 items, 28 saved today, 12 chosen.
+    expect(day(saved(28, { items: 488 }), 12)).toBe(false);
+    // One more item of room in the library, and imports are done for today only.
+    expect(day(saved(12, { items: 471 }), 28)).toBe(true);
+    expect(day(saved(28, { items: 487 }), 12)).toBe(true);
   });
 
   it("says the last items are kept only while the library could hold them after the import", () => {

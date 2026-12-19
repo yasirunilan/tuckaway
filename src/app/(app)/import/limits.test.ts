@@ -233,6 +233,8 @@ describe("the import cap (USE-189)", () => {
       expect(fitNow(saved(12), 400, NOW)).toMatchObject({ plan: { room: 28, stop: CAP }, day: DAY });
       expect(fitNow(saved(12), 28, NOW)).toMatchObject({ plan: null, day: { ...DAY, fillsCap: true } });
       expect(fitNow(saved(12), 27, NOW)?.day?.fillsCap).toBe(false);
+      // These fill the library as well as the cap: nothing more can be imported tomorrow either, so Finished is as before.
+      expect(fitNow(saved(28, { items: 488 }), 12, NOW)).toMatchObject({ plan: null, day: { fillsCap: false, keptFits: false } });
       // A database without the cap: as before it, with nothing kept.
       expect(fitNow(LIMITS, 400, NOW)).toMatchObject({ plan: { room: 38, stop: { outcome: "daily_limit" } }, day: null });
     });

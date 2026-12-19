@@ -189,8 +189,10 @@ export type ImportDay = {
   keptFits: boolean;
   /**
    * Whether the images to import were exactly what imports had left today,
-   * with more of the day left after them, and all fit: then an import that
-   * saves them all says imports are done for today.
+   * with more of the day left after them and room left in the library, and
+   * all fit: then an import that saves them all says imports are done for
+   * today and open again tomorrow. Not when they also fill the library: then
+   * nothing more can be imported tomorrow either.
    */
   fillsCap: boolean;
   /** The next UTC midnight when the import started: when imports open again. */
@@ -208,7 +210,7 @@ export function importDay(limits: MyLimits, fit: Fit, wanted: number): ImportDay
     perDay: limits.itemsPerDay,
     cap,
     keptFits: itemsLeft - fit.fits >= limits.itemsPerDay - cap,
-    fillsCap: fit.binding === null && wanted > 0 && wanted === capLeft && capLeft < todayLeft,
+    fillsCap: fit.binding === null && wanted > 0 && wanted === capLeft && capLeft < todayLeft && itemsLeft > wanted,
     resetsAt: limits.resetsAt,
   };
 }
