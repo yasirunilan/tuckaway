@@ -154,6 +154,16 @@ const eslintConfig = defineConfig([
     rules: { "react/no-danger": "error" },
   },
   {
+    // The app's own code never makes code from a string (USE-167): the page
+    // policy refuses `eval`, `new Function` and string timers in the browser,
+    // and nothing on the server needs them. The built page check
+    // (tests/built/page-policy.test.ts) sees page loads only; these rules see
+    // every path of the app's own code, including what runs on a press. They
+    // see neither a dependency's code nor a call through another name.
+    files: ["src/**", "public/sw.js"],
+    rules: { "no-eval": "error", "no-implied-eval": "error", "no-new-func": "error" },
+  },
+  {
     // The share target's service worker: a plain script in the worker's own
     // global scope, with no imports. Its own globals are listed so that an
     // undeclared name (a typo) is an error. The browser globals that

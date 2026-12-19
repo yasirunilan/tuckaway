@@ -91,9 +91,14 @@ export function DeleteItem({ item, owner, onDeleted, onAccountChanged, initial }
   }, [open]);
 
   // Leaving the page (it is kept, hidden, by the router) closes the sheet.
+  // The dialog's close event comes after the page is hidden, before React
+  // draws it again, so its handler still sees the sheet open.
+  const hidden = useRef(false);
   useLayoutEffect(() => {
+    hidden.current = false;
     const element = dialog.current;
     return () => {
+      hidden.current = true;
       setOpen(false);
       setProblem(null);
       element?.close();
@@ -151,6 +156,10 @@ export function DeleteItem({ item, owner, onDeleted, onAccountChanged, initial }
           close();
         }}
         onClose={(event) => {
+          // Closed because the page was left: it stays closed. A hidden page
+          // runs no effects, so opened again it would stay modal over the
+          // page shown next, and nothing there could be used (USE-187).
+          if (hidden.current) return;
           // The browser closed it while it may not be closed: it comes back.
           if (open && working.current) event.currentTarget.showModal();
           else if (open) close();
