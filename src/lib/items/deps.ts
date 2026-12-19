@@ -5,7 +5,7 @@ import { cookieSessionEnded, signInIfEnded } from "@/lib/auth/session-live";
 import { readOwnBudgetStatus, type BudgetStatus } from "@/lib/budget/status";
 import { readImportBacklog, type ImportBacklog } from "@/lib/import/backlog";
 import { readDataBudget, type DataBudget } from "@/lib/limits/data-budget";
-import { takeSessionImageRequest, takeSessionRequest } from "@/lib/limits/requests";
+import { takeSessionImageFile, takeSessionImageRequest, takeSessionRequest } from "@/lib/limits/requests";
 import { readSkipAiByDefault } from "@/lib/settings/read";
 import type { SkipAiValue } from "@/lib/settings/version";
 import { readOwnImage } from "@/lib/storage/read-own-image";
@@ -94,15 +94,17 @@ export async function loadFirstPage(): Promise<FirstPage> {
 export const itemDetailDeps: ItemDetailDeps = { ...itemsDeps, now: Date.now };
 
 /**
- * What the image route runs with in the app (USE-130). The count and the
+ * What the image route runs with in the app (USE-130). The counts and the
  * item are read with the session; since USE-133 the file is read with the
  * service key, in `read-own-image.ts` alone, for the one path the route has
- * just tied to the caller (CLAUDE.md rule 2, threat 239).
+ * just tied to the caller (CLAUDE.md rule 2, threat 239), and since USE-183
+ * for no more than the bytes its file's count covered.
  */
 export const imageDeps: ImageDeps = {
   authenticate: itemsDeps.authenticate,
   takeImage: takeSessionImageRequest,
-  readImage: (who, path, ifNoneMatch) => readOwnImage({ storageUrl: supabaseEnv().url, userId: who.userId, path, ifNoneMatch }),
+  takeImageFile: takeSessionImageFile,
+  readImage: (who, path, bytes) => readOwnImage({ storageUrl: supabaseEnv().url, userId: who.userId, path, bytes }),
   // With the session's own client, never made: the same reader every read of sealed content uses.
   accountKey: (who) => readKeyOnce(who.supabase, who.userId)(),
   log: itemsDeps.log,

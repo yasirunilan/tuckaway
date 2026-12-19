@@ -4,6 +4,7 @@ import { NextRequest } from "next/server";
 import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, inject, it, vi } from "vitest";
 
+import { imageUnits } from "@/lib/limits/requests";
 import { cameraJpeg } from "@/lib/worker/enrichers/image-samples";
 
 import { clientWithJar, cookieHeader, signIn, withJar, type SessionUser } from "./app-session";
@@ -22,6 +23,10 @@ import { totp } from "./totp";
 //   * the app shows pictures through GET /api/items/[id]/image, which counts
 //     image units and reads the item with the session, reads the file with
 //     the service key since USE-133 (threat 239), and types by the bytes.
+//   * since USE-183 (threats 258 and 259) the route counts the file from
+//     storage's own record of it before it asks storage, and asks for no
+//     more than it counted: a refusal or a 304 asks storage nothing. A spy
+//     on fetch (watchStorage) sees each read the route makes.
 //
 // Every test runs as two accounts: A is the owner, B the other account, and
 // every refusal has a positive case beside it.
@@ -57,6 +62,7 @@ let a: SessionUser;
 let b: SessionUser;
 /** A's and B's own sealed pictures, a PNG each, kept for the whole file. */
 let aPicture: string;
+let aPath: string;
 let bPicture: string;
 let max: number;
 /** Ballast rows planted by the test that is running, removed after it. */
@@ -70,7 +76,7 @@ beforeAll(async () => {
   await parkQueuedJobs(a, b);
   const [row] = await sql`select files_bytes_max from private.account_limits()`;
   max = Number(row.files_bytes_max);
-  aPicture = (await storedImage(a, PNG)).itemId;
+  ({ itemId: aPicture, path: aPath } = await storedImage(a, PNG));
   bPicture = (await storedImage(b, PNG)).itemId;
   // Kept for the whole file, not removed after the first test.
   added.length = 0;
@@ -82,6 +88,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   vi.unstubAllEnvs();
+  vi.restoreAllMocks();
   await sql.begin(async (tx) => {
     await tx`select set_config('storage.allow_delete_query', 'true', true)`;
     await tx`delete from storage.objects where bucket_id = 'items' and name = any(${ballast})`;
@@ -166,6 +173,47 @@ async function openResumable(token: string, path: string, length: number) {
 
 const counted = async (user: TestUser) =>
   (await sql<{ minute_count: number; day_count: number }[]>`select minute_count, day_count from private.request_counts where user_id = ${user.id} and kind = 'image'`)[0] ?? null;
+/** What counts against `user`'s image allowance: units of files sent, and the worker's reads. */
+const sent = async (user: TestUser) =>
+  (await sql<{ month_units: string; month_read_bytes: string }[]>`select month_units::text, month_read_bytes::text from private.request_counts where user_id = ${user.id} and kind = 'image'`)[0] ?? null;
+
+/** Storage's own record of the file at `path`: its size and its ETag. */
+async function record(path: string) {
+  const [row] = await sql<{ size: number; etag: string | null }[]>`select (metadata ->> 'size')::int as size, metadata ->> 'eTag' as etag from storage.objects where bucket_id = 'items' and name = ${path}`;
+  return row;
+}
+
+/** An ETag without W/ and its quotes, as take_image_file compares them. */
+const bare = (tag: string | null) => (tag === null ? null : tag.replace(/^W\//, "").replace(/^"|"$/g, ""));
+
+type StorageRead = { range: string | null; conditions: string[]; status: number; contentRange: string | null; contentLength: string | null };
+
+/**
+ * The route's reads of files from storage while a test runs (USE-183): a spy
+ * on fetch that records each request for a file of the items bucket, with
+ * storage's answer, and lets every request through. `before` runs before a
+ * read is sent.
+ */
+function watchStorage(before?: () => Promise<void>): StorageRead[] {
+  const original = globalThis.fetch;
+  const reads: StorageRead[] = [];
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const url = input instanceof Request ? input.url : String(input);
+    if (!url.includes("/storage/v1/object/authenticated/items/")) return original(input, init);
+    await before?.();
+    const headers = new Headers(init?.headers);
+    const response = await original(input, init);
+    reads.push({
+      range: headers.get("range"),
+      conditions: ["if-none-match", "if-match", "if-range", "if-modified-since", "if-unmodified-since"].filter((name) => headers.has(name)),
+      status: response.status,
+      contentRange: response.headers.get("content-range"),
+      contentLength: response.headers.get("content-length"),
+    });
+    return response;
+  });
+  return reads;
+}
 
 describe("QA's probe10: no session can sign a download link for the items bucket (threat 206)", () => {
   it("refuses A's own session a link to A's own file, one or many, so the signed resumable route never opens", async () => {
@@ -447,8 +495,6 @@ describe("image units (USE-130, threat 207)", () => {
 // is not changed here (tests/db/data-budget.test.ts, which runs alone, does
 // that): A's own row is set at it.
 describe("the image allowance (USE-166)", () => {
-  const sent = async (user: TestUser) =>
-    (await sql<{ month_units: string; month_read_bytes: string }[]>`select month_units::text, month_read_bytes::text from private.request_counts where user_id = ${user.id} and kind = 'image'`)[0] ?? null;
   const allowance = async () => Number((await sql`select account_budget_mb::bigint * 1000000 as bytes from private.capacity`)[0].bytes);
 
   it("counts a picture's units as sent and a 304's not at all, and B's count is its own", async () => {
@@ -480,8 +526,10 @@ describe("the image allowance (USE-166)", () => {
     await sql`update private.request_counts set month_units = 0, month_read_bytes = ${await allowance()} where user_id = ${a.id} and kind = 'image'`;
     const before = await counted(a);
 
+    const reads = watchStorage();
     const refused = await picture(a, aPicture);
     expect(refused.status).toBe(429);
+    expect(reads).toEqual([]);
     expect(refused.headers.get("cache-control")).toBe("private, no-store");
     expect(refused.headers.get("content-type")).toMatch(/^application\/json/);
     expect(refused.headers.get("etag")).toBeNull();
@@ -507,6 +555,112 @@ describe("the image allowance (USE-166)", () => {
     expect(served.status).toBe(200);
     expect(Buffer.from(await served.arrayBuffer()).includes(PNG)).toBe(true);
     expect((await sent(b))?.month_units).toBe("1");
+  });
+});
+
+describe("a picture is counted before storage is asked for it (USE-183, threats 258 and 259)", () => {
+  it("asks storage for the stored size and no more, with no condition, and answers with storage's own ETag, counted from the record", async () => {
+    const reads = watchStorage();
+    const response = await picture(a, aPicture);
+    expect(response.status).toBe(200);
+    expect(Buffer.from(await response.arrayBuffer()).equals(PNG)).toBe(true);
+    const stored = await record(aPath);
+    expect(reads).toEqual([{ range: `bytes=0-${stored.size - 1}`, conditions: [], status: 206, contentRange: `bytes 0-${stored.size - 1}/${stored.size}`, contentLength: String(stored.size) }]);
+    expect(bare(response.headers.get("etag"))).toBe(bare(stored.etag));
+    expect(await sent(a)).toEqual({ month_units: String(imageUnits(stored.size)), month_read_bytes: "0" });
+  });
+
+  it("answers a revalidation of the stored file 304 from the database's record, strong or weak, asking storage nothing and counting nothing sent", async () => {
+    const first = await picture(a, aPicture);
+    const etag = first.headers.get("etag")!;
+    await first.arrayBuffer();
+    const before = await sent(a);
+    const reads = watchStorage();
+    for (const tag of [`"${bare(etag)}"`, `W/"${bare(etag)}"`]) {
+      const again = await picture(a, aPicture, { headers: { "if-none-match": tag } });
+      expect(again.status, tag).toBe(304);
+      expect(again.headers.get("etag")).toBe(tag);
+      expect((await again.arrayBuffer()).byteLength).toBe(0);
+    }
+    expect(reads).toEqual([]);
+    expect(await sent(a)).toEqual(before);
+    // Another file's tag is a read, and counted.
+    const other = await picture(a, aPicture, { headers: { "if-none-match": '"0000"' } });
+    expect(other.status).toBe(200);
+    await other.arrayBuffer();
+    expect(reads).toHaveLength(1);
+  });
+
+  it("answers 429 when the file's own count passes the limit, asking storage nothing and counting nothing sent, while B is served", async () => {
+    vi.stubEnv("REQUEST_LIMIT_IMAGE", "2/100");
+    const bytes = Buffer.alloc(1_000_000);
+    PNG.copy(bytes);
+    const { itemId } = await storedImage(a, bytes);
+    const reads = watchStorage();
+    const refused = await picture(a, itemId);
+    expect(refused.status).toBe(429);
+    expect(Number(refused.headers.get("retry-after"))).toBeGreaterThan(0);
+    const body = Buffer.from(await refused.arrayBuffer());
+    expect(JSON.parse(body.toString())).toMatchObject({ error: "slow_down" });
+    expect(reads).toEqual([]);
+    // The first count's unit and the file's other 3: the rate counts them all, the allowance none.
+    expect(await counted(a)).toMatchObject({ minute_count: 4, day_count: 4 });
+    expect(await sent(a)).toEqual({ month_units: "0", month_read_bytes: "0" });
+    expect((await picture(b, bPicture)).status).toBe(200);
+    expect(reads).toHaveLength(1);
+  });
+
+  it("answers B for A's picture as for no picture, asking storage nothing and leaving A's row as it was", async () => {
+    const own = await picture(a, aPicture);
+    const etag = own.headers.get("etag")!;
+    await own.arrayBuffer();
+    const before = { counted: await counted(a), sent: await sent(a) };
+    const reads = watchStorage();
+    for (const headers of [{}, { "if-none-match": etag }] as Record<string, string>[]) {
+      const reply = await picture(b, aPicture, { headers });
+      expect(reply.status).toBe(404);
+      expect(Buffer.from(await reply.arrayBuffer()).includes(PNG)).toBe(false);
+    }
+    expect(reads).toEqual([]);
+    expect({ counted: await counted(a), sent: await sent(a) }).toEqual(before);
+  });
+
+  // Threat 258: the file is replaced by a larger one between its count and
+  // its read. Storage is asked for the counted bytes, says the file is larger,
+  // and the route lets the answer go and sends nothing. The count stays.
+  it("answers 500 with no picture when the file grew between its count and its read, taking no more than was counted, and keeps the count", async () => {
+    const { itemId, path } = await storedImage(a, PNG);
+    const countedSize = (await record(path)).size;
+    const larger = Buffer.alloc(600_000);
+    PNG.copy(larger);
+    const swapped = await sealImage(a.id, itemId, larger);
+    const lines: string[] = [];
+    vi.spyOn(console, "log").mockImplementation((line: unknown) => void lines.push(String(line)));
+    let swaps = 0;
+    const reads = watchStorage(async () => {
+      if (swaps++ > 0) return;
+      const replaced = await admin.storage.from("items").upload(path, swapped, { contentType: SEALED_LABEL, upsert: true });
+      if (replaced.error) throw new Error(`swap: ${replaced.error.message}`);
+    });
+
+    const response = await picture(a, itemId);
+    expect(response.status).toBe(500);
+    const body = Buffer.from(await response.arrayBuffer());
+    expect(JSON.parse(body.toString())).toMatchObject({ error: "server_error" });
+    expect(body.includes(PNG.subarray(0, 8))).toBe(false);
+    const size = (await record(path)).size;
+    expect(size).toBe(swapped.length);
+    expect(reads).toEqual([{ range: `bytes=0-${countedSize - 1}`, conditions: [], status: 206, contentRange: `bytes 0-${countedSize - 1}/${size}`, contentLength: String(countedSize) }]);
+    const logged = lines.map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(logged).toContainEqual(expect.objectContaining({ event: "image", outcome: "file_changed" }));
+    expect(logged.filter((line) => line.outcome === "file_changed")[0]).not.toHaveProperty("itemId");
+    expect(await sent(a)).toEqual({ month_units: String(imageUnits(countedSize)), month_read_bytes: "0" });
+
+    // Asked again, the larger file is counted as it now is, and served.
+    const again = await picture(a, itemId);
+    expect(again.status).toBe(200);
+    expect(Buffer.from(await again.arrayBuffer()).equals(larger)).toBe(true);
+    expect(await sent(a)).toEqual({ month_units: String(imageUnits(countedSize) + imageUnits(size)), month_read_bytes: "0" });
   });
 });
 

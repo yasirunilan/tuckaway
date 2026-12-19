@@ -280,7 +280,7 @@ describe("the service-key read cannot be pointed at another account's file", () 
       asked += 1;
       return new Response(null, { status: 500 });
     }) as typeof fetch;
-    expect(await readOwnImage({ storageUrl: local.url, userId: a.id, path: b.filePath, ifNoneMatch: null, fetcher })).toBe("refused");
+    expect(await readOwnImage({ storageUrl: local.url, userId: a.id, path: b.filePath, bytes: 1024, fetcher })).toBe("refused");
     expect(asked).toBe(0);
   });
 
