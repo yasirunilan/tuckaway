@@ -243,12 +243,13 @@ export const takeSessionImageRequest: TakeImageRequest = async (supabase, units)
 /**
  * Count one small copy the image route sent (USE-115, decision 166), with
  * the caller's own client: `count_small_image_sent` answers for
- * `auth.uid()` only. It uses one of the account's sent slots of the UTC day
- * and adds `bytes`, the copy's stored length, to its allowance and the
- * egress estimate; it never refuses, because the file has already been
- * read. The rate was counted by the route's first count. Throws
- * `RequestCountError` for a length outside 30 to 61,469 bytes, without
- * asking, and when the database gives no usable answer.
+ * `auth.uid()` only. It adds `bytes`, the copy's stored length, to its
+ * allowance and the egress estimate, as much of it as fits under the
+ * account's ceiling for the UTC day, which it shares in bytes with the
+ * originals' units (decision 166's addendum); it never refuses, because the
+ * file has already been read. The rate was counted by the route's first
+ * count. Throws `RequestCountError` for a length outside 30 to 61,469 bytes,
+ * without asking, and when the database gives no usable answer.
  */
 export async function countSmallImageSent(supabase: SupabaseClient, bytes: number, timeoutMs: number = REQUEST_COUNT_TIMEOUT_MS): Promise<Extract<RequestVerdict, { outcome: "allowed" | "signed_out" }>> {
   if (!Number.isInteger(bytes) || bytes < SMALL_IMAGE_STORED_MIN_BYTES || bytes > SMALL_IMAGE_STORED_MAX_BYTES) throw new RequestCountError();

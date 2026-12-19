@@ -203,17 +203,26 @@ describe("every table, including ones added in future", () => {
     );
   });
 
-  it("keeps the small copies' sent bytes on the image count with their own cycle, both or neither (USE-115)", async () => {
+  it("keeps the small copies' sent bytes on the image count with their own cycle, both or neither, and the day's with sent_day (USE-115)", async () => {
     const checks = await sql`
       select pg_get_constraintdef(oid) as definition from pg_constraint
-       where conrelid = 'private.request_counts'::regclass and pg_get_constraintdef(oid) like '%month_sent%' order by 1`;
-    expect(checks.map((row) => row.definition)).toEqual(["CHECK (((month_sent_start IS NULL) = (month_sent_bytes IS NULL)))", "CHECK ((month_sent_bytes >= 0))"]);
+       where conrelid = 'private.request_counts'::regclass
+         and (pg_get_constraintdef(oid) like '%month_sent%' or pg_get_constraintdef(oid) like '%sent_day_small%')
+       order by 1 collate "C"`;
+    expect(checks.map((row) => row.definition)).toEqual([
+      "CHECK (((month_sent_start IS NULL) = (month_sent_bytes IS NULL)))",
+      "CHECK (((sent_day IS NULL) = (sent_day_small_bytes IS NULL)))",
+      "CHECK ((month_sent_bytes >= 0))",
+      "CHECK ((sent_day_small_bytes >= 0))",
+    ]);
     const columns = await sql`
       select column_name, data_type, is_nullable from information_schema.columns
-       where table_schema = 'private' and table_name = 'request_counts' and column_name like 'month_sent%' order by 1`;
+       where table_schema = 'private' and table_name = 'request_counts' and (column_name like 'month_sent%' or column_name = 'sent_day_small_bytes')
+       order by 1`;
     expect(columns.map((row) => ({ ...row }))).toEqual([
       { column_name: "month_sent_bytes", data_type: "bigint", is_nullable: "YES" },
       { column_name: "month_sent_start", data_type: "date", is_nullable: "YES" },
+      { column_name: "sent_day_small_bytes", data_type: "integer", is_nullable: "YES" },
     ]);
   });
 

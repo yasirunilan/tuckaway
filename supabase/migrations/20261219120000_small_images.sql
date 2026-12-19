@@ -11,6 +11,10 @@
 --   * search_sealed_items: also answers small_file_path
 --   * request_counts.month_sent_start, month_sent_bytes: the real bytes of
 --     the small copies the image route sent, kept under their own cycle
+--   * request_counts.sent_day_small_bytes: the small copies' bytes counted
+--     on sent_day; the day's ceiling is in bytes, shared with the originals
+--   * image_sent_room: the bytes left under that ceiling
+--   * count_image_sent: an original's units count within that room
 --   * capacity_served: every account's share of the egress estimate
 --   * data_budget_used, check_capacity, capacity_keep_departed and its
 --     trigger: count those bytes too
@@ -25,7 +29,9 @@
 -- for an item that records one; the route never falls back to the original.
 -- A small copy sent counts one unit of the image limit, and its stored
 -- length, not 256 KiB, in the account's allowance and the egress estimate
--- (decision 166).
+-- (decision 166), within the account's ceiling for the UTC day, which it
+-- shares in bytes with the originals' units, so calling its count straight
+-- never stops an original being counted (decision 166's addendum).
 --
 -- Rule 1: no new table. small_file_path is a column of items, which already
 -- has its non-null user_id and row-level security; the new columns of
@@ -38,8 +44,9 @@
 -- this migration first (README, the USE-115 upgrade note): it never names
 -- the new columns, never stores a .small. name and never calls the new
 -- functions; the replaced functions keep their names, arguments, answers
--- and grants; the new counting terms are 0 until a small copy is sent; and
--- search_sealed_items gains one result column, which the app's zod schema
+-- and grants; the new counting terms are 0 until a small copy is sent, and
+-- count_image_sent counts as before while none has been counted that day;
+-- and search_sealed_items gains one result column, which the app's zod schema
 -- drops. The new app reads the new column and calls the new functions, so
 -- it needs this migration.
 
@@ -575,14 +582,26 @@ grant execute on function public.search_sealed_items(int4[], int4[], int4[], int
 -- On the image kind's row only, beside month_units: month_sent_bytes is the
 -- stored, sealed length of each small copy the image route sent in the
 -- cycle that starts on month_sent_start. Their own cycle, so neither
--- count_image_sent nor count_file_read has to change: each starts again on
--- its own at a new cycle, and an earlier one (the owner moved cycle_day
--- back) keeps adding, as month_units does.
+-- count_image_sent's cycle nor count_file_read has to change: each starts
+-- again on its own at a new cycle, and an earlier one (the owner moved
+-- cycle_day back) keeps adding, as month_units does.
+--
+-- sent_day_small_bytes is the small copies' bytes counted on sent_day,
+-- beside sent_day_units, the originals' units: the account's ceiling for a
+-- UTC day is in bytes, capacity_image_units_per_day() units of 256 KiB, and
+-- both share it (image_sent_room). Set or null with sent_day.
 -- ---------------------------------------------------------------------------
 alter table private.request_counts
   add column month_sent_start date,
   add column month_sent_bytes bigint check (month_sent_bytes >= 0),
+  add column sent_day_small_bytes integer check (sent_day_small_bytes >= 0),
   add constraint request_counts_sent_bytes_pair check ((month_sent_start is null) = (month_sent_bytes is null));
+
+-- No small copy has been counted yet: a row with a sent day gets 0.
+update private.request_counts set sent_day_small_bytes = 0 where sent_day is not null;
+
+alter table private.request_counts
+  add constraint request_counts_sent_small_pair check ((sent_day is null) = (sent_day_small_bytes is null));
 
 -- ---------------------------------------------------------------------------
 -- capacity_served: every account's image bytes in the egress estimate for
@@ -756,20 +775,104 @@ create trigger request_counts_capacity_keep
   execute function private.capacity_keep_departed();
 
 -- ---------------------------------------------------------------------------
+-- image_sent_room: the bytes left under an account's ceiling for the UTC
+-- day: capacity_image_units_per_day() units of 256 KiB (104,857,600 bytes),
+-- less the originals' units and the small copies' bytes counted on
+-- `p_sent_day` if that is today; never below 0. A small copy counts as many
+-- of its bytes as fit and an original a unit while any of it fits, so no
+-- byte sent below the ceiling goes uncounted, and an original can pass it
+-- by less than one unit (decision 166's addendum). Reads no table; no role
+-- is granted it.
+-- ---------------------------------------------------------------------------
+create function private.image_sent_room(p_sent_day date, p_units integer, p_small_bytes integer)
+returns bigint
+language sql
+stable
+set search_path = ''
+as $$
+  select greatest(0, private.capacity_image_units_per_day()::bigint * 262144
+                     - case when p_sent_day = (pg_catalog.now() at time zone 'utc')::date
+                            then p_units::bigint * 262144 + coalesce(p_small_bytes, 0)
+                            else 0 end)
+$$;
+revoke all on function private.image_sent_room(date, integer, integer) from public, anon, authenticated, service_role;
+
+-- ---------------------------------------------------------------------------
+-- count_image_sent: as in 20261217110000_data_budget.sql, with the day's
+-- ceiling in bytes, shared with the small copies (decision 166's addendum).
+-- With no small copy counted that day it counts exactly as before. Its
+-- locks, arguments, rights and (absent) grants are unchanged.
+-- ---------------------------------------------------------------------------
+create or replace function private.count_image_sent(p_user_id uuid, p_units integer)
+returns void
+language plpgsql
+set search_path = ''
+as $$
+declare
+  v_today    date := (pg_catalog.now() at time zone 'utc')::date;
+  v_cycle    date;
+  v_sent_day date;
+  v_sent     integer;
+  v_small    integer;
+  v_counted  integer;
+begin
+  if p_user_id is null then
+    raise exception 'count_image_sent needs an account' using errcode = '42501';
+  end if;
+  if p_units is null or p_units < 1 or p_units > 40 then
+    raise exception 'units must be from 1 to 40' using errcode = '22023';
+  end if;
+  v_cycle := coalesce(private.capacity_count_start(v_today), private.capacity_cycle_start(v_today, 1::smallint));
+
+  insert into private.request_counts (user_id, kind, minute_start, minute_count, day, day_count, month_start, month_units, month_read_bytes)
+  values (p_user_id, 'image', pg_catalog.now(), 0, v_today, 0, v_cycle, 0, 0)
+  on conflict (user_id, kind) do nothing;
+
+  select r.sent_day, r.sent_day_units, r.sent_day_small_bytes into v_sent_day, v_sent, v_small
+    from private.request_counts r
+   where r.user_id = p_user_id and r.kind = 'image'
+     for update;
+  if not found then
+    return;
+  end if;
+
+  -- USE-115: a unit counts while any of it fits under the day's ceiling,
+  -- which the small copies share in bytes (image_sent_room).
+  v_counted := least(p_units, pg_catalog.ceil(private.image_sent_room(v_sent_day, v_sent, v_small) / 262144.0))::integer;
+
+  update private.request_counts c set
+    sent_day             = v_today,
+    sent_day_units       = (case when c.sent_day = v_today then c.sent_day_units else 0 end) + v_counted,
+    sent_day_small_bytes = case when c.sent_day = v_today then c.sent_day_small_bytes else 0 end,
+    month_start          = greatest(coalesce(c.month_start, v_cycle), v_cycle),
+    month_units          = case when c.month_start is null or c.month_start < v_cycle then v_counted
+                                else least(c.month_units, 9000000000000000) + v_counted end,
+    month_read_bytes     = case when c.month_start is null or c.month_start < v_cycle then 0
+                                else c.month_read_bytes end
+   where c.user_id = p_user_id and c.kind = 'image';
+end
+$$;
+revoke all on function private.count_image_sent(uuid, integer) from public, anon, authenticated, service_role;
+
+-- ---------------------------------------------------------------------------
 -- count_small_image_sent: count one small copy the image route sent
 --
 -- For auth.uid() only. `p_bytes` is the small copy's stored, sealed length,
 -- 30 to 61,469; the route counts it after its first count let the request
--- in and before it takes a byte of the file. It uses one of the account's
--- capacity_image_units_per_day() sent slots of the UTC day (sent_day_units,
--- shared with count_image_sent), and adds the bytes to month_sent_bytes;
--- past the day's last slot it counts nothing, so a signed-in person who
--- calls it straight adds at most 400 × 61,469 bytes, about 25 MB, a day to
--- their own allowance and the shared estimate. The rate was counted by the
--- route's first count. It never refuses: the file has already been read.
+-- in and before it takes a byte of the file. It adds to month_sent_bytes as
+-- many of those bytes as fit under the account's ceiling for the UTC day,
+-- which it shares with count_image_sent in bytes (image_sent_room), and
+-- nothing once the day's 104,857,600 are used. So each byte of the ceiling
+-- it uses is a byte counted, and a signed-in person who calls it straight
+-- can never stop a picture being counted: QA found that taking one of the
+-- day's 400 sent units for each call let 400 calls of 30 bytes do so
+-- (PR #161). What such a person can add is what take_image_units already
+-- lets them. The rate was counted by the route's first count. It never
+-- refuses: the file has already been read.
 --
--- Makes the image row if there is none, and locks that row only: never the
--- capacity row, so a picture request never waits for check_capacity.
+-- Its first lock is the account's image row, made if there is none (decision
+-- 171): never the capacity row, so a picture request never waits for
+-- check_capacity.
 -- ---------------------------------------------------------------------------
 create function public.count_small_image_sent(p_bytes integer)
 returns void
@@ -783,6 +886,8 @@ declare
   v_cycle    date;
   v_sent_day date;
   v_sent     integer;
+  v_small    integer;
+  v_counted  integer;
 begin
   if v_user is null then
     raise exception 'count_small_image_sent needs a signed-in account' using errcode = '42501';
@@ -796,23 +901,26 @@ begin
   values (v_user, 'image', pg_catalog.now(), 0, v_today, 0, v_cycle, 0, 0)
   on conflict (user_id, kind) do nothing;
 
-  select r.sent_day, r.sent_day_units into v_sent_day, v_sent
+  select r.sent_day, r.sent_day_units, r.sent_day_small_bytes into v_sent_day, v_sent, v_small
     from private.request_counts r
    where r.user_id = v_user and r.kind = 'image'
      for update;
   if not found then
     return;
   end if;
-  if v_sent_day = v_today and v_sent >= private.capacity_image_units_per_day() then
+
+  v_counted := least(p_bytes::bigint, private.image_sent_room(v_sent_day, v_sent, v_small))::integer;
+  if v_counted = 0 then
     return;
   end if;
 
   update private.request_counts c set
-    sent_day         = v_today,
-    sent_day_units   = (case when c.sent_day = v_today then c.sent_day_units else 0 end) + 1,
-    month_sent_start = greatest(coalesce(c.month_sent_start, v_cycle), v_cycle),
-    month_sent_bytes = case when c.month_sent_start is null or c.month_sent_start < v_cycle then p_bytes
-                            else least(c.month_sent_bytes::numeric + p_bytes, 9000000000000000)::bigint end
+    sent_day             = v_today,
+    sent_day_units       = case when c.sent_day = v_today then c.sent_day_units else 0 end,
+    sent_day_small_bytes = (case when c.sent_day = v_today then c.sent_day_small_bytes else 0 end) + v_counted,
+    month_sent_start     = greatest(coalesce(c.month_sent_start, v_cycle), v_cycle),
+    month_sent_bytes     = case when c.month_sent_start is null or c.month_sent_start < v_cycle then v_counted
+                                else least(c.month_sent_bytes::numeric + v_counted, 9000000000000000)::bigint end
    where c.user_id = v_user and c.kind = 'image';
 end
 $$;

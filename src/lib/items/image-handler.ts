@@ -71,7 +71,10 @@ import { unreadableLine } from "./unreadable";
 //     the second `takeImage`;
 //   * it is opened for its own field, `storage.items.small`, so an original's
 //     sealed bytes, another item's or another account's copy won't open.
-// Any other parameter is refused.
+// Any other parameter is refused. Next.js tidies the address before this
+// sees it, so `?size=small&` and `?size=%73mall` arrive as `?size=small`:
+// the same request, for the same session's own copy (QA, PR #161;
+// tests/built/small-image.test.ts).
 
 export type ImageDeps = Pick<ItemsDeps, "authenticate" | "log" | "sessionEnded"> & {
   /** Count image units with the caller's own client (`take_image_units`). */

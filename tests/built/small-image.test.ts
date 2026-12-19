@@ -209,3 +209,37 @@ describe("POST /api/items/[id]/small-image on the built app (USE-115)", () => {
     expect(shown.body.equals(Buffer.from(WEBP_SAMPLE))).toBe(true);
   });
 });
+
+describe("GET /api/items/[id]/image?size=small, as Next.js hands the address over (USE-115)", () => {
+  // QA on PR #161, finding 4: Next.js tidies the address before the route
+  // sees it, so `?size=small&` and `?size=%73mall` arrive as `?size=small`:
+  // the same request, for the same session's own copy, counted the same.
+  it("serves ?size=small& and ?size=%73mall as ?size=small, for the caller's own copy only, and refuses ?size=smal and ?size=small&x=1 with 400", async () => {
+    const id = await picture(owner);
+    expect((await sendSmall(id, WEBP_SAMPLE, asPage(owner))).status).toBe(201);
+    const stored = (await storedAt(smallName(owner, id)))!.length;
+    const used = async () => (await owner.client.rpc("data_budget_for_me")).data[0].used_bytes as number;
+    const ask = (user: SessionUser, query: string) =>
+      send(`/api/items/${id}/image${query}`, { headers: { cookie: cookieHeader(user.jar), "sec-fetch-site": "same-origin", "sec-fetch-dest": "image" } });
+
+    const before = await used();
+    const plain = await ask(owner, "?size=small");
+    expect(plain.status).toBe(200);
+    expect(plain.body.equals(Buffer.from(WEBP_SAMPLE))).toBe(true);
+    for (const query of ["?size=small&", "?size=%73mall"]) {
+      const reply = await ask(owner, query);
+      expect(reply.status, query).toBe(200);
+      expect(reply.headers["content-type"], query).toBe("image/webp");
+      expect(reply.body.equals(plain.body), query).toBe(true);
+      expect((await ask(other, query)).status, `${query}, another account`).toBe(404);
+    }
+    // Each was counted as ?size=small is: the stored copy's length.
+    expect(await used()).toBe(before + 3 * stored);
+
+    for (const query of ["?size=smal", "?size=small&x=1"]) {
+      const reply = await ask(owner, query);
+      expect(reply.status, query).toBe(400);
+      expect(json(reply).error, query).toBe("unknown_parameter");
+    }
+  });
+});

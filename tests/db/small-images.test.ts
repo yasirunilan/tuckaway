@@ -342,13 +342,15 @@ describe("a small copy copied over A's (threat 251)", () => {
 });
 
 describe("the count of a small copy sent (decision 166)", () => {
-  it("adds only to the caller's own row; B's calls never move A's allowance", async () => {
-    const before = (await a.client.rpc("data_budget_for_me")).data[0].used_bytes;
+  // QA's test (PR #161, finding 2): A has a row of its own first, so an
+  // update that lost its user_id filter would add B's bytes to A's too.
+  it("adds B's bytes to B's row only, while A has a row of its own", async () => {
+    expect((await a.client.rpc("count_small_image_sent", { p_bytes: 1000 })).error).toBeNull();
+    const aBefore = (await a.client.rpc("data_budget_for_me")).data[0].used_bytes;
     expect((await b.client.rpc("count_small_image_sent", { p_bytes: 40_000 })).error).toBeNull();
+    expect(await sentBytes(a)).toBe("1000");
     expect(await sentBytes(b)).toBe("40000");
-    expect(await sentBytes(a)).toBeNull();
-    expect((await a.client.rpc("data_budget_for_me")).data[0].used_bytes).toBe(before);
-    expect((await b.client.rpc("data_budget_for_me")).data[0].used_bytes).toBe(40_000);
+    expect((await a.client.rpc("data_budget_for_me")).data[0].used_bytes).toBe(aBefore);
   });
 
   it("refuses a visitor and the service role, which have no account of their own", async () => {

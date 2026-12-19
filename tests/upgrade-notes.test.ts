@@ -327,6 +327,16 @@ describe("the README's upgrade note for USE-115, the push before the merge", () 
     expect(text).toContain("never merge first");
   });
 
+  it("checks the four new functions by name", () => {
+    expect(text).toContain("('attach_small_image', 'capacity_served', 'count_small_image_sent', 'image_sent_room')");
+    expect(text).toContain("gives the four names.");
+  });
+
+  it("says what rolling the app back does to deleting a picture with a small copy (QA on PR #161)", () => {
+    expect(text).toContain("**If you roll the app back**");
+    expect(text).toContain("Deploy this version again and delete it once more.");
+  });
+
   it("points to health check 43, which counts the small copies and any missing", () => {
     expect(text).toContain("health check 43");
     const checks = readme.slice(readme.indexOf("### After deploying: health checks"), readme.indexOf("## Upgrade notes"));
