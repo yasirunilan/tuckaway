@@ -568,10 +568,11 @@ describe("a 10 MB file built to make the walk expensive", () => {
     // One buffer the size of the file, and small change. Before the fix these
     // files took 10 to 46 times their own size.
     expect(grown).toBeLessThan(2 * file.length);
-    // This thread's CPU time for a second walk: a busy machine stretches the
-    // wall clock, not this (USE-158). Measured at most 159 ms on an
-    // efficiency core under load, 19 December 2026.
-    expect(cpuMs(() => checkImage(file))).toBeLessThan(2000);
+    // This thread's CPU time for a walk: a busy machine stretches the wall
+    // clock, not this (USE-158). Measured at most 159 ms on an efficiency
+    // core under load, 19 December 2026; a cost for each part that grows with
+    // the parts before it took over 2,000 ms on some files.
+    expect(cpuMs(() => checkImage(file))).toBeLessThan(1000);
     if (result.status === "ok") expect(result.data.length).toBeLessThanOrEqual(file.length + 64);
   }, 60_000);
 

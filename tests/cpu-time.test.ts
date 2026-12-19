@@ -1,26 +1,61 @@
 import { describe, expect, it } from "vitest";
 
-import { cpuMs, cpuTimed, leastCpuMs } from "./cpu-time";
+import { clockStepMs, cpuMs, cpuRounds, cpuTimed, leastCpuMs, trustedMs } from "./cpu-time";
 
 // What the unit tests that bound work rely on (USE-158): CPU time counts the
-// work, and not the time spent waiting, which is what a busy machine adds.
+// work, and not the time spent waiting, which is what a busy machine adds;
+// and a measurement is long enough to trust on Linux, whose clock moves only
+// at the scheduler's tick.
 
-/** About 20 million additions. */
-function busy(): number {
+/** About `count` additions: 10,000 take some hundredths of a millisecond. */
+function busy(count: number): number {
   let total = 0;
-  for (let index = 0; index < 20_000_000; index++) total += index;
+  for (let index = 0; index < count; index++) total += index;
   return total;
 }
 
+const sleep = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
 describe("CPU time", () => {
-  it("counts the work this thread does", () => {
-    expect(cpuMs(busy)).toBeGreaterThan(0);
+  it("finds how far this thread's clock moves at a time", () => {
+    // Microseconds on macOS; a tick of 1 to 10 ms on Linux.
+    expect(clockStepMs()).toBeGreaterThan(0);
+    expect(clockStepMs()).toBeLessThanOrEqual(10);
+    expect(trustedMs()).toBeGreaterThanOrEqual(Math.max(50, 25 * clockStepMs()));
   });
 
-  it("leaves out time spent asleep", () => {
-    let woke: string | undefined;
+  it("counts the work this thread does", () => {
+    expect(cpuMs(() => busy(20_000_000))).toBeGreaterThan(0);
+  });
+
+  it("gives work far shorter than a tick its own share, every time", () => {
+    // One run at a time, Linux reads this as 0 nearly always, and otherwise
+    // as a whole tick.
+    for (let measurement = 0; measurement < 20; measurement++) {
+      const ms = cpuMs(() => busy(10_000));
+      expect(ms).toBeGreaterThan(0);
+      expect(ms).toBeLessThan(0.5);
+    }
+  });
+
+  it("runs short work until a measurement can be trusted", () => {
+    let runs = 0;
     const ms = cpuMs(() => {
-      woke = Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
+      runs++;
+      busy(10_000);
+    });
+    expect(runs).toBeGreaterThan(1);
+    expect(runs * ms).toBeGreaterThanOrEqual(trustedMs());
+  });
+
+  it("gives up on work that waits, which it cannot time", () => {
+    expect(() => cpuMs(() => sleep(10), { giveUpAfterMs: 100 })).toThrow(/short of the/);
+  });
+
+  it("leaves out time spent asleep", async () => {
+    let woke: string | undefined;
+    const [, ms] = await cpuTimed(async () => {
+      woke = sleep(200);
     });
     expect(woke).toBe("timed-out");
     expect(ms).toBeLessThan(50);
@@ -35,10 +70,27 @@ describe("CPU time", () => {
     expect(ms).toBeLessThan(50);
   });
 
-  it("times each work in turn, after a round to warm up", () => {
+  it("measures each work in turn, round by round, after a run of each to warm up", () => {
     const calls: string[] = [];
-    const least = leastCpuMs([() => calls.push("whole"), () => calls.push("part")], 2);
-    expect(least).toHaveLength(2);
-    expect(calls).toEqual(["whole", "part", "whole", "part", "whole", "part"]);
+    const works = [
+      () => {
+        calls.push("whole");
+        busy(100_000);
+      },
+      () => {
+        calls.push("part");
+        busy(10_000);
+      },
+    ];
+    const rounds = cpuRounds(works, 2);
+    expect(rounds).toHaveLength(2);
+    for (const [whole, part] of rounds) expect(whole).toBeGreaterThan(part);
+    // Many runs make each measurement; in order, without repeats, they are
+    // the warm-up and then the two rounds.
+    const turns = calls.filter((call, index) => call !== calls[index - 1]);
+    expect(turns).toEqual(["whole", "part", "whole", "part", "whole", "part"]);
+
+    const [whole, part] = leastCpuMs(works, 2);
+    expect(whole).toBeGreaterThan(part);
   });
 });

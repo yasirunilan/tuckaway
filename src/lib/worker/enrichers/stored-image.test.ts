@@ -496,9 +496,10 @@ describe("a 10 MB file built to make the walk expensive (threat 49)", () => {
     return memory.heapUsed + memory.arrayBuffers;
   };
 
-  // Four walks of a 10 MB file, which a busy machine stretches past the
-  // usual five seconds (USE-158). The checks below bound the walk; the test's
-  // own limit is wall-clock time, so it is set well beyond them.
+  // Walks of a 10 MB file, again and again for each measurement, which a
+  // busy machine stretches past the usual five seconds (USE-158). The checks
+  // below bound the walk; the test's own limit is wall-clock time, so it is
+  // set well beyond them.
   it.each(FILES)("%s: bounded memory and time", (_name, make, expected) => {
     const file = make(MAX);
     expect(file.length).toBeGreaterThan(8 * 1024 * 1024);
@@ -511,12 +512,12 @@ describe("a 10 MB file built to make the walk expensive (threat 49)", () => {
     expect(grown).toBeLessThan((expected === "ok" ? 3 : 2) * file.length);
     if (result.status === "ok") expect(result.data.length).toBeLessThanOrEqual(file.length + 1);
 
-    // Time is this thread's CPU time, the least of the runs after a first:
-    // a busy machine made the wall clock fail good walks (USE-158). Measured
-    // on 19 December 2026: refused at most 8 ms; accepted 6 to 346 ms on an
-    // idle machine and up to 701 ms on an efficiency core under load, the
-    // most for the scan of fill bytes; a whole file 15 to 17 times its
-    // sixteenth.
+    // Time is this thread's CPU time, the least of the measurements after a
+    // walk to warm up: a busy machine made the wall clock fail good walks
+    // (USE-158). Measured on 19 December 2026: refused at most 8 ms; accepted
+    // 6 to 346 ms on an idle machine and up to 701 ms on an efficiency core
+    // under load, the most for the scan of fill bytes; a whole file 15 to 17
+    // times its sixteenth.
     if (expected !== "ok") {
       // Given up at the limit on parts or sooner, whatever the file's size.
       const [ms] = leastCpuMs([() => cleanStoredImage(file)], 3);

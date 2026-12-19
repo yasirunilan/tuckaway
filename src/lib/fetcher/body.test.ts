@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomFillSync } from "node:crypto";
 import { brotliCompressSync, constants, deflateSync, gzipSync } from "node:zlib";
 
 import { describe, expect, it } from "vitest";
@@ -88,23 +88,30 @@ describe("readBody", () => {
     expect(process.memoryUsage().arrayBuffers - before).toBeLessThan(16 * 1024 * 1024);
   });
 
-  it("cuts a brotli bomb at the cap without expanding the rest", async () => {
+  it("cuts a brotli bomb at the cap, and stops reading there", async () => {
     // At quality 5, 64 MiB of zeros become about 100 bytes in some 40 ms.
     // The default quality takes over a second for the same bomb, which on a
-    // busy machine ran this test past its timeout (USE-158).
-    const zeros = Buffer.alloc(64 * 1024 * 1024);
-    const bomb = brotliCompressSync(zeros, { params: { [constants.BROTLI_PARAM_QUALITY]: 5 } });
-    const { body } = chunked(bomb, 16);
+    // busy machine ran this test past its timeout (USE-158). The 256 KiB
+    // after them do not compress, so the bomb is long enough to show where
+    // the reading stopped. Built in place: 64 MiB let go here could be
+    // collected during the read and hide what the reader holds.
+    const plain = Buffer.alloc(64 * 1024 * 1024 + 256 * 1024);
+    randomFillSync(plain, 64 * 1024 * 1024);
+    const bomb = brotliCompressSync(plain, { params: { [constants.BROTLI_PARAM_QUALITY]: 5 } });
+    const { body, state } = chunked(bomb, 16);
     const before = process.memoryUsage().arrayBuffers;
     const result = await readBody({ body, encoding: "br", halted: never, maxBodyBytes: 100_000, maxWireBytes: MAX });
     expect(result.bytes.length).toBe(100_000);
     expect(result.truncated).toBe(true);
-    // The work done, not the time taken: nothing near the expanded size was
-    // ever held, where expanding the whole bomb holds 64 MiB.
+    // The work done, not the time taken. Nothing near the expanded size was
+    // ever held, where expanding the whole bomb holds 64 MiB; and the source
+    // was read no further than the decoder's buffer past the cap, about
+    // 64 KiB, where decoding the rest, even to throw it away, reads it all.
     expect(process.memoryUsage().arrayBuffers - before).toBeLessThan(16 * 1024 * 1024);
-    // Read last, so the zeros are still held when the memory is: freeing
-    // them could not hide what the reader holds.
-    expect(Buffer.from(result.bytes).equals(zeros.subarray(0, 100_000))).toBe(true);
+    expect(state.pulled).toBeLessThan(bomb.length / 2);
+    // Read last, so the plain text is still held when the memory is: freeing
+    // it could not hide what the reader holds.
+    expect(Buffer.from(result.bytes).equals(plain.subarray(0, 100_000))).toBe(true);
   });
 
   it("cuts at the wire cap and keeps what had been decoded", async () => {

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import { cpuTimed } from "../../../tests/cpu-time";
+
 import { createAiAdapter, type AiAdapter, type DescribeInput } from "@/lib/ai/adapter";
 import type { BudgetVerdict } from "@/lib/ai/budget";
 import { FAR_CEILINGS } from "@/lib/ai/budget-testing";
@@ -520,12 +522,15 @@ describe("what a probe can answer", () => {
     const jobTimeoutMs = 400;
     const probeEnds = jobTimeoutMs - jobTimeoutMs / 10;
     // A busy machine runs timers late, the probe's among them (USE-158). A
-    // timer of our own, due when the probe must have stopped and set before
-    // the run, is late by as much whenever the probe's is, and that is
-    // allowed for.
-    const late = lateness(probeEnds + 20);
+    // timer of our own, set before the run and due just before the probe's
+    // deadline, is late by as much as the machine makes it, and that is
+    // allowed for. It fires before the probe is stopped, so it does not
+    // allow for a job that holds the thread after that; and the thread's
+    // CPU time, which a busy machine does not add to, is bounded too, for a
+    // job that holds it before.
+    const late = lateness(probeEnds - 5);
     const started = Date.now();
-    const { result, lines } = await run(memory, ai, { jobTimeoutMs });
+    const [{ result, lines }, cpuMs] = await cpuTimed(() => run(memory, ai, { jobTimeoutMs }));
     const took = Date.now() - started;
     const slack = await late;
 
@@ -535,6 +540,9 @@ describe("what a probe can answer", () => {
     const probe = lines.find((line) => line.event === "config_probe")!;
     expect(probe).toMatchObject({ input: "text", outcome: "unknown" });
     expect(probe.ms).toBeLessThanOrEqual(probeEnds + 20 + slack);
+    // Measured 4 to 6 ms of CPU time; a job that holds the thread longer than
+    // 100 ms fails, whenever it does.
+    expect(cpuMs).toBeLessThan(100);
     expect(memory.rows.every(untouched)).toBe(true);
   });
 
