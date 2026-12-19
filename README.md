@@ -1365,7 +1365,7 @@ The migration is `20261219100000_delete_account_counts_first.sql`. It replaces `
    git fetch origin && git switch main && git pull --ff-only && pnpm install
    pnpm exec supabase db push --remote
    ```
-   It asks for the database password and should list exactly one migration to apply, `20261219100000_delete_account_counts_first.sql`. Then answer yes.
+   It asks for the database password and lists the migrations to apply: `20261219100000_delete_account_counts_first.sql`, with USE-174's `20261219110000_play_test_notice.sql` after it if USE-174's note above isn't done yet. Both can go in this one push. Then answer yes, and if USE-174's was in the list, do step 3 of its note too.
    - If it lists any other migration, answer no and tell the team.
    - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
    - If it stops with anything else, tell the team.

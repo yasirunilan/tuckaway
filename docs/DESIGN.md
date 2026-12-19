@@ -6514,6 +6514,7 @@ Stitch: Home - Play test invitation, two steps, group opened; Home - Play test i
 
 * **Right away:** the done line "Invitation closed. It won't show again." replaces the invitation and takes focus. The record is sent in the background.
 * **If the record fails:** the failure line replaces the done line and takes focus: a 16px error icon and `label` in `danger`. There's no retry; closing it on a later visit records it then.
+* **If the answer comes late,** after the person has moved focus elsewhere (the request can take up to 10 seconds), the failure line or the signed-out line still replaces the done line, but focus stays where they put it, as when counting finishes on the export page. The line isn't a live region, so it is not read out then; it stays on screen. (Decided overnight on 19 December 2026, after the design review; the owner may revisit.)
 * It answers at once because the person is looking at it. After "Become a tester" the person is in the other tab, so that line can wait for the server and never says anything untrue.
 
 **Signed out or out of date,** after either way out, are shown as for other home actions: "You've been signed out. Sign in again to continue." with the text button "Sign in again" below it, or home's "This tab is out of date" state.
@@ -6534,7 +6535,7 @@ Stitch: Home - Play test invitation, two steps, group opened; Home - Play test i
 * **Reading and tab order:** search box, other notices, line 1, the paragraph, step 1, "Join the group", the line under it, step 2, "Become a tester", "No thanks", the line and hint after the links, "Recent", then the rows. The floating Save button comes after the list, as now.
 * **Appearing and hiding aren't announced.** The invitation itself is not a live region.
 * **The two `role="status"` regions** are in the page from the start, empty. So the line between the steps and the line after "Become a tester" are read politely when they fill, and focus doesn't move.
-* **After "No thanks",** the done line takes focus and a screen reader reads it; Tab goes on to the first row. A failure line takes focus the same way.
+* **After "No thanks",** the done line takes focus and a screen reader reads it; Tab goes on to the first row. A failure line takes focus the same way, as a new element, so it is read too. An answer that comes after focus has moved on leaves focus where it is (section 4).
 * **Names come from text,** with the hidden part inside each link (section 3). All icons are `aria-hidden`.
 * **Keyboard:** each link opens with Enter; "No thanks" with Enter or Space.
 
