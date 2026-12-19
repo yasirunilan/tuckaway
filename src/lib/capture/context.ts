@@ -44,9 +44,11 @@ export type Inserted =
 /**
  * The account has reached a limit of USE-102, and nothing was stored:
  * `daily_limit` is today's new items, `item_limit` the items it holds.
- * `limit` is the number that was passed, or null when it could not be read.
+ * `import_cap`: an imported image, once today's new items reached the part
+ * of the day imports may use (USE-189). `limit` is the number that was
+ * passed, or null when it could not be read.
  */
-export type LimitReached = { outcome: "daily_limit" | "item_limit"; limit: number | null };
+export type LimitReached = { outcome: "daily_limit" | "item_limit" | "import_cap"; limit: number | null };
 
 export type StoredFile = { size: number; contentType: string };
 
@@ -146,9 +148,11 @@ const IMPORT_FULL = "TI001";
 // ago: the sweep of unconfirmed uploads may remove it soon (USE-28).
 const UPLOAD_EXPIRED = "TI002";
 // Raised by the same trigger when the account has reached its new items for
-// today (TI003) or the items it may hold (TI004), USE-102. Its DETAIL is the
-// number that was passed: the account's own limit, nothing from the row.
-const LIMITS: Readonly<Record<string, LimitReached["outcome"]>> = { TI003: "daily_limit", TI004: "item_limit" };
+// today (TI003) or the items it may hold (TI004), USE-102, or when an
+// imported image's save is past the part of the day imports may use (TI005),
+// USE-189. Its DETAIL is the number that was passed: the account's own
+// limit, nothing from the row.
+const LIMITS: Readonly<Record<string, LimitReached["outcome"]>> = { TI003: "daily_limit", TI004: "item_limit", TI005: "import_cap" };
 
 /** The trigger's DETAIL as a limit, or null when it is not a plain whole number. */
 export function limitFromDetail(detail: unknown): number | null {
