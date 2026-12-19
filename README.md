@@ -958,7 +958,7 @@ That lifts the ban only. Its tokens stay revoked, and "Don't analyze new items" 
 select private.delete_account('someone@example.com');
 ```
 
-It answers `deleted`, or `not_found` for an unknown address and `ambiguous` for an address more than one account has; the last two change nothing. Only the database owner can run it. It is the same deletion as the app's, so it is safe while the account's items are being processed (threat 92). Deleting in the Supabase dashboard (Authentication > Users) or with the account-administration API still works, but it can meet a worker run in a deadlock (Postgres aborts one side; try again), and it leaves the account's Google sign-ins in progress and its sign-in log entries behind, which hold the address. Prefer the function.
+It answers `deleted`, or `not_found` for an unknown address and `ambiguous` for an address more than one account has; the last two change nothing. Only the database owner can run it. It is the same deletion as the app's, so it is safe while the account's items are being processed or its pictures viewed (threat 92). Deleting in the Supabase dashboard (Authentication > Users) or with the account-administration API still works, but it can meet a worker run, or a picture request or token capture of the same account, in a deadlock (Postgres aborts one side; try again), and it leaves the account's Google sign-ins in progress and its sign-in log entries behind, which hold the address. Prefer the function.
 
 **What goes, and when.** The account's items, tokens, settings, usage, sign-in and every other row go at once, in one transaction, and every device is signed out at its next request. Its log entries in Supabase's sign-in log (`auth.audit_log_entries`) go too. Its stored images stay in storage until the scheduled worker runs remove them (USE-89), 200 per run, once each is 24 hours old; they can't be opened from the moment of deletion, because the account's content key goes with the account. With backups set up (USE-47), the next backup run, within a day, hides the account's copies in the bucket, and B2 deletes them 30 days later: gone from every backup within 35 days. Until then, restoring a backup made before the deletion brings the account back. A sign-up whose code was never entered is removed by the scheduled run by itself, after an hour (USE-106; see "Opening and closing sign-ups"), with its log entries. If you restore a backup into a project whose worker schedule is running, restore the items with or before the images, or leave `CRON_SECRET` unset until the restore is finished: otherwise the sweep can take a restored image whose item is not back yet for a deleted account's and remove it once it is 24 hours old (threat 197).
 
@@ -1507,6 +1507,28 @@ The migration is `20261218150000_backups.sql`. It adds the read-only role `tucka
 
 - **What changes now.** Nothing anyone sees. Vercel's Schedules tab lists `backup`, and its runs log `"outcome":"not_configured"`.
 - **To start backups,** follow "Backups (USE-47)", steps 1 to 7. Step 6 goes on the day the site's policy, terms and deletion page change to the version that says backups are running.
+
+### USE-168: deleting an account no longer meets a picture request or a token capture in a deadlock
+
+The migration is `20261219100000_delete_account_counts_first.sql`. It replaces `private.delete_account_now`, the one account deletion behind Settings and `private.delete_account`, with the same argument, answer and owner's rights, and no grant, and adds one step at its start: it locks the account's request counts before anything else. It adds no table, column or grant, and nothing in the app changes, so both orders work. **Merge first, then push from `main`.** Until the push, a deletion can still meet a picture request in a deadlock, and the app tries it once more, as before.
+
+1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
+2. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. Run the first line, then the second:
+   ```sh
+   git fetch origin && git switch main && git pull --ff-only && pnpm install
+   pnpm exec supabase db push --remote
+   ```
+   It asks for the database password and should list exactly one migration to apply, `20261219100000_delete_account_counts_first.sql`. Then answer yes.
+   - If it lists any other migration, answer no and tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
+   - If it stops with anything else, tell the team.
+3. **Check it took,** in the SQL Editor:
+   ```sql
+   select prosrc like '%USE-168%' as counts_first, prosecdef as owners_rights from pg_proc where oid = 'private.delete_account_now(uuid)'::regprocedure;
+   ```
+   gives `true` and `true`. Tell the team it is applied.
+
+- **What changes now.** Nothing anyone sees. Deleting an account while the same account's pictures load on another device no longer fails now and then. An account's very first capture with a token, made while the account is being deleted, can still meet the deletion in a deadlock, as before (threat 92).
 
 ### USE-123: the sign-in service's limit on session refreshes is set and checked
 
