@@ -263,11 +263,11 @@ function LoadedList({ owner, initial, serverNow, importBacklog: firstBacklog, bu
   const items = useSeen(owner, loaded, older);
   useReturnFocus(owner, loaded);
   useClearDeletedOnLeave();
-  // "Show more" keeps the budget up to date too: its reply carries it while a
-  // row waits, and the image allowance always (USE-166).
   // The invitation to the Play test (USE-174) keeps the links home was first
   // drawn with: home's data read again mid-visit does not take it away.
   const [invitationLinks] = useState(playTest);
+  // "Show more" keeps the budget up to date too: its reply carries it while a
+  // row waits, and the image allowance always (USE-166).
   const [heldAround, setAround] = useState(() => aroundFrom(first, owner, null));
   const { importBacklog, budget, importPace, dataBudget } = heldAround.owner === owner ? heldAround : aroundFrom(first, owner, null);
   // Only the server's word: never worked out here from the two numbers. It is
