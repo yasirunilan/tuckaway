@@ -1,12 +1,15 @@
 import "server-only";
 
+import { headers } from "next/headers";
+
+import { isAndroidUserAgent, playTestLinks, type PlayTestLinks } from "@/lib/android/play-test";
 import { getUser, requireUser } from "@/lib/auth/session";
 import { cookieSessionEnded, signInIfEnded } from "@/lib/auth/session-live";
 import { readOwnBudgetStatus, type BudgetStatus } from "@/lib/budget/status";
 import { readImportBacklog, type ImportBacklog } from "@/lib/import/backlog";
 import { readDataBudget, type DataBudget } from "@/lib/limits/data-budget";
 import { takeSessionImageRequest, takeSessionRequest } from "@/lib/limits/requests";
-import { readSkipAiByDefault } from "@/lib/settings/read";
+import { readPlayTestNoticeClosed, readSkipAiByDefault } from "@/lib/settings/read";
 import type { SkipAiValue } from "@/lib/settings/version";
 import { readOwnImage } from "@/lib/storage/read-own-image";
 import { supabaseEnv } from "@/lib/supabase/env";
@@ -52,6 +55,11 @@ export type FirstPage = {
   budget: BudgetStatus | null;
   /** The owner's image allowance (USE-166), for the notice and the thumbnails. Null when it could not be read. */
   dataBudget: DataBudget | null;
+  /**
+   * The links of the invitation to the Play test (USE-174), or null when it
+   * is not drawn: off, not Android, closed, not readable, or no item yet.
+   */
+  playTest: PlayTestLinks | null;
   loadedAt: number;
 };
 
@@ -74,8 +82,15 @@ export async function loadFirstPage(): Promise<FirstPage> {
       return null;
     }
   };
+  // The invitation to the Play test (USE-174) is read only while both of its
+  // settings are usable and the request comes from Android, so with them
+  // blank no query names its column. Its own query, which never throws: an
+  // error hides the invitation and changes nothing else, so this version
+  // loads home as before when its migration has not been pushed yet.
+  const links = playTestLinks();
+  const invite = links !== null && isAndroidUserAgent((await headers()).get("user-agent"));
   const backlog = readImportBacklog(supabase);
-  const [page, skipAi, importBacklog, budget, dataBudget] = await Promise.all([
+  const [page, skipAi, importBacklog, budget, dataBudget, closed] = await Promise.all([
     list(),
     readSkipAiByDefault(supabase, user.id),
     backlog,
@@ -83,11 +98,16 @@ export async function loadFirstPage(): Promise<FirstPage> {
     readOwnBudgetStatus(supabase, Date.now(), { userId: user.id, when: backlog.then((found) => found !== null) }),
     // Never throws: a failed read shows nothing about the allowance.
     readDataBudget(supabase),
+    invite ? readPlayTestNoticeClosed(supabase, user.id) : null,
   ]);
   if (importBacklog === undefined) itemsDeps.log(JSON.stringify({ source: "items", event: "home", outcome: "import_backlog_unread" }));
-  // A read that failed because the session ended goes to sign-in, not to the error screen.
+  // A read that failed because the session ended goes to sign-in, not to the
+  // error screen. The invitation's read is not asked: it only hides it.
   if (page === null || skipAi === null) await signInIfEnded();
-  return { owner: user.id, page, skipAi, importBacklog, budget, dataBudget, loadedAt: Date.now() };
+  // Never on the empty-library guide (USE-107), so a first save does not
+  // bring it up partway through a visit.
+  const playTest = links !== null && closed === false && page !== null && page.items.length > 0 ? links : null;
+  return { owner: user.id, page, skipAi, importBacklog, budget, dataBudget, playTest, loadedAt: Date.now() };
 }
 
 /** What the item endpoints run with in the app: the same wiring as the list, and a clock. */

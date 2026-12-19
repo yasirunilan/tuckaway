@@ -190,8 +190,22 @@ export function noticeShown(owner: string): void {
   changed();
 }
 
+// Home's other done lines go at the same moments (the invitation to the
+// Play test's, USE-174). Each is told every time, whether "Item deleted."
+// shows or not.
+const goWatchers = new Set<() => void>();
+
+/** Calls `onGo` each time home's done lines go, until the returned function is called. */
+export function watchDoneLinesGo(onGo: () => void): () => void {
+  goWatchers.add(onGo);
+  return () => {
+    goWatchers.delete(onGo);
+  };
+}
+
 /** The line goes: the owner typed a search, saved, asked for more, or left home. */
 export function clearDeletedNotice(): void {
+  for (const go of [...goWatchers]) go();
   if (!notice) return;
   notice = null;
   changed();

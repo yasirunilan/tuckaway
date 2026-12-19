@@ -43,3 +43,33 @@ export async function readSkipAiByDefault(supabase: SessionClient, userId: strin
     return null;
   }
 }
+
+/** A database error's code when it is one, or "unknown": the code is all that is logged, never a message, which can quote a value. */
+function errorCode(error: unknown): string {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === "string" && /^[A-Za-z0-9_]{1,20}$/.test(code) ? code : "unknown";
+}
+
+/**
+ * Whether the owner has closed the invitation to the Play test (USE-174),
+ * read with their own session client like the setting above, and in a query
+ * of its own: until USE-174's migration is pushed the column is not there,
+ * and a read that named it beside "Don't analyze new items" would make that
+ * setting unreadable too. No row means not closed. Null when it could not be
+ * read, which only hides the invitation; one line with the code is logged.
+ */
+export async function readPlayTestNoticeClosed(supabase: SessionClient, userId: string): Promise<boolean | null> {
+  const unread = (error: unknown) => {
+    console.log(JSON.stringify({ source: "settings", event: "play_test_notice", outcome: "unread", code: errorCode(error) }));
+    return null;
+  };
+  try {
+    const { data, error } = await supabase.from("user_settings").select("play_test_notice_closed").eq("user_id", userId).maybeSingle();
+    if (error) return unread(error);
+    if (data === null) return false;
+    const closed = (data as { play_test_notice_closed?: unknown }).play_test_notice_closed;
+    return typeof closed === "boolean" ? closed : unread(null);
+  } catch (error) {
+    return unread(error);
+  }
+}
