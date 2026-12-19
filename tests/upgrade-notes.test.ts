@@ -349,6 +349,11 @@ describe("the README's upgrade note for USE-47", () => {
     expect(text).toContain("supabase migration repair");
   });
 
+  it("tells the owner to stop when the CLI would put the migration before the last one applied", () => {
+    expect(text).toContain("says a migration would be inserted before the last one applied");
+    expect(text).toContain("never add `--include-all`");
+  });
+
   it("names the migration's own stop in its own words, and counts the functions it makes", () => {
     const sql = readFileSync(path.join(root, "supabase", "migrations", migration), "utf8");
     expect(text).toContain("`tuckaway_backup is a superuser or a replication role`");
