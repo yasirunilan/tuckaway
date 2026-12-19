@@ -5213,6 +5213,7 @@ Checked when a tag is added (by "Add", Enter or a comma) and when "Save" is pres
 - **Nothing changed:** the title has not changed and no tag was added or removed. The sheet closes as "Cancel" closes it. Nothing is sent and nothing is said.
 - **"Cancel", the close button, Escape and a tap on the scrim** close the sheet and drop every change, without asking. Focus returns to "Edit title and tags". The next opening starts from the item as the page shows it.
 - **While "Saving…" shows** nothing closes the sheet and nothing in it changes (section 3).
+- **The browser's Back while "Saving…" shows** leaves the page, as Back does with any sheet open, and the sheet goes with it. The save carries on: once it is stored, the item page and home's row show it; if it is not, the item stays as it was, and the sheet that would have said why is gone. The page shown next can be used at once (USE-187).
 
 ### 3. Saving and the answers
 

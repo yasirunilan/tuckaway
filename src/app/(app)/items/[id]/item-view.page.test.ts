@@ -1,6 +1,7 @@
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Activity, createElement, Fragment, StrictMode, type ActivityProps } from "react";
+import { flushSync } from "react-dom";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 
@@ -1193,6 +1194,145 @@ describe("a reply that lands while the page is hidden", () => {
     view.rerender(page("hidden", initial));
     await network.answer(reply({ result: "queued", owner: OWNER }));
     expect(seenFor(OWNER).get(ID)?.status).toBe("pending");
+  });
+});
+
+// USE-187, found by QA on PR #163: Back pressed while "Saving…" or
+// "Deleting…" shows. The router hides this page, and each sheet's clean-up
+// closes its dialog. Chrome sends that close's `close` event later, as a task
+// of its own: after the commit that hid the page, and before React draws the
+// hidden page again, so the dialog's close handler still sees the sheet open
+// and at work. Opened again there, the dialog stayed open for good, since a
+// hidden page runs no effects: modal over the whole document, with the page
+// shown next inert behind it. happy-dom sends `close` at once, inside that
+// commit, where React hands it to no handler, so here close() sends it later,
+// as Chrome does.
+describe("a sheet at work when the page is left", () => {
+  const INITIAL = detail({ status: "ready" });
+  const CORRECTED = detail({ status: "ready", title: "A made-up new title", titleChanged: true });
+  const page = (mode: "visible" | "hidden", strict: boolean) => {
+    const kept = createElement(Activity, { mode } as ActivityProps, createElement(SaveProvider, null, createElement(ItemScreen, { owner: OWNER, initial: INITIAL })));
+    return strict ? createElement(StrictMode, null, kept) : kept;
+  };
+  // Opened by showModal() only, so an open one is modal: everything outside it is inert.
+  const openDialogs = () => [...document.querySelectorAll("dialog")].filter((dialog) => dialog.open);
+
+  beforeEach(() => {
+    resetOpened();
+    vi.spyOn(HTMLDialogElement.prototype, "close").mockImplementation(function (this: HTMLDialogElement) {
+      if (!this.open) return;
+      this.removeAttribute("open");
+      setTimeout(() => {
+        this.dispatchEvent(Object.assign(new Event("toggle"), { oldState: "open", newState: "closed" }));
+        this.dispatchEvent(new Event("close"));
+      }, 0);
+    });
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  async function saveNewTitle() {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.click(screen.getByRole("button", { name: "Edit title and tags" }));
+    const title = screen.getByLabelText("Title");
+    await user.clear(title);
+    await user.type(title, "A made-up new title");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(screen.getByRole("button", { name: "Saving…" })).toBeTruthy();
+    expect(openDialogs()).toHaveLength(1);
+  }
+
+  async function deleteIt() {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.click(screen.getByRole("button", { name: "Delete item" }));
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+    expect(screen.getByRole("button", { name: "Deleting…" })).toBeTruthy();
+    expect(openDialogs()).toHaveLength(1);
+  }
+
+  describe.each([
+    ["without Strict Mode", false],
+    ["in Strict Mode", true],
+  ])("%s", (_mode, strict) => {
+    /** Back or Forward: the router hides or shows the page in one commit, the dialog's events come next, and then React draws the hidden page. */
+    async function go(view: ReturnType<typeof render>, mode: "visible" | "hidden") {
+      await act(async () => {
+        flushSync(() => view.rerender(page(mode, strict)));
+        await vi.advanceTimersByTimeAsync(10);
+      });
+    }
+
+    it("Edit title and tags: leaves no dialog open, and the save still lands and reaches the list", async () => {
+      const network = heldFetch();
+      const view = render(page("visible", strict));
+      await saveNewTitle();
+      await go(view, "hidden");
+      expect(openDialogs()).toEqual([]);
+
+      await network.answer(reply({ result: "saved", owner: OWNER, item: CORRECTED }));
+      expect(openDialogs()).toEqual([]);
+      expect(seenFor(OWNER).get(ID)?.title).toBe("A made-up new title");
+
+      // Forward to the item: the sheet is closed, and the page shows what was saved.
+      await go(view, "visible");
+      expect(openDialogs()).toEqual([]);
+      expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Note: A made-up new title");
+    });
+
+    it("Edit title and tags: leaves no dialog open when the save then fails", async () => {
+      const network = heldFetch();
+      const view = render(page("visible", strict));
+      await saveNewTitle();
+      await go(view, "hidden");
+      expect(openDialogs()).toEqual([]);
+
+      // A server error, and the read after it finds the title as it was.
+      await network.answer(new Response("down", { status: 500 }));
+      await network.answer(reply({ owner: OWNER, item: INITIAL }));
+      expect(openDialogs()).toEqual([]);
+
+      await go(view, "visible");
+      expect(openDialogs()).toEqual([]);
+      expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Note: A made-up note");
+    });
+
+    it("Delete item: leaves no dialog open, also when the delete then fails", async () => {
+      const network = heldFetch();
+      const view = render(page("visible", strict));
+      await deleteIt();
+      await go(view, "hidden");
+      expect(openDialogs()).toEqual([]);
+
+      await network.answer(new Response("down", { status: 500 }));
+      expect(openDialogs()).toEqual([]);
+
+      await go(view, "visible");
+      expect(openDialogs()).toEqual([]);
+      expect(screen.getByRole("button", { name: "Delete item" })).toBeTruthy();
+    });
+
+    // What the close handler is for, which stays: on a page that is shown,
+    // the browser closes the dialog itself while the sheet is at work, as
+    // after a second close request with no press in between. The sheet comes
+    // back, also once the page has been left and shown again.
+    it.each([
+      ["Edit title and tags", saveNewTitle, "Saving…"],
+      ["Delete item", deleteIt, "Deleting…"],
+    ] as const)("%s: closed by the browser on a page shown again, comes back while it is at work", async (_sheet, start, busy) => {
+      heldFetch();
+      const view = render(page("visible", strict));
+      await go(view, "hidden");
+      await go(view, "visible");
+      await start();
+      const dialog = openDialogs()[0];
+      await act(async () => {
+        dialog.close();
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      expect(dialog.open).toBe(true);
+      expect(screen.getByRole("button", { name: busy })).toBeTruthy();
+    });
   });
 });
 
