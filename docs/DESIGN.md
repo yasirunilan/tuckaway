@@ -6424,7 +6424,7 @@ The ids are in the [screen table](#stitch-project). The words table below is the
 5. **"Join the group" records nothing.** Only "Become a tester" and "No thanks" close the invitation, with the same single record, for good, on every device.
 6. **After "Become a tester", the invitation stays until home is next loaded.** "No thanks" goes. A line under the links says the invitation won't show again, and what to do if Google Play turns the person away. Someone who skipped the group can still reach "Join the group".
 7. **"No thanks" answers at once.** A done line replaces the invitation, and the record is sent in the background.
-8. **The words say who sees what:** joining the group shows whoever runs this Tuckaway the person's Google name and email address.
+8. **The words say who sees what:** joining the group shows whoever runs this Tuckaway the person's name, profile picture, email address, the date they joined and their email setting for the group.
 9. **On Android, wherever Tuckaway runs:** in a browser tab and in the app installed from Chrome. The page can't tell that app from the Play app, so it may show in the Play app too (product owner, 19 December 2026). Never on iPhone, iPad or a computer.
 10. **In the page as first drawn.** Android is decided on the server, so the list never jumps when the invitation appears.
 11. **Not on the empty-library guide or on `/guide`** (USE-107). When a first save turns the guide into the list, the invitation shows from the next load of home.
@@ -6491,7 +6491,7 @@ Phone at 390px. Stitch: Home - Play test invitation, two steps, for the layout; 
 | -- | -- |
 | Line 1 (`h2`) | Help bring Tuckaway to Google Play |
 | Paragraph | Before Tuckaway can be on Google Play, it needs testers. It's the same Tuckaway, with your Tuckaway account and items. |
-| Step 1 | First, join the test's Google Group. Joining shows whoever runs this Tuckaway your Google name and email address. |
+| Step 1 | First, join the test's Google Group. Joining shows whoever runs this Tuckaway your name, profile picture, email address, the date you joined and your email setting for the group. |
 | Group link, visible | Join the group |
 | Group link, accessible name | Join the group on Google Groups (opens in a new tab) |
 | Between the steps | Opened in a new tab. When you've joined the group, go on to the next step. |
@@ -6565,7 +6565,7 @@ Stitch: Home - Play test invitation, two steps, group opened; Home - Play test i
 For the architect and the developer. The product owner decided on 19 December 2026 that it shows on Android in a browser tab and in the app installed from Chrome. The page can't tell that app from the Play app, so it may show in the Play app too; keeping it out is out of scope.
 
 * **Android is decided on the server,** from the request's `User-Agent`, with `platformOf(userAgent, 0) === "android"` (`src/lib/share/install.ts`). Any Android browser counts. There's no `display-mode` check.
-* **In the page as first drawn,** so the list never jumps. A check in the browser after load would move the list down by about 330px on every visit until the invitation is closed, just as the person may be pressing a row. Don't draw it after load.
+* **In the page as first drawn,** so the list never jumps. A check in the browser after load would move the list down by about 348px on every visit until the invitation is closed, just as the person may be pressing a row. Don't draw it after load.
 * **Chrome's "Desktop site"** sends a computer's user agent, so the invitation doesn't show there. That's accepted.
 * **Nothing tells the apps apart:** no referrer check, no `sessionStorage` marker and no inline script.
 * **The one-line choice,** if the product owner revisits it: a browser tab only adds `(display-mode: browser)` as a CSS condition on the section (`hidden [@media(display-mode:browser)]:block`). That leaves out the app installed from Chrome as well as the Play app.
@@ -6581,13 +6581,13 @@ The architect's plan and the product owner's scope update set these. The design 
 ### 8. Phone, 320px, 200% text, desktop and dark
 
 * **390px:**
-  * The block is about 330px tall. The paragraph, step 1 and step 2 take 3 lines each.
-  * "Recent" starts about 480px from the top, so the first rows are still in the first screen of an 844px phone.
+  * The block is about 348px tall. The paragraph and step 2 take 3 lines each, and step 1 takes 4.
+  * "Recent" starts about 498px from the top, so the first rows are still in the first screen of an 844px phone.
   * After "Become a tester", the line and hint add about 90px.
-* **320px:** the text column is 260px. The paragraph and step 1 take about 3 lines each and step 2 about 4. "No thanks" drops below "Become a tester". Nothing scrolls sideways.
+* **320px:** the text column is 260px. The paragraph takes about 3 lines, step 1 about 5 and step 2 about 4. "No thanks" drops below "Become a tester". Nothing scrolls sideways.
 * **320px at 200% text:**
   * The margins grow to 32px, and the icon moves above line 1.
-  * The paragraph and step 1 take about 6 lines each and step 2 about 8. Each link's label may wrap inside its border, and "No thanks" drops below "Become a tester".
+  * The paragraph takes about 6 lines, step 1 about 9 and step 2 about 8. Each link's label may wrap inside its border, and "No thanks" drops below "Become a tester".
   * The block is about two screens tall, so the first row is well below the first screen. This is accepted, because one press closes it for good, as the USE-38 notices accept their height.
 * **Desktop:** never shown on a computer. An Android tablet at 768px or wider uses the 640px column.
 * **Dark:** tokens only. Stitch: Home - Play test invitation, two steps, dark.
@@ -6605,7 +6605,7 @@ The architect's plan and the product owner's scope update set these. The design 
 
 ### 9. Do not approximate
 
-* **The words:** exactly as in the table, including the hidden parts of the links' names, with no reward or thanks. The name-and-email sentence stays in step 1.
+* **The words:** exactly as in the table, including the hidden parts of the links' names, with no reward or thanks. The sentence that says what joining shows stays in step 1.
 * **The order:** the group step and its link first, then Google Play's. The second step starts "Then, once you're in the group".
 * **The links:**
   * The addresses come only from the owner's settings.
@@ -6621,8 +6621,8 @@ The architect's plan and the product owner's scope update set these. The design 
 
 ### 10. For the owner (not decided overnight)
 
-1. **The privacy policy (question A on USE-174, publishing).** Joining the group shows you each tester's Google name and email address. I recommended no change before the group step was known. I now agree with the architect and the product owner: add one line before you set the links. The notice says it once, at the moment of choice; the policy is where people look later.
-2. **The group's settings (question B on USE-174).** Step 1 says joining shows *you* the person's Google name and email address. That stays the whole truth only while the group lets only its managers see its members. Recommended: yes to question B.
+1. **The privacy policy (question A on USE-174, publishing).** Joining the group shows you each tester's Google name and email address. I recommended no change before the group step was known. I now agree with the architect and the product owner: add one line before you set the links. The notice says it once, at the moment of choice; the policy is where people look later. (USE-204, 19 Dec 2026: the member list also shows each member's profile picture, join date and email setting; step 1 and the privacy policy now name them.)
+2. **The group's settings (question B on USE-174).** Step 1 says joining shows *you* the person's Google name and email address. That stays the whole truth only while the group lets only its managers see its members. Recommended: yes to question B. (USE-204, 19 Dec 2026: the member list also shows each member's profile picture, join date and email setting; step 1 and the privacy policy now name them.)
 3. **No way back.** As the issue says, once the invitation is closed or followed there is no way back to it. Someone who wants the links later would have to ask you. Recommended as is.
 
 ## Accessibility checks
@@ -6747,7 +6747,7 @@ Differences between the renders and this specification. Build to the specificati
   - "Item - Edit at the end of the page (variant, not taken)": build nothing from it.
 - "Sign in - Email, security check showing" (USE-103), checked by eye. It was made as a variant of "Sign in - Email" and keeps that render's older helper ("8-digit") and padlock line; the words in their sections are the text. The grey box stands in for Cloudflare's frame, which is Cloudflare's own look and size (65px tall, the column's width). The email field is drawn empty; in this state it holds the typed address.
 - The USE-174 renders, all eleven checked by eye.
-  - **Only "Home - Play test invitation, two links, after Become a tester" has the final words.** The other two-step renders say "it needs testers who stay in the test for 14 days", "You need a Google account, and whoever runs this Tuckaway can see that account's name and email address" and "Then become a tester and install Tuckaway from Google Play.". The one-link renders' line 2 ends "You'll only be asked once.". The words table in [Play test invitation (USE-174)](#play-test-invitation-use-174) is the text.
+  - **Only "Home - Play test invitation, two links, after Become a tester" has the final words.** Its step 1 still has the wording from before USE-204. The built step 1 is the approved USE-204 text. The other two-step renders say "it needs testers who stay in the test for 14 days", "You need a Google account, and whoever runs this Tuckaway can see that account's name and email address" and "Then become a tester and install Tuckaway from Google Play.". The one-link renders' line 2 ends "You'll only be asked once.". The words table in [Play test invitation (USE-174)](#play-test-invitation-use-174) is the text.
   - "…, two links, after Become a tester" draws curly quotes around "Become a tester" in the hint. The table's straight ones are the text, as in the app's other copy.
   - The background renders `#FCF9F4`, and "Reading this page…" renders red-brown, as on every home render.
   - "Home - Play test invitation at the end of the list (variant, not taken)" shows the floating Save button over the invitation's words. That is one reason the variant was not taken. Build nothing from it.
