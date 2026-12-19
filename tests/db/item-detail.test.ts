@@ -548,7 +548,8 @@ describe("an image whose file is not in storage", () => {
   it("still has its page; its picture's address answers 404, which the page shows as \"Couldn't show this image.\"", async () => {
     const response = await ask("detail", c, c.imageItemId);
     expect(response.status).toBe(200);
-    expect((await response.json()).item.image).toEqual({ url: `/api/items/${c.imageItemId}/image` });
+    // `small` (USE-115) says whether a small copy exists, so the page knows to make one; never its name.
+    expect((await response.json()).item.image).toEqual({ url: `/api/items/${c.imageItemId}/image`, small: false });
   });
 });
 
