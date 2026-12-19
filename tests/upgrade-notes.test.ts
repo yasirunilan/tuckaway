@@ -285,6 +285,41 @@ describe("the README's upgrade note for USE-99", () => {
   });
 });
 
+// USE-168's migration changes nothing the app calls either, so it is merged
+// first and pushed from main, as USE-99's is: never from a branch.
+describe("the README's upgrade note for USE-168", () => {
+  const heading = "### USE-168: deleting an account no longer meets a picture request or a token capture in a deadlock";
+  const migration = "20261219100000_delete_account_counts_first.sql";
+  const note = section(heading);
+  const text = note.join("\n");
+
+  it("names only its own migration, which this checkout holds", () => {
+    const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])];
+    expect(named).toEqual([migration]);
+    expect(readdirSync(path.join(root, "supabase", "migrations"))).toContain(migration);
+  });
+
+  it("merges first, then pushes once from an up-to-date main, never from a branch", () => {
+    expect(text).toContain("**Merge first, then push from `main`.**");
+    const lines = shellBlocks(note).flat();
+    expect(lines).toEqual(["git fetch origin && git switch main && git pull --ff-only && pnpm install", "pnpm exec supabase db push --remote"]);
+    expect(text).not.toMatch(/origin\/use-\d+/);
+  });
+
+  it("tells the owner to run nothing the CLI suggests when the checkout lacks a migration the hosted project has", () => {
+    expect(text).toContain("Remote migration versions not found in local migrations directory");
+    expect(text).toContain("run none of the commands it suggests");
+    expect(text).toContain("supabase migration repair");
+  });
+
+  it("checks for the marker the migration puts in delete_account_now", () => {
+    const sql = readFileSync(path.join(root, "supabase", "migrations", migration), "utf8");
+    const body = sql.slice(sql.indexOf("as $$"), sql.lastIndexOf("$$;"));
+    expect(body).toContain("USE-168");
+    expect(text).toContain("prosrc like '%USE-168%'");
+  });
+});
+
 describe("the README's upgrade notes, for an older copy", () => {
   it("open with how to catch up: oldest first, reading each note before pushing", () => {
     const intro = section("## Upgrade notes").join("\n").split("\n### ")[0];
