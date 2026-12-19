@@ -1177,6 +1177,55 @@ describe("the account's limits (USE-102)", () => {
   });
 });
 
+describe("the part of the day an import may use (USE-189)", () => {
+  // 21:30:00.250 UTC: two and a half hours, rounded up, before the next UTC midnight.
+  const NOW = Date.parse("2026-12-09T21:30:00.250Z");
+  const IMPORT = "5b4e3c76-1d3a-4e9c-8f4b-8c7d6e5f4a3b";
+  const confirm = () => ({ kind: "image", id: ID, contentType: "image/png", importId: IMPORT });
+
+  beforeEach(() => {
+    deps = { ...deps, now: () => NOW };
+    backend.imports.set(IMPORT, USER);
+    backend.files.set(`${USER}/${ID}.png`, { size: 70, contentType: SEALED });
+  });
+
+  it("answers an imported image at the cap with 429 import_cap, the cap, when it opens again and Retry-After, and saves nothing", async () => {
+    backend.limits.set(USER, { outcome: "import_cap", limit: 40 });
+    const { response, startsRun } = await handleCaptureRequest(post("/api/capture", confirm()), deps);
+    expect(response.status).toBe(429);
+    expect(await response.json()).toEqual({
+      error: "import_cap",
+      message: "This import has reached the part of today's new items that imports can use. The rest of the day is kept for other saves. Try again after the time in resetsAt.",
+      limit: 40,
+      resetsAt: "2026-12-10T00:00:00.000Z",
+    });
+    expect(response.headers.get("retry-after")).toBe("9000");
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(startsRun).toBe(false);
+    expect(backend.items.size).toBe(0);
+    // The code only: nothing of the image, the import or the account's numbers.
+    const logged = lines.map((line) => JSON.parse(line)).filter((line) => line.event === "capture");
+    expect(logged).toContainEqual(expect.objectContaining({ outcome: "import_cap", kind: "image" }));
+    expect(JSON.stringify(logged)).not.toContain(IMPORT);
+  });
+
+  it("leaves the cap out when it could not be read, and still says when imports open again", async () => {
+    backend.limits.set(USER, { outcome: "import_cap", limit: null });
+    const response = await capture(confirm());
+    expect(response.status).toBe(429);
+    expect(Object.keys(await response.json()).sort()).toEqual(["error", "message", "resetsAt"]);
+    expect(response.headers.get("retry-after")).toBe("9000");
+  });
+
+  it("still answers a repeat of an image already saved as saved, at the cap", async () => {
+    expect((await capture(confirm())).status).toBe(201);
+    backend.limits.set(USER, { outcome: "import_cap", limit: 40 });
+    const again = await capture(confirm());
+    expect(again.status).toBe(200);
+    expect((await again.json()).status).toBe("saved");
+  });
+});
+
 describe("the account's request limits (USE-116)", () => {
   const SLOW_DOWN = { error: "slow_down", message: "Too many requests. Try again after the number of seconds in Retry-After.", retryAfter: 37 };
 

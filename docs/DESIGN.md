@@ -5649,7 +5649,7 @@ These settle what the spec above left open. The designer agreed with all three o
 - **An item saved "don't analyze" gets one more press than an item the setting stopped.** The per-item count leaves out an item's first reading, exactly as for "Try again". For an item the setting stopped, that is the job its save queued, so it can be analyzed three times in 24 hours. For an item saved "don't analyze", which had no job, its first analyze is its first reading, so it can be analyzed four times. The limit line is true for both.
 - **A `ready` or `failed` answer whose read then fails** shows that read's answer as every other read on the page does: the not-found screen, the out-of-date notice, the signed-out line, or "Couldn't start" for no answer. Only the read after no usable answer keeps its own answer back.
 
-## Limits (USE-100, USE-101, USE-102, USE-116)
+## Limits (USE-100, USE-101, USE-102, USE-116, USE-189)
 
 Each account can hold 500 items, add 50 new items a day and use 25 MB for images. All accounts together share a daily AI limit, and each account has request limits. The numbers come from the server. Decided by the owner on 9 December 2026. No Stitch: every state reuses an existing layout.
 
@@ -5658,6 +5658,8 @@ The designer's spec is the comment "Design: words for the cap states" on USE-100
 **Built in USE-102:** sections 0, 1, 2 and 6 (the items and new-items-today rows and line 1), and section 4 for the item and daily limits: the fit notes, the planned cut, and the end states for `daily_limit` and `item_limit`. Section 3 and the space parts of sections 4 and 6 followed in USE-101 (below), and sections 7 and 8 in USE-116 (below). The add sheet, the share page and the import page read the numbers from the 429's `limit` and `resetsAt`, or from `my_limits()`; none is written in the code. The times use the browser's own clock style, as USE-38's do, so "01:00 tomorrow" below reads "1:00 AM tomorrow" in a 12-hour locale.
 
 **Built in USE-101:** section 3, and the space parts of sections 4 and 6: the "space for images is full" fit note, the space note before starting with `TYPICAL_IMPORT_BYTES` (150 KiB, measured on 9 December 2026, see `src/lib/limits/limits.ts`), the `storage_full` end state, the "Space for images" row and line 2 in Settings. The add sheet, the share page and the import read the space from the 429's `limitBytes`, or from `my_limits()`; a refusal without it leaves "(25 MB)" and "Images can use up to 25 MB" out rather than guess. The image's bytes go to the app, which stores them (decision 116: no upload links), so the app answers `storage_full` in the one reply, also when another upload took the room at the same moment; nothing is uploaded again.
+
+**Built in USE-189:** in section 4, the import cap: its numbers and order, its three fit notes, its end state, and the Finished paragraph when an import used exactly what imports had left. The designer's spec is the comment "Design: words and states for the import cap" on USE-189 (19 December 2026); the owner confirmed the numbers that day. The cap comes from `my_limits()` (`import_cap`) and from the 429's `limit`; none is written in the code. The add sheet, the share page, the capture token's reply and Settings are unchanged: other saves are refused only at the day's 50, which their words already say, and none of them mentions the cap.
 
 ### 0. Rules for every string
 
@@ -5711,7 +5713,16 @@ The refusal means "this file would pass the limit", not "you are at 25 MB". So t
 
 **Fits** = min(items left, saves left today). **Items left** = `items_max − items`. **Saves left today** = `items_per_day − items_today`. A value below 0 counts as 0. When the space for images is full (`files_bytes ≥ files_bytes_max`), fits = 0.
 
-**Which limit is named:** the one that gives the smaller number. When both give the same number, the item limit is named, because waiting a day doesn't help. **U** is the usable images chosen. On Continue, it is "To import", including "Also import…" when that is on.
+**The import cap (USE-189).** Imports stop once the day's new items, however they were saved, reach the **import cap**, `import_cap` from `my_limits()`: 40 of the day's 50. **Kept** = the day − the import cap, 10. **Cap left** = the import cap − `items_today`, at least 0. With a cap, **fits** = min(U, items left, cap left), and 0 when the space for images is full. When the server sends no cap, or it isn't below the day (Kept is 0), cap left is the saves left today and the page reads as it did before USE-189, except that a full space for images is now named first.
+
+**Which limit is named,** checked in this order (since USE-189; before, the one that gave the smaller number, with the item limit named on a tie):
+
+1. The space for images is full.
+2. Items left ≤ cap left: the item limit, because waiting a day doesn't help.
+3. No cap, or the day is full (saved ≥ the day): the daily limit.
+4. Otherwise: the import cap.
+
+**U** is the usable images chosen. On Continue, it is "To import", including "Also import…" when that is on.
 
 **Where.** On Chosen and on "Continue your last import", 12px below the summary line, or below its "aren't JPEG…" line, and before the USE-56 estimate note. It uses the page's Note style (16px icon, 8px gap, `meta`). The estimate note's count becomes the number being imported now.
 
@@ -5720,8 +5731,11 @@ The refusal means "this file would pass the limit", not "you are at 25 MB". So t
 | Fits ≥ U | No note | | Import 400 images (unchanged) |
 | 0 < fits < U, the daily limit named, some saved today | Only 38 of these fit today. Your account takes 50 new items a day, and 12 are saved already. The first 38 are imported now; the rest can be imported from 01:00 tomorrow. | pause-circle `pending` | **Import 38 images** |
 | The same, none saved today | Only 50 of these fit today. Your account takes 50 new items a day. The first 50 are imported now; the rest can be imported from 01:00 tomorrow. | pause-circle `pending` | Import 50 images |
+| 0 < fits < U, the import cap named, nothing saved today (USE-189) | Only 40 of these fit today. Your account takes 50 new items a day. Imports stop at 40 of them, so the last 10 are kept for everything else you save later today. The first 40 are imported now; the rest can be imported from 01:00 tomorrow. | pause-circle `pending` | Import 40 images |
+| The same, some saved today | Only 28 of these fit today. Your account takes 50 new items a day, and 12 are saved already. Imports stop at 40 of them, so the last 10 are kept for everything else you save later today. The first 28 are imported now; the rest can be imported from 01:00 tomorrow. | pause-circle `pending` | Import 28 images |
 | 0 < fits < U, the item limit named | Only 20 of these fit. Your library holds up to 500 items and has 480. The first 20 are imported now. To import the rest, delete items you don't need. | info `muted` | Import 20 images |
 | Fits = 0, the daily limit | None of these fit today. Your account takes 50 new items a day, and they're all saved already. Choose these again from 01:00 tomorrow. | pause-circle `pending`, text `label` `foreground` | No Import button. "Choose again" is the only action, as for "None usable" |
+| Fits = 0, the import cap: the cap ≤ saved < the day (USE-189) | None of these fit today. Your account takes 50 new items a day, and 43 are saved already. Imports stop at 40 of them, so the 7 left are kept for everything else you save later today. Choose these again from 01:00 tomorrow. | pause-circle `pending`, text `label` `foreground` | the same |
 | Fits = 0, the item limit | None of these fit. Your library has reached its limit of 500 items. Delete items you don't need, then choose these again. | info, `label` `foreground` | the same |
 | Fits = 0, the space for images is full | None of these fit. Your space for images is full: 25 MB. Delete images you don't need, then choose these again. | info, `label` `foreground` | the same |
 | Space left < the images to import × `TYPICAL_IMPORT_BYTES` | Your space for images has 3.2 MB of 25 MB left, which may not hold all of these. If it fills, the import stops and says so. | info `muted` | unchanged |
@@ -5733,13 +5747,15 @@ The refusal means "this file would pass the limit", not "you are at 25 MB". So t
   * When fits = 0 there is no Import button. The summary line's description gains the note, so it is heard when focus lands on the summary line.
   * None of these notes is a live region.
 * **`TYPICAL_IMPORT_BYTES`.** The developer measures it: the size of a typical phone screenshot after the app's own shrinking, rounded up. It goes in `src/lib/limits/` with a comment saying how it was measured.
+* **The import cap's notes (USE-189).** "The 7 left" is the saves left today; with exactly 40 saved it reads "the 10 left". For one: "the last 1 is kept", "the 1 left is kept", "and 1 is saved already". **The library guard:** the clause "so the last 10 are kept…" (or "the 7 left…") shows only when the library can still take that many items after this import, that is, items left minus the images this import saves is at least the clause's number. Otherwise the sentence ends at "Imports stop at 40 of them.", so the words never promise room the 500 won't hold. There is no note when everything chosen fits, even when the import will use the whole cap; Finished says so at the end (below). The words never say "share" or "cap": "share" is the Android share sheet's word.
 * **Built in USE-102:** the page reads `my_limits()` when it loads and again when images are chosen. Only the first "fits" images still to send are sent, in the import's order; the rest stay in the device's record as not imported (`held`), so choosing the same images again carries them on with the same item ids.
 
-**End states when a limit stops the import.** These cover the planned cut (the last of the N saved), and a refusal part-way, for example from a save on another device. "The other N" is the Left count, not the failed ones. The counts, the failure lists and the Reading block stay. "Try N again" and "Import more" are **not** offered. The one button is primary **Go to your items**, which keeps the device's record; the record's 7 days count from the last time this device worked on the import, so an import of more than 350 can be finished at 50 a day.
+**End states when a limit stops the import.** These cover the planned cut (the last of the N saved), and a refusal part-way, for example from a save on another device. "The other N" is the Left count, not the failed ones. The counts, the failure lists and the Reading block stay. "Try N again" and "Import more" are **not** offered. The one button is primary **Go to your items**, which keeps the device's record; the record's 7 days count from the last time this device worked on the import, so an import of more than 280 can be finished at 40 a day.
 
 | Cause | Status line | Heading | Paragraph | Announced |
 | -- | -- | -- | -- | -- |
 | `daily_limit`, planned or part-way | pause-circle, **Done for today**, `pending` | 38 of 400 imported | Today's limit of 50 new items is reached. The other 362 can be imported from 01:00 tomorrow: open Import and choose the same images. The ones already saved are skipped. | status: "Import done for today. 38 of 400 imported." |
+| `import_cap`, planned or part-way (USE-189) | pause-circle, **Done for today**, `pending` | 40 of 400 imported | Imports stop at 40 of the day's 50 new items, so the last 10 are kept for everything else you save later today. The other 360 can be imported from 01:00 tomorrow: open Import and choose the same images. The ones already saved are skipped. | status: "Import done for today. 40 of 400 imported." |
 | `item_limit` | stop icon, **Stopped**, `foreground` | 20 of 400 imported | Your library has reached its limit of 500 items, so the other 380 weren't imported. To import them, delete items you don't need, then open Import and choose the same images. The ones already saved are skipped. | alert: "Import stopped. 20 of 400 imported. Your library is full." |
 | `storage_full` | stop icon, **Stopped**, `foreground` | 120 of 400 imported | There isn't enough space left for images, so the other 280 weren't imported. To import them, delete images you don't need, then open Import and choose the same images. The ones already saved are skipped. | alert: "Import stopped. 120 of 400 imported. No space left for images." |
 | `slow_down` for the day | pause-circle, **Done for today**, `pending` | 143 of 400 imported | Tuckaway has had too many requests from your account today, so the other 257 weren't imported. They can be imported from 01:00 tomorrow: open Import and choose the same images. The ones already saved are skipped. | status: "Import done for today. 143 of 400 imported." |
@@ -5748,6 +5764,9 @@ The refusal means "this file would pass the limit", not "you are at 25 MB". So t
 * When nothing was saved, the USE-91 rule applies. The heading is "Nothing was imported", and the paragraph names "the 400 images" instead of "the other 400", and leaves out "The ones already saved are skipped."
 * With one left: "The other 1 can be imported…" and "the other 1 wasn't imported. To import it, …". "Choose the same images" stays plural (USE-88).
 * "Your last import didn't finish", "Continue your last import" and Settings' "Your last import didn't finish: 38 of 400 saved." are unchanged. They already carry the import on.
+* **`import_cap` (USE-189).** A part-way refusal by the cap comes when another tab's or device's import, or other saves, used the cap first. With nothing saved: "Nothing was imported", and "Imports stop at 40 of the day's 50 new items, so the last 10 are kept for everything else you save later today. The 400 images can be imported from 01:00 tomorrow: open Import and choose the same images." When a number is missing, or the refusal's cap isn't the one planned with, the first sentence is "Imports leave room in the day for everything else you save." The library guard applies: without it the first sentence ends at "…of the day's 50 new items." When the day itself is full, the `daily_limit` row shows, unchanged.
+
+**Every image imported, and imports done for today (USE-189).** When the images to import were exactly what imports had left today (U = cap left, and less than the saves left today, when the import started), every one was saved, and the library still has room after it, Finished "All saved" keeps its status line (check-circle, **Done**), its heading ("40 screenshots imported") and its announcement ("Import finished. 40 of 40 imported."), and gains a paragraph 12px below the heading, `body-sm` `muted`: "Imports are done for today: they stop at 40 of the day's 50 new items, so the last 10 are kept for everything else you save later today. You can import more from 01:00 tomorrow." "Import more" isn't offered, because nothing more fits today; primary **Go to your items** is the one button, and drops the device's record, as now. The page works this out from what it planned when the import started, kept with the batch in memory only; when it can't tell, or that time has passed, Finished is as before. With failures, Finished is unchanged and "Try 9 again" stays; if the cap is reached meanwhile, the retry ends in the `import_cap` row above. The library guard applies.
 
 ### 5. Whole-app AI ceiling: reading paused for everyone
 
@@ -5878,6 +5897,7 @@ The stopped account is not a limit state: it uses the error icon in `danger`, as
 * The AI notices never show the app's total, its limit or a price. `app` and `app_imports` show no amount at all. Search looks the same at every AI pause.
 * The credit words are the owner's and are unchanged.
 * Nothing tells the person to raise a limit, and no screen has a control for one.
+* Only imports stop at the cap; every other save can use the whole day (USE-189).
 * "Delete" is the only way to make room that the words offer. Waiting is offered only for the daily limits and the request limits.
 
 ### Built in USE-116
@@ -6404,7 +6424,7 @@ The ids are in the [screen table](#stitch-project). The words table below is the
 5. **"Join the group" records nothing.** Only "Become a tester" and "No thanks" close the invitation, with the same single record, for good, on every device.
 6. **After "Become a tester", the invitation stays until home is next loaded.** "No thanks" goes. A line under the links says the invitation won't show again, and what to do if Google Play turns the person away. Someone who skipped the group can still reach "Join the group".
 7. **"No thanks" answers at once.** A done line replaces the invitation, and the record is sent in the background.
-8. **The words say who sees what:** joining the group shows whoever runs this Tuckaway the person's Google name and email address.
+8. **The words say who sees what:** joining the group shows whoever runs this Tuckaway the person's name, profile picture, email address, the date they joined and their email setting for the group.
 9. **On Android, wherever Tuckaway runs:** in a browser tab and in the app installed from Chrome. The page can't tell that app from the Play app, so it may show in the Play app too (product owner, 19 December 2026). Never on iPhone, iPad or a computer.
 10. **In the page as first drawn.** Android is decided on the server, so the list never jumps when the invitation appears.
 11. **Not on the empty-library guide or on `/guide`** (USE-107). When a first save turns the guide into the list, the invitation shows from the next load of home.
@@ -6471,7 +6491,7 @@ Phone at 390px. Stitch: Home - Play test invitation, two steps, for the layout; 
 | -- | -- |
 | Line 1 (`h2`) | Help bring Tuckaway to Google Play |
 | Paragraph | Before Tuckaway can be on Google Play, it needs testers. It's the same Tuckaway, with your Tuckaway account and items. |
-| Step 1 | First, join the test's Google Group. Joining shows whoever runs this Tuckaway your Google name and email address. |
+| Step 1 | First, join the test's Google Group. Joining shows whoever runs this Tuckaway your name, profile picture, email address, the date you joined and your email setting for the group. |
 | Group link, visible | Join the group |
 | Group link, accessible name | Join the group on Google Groups (opens in a new tab) |
 | Between the steps | Opened in a new tab. When you've joined the group, go on to the next step. |
@@ -6545,7 +6565,7 @@ Stitch: Home - Play test invitation, two steps, group opened; Home - Play test i
 For the architect and the developer. The product owner decided on 19 December 2026 that it shows on Android in a browser tab and in the app installed from Chrome. The page can't tell that app from the Play app, so it may show in the Play app too; keeping it out is out of scope.
 
 * **Android is decided on the server,** from the request's `User-Agent`, with `platformOf(userAgent, 0) === "android"` (`src/lib/share/install.ts`). Any Android browser counts. There's no `display-mode` check.
-* **In the page as first drawn,** so the list never jumps. A check in the browser after load would move the list down by about 330px on every visit until the invitation is closed, just as the person may be pressing a row. Don't draw it after load.
+* **In the page as first drawn,** so the list never jumps. A check in the browser after load would move the list down by about 348px on every visit until the invitation is closed, just as the person may be pressing a row. Don't draw it after load.
 * **Chrome's "Desktop site"** sends a computer's user agent, so the invitation doesn't show there. That's accepted.
 * **Nothing tells the apps apart:** no referrer check, no `sessionStorage` marker and no inline script.
 * **The one-line choice,** if the product owner revisits it: a browser tab only adds `(display-mode: browser)` as a CSS condition on the section (`hidden [@media(display-mode:browser)]:block`). That leaves out the app installed from Chrome as well as the Play app.
@@ -6561,13 +6581,13 @@ The architect's plan and the product owner's scope update set these. The design 
 ### 8. Phone, 320px, 200% text, desktop and dark
 
 * **390px:**
-  * The block is about 330px tall. The paragraph, step 1 and step 2 take 3 lines each.
-  * "Recent" starts about 480px from the top, so the first rows are still in the first screen of an 844px phone.
+  * The block is about 348px tall. The paragraph and step 2 take 3 lines each, and step 1 takes 4.
+  * "Recent" starts about 498px from the top, so the first rows are still in the first screen of an 844px phone.
   * After "Become a tester", the line and hint add about 90px.
-* **320px:** the text column is 260px. The paragraph and step 1 take about 3 lines each and step 2 about 4. "No thanks" drops below "Become a tester". Nothing scrolls sideways.
+* **320px:** the text column is 260px. The paragraph takes about 3 lines, step 1 about 5 and step 2 about 4. "No thanks" drops below "Become a tester". Nothing scrolls sideways.
 * **320px at 200% text:**
   * The margins grow to 32px, and the icon moves above line 1.
-  * The paragraph and step 1 take about 6 lines each and step 2 about 8. Each link's label may wrap inside its border, and "No thanks" drops below "Become a tester".
+  * The paragraph takes about 6 lines, step 1 about 9 and step 2 about 8. Each link's label may wrap inside its border, and "No thanks" drops below "Become a tester".
   * The block is about two screens tall, so the first row is well below the first screen. This is accepted, because one press closes it for good, as the USE-38 notices accept their height.
 * **Desktop:** never shown on a computer. An Android tablet at 768px or wider uses the 640px column.
 * **Dark:** tokens only. Stitch: Home - Play test invitation, two steps, dark.
@@ -6585,7 +6605,7 @@ The architect's plan and the product owner's scope update set these. The design 
 
 ### 9. Do not approximate
 
-* **The words:** exactly as in the table, including the hidden parts of the links' names, with no reward or thanks. The name-and-email sentence stays in step 1.
+* **The words:** exactly as in the table, including the hidden parts of the links' names, with no reward or thanks. The sentence that says what joining shows stays in step 1.
 * **The order:** the group step and its link first, then Google Play's. The second step starts "Then, once you're in the group".
 * **The links:**
   * The addresses come only from the owner's settings.
@@ -6601,8 +6621,8 @@ The architect's plan and the product owner's scope update set these. The design 
 
 ### 10. For the owner (not decided overnight)
 
-1. **The privacy policy (question A on USE-174, publishing).** Joining the group shows you each tester's Google name and email address. I recommended no change before the group step was known. I now agree with the architect and the product owner: add one line before you set the links. The notice says it once, at the moment of choice; the policy is where people look later.
-2. **The group's settings (question B on USE-174).** Step 1 says joining shows *you* the person's Google name and email address. That stays the whole truth only while the group lets only its managers see its members. Recommended: yes to question B.
+1. **The privacy policy (question A on USE-174, publishing).** Joining the group shows you each tester's Google name and email address. I recommended no change before the group step was known. I now agree with the architect and the product owner: add one line before you set the links. The notice says it once, at the moment of choice; the policy is where people look later. (USE-204, 19 Dec 2026: the member list also shows each member's profile picture, join date and email setting; step 1 and the privacy policy now name them.)
+2. **The group's settings (question B on USE-174).** Step 1 says joining shows *you* the person's Google name and email address. That stays the whole truth only while the group lets only its managers see its members. Recommended: yes to question B. (USE-204, 19 Dec 2026: the member list also shows each member's profile picture, join date and email setting; step 1 and the privacy policy now name them.)
 3. **No way back.** As the issue says, once the invitation is closed or followed there is no way back to it. Someone who wants the links later would have to ask you. Recommended as is.
 
 ## Accessibility checks
@@ -6727,7 +6747,7 @@ Differences between the renders and this specification. Build to the specificati
   - "Item - Edit at the end of the page (variant, not taken)": build nothing from it.
 - "Sign in - Email, security check showing" (USE-103), checked by eye. It was made as a variant of "Sign in - Email" and keeps that render's older helper ("8-digit") and padlock line; the words in their sections are the text. The grey box stands in for Cloudflare's frame, which is Cloudflare's own look and size (65px tall, the column's width). The email field is drawn empty; in this state it holds the typed address.
 - The USE-174 renders, all eleven checked by eye.
-  - **Only "Home - Play test invitation, two links, after Become a tester" has the final words.** The other two-step renders say "it needs testers who stay in the test for 14 days", "You need a Google account, and whoever runs this Tuckaway can see that account's name and email address" and "Then become a tester and install Tuckaway from Google Play.". The one-link renders' line 2 ends "You'll only be asked once.". The words table in [Play test invitation (USE-174)](#play-test-invitation-use-174) is the text.
+  - **Only "Home - Play test invitation, two links, after Become a tester" has the final words.** Its step 1 still has the wording from before USE-204. The built step 1 is the approved USE-204 text. The other two-step renders say "it needs testers who stay in the test for 14 days", "You need a Google account, and whoever runs this Tuckaway can see that account's name and email address" and "Then become a tester and install Tuckaway from Google Play.". The one-link renders' line 2 ends "You'll only be asked once.". The words table in [Play test invitation (USE-174)](#play-test-invitation-use-174) is the text.
   - "…, two links, after Become a tester" draws curly quotes around "Become a tester" in the hint. The table's straight ones are the text, as in the app's other copy.
   - The background renders `#FCF9F4`, and "Reading this page…" renders red-brown, as on every home render.
   - "Home - Play test invitation at the end of the list (variant, not taken)" shows the floating Save button over the invitation's words. That is one reason the variant was not taken. Build nothing from it.

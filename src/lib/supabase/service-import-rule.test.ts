@@ -54,9 +54,11 @@ const SPELLINGS: [name: string, file: string, source: string][] = [
 ];
 
 describe("the service-key client", () => {
+  // The first case starts ESLint, which a busy machine stretches past the
+  // usual limit of five seconds (USE-158).
   it.each(SPELLINGS)("cannot be loaded outside the worker through %s", async (_name, file, source) => {
     expect(await violations(file, source)).toEqual(["restricted"]);
-  });
+  }, 60_000);
 
   it.each([
     ["a named re-export", "src/lib/supabase/index.ts", `export { createServiceClient } from "./service";`],
