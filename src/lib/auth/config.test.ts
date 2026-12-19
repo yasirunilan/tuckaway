@@ -233,6 +233,12 @@ describe("sign-in settings in supabase/config.toml", () => {
     expect(Number(section("auth.rate_limit").sign_in_sign_ups)).toBe(30);
   });
 
+  // USE-123, decision 167. The service's default, which the hosted project
+  // also gets, from `pnpm hosted:auth` (scripts/hosted-auth.test.ts).
+  it("keeps the local token-refresh limit at the service's default, 150 (threat 253)", () => {
+    expect(Number(section("auth.rate_limit").token_refresh)).toBe(150);
+  });
+
   // USE-103: the CAPTCHA would send every test's code request to Cloudflare.
   // The hosted project's is set in its dashboard only.
   it("keeps the sign-in service's CAPTCHA off on the local stack", () => {
