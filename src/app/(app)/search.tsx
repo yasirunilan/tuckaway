@@ -163,6 +163,12 @@ type SearchAreaProps = {
   initial?: SearchState;
   /** Shown under the box whatever is below it, so it does not move while a query is typed: the paused notice (USE-38). */
   notice?: ReactNode;
+  /**
+   * Shown after the notices while the box is empty, and hidden, never
+   * unmounted, while it holds a query, so it comes back as it was: the
+   * invitation to the Play test (USE-174).
+   */
+  invitation?: ReactNode;
 };
 
 /**
@@ -170,7 +176,7 @@ type SearchAreaProps = {
  * results in its place. The content is not unmounted by typing: whatever was
  * on screen stays, at full strength, until its replacement arrives.
  */
-export function SearchArea({ owner, now, timeZone, children, initial, notice }: SearchAreaProps) {
+export function SearchArea({ owner, now, timeZone, children, initial, notice, invitation }: SearchAreaProps) {
   const search = useSearch(owner, initial);
   const { state, clear } = search;
   const box = useRef<HTMLInputElement>(null);
@@ -273,6 +279,7 @@ export function SearchArea({ owner, now, timeZone, children, initial, notice }: 
 
       <DeletedLine owner={owner} className="px-4 pt-3 md:px-0" />
       {notice}
+      {invitation ? <div hidden={hasText}>{invitation}</div> : null}
 
       {/* Written once each time a search settles. Never the query, never while typing. */}
       <p role="status" className="sr-only">

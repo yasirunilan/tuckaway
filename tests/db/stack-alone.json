@@ -20,6 +20,7 @@
   "tests/db/link.test.ts": "runs the worker, which claims from both queues",
   "tests/db/lock-order.test.ts": "claims from both queues and takes the claim lock",
   "tests/db/orphan-files.test.ts": "lists every account with an old unconfirmed upload, and runs the sweep and the worker",
+  "tests/db/play-test-before-push.test.ts": "renames the Play test record's column in the settings table, to stand in for a database without USE-174's migration; another run's tests that name the column or list the table's grants would meet that",
   "tests/db/queue.test.ts": "claims from the job queue",
   "tests/db/release.test.ts": "claims from the job queue and runs the worker, which claims from both queues",
   "tests/db/request-limits.test.ts": "times one account's requests while another account's count is held",
