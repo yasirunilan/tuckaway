@@ -277,13 +277,52 @@ Steps 1 to 4 need no Google Play account.
    **Bubblewrap 1.28.1 sets `enableNotifications` to `true` by default,** and that adds the `POST_NOTIFICATIONS` permission to the app (threat 195). It did on the owner's run on 20 December 2026 (USE-74). If the file says `true`, change it to `false`, and change any other value that differs from the example to the example's (on that run, the two divider colours too). Then run `bubblewrap update --skipVersionUpgrade` in the same folder. It makes the Android project again from the file, without raising the version code.
 2. **Keep the key.** Put the keystore file and both passwords in your password manager, and one copy offline. Read the key's SHA-256 fingerprint with `keytool -list -v -keystore android.keystore -alias android`. The fingerprint is public; the key and passwords are not.
 3. **Publish the fingerprint.** On Vercel, set `ANDROID_APP_PACKAGE` and `ANDROID_APP_SHA256` (the upload key's fingerprint) for Production, and redeploy. `https://<app>/.well-known/assetlinks.json` then shows them. Check Google's view of it: `https://digitalassetlinks.googleapis.com/v1/statements:list?source.web.site=https://<app>&relation=delegate_permission/common.handle_all_urls`.
-4. **Install it from your computer and check it.** Run `bubblewrap build` and type the passwords when asked. Install `app-release-signed.apk` with `bubblewrap install` or `adb install`. Run the phone checks in USE-74 and record them there. If the app shows Chrome's address bar, the fingerprint or package on Vercel does not match the app.
+4. **Install it from your computer and check it.** Run `bubblewrap build` and type the passwords when asked.
+
+   **Before you install it, check its permissions** (threat 195). Use `aapt2` from the build tools Bubblewrap downloaded: it is under `build-tools/<version>/` in the Android SDK folder that `androidSdkPath` names in `~/.bubblewrap/config.json`. Give its full path.
+   - The APK: `aapt2 dump permissions app-release-signed.apk` and `aapt2 dump xmltree --file AndroidManifest.xml app-release-signed.apk`.
+   - The AAB, in a new empty folder: `unzip -j <project folder>/app-release-bundle.aab base/manifest/AndroidManifest.xml base/resources.pb`, then `zip proto.apk AndroidManifest.xml resources.pb`, then the same two commands on `proto.apk`.
+
+   Each must show one declared permission and one used permission, both `<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`. The declaration's `protectionLevel` must be signature (value 2). There must be no other `uses-permission` or `uses-permission-sdk-23`. If anything else is there, don't install or upload the build: read threat 195 first.
+
+   **What a passing build prints.** The first build (version 1, 20 December 2026, package `com.usetuckaway.app`; a copy with another package shows its own) printed these lines, with either build-tools version's `aapt2`; QA's comment eceb00fe on USE-74 has the whole output. `dump permissions`, the same for the APK and `proto.apk`:
+
+   ```
+   package: com.usetuckaway.app
+   permission: com.usetuckaway.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION
+   uses-permission: name='com.usetuckaway.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'
+   ```
+
+   The permission lines of the APK's `dump xmltree`:
+
+   ```
+         E: permission (line=43)
+           A: http://schemas.android.com/apk/res/android:name(0x01010003)="com.usetuckaway.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" (Raw: "com.usetuckaway.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
+           A: http://schemas.android.com/apk/res/android:protectionLevel(0x01010009)=0x00000002
+         E: uses-permission (line=47)
+           A: http://schemas.android.com/apk/res/android:name(0x01010003)="com.usetuckaway.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" (Raw: "com.usetuckaway.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
+   ```
+
+   The same lines of `proto.apk`'s. It is decoded from Google's own format, so the same manifest prints differently, with `(Raw: …)` and whitespace lines:
+
+   ```
+         E: permission (line=43)
+           A: http://schemas.android.com/apk/res/android:name(0x01010003)="com.usetuckaway.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" (Raw: "com.usetuckaway.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
+           A: http://schemas.android.com/apk/res/android:protectionLevel(0x01010009)=0x00000002 (Raw: "signature")
+         T: '\n\n    '
+         E: uses-permission (line=47)
+           A: http://schemas.android.com/apk/res/android:name(0x01010003)="com.usetuckaway.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" (Raw: "com.usetuckaway.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
+   ```
+
+   Compare a new APK with the APK's lines, and a new AAB with `proto.apk`'s. Each tree must have exactly one `E: permission` and one `E: uses-permission`. The `(line=N)` numbers, and resource ids elsewhere in the tree, can change between builds without meaning anything: the check is about the permission lines. Only the tree shows the protection level, as `protectionLevel(0x01010009)=0x00000002`, which `proto.apk`'s tree also spells `(Raw: "signature")`.
+
+   Then install `app-release-signed.apk` with `bubblewrap install` or `adb install`. Run the phone checks in USE-74 and record them there. If the app shows Chrome's address bar, the fingerprint or package on Vercel does not match the app.
 5. **On Google Play** (needs the developer account): create the app ("Tuckaway", Free), open Internal testing, upload `app-release-bundle.aab`, and accept the Google-generated app-signing key. **Turn off automatic protection for this release** before you roll it out: while you prepare the release, click the information button next to automatic protection and choose "Turn off protection for this release" (the owner's decision of 20 December 2026, decision 181). Play Console has no switch for the whole app, and every upload gets automatic protection again, so do this for every release, on every track. With it on, Google adds its own installer check to the app's code, and threat 195 and the Data safety answers assume it adds nothing. Internal testing needs no Data safety form. The closed-test release does: see "Google Play's Data safety form (USE-111)" below.
 
    **After the first release exists,** open the Automatic protection settings page: Test and release > App integrity, then scroll down to Automatic protection ("Protected with Play" links to it too). If "Share app telemetry with Google" is there, turn it off. Record on USE-74 what the page showed and what you changed. Google doesn't say whether that switch starts on, and the page may show it only once a release exists.
 6. **Add Play's fingerprint.** Copy the app-signing key's SHA-256 from Play Console's app signing page, add it to `ANDROID_APP_SHA256` after the upload key's, separated by a comma, and redeploy. Do this before installing from Play, or the address bar shows.
 7. **Install from Play.** Add your Google account to the internal testers and open the opt-in link on the phone. Uninstall the build from step 4 first: it carries another signature, so Play cannot update it. Your session survives, because it lives in Chrome. Run the phone checks again. Once the Play app works, remove the app installed from Chrome, or the share sheet shows Tuckaway twice.
-8. **Later updates.** Web changes need nothing. Rebuild the Android app (`bubblewrap update`, which raises the version code, then `bubblewrap build`, then upload to the same track) only when the name, icons, colours or share target change, when Google Play's yearly target-API rule moves (each 31 August; upgrade Bubblewrap first), or for a security release of Bubblewrap's Android library. Each upload gets automatic protection again: turn it off for that release before you roll it out, as in step 5. A new kind of file in the share target, or any wrapper feature turned on, changes the Data safety answers: update the form first (see "Changes that need the Data safety form updated first").
+8. **Later updates.** Web changes need nothing. Rebuild the Android app (`bubblewrap update`, which raises the version code, then `bubblewrap build`, then check its permissions as in step 4 before you upload it to the same track) only when the name, icons, colours or share target change, when Google Play's yearly target-API rule moves (each 31 August; upgrade Bubblewrap first), or for a security release of Bubblewrap's Android library. Each upload gets automatic protection again: turn it off for that release before you roll it out, as in step 5. A new kind of file in the share target, or any wrapper feature turned on, changes the Data safety answers: update the form first (see "Changes that need the Data safety form updated first").
 
 ### Google Play's Data safety form (USE-111)
 
@@ -416,7 +455,7 @@ Before any of these reaches Production, read the answers above again, and update
 - **A database change lets a search's values reach a log:** any role's `statement_timeout` raised to 10 seconds or more (`anon`, `authenticated`, `authenticator`, or a new role the database API uses); a direct database connection that carries a query's fingerprints or vector (direct connections have the database's 120-second default); or statement logging turned on, or values logged with errors. Revisit In-app search history's "ephemeral" answer and threat 66 first.
 - **The app starts keeping something new about a person or device:** a location; file names; a phone number; a push subscription, from web push or Bubblewrap's `enableNotifications`; or new kinds of shared files, if the share target's `accept` list gains video, audio or documents.
 - **A release goes out with automatic protection on** (decision 181). Make threat 195's check on the app Google delivers, add to the privacy policy's Google row that Google Play checks the copy came from Google Play, and check the telemetry switch (step 5).
-- **A feature of the Android wrapper is turned on:** an entry in `features` of `twa-manifest.json`, such as Play Billing or location delegation, or `fallbackType` `webview`. Threat 195 keeps all of them off today. Work out what the feature collects or shares before the build that carries it is uploaded.
+- **A feature of the Android wrapper is turned on:** an entry in `features` of `twa-manifest.json`, such as Play Billing or location delegation, or `fallbackType` `webview`. Threat 195 keeps all of them off today. Work out what the feature collects or shares before the build that carries it is uploaded. The same goes for a build whose permission check (step 4) finds anything other than the AndroidX permission: a permission isn't a data type, but `AD_ID` would change the Advertising ID answer, and a location permission would change Location.
 - **The app emails people about anything other than signing in and security.** Email address gains Developer communications.
 - **Deletion changes:** a new way to delete, a new address for the public page, or a change to what is kept or for how long.
 
@@ -444,7 +483,7 @@ The owner enters the answers and QA checks them. Fill the form in and save it as
   ```
 
   Expected: `log_statement` is `ddl` or `none`; `log_min_duration_statement` is `-1`; `log_parameter_max_length_on_error` is `0`; `auto_explain.log_min_duration` is `10000`; `pgaudit.log` is `none`. No role has a `statement_timeout` of 10 seconds or more: on 20 December 2026, `anon` had `3s`, `authenticated` and `authenticator` `8s`, and `service_role` none of its own. Anything else: revisit search's "processed ephemerally" answer and threat 66 before Submit.
-- The build sent to the closed test: threat 195's check of its merged manifest is recorded on USE-74, with no advertising ID permission (`com.google.android.gms.permission.AD_ID`), and Play Console shows automatic protection turned off for its release.
+- The bundle sent to the closed test passed threat 195's permission check (step 4): its only permission is the app's own `<package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`, so there is no advertising ID permission (`com.google.android.gms.permission.AD_ID`). The first build's check is recorded on USE-74 (comment c9ff4e91, which gives the bundle's SHA-256): if that is the bundle uploaded, the record covers it, and a rebuilt bundle is checked again. Play Console shows automatic protection turned off for its release.
 - App content's other answers match (above).
 
 **Then:**
