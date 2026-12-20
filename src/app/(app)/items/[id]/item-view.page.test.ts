@@ -35,6 +35,7 @@ function detail(change: Partial<ItemDetail> = {}): ItemDetail {
     id: ID,
     kind: "note",
     status: "pending",
+    readFailure: null,
     createdAt: "2026-11-12T14:05:09.000000Z",
     skipAi: false,
     title: "A made-up note",
@@ -151,7 +152,91 @@ describe('"Check now" on a pending item', () => {
     await network.answer(reply({ owner: OWNER, item: detail({ status: "failed" }) }));
     expect(button.isConnected).toBe(false);
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Try again to read this note" }));
-    expect(status.textContent).toBe("Couldn't read this note");
+    expect(status.textContent).toBe("Note couldn't be read");
+  });
+
+  // USE-207, docs/DESIGN.md section 7: with no Try again, focus goes to the
+  // status line and paragraph, read once, and nothing is said.
+  it.each([
+    ["failed for good", { status: "failed", readFailure: "cannot" }],
+    ["failed, marked don't analyze", { status: "failed", skipAi: true }],
+  ] as const)("%s: Check now is gone, focus is on the status line and paragraph, and nothing is said", async (_name, change) => {
+    const { network, button, status } = await pressCheckNow();
+    await network.answer(reply({ owner: OWNER, item: detail(change) }));
+    expect(button.isConnected).toBe(false);
+    expect(screen.queryByRole("button", { name: /Try again/ })).toBeNull();
+    const focused = document.activeElement as HTMLElement;
+    expect(focused.tagName).toBe("DIV");
+    expect(focused.getAttribute("tabindex")).toBe("-1");
+    expect(focused.textContent).toMatch(/^Note couldn't be readThe note is saved, but /);
+    expect(status.textContent).toBe("");
+  });
+
+  it("failed with a value the page doesn't know: read as none, so focus is on Try again", async () => {
+    const { network, status } = await pressCheckNow();
+    await network.answer(reply({ owner: OWNER, item: { ...detail({ status: "failed" }), readFailure: "made_up_value" } }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Try again to read this note" }));
+    expect(status.textContent).toBe("Note couldn't be read");
+  });
+});
+
+// USE-207: the answers to "Try again" about the item itself are calm; a
+// press that failed is still red.
+describe('"Try again" on a failed item', () => {
+  const answered = (body: unknown, status: number) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+  async function pressTryAgain(change: Partial<ItemDetail> = {}) {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const network = heldFetch();
+    const { status } = draw(detail({ kind: "link", url: "https://example.com/", status: "failed", ...change }));
+    const button = screen.getByRole("button", { name: "Try again to read this page" });
+    button.focus();
+    await user.keyboard("{Enter}");
+    return { user, network, button, status };
+  }
+
+  it("not_retryable: the line takes the button's place, has focus, and is calm", async () => {
+    const { network, button } = await pressTryAgain();
+    await network.answer(answered({ error: "not_retryable" }, 409));
+    expect(button.isConnected).toBe(false);
+    const line = screen.getByText("This can't be read, and trying again won't help. What you saved is still here.");
+    expect(document.activeElement).toBe(line.closest('div[tabindex="-1"]'));
+    expect(line.closest("p")?.className).toBe("flex items-start gap-2 text-body-sm text-muted");
+    expect(line.closest("p")?.innerHTML).toContain('d="M10 9.5v4"');
+    // Nothing in the failed block is red; Delete item, further down, is.
+    expect(screen.getByText("Page couldn't be read").closest("section")?.querySelector(".text-danger")).toBeNull();
+  });
+
+  it("retry_limit: the line under the button, through the alert region, with the pause circle and no red", async () => {
+    const { network, button } = await pressTryAgain({ readFailure: "unreachable" });
+    await network.answer(answered({ error: "retry_limit" }, 429));
+    expect(button.isConnected).toBe(true);
+    const line = screen.getByText("This has been tried as often as allowed for now. Try again in 24 hours.");
+    expect(line.closest('[role="alert"]')).toBeTruthy();
+    expect(line.closest("p")?.className).toBe("flex items-start gap-2 text-label text-foreground");
+    expect(line.closest("p")?.querySelector("svg")?.getAttribute("class")).toContain("text-pending");
+    // Nothing in the failed block is red; Delete item, further down, is.
+    expect(screen.getByText("Page couldn't be read").closest("section")?.querySelector(".text-danger")).toBeNull();
+  });
+
+  it("no answer: Couldn't start, still in red, as a failed press", async () => {
+    const { network } = await pressTryAgain();
+    await network.answer(answered({}, 500));
+    const line = screen.getByText("Couldn't start. Check your connection and try again.");
+    expect(line.closest("p")?.className).toContain("text-danger");
+  });
+
+  it("ready, and the read finds it failed for good: no button, focus on the status line and paragraph, nothing said", async () => {
+    const { network, button, status } = await pressTryAgain();
+    await network.answer(reply({ result: "ready", owner: OWNER }));
+    await network.answer(reply({ owner: OWNER, item: detail({ kind: "link", url: "https://example.com/", status: "failed", readFailure: "not_found" }) }));
+    expect(button.isConnected).toBe(false);
+    const focused = document.activeElement as HTMLElement;
+    expect(focused.getAttribute("tabindex")).toBe("-1");
+    expect(focused.textContent).toBe(
+      "Page couldn't be readThe link is saved, but the site says the page doesn't exist. There is no summary, tags or page text. Trying again won't help.",
+    );
+    expect(status.textContent).toBe("");
   });
 });
 
@@ -1063,7 +1148,20 @@ describe('"Analyze this" on a ready item marked don\'t analyze', () => {
     await network.answer(reply({ result: "failed", owner: OWNER }));
     await network.answer(reply({ owner: OWNER, item: detail({ status: "failed" }) }));
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Try again to read this note" }));
-    expect(status.textContent).toBe("Couldn't read this note");
+    expect(status.textContent).toBe("Note couldn't be read");
+  });
+
+  // USE-207: an item marked "don't analyze" has no Try again, so focus goes
+  // to the status line and paragraph, in place of the title (USE-33), and the reason is heard.
+  it("failed and still marked don't analyze: focus on the status line and paragraph, nothing said", async () => {
+    const { network, status } = await pressAnalyze();
+    await network.answer(reply({ result: "failed", owner: OWNER }));
+    await network.answer(reply({ owner: OWNER, item: notAnalyzed({ status: "failed" }) }));
+    const focused = document.activeElement as HTMLElement;
+    expect(focused.getAttribute("tabindex")).toBe("-1");
+    expect(focused.textContent).toMatch(/^Note couldn't be readThe note is saved, but it couldn't be read\./);
+    expect(document.activeElement).not.toBe(screen.getByRole("heading", { level: 1 }));
+    expect(status.textContent).toBe("");
   });
 
   it("setting_on: Not started. and the paused sentence in place of the sending line and the button, with focus on it and nothing in the alert", async () => {

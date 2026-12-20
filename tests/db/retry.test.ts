@@ -58,22 +58,11 @@ const HOST = "tuckaway.example";
 const SITE = `https://${HOST}`;
 const ACCOUNT = "x-tuckaway-account";
 const RACES = 50;
-// The eleven failures that depend only on the stored file or address.
-const PERMANENT = [
-  "file_missing",
-  "file_too_large",
-  "not_an_image",
-  "too_many_pixels",
-  "file_outside_folder",
-  "missing_file",
-  "missing_url",
-  "invalid_url",
-  "scheme_not_allowed",
-  "credentials_not_allowed",
-  "port_not_allowed",
-];
-// Failures that can pass. blocked_address depends on DNS.
-const PASSING = ["blocked_address", "dns_failed", "timeout", "http_status", "timed_out", "ai_error", "internal"];
+// Why a failed item couldn't be read (USE-207). Since then the item's own
+// value decides, not the job queue's codes: these four can't change on
+// another try, and the other value and none can.
+const FINAL = ["refused", "not_found", "not_a_page", "cannot"] as const;
+const PASSING = ["unreachable", null] as const;
 
 type User = TestUser & { jar: Jar; name: string };
 // A is the owner and, in the cross-account tests, the attacker. B is the victim. C is another account waiting in the queue.
@@ -149,12 +138,13 @@ async function seed(name: string): Promise<User> {
 // ---------------------------------------------------------------------------
 
 type Kind = "note" | "link" | "image";
-type FailedOptions = { kind?: Kind; error?: string | null; skipAi?: boolean; jobs?: number; jobAgeHours?: number };
+type FailedOptions = { kind?: Kind; error?: string | null; readFailure?: string | null; skipAi?: boolean; jobs?: number; jobAgeHours?: number };
 
 /**
  * A failed item and its failed job history, written directly so that no job
  * is ever due. Saved with "don't analyze" first, which queues nothing, then
- * turned into what a worker leaves behind when reading failed.
+ * turned into what a worker leaves behind when reading failed: `readFailure`
+ * is the value `fail_job` would have kept, none unless given (USE-207).
  */
 async function failedItem(user: TestUser, options: FailedOptions = {}): Promise<string> {
   const kind = options.kind ?? "note";
@@ -163,7 +153,7 @@ async function failedItem(user: TestUser, options: FailedOptions = {}): Promise<
   // Sealed with the account's own key, as the app saves it (USE-143).
   const inserted = await admin.from("items").insert(await sealedItem({ id, user_id: user.id, kind, skip_ai: true, ...payload }));
   if (inserted.error) throw new Error(`failed item: ${inserted.error.message}`);
-  const failed = await admin.from("items").update({ status: "failed", skip_ai: options.skipAi ?? false }).eq("id", id).eq("user_id", user.id);
+  const failed = await admin.from("items").update({ status: "failed", skip_ai: options.skipAi ?? false, read_failure: options.readFailure ?? null }).eq("id", id).eq("user_id", user.id);
   if (failed.error) throw new Error(`failed item: ${failed.error.message}`);
   const count = options.jobs ?? 1;
   for (let index = 0; index < count; index++) {
@@ -222,6 +212,12 @@ async function jobsOf(itemId: string, order: "created_at" | "status" = "created_
   const { data, error } = await admin.from("jobs").select("*").eq("item_id", itemId).order(order).order("id");
   if (error) throw new Error(`jobs: ${error.message}`);
   return data as JobRow[];
+}
+
+async function readFailureOf(itemId: string): Promise<string | null> {
+  const { data, error } = await admin.from("items").select("read_failure").eq("id", itemId).single();
+  if (error) throw new Error(`read failure: ${error.message}`);
+  return data.read_failure;
 }
 
 async function statusOf(itemId: string): Promise<string | null> {
@@ -357,36 +353,38 @@ describe("retry_item: what it does with each state", () => {
     await removeItem(a, itemId);
   });
 
-  it.each(PERMANENT)("answers not_retryable when the last failure was %s, and writes nothing", async (code) => {
-    const itemId = await failedItem(a, { error: code, kind: code.startsWith("file") || code.includes("image") || code.includes("pixels") ? "image" : "link" });
+  // The snapshot holds the item's row, so the value is kept as it was.
+  it.each(FINAL)("answers not_retryable for an item whose value is %s, and writes and counts nothing", async (value) => {
+    const itemId = await failedItem(a, { readFailure: value, kind: value === "cannot" ? "image" : "link" });
     const before = await snapshot(a);
     expect(await retry(a, itemId)).toBe("not_retryable");
     expect(await snapshot(a)).toBe(before);
+    expect(await readFailureOf(itemId)).toBe(value);
     await removeItem(a, itemId);
   });
 
-  it.each([...PASSING, null])("queues an item whose last failure was %s", async (code) => {
-    const itemId = await failedItem(a, { error: code, kind: "link" });
+  it.each(PASSING)("queues an item whose value is %s, and the waiting item has none", async (value) => {
+    const itemId = await failedItem(a, { readFailure: value, kind: "link" });
     await heldQueue(async () => {
       expect(await retry(a, itemId)).toBe("queued");
       expect(await jobsOf(itemId)).toHaveLength(2);
+      expect(await statusOf(itemId)).toBe("pending");
+      expect(await readFailureOf(itemId)).toBeNull();
     });
     await removeItem(a, itemId);
   });
 
-  it("decides by the newest job's failure only", async () => {
-    // Permanent once, then a passing failure after: the newest says it may work.
-    const passingLast = await failedItem(a, { kind: "link", error: "not_an_image" });
-    await admin.from("jobs").insert({ user_id: a.id, item_id: passingLast, kind: "enrich", status: "failed", attempts: 3, last_error: "dns_failed" });
-    // A passing failure once, then a permanent one.
-    const permanentLast = await failedItem(a, { kind: "link", error: "dns_failed" });
-    await admin.from("jobs").insert({ user_id: a.id, item_id: permanentLast, kind: "enrich", status: "failed", attempts: 3, last_error: "invalid_url" });
+  it("decides by the item's value, never by a job's code (USE-207)", async () => {
+    // The newest job's code was final before USE-207, but the item has no value: queued.
+    const finalCode = await failedItem(a, { kind: "link", error: "invalid_url" });
+    // The newest job's code could pass, but the item's value is final: refused.
+    const finalValue = await failedItem(a, { kind: "link", error: "dns_failed", readFailure: "not_found" });
     await heldQueue(async () => {
-      expect(await retry(a, passingLast)).toBe("queued");
-      expect(await retry(a, permanentLast)).toBe("not_retryable");
+      expect(await retry(a, finalCode)).toBe("queued");
+      expect(await retry(a, finalValue)).toBe("not_retryable");
     });
-    await removeItem(a, passingLast);
-    await removeItem(a, permanentLast);
+    await removeItem(a, finalCode);
+    await removeItem(a, finalValue);
   });
 
   it("answers not_found for a null id and for an id that never existed", async () => {
@@ -724,7 +722,7 @@ describe("cross-account: A never reaches B's item", () => {
   });
 
   it("through the route: refusals keep their codes and fixed words", async () => {
-    const permanent = await failedItem(a, { kind: "image", error: "not_an_image" });
+    const permanent = await failedItem(a, { kind: "image", error: "not_an_image", readFailure: "cannot" });
     const limited = await failedItem(a, { jobs: 4 });
     const notRetryable = await ask(a, permanent);
     expect(notRetryable.status).toBe(409);

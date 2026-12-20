@@ -33,6 +33,7 @@ function detail(change: Partial<ItemDetail> = {}): ItemDetail {
     id: ID,
     kind: "link",
     status: "ready",
+    readFailure: null,
     createdAt: "2026-11-12T14:05:09.000000Z",
     skipAi: false,
     title: "A title",

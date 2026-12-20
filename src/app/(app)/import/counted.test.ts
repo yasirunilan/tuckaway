@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ImportRecord } from "@/lib/import/manifest";
 import type { Counts, Match } from "@/lib/import/state";
 
-import { headingOf, leaveText, Paragraph, Reading } from "./batch-view";
+import { allReadText, headingOf, leaveText, Paragraph, Reading } from "./batch-view";
 import { Rechosen, savedOf } from "./import-screen";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh() {}, push() {} }) }));
@@ -62,19 +62,57 @@ describe("the Reading block once none wait", () => {
   const read = (ready: number, failed: number) =>
     renderToStaticMarkup(createElement(Reading, { skipAi: false, saved: ready + failed, reading: { pending: 0, ready, failed }, pause: null }));
 
-  it("says 'The 1 image is read.' for one and 'All 2 are read.' for two", () => {
+  it("says 'The 1 image is read.' for one and 'All 2 are read.' for two, when all were read", () => {
     expect(read(1, 0)).toContain(">The 1 image is read.</p>");
-    expect(read(0, 1)).toContain(">The 1 image is read.</p>");
-    expect(read(1, 1)).toContain(">All 2 are read.</p>");
+    expect(read(2, 0)).toContain(">All 2 are read.</p>");
+    expect(read(1000, 0)).toContain(">All 1,000 are read.</p>");
     expect(read(1, 0)).not.toContain("All 1");
+  });
+
+  // USE-207: an image that couldn't be read is saved, never counted as read.
+  it("says reading is done and the ones not read are in the list: 'The 1 image not read', 'The 3 not read'", () => {
+    expect(read(0, 1)).toContain(">Reading is done. The 1 image not read is saved in your list.</p>");
+    expect(read(5, 1)).toContain(">Reading is done. The 1 image not read is saved in your list.</p>");
+    expect(read(1, 3)).toContain(">Reading is done. The 3 not read are saved in your list.</p>");
+    expect(read(0, 1000)).toContain(">Reading is done. The 1,000 not read are saved in your list.</p>");
+    expect(read(1, 1)).not.toContain("are read.");
+    expect(allReadText(1, 1)).toBe("Reading is done. The 1 image not read is saved in your list.");
   });
 
   // The announcement is made inside the page's check loop, which only a
   // browser runs, so the source is read: it must use the same words.
   it("announces with the same words as the line on screen", () => {
     const source = readFileSync(fileURLToPath(new URL("./batch-view.tsx", import.meta.url)), "utf8");
-    expect(source).toContain("announce(allReadText(result.counts.ready + result.counts.failed));");
+    expect(source).toContain("announce(allReadText(result.counts.ready, result.counts.failed));");
+    expect(source).toContain("allReadText(reading?.ready ?? 0, reading?.failed ?? 0)");
     expect(source).not.toContain("announce(`All ");
+  });
+});
+
+// USE-207: the count of images saved but not read follows the row rule.
+describe("the Not read count", () => {
+  const counts = (failed: number) =>
+    renderToStaticMarkup(createElement(Reading, { skipAi: false, saved: 4 + failed, reading: { pending: 1, ready: 3, failed }, pause: null }));
+
+  it("is labelled Not read, in the foreground, with the info icon after the number above zero, and never red", () => {
+    const html = counts(3);
+    expect(html).toContain("Not read");
+    expect(html).not.toMatch(/Couldn&#x27;t read|Failed|text-danger/);
+    // The number, then the info icon in `muted`; the error icon never.
+    expect(html).toMatch(/<dd class="[^"]*text-foreground[^"]*">3<svg[^>]*class="shrink-0 text-muted"[^>]*>[\s\S]*?d="M10 9\.5v4"/);
+    expect(html).not.toContain('d="M10 6.5v4"');
+  });
+
+  it("has no icon at zero", () => {
+    const html = counts(0);
+    expect(html).toContain("Not read");
+    expect(html).not.toContain('d="M10 9.5v4"');
+  });
+
+  it("keeps the order Read, Waiting, Not read", () => {
+    const html = counts(2);
+    expect(html.indexOf(">Read<")).toBeLessThan(html.indexOf(">Waiting<"));
+    expect(html.indexOf(">Waiting<")).toBeLessThan(html.indexOf(">Not read<"));
   });
 });
 

@@ -3,7 +3,10 @@ const CODE = /^[a-z_]{1,40}$/;
 
 /**
  * Codes raised by the worker itself. Enrichers may add their own fixed codes:
- * the link enricher passes on the page fetcher's failure reasons.
+ * the link enricher passes on the page fetcher's failure reasons. The database
+ * sorts the code of an item's final failure into the few fixed values the
+ * page shows (`private.read_failure`, USE-207), so a new code here or in the
+ * fetcher needs its place there too, or the item shows the general words.
  */
 export type WorkerErrorCode =
   | "ai_error"
@@ -14,6 +17,8 @@ export type WorkerErrorCode =
   | "ai_ceiling_import"
   | "ai_ceiling_unknown"
   | "account_key"
+  // The job ran out of its own time on Tuckaway's side. The fetcher's
+  // deadline for a page is its own code, `page_timeout` (USE-207).
   | "timeout"
   | "internal"
   | "item_missing"

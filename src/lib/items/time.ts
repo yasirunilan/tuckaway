@@ -37,3 +37,12 @@ export function relativeTime(createdAt: string, now: number, timeZone?: string):
   const text = `${date.day} ${MONTHS[date.month - 1]}`;
   return date.year === dateParts(now, timeZone).year ? text : `${text} ${date.year}`;
 }
+
+/**
+ * `relativeTime`'s words inside a sentence, as in "Saved just now" or "Saved
+ * yesterday" (USE-207): its two answers that start with a capital letter,
+ * lower-cased. Numbers and months are kept as they are.
+ */
+export function midSentence(words: string): string {
+  return words === "Just now" || words === "Yesterday" ? words.toLowerCase() : words;
+}

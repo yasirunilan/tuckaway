@@ -232,7 +232,7 @@ describe("the real transport against a hostile server", () => {
     });
     const started = Date.now();
     const result = await fetcher(() => port, { totalTimeoutMs: 300 })("https://example.com/drip");
-    expect(result).toEqual({ ok: false, reason: "timeout", retryable: true });
+    expect(result).toEqual({ ok: false, reason: "page_timeout", retryable: true });
     expect(Date.now() - started).toBeLessThan(2000);
   });
 

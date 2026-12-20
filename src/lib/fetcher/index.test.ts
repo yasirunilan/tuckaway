@@ -478,32 +478,56 @@ describe("fetchPage, caps and content types", () => {
     expect(await fetchPage("http://example.com/")).toMatchObject({ ok: false, reason: "unsupported_encoding" });
   });
 
+  // USE-207, decision 185: each status the fetcher neither reads nor follows
+  // is sorted into one of four fixed reasons, with today's retryable flag.
   it.each([
-    [404, false],
-    [403, false],
-    [410, false],
-    [300, false],
-    [304, false],
-    [408, true],
-    [425, true],
-    [429, true],
-    [500, true],
-    [503, true],
-    [599, true],
+    // The site said no.
+    [401, "http_refused", false],
+    [403, "http_refused", false],
+    [407, "http_refused", false],
+    [451, "http_refused", false],
+    // Nothing is there.
+    [404, "http_not_found", false],
+    [410, "http_not_found", false],
+    // Busy, or failed itself: the queue tries again later.
+    [408, "http_unavailable", true],
+    [425, "http_unavailable", true],
+    [429, "http_unavailable", true],
+    [500, "http_unavailable", true],
+    [503, "http_unavailable", true],
+    [599, "http_unavailable", true],
+    // Any other answer. Most are a site turning readers away; none says to come back.
+    [400, "http_other", false],
+    [402, "http_other", false],
+    [405, "http_other", false],
+    [406, "http_other", false],
+    [418, "http_other", false],
+    [421, "http_other", false],
+    [300, "http_other", false],
+    [304, "http_other", false],
     // Not real statuses. Some sites answer robots with them; a retry will not help.
-    [600, false],
-    [999, false],
-    [101, false],
-    [0, false],
-  ])("reports status %i with retryable %s and does not read the body", async (status, retryable) => {
+    [101, "http_other", false],
+    [0, "http_other", false],
+    [600, "http_other", false],
+    [999, "http_other", false],
+  ] as const)("reports status %i as %s with retryable %s and does not read the body", async (status, reason, retryable) => {
     const { fetchPage, responses } = setup({ request: () => respond({ status, body: "<p>error page</p>" }) });
     expect(await fetchPage("http://example.com/")).toEqual({
       ok: false,
-      reason: "http_status",
+      reason,
       retryable,
       httpStatus: status,
     });
     expect(responses[0]).toMatchObject({ closed: true, pulled: 0 });
+  });
+
+  it("never puts the status number in the reason", async () => {
+    for (const status of [401, 403, 404, 410, 429, 503, 418, 999]) {
+      const { fetchPage } = setup({ request: () => respond({ status }) });
+      const result = await fetchPage("http://example.com/");
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.reason).not.toMatch(/\d/);
+    }
   });
 
   it.each(["gzip", "deflate", "br"])("reads an empty body that claims to be %s as an empty page", async (encoding) => {
@@ -587,7 +611,8 @@ describe("fetchPage, caps and content types", () => {
 });
 
 describe("fetchPage, the deadline", () => {
-  const timedOut = { ok: false, reason: "timeout", retryable: true };
+  // The fetcher's own deadline, named apart from the worker's `timeout` (USE-207).
+  const timedOut = { ok: false, reason: "page_timeout", retryable: true };
 
   it("gives up on a resolver that never answers", async () => {
     vi.useFakeTimers();
@@ -701,7 +726,7 @@ describe("fetchPage, a page that is slow to parse", () => {
   it("still honours the deadline while parsing, and returns soon after it", async () => {
     const { fetchPage } = setup({ request: slow, limits: { totalTimeoutMs: 300, maxParseMs: 60_000 } });
     const started = performance.now();
-    expect(await fetchPage("http://example.com/")).toEqual({ ok: false, reason: "timeout", retryable: true });
+    expect(await fetchPage("http://example.com/")).toEqual({ ok: false, reason: "page_timeout", retryable: true });
     // 300 ms deadline; the rest is allowance for a slow CI machine.
     expect(performance.now() - started).toBeLessThan(2500);
   }, 30_000);
@@ -859,13 +884,13 @@ describe("fetchPage, the caller's signal", () => {
     expect(await fetchPage("http://example.com/", { signal: controller.signal })).toEqual(aborted);
   });
 
-  it("still reports the fetcher's own deadline as timeout", async () => {
+  it("still reports the fetcher's own deadline as page_timeout", async () => {
     vi.useFakeTimers();
     const controller = new AbortController();
     const { fetchPage } = setup({ request: () => never });
     const pending = fetchPage("http://example.com/", { signal: controller.signal });
     await vi.advanceTimersByTimeAsync(FETCH_LIMITS.totalTimeoutMs);
-    expect(await pending).toEqual({ ok: false, reason: "timeout", retryable: true });
+    expect(await pending).toEqual({ ok: false, reason: "page_timeout", retryable: true });
     // An abort after the fact changes nothing.
     controller.abort();
   });

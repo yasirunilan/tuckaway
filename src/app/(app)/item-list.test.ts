@@ -113,7 +113,9 @@ describe("the home list, rendered", () => {
     expect(html).toContain("1 hour ago");
     expect(html).toContain("Not analyzed");
     expect(html).toContain("Reading this page…");
-    expect(html).toContain("Couldn&#x27;t read this image");
+    // A failed item reads as saved, with a quiet note (USE-207).
+    expect(html).toContain("Image couldn&#x27;t be read");
+    expect(html).toContain("Saved <time");
     expect(html).toContain("Recent");
     expectOnlyOwnMarkup(html);
   });

@@ -7,10 +7,19 @@ export type FetchFailureReason =
   | "dns_failed"
   | "too_many_redirects"
   | "bad_redirect"
-  | "timeout"
+  // The fetcher's own deadline. Named apart from the worker's `timeout`
+  // since USE-207, so the database can tell a site that never answered from
+  // a job that ran out of time on Tuckaway's side.
+  | "page_timeout"
   | "connection_failed"
   | "tls_failed"
-  | "http_status"
+  // A status the fetcher neither reads nor follows, sorted into four fixed
+  // codes (USE-207, decision 185). Until then one code, `http_status`, held
+  // them all, so older jobs still carry it.
+  | "http_refused"
+  | "http_not_found"
+  | "http_unavailable"
+  | "http_other"
   | "unsupported_content_type"
   | "unsupported_encoding"
   | "aborted";
@@ -35,7 +44,12 @@ export type FetchPageFailure = {
   ok: false;
   reason: FetchFailureReason;
   retryable: boolean;
-  /** Only for reason "http_status". */
+  /**
+   * The status itself, for the four `http_` reasons only, and only for the
+   * fetcher's own tests: callers pass on the reason and the flag, never this
+   * number, so it never reaches a log line, an error or the database
+   * (threat 30).
+   */
   httpStatus?: number;
 };
 

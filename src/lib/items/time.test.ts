@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { relativeTime } from "./time";
+import { midSentence, relativeTime } from "./time";
 
 const NOW = Date.parse("2026-12-05T12:00:00Z");
 const ago = (ms: number) => new Date(NOW - ms).toISOString();
@@ -48,5 +48,26 @@ describe("relativeTime", () => {
 
   it("gives nothing for a value that is not a time", () => {
     expect(relativeTime("<script>", NOW, "UTC")).toBe("");
+  });
+});
+
+describe("midSentence", () => {
+  it.each([
+    [0, "just now"],
+    [5 * MINUTE, "5 minutes ago"],
+    [HOUR, "1 hour ago"],
+    [DAY, "yesterday"],
+    [3 * DAY, "3 days ago"],
+    [23 * DAY, "12 Nov"],
+  ])("%i ms ago reads as Saved %s", (passed, text) => {
+    expect(midSentence(relativeTime(ago(passed), NOW, "UTC"))).toBe(text);
+  });
+
+  it("keeps the month's capital and the year", () => {
+    expect(midSentence(relativeTime("2025-11-12T10:00:00Z", NOW, "UTC"))).toBe("12 Nov 2025");
+  });
+
+  it("gives nothing for nothing", () => {
+    expect(midSentence("")).toBe("");
   });
 });

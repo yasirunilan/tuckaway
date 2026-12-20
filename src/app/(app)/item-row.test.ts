@@ -112,7 +112,7 @@ describe("a row whose saved content can't be read", () => {
     for (const status of ["failed", "pending", "ready"] as const) {
       const html = renderToStaticMarkup(createElement(ItemRow, { item: { ...carried, status, notAnalyzed: true }, now: NOW, timeZone: "UTC" }));
       expect(html).not.toContain("made-up");
-      expect(html).not.toMatch(/Couldn|Reading this|Not analyzed|<img/);
+      expect(html).not.toMatch(/Couldn|couldn&#x27;t be read|Saved|Reading this|Not analyzed|<img/);
       expect(html).toContain("This item can&#x27;t be shown");
     }
   });
@@ -126,5 +126,80 @@ describe("a row whose saved content can't be read", () => {
     const line = /<p class="([^"]*)"><a [^>]*><span class="sr-only">/.exec(html);
     expect(line?.[1].split(" ").sort()).toEqual(["font-medium", "text-body-sm", "text-muted"]);
     expect(html).not.toMatch(/font-serif|text-title|line-clamp/);
+  });
+});
+
+// docs/DESIGN.md "A link whose page can't be read (USE-207)", variant A: a
+// failed item is saved, so its row is a saved item's, with "Saved" and when,
+// then a quiet note. No red, no error icon, no button, the same for every
+// reason.
+describe("a row whose reading failed", () => {
+  const ERROR_ICON = 'd="M10 6.5v4"';
+  const INFO_ICON = 'd="M10 9.5v4"';
+  const draw = (change: Partial<ItemSource>, now = NOW, timeZone: string | undefined = "UTC") =>
+    renderToStaticMarkup(createElement(ItemRow, { item: toListItem(source({ status: "failed", ...change })), now, timeZone }));
+  /** The metadata line's text, its parts joined by the dots they carry. */
+  const metadata = (html: string) =>
+    /<p class="mt-1 overflow-hidden text-meta text-muted">([\s\S]*?)<\/p>/
+      .exec(html)![1]
+      .replace(/<[^>]*>/g, "")
+      .replace(/&#x27;/g, "'")
+      .replace(/·/g, " · ")
+      .replace(/\s+/g, " ")
+      .trim();
+
+  it.each([
+    ["link", { sourceUrl: "https://example.com/a" }, "example.com", "Page couldn't be read"],
+    ["image", { kind: "image" as const, sourceUrl: null }, "Image", "Image couldn't be read"],
+    ["note", { kind: "note" as const, sourceUrl: null, note: "n" }, "Note", "Note couldn't be read"],
+  ])("reads as a saved %s: its source, Saved and when, then the quiet note", (_kind, change, from, words) => {
+    const html = draw(change);
+    expect(metadata(html)).toBe(`· ${from} · Saved 1 hour ago · ${words}`);
+    expect(html).toContain('Saved <time dateTime="2026-12-05T11:00:00+00:00">1 hour ago</time>');
+    expect(html).toContain(INFO_ICON);
+    expect(html).not.toContain(ERROR_ICON);
+    expect(html).not.toMatch(/text-danger|text-pending|<button/);
+    expect(html).not.toMatch(/Couldn|Reading this|Not analyzed/);
+  });
+
+  it("puts only the time words in the time element, in the middle of the sentence", () => {
+    const at = "2026-12-05T11:00:00+00:00";
+    expect(draw({ createdAt: at }, Date.parse(at))).toContain(`Saved <time dateTime="${at}">just now</time>`);
+    expect(draw({ createdAt: at }, Date.parse(at) + 30 * 60 * 60_000)).toContain(`Saved <time dateTime="${at}">yesterday</time>`);
+    expect(draw({ createdAt: "2026-11-12T10:00:00Z" })).toContain('Saved <time dateTime="2026-11-12T10:00:00Z">12 Nov</time>');
+  });
+
+  it("says just Saved when the time can't be written", () => {
+    const html = draw({ createdAt: "not a time" });
+    expect(metadata(html)).toBe("· example.com · Saved · Page couldn't be read");
+    expect(html).not.toContain("<time");
+  });
+
+  it("keeps the title in the foreground, not muted as a waiting row's is", () => {
+    const html = draw({ title: "A made-up title" });
+    const line = /<p class="([^"]*)"><a [^>]*><span class="sr-only">Link: <\/span><bdi>A made-up title<\/bdi>/.exec(html);
+    expect(line?.[1].split(" ")).not.toContain("text-muted");
+  });
+
+  it("sits the note's icon and dot on its first line when its words wrap, and the other parts stay centred", () => {
+    const html = draw({});
+    const parts = [...html.matchAll(/<span class="(relative flex max-w-full min-w-0 [^"]*)">/g)].map((match) => match[1].split(" "));
+    expect(parts).toHaveLength(3);
+    expect(parts.slice(0, 2).every((classes) => classes.includes("items-center"))).toBe(true);
+    expect(parts[2]).toContain("items-start");
+    expect(parts[2]).not.toContain("items-center");
+    expect(html).toContain('class="shrink-0 mt-px"');
+  });
+
+  it("is the same row for every reason: rows carry no reason", () => {
+    const one = toListItem(source({ status: "failed" }));
+    expect(Object.keys(one)).not.toContain("readFailure");
+  });
+
+  it("leaves a waiting row as it was", () => {
+    const html = draw({ status: "pending" });
+    expect(metadata(html)).toBe("· Reading this page… · 1 hour ago");
+    expect(html).toContain("text-pending");
+    expect(html).not.toContain("Saved");
   });
 });

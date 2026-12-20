@@ -21,7 +21,7 @@ import { runWorker, type WorkerOptions } from "@/lib/worker/run";
 import { wrapAccountKey } from "../sealed";
 import { admin, createUserWithData, deleteUser, keyOf, sealedItem, type TestUser } from "./helpers";
 import { foundByWords, openedContent, openedFinalUrl, openedItemRow } from "./opened";
-import { getJob, getJobForItem, itemStatus, makeDue, snapshot, usageTotal } from "./queue-helpers";
+import { getJob, getJobForItem, itemReadFailure, itemStatus, makeDue, snapshot, usageTotal } from "./queue-helpers";
 
 // Saved links through the whole worker and the local database. The pages come
 // from a pretend web in memory, served through the real fetcher, and the
@@ -372,24 +372,30 @@ describe("a saved link whose page cannot be fetched", () => {
     expect((await foundByWords(b, url)).map((row) => row.id)).not.toContain(link.itemId);
   });
 
+  // The code is a fixed word with no status number in it, and the item keeps
+  // why it couldn't be read, as one of five fixed values (USE-207).
   it.each([
-    ["a missing page", { status: 404 }, "http_status"],
-    ["a file that is not a page", { contentType: "application/pdf", body: "%PDF-1.7" }, "unsupported_content_type"],
-    ["a bad certificate", { fail: "tls" as const }, "tls_failed"],
-  ])("ends as failed at once for %s", async (_name, page, code) => {
+    ["a missing page", { status: 404 }, "http_not_found", "not_found"],
+    ["a refusal", { status: 403 }, "http_refused", "refused"],
+    ["an answer it neither reads nor follows", { status: 418 }, "http_other", "refused"],
+    ["a file that is not a page", { contentType: "application/pdf", body: "%PDF-1.7" }, "unsupported_content_type", "not_a_page"],
+    ["a bad certificate", { fail: "tls" as const }, "tls_failed", "cannot"],
+  ])("ends as failed at once for %s", async (_name, page, code, value) => {
     const link = await addLink(a, "https://site.test/thing");
     const { ai, calls } = aiWith(okDescribe);
     expect(await run({ "https://site.test/thing": page }, () => ai).result).toMatchObject({ claimed: 1, failed: 1, retried: 0 });
     expect(await itemStatus(link.itemId)).toBe("failed");
+    expect(await itemReadFailure(link.itemId)).toBe(value);
     expect(await getJob(link.jobId)).toMatchObject({ status: "failed", attempts: 1, last_error: code });
     expect(calls()).toBe(0);
   });
 
   it.each([
-    ["a server error", { "https://site.test/thing": { status: 503 } }, {}, "http_status"],
+    ["a server error", { "https://site.test/thing": { status: 503 } }, {}, "http_unavailable"],
+    ["a site that asks it to slow down", { "https://site.test/thing": { status: 429 } }, {}, "http_unavailable"],
     ["a connection that drops", { "https://site.test/thing": { fail: "connection" as const } }, {}, "connection_failed"],
     ["a name that does not resolve", {}, {}, "dns_failed"],
-    ["a page that never answers", { "https://site.test/thing": { hang: true } }, { limits: { totalTimeoutMs: 50 } }, "timeout"],
+    ["a page that never answers", { "https://site.test/thing": { hang: true } }, { limits: { totalTimeoutMs: 50 } }, "page_timeout"],
   ])("is tried again later for %s, and ends as failed after five attempts instead of staying pending", async (_name, pages, options, code) => {
     const link = await addLink(a, "https://site.test/thing");
     const { ai, calls } = aiWith(okDescribe);
@@ -400,6 +406,8 @@ describe("a saved link whose page cannot be fetched", () => {
     expect(waiting).toMatchObject({ status: "queued", attempts: 1, last_error: code, lock_token: null });
     expect(Date.parse(waiting.run_after)).toBeGreaterThan(startedAt + 20_000);
     expect(await itemStatus(link.itemId)).toBe("pending");
+    // Waiting has no value: only a failed item has one.
+    expect(await itemReadFailure(link.itemId)).toBeNull();
     // Not due yet: a run right away leaves it alone.
     expect(await run(pages, () => ai, options).result).toMatchObject({ claimed: 0 });
 
@@ -409,6 +417,8 @@ describe("a saved link whose page cannot be fetched", () => {
     }
     expect(await getJob(link.jobId)).toMatchObject({ status: "failed", attempts: 5, last_error: code });
     expect(await itemStatus(link.itemId)).toBe("failed");
+    // Another try could work, so the item keeps Try again (USE-207).
+    expect(await itemReadFailure(link.itemId)).toBe("unreachable");
     expect(calls()).toBe(0);
 
     await makeDue(link.jobId);
@@ -423,8 +433,10 @@ describe("a saved link whose page cannot be fetched", () => {
     expect(await run({ "https://site.test/thing": { body: RECIPE } }, fakeAi(FAKE)).result).toMatchObject({ claimed: 1, done: 1 });
     expect(await itemStatus(link.itemId)).toBe("ready");
     expect(await getJob(link.jobId)).toMatchObject({ status: "done", attempts: 2, last_error: null });
+    expect(await itemReadFailure(link.itemId)).toBeNull();
   });
 
+  // The worker's own deadline, not the fetcher's: `timeout` is the worker's code alone since USE-207.
   it("is cut off at the job timeout when the fetch hangs, and tried again later", async () => {
     const link = await addLink(a, "https://site.test/thing");
     const { ai, calls } = aiWith(okDescribe);
@@ -645,9 +657,9 @@ describe("worker logs and stored errors for links", () => {
   });
 
   it.each([
-    ["an error page", (final: string): FakePage => ({ status: 500, body: `error at ${final}` }), "http_status", "retry"],
+    ["an error page", (final: string): FakePage => ({ status: 500, body: `error at ${final}` }), "http_unavailable", "retry"],
     ["a refused address", (): FakePage => ({ status: 302, headers: { location: "http://127.0.0.1/FINAL-internal" } }), "blocked_address", "failed"],
-    ["a page that never answers", (): FakePage => ({ hang: true }), "timeout", "retry"],
+    ["a page that never answers", (): FakePage => ({ hang: true }), "page_timeout", "retry"],
   ])("never show them when the fetch fails on %s, and the stored error is a code", async (_name, target, code, outcome) => {
     const [inUrl, inFinalUrl] = [`URL-${randomUUID()}`, `FINAL-${randomUUID()}`];
     const saved = `https://short.test/${inUrl}`;

@@ -130,12 +130,16 @@ async function pendingItem(user: TestUser, kind: Kind = "note", extra: Record<st
   return id;
 }
 
-/** A failed item with one failed job, written directly so no job is ever due. */
-async function failedItem(user: TestUser, lastError = "ai_error"): Promise<string> {
+/**
+ * A failed item with one failed job, written directly so no job is ever due.
+ * `readFailure` is the value fail_job would have kept with it, which
+ * retry_item decides by since USE-207; none unless given.
+ */
+async function failedItem(user: TestUser, lastError = "ai_error", readFailure: string | null = null): Promise<string> {
   const id = randomUUID();
   const inserted = await admin.from("items").insert(await sealedItem({ id, user_id: user.id, kind: "note", user_note: "failed note", skip_ai: true }));
   if (inserted.error) throw new Error(`failed item: ${inserted.error.message}`);
-  const failed = await admin.from("items").update({ status: "failed", skip_ai: false }).eq("id", id).eq("user_id", user.id);
+  const failed = await admin.from("items").update({ status: "failed", skip_ai: false, read_failure: readFailure }).eq("id", id).eq("user_id", user.id);
   if (failed.error) throw new Error(`failed item: ${failed.error.message}`);
   const job = await admin.from("jobs").insert({ user_id: user.id, item_id: id, kind: "enrich", status: "failed", attempts: 5, last_error: lastError });
   if (job.error) throw new Error(`failed item: ${job.error.message}`);
@@ -552,7 +556,7 @@ describe("retry_item while the setting is on (the owner's decision of 6 December
   });
 
   it("still answers not_retryable for a failure that cannot change, so turning the setting off is never suggested", async () => {
-    const permanent = await failedItem(a, "file_missing");
+    const permanent = await failedItem(a, "file_missing", "cannot");
     await setSetting(a, true);
     expect((await a.client.rpc("retry_item", { p_item_id: permanent })).data).toBe("not_retryable");
   });

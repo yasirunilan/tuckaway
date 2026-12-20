@@ -230,6 +230,52 @@ describe("GET /api/items/[id]", () => {
   });
 });
 
+// USE-207: why a failed item couldn't be read goes to its owner as one fixed
+// value, through the item page's loader and its endpoint, and to nobody else.
+describe("an item that couldn't be read (USE-207)", () => {
+  async function failedFor(user: User, value: string | null, run: () => Promise<void>) {
+    const failed = await admin.from("items").update({ status: "failed", read_failure: value }).eq("id", user.itemId).eq("user_id", user.id);
+    if (failed.error) throw new Error(`failed: ${failed.error.message}`);
+    try {
+      await run();
+    } finally {
+      const ready = await admin.from("items").update({ status: "ready", read_failure: null }).eq("id", user.itemId).eq("user_id", user.id);
+      if (ready.error) throw new Error(`ready: ${ready.error.message}`);
+    }
+  }
+
+  it("gives the owner the value alone, beside what a ready item's reply has", async () => {
+    const ready = (await (await ask("detail", b, b.itemId)).json()).item;
+    expect(ready.readFailure).toBeNull();
+    await failedFor(b, "refused", async () => {
+      const text = await (await ask("detail", b, b.itemId)).text();
+      const body = JSON.parse(text);
+      expect(body.item).toMatchObject({ id: b.itemId, status: "failed", readFailure: "refused" });
+      expect(Object.keys(body.item).sort()).toEqual(Object.keys(ready).sort());
+      // No code and no status number: the five words are all it says.
+      expect(text).not.toMatch(/http_|"40[134]"|:40[134][,}]/);
+      // The page's loader reads the same row.
+      const page = await jars.current.run(b.jar, () => loadItemPage(b.itemId));
+      expect(page.result).toMatchObject({ id: b.itemId, status: "failed", readFailure: "refused" });
+    });
+  });
+
+  it.each(["refused", "not_found", "not_a_page", "cannot", "unreachable", null])("answers A's request for B's item failed with %s exactly as for an id that never existed", async (value) => {
+    const reference = await whole(await ask("detail", a, UNKNOWN));
+    expect(reference.status).toBe(404);
+    await failedFor(b, value, async () => {
+      const reply = await whole(await ask("detail", a, b.itemId));
+      expect(reply).toEqual(reference);
+      expectNothingOf(b, reply.body);
+      if (value) expect(reply.body).not.toContain(value);
+      const page = await jars.current.run(a.jar, () => loadItemPage(b.itemId));
+      expect(page.result).toBe("not_found");
+      // B is answered with the value, so the item above really holds it.
+      expect((await (await ask("detail", b, b.itemId)).json()).item.readFailure).toBe(value);
+    });
+  });
+});
+
 describe("GET /api/items/[id]/text", () => {
   it("gives the whole read text of the user's own item and nothing else of it", async () => {
     const response = await ask("text", a, a.itemId, { headers: { [ACCOUNT]: a.id } });

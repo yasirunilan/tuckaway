@@ -46,7 +46,9 @@ export function createLinkEnricher(fetchSafely: FetchPage): Enricher {
     const page = await fetchSafely(url, { signal });
     // A failure carries a fixed reason and nothing from the address or the
     // response, so it can be stored and logged as it is. The fetcher decides
-    // what is worth another try: a refused address never is.
+    // what is worth another try: a refused address never is. A status answer
+    // also carries its number, for the fetcher's own tests; it is not passed
+    // on, so it never reaches a log line or the database (threat 30).
     if (!page.ok) throw new EnrichError(page.reason, page.retryable);
 
     const note = item.userNote?.trim() || null;

@@ -1,4 +1,5 @@
 import type { ItemDetail } from "./detail";
+import { offersTryAgain, type ReadFailure } from "./read-failure";
 import { UNREADABLE_TITLE, type ItemKind } from "./summary";
 import { safeHttpUrl } from "./url";
 
@@ -19,11 +20,6 @@ export const KIND_WORD: Record<ItemKind, string> = { link: "Link", image: "Image
 export const READ_TEXT_LABEL = { link: "Text from the page", image: "Text in the image" } as const;
 
 export const PENDING_PARAGRAPH = "The summary and tags will show here when it's done. That can take a few minutes.";
-export const FAILED_PARAGRAPH: Record<ItemKind, string> = {
-  link: "The link is saved, but the page couldn't be read. There is no summary, tags or page text.",
-  image: "The image is saved, but it couldn't be read. There is no summary, tags or text from it.",
-  note: "The note is saved, but it couldn't be read. There is no summary or tags.",
-};
 /**
  * Under the heading of an item whose saved content can't be read (USE-136,
  * docs/DESIGN.md "This item can't be read (USE-136)"): what can't be shown,
@@ -43,17 +39,44 @@ export const NOT_ANALYZED_PARAGRAPH: Record<ItemKind, string> = {
   note: "Not analyzed. There is no summary or tags.",
 };
 
-// Once an item has tags, or a title the owner gave it, part of the two
-// paragraphs above stops being true (USE-50). The words for each case.
-const FAILED_WITH_TAGS: Record<ItemKind, string> = {
-  link: "The link is saved, but the page couldn't be read. There is no summary or page text.",
-  image: "The image is saved, but it couldn't be read. There is no summary or text from it.",
-  note: "The note is saved, but it couldn't be read. There is no summary.",
+// The failed paragraph (USE-207): that the item is saved and why it wasn't
+// read, what is missing, and, when another try can't help, that too. Fixed
+// words only: never a status number, a code or anything a site sent
+// (threats 30 and 269). Sentence 1 with no value is the words from before
+// USE-207, as it also holds older failures whose reason isn't known; a kind
+// with no words of its own for a value has these too.
+const FAILED_SAVED: Record<ItemKind, string> = {
+  link: "The link is saved, but the page couldn't be read.",
+  image: "The image is saved, but it couldn't be read.",
+  note: "The note is saved, but it couldn't be read.",
 };
+const FAILED_BECAUSE: Record<ItemKind, Partial<Record<ReadFailure, string>>> = {
+  link: {
+    // Neutral: the value also holds answers that aren't a refusal, such as 400.
+    refused: "The link is saved, but the site didn't give Tuckaway the page.",
+    not_found: "The link is saved, but the site says the page doesn't exist.",
+    not_a_page: "The link is saved, but it leads to something Tuckaway can't read, such as a PDF.",
+    cannot: "The link is saved, but Tuckaway can't read its page.",
+    // Only ever written after the automatic tries, so "each time" is true.
+    unreachable: "The link is saved, but the page couldn't be reached. The site didn't answer, or was busy, each time Tuckaway tried.",
+  },
+  image: { cannot: "The image is saved, but Tuckaway can't read it." },
+  // For a note the value only ever means empty.
+  note: { cannot: "The note is saved, but it's empty, so there is nothing to read." },
+};
+// Once an item has tags, part of what is missing stops being true (USE-50).
+const FAILED_MISSING: Record<ItemKind, { noTags: string; tags: string }> = {
+  link: { noTags: "There is no summary, tags or page text.", tags: "There is no summary or page text." },
+  image: { noTags: "There is no summary, tags or text from it.", tags: "There is no summary or text from it." },
+  note: { noTags: "There is no summary or tags.", tags: "There is no summary." },
+};
+const NO_HELP = "Trying again won't help.";
 
-/** The failed paragraph, by whether the page shows tags. */
-export function failedParagraph(kind: ItemKind, hasTags: boolean): string {
-  return hasTags ? FAILED_WITH_TAGS[kind] : FAILED_PARAGRAPH[kind];
+/** The failed paragraph, by why the item couldn't be read and whether the page shows tags. */
+export function failedParagraph(kind: ItemKind, hasTags: boolean, failure: ReadFailure | null): string {
+  const saved = (failure && FAILED_BECAUSE[kind][failure]) ?? FAILED_SAVED[kind];
+  const missing = hasTags ? FAILED_MISSING[kind].tags : FAILED_MISSING[kind].noTags;
+  return offersTryAgain(failure) ? `${saved} ${missing}` : `${saved} ${missing} ${NO_HELP}`;
 }
 
 /** The not-analyzed paragraph, by whether the owner gave the item a title and whether the page shows tags. */

@@ -78,6 +78,13 @@ export async function itemStatus(itemId: string): Promise<string> {
   return data.status;
 }
 
+/** Why a failed item couldn't be read (USE-207): one fixed value, or null. */
+export async function itemReadFailure(itemId: string): Promise<string | null> {
+  const { data, error } = await admin.from("items").select("read_failure").eq("id", itemId).single();
+  if (error) throw new Error(`item read failure: ${error.message}`);
+  return data.read_failure;
+}
+
 /** Claim note jobs through the database function, as the worker does. */
 export async function claim(overrides: Partial<Record<"p_limit" | "p_global_max" | "p_per_user_max" | "p_visibility_seconds", number>> & { p_item_kinds?: string[] } = {}): Promise<Claimed[]> {
   const { data, error } = await admin.rpc("claim_jobs", {
