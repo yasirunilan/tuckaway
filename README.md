@@ -1566,7 +1566,7 @@ Do these after the first deployment and after any change to the settings. Use on
 
 <!-- Health checks 37 to 43 are kept for work in progress elsewhere; this one is 44 so that the references to it hold. -->
 
-44. **The invitation to the Play test (USE-174).** After setting both links and redeploying. You need two accounts that haven't closed it, each with at least one item; `pnpm owner:create` makes a second, and it can be the account you give Play's reviewers.
+44. **The invitation to the Play test (USE-174).** After setting both links and redeploying. You need two accounts that haven't closed it, each with at least one item; `pnpm owner:create` makes a second. It can't be the review account while the review code is set (USE-110): the invitation never shows there.
     - On an Android phone, in a Chrome tab, signed in as the first: home shows the invitation under the search box, with the group link first and the Play link second. Typing in search hides it; clearing the box brings it back.
     - The group link opens your group in a new tab. Back in Tuckaway, a line under it says to go on to the next step. Reload: the invitation is still there.
     - The Play link opens Google's opt-in page for your package in a new tab. Back in Tuckaway, "No thanks" has gone and a line under the links says the invitation won't show again. Reload: gone. The same account in the app installed from Chrome, on another device, or after clearing the site's data and signing in again: still gone.
