@@ -667,7 +667,7 @@ describe("the backup's record, one account a call", () => {
       { ...entry("item", a!.itemId), name: "o/short" },
       { ...entry("item", a!.itemId), name: `x/${objectName().slice(2)}` },
       { ...entry("item", a!.itemId), fingerprint: "zz" },
-      { ...entry("item", a!.itemId), content_sha256: hex32().toUpperCase() },
+      { ...entry("item", a!.itemId), content_sha256: `A${hex32().slice(1)}` },
       { ...entry("item", a!.itemId), version_id: "has a space" },
       { ...entry("item", a!.itemId), size: "-1" },
       { ...entry("item", a!.itemId), kind: "snapshot" },
