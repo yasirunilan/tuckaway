@@ -6663,7 +6663,7 @@ Google Play's reviewers sign in to one shared review account with a fixed code (
 * **When it shows:** only when the server's `my_review_account()` read says true. The server draws it, so it is in the page as first drawn and the list never jumps. It doesn't change during a visit; a change shows at home's next load.
 * **Not shown:** while home loads; on "Couldn't load your items" and "This tab is out of date"; when the read failed; while the review setting is blank, because the flag isn't read then.
 * **Home only:** not on Settings, which has its own lines, and not on the item page, import, export, share, `/guide` or sign-in.
-* **The Play-test invitation:** `playTest` is null when the flag is true, and also when the flag couldn't be read while the review setting is set. Missing it on one load costs nothing; it shows again until it is closed or followed.
+* **Play-test invitation:** in `src/lib/items/deps.ts`, `playTest` is null when the flag is true, and also when the flag couldn't be read while the review setting is set (architect's addendum acb0a7b6, part D).
 
 ### 2. Settings
 
