@@ -9,6 +9,7 @@ import { useSecurityCheck } from "@/components/security-check";
 import { TextField } from "@/components/text-field";
 import {
   AI_LINE,
+  BACKUPS_LINE,
   APP_CODE_FORMAT_TEXT,
   ASK_NOW_TEXT,
   checkSession,
@@ -19,7 +20,7 @@ import {
   emailMeLabel,
   EXPORT_LINE,
   itemsLine,
-  PAGE_PARAGRAPH,
+  pageParagraph,
   PAGE_TITLE,
   REVIEW_ACCOUNT_LINE,
   runDeleteAccount,
@@ -72,12 +73,12 @@ const BUTTONS = "mt-6 flex flex-col gap-3 peer-[:not(:empty)]:mt-3 md:flex-row";
 
 const fetcher = (input: string, init: RequestInit) => fetch(input, init);
 
-/** The fixed text, while the page is read. */
-export function DeleteAccountIntro() {
+/** The fixed text, while the page is read. `backups` as on the page. */
+export function DeleteAccountIntro({ backups = false }: { backups?: boolean }) {
   return (
     <div className="px-4 md:px-0">
       <h1 className="mt-6 font-serif text-heading font-medium">{PAGE_TITLE}</h1>
-      <p className="mt-3 text-body-sm">{PAGE_PARAGRAPH}</p>
+      <p className="mt-3 text-body-sm">{pageParagraph(backups)}</p>
       <div aria-hidden="true" className="mt-8 h-40 rounded-control bg-sunken" />
     </div>
   );
@@ -102,6 +103,8 @@ type DeleteAccountScreenProps = {
    * for and the security check isn't loaded.
    */
   reviewAccount?: boolean;
+  /** Whether this deployment keeps backups (USE-47): the backups line shows only then. */
+  backups?: boolean;
   /** For tests: the view to start in. */
   initial?: { view: "code"; sentAt: number; waitSeconds?: number; deleting?: boolean; problem?: DeleteProblem };
 };
@@ -110,7 +113,7 @@ export function DeleteAccountScreen(props: DeleteAccountScreenProps) {
   const { state, dispatch } = useSave();
   const [notDeleted, setNotDeleted] = useState(false);
   if (state.stale) return <StaleNotice accountNotDeleted={notDeleted} />;
-  if (props.reviewAccount) return <ReviewAccount items={props.items} />;
+  if (props.reviewAccount) return <ReviewAccount items={props.items} backups={props.backups === true} />;
   return (
     <DeleteAccount
       {...props}
@@ -134,6 +137,7 @@ function DeleteAccount({
   authenticator,
   emailSignInAge = null,
   checkSiteKey = null,
+  backups = false,
   initial,
   onAccountChanged,
 }: DeleteAccountScreenProps & { onAccountChanged(): void }) {
@@ -285,8 +289,8 @@ function DeleteAccount({
       <div className="px-4 md:px-0">
         <Fragment key="ask-upper">
           <h1 className="mt-6 font-serif text-heading font-medium">{PAGE_TITLE}</h1>
-          <p className="mt-3 text-body-sm">{PAGE_PARAGRAPH}</p>
-          <WhatGoes items={items} />
+          <p className="mt-3 text-body-sm">{pageParagraph(backups)}</p>
+          <WhatGoes items={items} backups={backups} />
 
           <p className="mt-6 text-meta text-muted">
             {email ? (
@@ -455,19 +459,19 @@ function DeleteAccount({
  * with a line in place of the code line, the buttons and the error area,
  * which aren't drawn. The top bar's "Back" is the way out.
  */
-function ReviewAccount({ items }: { items: number | null }) {
+function ReviewAccount({ items, backups }: { items: number | null; backups: boolean }) {
   return (
     <div className="px-4 md:px-0">
       <h1 className="mt-6 font-serif text-heading font-medium">{PAGE_TITLE}</h1>
-      <p className="mt-3 text-body-sm">{PAGE_PARAGRAPH}</p>
+      <p className="mt-3 text-body-sm">{pageParagraph(backups)}</p>
       <ReviewAccountLine text={REVIEW_ACCOUNT_LINE} className="mt-4" />
-      <WhatGoes items={items} />
+      <WhatGoes items={items} backups={backups} />
     </div>
   );
 }
 
-/** "Keep a copy" and "What is deleted", 32px below what comes before them. */
-function WhatGoes({ items }: { items: number | null }) {
+/** "Keep a copy" and "What is deleted", 32px below what comes before them. `backups` as on the page. */
+function WhatGoes({ items, backups }: { items: number | null; backups: boolean }) {
   return (
     <>
       <p className={`mt-8 ${SECTION_LABEL}`}>Keep a copy</p>
@@ -485,6 +489,7 @@ function WhatGoes({ items }: { items: number | null }) {
         <Line icon={<PhoneIcon className="mt-0.5" />}>{SIGN_IN_LINE}</Line>
         <Line icon={<ClockIcon className="mt-0.5" />}>{WHEN_LINE}</Line>
         <Line icon={<InfoIcon className="mt-0.5" />}>{AI_LINE}</Line>
+        {backups ? <Line icon={<ClockIcon className="mt-0.5" />}>{BACKUPS_LINE}</Line> : null}
       </ul>
     </>
   );

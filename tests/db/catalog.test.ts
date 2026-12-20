@@ -411,6 +411,10 @@ describe("the rest of the schema", () => {
     "ai_admit_job",
     "ai_budget_for_job",
     "ai_check_app",
+    // USE-47: the backup's record of what it stored, one account a call
+    // (tests/db/backup.test.ts).
+    "backup_objects_of",
+    "backup_record",
     "capture_id_deleted",
     "capture_token_limits",
     "capture_token_space",
@@ -425,6 +429,9 @@ describe("the rest of the schema", () => {
     "claim_jobs",
     "cleanup_account_key",
     "complete_enrich_job",
+    // USE-47: the backup's reads, for the egress estimate, one account a call
+    // (tests/db/backup.test.ts).
+    "count_backup_read",
     // USE-108: the worker's file reads, for the egress estimate, one account
     // a call (tests/db/capacity.test.ts).
     "count_file_read",
@@ -704,7 +711,7 @@ describe("the rest of the schema", () => {
   it("pins the search path of every privileged function", async () => {
     const unpinned = await sql`
       select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-      where n.nspname in ('public', 'private', 'guard') and p.prosecdef
+      where n.nspname in ('public', 'private', 'guard', 'backup') and p.prosecdef
         and not exists (select 1 from unnest(coalesce(p.proconfig, '{}')) setting where setting like 'search_path=%')`;
     expect(unpinned.map((row) => row.proname)).toEqual([]);
   });

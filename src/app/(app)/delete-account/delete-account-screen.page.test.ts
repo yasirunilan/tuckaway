@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { PAGE_PARAGRAPH, REVIEW_ACCOUNT_LINE, REVIEW_ACCOUNT_TEXT, type DeleteAccountResult } from "@/lib/account/delete-state";
+import { BACKUPS_LINE, pageParagraph, REVIEW_ACCOUNT_LINE, REVIEW_ACCOUNT_TEXT, type DeleteAccountResult } from "@/lib/account/delete-state";
 import { CHECK_WAITING_MESSAGE, DELETE_CHECK_UNAVAILABLE_MESSAGE, DELETE_CHECK_UNFINISHED_MESSAGE } from "@/lib/auth/check-answers";
 import { INITIAL_SAVE_STATE } from "@/lib/save/state";
 
@@ -25,7 +25,7 @@ vi.mock("@/lib/auth/actions", () => ({ deleteAccount: mocks.deleteAccount, signI
 vi.mock("@/lib/import/writer", () => ({ markSignedOut: mocks.markSignedOut }));
 vi.mock("@/lib/import/manifest", () => ({ clearAllImportRecords: mocks.clearAllImportRecords }));
 
-const { DeleteAccountScreen } = await import("./delete-account-screen");
+const { DeleteAccountIntro, DeleteAccountScreen } = await import("./delete-account-screen");
 
 const OWNER = "11111111-1111-4111-8111-111111111111";
 const EMAIL = "owner@example.test";
@@ -111,6 +111,43 @@ describe("the first view", () => {
     expect(document.querySelector("bdi")?.textContent).toBe(EMAIL);
     // Sending a code deletes nothing, so its button is not the danger colour.
     expect(screen.getByRole("button", { name: "Email me a code" }).className).not.toContain("danger");
+  });
+
+  // USE-47: the backups line, only while the deployment keeps backups.
+  it("says copies in backups go within 35 days only while backups are kept", () => {
+    const LINE = "Copies in backups are deleted as the backups expire, within 35 days.";
+    const kept = page({ backups: true });
+    expect(screen.getAllByRole("listitem")).toHaveLength(6);
+    expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toContain(LINE);
+    kept.unmount();
+    page();
+    expect(screen.getAllByRole("listitem")).toHaveLength(5);
+    expect(document.body.textContent).not.toContain("backups");
+  });
+
+  // USE-47: restoring a backup made before the deletion would bring the
+  // account back, so while backups are kept the opening line doesn't say
+  // nobody can. The loading view says the same as the page.
+  const OPENING = "This deletes your Tuckaway account and everything in it. It can't be undone, and nobody can bring it back.";
+  const OPENING_WITH_BACKUPS = "This deletes your Tuckaway account and everything in it. It can't be undone.";
+
+  it("opens with “nobody can bring it back” only while no backups are kept", () => {
+    const kept = page({ backups: true });
+    expect(screen.getByText(OPENING_WITH_BACKUPS).tagName).toBe("P");
+    expect(document.body.textContent).not.toContain("nobody can bring it back");
+    kept.unmount();
+    page();
+    expect(screen.getByText(OPENING).tagName).toBe("P");
+  });
+
+  it("says the same opening line while the page loads", () => {
+    const kept = render(createElement(DeleteAccountIntro, { backups: true }));
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Delete your account");
+    expect(screen.getByText(OPENING_WITH_BACKUPS).tagName).toBe("P");
+    expect(document.body.textContent).not.toContain("nobody can bring it back");
+    kept.unmount();
+    render(createElement(DeleteAccountIntro));
+    expect(screen.getByText(OPENING).tagName).toBe("P");
   });
 
   it("goes in tab order: Download everything, Email me a code, Cancel", async () => {
@@ -331,7 +368,7 @@ describe("the shared review account", () => {
     page({ reviewAccount: true });
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Delete your account");
     const text = document.body.textContent ?? "";
-    const order = [PAGE_PARAGRAPH, REVIEW_ACCOUNT_LINE, "Keep a copy", "Download everything", "What is deleted", "All 1,234 of your items", "within about a day", "can't be called back"];
+    const order = [pageParagraph(false), REVIEW_ACCOUNT_LINE, "Keep a copy", "Download everything", "What is deleted", "All 1,234 of your items", "within about a day", "can't be called back"];
     let at = 0;
     for (const part of order) {
       const found = text.indexOf(part, at);
@@ -348,6 +385,20 @@ describe("the shared review account", () => {
     expect(text).not.toContain("We'll email a code");
     expect(document.querySelector('[role="alert"], [role="status"], [aria-live]')).toBeNull();
     expect(line.getAttribute("tabindex")).toBeNull();
+  });
+
+  // USE-47's backups words follow the deployment's setting here too.
+  it("says what the backups keep only while backups are kept", () => {
+    const kept = page({ reviewAccount: true, backups: true });
+    expect(document.body.textContent).toContain(pageParagraph(true));
+    expect(screen.getAllByRole("listitem")).toHaveLength(6);
+    expect(screen.getAllByRole("listitem").at(-1)?.textContent).toBe(BACKUPS_LINE);
+    expect(screen.getByText(REVIEW_ACCOUNT_LINE)).toBeTruthy();
+    kept.unmount();
+    page({ reviewAccount: true });
+    expect(document.body.textContent).toContain(pageParagraph(false));
+    expect(screen.getAllByRole("listitem")).toHaveLength(5);
+    expect(document.body.textContent).not.toContain("backups");
   });
 
   it("loads no security check and asks the server nothing, even with a site key", () => {

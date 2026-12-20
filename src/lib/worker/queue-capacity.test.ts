@@ -58,9 +58,12 @@ describe("checkCapacity", () => {
   });
 });
 
-// USE-108, threat 235: the egress estimate counts the worker's file reads in
-// readFile, so a second service-key download elsewhere in the worker would
-// read without being counted.
+// USE-108, threat 235: the egress estimate counts the worker's file reads, so
+// a second service-key download elsewhere in the worker would read without
+// being counted. Since USE-47 the one download is a helper with two callers:
+// readFile, which counts what it read, and the daily backup's read, which
+// hands every byte to the backup run, and the run counts them through
+// count_backup_read (src/lib/worker/backup/run.test.ts checks that it does).
 describe("the worker's storage downloads", () => {
   /** Every module of the worker, tests left out, with its source. */
   function workerSources(): { file: string; source: string }[] {
@@ -76,15 +79,25 @@ describe("the worker's storage downloads", () => {
     return found;
   }
 
-  it("are one, in queue.ts's readFile, which counts what it reads", () => {
+  it("are one, in queue.ts's download helper, called only by readFile, which counts, and the backup's read", () => {
     const sources = workerSources();
     expect(sources.length).toBeGreaterThan(10);
     const downloads = sources.flatMap(({ file, source }) => [...source.matchAll(/\.download\s*\(/g)].map(() => file));
     expect(downloads).toEqual(["queue.ts"]);
     const queue = sources.find(({ file }) => file === "queue.ts")!.source;
     expect(queue.match(/\.storage\.from\(BUCKET\)\.download\(/g)).toHaveLength(1);
+    const start = queue.indexOf("async function download(");
+    expect(queue.slice(start, queue.indexOf("\n  }\n", start))).toContain(".storage.from(BUCKET).download(");
+    // The helper's only callers, by name: nothing else reaches it.
+    expect([...queue.matchAll(/\bdownload\(/g)].length).toBe(4);
+    expect([...queue.matchAll(/\bdownload\("([a-z_]+)"/g)].map((found) => found[1])).toEqual(["read_file", "read_backup_file"]);
     const readFile = queue.slice(queue.indexOf("async readFile("), queue.indexOf("countFileRead,", queue.indexOf("async readFile(")));
-    expect(readFile).toContain(".storage.from(BUCKET).download(");
+    expect(readFile).toContain('download("read_file", path, maxBytes, signal, ');
     expect(readFile).toMatch(/finally \{\s*if \(size > 0\) await countFileRead\(owner, size\);/);
+    const backupRead = queue.slice(queue.indexOf("async readFileForBackup("));
+    expect(backupRead).toContain('return download("read_backup_file", path, maxBytes, signal, tally);');
+    // In the backup, the run alone reads images, and counts every byte its tally heard.
+    const reading = sources.filter(({ source }) => source.includes(".readFileForBackup(")).map(({ file }) => file);
+    expect(reading).toEqual(["backup/run.ts"]);
   });
 });

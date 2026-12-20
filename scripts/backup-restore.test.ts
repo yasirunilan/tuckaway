@@ -1,0 +1,1206 @@
+import { createHash, randomBytes } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import { armor, Encrypter, generateX25519Identity, identityToRecipient } from "age-encryption";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
+
+import { newWrappedCandidate } from "@/lib/crypto";
+import { sealFileCopy, sealSnapshot, sealText } from "@/lib/worker/backup/crypt";
+import { ACCOUNT_TABLES, AUTH_SOURCES, ITEM_TABLES } from "@/lib/worker/backup/dump";
+import { FakeStore } from "@/lib/worker/backup/fake-store";
+import { buildSnapshot, provenSnapshot, SNAPSHOT_LIMITS as RUN_LIMITS, snapshotName, type Snapshot, type SnapshotObject } from "@/lib/worker/backup/manifest";
+import { objectName, PAYLOAD_HEADER as WRITTEN_HEADER, payloadText, sha256Hex, type ObjectKind } from "@/lib/worker/backup/objects";
+
+import { mainKeySettings, withMainKey, type MainKeySettings } from "../tests/content-key-env";
+import {
+  ACCOUNT_OBJECT_TABLES,
+  byteaFromText,
+  checkSnapshotVersion,
+  checkTarget,
+  createB2Reader,
+  decodeCopyField,
+  googleIdentityAllowed,
+  imagePathFor,
+  ITEM_OBJECT_TABLES,
+  loadRefusal,
+  loadRows,
+  main,
+  PAYLOAD_HEADER,
+  parseArgs,
+  parsePayload,
+  readAgeIdentities,
+  readMainKeys,
+  Refused,
+  SNAPSHOT_LIMITS,
+  snapshotProofTag,
+  unwrapsAccountKey,
+} from "./backup-restore.mjs";
+import { makeContentKey } from "./content-key.mjs";
+
+// The restore tool (USE-47) against a backup the app's own modules wrote into
+// a drill folder: the same folder format, header, encryption, proof and
+// snapshot as the scheduled run. The target project is a stand-in here; the
+// real load into Postgres, with its foreign-key check, is
+// tests/db/backup.test.ts and the README's drill. Every key, address and
+// account is made up. The main key is the test run's made-up one
+// (tests/content-key-setup.ts), which wraps the made-up accounts' keys and
+// proves the snapshots, unless a test says otherwise. "Planted" is what
+// someone with the writer key and the public recipient could upload.
+
+const A = "00000000-0000-4000-8000-00000000000a";
+const B = "00000000-0000-4000-8000-00000000000b";
+const A1 = "00000000-0000-4000-8000-0000000000a1";
+const A2 = "00000000-0000-4000-8000-0000000000a2";
+const A3 = "00000000-0000-4000-8000-0000000000a3";
+const B1 = "00000000-0000-4000-8000-0000000000b1";
+const T0 = Date.UTC(2026, 11, 18, 1, 20);
+const STAMP0 = "20261218T012000Z";
+const HOUR = 60 * 60 * 1000;
+const IMAGE = new Uint8Array(Array.from({ length: 300 }, (_, index) => (index * 7) % 256));
+// Built here, so this file names the setting only as the key file does.
+const KEY_NAME = ["CONTENT", "KEY"].join("_");
+const EMAILS: Record<string, string> = { [A]: "kim.a@example.com", [B]: "b@example.com" };
+
+let identity: string;
+let recipient: string;
+const folders: string[] = [];
+
+beforeAll(async () => {
+  identity = await generateX25519Identity();
+  recipient = await identityToRecipient(identity);
+});
+
+afterEach(() => {
+  for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
+});
+
+function folder(): string {
+  const made = mkdtempSync(path.join(tmpdir(), "tuckaway-restore-"));
+  folders.push(made);
+  return made;
+}
+
+const keyFileText = (key: string, check: string) => `# Tuckaway content key, made up for a test.\n${KEY_NAME}=${key}\n${KEY_NAME}_CHECK=${check}\n`;
+const ageKeyText = (secret: string, publicKey: string) => `# created: 2026-12-18T01:20:00Z\n# public key: ${publicKey}\n${secret}\n`;
+const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString("hex");
+const stampOf = (at: number) => snapshotName(new Date(at)).slice("runs/".length, -".age".length);
+const madeUpId = () => mainKeySettings().key!.split(".")[0];
+
+// ---------------------------------------------------------------------------
+// Rows as the run writes them
+// ---------------------------------------------------------------------------
+
+/** Column to value; null is SQL's null, and undefined leaves the column out. */
+type Row = Record<string, string | null | undefined>;
+
+const copyField = (value: string | null) => (value === null ? "\\N" : value.replace(/\\/g, "\\\\").replace(/\t/g, "\\t").replace(/\n/g, "\\n").replace(/\r/g, "\\r"));
+
+/** A COPY block, its columns those of its first row unless given. */
+function block(table: string, rows: Row[], columns?: string[]) {
+  const kept = rows.map((row) => Object.fromEntries(Object.entries(row).filter(([, value]) => value !== undefined)) as Record<string, string | null>);
+  const names = columns ?? Object.keys(kept[0] ?? {});
+  return { table, columns: names, data: kept.map((row) => `${names.map((name) => copyField(row[name] ?? null)).join("\t")}\n`).join("") };
+}
+
+/** A sign-in row as backup.auth_user gives it: one-time tokens blank, no password, no phone. */
+const userRow = (user: string, change: Row = {}): Row => ({
+  instance_id: "00000000-0000-0000-0000-000000000000",
+  id: user,
+  aud: "authenticated",
+  role: "authenticated",
+  email: EMAILS[user],
+  encrypted_password: "",
+  email_confirmed_at: "2026-12-01 10:00:00+00",
+  confirmation_token: "",
+  recovery_token: "",
+  email_change_token_new: "",
+  email_change: "",
+  phone: null,
+  phone_change: "",
+  phone_change_token: "",
+  email_change_token_current: "",
+  reauthentication_token: "",
+  is_super_admin: null,
+  is_sso_user: "f",
+  is_anonymous: "f",
+  raw_app_meta_data: JSON.stringify({ provider: "email", providers: ["email"] }),
+  raw_user_meta_data: "{}",
+  ...change,
+});
+const USER_COLUMNS = Object.keys(userRow(A));
+
+/** The email identity Supabase writes: the account's id as provider_id and as sub (checked on the local stack). */
+const emailIdentity = (user: string, change: Row = {}): Row => ({
+  provider_id: user,
+  user_id: user,
+  identity_data: JSON.stringify({ sub: user, email: EMAILS[user], email_verified: false, phone_verified: false }),
+  provider: "email",
+  id: user === A ? "00000000-0000-4000-8000-0000000000e1" : "00000000-0000-4000-8000-0000000000e2",
+  ...change,
+});
+const IDENTITY_COLUMNS = Object.keys(emailIdentity(A));
+
+const GOOGLE_SUB = "100000000000000000001";
+const googleData = (email: string, extra: Record<string, unknown> = {}): Record<string, unknown> => ({
+  iss: "https://accounts.google.com",
+  sub: GOOGLE_SUB,
+  email,
+  email_verified: true,
+  name: "Test Person",
+  ...extra,
+});
+const googleIdentity = (user: string, data: Record<string, unknown>): Row => ({
+  provider_id: GOOGLE_SUB,
+  user_id: user,
+  identity_data: JSON.stringify(data),
+  provider: "google",
+  id: "00000000-0000-4000-8000-0000000000e9",
+});
+/** A's address at its own Workspace domain, which the rule takes with a matching hd. */
+const workspaceData = (extra: Record<string, unknown> = {}) => googleData(EMAILS[A], { custom_claims: { hd: "example.com" }, ...extra });
+
+/** A verified authenticator-app factor, the only kind backup.auth_factors keeps. */
+const totpFactor = (user: string, change: Row = {}): Row => ({
+  id: "00000000-0000-4000-8000-0000000000f1",
+  user_id: user,
+  friendly_name: "Phone",
+  factor_type: "totp",
+  status: "verified",
+  secret: "MADEUPSECRETMADEUPSECRET",
+  ...change,
+});
+const FACTOR_COLUMNS = Object.keys(totpFactor(A));
+
+type AccountRows = { users?: Row[]; identities?: Row[]; factors?: Row[]; key?: false };
+
+type BackupOptions = {
+  /** May alter one object's rows before it is sealed. */
+  change?: (kind: ObjectKind, user: string, item: string | null, text: string) => string;
+  /** An account's sign-in rows, and `key: false` for no key row. */
+  auth?: Record<string, AccountRows>;
+  /** Each account's tombstones. */
+  deletions?: Record<string, string[]>;
+  /** The main key each account's key is wrapped with, and the one that proves the snapshot. */
+  wrapWith?: Record<string, MainKeySettings>;
+  proveWith?: MainKeySettings;
+};
+
+type Fixture = {
+  dir: string;
+  store: FakeStore;
+  names: Record<string, string>;
+  ids: Record<string, string>;
+  snapshot: Snapshot;
+  snapshotVersion: string;
+  /** Sets the store's clock, for the uploads after it. */
+  at: (time: number) => void;
+};
+
+/** A snapshot stored as the run stores it: proven, gzipped, sealed. */
+async function putSnapshot(store: FakeStore, at: number, snapshot: unknown, prove: MainKeySettings = mainKeySettings()) {
+  const name = snapshotName(new Date(at));
+  const text = await withMainKey(prove, () => provenSnapshot(name, Buffer.from(JSON.stringify(snapshot))));
+  return store.put(name, await sealSnapshot(recipient, text));
+}
+
+/** A snapshot's text with a proof by a key the deployment never had: well-formed, and it decrypts. */
+function plantedText(name: string, snapshot: unknown, kekId = madeUpId()): Buffer {
+  const body = Buffer.from(JSON.stringify(snapshot));
+  const tag = snapshotProofTag(randomBytes(32), kekId, name, body).toString("base64url");
+  return Buffer.concat([Buffer.from(`tuckaway-backup-snapshot 2\nproof ${kekId} ${tag}\n`), body]);
+}
+
+const plant = async (store: FakeStore, name: string, text: Uint8Array) => store.put(name, await sealSnapshot(recipient, text));
+
+/**
+ * Two accounts as the run backs them up: A with a note, a picture and an item
+ * it deleted after the item's object was made, and B with one link.
+ */
+async function writeBackup(options: BackupOptions = {}): Promise<Fixture> {
+  const { change = (_kind, _user, _item, text) => text, auth = {}, deletions = { [A]: [A3] }, wrapWith = {}, proveWith = mainKeySettings() } = options;
+  const dir = folder();
+  let clock = T0;
+  const store = new FakeStore({ dir, now: () => clock });
+  const names: Record<string, string> = {};
+  const ids: Record<string, string> = {};
+  const accounts: { user: string; objects: SnapshotObject[] }[] = [];
+  const add = async (objects: SnapshotObject[], kind: ObjectKind, user: string, item: string | null, sealed: Uint8Array) => {
+    const name = objectName(recipient, kind, user, item);
+    const { versionId } = await store.put(name, sealed);
+    names[`${kind}:${item ?? user}`] = name;
+    ids[`${kind}:${item ?? user}`] = versionId;
+    objects.push({ kind, item, name, versionId, sha256: sha256Hex(sealed), size: sealed.byteLength });
+  };
+  const rows = (kind: ObjectKind, user: string, item: string | null, blocks: { table: string; columns: string[]; data: string }[]) => sealText(recipient, change(kind, user, item, payloadText(blocks)));
+
+  const items: Record<string, { id: string; image: boolean }[]> = {
+    [A]: [
+      { id: A1, image: false },
+      { id: A2, image: true },
+      { id: A3, image: false },
+    ],
+    [B]: [{ id: B1, image: false }],
+  };
+  for (const user of [A, B]) {
+    const objects: SnapshotObject[] = [];
+    const own = auth[user] ?? {};
+    const users = own.users ?? [userRow(user)];
+    const key = await withMainKey(wrapWith[user] ?? mainKeySettings(), () => newWrappedCandidate(user));
+    await add(
+      objects,
+      "account",
+      user,
+      null,
+      await rows("account", user, null, [
+        block("auth.users", users, users.length > 0 ? undefined : USER_COLUMNS),
+        block("auth.identities", own.identities ?? [emailIdentity(user)], IDENTITY_COLUMNS),
+        block("auth.mfa_factors", own.factors ?? [], FACTOR_COLUMNS),
+        ...(own.key === false ? [] : [block("public.account_keys", [{ user_id: user, kek_id: key.kekId, wrapped: `\\x${hex(key.wrapped)}` }])]),
+        block(
+          "public.item_deletions",
+          (deletions[user] ?? []).map((item) => ({ user_id: user, item_id: item })),
+          ["user_id", "item_id"],
+        ),
+        block("public.capture_tokens", [{ user_id: user, label: "Phone" }]),
+      ]),
+    );
+    for (const { id, image } of items[user]) {
+      await add(
+        objects,
+        "item",
+        user,
+        id,
+        await rows("item", user, id, [
+          block("public.items", [{ id, user_id: user, file_path: image ? `${user}/${id}.png` : null }]),
+          block("public.jobs", [{ user_id: user, item_id: id, status: "running" }]),
+        ]),
+      );
+      if (image) await add(objects, "file", user, id, await sealFileCopy(recipient, IMAGE));
+    }
+    accounts.push({ user, objects });
+  }
+  const snapshot = buildSnapshot({ at: new Date(T0), migration: "20261218150000", commit: null, accounts });
+  const { versionId } = await putSnapshot(store, T0, snapshot, proveWith);
+  return {
+    dir,
+    store,
+    names,
+    ids,
+    snapshot,
+    snapshotVersion: versionId,
+    at: (time) => {
+      clock = time;
+    },
+  };
+}
+
+type LoadedBlock = { table: string; columns: string[]; rows: string[][] };
+type Loaded = { accounts: { user: string; blocks: LoadedBlock[]; items: { id: string; blocks: LoadedBlock[] }[]; deleted: number }[]; bad: string[] };
+
+/** A stand-in for the new project: what was checked, loaded and uploaded. */
+function project({ notEmpty = false } = {}) {
+  const calls: string[] = [];
+  const uploads: { target: string; bytes: Uint8Array }[] = [];
+  let loaded: Loaded | null = null;
+  const target = () => ({
+    check: async () => {
+      calls.push("check");
+      if (notEmpty) throw new Refused("target_not_empty", "The target project is not empty: it has accounts or items. Restore only into a new project.");
+      return new Map();
+    },
+    load: async (prepared: Loaded) => {
+      calls.push("load");
+      loaded = prepared;
+      return { tokens: 2, jobs: 3, cleanups: 0 };
+    },
+    end: async () => {
+      calls.push("end");
+    },
+  });
+  const uploader = () => async (where: string, bytes: Uint8Array) => {
+    uploads.push({ target: where, bytes });
+    return true;
+  };
+  return { calls, uploads, loaded: () => loaded, target, uploader };
+}
+
+type MainKeyFile = { key: string; check: string };
+type RunOptions = { mainKeys?: MainKeyFile[]; ageKey?: string; extra?: string[]; dir: string; project?: ReturnType<typeof project>; limits?: { textBytes: number; storedBytes: number } };
+
+async function restore({ mainKeys = [mainKeySettings() as MainKeyFile], ageKey, extra = [], dir, project: stand = project(), limits }: RunOptions) {
+  const files = folder();
+  const keyArgs = mainKeys.flatMap((mainKey, at) => {
+    const file = path.join(files, `main-key-${at}.txt`);
+    writeFileSync(file, keyFileText(mainKey.key, mainKey.check));
+    return ["--main-key", file];
+  });
+  writeFileSync(path.join(files, "age-key.txt"), ageKey ?? ageKeyText(identity, recipient));
+  const out: string[] = [];
+  const errors: string[] = [];
+  const code = await main(
+    ["--age-key", path.join(files, "age-key.txt"), ...keyArgs, "--db", "postgresql://postgres:postgres@127.0.0.1:54322/postgres", "--api", "http://127.0.0.1:54321", "--from-dir", dir, ...extra],
+    {
+      env: { SUPABASE_SECRET_KEY: "made-up-secret-key" },
+      log: (line: string) => out.push(line),
+      error: (line: string) => errors.push(line),
+      askPassphrase: async () => "made-up passphrase",
+      target: stand.target,
+      uploader: stand.uploader,
+      ...(limits ? { limits } : {}),
+    },
+  );
+  return { code, out: out.join("\n"), errors: errors.join("\n"), project: stand };
+}
+
+/** A refusal that loaded and uploaded nothing. */
+function expectNothingLoaded(run: Awaited<ReturnType<typeof restore>>) {
+  expect(run.code).toBe(1);
+  expect(run.project.calls).not.toContain("load");
+  expect(run.project.loaded()).toBeNull();
+  expect(run.project.uploads).toEqual([]);
+  expect(run.out).not.toContain("Result: complete.");
+}
+
+describe("a restore from the drill's folder", () => {
+  it("loads every account and item, leaves out the deleted one, uploads the image still sealed, and reports complete", async () => {
+    const { dir } = await writeBackup();
+
+    const run = await restore({ dir });
+
+    expect(run.errors).toBe("");
+    expect(run.code).toBe(0);
+    expect(run.out).toContain(`Snapshot ${STAMP0}, made 2026-12-18T01:20:00.000Z, at migration 20261218150000, its proof checked`);
+    expect(run.out).not.toContain("Warning");
+    expect(run.out).toContain("Main-key check passed.");
+    expect(run.out).toContain("Loaded 2 of 2 accounts and 3 of 4 items (1 left out as deleted).");
+    expect(run.out).toContain("Capture tokens revoked: 2. Jobs put back in the queue: 3.");
+    expect(run.out).toContain("Images: 1 of 1 restored.");
+    expect(run.out).toContain("Result: complete.");
+    const loaded = run.project.loaded()!;
+    expect(loaded.accounts.map((account) => [account.user, account.items.map((item) => item.id), account.deleted])).toEqual([
+      [A, [A1, A2], 1],
+      [B, [B1], 0],
+    ]);
+    expect(run.project.uploads).toEqual([{ target: `${A}/${A2}.png`, bytes: IMAGE }]);
+    expect(run.project.calls).toEqual(["check", "load", "end"]);
+  });
+
+  it("prints counts and opaque names only: no account, address or key", async () => {
+    const fixture = await writeBackup();
+    const blob = path.join(fixture.dir, "blobs", fixture.ids[`item:${A1}`]);
+    writeFileSync(blob, Buffer.concat([readFileSync(blob), Buffer.from([0])]));
+
+    const run = await restore({ dir: fixture.dir });
+
+    const printed = `${run.out}\n${run.errors}`;
+    for (const secret of [A, B, A1, A2, "example.com", mainKeySettings().key!, identity, "made-up-secret-key"]) expect(printed).not.toContain(secret);
+    expect(printed).toContain(fixture.names[`item:${A1}`]);
+  });
+
+  it("finds no proven snapshot with a wrong main key (snapshot_unverified, proof_fails), and loads nothing", async () => {
+    const fixture = await writeBackup();
+    // The same id as the made-up key, so only the key itself is wrong.
+    const other = makeContentKey(madeUpId());
+
+    const run = await restore({ dir: fixture.dir, mainKeys: [other] });
+
+    expectNothingLoaded(run);
+    expect(run.errors).toContain(`snapshot_unverified: no version of any snapshot passed its checks, so nothing was loaded:\n  runs/${STAMP0}.age, uploaded 2026-12-18T01:20:00.000Z, version ${fixture.snapshotVersion}: proof_fails`);
+    expect(run.project.calls).toEqual([]);
+  });
+
+  it("refuses, with main_key_check_failed, a proven snapshot whose account key the main key given did not wrap", async () => {
+    const other = makeContentKey(madeUpId());
+    const { dir } = await writeBackup({ wrapWith: { [A]: other } });
+
+    const run = await restore({ dir });
+
+    expectNothingLoaded(run);
+    expect(run.errors).toContain("main_key_check_failed");
+    expect(run.out).not.toContain("Main-key check passed.");
+  });
+
+  it("needs the main key the proof names (needs_main_key)", async () => {
+    const { dir } = await writeBackup();
+    const run = await restore({ dir, mainKeys: [makeContentKey("k7")] });
+    expectNothingLoaded(run);
+    expect(run.errors).toContain(`: needs_main_key ${madeUpId()}`);
+  });
+
+  it("refuses a key file whose check value belongs to another key, before it reads the backup", async () => {
+    const { dir } = await writeBackup();
+    const right = mainKeySettings();
+
+    const run = await restore({ dir, mainKeys: [{ key: right.key!, check: makeContentKey("k0").check }] });
+
+    expect(run.code).toBe(1);
+    expect(run.errors).toContain("main_key_check_failed");
+    expect(run.project.calls).toEqual([]);
+  });
+
+  it("refuses another age key: no snapshot opens (not_decryptable), and nothing is loaded", async () => {
+    const { dir } = await writeBackup();
+    const other = await generateX25519Identity();
+
+    const run = await restore({ dir, ageKey: ageKeyText(other, await identityToRecipient(other)) });
+
+    expectNothingLoaded(run);
+    expect(run.errors).toContain(": not_decryptable");
+    expect(run.project.calls).toEqual([]);
+  });
+
+  it("refuses a target that is not empty, and loads nothing", async () => {
+    const { dir } = await writeBackup();
+    const stand = project({ notEmpty: true });
+
+    const run = await restore({ dir, project: stand });
+
+    expect(run.code).toBe(1);
+    expect(run.errors).toContain("not empty");
+    expect(stand.calls).toEqual(["check", "end"]);
+  });
+
+  it("reports incomplete, never complete, and names the object, when an item's copy is not what the snapshot names", async () => {
+    const fixture = await writeBackup();
+    const blob = path.join(fixture.dir, "blobs", fixture.ids[`item:${A1}`]);
+    const bytes = readFileSync(blob);
+    bytes[bytes.length - 1] ^= 1;
+    writeFileSync(blob, bytes);
+
+    const run = await restore({ dir: fixture.dir });
+
+    expect(run.code).toBe(2);
+    expect(run.out).toContain(`Missing or bad objects (1):\n${fixture.names[`item:${A1}`]}`);
+    expect(run.out).toContain("Result: incomplete.");
+    expect(run.out).not.toContain("Result: complete.");
+    expect(run.project.loaded()!.accounts[0].items.map((item) => item.id)).toEqual([A2]);
+  });
+
+  it("leaves a whole account out when its account object is missing, lists its objects, and loads the rest (incomplete)", async () => {
+    const fixture = await writeBackup();
+    rmSync(path.join(fixture.dir, "blobs", fixture.ids[`account:${A}`]));
+
+    const run = await restore({ dir: fixture.dir });
+
+    expect(run.code).toBe(2);
+    expect(run.out).toContain("Result: incomplete.");
+    expect(run.project.loaded()!.accounts.map((account) => account.user)).toEqual([B]);
+    for (const key of [`account:${A}`, `item:${A1}`, `item:${A2}`, `item:${A3}`, `file:${A2}`]) expect(run.out).toContain(fixture.names[key]);
+  });
+
+  it("still reports incomplete, leaving the item out, for an object it fetched and decrypted but can't read", async () => {
+    // What the run sealed is not the backup's text: the snapshot's SHA-256 matches, the rows can't be read.
+    const fixture = await writeBackup({ change: (kind, _user, item, text) => (kind === "item" && item === A1 ? "not a backup's rows" : text) });
+
+    const run = await restore({ dir: fixture.dir });
+
+    expect(run.code).toBe(2);
+    expect(run.out).toContain(`Missing or bad objects (1):\n${fixture.names[`item:${A1}`]}`);
+    expect(run.out).toContain("Result: incomplete.");
+    expect(run.project.loaded()!.accounts[0].items.map((item) => item.id)).toEqual([A2]);
+  });
+
+  it("lists every version of every snapshot, oldest first, checking nothing, with any other name under runs/ escaped", async () => {
+    const fixture = await writeBackup();
+    const later = T0 + 6 * HOUR;
+    fixture.at(later);
+    const empty = await putSnapshot(fixture.store, later, buildSnapshot({ at: new Date(later), migration: "20261218150000", commit: null, accounts: [] }));
+    const planted = await plant(fixture.store, snapshotName(new Date(T0)), Buffer.from("anything"));
+    await fixture.store.put("runs/notes‮.txt", new Uint8Array([1]));
+
+    const listed: string[] = [];
+    expect(await main(["--list", "--from-dir", fixture.dir], { env: {}, log: (line: string) => listed.push(line), error: () => {} })).toBe(0);
+    const text = listed.join("\n");
+    expect(text).toContain("This list checks nothing: a restore uses only a version whose proof checks with your main key.");
+    expect(text).toMatch(new RegExp(`\\n${STAMP0}\\n  uploaded 2026-12-18T01:20:00\\.000Z, \\d+ bytes, version ${fixture.snapshotVersion}\\n  uploaded 2026-12-18T07:20:00\\.000Z, \\d+ bytes, version ${planted.versionId}\\n${stampOf(later)}\\n  uploaded 2026-12-18T07:20:00\\.000Z, \\d+ bytes, version ${empty.versionId}\\n`));
+    expect(text).toContain('Under runs/ but not a snapshot\'s name, never restored:\n  "runs/notes\\u202e.txt", uploaded 2026-12-18T07:20:00.000Z, 1 bytes');
+    expect(text).not.toContain("‮");
+
+    const newest = await restore({ dir: fixture.dir });
+    expect(newest.out).toContain(`Snapshot ${stampOf(later)}`);
+    expect(newest.out).toContain("Loaded 0 of 0 accounts");
+    const chosen = await restore({ dir: fixture.dir, extra: ["--at", STAMP0] });
+    expect(chosen.code).toBe(0);
+    expect(chosen.out).toContain("Loaded 2 of 2 accounts");
+  });
+
+  it("refuses a folder with no snapshot", async () => {
+    const dir = folder();
+    await new FakeStore({ dir }).put(objectName(recipient, "account", A, null), new Uint8Array([1]));
+
+    const run = await restore({ dir });
+
+    expect(run.code).toBe(1);
+    expect(run.errors).toContain("There is no snapshot under runs/.");
+  });
+});
+
+describe("what someone else put in the bucket (decision 162)", () => {
+  it.each([
+    ["after the genuine one", T0 + HOUR],
+    ["before the genuine one", T0 - 60_000],
+  ])("restores the genuine version when another is uploaded over its name %s, loads none of it, and warns", async (_when, uploadedAt) => {
+    const fixture = await writeBackup();
+    fixture.at(uploadedAt);
+    // An account object of their own, with QA's service_role sign-in row, as a version of A's name, and a snapshot naming it.
+    const rows = await sealText(recipient, payloadText([block("auth.users", [userRow(A, { role: "service_role" })]), block("auth.identities", [emailIdentity(A)])]));
+    const object = await fixture.store.put(fixture.names[`account:${A}`], rows);
+    const name = snapshotName(new Date(T0));
+    const theirs = buildSnapshot({
+      at: new Date(T0),
+      migration: "20261218150000",
+      commit: null,
+      accounts: [{ user: A, objects: [{ kind: "account", item: null, name: fixture.names[`account:${A}`], versionId: object.versionId, sha256: sha256Hex(rows), size: rows.byteLength }] }],
+    });
+    const planted = await plant(fixture.store, name, plantedText(name, theirs));
+
+    const run = await restore({ dir: fixture.dir });
+
+    expect(run.code).toBe(0);
+    expect(run.out).toContain("Result: complete.");
+    expect(run.out).toContain(`Warning: other versions of snapshot ${STAMP0} did not pass their checks, and are not used:\n  ${name}, uploaded ${new Date(uploadedAt).toISOString()}, version ${planted.versionId}: proof_fails`);
+    expect(run.out).toContain("replace it");
+    const loaded = run.project.loaded()!;
+    expect(loaded.accounts.map((account) => account.user)).toEqual([A, B]);
+    expect(JSON.stringify(loaded)).not.toContain("service_role");
+  });
+
+  it("stops at a newer snapshot with no proven version (newer_snapshots_failed), naming it and the newest proven one; --at restores that one", async () => {
+    const fixture = await writeBackup();
+    const later = T0 + 6 * HOUR;
+    fixture.at(later);
+    const name = snapshotName(new Date(later));
+    const planted = await plant(fixture.store, name, plantedText(name, buildSnapshot({ at: new Date(later), migration: "20261218150000", commit: null, accounts: [] })));
+
+    const run = await restore({ dir: fixture.dir });
+
+    expectNothingLoaded(run);
+    expect(run.project.calls).toEqual([]);
+    expect(run.errors).toContain(`newer_snapshots_failed: no version of the newest snapshots passed its checks, so nothing was loaded:\n  ${name}, uploaded 2026-12-18T07:20:00.000Z, version ${planted.versionId}: proof_fails`);
+    expect(run.errors).toContain(`The newest snapshot that passes is ${STAMP0}. To restore it, losing what is newer, run this again with --at ${STAMP0}.`);
+
+    const chosen = await restore({ dir: fixture.dir, extra: ["--at", STAMP0] });
+    expect(chosen.code).toBe(0);
+    expect(chosen.out).toContain("Result: complete.");
+  });
+
+  it("with --at, uses only the snapshot named, even when an older one is proven", async () => {
+    const fixture = await writeBackup();
+    const later = T0 + 6 * HOUR;
+    fixture.at(later);
+    const name = snapshotName(new Date(later));
+    await plant(fixture.store, name, plantedText(name, buildSnapshot({ at: new Date(later), migration: "20261218150000", commit: null, accounts: [] })));
+
+    const run = await restore({ dir: fixture.dir, extra: ["--at", stampOf(later)] });
+
+    expectNothingLoaded(run);
+    expect(run.errors).toContain(`snapshot_unverified: no version of snapshot ${stampOf(later)} passed its checks`);
+    expect(run.errors).not.toContain(STAMP0);
+  });
+
+  it("finds the genuine snapshot when its name is hidden", async () => {
+    const fixture = await writeBackup();
+    fixture.at(T0 + HOUR);
+    await fixture.store.hide(snapshotName(new Date(T0)));
+
+    const run = await restore({ dir: fixture.dir });
+
+    expect(run.code).toBe(0);
+    expect(run.out).toContain(`Snapshot ${STAMP0}`);
+    expect(run.out).toContain("Result: complete.");
+  });
+
+  it("refuses a snapshot from before the proof (older_format); a bucket with only those has none to restore", async () => {
+    const fixture = await writeBackup();
+    const dir = folder();
+    const store = new FakeStore({ dir, now: () => T0 });
+    const older = await store.put(snapshotName(new Date(T0)), await sealText(recipient, JSON.stringify({ ...fixture.snapshot, version: 1 })));
+
+    const run = await restore({ dir });
+
+    expectNothingLoaded(run);
+    expect(run.errors).toContain(`snapshot_unverified: no version of any snapshot passed its checks, so nothing was loaded:\n  runs/${STAMP0}.age, uploaded 2026-12-18T01:20:00.000Z, version ${older.versionId}: older_format`);
+  });
+
+  it("refuses a proven snapshot copied to another name (proof_fails), and one whose createdAt is not its stamp's second (malformed)", async () => {
+    const fixture = await writeBackup();
+    const later = T0 + HOUR;
+    fixture.at(later);
+    const copied = await fixture.store.put(snapshotName(new Date(later)), readFileSync(path.join(fixture.dir, "blobs", fixture.snapshotVersion)));
+    const copiedRun = await restore({ dir: fixture.dir, extra: ["--at", stampOf(later)] });
+    expectNothingLoaded(copiedRun);
+    expect(copiedRun.errors).toContain(`version ${copied.versionId}: proof_fails`);
+
+    // Proven by the right key, as a run would, but made at T0 and named an hour later.
+    const shiftedAt = T0 + 2 * HOUR;
+    fixture.at(shiftedAt);
+    const shifted = await putSnapshot(fixture.store, shiftedAt, fixture.snapshot);
+    const shiftedRun = await restore({ dir: fixture.dir, extra: ["--at", stampOf(shiftedAt)] });
+    expectNothingLoaded(shiftedRun);
+    expect(shiftedRun.errors).toContain(`version ${shifted.versionId}: malformed`);
+  });
+
+  const proven = (name: string, snapshot: unknown) => withMainKey(mainKeySettings(), () => provenSnapshot(name, Buffer.from(JSON.stringify(snapshot))));
+  const tagStart = (text: Buffer) => text.indexOf(`\nproof ${madeUpId()} `) + `\nproof ${madeUpId()} `.length;
+  const BASE64URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+  it.each([
+    ["a byte of the JSON", "proof_fails", (text: Buffer) => text.indexOf("20261218150000") + 13, () => "1".charCodeAt(0)],
+    ["the tag's first character", "proof_fails", tagStart, (byte: number) => (byte === 0x41 ? 0x42 : 0x41)],
+    // The same 32 bytes, written another way: only the one way is taken.
+    ["the tag's unused last bits", "malformed", (text: Buffer) => tagStart(text) + 42, (byte: number) => BASE64URL.charCodeAt(BASE64URL.indexOf(String.fromCharCode(byte)) ^ 1)],
+    ["the format line", "malformed", () => 0, () => "T".charCodeAt(0)],
+  ])("refuses a snapshot with %s changed (%s)", async (_what, reason, where, value) => {
+    const fixture = await writeBackup();
+    const later = T0 + HOUR;
+    fixture.at(later);
+    const name = snapshotName(new Date(later));
+    const text = Buffer.from(await proven(name, buildSnapshot({ at: new Date(later), migration: "20261218150000", commit: null, accounts: [] })));
+    const at = where(text);
+    text[at] = value(text[at]);
+    const changed = await plant(fixture.store, name, text);
+
+    const run = await restore({ dir: fixture.dir, extra: ["--at", stampOf(later)] });
+
+    expectNothingLoaded(run);
+    expect(run.errors).toContain(`version ${changed.versionId}: ${reason}`);
+  });
+
+  it("checks the proof before it reads the JSON: text that is not JSON fails its proof, not its parse", async () => {
+    const fixture = await writeBackup();
+    const later = T0 + HOUR;
+    fixture.at(later);
+    const name = snapshotName(new Date(later));
+    const tag = snapshotProofTag(randomBytes(32), madeUpId(), name, Buffer.from("not json")).toString("base64url");
+    const planted = await plant(fixture.store, name, Buffer.from(`tuckaway-backup-snapshot 2\nproof ${madeUpId()} ${tag}\nnot json`));
+
+    const run = await restore({ dir: fixture.dir, extra: ["--at", stampOf(later)] });
+
+    expect(run.errors).toContain(`version ${planted.versionId}: proof_fails`);
+  });
+
+  it("refuses a snapshot that unzips past the limit (too_large), and one stored over it", async () => {
+    const fixture = await writeBackup();
+    const later = T0 + HOUR;
+    fixture.at(later);
+    const name = snapshotName(new Date(later));
+    // 8 MiB of spaces after the format line: a few kilobytes stored.
+    const bomb = Buffer.alloc(8 * 1024 * 1024, 0x20);
+    bomb.write("tuckaway-backup-snapshot 2\n");
+    const planted = await plant(fixture.store, name, bomb);
+
+    const run = await restore({ dir: fixture.dir, extra: ["--at", stampOf(later)], limits: { textBytes: 1024 * 1024, storedBytes: RUN_LIMITS.storedBytes } });
+    expectNothingLoaded(run);
+    expect(run.errors).toContain(`version ${planted.versionId}: too_large`);
+
+    const small = await restore({ dir: fixture.dir, extra: ["--at", STAMP0], limits: { textBytes: RUN_LIMITS.textBytes, storedBytes: 100 } });
+    expectNothingLoaded(small);
+    expect(small.errors).toContain(`version ${fixture.snapshotVersion}: too_large`);
+  });
+});
+
+describe("main keys (decision 162)", () => {
+  const k1 = makeContentKey("k1");
+  const k2 = makeContentKey("k2");
+  const oneKey: MainKeySettings = { key: k1.key, check: k1.check };
+  const whileReplacing: MainKeySettings = { key: k1.key, check: k1.check, nextKey: k2.key, nextCheck: k2.check };
+
+  it("needs the key that proved the snapshot (needs_main_key k1), and restores with it", async () => {
+    const { dir } = await writeBackup({ wrapWith: { [A]: oneKey, [B]: oneKey }, proveWith: oneKey });
+
+    const without = await restore({ dir, mainKeys: [k2] });
+    expectNothingLoaded(without);
+    expect(without.errors).toContain(": needs_main_key k1");
+
+    const withBoth = await restore({ dir, mainKeys: [k2, k1] });
+    expect(withBoth.code).toBe(0);
+    expect(withBoth.out).toContain("Result: complete.");
+  });
+
+  it("restores a snapshot from while the main key was replaced (proof k2, accounts under k1 and k2) with both files", async () => {
+    const { dir } = await writeBackup({ wrapWith: { [A]: oneKey, [B]: whileReplacing }, proveWith: whileReplacing });
+
+    const both = await restore({ dir, mainKeys: [k1, k2] });
+    expect(both.code).toBe(0);
+    expect(both.out).toContain("Result: complete.");
+
+    const newOnly = await restore({ dir, mainKeys: [k2] });
+    expectNothingLoaded(newOnly);
+    expect(newOnly.errors).toContain("main_key_check_failed");
+
+    const oldOnly = await restore({ dir, mainKeys: [k1] });
+    expectNothingLoaded(oldOnly);
+    expect(oldOnly.errors).toContain(": needs_main_key k2");
+  });
+});
+
+describe("the rows' checks (decision 163)", () => {
+  const signIn = (change: Row): BackupOptions => ({ auth: { [A]: { users: [userRow(A, change)] } } });
+  const identities = (rows: Row[]): BackupOptions => ({ auth: { [A]: { identities: rows } } });
+  const factors = (rows: Row[]): BackupOptions => ({ auth: { [A]: { factors: rows } } });
+  const TOKENS = ["confirmation_token", "recovery_token", "email_change_token_new", "email_change_token_current", "phone_change_token", "reauthentication_token"];
+
+  it.each<[string, BackupOptions, string, string]>([
+    ["a service_role sign-in row (QA's)", signIn({ role: "service_role" }), "auth.users", "role is authenticated"],
+    ["another aud", signIn({ aud: "service_role" }), "auth.users", "aud is authenticated"],
+    ["a sign-in row without role", signIn({ role: undefined }), "auth.users", "carries role and aud"],
+    ["a sign-in row without aud", signIn({ aud: undefined }), "auth.users", "carries role and aud"],
+    ["a super admin", signIn({ is_super_admin: "t" }), "auth.users", "not a super admin"],
+    ["a single-sign-on user", signIn({ is_sso_user: "t" }), "auth.users", "not a single-sign-on user"],
+    ["an anonymous user", signIn({ is_anonymous: "t" }), "auth.users", "not anonymous"],
+    ...TOKENS.map((token): [string, BackupOptions, string, string] => [`a ${token}`, signIn({ [token]: "made-up-token" }), "auth.users", "no one-time token"]),
+    ["a password", signIn({ encrypted_password: "$2a$10$madeupmadeupmadeupmadeuOmadeupmadeupmadeupmadeupmade" }), "auth.users", "no password"],
+    ["a phone number", signIn({ phone: "15550100000" }), "auth.users", "no phone number"],
+    ["two sign-in rows", { auth: { [A]: { users: [userRow(A), userRow(A)] } } }, "auth.users", "one row, the account's own"],
+    ["no sign-in row", { auth: { [A]: { users: [] } } }, "auth.users", "one row, the account's own"],
+    ["a github identity", identities([emailIdentity(A), { ...emailIdentity(A), provider: "github", provider_id: "12345", id: "00000000-0000-4000-8000-0000000000e3" }]), "auth.identities", "email or Google only"],
+    ["an email identity whose provider_id is not the account's", identities([emailIdentity(A, { provider_id: B })]), "auth.identities", "the account's own email identity"],
+    [
+      "an email identity whose sub is not the account's",
+      identities([emailIdentity(A, { identity_data: JSON.stringify({ sub: B, email: EMAILS[A], email_verified: false, phone_verified: false }) })]),
+      "auth.identities",
+      "the account's own email identity",
+    ],
+    ["an unverified factor", factors([totpFactor(A, { status: "unverified" })]), "auth.mfa_factors", "verified TOTP only"],
+    ["a factor that isn't TOTP", factors([totpFactor(A, { factor_type: "phone" })]), "auth.mfa_factors", "verified TOTP only"],
+    ["two verified factors", factors([totpFactor(A), totpFactor(A, { id: "00000000-0000-4000-8000-0000000000f2" })]), "auth.mfa_factors", "one authenticator"],
+    ["an account with items and no key row", { auth: { [A]: { key: false } } }, "public.account_keys", "an account with items has its key"],
+  ])("refuses %s (snapshot_rejected), naming the table, the rule and the object, and loads nothing", async (_what, options, table, rule) => {
+    const fixture = await writeBackup(options);
+
+    const run = await restore({ dir: fixture.dir });
+
+    expectNothingLoaded(run);
+    expect(run.errors).toBe(`snapshot_rejected: ${table}, rule "${rule}", in object ${fixture.names[`account:${A}`]}. Nothing was loaded.`);
+    expect(run.project.calls).toEqual(["check", "end"]);
+  });
+
+  // Postgres reads each of these as true; a run writes only `f` or `\N` (QA's finding 1).
+  const TRUE_SPELLINGS = ["true", "T", "TRUE", "yes", "on", "1", "y", " t", "t ", "tr", "Yes", "ON"];
+  it.each(
+    (
+      [
+        ["is_super_admin", "not a super admin"],
+        ["is_sso_user", "not a single-sign-on user"],
+        ["is_anonymous", "not anonymous"],
+      ] as const
+    ).flatMap(([column, rule]) => TRUE_SPELLINGS.map((spelling) => [column, JSON.stringify(spelling), spelling, rule] as const)),
+  )("refuses %s written %s (snapshot_rejected), as Postgres would read it true", async (column, _shown, spelling, rule) => {
+    const fixture = await writeBackup(signIn({ [column]: spelling }));
+
+    const run = await restore({ dir: fixture.dir });
+
+    expectNothingLoaded(run);
+    expect(run.errors).toBe(`snapshot_rejected: auth.users, rule "${rule}", in object ${fixture.names[`account:${A}`]}. Nothing was loaded.`);
+  });
+
+  it("takes each of those flags left out, as \\N or as f, and nothing else", async () => {
+    const flags = ["is_super_admin", "is_sso_user", "is_anonymous"];
+    for (const value of [undefined, null, "f"]) {
+      const run = await restore({ dir: (await writeBackup(signIn(Object.fromEntries(flags.map((flag) => [flag, value]))))).dir });
+      expect(run.errors).toBe("");
+      expect(run.code).toBe(0);
+    }
+    // False to Postgres too, but not as a run writes it.
+    for (const value of ["false", "0", "n"]) {
+      const run = await restore({ dir: (await writeBackup(signIn({ is_super_admin: value }))).dir });
+      expectNothingLoaded(run);
+      expect(run.errors).toContain('rule "not a super admin"');
+    }
+  });
+
+  it.each<[string, BackupOptions, string, string]>([
+    ["a sign-in row with another account's id", signIn({ id: B }), "auth.users", `account:${A}`],
+    ["an identity row naming another account (QA's)", identities([emailIdentity(A, { user_id: B })]), "auth.identities", `account:${A}`],
+    [
+      "a key row naming another account, which is not taken for a wrong main key",
+      { change: (kind, user, _item, text) => (kind === "account" && user === A ? text.replace(`\n${A}\t${madeUpId()}\t`, `\n${B}\t${madeUpId()}\t`) : text) },
+      "public.account_keys",
+      `account:${A}`,
+    ],
+    ["an item row naming another account", { change: (kind, _user, item, text) => (kind === "item" && item === A1 ? text.replace(`${A1}\t${A}`, `${A1}\t${B}`) : text) }, "public.items", `item:${A1}`],
+    // QA round 3: the developer's choice that a block with no owner column is refused like one naming another account.
+    [
+      "an item block with no owner column",
+      {
+        change: (kind, _user, item, text) => {
+          if (kind !== "item" || item !== A1) return text;
+          const lines = text.split("\n");
+          const head = lines.findIndex((line) => line.startsWith('COPY "public"."items" ('));
+          const columns = /\((.*)\) FROM stdin;$/.exec(lines[head])![1].split(", ");
+          const at = columns.indexOf('"user_id"');
+          lines[head] = `COPY "public"."items" (${columns.filter((_, i) => i !== at).join(", ")}) FROM stdin;`;
+          for (let i = head + 1; lines[i] !== "\\."; i++) lines[i] = lines[i].split("\t").filter((_, j) => j !== at).join("\t");
+          return lines.join("\n");
+        },
+      },
+      "public.items",
+      `item:${A1}`,
+    ],
+  ])("refuses %s at once (snapshot_rejected), naming the table, the rule and the object, and loads nothing", async (_what, options, table, object) => {
+    const fixture = await writeBackup(options);
+
+    const run = await restore({ dir: fixture.dir });
+
+    expectNothingLoaded(run);
+    expect(run.errors).toBe(`snapshot_rejected: ${table}, rule "every row is the account's own", in object ${fixture.names[object]}. Nothing was loaded.`);
+    expect(run.out).not.toContain("Main-key check passed.");
+    expect(run.project.calls).toEqual(["check", "end"]);
+  });
+
+  it("refuses another account's item object listed under this one, in a proven snapshot (snapshot_rejected)", async () => {
+    const fixture = await writeBackup();
+    const later = T0 + HOUR;
+    fixture.at(later);
+    // B's item listed under A, in a snapshot proven with the main key.
+    const [a, b] = fixture.snapshot.accounts;
+    const accounts = [
+      { user: A, objects: [...a.objects, ...b.objects.filter((object) => object.item === B1)] },
+      { user: B, objects: b.objects.filter((object) => object.item !== B1) },
+    ];
+    await putSnapshot(fixture.store, later, buildSnapshot({ at: new Date(later), migration: "20261218150000", commit: null, accounts }));
+
+    const run = await restore({ dir: fixture.dir });
+
+    expectNothingLoaded(run);
+    expect(run.errors).toBe(`snapshot_rejected: public.items, rule "every row is the account's own", in object ${fixture.names[`item:${B1}`]}. Nothing was loaded.`);
+  });
+
+  // The failing cases of tests/db/google-identities.test.ts, on A's address at its Workspace domain.
+  const email = EMAILS[A];
+  it.each<[string, Record<string, unknown>]>([
+    ["an unverified address", workspaceData({ email_verified: false })],
+    [
+      "an address whose verification is missing",
+      (() => {
+        const data = workspaceData();
+        delete data.email_verified;
+        return data;
+      })(),
+    ],
+    ["email_verified as the string false", workspaceData({ email_verified: "false" })],
+    ["email_verified as 1", workspaceData({ email_verified: 1 })],
+    ["another domain with no hd", googleData(email)],
+    ["another domain with an empty hd", googleData(email, { custom_claims: { hd: "" } })],
+    ["a Workspace address whose hd is another domain", googleData(email, { custom_claims: { hd: "example.org" } })],
+    ["a Workspace address whose hd is its parent domain", googleData(email, { custom_claims: { hd: "com" } })],
+    ["an hd at the top level instead of in custom_claims", googleData(email, { hd: "example.com" })],
+    ["no address", googleData("", { custom_claims: { hd: "example.com" } })],
+    ["an address with two @", googleData(`x@${email}`, { custom_claims: { hd: "example.com" } })],
+    ["the account's address with the Kelvin sign for k", googleData(email.replace("k", "K"), { custom_claims: { hd: "example.com" } })],
+    ["the account's address with a Cyrillic a", googleData(email.replace("a", "а"), { custom_claims: { hd: "example.com" } })],
+    ["a full-width @", googleData(email.replace("@", "＠"), { custom_claims: { hd: "example.com" } })],
+    ["a trailing space", googleData(`${email} `, { custom_claims: { hd: "example.com" } })],
+    ["a trailing newline", googleData(`${email}\n`, { custom_claims: { hd: "example.com" } })],
+    ["another account's address", googleData(EMAILS[B], { custom_claims: { hd: "example.com" } })],
+  ])("refuses a Google identity with %s (snapshot_rejected)", async (_what, data) => {
+    const fixture = await writeBackup(identities([emailIdentity(A), googleIdentity(A, data)]));
+
+    const run = await restore({ dir: fixture.dir });
+
+    expectNothingLoaded(run);
+    expect(run.errors).toBe(`snapshot_rejected: auth.identities, rule "a Google identity google_identity_allowed takes", in object ${fixture.names[`account:${A}`]}. Nothing was loaded.`);
+  });
+
+  it("restores rows as Supabase writes them: an email identity, a Google identity and one verified authenticator factor", async () => {
+    const { dir } = await writeBackup({ auth: { [A]: { identities: [emailIdentity(A), googleIdentity(A, workspaceData())], factors: [totpFactor(A)] } } });
+
+    const run = await restore({ dir });
+
+    expect(run.errors).toBe("");
+    expect(run.code).toBe(0);
+    const account = run.project.loaded()!.accounts.find((loaded) => loaded.user === A)!;
+    const rowsIn = (table: string) => account.blocks.find((loaded) => loaded.table === table)!.rows.length;
+    expect([rowsIn("auth.users"), rowsIn("auth.identities"), rowsIn("auth.mfa_factors")]).toEqual([1, 2, 1]);
+  });
+
+  it("leaves out an item any account's tombstones list, not only its own account's", async () => {
+    const { dir } = await writeBackup({ deletions: { [A]: [A3, B1] } });
+
+    const run = await restore({ dir });
+
+    expect(run.code).toBe(0);
+    expect(run.out).toContain("Loaded 2 of 2 accounts and 2 of 4 items (2 left out as deleted).");
+    expect(run.project.loaded()!.accounts.map((account) => [account.user, account.items.map((item) => item.id), account.deleted])).toEqual([
+      [A, [A1, A2], 1],
+      [B, [], 1],
+    ]);
+  });
+});
+
+describe("its parts", () => {
+  it("make the app's proof: the fixed vector of backup-proof.test.ts, and the run's limits", () => {
+    const key = Buffer.from(Array.from({ length: 32 }, (_, index) => index));
+    expect(snapshotProofTag(key, "k1", "runs/20261218T030000Z.age", Buffer.from('{"x":1}')).toString("base64url")).toBe("wSH6leOygN6Kvm5Zou7heYh3oZ8cIU_wXJ5o-g0xPEM");
+    expect(SNAPSHOT_LIMITS).toEqual(RUN_LIMITS);
+  });
+
+  it("read the header and the tables the run writes", () => {
+    expect(PAYLOAD_HEADER).toBe(WRITTEN_HEADER);
+    expect(Object.keys(ACCOUNT_OBJECT_TABLES).sort()).toEqual([...AUTH_SOURCES.map((source) => `auth.${source.table}`), ...ACCOUNT_TABLES.map((table) => `public.${table}`)].sort());
+    expect(Object.keys(ITEM_OBJECT_TABLES).sort()).toEqual(Object.keys(ITEM_TABLES).map((table) => `public.${table}`).sort());
+  });
+
+  it("take a Google identity only as google_identity_allowed does", () => {
+    const gmail = "tuckaway-test-a@gmail.com";
+    for (const [data, account] of [
+      [googleData(gmail), gmail],
+      [googleData("tuckaway-test-a@googlemail.com"), "tuckaway-test-a@googlemail.com"],
+      [googleData(gmail.toUpperCase()), gmail],
+      [googleData(gmail, { email_verified: "true" }), gmail],
+      [workspaceData(), EMAILS[A]],
+      [workspaceData({ custom_claims: { hd: "EXAMPLE.COM" } }), EMAILS[A]],
+    ] as const) {
+      expect(googleIdentityAllowed(data, account)).toBe(true);
+    }
+    for (const [data, account] of [
+      [googleData(gmail), null],
+      [googleData(gmail), `${gmail}K`],
+      [googleData(gmail, { email: 5 }), gmail],
+      // Printed as jsonb prints it, with spaces, an object is never an address.
+      [googleData(gmail, { email: { a: "b@gmail.com" } }), '{"a":"b@gmail.com"}'],
+      [workspaceData({ custom_claims: "example.com" }), EMAILS[A]],
+      [workspaceData({ custom_claims: ["example.com"] }), EMAILS[A]],
+      [null, gmail],
+    ] as const) {
+      expect(googleIdentityAllowed(data, account)).toBe(false);
+    }
+  });
+
+  it("check a stored version's size before downloading it, and the bytes after", async () => {
+    const downloads: string[] = [];
+    const reader = {
+      download: async (fileId: string) => {
+        downloads.push(fileId);
+        return new Uint8Array(200);
+      },
+    };
+    const entry = { stamp: STAMP0, name: `runs/${STAMP0}.age`, versions: [] };
+    const version = (size: number) => ({ fileId: "4_z1", name: entry.name, action: "upload", size, uploadedAt: T0 });
+    const limits = { textBytes: 1000, storedBytes: 100 };
+
+    expect(await checkSnapshotVersion({ reader, identities: [identity], mainKeys: new Map(), entry, version: version(101), limits })).toEqual({ reason: "too_large" });
+    expect(downloads).toEqual([]);
+    // Listed small, downloaded large.
+    expect(await checkSnapshotVersion({ reader, identities: [identity], mainKeys: new Map(), entry, version: version(10), limits })).toEqual({ reason: "too_large" });
+    expect(downloads).toEqual(["4_z1"]);
+  });
+
+  it("name only the table and the key, rule or column when the target refuses a row while loading", () => {
+    // As postgres.js reports Postgres's errors. The message, detail and context hold the row: never printed.
+    const row = { message: `duplicate key value violates unique constraint, ${A1}`, detail: `Key (id)=(${A1}) already exists.`, where: `COPY items, line 1: "${A1}"` };
+    const said = (error: Record<string, unknown>) => {
+      const refusal = loadRefusal(error, "public.items");
+      expect(refusal).toBeInstanceOf(Refused);
+      expect(refusal!.code).toBe("snapshot_rejected");
+      expect(refusal!.message).not.toContain(A1);
+      return refusal!.message;
+    };
+    const rolledBack = "The load was rolled back, so nothing was loaded.";
+
+    expect(said({ code: "23505", constraint_name: "items_pkey", ...row })).toBe(`snapshot_rejected: public.items, unique key items_pkey: two rows have the same key. ${rolledBack}`);
+    expect(said({ code: "23514", constraint_name: "items_kind_check", ...row })).toBe(`snapshot_rejected: public.items, constraint items_kind_check: a row breaks it. ${rolledBack}`);
+    expect(said({ code: "23502", column_name: "user_id", ...row })).toBe(`snapshot_rejected: public.items, column user_id: a row breaks its rule. ${rolledBack}`);
+    // A name that isn't a plain identifier is left out.
+    expect(said({ code: "23505", constraint_name: `items_pkey ${A1}`, ...row })).toBe(`snapshot_rejected: public.items, a row breaks one of its rules. ${rolledBack}`);
+
+    // A value its column's type can't hold (QA's round 3, finding 2): Postgres names the column only in COPY's context line, before the value.
+    const value = (code: string, where: string) => said({ code, message: `invalid input syntax for type uuid: "${A1}zzz"`, where });
+    expect(value("22P02", `COPY items, line 1, column import_id: "${A1}zzz"`)).toBe(`snapshot_rejected: public.items, column import_id: a value its type can't hold. ${rolledBack}`);
+    expect(value("22007", `COPY items, line 3, column created_at: "${A1}"`)).toBe(`snapshot_rejected: public.items, column created_at: a value its type can't hold. ${rolledBack}`);
+    expect(value("22004", `COPY items, line 1, column import_id: null input`)).toBe(`snapshot_rejected: public.items, column import_id: a value its type can't hold. ${rolledBack}`);
+    // A line, not a column, or a column whose name isn't a plain identifier: the table only.
+    expect(value("22P04", `COPY items, line 1: "${A1}\tzzz"`)).toBe(`snapshot_rejected: public.items, a row breaks one of its rules. ${rolledBack}`);
+    expect(value("22P02", `COPY items, line 1, column import id: "${A1}"`)).toBe(`snapshot_rejected: public.items, a row breaks one of its rules. ${rolledBack}`);
+    expect(value("22P02", `${A1}, COPY items, line 1, column import_id: "zzz"`)).toBe(`snapshot_rejected: public.items, a row breaks one of its rules. ${rolledBack}`);
+
+    // Anything else is not a row the target refused.
+    expect(loadRefusal({ code: "57014", ...row }, "public.items")).toBeNull();
+    expect(loadRefusal({ code: "42P01", ...row }, "public.items")).toBeNull();
+    expect(loadRefusal(new Error("Connection terminated"), "public.items")).toBeNull();
+    expect(loadRefusal(undefined, "public.items")).toBeNull();
+  });
+
+  it("decode COPY's text format", () => {
+    expect(decodeCopyField("\\N")).toBeNull();
+    expect(decodeCopyField("plain")).toBe("plain");
+    expect(decodeCopyField("a\\tb\\nc\\\\d")).toBe("a\tb\nc\\d");
+    expect(decodeCopyField("\\101\\x42")).toBe("AB");
+    expect(byteaFromText(decodeCopyField("\\\\x01ff"))).toEqual(Buffer.from([1, 255]));
+    expect(byteaFromText("01ff")).toBeNull();
+    expect(() => decodeCopyField("ends\\")).toThrow(Refused);
+  });
+
+  it.each([
+    ["no header", "COPY \"public\".\"items\" (\"id\") FROM stdin;\n1\n\\.\n"],
+    ["a table the object may not hold", `${PAYLOAD_HEADER}\n\nCOPY "public"."user_settings" ("user_id") FROM stdin;\n1\n\\.\n`],
+    ["a table twice", `${PAYLOAD_HEADER}\n\nCOPY "public"."items" ("id") FROM stdin;\n1\n\\.\nCOPY "public"."items" ("id") FROM stdin;\n2\n\\.\n`],
+    ["a row with a field too many", `${PAYLOAD_HEADER}\n\nCOPY "public"."items" ("id") FROM stdin;\n1\t2\n\\.\n`],
+    ["a block with no end", `${PAYLOAD_HEADER}\n\nCOPY "public"."items" ("id") FROM stdin;\n1\n`],
+    ["a statement that is not COPY", `${PAYLOAD_HEADER}\n\nDROP TABLE public.items;\n`],
+  ])("refuse an object with %s", (_name, text) => {
+    expect(() => parsePayload(text, ITEM_OBJECT_TABLES)).toThrow(Refused);
+  });
+
+  it("restore an image only to the app's own path for its item", () => {
+    expect(imagePathFor(A, A2, `${A}/${A2}.png`)).toBe(`${A}/${A2}.png`);
+    for (const wrong of [`${B}/${A2}.png`, `${A}/${A1}.png`, `${A}/${A2}.gif`, `${A}/../${A2}.png`, null]) expect(imagePathFor(A, A2, wrong)).toBeNull();
+  });
+
+  it("take its arguments only in full", () => {
+    expect(parseArgs(["--list"])).toMatchObject({ list: true });
+    expect(parseArgs(["--age-key", "a", "--main-key", "m1", "--main-key", "m2", "--db", "d", "--api", "x"])).toMatchObject({ ageKey: "a", mainKeys: ["m1", "m2"], db: "d", api: "x" });
+    for (const wrong of [[], ["--age-key", "a"], ["--age-key", "--main-key", "m", "--db", "d", "--api", "x"], ["--age-key", "a", "--main-key", "m", "--db", "d", "--api", "x", "--at", "yesterday"], ["--what"]]) {
+      expect(() => parseArgs(wrong)).toThrow(Refused);
+    }
+  });
+
+  it("read an age key file as written, behind a passphrase, or armored", async () => {
+    expect(await readAgeIdentities(Buffer.from(ageKeyText(identity, recipient)), async () => "unused")).toEqual([identity]);
+
+    const encrypter = new Encrypter();
+    encrypter.setPassphrase("made-up passphrase");
+    encrypter.setScryptWorkFactor(10);
+    const sealed = await encrypter.encrypt(ageKeyText(identity, recipient));
+    expect(await readAgeIdentities(sealed, async () => "made-up passphrase")).toEqual([identity]);
+    expect(await readAgeIdentities(Buffer.from(armor.encode(sealed)), async () => "made-up passphrase")).toEqual([identity]);
+    await expect(readAgeIdentities(sealed, async () => "another passphrase")).rejects.toThrow(Refused);
+    await expect(readAgeIdentities(Buffer.from("# no key here\n"), async () => "")).rejects.toThrow(Refused);
+  });
+
+  it("open an account key the app wrapped, for its own account only", () => {
+    const right = mainKeySettings();
+    const keys = readMainKeys([keyFileText(right.key!, right.check!)]);
+    const { kekId, wrapped } = newWrappedCandidate(A);
+
+    expect(unwrapsAccountKey(keys, kekId, A, Buffer.from(wrapped))).toBe(true);
+    expect(unwrapsAccountKey(keys, kekId, B, Buffer.from(wrapped))).toBe(false);
+    expect(unwrapsAccountKey(keys, "k9", A, Buffer.from(wrapped))).toBe(false);
+    const changed = Buffer.from(wrapped);
+    changed[40] ^= 1;
+    expect(unwrapsAccountKey(keys, kekId, A, changed)).toBe(false);
+  });
+});
+
+describe("the bucket, through B2 (fetch mocked: nothing leaves this process)", () => {
+  const SETTINGS = { keyId: "005madeupkeyid0000000002", key: "K005MadeUpRestoreKeyValue00", bucket: "tuckaway-backups-test01" };
+  const authorize = (capabilities = ["listBuckets", "listFiles", "readFiles"], apiUrl = "https://api005.backblazeb2.com") =>
+    Response.json({ authorizationToken: "4_made_up", apiInfo: { storageApi: { apiUrl, downloadUrl: "https://f005.backblazeb2.com", allowed: { buckets: [{ id: "bucket01", name: SETTINGS.bucket }], capabilities, namePrefix: null } } } });
+
+  function b2(answer: (url: URL) => Response) {
+    const urls: URL[] = [];
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      urls.push(url);
+      return answer(url);
+    }) as typeof fetch;
+    return { urls, reader: createB2Reader(SETTINGS, fetchImpl) };
+  }
+
+  it("lists every version in pages, and downloads a version by its id with its SHA-1 checked", async () => {
+    const pages = [
+      {
+        files: [
+          { fileName: "runs/20261218T012000Z.age", fileId: "4_z1", action: "upload", contentLength: 5, uploadTimestamp: 1 },
+          // Not in B2's form: left out.
+          { fileName: "runs/20261218T012000Z.age", fileId: "4_z9", action: "upload", contentLength: -1, uploadTimestamp: 1 },
+        ],
+        nextFileName: "runs/20261218T072000Z.age",
+        nextFileId: "4_z2",
+      },
+      { files: [{ fileName: "runs/20261218T072000Z.age", fileId: "4_z2", action: "upload", contentLength: 5, uploadTimestamp: 2 }], nextFileName: null, nextFileId: null },
+    ];
+    const body = new Uint8Array([1, 2, 3, 4, 5]);
+    const sha1 = createHash("sha1").update(body).digest("hex");
+    const { urls, reader } = b2((url) => {
+      if (url.pathname.endsWith("b2_authorize_account")) return authorize();
+      if (url.pathname.endsWith("b2_list_file_versions")) return Response.json(pages.shift());
+      if (url.searchParams.get("fileId") === "4_z1") return new Response(body, { headers: { "x-bz-content-sha1": sha1 } });
+      return new Response(body, { headers: { "x-bz-content-sha1": "0".repeat(40) } });
+    });
+
+    expect((await reader.listVersions("runs/")).map((version: { fileId: string }) => version.fileId)).toEqual(["4_z1", "4_z2"]);
+    expect([...(await reader.download("4_z1"))!]).toEqual([1, 2, 3, 4, 5]);
+    expect(await reader.download("4_z2")).toBeNull();
+    const lists = urls.filter((url) => url.pathname.endsWith("b2_list_file_versions"));
+    expect(lists[1].searchParams.get("startFileName")).toBe("runs/20261218T072000Z.age");
+    expect(lists[1].searchParams.get("startFileId")).toBe("4_z2");
+    expect(urls.filter((url) => url.pathname.endsWith("b2_authorize_account"))).toHaveLength(1);
+    // Never a call that changes the bucket.
+    for (const url of urls) expect(url.pathname).not.toMatch(/upload|hide|delete|update/);
+  });
+
+  it("stops a download past the size it may have, and reads no further (QA's finding 5)", async () => {
+    let pulls = 0;
+    let cancelled = false;
+    // 4 MiB, a thousand times the limit given: a stand-in for a body without end.
+    const huge = () =>
+      new ReadableStream<Uint8Array>({
+        pull(controller) {
+          pulls += 1;
+          controller.enqueue(new Uint8Array(1024));
+          if (pulls === 4096) controller.close();
+        },
+        cancel() {
+          cancelled = true;
+        },
+      });
+    const { reader } = b2((url) => (url.pathname.endsWith("b2_authorize_account") ? authorize() : new Response(huge())));
+
+    expect((await reader.download("4_z1", 4096))!.byteLength).toBe(4097);
+    expect(cancelled).toBe(true);
+    expect(pulls).toBeLessThan(20);
+
+    // A snapshot listed small, then sent huge: too large, at the limit.
+    const entry = { stamp: STAMP0, name: `runs/${STAMP0}.age`, versions: [] };
+    const version = { fileId: "4_z2", name: entry.name, action: "upload", size: 10, uploadedAt: T0 };
+    expect(await checkSnapshotVersion({ reader, identities: [identity], mainKeys: new Map(), entry, version, limits: { textBytes: 1_000_000, storedBytes: 4096 } })).toEqual({ reason: "too_large" });
+  });
+
+  it("refuses a key that cannot read files, and an address that is not Backblaze's", async () => {
+    await expect(b2(() => authorize(["listFiles"])).reader.listVersions("runs/")).rejects.toThrow(Refused);
+    await expect(b2(() => authorize(undefined, "https://api.example.com")).reader.listVersions("runs/")).rejects.toThrow(Refused);
+  });
+});
+
+// QA round 4: the target's two schema checks, which no test reached.
+describe("the target's schema checks", () => {
+  /** A stand-in for postgres.js's tagged template: answers each query in turn, and records a transaction begun. */
+  const fakeSql = (answers: unknown[][]) => {
+    const asked: string[] = [];
+    const sql = Object.assign(
+      async (strings: TemplateStringsArray) => {
+        asked.push(strings.join("?"));
+        return answers.shift() ?? [];
+      },
+      {
+        begin: async () => {
+          asked.push("begin");
+          throw new Error("no load expected");
+        },
+      },
+    );
+    return { sql, asked };
+  };
+
+  it("refuses a target at another migration (migration_mismatch), and takes one at the snapshot's", async () => {
+    const other = fakeSql([[{ users: 0 }], [{ items: 0 }], [{ version: "20261218120000" }]]);
+    await expect(checkTarget(other.sql, { migration: "20261218150000" })).rejects.toMatchObject({ code: "migration_mismatch" });
+    expect(other.asked).toHaveLength(3);
+
+    const same = fakeSql([[{ users: 0 }], [{ items: 0 }], [{ version: "20261218150000" }], []]);
+    await expect(checkTarget(same.sql, { migration: "20261218150000" })).resolves.toBeInstanceOf(Map);
+  });
+
+  it("refuses a block naming a column the target lacks (columns_differ) before the load begins", async () => {
+    const { sql, asked } = fakeSql([]);
+    const prepared = { accounts: [{ user: A, blocks: [{ table: "public.items", columns: ["id", "user_id", "small_file_path"], rows: [] }], items: [], deleted: 0 }], bad: [] };
+    await expect(loadRows(sql, prepared, new Map([["public.items", ["id", "user_id"]]]))).rejects.toMatchObject({
+      code: "columns_differ",
+      message: "The target's public.items has no column small_file_path. Nothing was loaded.",
+    });
+    expect(asked).toEqual([]);
+  });
+});

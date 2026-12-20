@@ -191,6 +191,17 @@ describe("decideRoute", () => {
     expect(decideRoute(path, "none")).toEqual({ action: "unauthorized" });
   });
 
+  // USE-47: the daily backup's trigger, called by the scheduler with the
+  // worker's secret, which it checks itself. Matched exactly.
+  it("lets the backup trigger through, signed out or signed in, and nothing near it", () => {
+    expect(decideRoute("/api/backup/run", "none")).toEqual({ action: "continue" });
+    expect(decideRoute("/api/backup/run", "none", "?x=1")).toEqual({ action: "continue" });
+    expect(decideRoute("/api/backup/run", "complete")).toEqual({ action: "continue" });
+    for (const path of ["/api/backup", "/api/backup/", "/api/backup/run/", "/api/backup/run/x", "/api/backup/runx", "/api/backup/Run", "/api/backup/run%2F", "/api/backup//run", "/API/backup/run"]) {
+      expect(decideRoute(path, "none"), path).not.toEqual({ action: "continue" });
+    }
+  });
+
   // Changed with USE-17: a device with a capture token has no session, so the
   // two capture endpoints are listed and check their caller themselves. A new
   // entry here removes the proxy's check from a path, so adding one must be a
@@ -202,13 +213,15 @@ describe("decideRoute", () => {
   // Changed with USE-106: the create-account step, reached signed out.
   // Changed with USE-173: the background clear of the picture cache, called
   // by the sign-in pages signed out, which reads nothing.
-  it("lists exactly the sign-in page, the create-account step, Google's start and return, the worker trigger, the two capture endpoints, the share target's fallback and the picture-cache clear as public", () => {
+  // Changed with USE-47: the backup trigger, which checks the worker's secret.
+  it("lists exactly the sign-in page, the create-account step, Google's start and return, the worker and backup triggers, the two capture endpoints, the share target's fallback and the picture-cache clear as public", () => {
     expect(PUBLIC_PATHS).toEqual([
       "/sign-in",
       "/sign-in/create",
       "/sign-in/google",
       "/sign-in/google/callback",
       "/api/worker/run",
+      "/api/backup/run",
       "/api/capture",
       "/api/capture/upload",
       "/share-target",
@@ -352,7 +365,7 @@ describe("decideRoute for a session that has given only the email code", () => {
     },
   );
 
-  it.each(["/api/capture", "/api/capture/upload", "/api/worker/run", "/share-target", "/sign-in/google", "/sign-in/google/callback"])("passes the public path %s on (without the session's cookies, in the proxy)", (path) => {
+  it.each(["/api/capture", "/api/capture/upload", "/api/worker/run", "/api/backup/run", "/share-target", "/sign-in/google", "/sign-in/google/callback"])("passes the public path %s on (without the session's cookies, in the proxy)", (path) => {
     expect(decideRoute(path, "email_code")).toEqual({ action: "continue" });
   });
 

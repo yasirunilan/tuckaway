@@ -9,7 +9,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from "v
 import { REVIEW_NOTICE } from "@/app/(app)/review-notice";
 import { REVIEW_AUTHENTICATOR_LINE } from "@/app/(app)/settings/second-step";
 import { REVIEW_TOKENS_LINE } from "@/app/(app)/settings/settings-screen";
-import { PAGE_PARAGRAPH, PAGE_TITLE, REVIEW_ACCOUNT_LINE } from "@/lib/account/delete-state";
+import { pageParagraph, PAGE_TITLE, REVIEW_ACCOUNT_LINE } from "@/lib/account/delete-state";
 import { CODE_FORMAT_MESSAGE, SIGN_IN_BUSY_MESSAGE, STOPPED_ACCOUNT_MESSAGE } from "@/lib/auth/sign-in-state";
 
 import { admin, createAccount, deleteAccount } from "../db/helpers";
@@ -68,7 +68,8 @@ beforeAll(async () => {
   await markReview();
   code = digits(24);
   // Both of the server's streams in its log: the deletion's line goes to stdout.
-  app = await startBuiltApp({ REVIEW_ACCOUNT_EMAIL: review.email, [CODE_SETTING]: code, SUPABASE_SECRET_KEY: local.serviceRoleKey }, { stdout: true });
+  // No backups (USE-47), so the delete page says what it says without them.
+  app = await startBuiltApp({ REVIEW_ACCOUNT_EMAIL: review.email, [CODE_SETTING]: code, SUPABASE_SECRET_KEY: local.serviceRoleKey, BACKUP_B2_BUCKET: "", BACKUP_AGE_RECIPIENT: "" }, { stdout: true });
 });
 
 afterAll(async () => {
@@ -220,7 +221,7 @@ describe("with the review settings set", () => {
     expect(settings).not.toContain('href="/delete-account"');
     // The delete page keeps its explanation, with the line in place of the form.
     const deletePage = streamed(await page(app.base, "/delete-account", reviewer));
-    for (const part of [PAGE_TITLE, PAGE_PARAGRAPH, REVIEW_ACCOUNT_LINE, "Keep a copy", "What is deleted"]) expect(deletePage).toContain(html(part));
+    for (const part of [PAGE_TITLE, pageParagraph(false), REVIEW_ACCOUNT_LINE, "Keep a copy", "What is deleted"]) expect(deletePage).toContain(html(part));
     expect(deletePage).not.toContain("Email me a code");
 
     const someone = await signedIn(await enter(app.base, other.email, await emailedCode(other.email)));
