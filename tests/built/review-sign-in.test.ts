@@ -67,7 +67,8 @@ beforeAll(async () => {
   other = await account("built-other");
   await markReview();
   code = digits(24);
-  app = await startBuiltApp({ REVIEW_ACCOUNT_EMAIL: review.email, [CODE_SETTING]: code, SUPABASE_SECRET_KEY: local.serviceRoleKey });
+  // Both of the server's streams in its log: the deletion's line goes to stdout.
+  app = await startBuiltApp({ REVIEW_ACCOUNT_EMAIL: review.email, [CODE_SETTING]: code, SUPABASE_SECRET_KEY: local.serviceRoleKey }, { stdout: true });
 });
 
 afterAll(async () => {
@@ -145,6 +146,7 @@ const emailedCode = async (email: string) => {
 };
 
 const reviewCount = async () => (await sql`select day_count from private.request_counts where user_id = ${review.id} and kind = 'review'`).map((row) => row.day_count as number);
+/** Everything the review app's server wrote, to stderr and to stdout. */
 const serverLog = () => readFileSync(app.log, "utf8");
 
 describe("with the review settings blank, as on every deployment by default", () => {
