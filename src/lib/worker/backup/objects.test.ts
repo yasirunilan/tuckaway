@@ -17,10 +17,12 @@ const ITEM = "00000000-0000-4000-8000-0000000000a1";
 let identity: string;
 let recipient: string;
 let other: string;
+let otherRecipient: string;
 beforeAll(async () => {
   identity = await generateX25519Identity();
   recipient = await identityToRecipient(identity);
   other = await generateX25519Identity();
+  otherRecipient = await identityToRecipient(other);
 });
 
 async function open(withIdentity: string, bytes: Uint8Array): Promise<Uint8Array> {
@@ -47,7 +49,10 @@ describe("object names", () => {
     const name = objectName(recipient, "item", A, ITEM);
     expect(name).toMatch(OBJECT_NAME);
     expect(objectName(recipient, "item", A, ITEM)).toBe(name);
-    const others = [objectName(`${recipient.slice(0, -1)}q`, "item", A, ITEM), objectName(recipient, "file", A, ITEM), objectName(recipient, "item", B, ITEM), objectName(recipient, "account", A, null)];
+    // Another key of its own: a copy of this one with its last character
+    // replaced is this same key whenever that character was already the new one.
+    expect(otherRecipient).not.toBe(recipient);
+    const others = [objectName(otherRecipient, "item", A, ITEM), objectName(recipient, "file", A, ITEM), objectName(recipient, "item", B, ITEM), objectName(recipient, "account", A, null)];
     expect(new Set([name, ...others]).size).toBe(5);
   });
 
