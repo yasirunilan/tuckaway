@@ -420,7 +420,7 @@ These receive no user data:
 - **Amazon Bedrock and Google Vertex AI.** The gateway offers the models through them, but `AI_GATEWAY_ONLY_PROVIDERS=anthropic,azure` keeps every request to Anthropic and Microsoft.
 - **GitHub and Linear.** They hold the code and the project's issues, never a user's data.
 
-The privacy policy at usetuckaway.com/privacy, from the merge of tuckaway-site#4 (USE-99), names exactly these. A change to one changes the other in the same piece of work. Backblaze is named in the policy from before sign-ups open, with the United States and the 30 and 35 days, in a version that says the backups are being set up (USE-176); from the day backups start, the policy says they are running (USE-47's later change to the site). `tests/companies.test.ts` checks this table against the rest of this document; QA's written check compares it with the published policy (README, "Changing the policy pages").
+The privacy policy at usetuckaway.com/privacy, from the merge of tuckaway-site#4 (USE-99), names exactly these. A change to one changes the other in the same piece of work. Backblaze is named in the policy from before sign-ups open, with the United States and the 30 and 35 days, in a version that says the backups are being set up (USE-176); from the day the first backup succeeds, the policy says they are running (USE-47's later change to the site). `tests/companies.test.ts` checks this table against the rest of this document; QA's written check compares it with the published policy (README, "Changing the policy pages").
 
 ## What is not promised
 
