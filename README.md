@@ -1605,8 +1605,8 @@ Newest first.
    git fetch origin && git switch --detach origin/use-207-read-failure && pnpm install && pnpm exec supabase db push --remote
    git switch main && pnpm install
    ```
-   It asks for the database password and lists the migrations to apply: `20261220130000_read_failure.sql`, with any migration of a change that merged before it and whose note you haven't done yet before it. Then answer yes.
-   - If it lists a migration whose note you haven't read, answer no. If that one belongs to another change that has merged and whose note you haven't done yet, do that note first, then start this one again; otherwise tell the team.
+   It asks for the database password and lists the migrations to apply: `20261220130000_read_failure.sql` alone. Then answer yes.
+   - If it lists any other migration, answer no. If that one belongs to another change that has merged and whose note you haven't done yet, do that note first, then start this one again; otherwise tell the team.
    - If it stops with `Remote migration versions not found in local migrations directory`, the branch lacks a migration the hosted project has. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
    - If it stops with anything else, tell the team.
 2. **Until this pull request merges, push nothing from `main`.** The hosted project then holds a migration that `main` lacks, so `db push` from `main` stops with the same message.

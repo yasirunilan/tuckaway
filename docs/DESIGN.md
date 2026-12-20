@@ -6707,7 +6707,7 @@ The status block stays where it is, 20px below the header. What shows follows th
 | Image | There is no summary, tags or text from it. | There is no summary or text from it. |
 | Note | There is no summary or tags. | There is no summary. |
 
-A link value on an image or a note, which the database never writes, reads as none.
+A link value on an image or a note, which the database never writes, takes that kind's sentence 1 for none (see [Built in USE-207](#built-in-use-207) for the rest).
 
 * **`refused`** stays neutral, "didn't give Tuckaway the page". The value also holds answers that aren't refusals, such as 400 or 418. Never write "refused" or "blocked".
 * **`unreachable`** always comes after the automatic tries, so "each time Tuckaway tried" is true.
@@ -6799,6 +6799,7 @@ Built to the sections above, with the words word for word. Where the build settl
 
 * **The page reads the value leniently.** A value it doesn't know, or none at all from a server before USE-207, is read as none, and the reply is never turned away for it: the deploy is push first, so a later value must not stop the page.
 * **The status line and paragraph are one focus target** even when "Try again" shows; it takes focus only when the button is not there.
+* **A link value on an image or a note** keeps that kind's sentence 1 for none, but, like every final value, ends "Trying again won't help." and has no "Try again": `retry_item` refuses the value whatever the kind, so a button would only ever be refused.
 * **"Saved" and the time on the row** lower only "Just now" and "Yesterday" to "just now" and "yesterday"; a date stays as written ("Saved 12 Nov").
 
 ### Decisions (USE-207)
