@@ -8,7 +8,7 @@ import { TextField } from "@/components/text-field";
 import { isLabelProblem, type CreateError, type LabelProblem, type Sheet, type TokenScreenAction } from "@/lib/tokens/screen";
 import type { TokenSummary } from "@/lib/tokens/types";
 
-import { ErrorLine, SignedOut } from "./messages";
+import { ErrorLine, InfoLine, SignedOut } from "./messages";
 
 // The one sheet of the settings page. Create and the token shown once are two
 // steps of it, "Leave without copying?" a third; revoking is the same sheet
@@ -23,10 +23,16 @@ const LABEL_ERRORS: Record<LabelProblem, string> = {
   too_long: "Use 100 characters or fewer.",
   invalid: "This label has a line break, a tab or a hidden character in it. Type it again instead of pasting it.",
 };
-const CREATE_ERRORS: Record<Exclude<CreateError, LabelProblem | "signed_out">, string> = {
+const CREATE_ERRORS: Record<Exclude<CreateError, LabelProblem | "signed_out" | "review_account">, string> = {
   failed: "Couldn't create the token. Check your connection and try again.",
   too_many: "You already have 10 active tokens. Revoke one, then try again.",
 };
+/**
+ * The shared review account's refusal (USE-110), for a sheet opened anyway:
+ * Settings draws it a line in place of "Create a token". Another try can't
+ * change it, so it is drawn as information. The owner's approved words.
+ */
+export const REVIEW_TOKENS_TEXT = "Couldn't create the token: capture tokens are turned off for this shared review account.";
 
 const HEADING = "font-serif text-heading font-medium outline-none";
 /** A busy button keeps focus: it is marked aria-disabled, never disabled. */
@@ -171,7 +177,13 @@ function CreateStep({ sheet, act, onCreate }: { sheet: Extract<Sheet, { step: "c
       <div className="mt-6">
         {/* Always present, so a screen reader announces an error when it appears. */}
         <div role="alert" className="mb-3 empty:hidden">
-          {sheet.error === "signed_out" ? <SignedOut /> : sheet.error && !isLabelProblem(sheet.error) ? <ErrorLine>{CREATE_ERRORS[sheet.error]}</ErrorLine> : null}
+          {sheet.error === "signed_out" ? (
+            <SignedOut />
+          ) : sheet.error === "review_account" ? (
+            <InfoLine>{REVIEW_TOKENS_TEXT}</InfoLine>
+          ) : sheet.error && !isLabelProblem(sheet.error) ? (
+            <ErrorLine>{CREATE_ERRORS[sheet.error]}</ErrorLine>
+          ) : null}
         </div>
         <Button type="submit" variant="primary" aria-disabled={sheet.busy || undefined} className={BUSY}>
           {sheet.busy ? "Creating…" : "Create token"}

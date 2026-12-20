@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // run against the database in tests/db/sessions.test.ts and tests/db/tokens.test.ts.
 
 const OWNER = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d";
-const fake = vi.hoisted(() => ({ caller: null as unknown, serviceCalls: [] as unknown[] }));
+const fake = vi.hoisted(() => ({ caller: null as unknown, serviceCalls: [] as unknown[], answer: null as unknown }));
 
 vi.mock("@/lib/auth/caller", () => ({ checkCaller: async () => fake.caller }));
 vi.mock("@/lib/auth/session-live", () => ({ failedOrSignedOut: async () => "failed" }));
@@ -16,7 +16,7 @@ vi.mock("@/lib/supabase/service", () => ({
   createServiceClient: () => ({
     rpc: async (name: string, args: unknown) => {
       fake.serviceCalls.push({ name, args });
-      return { data: "00000000-0000-4000-8000-000000000001", error: null };
+      return fake.answer ?? { data: "00000000-0000-4000-8000-000000000001", error: null };
     },
   }),
 }));
@@ -25,6 +25,7 @@ const { createToken } = await import("./manage");
 
 beforeEach(() => {
   fake.serviceCalls = [];
+  fake.answer = null;
 });
 
 describe("createToken and the session check", () => {
@@ -54,5 +55,36 @@ describe("createToken and the session check", () => {
     fake.caller = { refused: "signed_out" };
     expect(await createToken(OWNER, "phone")).toEqual({ ok: false, error: "signed_out" });
     expect(fake.serviceCalls).toEqual([]);
+  });
+});
+
+// USE-110: the database refuses the shared review account a token with TA002
+// (tests/db/review-account.test.ts). Settings shows that account a line in
+// place of "Create a token", so the answer is for a sheet opened anyway: it
+// says why, with no "try again" (the architect's addendum on USE-110, B).
+describe("createToken for the review account", () => {
+  it("answers review_account, with no token, when the database refuses with TA002, and logs the code alone", async () => {
+    fake.caller = { user: { id: OWNER }, live: true };
+    fake.answer = { data: null, error: { code: "TA002", message: "The review account can't have capture tokens." } };
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(await createToken(OWNER, "phone")).toEqual({ ok: false, error: "review_account" });
+      expect(fake.serviceCalls).toHaveLength(1);
+      // Its existing failure line, with the code and never the message.
+      expect(logged.mock.calls.map((call: unknown[]) => call.join(" "))).toEqual(["Capture token create failed: TA002"]);
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
+  it.each([["TA001"], ["23514"], ["42501"], ["PGRST301"], [undefined]])("answers the plain failure for any other code: %s", async (code) => {
+    fake.caller = { user: { id: OWNER }, live: true };
+    fake.answer = { data: null, error: { code, message: "no" } };
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(await createToken(OWNER, "phone")).toEqual({ ok: false, error: "failed" });
+    } finally {
+      logged.mockRestore();
+    }
   });
 });

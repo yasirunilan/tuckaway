@@ -36,7 +36,8 @@ export const DELETE_ACCOUNT_PATH = "/delete-account";
  * - `signed_out`, `account_changed`: the caller check (src/lib/auth/caller.ts).
  * - `failed`: anything else. Nothing was deleted.
  */
-export type DeleteAccountError = "format" | "app_format" | "wrong" | "busy" | "app_wrong" | "app_busy" | "signed_out" | "account_changed" | "failed";
+/** `review_account`: the shared review account (USE-110), which can't be deleted from the app. Only its own session gets it. */
+export type DeleteAccountError = "format" | "app_format" | "wrong" | "busy" | "app_wrong" | "app_busy" | "signed_out" | "account_changed" | "review_account" | "failed";
 
 export type DeleteAccountResult = { ok: true } | { ok: false; error: DeleteAccountError };
 
@@ -63,6 +64,13 @@ export const AI_LINE = "Anything already sent to an AI provider to be read can't
 /** Only while the deployment keeps backups (USE-47, DESIGN A7): up to 35 days (decision 155). */
 export const BACKUPS_LINE = "Copies in backups are deleted as the backups expire, within 35 days.";
 export const CODE_LINE_END = "Your account is deleted only when you enter it.";
+
+// The shared review account (USE-110, docs/DESIGN.md "Review account"), which
+// can't be deleted from the app: the line drawn in place of Settings' "Delete
+// account" and of this page's form, and the answer if the form was drawn
+// anyway. The owner's approved words.
+export const REVIEW_ACCOUNT_LINE = "This shared review account can't be deleted. With any other account, you can delete it here.";
+export const REVIEW_ACCOUNT_TEXT = "Couldn't delete your account: this shared review account can't be deleted. Nothing was deleted.";
 
 /** The items line, from the account's item count, or null when it could not be read. */
 export function itemsLine(count: number | null): string {
@@ -99,12 +107,13 @@ export const SEND_PROBLEM_TEXT: Record<SendProblem, string> = {
 /**
  * What the code view shows after "Delete account": in the email code's
  * field, the app code's field, or the error area. `emailCodeUsed`: the email
- * code was right and is spent, so its field is emptied.
+ * code was right and is spent, so its field is emptied. `info`: a refusal
+ * another try can't change, drawn with the info icon, not as an error.
  */
 export type DeleteProblem =
   | { place: "code"; kind: "error" | "notice"; text: string }
   | { place: "app_code"; kind: "error" | "notice"; text: string; emailCodeUsed?: true }
-  | { place: "area"; text: string; signInAgain?: true };
+  | { place: "area"; text: string; signInAgain?: true; info?: true };
 
 export const WRONG_CODE_TEXT = "That code is wrong or has expired. Your account wasn't deleted.";
 export const BUSY_TEXT = "Sign-in is busy right now, so your code wasn't checked. Your account wasn't deleted. Wait a few minutes, then try the same code again.";
@@ -355,6 +364,8 @@ export async function runDeleteAccount(deps: RunDeleteDeps): Promise<DeleteOutco
       return "account_changed";
     case "signed_out":
       return { place: "area", text: SIGNED_OUT_TEXT, signInAgain: true };
+    case "review_account":
+      return { place: "area", text: REVIEW_ACCOUNT_TEXT, info: true };
     default:
       return { place: "area", text: SERVER_ERROR_TEXT };
   }

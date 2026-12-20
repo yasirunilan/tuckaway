@@ -26,6 +26,7 @@ import { ImportRow } from "./import-row";
 import { DeletedLine, ItemRow, RETURN_FOCUS_FALLBACK, SectionLabel, useClearDeletedOnLeave, useReturnFocus, useSeen } from "./item-row";
 import { ListSkeleton } from "./list-skeleton";
 import { PlayTestInvitation } from "./play-test-invitation";
+import { ReviewNotice } from "./review-notice";
 import { useSave } from "./save-provider";
 import { SearchArea } from "./search";
 import { SlowDownLine } from "./slow-down-line";
@@ -118,7 +119,7 @@ const UNKNOWN_GUIDE: AiNoteFacts = { skipAi: null, searchSendsQueries: false, pr
  * empty, for a new account and after the last item is deleted alike. Nothing
  * is stored to know whether it was seen.
  */
-function EmptyState({ owner, guide }: { owner: string; guide: AiNoteFacts }) {
+function EmptyState({ owner, guide, reviewAccount = false }: { owner: string; guide: AiNoteFacts; reviewAccount?: boolean }) {
   // The same test DeletedLine draws its line by, on the server and in the browser.
   const deleted = useSyncExternalStore(
     watchSeen,
@@ -129,8 +130,10 @@ function EmptyState({ owner, guide }: { owner: string; guide: AiNoteFacts }) {
     <>
       {/* When the last item was just deleted. */}
       <DeletedLine owner={owner} className="px-6 pt-6 md:px-0" />
-      {/* 40px below the top bar, or 24px below "Item deleted.". The bottom space keeps the floating Save button off the last button. */}
-      <section className={`px-6 pb-24 md:px-0 md:pb-10 ${deleted ? "pt-6" : "pt-10"}`}>
+      {/* The shared review account's notice (USE-110), as on a list: 24px below the top bar, or 16px below "Item deleted.". */}
+      {reviewAccount ? <ReviewNotice className={`px-6 md:px-0 ${deleted ? "pt-4" : "pt-6"}`} /> : null}
+      {/* 40px below the top bar, or 24px below "Item deleted." or the review notice. The bottom space keeps the floating Save button off the last button. */}
+      <section className={`px-6 pb-24 md:px-0 md:pb-10 ${deleted || reviewAccount ? "pt-6" : "pt-10"}`}>
         {/* Focused, without an outline, when the last row was deleted and nothing else is left to focus. */}
         <h2 {...{ [RETURN_FOCUS_FALLBACK]: "" }} tabIndex={-1} className="font-serif text-heading font-medium outline-none">
           Save your first item
@@ -156,6 +159,8 @@ type ItemListProps = {
   guide?: AiNoteFacts;
   /** The links of the invitation to the Play test (USE-174), when the server drew it. Never on the guide. */
   playTest?: PlayTestLinks | null;
+  /** Whether this is the shared review account (USE-110): its notice comes first, on the list and on the guide. */
+  reviewAccount?: boolean;
   /** For tests: the search to start from. In the app a search always starts empty. */
   search?: SearchState;
 };
@@ -261,7 +266,18 @@ function aroundFrom(page: LoadedPage, owner: string, known: Around | null): Arou
 }
 
 /** What was saved in this visit and the server has not sent yet, then what it sent, newest first. */
-function LoadedList({ owner, initial, serverNow, importBacklog: firstBacklog, budget: firstBudget, dataBudget: firstDataBudget, guide = UNKNOWN_GUIDE, playTest = null, search }: ItemListProps) {
+function LoadedList({
+  owner,
+  initial,
+  serverNow,
+  importBacklog: firstBacklog,
+  budget: firstBudget,
+  dataBudget: firstDataBudget,
+  guide = UNKNOWN_GUIDE,
+  playTest = null,
+  reviewAccount = false,
+  search,
+}: ItemListProps) {
   const { dispatch } = useSave();
   const added = useAdded(owner);
   const { now, timeZone } = useClock(serverNow);
@@ -354,7 +370,7 @@ function LoadedList({ owner, initial, serverNow, importBacklog: firstBacklog, bu
   // images still waiting to be read are not nothing: they have their row.
   // Home shown again does not show the guide before the server has
   // answered, unless the last item was deleted in this visit.
-  if (items.length === 0 && !importBacklog) return asking && loaded.length === 0 ? <ListSkeleton /> : <EmptyState owner={owner} guide={guide} />;
+  if (items.length === 0 && !importBacklog) return asking && loaded.length === 0 ? <ListSkeleton /> : <EmptyState owner={owner} guide={guide} reviewAccount={reviewAccount} />;
 
   // The spacing of the design: 16px under the search box, 20px above
   // "Recent". The image allowance's notice comes first, because it explains
@@ -367,9 +383,14 @@ function LoadedList({ owner, initial, serverNow, importBacklog: firstBacklog, bu
     dataBudget && imagesPaused ? (
       <AllowanceNotice dataBudget={dataBudget} now={now} inBrowser={timeZone === undefined} className={aiNotice ? "mt-4 px-4 md:px-3" : "mt-4 mb-5 px-4 md:px-3"} />
     ) : null;
+  // The shared review account's notice (USE-110) comes before both: it
+  // never changes during a visit, so the notices that come and go sit below
+  // it, and it stays while a search is typed.
+  const reviewNotice = reviewAccount ? <ReviewNotice className={allowanceNotice || aiNotice ? "mt-4 px-4 md:px-3" : "mt-4 mb-5 px-4 md:px-3"} /> : null;
   const notice =
-    allowanceNotice || aiNotice ? (
+    reviewNotice || allowanceNotice || aiNotice ? (
       <>
+        {reviewNotice}
         {allowanceNotice}
         {aiNotice}
       </>
