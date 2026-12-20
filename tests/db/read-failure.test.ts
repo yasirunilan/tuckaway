@@ -293,10 +293,13 @@ describe("private.read_failure: the one sorting", () => {
   });
 
   it("runs for the service role, which fail_job runs as, and for no signed-in or signed-out caller", async () => {
+    // Unprepared, and different text for each role: a prepared statement's
+    // plan keeps the answer folded for the role it was first planned for, and
+    // would never ask again whether this role may run it.
     const as = (role: string) =>
       sql.begin(async (tx) => {
         await tx.unsafe(`set local role ${role}`);
-        const [row] = await tx`select private.read_failure('http_refused') as value`;
+        const [row] = await tx.unsafe(`select private.read_failure('http_refused') as value -- as ${role}`);
         return row.value as string;
       });
     expect(await as("service_role")).toBe("refused");
@@ -625,7 +628,10 @@ describe("another account", () => {
     const refused = await a.client.from("items").insert(named);
     expect(refused.error?.code).toBe("42501");
     expect((await admin.from("items").select("id").eq("id", named.id as string)).data).toEqual([]);
-    // The positive case: the same save without the column.
+    // The positive case: the same save without the column. The saves the
+    // tests above wrote for A count towards today's limit (USE-100), which
+    // this check is not about.
+    await sql`update public.usage set captures = 0, imported = 0 where user_id = ${a.id} and day = (now() at time zone 'utc')::date`;
     const plain = await row();
     expect((await a.client.from("items").insert(plain)).error).toBeNull();
     expect(await itemRow(plain.id as string)).toMatchObject({ status: "ready", read_failure: null });

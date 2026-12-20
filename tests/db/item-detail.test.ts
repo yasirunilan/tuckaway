@@ -267,7 +267,8 @@ describe("an item that couldn't be read (USE-207)", () => {
       const reply = await whole(await ask("detail", a, b.itemId));
       expect(reply).toEqual(reference);
       expectNothingOf(b, reply.body);
-      if (value) expect(reply.body).not.toContain(value);
+      // Not the value's own word: "not_found" is also the 404's error code.
+      expect(reply.body).not.toContain("readFailure");
       const page = await jars.current.run(a.jar, () => loadItemPage(b.itemId));
       expect(page.result).toBe("not_found");
       // B is answered with the value, so the item above really holds it.
