@@ -3377,7 +3377,7 @@ None of these says the item was deleted: the same answer is given for an id used
 ### Decisions (USE-45)
 
 - **The provider line** ("If it was sent to an AI provider to be read, that provider's copy isn't deleted.") is the designer's recommendation and stays, decided by the owner on 6 December 2026. It is true (threat 27) and belongs to "private by default, and visibly so", but it adds a line to every confirmation, and the right words depend on what the chosen provider keeps.
-- **Backups.** Scheduled backups are planned, not built (threat 26). When they exist, a deleted item stays in backups until they expire. The owner decided on 6 December 2026 that the confirmation mentions backups once they exist (USE-47); today it says nothing, because there are no backups.
+- **Backups.** The owner decided on 6 December 2026 that the confirmation mentions backups once they exist. Built in USE-47 (threats 26 and 144): while the deployment keeps backups, that is while `BACKUP_B2_BUCKET` and `BACKUP_AGE_RECIPIENT` are both set (`backupsKept()`, `src/lib/backups-kept.ts`, read by the item page on the server), each of the three paragraphs adds "Copies in backups are deleted within 35 days." before "This can't be undone." (`DELETE_BACKUPS_SENTENCE`, `src/app/(app)/items/[id]/delete-item.tsx`). A deployment with no backups says nothing about them, which is then true. **The words are approved.** They are the architect's plan's (USE-47, section 10). The designer's text for USE-47 (comment 266042b8) keeps them as they are, and the owner approved that text word for word on 20 December 2026 (question 159, comment 7abee168), with the privacy policy's version (B), which says the backups are running and replaces (A) on the day the first backup succeeds. (A), which says they are being set up, was approved on 18 December 2026 and published that day (USE-176, tuckaway-site#7).
 - **Deleted imported images and "Choose the same images".** They are skipped as already saved. The alternative, importing them again, would bring back what the owner just deleted. Designer's recommendation: skip; decided by the owner on 6 December 2026.
 - **Row delete (variant B)** is not taken. The owner may want it with a later selection mode.
 
@@ -3437,7 +3437,7 @@ After "Sign out everywhere", in the Account section, last on the page:
 | Element | Measurement and style | Text |
 | -- | -- | -- |
 | Heading, the `h1` | 24px below the top bar. `heading` | Delete your account |
-| Paragraph | 12px below. `body-sm`, `foreground` | This deletes your Tuckaway account and everything in it. It can't be undone, and nobody can bring it back. |
+| Paragraph | 12px below. `body-sm`, `foreground` | This deletes your Tuckaway account and everything in it. It can't be undone, and nobody can bring it back. While the deployment keeps backups (USE-47, A7): "This deletes your Tuckaway account and everything in it. It can't be undone." |
 | Section label | 32px below. `caps`, `muted`, hairline below. Not a heading | Keep a copy |
 | Export line | 16px below. `body-sm`, `muted` | Download everything you've saved first if you want to keep it. After your account is deleted, there is nothing to download. |
 | "Download everything" | 12px below. **Button, outlined**, 48px tall, with a 20px download icon. Full width on a phone, as wide as its label from 768px. A link to `/export`, as in Settings | Download everything |
@@ -3566,14 +3566,15 @@ You can delete your Tuckaway account and everything in it yourself, from the app
 What is deleted
 - Your items, with their images, notes, titles, tags and summaries.
 - Your capture tokens, settings and sign-in. Every device is signed out.
-Everything goes at once, except images, which are removed from storage within about a day. Anything already sent to an AI provider to be read can't be called back.
-[Only while backups are kept: Copies in backups are deleted as the backups expire, within {N} days.]
+Everything goes at once, except images, which are removed from storage within about a day. [From version (B) on: Copies in backups are deleted as the backups expire, within 35 days.] Anything already sent to an AI provider to be read can't be called back.
 
 If you can't sign in
 Email hello@usetuckaway.com from the address your account uses, and ask us to delete the account. We reply to that address to confirm, and delete the account within 7 days of your reply. We act only on requests that come from the account's own address.
 ```
 
 "Go to Delete account" is a plain link styled as that site's main button. The words match the privacy policy's "Delete your account" section. Where they differ on the day of publishing, change the policy to match the app.
+
+**The backups line on the public page (USE-47).** Not published yet. It goes on the site with the privacy policy's version (B), as USE-47's later change to the site, on the day the first backup succeeds, and not before (README, "Backups (USE-47)"). Version (A), which says the backups are being set up, has been on the site since 18 December 2026 (USE-176, tuckaway-site#7), and covers the time until then: it already names Backblaze, the United States and the 30 and 35 days. Today the page says nothing about backups. Its words are view 1's line with `{N}` as 35. The owner approved them word for word on 20 December 2026, with the rest of (B) (question 159; USE-47, comments 266042b8 and 7abee168). (B) puts the line between the two sentences of the paragraph under "What is deleted", as the block above shows (266042b8, item 10).
 
 ### 6. Focus and announcements
 
@@ -3629,7 +3630,11 @@ Where the build follows the assumptions above in a form the design left open. Th
 
   After a wrong or busy app code the email code field is emptied, since that code can't be used again, and focus goes to the app code field. After a badly shaped app code, focus goes there too.
 * **A6: the marks.** The done line is a short-lived cookie set by the server function's reply. The unconfirmed line is the same cookie with another value, set by the page's own script after its session check; no address can set either.
-* **A7: backups.** The backups line is not shown: no deployment keeps backups yet (USE-47). When USE-47 turns backups on, the line returns on view 1 and on the public page.
+* **A7: backups (built in USE-47).** While the deployment keeps backups, that is while `BACKUP_B2_BUCKET` and `BACKUP_AGE_RECIPIENT` are both set (`backupsKept()`, `src/lib/backups-kept.ts`, read by the page on the server), view 1 changes in two places. With no backups, neither changes.
+  * **The opening paragraph** ends at "It can't be undone." and leaves out ", and nobody can bring it back": restoring a backup made before the deletion would bring the account back (threat 142). The loading view shows the same paragraph, from the same settings (`pageParagraph()`, `src/lib/account/delete-state.ts`).
+  * **The backups line** shows, last in the list: the clock icon and "Copies in backups are deleted as the backups expire, within 35 days." (`BACKUPS_LINE`), so `{N}` is 35 (decision 155).
+
+  **The words are approved.** They are the designer's text for USE-47 (comment 266042b8), which keeps the backups line as the architect's plan had it. The owner approved it word for word on 20 December 2026 (question 159, comment 7abee168), with the privacy policy's version (B), which says the backups are running, from the day the first backup succeeds. (A), which says they are being set up, was approved on 18 December 2026 and published that day (USE-176, tuckaway-site#7). On the public page the line comes with (B) (section 5).
 * **A8: other devices.** Other devices show USE-48's ended line ("You were signed out on this device."), not the plain page; its second line is still true and does no harm. The proxy cannot tell an ended session from a deleted account once the access token's hour has passed, and that marker is also what clears the device's import records (threat 106).
 * **Spacing.** The error area sits 12px above the primary or danger button, in both views; with the area empty, the button keeps its 24px.
 

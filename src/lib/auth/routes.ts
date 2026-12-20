@@ -8,6 +8,8 @@ export const SIGN_IN_PATH = "/sign-in";
  */
 export const APP_CODE_PATH = "/sign-in/app-code";
 export const WORKER_RUN_PATH = "/api/worker/run";
+/** The daily backup (USE-47): the worker route's secret and check, on its own schedule. */
+export const BACKUP_RUN_PATH = "/api/backup/run";
 
 /**
  * The request's session, as the proxy found it.
@@ -29,7 +31,8 @@ export type SessionKind = "none" | "complete" | "email_code";
  * such an endpoint must check its caller itself. The worker trigger does: it
  * runs only for a request that carries the server's secret. The two capture
  * endpoints do: `authenticate` in `src/lib/capture/` accepts a live capture
- * token or a valid session and answers 401 to everything else.
+ * token or a valid session and answers 401 to everything else. The backup
+ * trigger checks the worker's secret in the same way.
  */
 export const CAPTURE_PATH = "/api/capture";
 export const CAPTURE_UPLOAD_PATH = "/api/capture/upload";
@@ -64,6 +67,7 @@ export const PUBLIC_PATHS: readonly string[] = [
   GOOGLE_START_PATH,
   GOOGLE_CALLBACK_PATH,
   WORKER_RUN_PATH,
+  BACKUP_RUN_PATH,
   CAPTURE_PATH,
   CAPTURE_UPLOAD_PATH,
   SHARE_TARGET_PATH,

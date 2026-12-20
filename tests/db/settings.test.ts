@@ -179,8 +179,10 @@ describe("the setting itself", () => {
     const tables = await sql`
       select grantee, privilege_type from information_schema.role_table_grants
        where table_schema = 'public' and table_name = 'user_settings' order by grantee, privilege_type`;
-    // No table-wide privilege for a signed-in user (so no DELETE), and read only for the service role.
-    expect(tables.map((row) => `${row.grantee} ${row.privilege_type}`).filter((line) => !line.startsWith("postgres "))).toEqual(["service_role SELECT"]);
+    // No table-wide privilege for a signed-in user (so no DELETE), and read
+    // only for the service role and for the backup role, which reads every
+    // public table one account at a time (USE-47, tests/db/backup.test.ts).
+    expect(tables.map((row) => `${row.grantee} ${row.privilege_type}`).filter((line) => !line.startsWith("postgres "))).toEqual(["service_role SELECT", "tuckaway_backup SELECT"]);
   });
 
   it("keeps capture_with_token for the service role only, and the insert trigger privileged with a pinned search path", async () => {

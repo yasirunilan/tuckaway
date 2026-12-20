@@ -793,15 +793,22 @@ describe("README step 3: removing a row under the old key that never opens", () 
     // here needs its own clause in both statements, unless its rows cannot
     // exist without an item of the same account.
     const holding = await sql`
-      select distinct c.relname::text as table
+      select distinct c.relname::text as table, a.attname::text as column
       from pg_attribute a
       join pg_class c on c.oid = a.attrelid
       join pg_namespace n on n.oid = c.relnamespace
       join pg_type t on t.oid = a.atttypid
       where n.nspname in ('public', 'private', 'guard') and c.relkind in ('r', 'p') and a.attnum > 0 and not a.attisdropped
         and (t.typname in ('bytea', 'vector') or (t.typname = '_int4' and a.attname like '%words'))
-      order by 1`;
-    expect(holding.map((row) => row.table)).toEqual(["account_keys", "item_content", "item_embeddings", "items"]);
+      order by 1, 2`;
+    // Byte columns that hold nothing under any key, named one by one so a
+    // new column is still caught: the backup's record of each object it
+    // stored keeps two SHA-256 hashes, of the rows it read and of the
+    // age-encrypted file it uploaded (USE-47, threat 248).
+    const NOT_UNDER_A_KEY = ["backup_objects.content_sha256", "backup_objects.fingerprint"];
+    expect(holding.filter((row) => NOT_UNDER_A_KEY.includes(`${row.table}.${row.column}`)).map((row) => `${row.table}.${row.column}`)).toEqual(NOT_UNDER_A_KEY);
+    const keyed = holding.filter((row) => !NOT_UNDER_A_KEY.includes(`${row.table}.${row.column}`)).map((row) => row.table);
+    expect([...new Set(keyed)]).toEqual(["account_keys", "item_content", "item_embeddings", "items"]);
     const tied = await sql`
       select c.relname::text as table, p.relname::text as parent, k.confdeltype as on_delete,
              (select array_agg(a.attname::text order by a.attname) from pg_attribute a where a.attrelid = k.conrelid and a.attnum = any (k.conkey)) as columns
