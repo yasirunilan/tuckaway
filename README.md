@@ -783,7 +783,7 @@ Every account, the owner's included, has a limit a minute and a limit a UTC day 
 
 They guard the Vercel Hobby plan's monthly allowance, which every account shares, and the database behind it: one account at the first four limits makes at most about 54,000 requests a month, about 5% of the million, and the image limit adds at most 12,000. A first look at a home page of 30 screenshots is about 60 image units, and a whole 25 MB library on a new device about 100 to 200; the browser then keeps each picture for a day, so a typical day is 10 to 60. At the day's 400 units one account takes at most about 100 MB a day, about 3 GB a month of Vercel's 10 GB of Fast Origin Transfer. "Try again", "Analyze this", correcting and deleting an item, imports' checks and sign-in keep their own limits and are not counted here.
 
-**Which image requests count.** An image request is counted once it has passed the checks that need no database: a session (not a capture token), a request from the app's own pages for an image or the page's own fetch (not a page, frame or script), the page's account when it names one, and no parameter. So a picture sent, a "not changed" answer (`304`), "not found" (`404`, also for a missing file or one that is not a picture), a server error after the count, and a refusal over the limit (`429`) each count. A request turned away before the count is not counted: no session or a capture token (`401`, from the proxy or the route), another site or the wrong kind of request (`403`), another account's page (`409`), a parameter (`400`), and `HEAD` (`405`). **Exports draw on the same daily image allowance:** each image an export downloads is a request to the same address, counted like a picture shown, on top of the export's own weekly cap of 100 images. A large export and a day of looking at pictures can together reach the day's 400 units; the export then stops for the day and says so. Exports sharing the daily image allowance, rather than having one of their own, is the owner's decision of 10 December 2026 (USE-130), as is keeping the weekly cap at 100.
+**Which image requests count.** An image request is counted once it has passed the checks that need no database: a session (not a capture token), a request from the app's own pages for an image or the page's own fetch (not a page, frame or script), the page's account when it names one, and no parameter. So a picture sent, a "not changed" answer (`304`), "not found" (`404`, also for a missing file or one that is not a picture), a server error after the count, and a refusal over the limit (`429`) each count. A request turned away before the count is not counted: no session or a capture token (`401`, from the proxy or the route), another site or the wrong kind of request (`403`), another account's page (`409`), a parameter (`400`), and `HEAD` (`405`). Since USE-183 a picture's units are counted before storage is asked for it, from storage's own record of the file's size. A request refused for the rate or at the allowance reads nothing, a `304` is answered without asking storage, and a server error after the count stays counted, at most that one picture. **Exports draw on the same daily image allowance:** each image an export downloads is a request to the same address, counted like a picture shown, on top of the export's own weekly cap of 100 images. A large export and a day of looking at pictures can together reach the day's 400 units; the export then stops for the day and says so. Exports sharing the daily image allowance, rather than having one of their own, is the owner's decision of 10 December 2026 (USE-130), as is keeping the weekly cap at 100.
 
 The count is kept in the database, one row for each account and kind (`private.request_counts`), so it holds across function instances and regions. Requests sent at the same moment are counted one after the other, so none gets past a limit. A minute starts at its first request; the day is the UTC day. A request over either limit is counted too, so a script that keeps sending stays refused. It gets `429 slow_down` with `Retry-After` in seconds and nothing else is done for it: no other database, storage or AI work. The app's pages say "Too many requests at once. Wait a minute, then try again." for a minute, or that it works again from a time in the person's own time zone for the day. The import, the share page and the export wait a minute out by themselves and carry on.
 
@@ -868,7 +868,7 @@ The other signals in "Many users" (the whole-app AI ceiling reached on 3 days in
 
 - **the database's size**, as Supabase measures it (every database the app's role can see);
 - **the stored files**, every file in every bucket;
-- **this billing cycle's egress, an estimate:** counted where Supabase sends bytes: the image units the image route sent this cycle (a revalidation, when the browser's copy is still good, sends none; each 256 KiB, rounded up, and at most 400 of one account's a UTC day), plus the bytes the worker read from storage this cycle (it reads each image to describe it and again for its clean copy), all times 1.25 for what the app can't count, such as data replies and sign-in. It is not Supabase's own number, which only a token that can change the whole Supabase account could read (the owner's decision of 16 December 2026). Uploads, copies and deletes in storage add nothing, and no delete of an item, a file or an account takes anything off. Downloads a signed-in browser makes straight from storage are not seen, and since USE-133 they are refused (threat 239), so every file storage sends the app is counted. Compare it with the Usage page weekly during the closed test (USE-112), and lower `CAPACITY_SHARE` if the Usage page is higher.
+- **this billing cycle's egress, an estimate:** counted where Supabase sends bytes: the image units the image route sent this cycle (a revalidation, when the browser's copy is still good, sends none; each 256 KiB, rounded up, and at most 400 of one account's a UTC day), plus the bytes the worker read from storage this cycle (it reads each image to describe it and again for its clean copy), all times 1.25 for what the app can't count, such as data replies and sign-in. It is not Supabase's own number, which only a token that can change the whole Supabase account could read (the owner's decision of 16 December 2026). Uploads, copies and deletes in storage add nothing, and no delete of an item, a file or an account takes anything off. Downloads a signed-in browser makes straight from storage are not seen, and since USE-133 they are refused (threat 239), and since USE-183 each picture is counted before storage is asked for it, for no more bytes than counted, so every file storage sends the app is counted. Compare it with the Usage page weekly during the closed test (USE-112), and lower `CAPACITY_SHARE` if the Usage page is higher.
 
 When any of them is at or over the share of its free limit (`CAPACITY_SHARE`, 80% when blank), sign-ups close: the create-account step says "Sign-ups are closed" to every address, makes no account, and a sign-up whose code hasn't been entered yet can't finish. Everyone who has an account carries on as before, and `pnpm owner:create` still makes accounts. **They stay closed until you reopen them,** even when the number falls back, for example when egress starts again at the next billing cycle.
 
@@ -1324,6 +1324,24 @@ Do these after the first deployment and after any change to the settings. Use on
     ```
     The first query shows `40` and `50` (or, beside your own daily number, four fifths of it rounded down). The second shows `true`. Then, signed in, open the import page and choose 45 made-up screenshots, but don't import them. The page should say that only 40 of these fit today (fewer if you saved anything today) and that the last 10 are kept, and the button should say "Import 40 images" (or the smaller number). Choose again to leave. If anything else shows, tell the team.
 
+47. **Pictures are counted before storage is asked** (USE-183, threats 258 and 259). Use your own account, with at least one picture saved. In the SQL Editor, with your address, find your newest picture and your image count:
+    ```sql
+    select i.id as item_id, private.object_bytes(o.metadata) as bytes, o.metadata->>'eTag' as etag,
+           ceil(private.object_bytes(o.metadata) / 262144.0) as units
+      from public.items i join storage.objects o on o.bucket_id = 'items' and o.name = i.file_path
+     where i.user_id = (select id from auth.users where email = '<your address>') and i.kind = 'image'
+     order by i.created_at desc limit 1;
+    select month_units from private.request_counts
+     where user_id = (select id from auth.users where email = '<your address>') and kind = 'image';
+    ```
+    The first gives one row, with `bytes` above 0 and an `etag`; the second your `month_units` (no row means `0`).
+    1. In a private window, with the developer tools' Network panel open, sign in and open `https://<app>/items/<item_id>`. The picture's request, `/api/items/<item_id>/image`, answers `200`, and its `ETag` header is the `etag` above (the same hash; quotes and a `W/` in front don't matter).
+    2. Run the second query again: `month_units` has grown by at least `units`. Other pictures shown on the way add their own.
+    3. In the same window's Console, on that page, run `(await fetch('/api/items/<item_id>/image', { headers: { 'If-None-Match': '<ETag>' } })).status`, with the picture's `ETag` header from step 1 as it came, quotes included. It prints `304`, which the database decided without asking storage. Run the second query again: `month_units` hasn't changed.
+    4. In Vercel's logs, search for `range_ignored` and for `file_changed`: there should be neither.
+
+    If the picture doesn't show, or step 3 doesn't print `304`, redeploy the previous production deployment in Vercel and tell the team; the database can stay as it is. If `range_ignored` appears, tell the team: storage is then sending whole files whatever the app asks for, and threat 258's residual applies.
+
 ### Phones
 
 - **Android** (USE-22, checked so far in desktop Chrome only). On the deployed address in Chrome, then record each result in USE-22:
@@ -1343,6 +1361,32 @@ Do these after the first deployment and after any change to the settings. Use on
 Newest first.
 
 **Catching up an older copy.** If your copy is several versions behind, apply the notes oldest first, from the bottom of this section up. Some notes say to deploy first and others to push first, and a push from `main` lists every migration your project lacks at once, so read each note before you push.
+
+### USE-183: a picture is counted before storage is asked for it
+
+**Push first, from the pull request's branch, then merge** (as USE-166 was). The migration is `20261219140000_count_images_before_reading.sql`. It adds one function, `take_image_file`, which the new app's image route calls with the person's session: it counts a picture's units from storage's own record of the file before the app asks storage for it. It adds no table, column or policy, and changes no function, grant or setting.
+
+**Why the app on `main` keeps working on the new database.** The app on `main` never calls `take_image_file`, and `take_image_units` and `take_image_request`, which it does call, are unchanged. The new app calls `take_image_file` for every picture, so it does not work against the old database: never merge first.
+
+1. **Push only when the pull request says its branch is up to date with `main`,** from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
+   ```sh
+   git fetch origin && git switch --detach origin/use-183-count-images-before-reading && pnpm install && pnpm exec supabase db push --remote
+   git switch main && pnpm install
+   ```
+   It asks for the database password and lists the migrations to apply: `20261219140000_count_images_before_reading.sql`, with USE-189's `20261219130000_import_cap.sql` before it if USE-189's note below isn't done yet. Both can go in this one push. Then answer yes, and if USE-189's was in the list, do step 3 of its note too.
+   - If it lists any other migration, answer no. If that one belongs to another change that has merged and whose note you haven't done yet, do that note first, then start this one again; otherwise tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, the branch lacks a migration the hosted project has. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
+   - If it stops with anything else, tell the team.
+2. **Until this pull request merges, push nothing from `main`.** The hosted project then holds a migration that `main` lacks, so `db push` from `main` stops with the same message.
+3. **Check it took,** in the SQL Editor:
+   ```sql
+   select count(*) from pg_proc where proname = 'take_image_file' and pronamespace = 'public'::regnamespace;
+   ```
+   gives `1`. Tell the team it is applied; the team merges, and Vercel deploys within a few minutes.
+4. **After the deploy, run health check 47.**
+5. **To undo it in practice,** redeploy the previous production deployment in Vercel. It works with the new database, and the new function can stay where it is.
+
+- **What changes now.** Nothing anyone sees while pictures load as they should. A picture refused for the image limit or at the account's allowance is no longer read from storage at all, and a revalidation (`304`) no longer asks storage. A picture whose read fails after its count, for example while storage is down, still counts against the person's image limit and allowance, at most that one picture each time (threat 259).
 
 ### USE-189: an import leaves the day's last 10 new items for other saves
 

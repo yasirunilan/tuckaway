@@ -9,15 +9,19 @@ import {
   IMAGE_UNIT_BYTES,
   imageUnits,
   MAX_IMAGE_UNITS,
+  MAX_IMAGE_FILE_BYTES,
   readRequestLimit,
+  refusalResponse,
   refusedRequest,
   REQUEST_KINDS,
   REQUEST_LIMIT_SETTINGS,
   RequestCountError,
   requestLimitOrReport,
   slowDownResponse,
+  takeImageFile,
   takeImageRequest,
   takeRequest,
+  takeSessionImageFile,
   takeSessionImageRequest,
   takeSessionRequest,
   verdictOfWait,
@@ -224,6 +228,98 @@ describe("image units (USE-130)", () => {
   });
 });
 
+describe("the file's count (USE-183)", () => {
+  const ITEM = "5b3c43f2-6d2c-4c1e-9b7a-1f2e3d4c5b6a";
+  const LIMIT = { perMinute: 200, perDay: 400 };
+  const TAG = '"a71e249086ead21c0daca1cbd69a4ec0"';
+  const ALLOWED = { outcome: "allowed", retry_after_seconds: 0, budget_resets_at: null, file_bytes: 1_048_576, etag: TAG };
+  const NOTHING = { retry_after_seconds: null, budget_resets_at: null, file_bytes: null, etag: null };
+
+  it("asks take_image_file for the item, the browser's tag and the limits, and names no user, no path and no size", async () => {
+    const asked: unknown[] = [];
+    expect(await takeImageFile(client({ data: [ALLOWED], error: null }, asked), ITEM, TAG, LIMIT)).toEqual({ outcome: "allowed", bytes: 1_048_576 });
+    expect(asked).toEqual([{ name: "take_image_file", args: { p_item_id: ITEM, p_if_none_match: TAG, p_per_minute: 200, p_per_day: 400 } }]);
+    await takeImageFile(client({ data: ALLOWED, error: null }, asked), ITEM, null, LIMIT);
+    expect(asked[1]).toEqual({ name: "take_image_file", args: { p_item_id: ITEM, p_if_none_match: null, p_per_minute: 200, p_per_day: 400 } });
+  });
+
+  it.each([
+    ["the stored file, as the browser has it", { ...NOTHING, outcome: "not_modified", etag: TAG }, { outcome: "not_modified", etag: TAG }],
+    ["no such picture", { ...NOTHING, outcome: "missing" }, { outcome: "missing" }],
+    ["a size outside the bucket's limit", { ...NOTHING, outcome: "unusable" }, { outcome: "unusable" }],
+    ["a refusal for the rate", { ...NOTHING, outcome: "slow_down", retry_after_seconds: 30 }, { outcome: "slow_down", retryAfter: 30 }],
+    [
+      "a refusal at the allowance",
+      { ...NOTHING, outcome: "data_budget", retry_after_seconds: 3600, budget_resets_at: "2027-01-24T00:00:00+00:00" },
+      { outcome: "data_budget", retryAfter: 3600, resetsAt: "2027-01-24T00:00:00.000Z" },
+    ],
+    ["the largest file", { ...ALLOWED, file_bytes: MAX_IMAGE_FILE_BYTES }, { outcome: "allowed", bytes: 10 * 1024 * 1024 }],
+    ["a one-byte file with no tag", { ...ALLOWED, file_bytes: 1, etag: null }, { outcome: "allowed", bytes: 1 }],
+  ])("reads %s", async (_what, data, verdict) => {
+    expect(await takeImageFile(client({ data, error: null }), ITEM, null, LIMIT)).toEqual(verdict);
+  });
+
+  it.each(["session_ended", "second_factor_required"])("answers signed out when the database refused the session (%s)", async (code) => {
+    expect(await takeImageFile(client({ data: null, error: { code, message: SENTINEL } }), ITEM, null, LIMIT)).toEqual({ outcome: "signed_out" });
+  });
+
+  it.each([
+    ["an error", { data: null, error: { code: "42501", message: SENTINEL } }],
+    ["no row", { data: null, error: null }],
+    ["an outcome it does not know", { data: { ...ALLOWED, outcome: SENTINEL }, error: null }],
+    ["let in with no size", { data: { ...ALLOWED, file_bytes: null }, error: null }],
+    ["let in with no bytes", { data: { ...ALLOWED, file_bytes: 0 }, error: null }],
+    ["let in with more than the bucket's largest file", { data: { ...ALLOWED, file_bytes: MAX_IMAGE_FILE_BYTES + 1 }, error: null }],
+    ["let in with a part of a byte", { data: { ...ALLOWED, file_bytes: 1.5 }, error: null }],
+    ["let in with a size as text", { data: { ...ALLOWED, file_bytes: "1048576" }, error: null }],
+    ["let in with a wait", { data: { ...ALLOWED, retry_after_seconds: 5 }, error: null }],
+    ["let in with a time", { data: { ...ALLOWED, budget_resets_at: "2027-01-24T00:00:00Z" }, error: null }],
+    ["refused for the rate with no wait", { data: { ...NOTHING, outcome: "slow_down", retry_after_seconds: 0 }, error: null }],
+    ["refused for the rate with a time", { data: { ...NOTHING, outcome: "slow_down", retry_after_seconds: 5, budget_resets_at: "2027-01-24T00:00:00Z" }, error: null }],
+    ["refused for the rate with a size", { data: { ...NOTHING, outcome: "slow_down", retry_after_seconds: 5, file_bytes: 9 }, error: null }],
+    ["refused at the allowance with no time", { data: { ...NOTHING, outcome: "data_budget", retry_after_seconds: 5 }, error: null }],
+    ["refused at the allowance with a time that is not one", { data: { ...NOTHING, outcome: "data_budget", retry_after_seconds: 5, budget_resets_at: "soon" }, error: null }],
+    ["no such picture, with a size", { data: { ...NOTHING, outcome: "missing", file_bytes: 5 }, error: null }],
+    ["the stored file, with a wait", { data: { ...NOTHING, outcome: "not_modified", retry_after_seconds: 0, etag: TAG }, error: null }],
+    ["the stored file, with no tag", { data: { ...NOTHING, outcome: "not_modified" }, error: null }],
+  ])("fails, carrying nothing from the answer, on %s", async (_what, answer) => {
+    const failure = await takeImageFile(client(answer), ITEM, null, LIMIT).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(RequestCountError);
+    expect(String((failure as Error).message)).not.toContain(SENTINEL);
+  });
+
+  it.each(["", "NOT-AN-ID", ITEM.toUpperCase(), `${ITEM}0`, ITEM.slice(1)])("asks nothing, and fails, for the item id %j", async (itemId) => {
+    const asked: unknown[] = [];
+    await expect(takeImageFile(client({ data: ALLOWED, error: null }, asked), itemId, null, LIMIT)).rejects.toBeInstanceOf(RequestCountError);
+    expect(asked).toEqual([]);
+  });
+
+  it("fails when the call itself throws, and gives up on a database that does not answer in time", async () => {
+    const throwing = () => {
+      throw new Error(SENTINEL);
+    };
+    await expect(takeImageFile(client(throwing), ITEM, null, LIMIT)).rejects.toBeInstanceOf(RequestCountError);
+    const hanging = {
+      rpc: () => ({
+        abortSignal: (signal: AbortSignal) => new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(new Error("aborted")))),
+      }),
+    } as unknown as SupabaseClient;
+    await expect(takeImageFile(hanging, ITEM, null, LIMIT, 20)).rejects.toBeInstanceOf(RequestCountError);
+  });
+
+  it("reads the deployment's image limit for each request in the app's own count", async () => {
+    vi.stubEnv("REQUEST_LIMIT_IMAGE", "50/100");
+    const asked: unknown[] = [];
+    expect(await takeSessionImageFile(client({ data: ALLOWED, error: null }, asked), ITEM, TAG)).toEqual({ outcome: "allowed", bytes: 1_048_576 });
+    expect(asked).toEqual([{ name: "take_image_file", args: { p_item_id: ITEM, p_if_none_match: TAG, p_per_minute: 50, p_per_day: 100 } }]);
+  });
+
+  it("covers the bucket's largest file in one count: 40 units", () => {
+    expect(MAX_IMAGE_FILE_BYTES).toBe(10 * 1024 * 1024);
+    expect(imageUnits(MAX_IMAGE_FILE_BYTES)).toBe(MAX_IMAGE_UNITS);
+  });
+});
+
 describe("the replies", () => {
   it("are 0 for let in and the wait, at least a second, for anything else", () => {
     expect(verdictOfWait(0)).toEqual({ outcome: "allowed" });
@@ -248,5 +344,13 @@ describe("the replies", () => {
     const signedOut = refusedRequest({ outcome: "signed_out" })!;
     expect(signedOut.status).toBe(401);
     expect(await signedOut.json()).toEqual(UNAUTHORIZED_BODY);
+  });
+
+  it("give a refusal of the file's count the same reply as a refusal of the first count", async () => {
+    for (const refusal of [{ outcome: "slow_down", retryAfter: 9 }, { outcome: "data_budget", retryAfter: 9, resetsAt: "2027-01-24T00:00:00.000Z" }, { outcome: "signed_out" }] as const) {
+      const one = refusalResponse(refusal);
+      const other = refusedRequest(refusal)!;
+      expect([one.status, [...one.headers], await one.text()], refusal.outcome).toEqual([other.status, [...other.headers], await other.text()]);
+    }
   });
 });
