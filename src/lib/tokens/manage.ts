@@ -31,7 +31,8 @@ export type { TokenSummary } from "./types";
 export type CreateTokenResult =
   /** `token` is in this reply and nowhere else. It cannot be shown again. */
   | { ok: true; id: string; token: string }
-  | { ok: false; error: CallerRefusal | "invalid_label" | "too_many_tokens" | "failed" };
+  /** `review_account`: the database refuses the shared review account any token (USE-110). Only that account's own session gets it. */
+  | { ok: false; error: CallerRefusal | "invalid_label" | "too_many_tokens" | "review_account" | "failed" };
 
 export type ListTokensResult = { ok: true; tokens: TokenSummary[] } | { ok: false; error: CallerRefusal | "failed" };
 
@@ -40,6 +41,8 @@ export type RevokeTokenResult = { ok: true } | { ok: false; error: CallerRefusal
 // Blanks at the ends are dropped; what is left must pass the same rule the
 // database applies (`capture_tokens_label_is_plain`).
 const labelSchema = z.string().trim().refine(isPlainLabel);
+/** The database's code for a token of the review account (review_account_no_token, USE-110). */
+const REVIEW_ACCOUNT_REFUSED = "TA002";
 const idSchema = z.uuid().transform((value) => value.toLowerCase());
 
 /**
@@ -68,7 +71,7 @@ export async function createToken(owner: unknown, label: unknown): Promise<Creat
     });
     if (error) {
       logTokenFailure("Capture token create", error);
-      return { ok: false, error: "failed" };
+      return { ok: false, error: error.code === REVIEW_ACCOUNT_REFUSED ? "review_account" : "failed" };
     }
     // Null: the owner already has as many live tokens as are allowed.
     if (typeof data !== "string") return { ok: false, error: "too_many_tokens" };

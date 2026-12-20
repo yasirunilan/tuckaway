@@ -11,7 +11,8 @@ import type { TokenSummary } from "./types";
 export const MAX_ACTIVE_TOKENS = 10;
 
 export type LabelProblem = "empty" | "too_long" | "invalid";
-export type CreateError = LabelProblem | "too_many" | "failed" | "signed_out";
+/** `review_account`: the shared review account, which can't have tokens (USE-110). */
+export type CreateError = LabelProblem | "too_many" | "review_account" | "failed" | "signed_out";
 export type RevokeError = "failed" | "signed_out";
 export type CopyResult = "none" | "copied" | "failed";
 

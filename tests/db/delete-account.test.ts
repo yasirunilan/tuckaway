@@ -180,6 +180,8 @@ describe("deleting an account leaves every other account as it was", () => {
     const before = await leftOf(deleter.id);
     for (const table of await userTables()) {
       if (["auth.mfa_factors", "auth.mfa_recovery_code_sets", "auth.oauth_authorizations", "auth.oauth_consents", "auth.one_time_tokens", "auth.scim_users", "auth.webauthn_challenges", "auth.webauthn_credentials"].includes(table)) continue;
+      // The review account (USE-110) can't delete itself, so no account here is it. Its deletion by the owner takes the mark with it (tests/db/review-account.test.ts).
+      if (table === "private.review_account") continue;
       expect(before[table], table).toBeGreaterThan(0);
       expect((kept[table] as unknown[]).length, table).toBeGreaterThan(0);
     }
@@ -1027,11 +1029,31 @@ describe("a deletion and the account's request counts (USE-168, threat 92)", () 
       "private.count_request",
       "private.count_request_units",
       "public.count_file_read",
+      // USE-110: its count first, after reads that lock nothing, then the store on the mark's row (below).
+      "public.review_sign_in",
       "public.take_image_file",
       "public.take_image_request",
       "public.take_image_units",
       "public.take_request",
       "public.verify_capture_token",
     ]);
+  });
+
+  // USE-110: the review sign-in's first lock is the account's request_counts
+  // row, taken by its count after reads that lock nothing. Its one other lock
+  // and write is the store, on the mark's row, which a deletion takes only
+  // with the account, after the counts (tests/db/review-account.test.ts races
+  // the two).
+  it("lets review_sign_in write its count first, then the store on the mark's row, and nothing else", async () => {
+    const [row] = await sql`select prosrc as body from pg_proc where oid = 'public.review_sign_in(text)'::regprocedure`;
+    const body = (row.body as string).replace(/--[^\n]*/g, "");
+    expect(body.match(/\bprivate\.count_request\s*\(/g)).toHaveLength(1);
+    expect(body.match(/\bfor\s+(update|no\s+key\s+update|share|key\s+share)\b/gi)).toEqual(["for update"]);
+    expect(body.match(/\b(insert\s+into|update|delete\s+from|merge\s+into)\s+[a-z_.]+/gi)).toEqual(["update private.review_account"]);
+    const count = body.search(/\bprivate\.count_request\s*\(/);
+    const lock = body.search(/\bfrom\s+private\.review_account\s+r\s+where\s+r\.user_id\s*=\s*v_user\s+for\s+update\b/i);
+    expect(lock).toBeGreaterThan(count);
+    expect(body.search(/\bupdate\s+private\.review_account\b/)).toBeGreaterThan(lock);
+    expect(body).not.toMatch(/\bprivate\.(count_request_units|count_image_sent)\b/);
   });
 });

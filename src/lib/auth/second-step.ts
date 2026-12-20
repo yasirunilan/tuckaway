@@ -8,6 +8,7 @@ import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 
 import { checkCaller, type CallerRefusal } from "./caller";
+import { readReviewAccount } from "./review-account";
 import { checkedSession, isAuthenticatorApp, listOwnFactors, logSecondStepFailure, renewAfterCodeCheck, statusOf, type CheckedSession } from "./second-step-read";
 import {
   APP_CODE_WINDOW_MS,
@@ -122,7 +123,8 @@ export type StartSecondStepResult =
    * an earlier setup that was never finished was removed to make this one.
    */
   | { ok: true; factorId: string; key: string; qrSvg: string; link: string | null; replacedUnfinished: boolean }
-  | { ok: false; error: Refusal | "too_old" | "already_on" | "failed" };
+  /** `review_account`: the shared review account can't have one (USE-110). Only that account's own session gets it. */
+  | { ok: false; error: Refusal | "too_old" | "already_on" | "review_account" | "failed" };
 
 /**
  * Start turning the authenticator app on: a new setup key for this account.
@@ -138,6 +140,12 @@ export async function startSecondStep(owner: unknown): Promise<StartSecondStepRe
     const supabase = await createClient();
     const claims = await sessionClaims(supabase);
     if (!claims) return { ok: false, error: "signed_out" };
+    // The database refuses the review account an authenticator (USE-110), and
+    // the sign-in service passes that on only as a server error, so the flag
+    // is asked first, while the review sign-in is on. A read that fails is
+    // logged, and the setup goes on as for any account.
+    const review = await readReviewAccount(supabase, undefined, (error) => logSecondStepFailure("Authenticator setup, review account", error));
+    if (review === true) return { ok: false, error: "review_account" };
     if (tooOldForSetup(signedInAt(claims.amr), Date.now())) return { ok: false, error: "too_old" };
 
     const listed = await listOwnFactors(supabase);

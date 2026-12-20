@@ -18,6 +18,7 @@
     "owner:create": "node --env-file-if-exists=.env.local scripts/create-owner.mjs",
     "content-key:new": "node scripts/content-key.mjs new",
     "content-key:check": "node scripts/content-key.mjs check",
+    "review-code:new": "node scripts/review-code-new.mjs",
     "worker:run": "node --env-file=.env.local scripts/worker-run.mjs",
     "check:live": "node scripts/check-live.mjs",
     "hosted:auth": "node scripts/hosted-auth.mjs",

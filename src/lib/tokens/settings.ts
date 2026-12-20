@@ -3,6 +3,7 @@ import "server-only";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 
+import { readReviewAccount } from "@/lib/auth/review-account";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { readSecondStepStatus } from "@/lib/auth/second-step-read";
 import { signedInAt, type SecondStepStatus } from "@/lib/auth/second-step-state";
@@ -43,6 +44,13 @@ export type SettingsPage = {
   budget: BudgetStatus | null;
   /** The account's image allowance (USE-166). Null when it could not be read: no row, no line and no notice. */
   dataBudget: DataBudget | null;
+  /**
+   * Whether this is the shared review account (USE-110): its lines then take
+   * the places of "Create a token", the authenticator app's "Turn on" and
+   * "Delete account". False while the review sign-in is off, and when it could
+   * not be read: the database refuses the review account all three anyway.
+   */
+  reviewAccount: boolean;
 };
 
 /**
@@ -70,7 +78,7 @@ export async function loadSettings(): Promise<SettingsPage> {
     // The address is a courtesy; the page works without it. Without the
     // sign-in's time, a setup asks for a fresh sign-in first.
   }
-  const [tokens, skipAiByDefault, secondStep, limits, budget, dataBudget] = await Promise.all([
+  const [tokens, skipAiByDefault, secondStep, limits, budget, dataBudget, reviewAccount] = await Promise.all([
     readTokens(supabase, user.id),
     readSkipAiByDefault(supabase, user.id),
     readSecondStepStatus(supabase),
@@ -78,6 +86,8 @@ export async function loadSettings(): Promise<SettingsPage> {
     readOwnBudgetStatus(supabase, Date.now()),
     // With the session, for the caller only (USE-166). Never throws.
     readDataBudget(supabase),
+    // Asked only while the review sign-in is on (USE-110). Never throws.
+    readReviewAccount(supabase),
   ]);
   // A read that failed because the session ended goes to sign-in, not to the page's error states.
   if (tokens === null || skipAiByDefault === null || secondStep === null || limits === null) await signInIfEnded();
@@ -93,5 +103,6 @@ export async function loadSettings(): Promise<SettingsPage> {
     loadedAt: Date.now(),
     budget,
     dataBudget,
+    reviewAccount: reviewAccount === true,
   };
 }

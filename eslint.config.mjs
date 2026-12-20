@@ -5,10 +5,11 @@ import nextVitals from "eslint-config-next/core-web-vitals";
 import nextTs from "eslint-config-next/typescript";
 
 import contentKeyRead from "./eslint-rules/content-key-read.mjs";
+import reviewCodeRead from "./eslint-rules/review-code-read.mjs";
 import serviceClientImport from "./eslint-rules/service-client-import.mjs";
 
 // The project's own rules, as one plugin.
-const tuckaway = { rules: { ...serviceClientImport.rules, "content-key-read": contentKeyRead } };
+const tuckaway = { rules: { ...serviceClientImport.rules, "content-key-read": contentKeyRead, "review-code-read": reviewCodeRead } };
 
 // Modules that can open a connection to an arbitrary address.
 const NETWORK_MODULES = ["http", "https", "http2", "net", "tls", "dns", "dgram"];
@@ -233,6 +234,10 @@ const eslintConfig = defineConfig([
       // earlier one for the same rule, which would drop the network rules
       // above. See eslint-rules/content-key-read.mjs for what it covers.
       "tuckaway/content-key-read": "error",
+      // The review code is read in src/lib/auth/review-settings.ts alone, and
+      // only the code check and next.config.ts load that module (USE-110,
+      // threat 260). See eslint-rules/review-code-read.mjs.
+      "tuckaway/review-code-read": "error",
     },
   },
 ]);

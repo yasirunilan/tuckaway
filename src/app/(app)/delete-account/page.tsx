@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { Suspense } from "react";
 
 import { DELETE_ACCOUNT_PATH, emailCodeSignedInAt } from "@/lib/account/delete-state";
+import { readReviewAccount } from "@/lib/auth/review-account";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { readSecondStepStatus } from "@/lib/auth/second-step-read";
 import { requireUser } from "@/lib/auth/session";
@@ -40,14 +41,22 @@ export default function DeleteAccountPage() {
 // code" in the minute after (the designer's B2), and the security check's site
 // key (USE-103), read here so the widget and the proxy's policy come from one
 // value. Nothing is deleted from here: that is the server function
-// `deleteAccount`, which checks a new code.
+// `deleteAccount`, which checks a new code. The shared review account
+// (USE-110), which the database refuses its own deletion, gets the same
+// explanation with a line in place of the form.
 async function DeleteAccount() {
   // A capture token never reaches a session's page, even beside a cookie.
   if (namesBearerScheme((await headers()).get("authorization"))) redirect(SIGN_IN_PATH);
   // Checks the session itself before it reads anything.
   const user = await requireUser();
   const supabase = await createClient();
-  const [claims, limits, secondStep] = await Promise.all([supabase.auth.getClaims(), readMyLimits(supabase), readSecondStepStatus(supabase)]);
+  const [claims, limits, secondStep, reviewAccount] = await Promise.all([
+    supabase.auth.getClaims(),
+    readMyLimits(supabase),
+    readSecondStepStatus(supabase),
+    // Asked only while the review sign-in is on. Never throws.
+    readReviewAccount(supabase),
+  ]);
   // A read that failed because the session ended goes to sign-in.
   if (limits === null || secondStep === null) await signInIfEnded(DELETE_ACCOUNT_PATH);
   const email = claims.data?.claims.email;
@@ -64,6 +73,7 @@ async function DeleteAccount() {
         authenticator={secondStep?.on ?? false}
         emailSignInAge={emailSignInAge(claims.data?.claims.amr)}
         checkSiteKey={turnstileSiteKey(process.env.TURNSTILE_SITE_KEY)}
+        reviewAccount={reviewAccount === true}
       />
     </>
   );
