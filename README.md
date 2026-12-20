@@ -285,36 +285,36 @@ Steps 1 to 4 need no Google Play account.
 
    Each must show one declared permission and one used permission, both `<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`. The declaration's `protectionLevel` must be signature (value 2). There must be no other `uses-permission` or `uses-permission-sdk-23`. If anything else is there, don't install or upload the build: read threat 195 first.
 
-   **What a passing build prints.** The first build (version 1, 20 December 2026, package `com.usetuckaway.app`; a copy with another package shows its own) printed these lines, with either build-tools version's `aapt2`; QA's comment eceb00fe on USE-74 has the whole output. `dump permissions`, the same for the APK and `proto.apk`:
+   **What a passing build prints.** These are the lines the first build printed (version 1, 20 December 2026; QA's comment eceb00fe on USE-74 has the whole output), with `<your package>` in place of its package name. Either build-tools version that Bubblewrap installed, 35.0.0 or 36.1.0, prints the same. `dump permissions`, the same for the APK and `proto.apk`:
 
    ```
-   package: com.usetuckaway.app
-   permission: com.usetuckaway.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION
-   uses-permission: name='com.usetuckaway.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'
+   package: <your package>
+   permission: <your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION
+   uses-permission: name='<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'
    ```
 
    The permission lines of the APK's `dump xmltree`:
 
    ```
          E: permission (line=43)
-           A: http://schemas.android.com/apk/res/android:name(0x01010003)="com.usetuckaway.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" (Raw: "com.usetuckaway.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
+           A: http://schemas.android.com/apk/res/android:name(0x01010003)="<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" (Raw: "<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
            A: http://schemas.android.com/apk/res/android:protectionLevel(0x01010009)=0x00000002
          E: uses-permission (line=47)
-           A: http://schemas.android.com/apk/res/android:name(0x01010003)="com.usetuckaway.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" (Raw: "com.usetuckaway.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
+           A: http://schemas.android.com/apk/res/android:name(0x01010003)="<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" (Raw: "<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
    ```
 
    The same lines of `proto.apk`'s. It is decoded from Google's own format, so the same manifest prints differently, with `(Raw: …)` and whitespace lines:
 
    ```
          E: permission (line=43)
-           A: http://schemas.android.com/apk/res/android:name(0x01010003)="com.usetuckaway.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" (Raw: "com.usetuckaway.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
+           A: http://schemas.android.com/apk/res/android:name(0x01010003)="<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" (Raw: "<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
            A: http://schemas.android.com/apk/res/android:protectionLevel(0x01010009)=0x00000002 (Raw: "signature")
          T: '\n\n    '
          E: uses-permission (line=47)
-           A: http://schemas.android.com/apk/res/android:name(0x01010003)="com.usetuckaway.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" (Raw: "com.usetuckaway.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
+           A: http://schemas.android.com/apk/res/android:name(0x01010003)="<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" (Raw: "<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
    ```
 
-   Compare a new APK with the APK's lines, and a new AAB with `proto.apk`'s. Each tree must have exactly one `E: permission` and one `E: uses-permission`. The `(line=N)` numbers, and resource ids elsewhere in the tree, can change between builds without meaning anything: the check is about the permission lines. Only the tree shows the protection level, as `protectionLevel(0x01010009)=0x00000002`, which `proto.apk`'s tree also spells `(Raw: "signature")`.
+   Compare a new APK with the APK's lines, and a new AAB with `proto.apk`'s. Each tree must have exactly one `E: permission`, at `protectionLevel` `0x00000002`, exactly one `E: uses-permission`, and no `uses-permission-sdk-23`. The `(line=N)` numbers, and resource ids elsewhere in the tree, can change between builds without meaning anything: the check is about the permission lines. `dump permissions` doesn't show the protection level; only `dump xmltree` does, as `protectionLevel(0x01010009)=0x00000002`, which `proto.apk`'s tree also spells `(Raw: "signature")`.
 
    Then install `app-release-signed.apk` with `bubblewrap install` or `adb install`. Run the phone checks in USE-74 and record them there. If the app shows Chrome's address bar, the fingerprint or package on Vercel does not match the app.
 5. **On Google Play** (needs the developer account): create the app ("Tuckaway", Free), open Internal testing, upload `app-release-bundle.aab`, and accept the Google-generated app-signing key. **Turn off automatic protection for this release** before you roll it out: while you prepare the release, click the information button next to automatic protection and choose "Turn off protection for this release" (the owner's decision of 20 December 2026, decision 181). Play Console has no switch for the whole app, and every upload gets automatic protection again, so do this for every release, on every track. With it on, Google adds its own installer check to the app's code, and threat 195 and the Data safety answers assume it adds nothing. Internal testing needs no Data safety form. The closed-test release does: see "Google Play's Data safety form (USE-111)" below.
