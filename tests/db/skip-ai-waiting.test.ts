@@ -556,7 +556,7 @@ describe("retry_item while the setting is on (the owner's decision of 6 December
   });
 
   it("still answers not_retryable for a failure that cannot change, so turning the setting off is never suggested", async () => {
-    const permanent = await failedItem(a, "file_missing", "cannot");
+    const permanent = await failedItem(a, "file_missing", "missing");
     await setSetting(a, true);
     expect((await a.client.rpc("retry_item", { p_item_id: permanent })).data).toBe("not_retryable");
   });

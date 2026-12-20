@@ -400,7 +400,7 @@ describe("the item page, rendered", () => {
   // USE-207, docs/DESIGN.md section 7: failed again with a reason another
   // try can't change, nothing is said, and focus goes to the status line and
   // paragraph, which are read once.
-  it.each(["refused", "not_found", "not_a_page", "cannot"] as const)("after Try again finds the item failed for good (%s), says nothing and moves focus to the status", (readFailure) => {
+  it.each(["refused", "gone", "unsupported", "not_allowed", "missing"] as const)("after Try again finds the item failed for good (%s), says nothing and moves focus to the status", (readFailure) => {
     expect(afterRetryFound({ kind: "link", status: "failed", skipAi: false, readFailure })).toEqual({ say: null, focus: "status" });
   });
 
@@ -751,11 +751,13 @@ describe("an item whose reading failed (USE-207)", () => {
 
   it.each([
     ["link", "refused", "The link is saved, but the site didn&#x27;t give Tuckaway the page. There is no summary, tags or page text. Trying again won&#x27;t help."],
-    ["link", "not_found", "The link is saved, but the site says the page doesn&#x27;t exist. There is no summary, tags or page text. Trying again won&#x27;t help."],
-    ["link", "not_a_page", "The link is saved, but it leads to something Tuckaway can&#x27;t read, such as a PDF. There is no summary, tags or page text. Trying again won&#x27;t help."],
-    ["link", "cannot", "The link is saved, but Tuckaway can&#x27;t read its page. There is no summary, tags or page text. Trying again won&#x27;t help."],
-    ["image", "cannot", "The image is saved, but Tuckaway can&#x27;t read it. There is no summary, tags or text from it. Trying again won&#x27;t help."],
-    ["note", "cannot", "The note is saved, but it&#x27;s empty, so there is nothing to read. There is no summary or tags. Trying again won&#x27;t help."],
+    ["link", "gone", "The link is saved, but the site says the page doesn&#x27;t exist. There is no summary, tags or page text. Trying again won&#x27;t help."],
+    ["link", "unsupported", "The link is saved, but it leads to something Tuckaway can&#x27;t read, such as a PDF. There is no summary, tags or page text. Trying again won&#x27;t help."],
+    ["link", "not_allowed", "The link is saved, but for safety Tuckaway doesn&#x27;t open addresses like this one. There is no summary, tags or page text. Trying again won&#x27;t help."],
+    ["link", "missing", "The link is saved without an address, so there is nothing to read. There is no summary, tags or page text. Trying again won&#x27;t help."],
+    ["image", "unsupported", "The image is saved, but it&#x27;s too large or in a format Tuckaway can&#x27;t read. There is no summary, tags or text from it. Trying again won&#x27;t help."],
+    ["image", "missing", "The image&#x27;s file is missing or damaged, so there is nothing to read. There is no summary, tags or text from it. Trying again won&#x27;t help."],
+    ["note", "missing", "The note is saved, but it&#x27;s empty, so there is nothing to read. There is no summary or tags. Trying again won&#x27;t help."],
   ] as const)("a %s that failed for good (%s) says why, and offers no Try again and no paused sentence, with the setting off or on", (kind, readFailure, paragraph) => {
     for (const retryPaused of [false, true, null]) {
       const html = drawn(failed({ kind, readFailure }), retryPaused);
@@ -771,7 +773,7 @@ describe("an item whose reading failed (USE-207)", () => {
   });
 
   it("a link that couldn't be reached says so, and offers Try again, or the paused sentence while the setting is on", () => {
-    const paragraph = "The link is saved, but the page couldn&#x27;t be reached. The site didn&#x27;t answer, or was busy, each time Tuckaway tried. There is no summary, tags or page text.";
+    const paragraph = "The link is saved, but the page couldn&#x27;t be reached. The site may have been down or busy. There is no summary, tags or page text.";
     const off = drawn(failed({ readFailure: "unreachable" }));
     expect(off).toContain(`${paragraph}</p></div><button type="button"`);
     expect(off).toContain('>Try again<span class="sr-only"> to read this page</span></button>');
@@ -782,7 +784,7 @@ describe("an item whose reading failed (USE-207)", () => {
     expect(on).not.toContain(">Try again<");
   });
 
-  it.each([null, "refused", "not_found", "not_a_page", "cannot", "unreachable"] as const)(
+  it.each([null, "refused", "gone", "unsupported", "not_allowed", "missing", "unreachable"] as const)(
     "a failed item marked don't analyze never gets Try again or the paused sentence, whatever its value (%s)",
     (readFailure) => {
       for (const retryPaused of [false, true]) {
@@ -795,7 +797,7 @@ describe("an item whose reading failed (USE-207)", () => {
   );
 
   it.each(["link", "image", "note"] as const)("never draws a failed %s in danger or with the error icon, for any value", (kind) => {
-    for (const readFailure of [null, "refused", "not_found", "not_a_page", "cannot", "unreachable"] as const) {
+    for (const readFailure of [null, "refused", "gone", "unsupported", "not_allowed", "missing", "unreachable"] as const) {
       const html = block(drawn(failed({ kind, readFailure })));
       expect(html).toContain(INFO_ICON);
       expect(html).not.toContain(ERROR_ICON);
@@ -806,7 +808,7 @@ describe("an item whose reading failed (USE-207)", () => {
   });
 
   it("shows no number from the address in the status block of a link saved as https://403.example/404", () => {
-    for (const readFailure of [null, "refused", "not_found", "unreachable"] as const) {
+    for (const readFailure of [null, "refused", "gone", "not_allowed", "unreachable"] as const) {
       const html = block(drawn(failed({ url: "https://403.example/404", readFailure })));
       const words = html.replace(/<[^>]+>/g, " ");
       expect(words).not.toMatch(/403|404/);
@@ -834,7 +836,7 @@ describe("an item whose reading failed (USE-207)", () => {
 
   it("moves focus to the status line and paragraph when there is no Try again, and says nothing", () => {
     for (const kind of ["link", "image", "note"] as const) {
-      for (const readFailure of ["refused", "not_found", "not_a_page", "cannot"] as const) {
+      for (const readFailure of ["refused", "gone", "unsupported", "not_allowed", "missing"] as const) {
         expect(afterFailedFound({ kind, skipAi: false, readFailure })).toEqual({ say: null, focus: "status" });
       }
       // Marked "don't analyze": this replaces the move to the title (USE-33), so the reason is heard.
@@ -850,9 +852,9 @@ describe("an item whose reading failed (USE-207)", () => {
 
   it("never names a value or a code in what it says", () => {
     for (const kind of ["link", "image", "note"] as const) {
-      for (const readFailure of [null, "refused", "not_found", "not_a_page", "cannot", "unreachable"] as const) {
+      for (const readFailure of [null, "refused", "gone", "unsupported", "not_allowed", "missing", "unreachable"] as const) {
         const said = afterFailedFound({ kind, skipAi: false, readFailure }).say ?? "";
-        expect(said).not.toMatch(/refused|not_found|not_a_page|cannot|unreachable|http|\d/);
+        expect(said).not.toMatch(/refused|gone|unsupported|not_allowed|missing|unreachable|http|\d/);
       }
     }
   });

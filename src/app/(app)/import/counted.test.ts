@@ -69,14 +69,15 @@ describe("the Reading block once none wait", () => {
     expect(read(1, 0)).not.toContain("All 1");
   });
 
-  // USE-207: an image that couldn't be read is saved, never counted as read.
-  it("says reading is done and the ones not read are in the list: 'The 1 image not read', 'The 3 not read'", () => {
-    expect(read(0, 1)).toContain(">Reading is done. The 1 image not read is saved in your list.</p>");
-    expect(read(5, 1)).toContain(">Reading is done. The 1 image not read is saved in your list.</p>");
-    expect(read(1, 3)).toContain(">Reading is done. The 3 not read are saved in your list.</p>");
-    expect(read(0, 1000)).toContain(">Reading is done. The 1,000 not read are saved in your list.</p>");
+  // USE-207: an image that couldn't be read is saved, never counted as read,
+  // and its page says why.
+  it("says reading is done, the ones not read are in the list, and where to see why: 'open it', 'open one'", () => {
+    expect(read(0, 1)).toContain(">Reading is done. The 1 image not read is saved in your list; open it to see why.</p>");
+    expect(read(5, 1)).toContain(">Reading is done. The 1 image not read is saved in your list; open it to see why.</p>");
+    expect(read(1, 3)).toContain(">Reading is done. The 3 not read are saved in your list; open one to see why.</p>");
+    expect(read(0, 1000)).toContain(">Reading is done. The 1,000 not read are saved in your list; open one to see why.</p>");
     expect(read(1, 1)).not.toContain("are read.");
-    expect(allReadText(1, 1)).toBe("Reading is done. The 1 image not read is saved in your list.");
+    expect(allReadText(1, 1)).toBe("Reading is done. The 1 image not read is saved in your list; open it to see why.");
   });
 
   // The announcement is made inside the page's check loop, which only a

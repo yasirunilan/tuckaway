@@ -179,7 +179,7 @@ describe("every table, including ones added in future", () => {
     expect(count).toBe(11);
   });
 
-  it("holds why an item couldn't be read to five fixed words, on a failed item only, with no default (USE-207, threat 268)", async () => {
+  it("holds why an item couldn't be read to six fixed words, on a failed item only, with no default (USE-207, threat 268)", async () => {
     const [column] = await sql`
       select data_type, is_nullable, column_default from information_schema.columns
        where table_schema = 'public' and table_name = 'items' and column_name = 'read_failure'`;
@@ -188,7 +188,10 @@ describe("every table, including ones added in future", () => {
       select conname, pg_get_constraintdef(oid) as definition from pg_constraint
        where conrelid = 'public.items'::regclass and contype = 'c' and pg_get_constraintdef(oid) like '%read_failure%' order by 1`;
     expect(checks.map((row) => ({ ...row }))).toEqual([
-      { conname: "items_read_failure_known", definition: "CHECK ((read_failure = ANY (ARRAY['refused'::text, 'not_found'::text, 'not_a_page'::text, 'cannot'::text, 'unreachable'::text])))" },
+      {
+        conname: "items_read_failure_known",
+        definition: "CHECK ((read_failure = ANY (ARRAY['refused'::text, 'gone'::text, 'unsupported'::text, 'not_allowed'::text, 'missing'::text, 'unreachable'::text])))",
+      },
       { conname: "items_read_failure_only_failed", definition: "CHECK (((read_failure IS NULL) OR (status = 'failed'::text)))" },
     ]);
   });
@@ -712,7 +715,17 @@ describe("the rest of the schema", () => {
         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
        where n.nspname = 'private' and p.proname = 'read_failure'`;
     expect(functions.map((row) => ({ ...row }))).toEqual([
-      { name: "private.read_failure(text)", result: "text", definer: false, volatility: "i", config: ['search_path=""'], everyone: false, anon: false, authenticated: false, service_role: true },
+      {
+        name: "private.read_failure(text,integer,integer)",
+        result: "text",
+        definer: false,
+        volatility: "i",
+        config: ['search_path=""'],
+        everyone: false,
+        anon: false,
+        authenticated: false,
+        service_role: true,
+      },
     ]);
   });
 

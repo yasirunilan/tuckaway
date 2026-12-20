@@ -373,13 +373,13 @@ describe("a saved link whose page cannot be fetched", () => {
   });
 
   // The code is a fixed word with no status number in it, and the item keeps
-  // why it couldn't be read, as one of five fixed values (USE-207).
+  // why it couldn't be read, as one of six fixed values (USE-207).
   it.each([
-    ["a missing page", { status: 404 }, "http_not_found", "not_found"],
+    ["a missing page", { status: 404 }, "http_not_found", "gone"],
     ["a refusal", { status: 403 }, "http_refused", "refused"],
     ["an answer it neither reads nor follows", { status: 418 }, "http_other", "refused"],
-    ["a file that is not a page", { contentType: "application/pdf", body: "%PDF-1.7" }, "unsupported_content_type", "not_a_page"],
-    ["a bad certificate", { fail: "tls" as const }, "tls_failed", "cannot"],
+    ["a file that is not a page", { contentType: "application/pdf", body: "%PDF-1.7" }, "unsupported_content_type", "unsupported"],
+    ["a bad certificate", { fail: "tls" as const }, "tls_failed", "refused"],
   ])("ends as failed at once for %s", async (_name, page, code, value) => {
     const link = await addLink(a, "https://site.test/thing");
     const { ai, calls } = aiWith(okDescribe);

@@ -2601,14 +2601,14 @@ Stitch: Import - Finished with failures.
 | Counts | Read / Waiting (16px clock icon, `pending`) / Not read (the number in `foreground`, as Read's is; above zero, a 16px info icon in `muted` after the number; never `danger` or the error icon, USE-207) |
 | Line under the counts, while any wait | Leave this screen open to read them faster. If you close it, the rest are read in the background, more slowly. |
 | Line once none wait, all read | All 388 are read. |
-| Line once none wait, any not read (USE-207) | Reading is done. The 3 not read are saved in your list. |
+| Line once none wait, any not read (USE-207) | Reading is done. The 3 not read are saved in your list; open one to see why. |
 | Batch not analyzed, instead of the block (crossed-eye note) | Not analyzed. They're in your list now; search won't find them. |
 
 - "Try 9 again" uploads only the failed files that can succeed (connection, server, refused), with their own item ids. Wrong type and too large are not retried. The page returns to Running.
 - "Done" and "Go to your items" go home and drop the device's record of this import, as the architect's plan asks. "Import more" drops it and reads the device's record, as on arrival: Start, or "Your last import didn't finish" when another tab left an import unfinished meanwhile, even one declined earlier on this page (USE-149). After "Done" or "Go to your items", Import reads the device's record next time, as on arrival, even while the app still keeps the page (USE-149). A summary left any other way (the wordmark, Back, a link) shows again as it was while the app keeps the page, unless another tab left an import unfinished meanwhile: then "Your last import didn't finish" shows in its place, as on arrival.
 - The Reading counts come from the server's check every 30 seconds while the page is open (the architect's plan). Images that were saved but couldn't be read show as "Not read" (USE-207): they are saved, so the count follows the row rule, with no red and no error icon, and a label that names the count as "Read" and "Waiting" do. It never starts with "Couldn't", which on this screen means a file that was never saved. Those items are ordinary failed items on home, each with "Try again" on its item page where another try could work. The line once none wait names no reason.
 - When any wrong-type failure is in the list, one note under "Can't be imported" (info icon): "Photos saved as HEIC, as iPhones do by default, can't be imported. Screenshots can."
-- **A count of 1 (USE-82).** Every counted string on the import page takes the singular for 1: "Importing 1 screenshot", "1 screenshot imported", "The other 1 wasn't imported.", "1 couldn't be imported. It is listed below." (and the same after "can't"), "1 of 2 is saved and stays in Tuckaway." when leaving, and "1 of 3 images was saved on 6 Dec." for an interrupted import. "None of the 1 images…" becomes "The 1 image couldn't be saved. It is listed below.", and "All 1 are read." becomes "The 1 image is read." (on screen and when announced). With images not read, the line is "Reading is done. The 1 image not read is saved in your list." for one, and "Reading is done. The 3 not read are saved in your list." for more (USE-207). On "Continue your last import", with one image that wasn't in it, the switch's helper is "It joins this import and follows its choice: analyzed." and the note when it can't join ends "Import it on its own afterwards."
+- **A count of 1 (USE-82).** Every counted string on the import page takes the singular for 1: "Importing 1 screenshot", "1 screenshot imported", "The other 1 wasn't imported.", "1 couldn't be imported. It is listed below." (and the same after "can't"), "1 of 2 is saved and stays in Tuckaway." when leaving, and "1 of 3 images was saved on 6 Dec." for an interrupted import. "None of the 1 images…" becomes "The 1 image couldn't be saved. It is listed below.", and "All 1 are read." becomes "The 1 image is read." (on screen and when announced). With images not read, the line is "Reading is done. The 1 image not read is saved in your list; open it to see why." for one, and "Reading is done. The 3 not read are saved in your list; open one to see why." for more (USE-207). On "Continue your last import", with one image that wasn't in it, the switch's helper is "It joins this import and follows its choice: analyzed." and the note when it can't join ends "Import it on its own afterwards."
 
 **Lines without a number, for one image (USE-83, USE-88).** These lines speak of the images in the plural without giving a count. When the count each one follows is exactly 1, they take the singular. With 2 or more they are unchanged.
 
@@ -2774,7 +2774,7 @@ Screen readers must hear progress without being flooded. One polite status regio
 | Account changed | alert, once | Import stopped. This tab is signed in to a different account now. |
 | Finished | status | Import finished. 388 of 400 imported, 12 couldn't be. |
 | Retry starts | status | Trying 9 again. |
-| Every image read (checked while the page is open) | status, once | All 388 are read. With any not read: "Reading is done. The 3 not read are saved in your list." (USE-207), the same text as on screen |
+| Every image read (checked while the page is open) | status, once | All 388 are read. With any not read: "Reading is done. The 3 not read are saved in your list; open one to see why." (USE-207), the same text as on screen |
 | Cancelled | status | Import stopped. 143 saved. |
 
 - **Never announced:** each file saved, each file failed, each count change, the bar, the Reading counts as they change, any file name.
@@ -4164,7 +4164,7 @@ Drawn when the page reads the owner's setting as on (`retryPaused` true) and the
 
 - Tab order: "Back", then "Open Settings" (where "Try again" was), then the rest of the page as today.
 - A failed item that is itself marked "don't analyze" is unchanged: no button and no paused sentence.
-- A failed item whose value is final (`refused`, `not_found`, `not_a_page` or `cannot`, USE-207) gets no paused sentence either: turning the setting off would not help it, so nothing suggests it. Its paragraph ends "Trying again won't help."
+- A failed item whose value is final (`refused`, `gone`, `unsupported`, `not_allowed` or `missing`, USE-207) gets no paused sentence either: turning the setting off would not help it, so nothing suggests it. Its paragraph ends "Trying again won't help."
 - The page reads the setting each time it loads. If the browser's Back shows a cached copy after the setting was turned off, the paused sentence can stay until the page loads again. That is acceptable: it offers nothing that fails.
 - With the setting off, the page shows "Try again" as today. If the item can never be read, a press gives the existing "This can't be read, and trying again won't help. What you saved is still here."
 
@@ -6643,19 +6643,20 @@ An item whose reading failed is a saved item, so it looks like one. Its row is t
 
 ### 1. The values
 
-The item keeps one value that says why its reading failed (the architect's plan, decision 184 in `docs/ARCHITECTURE.md`). The item page gets it with the item. Rows carry none.
+The item keeps one value that says why its reading failed (decision 184 in `docs/ARCHITECTURE.md`, which lists the codes in each). The item page gets it with the item. Rows carry none.
 
 | Value | Kinds | "Try again" |
 |---|---|---|
 | `refused` | link | No |
-| `not_found` | link | No |
-| `not_a_page` | link | No |
-| `cannot` | link, image, note | No |
-| `unreachable` | link, after the automatic tries | Yes |
+| `gone` | link | No |
+| `unsupported` | link, image | No |
+| `not_allowed` | link | No |
+| `missing` | link, image, note | No |
+| `unreachable` | link | Yes, after the automatic tries |
 | none | all | Yes |
 
 * **The browser gets only the value.** Never the status number, the reason code, anything the site sent, or anything from the address (threat 30).
-* **Older failures.** One that kept only `http_status`, or the old `timeout`, gets none. Older codes that already say enough get their value: an older PDF becomes `not_a_page`.
+* **Older failures** (decision 186). One stored as `http_status` is sorted by when it failed: before its job's last try it becomes `refused`, and on the last try `unreachable`. An old refusal and an old missing page both become `refused`, so the `refused` words must be true of both. An older `timeout` gets none.
 * **A value the page doesn't know is read as none.** The page then shows today's words and "Try again", and the database still decides.
 
 ### 2. Home and search: the row
@@ -6682,7 +6683,7 @@ The status block stays where it is, 20px below the header. What shows follows th
 
 1. An item that can't be shown (USE-136) shows that state instead, as built.
 2. An item marked "don't analyze" never gets "Try again", as built.
-3. `refused`, `not_found`, `not_a_page` and `cannot` (the final values) get their reason and no "Try again". They get no paused sentence either, even with "Don't analyze new items" on.
+3. `refused`, `gone`, `unsupported`, `not_allowed` and `missing` (the final values) get their reason and no "Try again". They get no paused sentence either, even with "Don't analyze new items" on.
 4. `unreachable` and none get "Try again", or the paused sentence (USE-54) while that setting is on.
 
 | Part | Spec |
@@ -6691,19 +6692,21 @@ The status block stays where it is, 20px below the header. What shows follows th
 | Paragraph | 8px below, `body-sm`, `muted`. Up to three sentences, below |
 | After the paragraph | `unreachable` and none: "Try again" as built (USE-33), with the image allowance line (USE-166) and the paused sentence (USE-54) as built. The final values, and an item marked "don't analyze": nothing |
 
-**The paragraph** is sentence 1 by kind and value, then sentence 2 by kind and tags (unchanged from USE-21 and USE-50), then "Trying again won't help." for the four final values only.
+**The paragraph** is sentence 1 by kind and value, then sentence 2 by kind and tags (unchanged from USE-21 and USE-50), then "Trying again won't help." for the five final values only.
 
 | Kind | Value | Sentence 1 |
 |---|---|---|
 | Link | `refused` | The link is saved, but the site didn't give Tuckaway the page. |
-| Link | `not_found` | The link is saved, but the site says the page doesn't exist. |
-| Link | `not_a_page` | The link is saved, but it leads to something Tuckaway can't read, such as a PDF. |
-| Link | `cannot` | The link is saved, but Tuckaway can't read its page. |
-| Link | `unreachable` | The link is saved, but the page couldn't be reached. The site didn't answer, or was busy, each time Tuckaway tried. |
+| Link | `gone` | The link is saved, but the site says the page doesn't exist. |
+| Link | `unsupported` | The link is saved, but it leads to something Tuckaway can't read, such as a PDF. |
+| Link | `not_allowed` | The link is saved, but for safety Tuckaway doesn't open addresses like this one. |
+| Link | `missing` | The link is saved without an address, so there is nothing to read. |
+| Link | `unreachable` | The link is saved, but the page couldn't be reached. The site may have been down or busy. |
 | Link | none | The link is saved, but the page couldn't be read. *(unchanged)* |
-| Image | `cannot` | The image is saved, but Tuckaway can't read it. |
+| Image | `unsupported` | The image is saved, but it's too large or in a format Tuckaway can't read. |
+| Image | `missing` | The image's file is missing or damaged, so there is nothing to read. |
 | Image | none | The image is saved, but it couldn't be read. *(unchanged)* |
-| Note | `cannot` | The note is saved, but it's empty, so there is nothing to read. |
+| Note | `missing` | The note is saved, but it's empty, so there is nothing to read. |
 | Note | none | The note is saved, but it couldn't be read. *(unchanged)* |
 
 | Kind | Sentence 2, no tags to show | Sentence 2, tags to show |
@@ -6712,12 +6715,12 @@ The status block stays where it is, 20px below the header. What shows follows th
 | Image | There is no summary, tags or text from it. | There is no summary or text from it. |
 | Note | There is no summary or tags. | There is no summary. |
 
-A link value on an image or a note, which the database never writes, takes that kind's sentence 1 for none (see [Built in USE-207](#built-in-use-207) for the rest).
+A value a kind has no sentence 1 for, which the database never writes for it, takes that kind's sentence 1 for none (see [Built in USE-207](#built-in-use-207) for the rest).
 
-* **`refused`** stays neutral, "didn't give Tuckaway the page". The value also holds answers that aren't refusals, such as 400 or 418. Never write "refused" or "blocked".
-* **`unreachable`** always comes after the automatic tries, so "each time Tuckaway tried" is true.
-* **`cannot`** mixes many causes, so its words name none of them. For a note it only means empty, so the note's words say so.
-* **none** also holds older failures that kept only `http_status`, so its words stay today's and promise nothing about why.
+* **`refused`** is true of a refusal and of a page that doesn't exist, which older failures can't tell apart. It is also true of an answer that isn't a refusal (such as 400 or 418), too many redirects, a broken redirect and a failed secure connection (TLS). Never write "refused" or "blocked".
+* **`unreachable`** is true of no answer, a busy site (429, 503), a name that doesn't resolve and a failed connection. It always comes after the automatic tries, but the words don't count them.
+* **`missing` for an image** is the one sentence 1 that doesn't say "saved": its file may be gone or may not open, and the words must stay true. Its row still says "Saved {time}", which is when it was saved. A link or note whose saved value won't open shows the "can't be shown" state instead (rule 1 above).
+* **none** keeps today's words. It holds a failure on Tuckaway's side, or an older `timeout`, which could have been the page's own time limit. Today's words are true of both, and "Try again" is offered.
 
 **Answers to "Try again".** A press can still be answered that trying again won't help (a race, or a page left open from before), or that the limit is reached. The words are as built; two lines are restyled so that nothing about the item itself is red:
 
@@ -6729,11 +6732,14 @@ A link value on an image or a note, which the database never writes, takes that 
 
 ### 4. The states asked for
 
-1. **The site refused, or the page doesn't exist** (`refused`, `not_found`; `not_a_page` and `cannot` work the same way). The row is as in section 2. The item page gives the reason, ending "Trying again won't help.". There is no button.
-2. **Worth trying again** (`unreachable`). The paragraph says the page couldn't be reached, and why. "Try again" shows.
-3. **Failed before this change.** An item that kept only `http_status` gets none: the calm row and status line, today's paragraph word for word, and "Try again". It makes no promise about why. One press reads the page again; if trying again can't help, the item then gives the reason and drops the button, so the owner learns why.
+1. **The site refused, or the page doesn't exist** (`refused`, `gone`; `unsupported`, `not_allowed` and `missing` work the same way). The row is as in section 2. The item page gives the reason, ending "Trying again won't help.". There is no button.
+2. **Worth trying again** (`unreachable`). The paragraph says the page couldn't be reached and that the site may have been down or busy. "Try again" shows.
+3. **Failed before this change.** These items get no words of their own: each takes its value from what was stored and reads like a new failure, so all of them read as saved.
+   * An `http_status` failure that stopped before its last try is `refused`, with no button. The owner's two links from 20 December will most likely show "The link is saved, but the site didn't give Tuckaway the page."
+   * One that ended on its last try is `unreachable`, with "Try again".
+   * An older `timeout` gets none, with "Try again".
 4. **Waiting for an automatic try: no change.** While an item is pending, the system can't tell a first read from an automatic retry. The row keeps "Reading this page…" and the page keeps "The summary and tags will show here when it's done. That can take a few minutes."
-   * **How long the tries really take.** A new save gets 5 tries over about 1.5 to 2 hours: the gaps are about 30 seconds, then 2, 8 and 32 minutes, and each try waits for the 15-minute backstop (README health check 8). A press of "Try again" or "Analyze this" gets 3 tries.
+   * **How long the tries really take.** A new save gets 5 tries. The waits add up to about 40 minutes: about 30 seconds, then 2, 8 and 32 minutes. Each try also waits for the next run of the 15-minute backstop, unless another save starts one. So a site that doesn't answer keeps its link reading for about 40 minutes to 2 hours, and for 1.5 to 2 hours when nothing else is saved (README health check 8). A press of "Try again" or "Analyze this" gets 3 tries.
    * **The designer's call:** keep "That can take a few minutes" here. It is true for nearly every save, and USE-172 owns the reading state. Suggested to USE-172 for links: "That usually takes a few minutes, but can take up to 2 hours if the site doesn't answer."
 
 **The share result screen** doesn't change. Its "Saved" state shows the row as the save's reply gives it, "Reading this page…" or ready with "Not analyzed", and reading starts only after the save, so it never shows a page that couldn't be read.
@@ -6767,17 +6773,17 @@ The order is unchanged: Read, Waiting, Not read. The label doesn't change with t
 | Not read | Line |
 |---|---|
 | 0 | As built: "All 388 are read.", or "The 1 image is read." |
-| 1 | Reading is done. The 1 image not read is saved in your list. |
-| 2 or more | Reading is done. The 3 not read are saved in your list. |
+| 1 | Reading is done. The 1 image not read is saved in your list; open it to see why. |
+| 2 or more | Reading is done. The 3 not read are saved in your list; open one to see why. |
 
-* Numbers are written as on screen (1,000). The line names no reason and doesn't send people to find one.
+* Numbers are written as on screen (1,000). Each image's row says it couldn't be read, and its page gives the reason, where it is known, and "Try again" where one could work.
 * The line is announced once, in the polite status region, with the same text as on screen, as "All 388 are read." is. The count itself is never announced; moving to it reads "Not read, 3". Nothing goes in the alert region.
 
 ### 7. Phone, 320px, 200% text, desktop and dark
 
-* **412px.** The row's metadata takes two lines: the site and "Saved …", then "Page couldn't be read". On the item page the status block and "Open link" fit in the first screen.
+* **412px.** The row's metadata takes two lines: the site and "Saved …", then "Page couldn't be read". On the item page the status block and "Open link" fit in the first screen. On the import page the line under the counts takes two lines.
 * **320px and 360px, default text.** With a long site name the metadata takes three lines, one part per line, each part whole.
-* **320px, 200% text.** Nothing scrolls sideways. The site is truncated, as today. "Saved 2 hours ago" and "Page couldn't be read" each wrap inside their own part, with the info icon 16px and top-aligned with the first line; the thumbnail stays 56px and the row grows. On the item page the heading wraps to as many lines as it needs, the status line wraps with its icon on the first line, and "Try again" grows with its label.
+* **320px, 200% text.** Nothing scrolls sideways. The site is truncated, as today. "Saved 2 hours ago" and "Page couldn't be read" each wrap inside their own part, with the info icon 16px and top-aligned with the first line; the thumbnail stays 56px and the row grows. On the item page the heading wraps to as many lines as it needs, the status line wraps with its icon on the first line, and "Try again" grows with its label. On the import page the line under the counts wraps to four lines.
 * **Desktop.** From 768px wide, the 640px column, as today.
 * **Dark.** Tokens only.
 
@@ -6793,9 +6799,10 @@ The order is unchanged: Read, Waiting, Not read. The label doesn't change with t
 * No `danger` and no error icon on the row, or in the status block of an item whose reading failed. The only red that can appear on its page is a failed press (no answer, signed out).
 * The row keeps the site and says "Saved {time}".
 * The status words start with the thing ("Page", "Image", "Note"), never with "Couldn't", because that is how the app's error messages start.
-* The `refused` words stay "didn't give Tuckaway the page". Never "refused" or "blocked".
+* The `refused` words stay "didn't give Tuckaway the page". Never "refused" or "blocked", which an old missing page would make untrue.
 * "Try again" shows only for `unreachable` and none. It is never shown disabled. The paused sentence never takes its place for a final value.
-* none keeps today's paragraph word for word, because it also holds older failures whose reason isn't known.
+* none keeps today's paragraph word for word.
+* The import page's line is exactly as in section 6, with its pointer: "open it to see why" for one image, "open one to see why" for more.
 * Every word is fixed: no status number, no words from the site, nothing from the address. A title the sharing app sent (USE-209) is the item's title only.
 
 ### Built in USE-207
@@ -6804,13 +6811,13 @@ Built to the sections above, with the words word for word. Where the build settl
 
 * **The page reads the value leniently.** A value it doesn't know, or none at all from a server before USE-207, is read as none, and the reply is never turned away for it: the deploy is push first, so a later value must not stop the page.
 * **The status line and paragraph are one focus target** even when "Try again" shows; it takes focus only when the button is not there.
-* **A link value on an image or a note** keeps that kind's sentence 1 for none, but, like every final value, ends "Trying again won't help." and has no "Try again": `retry_item` refuses the value whatever the kind, so a button would only ever be refused.
+* **A value a kind has no sentence 1 for** (a link's value on an image or a note, which the database never writes) keeps that kind's sentence 1 for none, but, like every final value, ends "Trying again won't help." and has no "Try again": `retry_item` refuses the value whatever the kind, so a button would only ever be refused.
 * **"Saved" and the time on the row** lower only "Just now" and "Yesterday" to "just now" and "yesterday"; a date stays as written ("Saved 12 Nov").
 
 ### Decisions (USE-207)
 
 * **The designer's, which the owner may change:** variant A for the row, with "Saved {time}"; the words; the info icon; the retry-limit line in the Limits style; one focus rule for a failed item without "Try again"; keeping "That can take a few minutes"; "Not read" on the import page.
-* **Agreed with the architect:** the six values; rows without a value; older `http_status` items get none, with "Try again"; no waiting state.
+* **Agreed with the architect, and fixed as final by the team lead:** the seven values (six and none); rows without a value; older `http_status` items sorted by when they failed; no waiting state.
 * **For USE-209** (the title a sharing app sends): no word here changes with a title, and none refers to one, so every state reads right with the shared title and without it. With one, the row's title and the page's heading are that title, shown as plain text like every title; it never goes into the status words, the paragraph or an announcement, and the link block still shows the address. Recommended to that issue: the shared title brings no "You edited the title." line (USE-50); a line saying where the title came from belongs in the header with the other quiet lines, not in the status block; while an item is read, its shared title is muted like any title of an item being read.
 * **For USE-172:** the reading times and the suggested sentence in section 4.
 

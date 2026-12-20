@@ -149,7 +149,7 @@ describe("toItemDetail", () => {
   });
 
   // USE-207: why a failed item couldn't be read, as one of the fixed values.
-  it.each(["refused", "not_found", "not_a_page", "cannot", "unreachable"] as const)("sends a failed item's value %s as it is", (value) => {
+  it.each(["refused", "gone", "unsupported", "not_allowed", "missing", "unreachable"] as const)("sends a failed item's value %s as it is", (value) => {
     expect(toItemDetail(stored({ status: "failed", read_failure: value })).readFailure).toBe(value);
   });
 
@@ -491,17 +491,17 @@ describe("an item with sealed content (USE-136)", () => {
     });
     expect(JSON.stringify(detail)).not.toContain("Phone");
     // Not content (USE-207): it goes with the item, as its status does.
-    expect(unreadableItemDetail(sealedRow({ kind: "image", status: "failed", read_failure: "cannot" })).readFailure).toBe("cannot");
+    expect(unreadableItemDetail(sealedRow({ kind: "image", status: "failed", read_failure: "missing" })).readFailure).toBe("missing");
     expect(unreadableItemDetail(sealedRow({ kind: "image", status: "failed", read_failure: "made_up_value" })).readFailure).toBeNull();
   });
 
   it("reads why a failed item couldn't be read with the item, and carries it through opening (USE-207)", async () => {
-    const { supabase, calls } = fakeSupabase({ rows: [storedRow({ status: "failed", read_failure: "not_found" })] });
+    const { supabase, calls } = fakeSupabase({ rows: [storedRow({ status: "failed", read_failure: "gone" })] });
     const row = await loadItem(supabase, USER, ID);
     expect(calls.columns[0].split(/[\s,()]+/)).toContain("read_failure");
-    expect(row?.read_failure).toBe("not_found");
+    expect(row?.read_failure).toBe("gone");
     const opened = (await openItem(row!, keyGives(), () => {})) as ReadableItem;
-    expect(toItemDetail(opened, USER).readFailure).toBe("not_found");
+    expect(toItemDetail(opened, USER).readFailure).toBe("gone");
   });
 
   it("reads a row with a value this app does not know, never turning the item away (USE-207)", async () => {

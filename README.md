@@ -1734,19 +1734,24 @@ Do these after the first deployment and after any change to the settings. Use on
 49. **A page that can't be read shows as saved** (USE-207, threats 267 to 269).
     1. In the SQL Editor, run:
        ```sql
-       select c, private.read_failure(c) from unnest(array['http_refused', 'http_not_found', 'unsupported_content_type', 'port_not_allowed', 'http_unavailable', 'http_status', 'ai_error']) as c;
+       select c, private.read_failure(c, 1, 5) from unnest(array['http_refused', 'http_not_found', 'unsupported_content_type', 'port_not_allowed', 'empty_note', 'http_unavailable', 'http_status', 'ai_error']) as c;
        ```
-       It answers `refused`, `not_found`, `not_a_page`, `cannot` and `unreachable`, then nothing twice.
+       It answers `refused`, `gone`, `unsupported`, `not_allowed`, `missing`, `unreachable`, `refused`, then nothing.
     2. Run:
+       ```sql
+       select private.read_failure('http_status', 5, 5);
+       ```
+       It answers `unreachable`.
+    3. Run:
        ```sql
        select count(*) from public.items where read_failure is not null and status <> 'failed';
        ```
        It answers `0`.
-    3. In the app, with "Don't analyze new items" off, save `https://example.com:8443/`. Tuckaway never opens that port, so nothing is sent.
-    4. Shortly after, home shows the link as saved, with no red. Its page says Tuckaway can't read its page and trying again won't help, and shows no Try again.
-    5. Delete it.
+    4. In the app, with "Don't analyze new items" off, save `https://example.com:8443/`. Tuckaway never opens that port, so nothing is sent.
+    5. Shortly after, home shows the link as saved, with no red. Its page says Tuckaway doesn't open addresses like this one and trying again won't help, and shows no Try again.
+    6. Delete it.
 
-    If step 1 or 2 answers anything else, or the page shows red or a Try again, redeploy the previous production deployment in Vercel and tell the team; the database can stay as it is.
+    If step 1, 2 or 3 answers anything else, or the page shows red or a Try again, redeploy the previous production deployment in Vercel and tell the team; the database can stay as it is.
 
 ### Phones
 
@@ -1770,9 +1775,9 @@ Newest first.
 
 ### USE-207: a link whose page can't be read shows as saved, and Try again shows only when it could work
 
-**Push first, from the pull request's branch, then merge** (as USE-183 was). The migration is `20261220130000_read_failure.sql`. It adds `items.read_failure`, which keeps why an item couldn't be read as one of five fixed values, and gives items that failed before it their value. It changes `fail_job` and `retry_item` without changing what they take or answer, and adds `private.read_failure`, which sorts a job's code into a value and which only the service key may call. It adds no table or policy, and no insert or update privilege on the new column.
+**Push first, from the pull request's branch, then merge** (as USE-183 was). The migration is `20261220130000_read_failure.sql`. It adds `items.read_failure`, which keeps why an item couldn't be read as one of six fixed values, and gives items that failed before it their value. It changes `fail_job` and `retry_item` without changing what they take or answer, and adds `private.read_failure`, which sorts a job's code into a value and which only the service key may call. It adds no table or policy, and no insert or update privilege on the new column.
 
-**Why the app on `main` keeps working on the new database.** The app on `main` doesn't read the new column. Its fetcher still stores `http_status`, which gets no value, so those items keep Try again as today. The new app reads the column for every item it opens, so it can't open an item on the old database: never merge first.
+**Why the app on `main` keeps working on the new database.** The app on `main` doesn't read the new column. The codes its fetcher stores, `http_status` included, are sorted the same way older ones are. The new app reads the column for every item it opens, so it can't open an item on the old database: never merge first.
 
 1. **Push only when the pull request says its branch is up to date with `main`,** from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
    ```sh
@@ -1786,13 +1791,13 @@ Newest first.
 2. **Until this pull request merges, push nothing from `main`.** The hosted project then holds a migration that `main` lacks, so `db push` from `main` stops with the same message.
 3. **Check it took,** in the SQL Editor:
    ```sql
-   select private.read_failure('http_refused');
+   select private.read_failure('http_refused', 1, 5);
    ```
    gives `refused`. Tell the team it is applied; the team merges, and Vercel deploys within a few minutes.
 4. **After the deploy, run health check 49.**
 5. **To undo it in practice,** redeploy the previous production deployment in Vercel. It works with the new database, and the column can stay where it is.
 
-- **What changes now.** An item whose reading failed shows as saved, with no red, and says why in fixed words. A link that a site refused, that doesn't exist, that isn't a page, or that Tuckaway can't read no longer offers Try again, which failed the same way each time; a busy or unanswering site still does. Items that failed before the push with only a status number keep Try again, and their next reading sorts them.
+- **What changes now.** An item whose reading failed shows as saved, with no red, and says why in fixed words. A link that a site refused, that doesn't exist, that leads to something that isn't a page, or whose address Tuckaway never opens no longer offers Try again, which failed the same way each time; a busy or unanswering site still does. Items that failed before the push take their reason from what was stored: one that stopped with a status number before its last try shows the site didn't give Tuckaway the page, with no Try again, and one that stopped on its last try shows the page couldn't be reached, with Try again.
 - **A short lock.** The migration checks the two new rules on `items` while it holds that table, and moves `updated_at` on the failed items it gives a value. The table is small, so this takes a moment.
 
 ### USE-47: daily encrypted backups to Backblaze B2

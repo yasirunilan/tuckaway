@@ -51,12 +51,12 @@ const screenshots = (count: number) => `${n(count)} ${count === 1 ? "screenshot"
 /**
  * Once none of the import's images wait. "All 1 are read" would not be
  * English (USE-82). An image that couldn't be read is saved, so it is never
- * counted as read: with any, the line says reading is done and where they
- * are, and names no reason (USE-207).
+ * counted as read: with any, the line says reading is done, where they are,
+ * and that each one's page says why (USE-207).
  */
 export const allReadText = (read: number, notRead: number) => {
-  if (notRead === 1) return "Reading is done. The 1 image not read is saved in your list.";
-  if (notRead > 1) return `Reading is done. The ${n(notRead)} not read are saved in your list.`;
+  if (notRead === 1) return "Reading is done. The 1 image not read is saved in your list; open it to see why.";
+  if (notRead > 1) return `Reading is done. The ${n(notRead)} not read are saved in your list; open one to see why.`;
   return read === 1 ? "The 1 image is read." : `All ${n(read)} are read.`;
 };
 /**

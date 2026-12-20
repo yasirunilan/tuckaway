@@ -2,17 +2,17 @@
 -- only when another try could work (USE-207, decisions 184 to 186, threats
 -- 267 to 269).
 --
---   * private.read_failure: sorts a job's fixed failure code into one of five
---     values, or none
+--   * private.read_failure: sorts a job's fixed failure code, with its attempt
+--     count, into one of six values, or none
 --   * items.read_failure: the value of the item's final failure, or none,
---     with two checks: one of the five values, and only on a failed item
+--     with two checks: one of the six values, and only on a failed item
 --   * fail_job: writes the value with the item's final failure
---   * retry_item: answers not_retryable for the four final values, from the
+--   * retry_item: answers not_retryable for the five final values, from the
 --     item under its lock, and clears the value when it queues
 --   * the backfill: each item that failed before this change gets the value
 --     of its newest reading's code
 --
--- The value is not content (rule 8): it is one of five words chosen by
+-- The value is not content (rule 8): it is one of six words chosen by
 -- Tuckaway's code, like `status`, and holds nothing the person saved and
 -- nothing a site sent. No status number, header, page text or address is
 -- stored (threat 30). The owner reads it through the existing select grant
@@ -20,10 +20,10 @@
 -- two functions write it (threat 268).
 --
 -- What fail_job and retry_item take and answer doesn't change. The app before
--- USE-207 keeps working on this database: it doesn't read the column, and its
--- fetcher still stores `http_status`, which sorts to none, so those items keep
--- Try again as today. The app of USE-207 reads the column, so the owner
--- pushes this first, from the pull request's branch, then merges (README, the
+-- USE-207 keeps working on this database: it doesn't read the column, and the
+-- codes its fetcher stores, `http_status` included, are sorted the same way
+-- older ones are. The app of USE-207 reads the column, so the owner pushes
+-- this first, from the pull request's branch, then merges (README, the
 -- USE-207 upgrade note).
 --
 -- Lock order is unchanged: fail_job takes the item, then the job; retry_item
@@ -36,46 +36,64 @@
 -- read_failure: one sorting, for fail_job and the backfill
 --
 -- From the fixed codes of the page fetcher (src/lib/fetcher/types.ts) and the
--- worker (src/lib/worker/errors.ts). Any other code, the older `http_status`
--- and `timeout` among them, gives null: the item keeps today's general words
--- and Try again (decision 186). tests/db/read-failure.test.ts sorts every
--- code the app has, and fails the type check when one is added without a
--- place here.
+-- worker (src/lib/worker/errors.ts). Any other code gives null: a failure on
+-- Tuckaway's own side (the AI provider, a job's time limit, storage), or an
+-- older `timeout`, which could have been the page's own time limit. The item
+-- then keeps today's words and Try again. tests/db/read-failure.test.ts sorts
+-- every code the app has, and fails the type check when one is added without
+-- a place here.
 --
 --   refused      the site said no: 401, 403, 407, 451, or a status the
---                fetcher neither reads nor follows (`http_other`)
---   not_found    the site said nothing is there: 404, 410
---   not_a_page   the answer is not a web page or plain text
---   cannot       an address Tuckaway never opens, a redirect loop or broken
---                redirect, a TLS fault, a compression the fetcher can't
---                undo; an image it doesn't read or whose file is gone; an
---                empty note
---   unreachable  the site didn't answer in time, its name didn't resolve,
---                the connection failed, or it was busy (408, 425, 429, 5xx)
+--                fetcher neither reads nor follows (`http_other`); more
+--                than five redirects or a loop; a broken redirect; a TLS
+--                fault
+--   gone         the site said nothing is there: 404, 410
+--   unsupported  a link's answer is not a web page or plain text, or uses a
+--                compression the fetcher can't undo; an image Tuckaway
+--                doesn't read, with too many pixels, or too large
+--   not_allowed  an address Tuckaway never opens: a private or local
+--                network (by name, by number or by what the name resolves
+--                to), an unusual port, another scheme, credentials, or an
+--                address that isn't valid
+--   missing      nothing to read: a link without an address, an image whose
+--                file is gone or won't open, an empty note
+--   unreachable  after the automatic tries: no full answer in time, the name
+--                didn't resolve, the connection failed, or the site was busy
+--                (408, 425, 429, 5xx)
+--
+-- An older `http_status` stood for every status (decision 186). One that
+-- failed before its job's last attempt wasn't 408, 425, 429 or 5xx, which
+-- are put back in the queue, so it is one the rules above make final:
+-- `refused`, whose words are true of a missing page too. One that failed on
+-- the last attempt can't be told apart, and gets `unreachable`, with Try
+-- again. The app before USE-207 still stores it, so fail_job sorts it this
+-- way too.
 -- ---------------------------------------------------------------------------
-create function private.read_failure(p_code text)
+create function private.read_failure(p_code text, p_attempts integer, p_max_attempts integer)
 returns text
 language sql
 immutable
 set search_path = ''
 as $$
   select case
-    when p_code in ('http_refused', 'http_other') then 'refused'
-    when p_code = 'http_not_found' then 'not_found'
-    when p_code = 'unsupported_content_type' then 'not_a_page'
-    when p_code in ('unsupported_encoding', 'too_many_redirects', 'bad_redirect', 'tls_failed',
-                    'blocked_address', 'invalid_url', 'scheme_not_allowed', 'credentials_not_allowed',
-                    'port_not_allowed', 'missing_url', 'missing_file', 'file_outside_folder',
-                    'file_missing', 'file_too_large', 'not_an_image', 'too_many_pixels', 'empty_note')
-      then 'cannot'
+    when p_code = 'http_status' then
+      case when p_attempts < p_max_attempts then 'refused' else 'unreachable' end
+    when p_code in ('http_refused', 'http_other', 'too_many_redirects', 'bad_redirect', 'tls_failed') then 'refused'
+    when p_code = 'http_not_found' then 'gone'
+    when p_code in ('unsupported_content_type', 'unsupported_encoding',
+                    'not_an_image', 'too_many_pixels', 'file_too_large') then 'unsupported'
+    when p_code in ('blocked_address', 'invalid_url', 'scheme_not_allowed',
+                    'credentials_not_allowed', 'port_not_allowed') then 'not_allowed'
+    when p_code in ('missing_url', 'empty_note', 'missing_file', 'file_missing',
+                    'file_outside_folder', 'unreadable') then 'missing'
     when p_code in ('http_unavailable', 'page_timeout', 'dns_failed', 'connection_failed') then 'unreachable'
   end
 $$;
 
-revoke execute on function private.read_failure(text) from public, anon, authenticated;
+revoke execute on function private.read_failure(text, integer, integer) from public, anon, authenticated;
 -- fail_job runs with its caller's rights, and the worker calls it with the
 -- service role.
-grant execute on function private.read_failure(text) to service_role;
+grant execute on function private.read_failure(text, integer, integer) to service_role;
 
 -- ---------------------------------------------------------------------------
 -- items.read_failure
@@ -87,7 +105,7 @@ grant execute on function private.read_failure(text) to service_role;
 alter table public.items
   add column read_failure text,
   add constraint items_read_failure_known
-    check (read_failure in ('refused', 'not_found', 'not_a_page', 'cannot', 'unreachable')),
+    check (read_failure in ('refused', 'gone', 'unsupported', 'not_allowed', 'missing', 'unreachable')),
   add constraint items_read_failure_only_failed
     check (read_failure is null or status = 'failed');
 
@@ -174,10 +192,12 @@ begin
      set status = 'failed', locked_at = null, lock_token = null, last_error = p_error_code
    where j.id = v_job.id and j.user_id = v_job.user_id;
 
-  -- Why it couldn't be read, sorted from the same fixed code the job keeps
-  -- (USE-207). A code with no place in the sorting leaves none.
+  -- Why it couldn't be read, sorted from the same fixed code the job keeps,
+  -- with the attempt it failed on (USE-207). A code with no place in the
+  -- sorting leaves none.
   update public.items i
-     set status = 'failed', read_failure = private.read_failure(p_error_code)
+     set status = 'failed',
+         read_failure = private.read_failure(p_error_code, v_job.attempts, v_job.max_attempts)
    where i.id = v_job.item_id and i.user_id = v_job.user_id;
 
   return 'failed';
@@ -200,9 +220,9 @@ grant execute on function public.fail_job(uuid, uuid, uuid, text, boolean, bigin
 --                    with no value
 --   already_pending  the item is waiting already; nothing was written
 --   ready            the item is ready; nothing was written
---   not_retryable    "don't analyze", or a final value: refused, not_found,
---                    not_a_page or cannot. Nothing is written or counted, and
---                    the value stays
+--   not_retryable    "don't analyze", or a final value: refused, gone,
+--                    unsupported, not_allowed or missing. Nothing is written
+--                    or counted, and the value stays
 --   setting_on       "Don't analyze new items" is on: nothing is sent to an
 --                    AI provider while it is (the owner's decision of
 --                    6 December 2026). Nothing is written or counted.
@@ -216,7 +236,7 @@ grant execute on function public.fail_job(uuid, uuid, uuid, text, boolean, bigin
 --
 -- The value is read with the item, under its lock, so a final failure that
 -- fail_job commits while this waits is seen. The eleven codes the old list
--- held all sort to `cannot`, so nothing refused before is queued now
+-- held all sort to a final value, so nothing refused before is queued now
 -- (decision 185).
 --
 -- Lock order: the account's lock (shared), then the item, then the caller's
@@ -272,8 +292,10 @@ begin
   end if;
 
   -- A failure another try can't change: the site said no or that nothing is
-  -- there, the link isn't a page, or Tuckaway can't read it (USE-207).
-  if v_failure in ('refused', 'not_found', 'not_a_page', 'cannot') then
+  -- there, it isn't something Tuckaway reads, Tuckaway never opens the
+  -- address, or there is nothing to read (USE-207). Before the setting, so a
+  -- final value answers not_retryable whatever the setting says.
+  if v_failure in ('refused', 'gone', 'unsupported', 'not_allowed', 'missing') then
     return 'not_retryable';
   end if;
 
@@ -337,21 +359,22 @@ grant execute on function public.retry_item(uuid)
 -- The backfill: items that failed before USE-207 (decision 186)
 --
 -- Each failed item gets the value of the code its newest reading stored,
--- sorted as fail_job sorts it. A code that sorts to none, the older
--- `http_status` and `timeout` among them, leaves none: the item keeps
--- Try again, and its next reading sorts it. Waiting and ready items are not
+-- sorted as fail_job sorts it, with that job's attempts: an older
+-- `http_status` is `refused` before its job's last attempt and `unreachable`
+-- on it. A code that sorts to none, the older `timeout` among them, leaves
+-- none: the item keeps today's words and Try again. Waiting and ready items are not
 -- touched, nor is an item that has a value already, so running it twice
 -- changes nothing. Between the markers so tests/db/read-failure.test.ts runs
 -- this same text.
 -- ---------------------------------------------------------------------------
 -- read_failure backfill: begin
 update public.items i
-   set read_failure = private.read_failure(n.last_error)
-  from (select distinct on (j.item_id) j.item_id, j.user_id, j.last_error
+   set read_failure = private.read_failure(n.last_error, n.attempts, n.max_attempts)
+  from (select distinct on (j.item_id) j.item_id, j.user_id, j.last_error, j.attempts, j.max_attempts
           from public.jobs j
          where j.kind = 'enrich'
          order by j.item_id, j.created_at desc, j.id desc) n
  where i.status = 'failed' and i.read_failure is null
    and i.id = n.item_id and i.user_id = n.user_id
-   and private.read_failure(n.last_error) is not null;
+   and private.read_failure(n.last_error, n.attempts, n.max_attempts) is not null;
 -- read_failure backfill: end

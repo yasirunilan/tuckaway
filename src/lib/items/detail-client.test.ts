@@ -133,7 +133,7 @@ describe("toDetail", () => {
   });
 
   // USE-207: why a failed item couldn't be read.
-  it.each(["refused", "not_found", "not_a_page", "cannot", "unreachable"])("keeps the value %s", (value) => {
+  it.each(["refused", "gone", "unsupported", "not_allowed", "missing", "unreachable"])("keeps the value %s", (value) => {
     expect(toDetail(sent({ status: "failed", readFailure: value }))?.readFailure).toBe(value);
     expect(toDetail(sent({ status: "failed", readFailure: value, unreadable: true }))?.readFailure).toBe(value);
   });

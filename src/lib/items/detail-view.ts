@@ -43,8 +43,8 @@ export const NOT_ANALYZED_PARAGRAPH: Record<ItemKind, string> = {
 // read, what is missing, and, when another try can't help, that too. Fixed
 // words only: never a status number, a code or anything a site sent
 // (threats 30 and 269). Sentence 1 with no value is the words from before
-// USE-207, as it also holds older failures whose reason isn't known; a kind
-// with no words of its own for a value has these too.
+// USE-207, true of a failure on Tuckaway's side and of an older `timeout`; a
+// kind with no words of its own for a value has these too.
 const FAILED_SAVED: Record<ItemKind, string> = {
   link: "The link is saved, but the page couldn't be read.",
   image: "The image is saved, but it couldn't be read.",
@@ -52,17 +52,22 @@ const FAILED_SAVED: Record<ItemKind, string> = {
 };
 const FAILED_BECAUSE: Record<ItemKind, Partial<Record<ReadFailure, string>>> = {
   link: {
-    // Neutral: the value also holds answers that aren't a refusal, such as 400.
+    // Neutral: the value also holds answers that aren't a refusal, such as
+    // 400, and an older failure that may have been a missing page.
     refused: "The link is saved, but the site didn't give Tuckaway the page.",
-    not_found: "The link is saved, but the site says the page doesn't exist.",
-    not_a_page: "The link is saved, but it leads to something Tuckaway can't read, such as a PDF.",
-    cannot: "The link is saved, but Tuckaway can't read its page.",
-    // Only ever written after the automatic tries, so "each time" is true.
-    unreachable: "The link is saved, but the page couldn't be reached. The site didn't answer, or was busy, each time Tuckaway tried.",
+    gone: "The link is saved, but the site says the page doesn't exist.",
+    unsupported: "The link is saved, but it leads to something Tuckaway can't read, such as a PDF.",
+    not_allowed: "The link is saved, but for safety Tuckaway doesn't open addresses like this one.",
+    missing: "The link is saved without an address, so there is nothing to read.",
+    unreachable: "The link is saved, but the page couldn't be reached. The site may have been down or busy.",
   },
-  image: { cannot: "The image is saved, but Tuckaway can't read it." },
+  image: {
+    unsupported: "The image is saved, but it's too large or in a format Tuckaway can't read.",
+    // Not "saved": its file may be gone or may not open.
+    missing: "The image's file is missing or damaged, so there is nothing to read.",
+  },
   // For a note the value only ever means empty.
-  note: { cannot: "The note is saved, but it's empty, so there is nothing to read." },
+  note: { missing: "The note is saved, but it's empty, so there is nothing to read." },
 };
 // Once an item has tags, part of what is missing stops being true (USE-50).
 const FAILED_MISSING: Record<ItemKind, { noTags: string; tags: string }> = {

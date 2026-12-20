@@ -32,38 +32,40 @@ const watch = postgres(local.dbUrl, { max: 1, onnotice: () => {} });
 const MIGRATION = readFileSync(fileURLToPath(new URL("../../supabase/migrations/20261220130000_read_failure.sql", import.meta.url)), "utf8");
 const RACES = 20;
 
-const FINAL = ["refused", "not_found", "not_a_page", "cannot"] as const satisfies readonly ReadFailure[];
+const FINAL = ["refused", "gone", "unsupported", "not_allowed", "missing"] as const satisfies readonly ReadFailure[];
 
 // Every code the fetcher and the worker can store, and the value it sorts to.
 // A code added to either type without a line here fails the type check, so
 // nobody adds one without deciding whether Try again can help it.
 const SORTED: Record<FetchFailureReason | WorkerErrorCode, ReadFailure | null> = {
-  // The site said no, or answered with a status the fetcher neither reads nor follows.
+  // The site said no, answered with a status the fetcher neither reads nor
+  // follows, sent it round in redirects, or has a broken secure connection.
   http_refused: "refused",
   http_other: "refused",
+  too_many_redirects: "refused",
+  bad_redirect: "refused",
+  tls_failed: "refused",
   // The site said nothing is there.
-  http_not_found: "not_found",
-  // The answer isn't a web page or plain text.
-  unsupported_content_type: "not_a_page",
-  // An address Tuckaway never opens, a redirect it can't follow, the site's own setup.
-  invalid_url: "cannot",
-  scheme_not_allowed: "cannot",
-  credentials_not_allowed: "cannot",
-  port_not_allowed: "cannot",
-  blocked_address: "cannot",
-  too_many_redirects: "cannot",
-  bad_redirect: "cannot",
-  tls_failed: "cannot",
-  unsupported_encoding: "cannot",
-  // A link with no address, an empty note, an image it doesn't read or whose file is gone.
-  missing_url: "cannot",
-  empty_note: "cannot",
-  missing_file: "cannot",
-  file_outside_folder: "cannot",
-  file_missing: "cannot",
-  file_too_large: "cannot",
-  not_an_image: "cannot",
-  too_many_pixels: "cannot",
+  http_not_found: "gone",
+  // Something Tuckaway doesn't read.
+  unsupported_content_type: "unsupported",
+  unsupported_encoding: "unsupported",
+  not_an_image: "unsupported",
+  too_many_pixels: "unsupported",
+  file_too_large: "unsupported",
+  // An address Tuckaway never opens.
+  invalid_url: "not_allowed",
+  scheme_not_allowed: "not_allowed",
+  credentials_not_allowed: "not_allowed",
+  port_not_allowed: "not_allowed",
+  blocked_address: "not_allowed",
+  // Nothing to read: a link with no address, an empty note, an image whose file is gone or won't open.
+  missing_url: "missing",
+  empty_note: "missing",
+  missing_file: "missing",
+  file_outside_folder: "missing",
+  file_missing: "missing",
+  unreadable: "missing",
   // Another try could work.
   http_unavailable: "unreachable",
   page_timeout: "unreachable",
@@ -82,17 +84,15 @@ const SORTED: Record<FetchFailureReason | WorkerErrorCode, ReadFailure | null> =
   account_key: null,
   internal: null,
   item_missing: null,
-  unreadable: null,
   file_unreadable: null,
   unsupported_kind: null,
   database_error: null,
   data_budget: null,
 };
 
-// Codes the queue itself stores, the one every status had before USE-207, and
-// codes nobody stores: all none.
+// Codes the queue itself stores and codes nobody stores: all none, whatever
+// the attempt. The older `http_status` is sorted by attempt, below.
 const OTHER_CODES: Record<string, null> = {
-  http_status: null,
   timed_out: null,
   ai_config_repeated: null,
   not_analyzed: null,
@@ -150,21 +150,25 @@ async function savedItem(user: TestUser, kind: Kind): Promise<string> {
   return id;
 }
 
-type FailedOptions = { kind?: Kind; value?: ReadFailure | null; skipAi?: boolean; codes?: string[] };
+type FailedOptions = { kind?: Kind; value?: ReadFailure | null; skipAi?: boolean; codes?: string[]; attempts?: number; maxAttempts?: number };
 
 /**
  * A failed item as fail_job leaves one, written directly: its value (none
  * unless given) and its failed jobs, oldest first and a second apart, none of
- * them ever due.
+ * them ever due. Each job failed on its last attempt unless told otherwise.
  */
 async function failedItem(user: TestUser, options: FailedOptions = {}): Promise<string> {
   const id = await savedItem(user, options.kind ?? "link");
   const failed = await admin.from("items").update({ status: "failed", skip_ai: options.skipAi ?? false, read_failure: options.value ?? null }).eq("id", id).eq("user_id", user.id);
   if (failed.error) throw new Error(`failed item: ${failed.error.message}`);
   const codes = options.codes ?? ["ai_error"];
+  const maxAttempts = options.maxAttempts ?? 5;
+  const attempts = options.attempts ?? maxAttempts;
   for (const [index, code] of codes.entries()) {
     const created = new Date(Date.now() - (codes.length - index) * 1000).toISOString();
-    const job = await admin.from("jobs").insert({ user_id: user.id, item_id: id, kind: "enrich", status: "failed", attempts: 5, last_error: code, created_at: created, claimed_at: created });
+    const job = await admin
+      .from("jobs")
+      .insert({ user_id: user.id, item_id: id, kind: "enrich", status: "failed", attempts, max_attempts: maxAttempts, last_error: code, created_at: created, claimed_at: created });
     if (job.error) throw new Error(`failed item: ${job.error.message}`);
   }
   return id;
@@ -277,18 +281,34 @@ afterAll(async () => {
 });
 
 describe("private.read_failure: the one sorting", () => {
-  it("sorts every code the fetcher and the worker can store into its value, and any other code into none", async () => {
+  it("sorts every code the fetcher and the worker can store into its value, and any other code into none, at any attempt", async () => {
     const wanted: Record<string, ReadFailure | null> = { ...SORTED, ...OTHER_CODES };
-    const rows = await sql`select c as code, private.read_failure(c) as value from unnest(${Object.keys(wanted)}::text[]) as c`;
-    expect(Object.fromEntries(rows.map((row) => [row.code, row.value]))).toEqual(wanted);
-    const [none] = await sql`select private.read_failure(null) as value`;
+    for (const [attempts, maxAttempts] of [[1, 5], [4, 5], [5, 5], [1, 3], [3, 3]]) {
+      const rows = await sql`select c as code, private.read_failure(c, ${attempts}::int, ${maxAttempts}::int) as value from unnest(${Object.keys(wanted)}::text[]) as c`;
+      expect(Object.fromEntries(rows.map((row) => [row.code, row.value])), `attempt ${attempts} of ${maxAttempts}`).toEqual(wanted);
+    }
+    const [none] = await sql`select private.read_failure(null, 1, 5) as value`;
     expect(none.value).toBeNull();
+  });
+
+  // Decision 186: one that failed before its job's last attempt wasn't put
+  // back in the queue, so it wasn't busy; one that failed on the last can't be told.
+  it.each([
+    [1, 5, "refused"],
+    [4, 5, "refused"],
+    [1, 3, "refused"],
+    [2, 3, "refused"],
+    [5, 5, "unreachable"],
+    [3, 3, "unreachable"],
+  ] as const)("sorts an older http_status that failed at attempt %i of %i as %s", async (attempts, maxAttempts, value) => {
+    const [row] = await sql`select private.read_failure('http_status', ${attempts}::int, ${maxAttempts}::int) as value`;
+    expect(row.value).toBe(value);
   });
 
   it("gives each value the page knows, and no other", () => {
     const given = new Set(Object.values(SORTED).filter((value) => value !== null));
     expect([...given].sort()).toEqual([...READ_FAILURES].sort());
-    // The four retry_item refuses are the four the page offers no Try again for.
+    // The five retry_item refuses are the five the page offers no Try again for.
     expect(READ_FAILURES.filter((value) => !offersTryAgain(value))).toEqual(FINAL);
   });
 
@@ -299,7 +319,7 @@ describe("private.read_failure: the one sorting", () => {
     const as = (role: string) =>
       sql.begin(async (tx) => {
         await tx.unsafe(`set local role ${role}`);
-        const [row] = await tx.unsafe(`select private.read_failure('http_refused') as value -- as ${role}`);
+        const [row] = await tx.unsafe(`select private.read_failure('http_refused', 1, 5) as value -- as ${role}`);
         return row.value as string;
       });
     expect(await as("service_role")).toBe("refused");
@@ -312,15 +332,15 @@ describe("fail_job keeps why the item couldn't be read", () => {
   it.each([
     ["http_refused", "refused"],
     ["http_other", "refused"],
-    ["http_not_found", "not_found"],
-    ["unsupported_content_type", "not_a_page"],
-    ["blocked_address", "cannot"],
-    ["tls_failed", "cannot"],
-    ["port_not_allowed", "cannot"],
+    ["tls_failed", "refused"],
+    ["http_not_found", "gone"],
+    ["unsupported_content_type", "unsupported"],
+    ["blocked_address", "not_allowed"],
+    ["port_not_allowed", "not_allowed"],
+    ["missing_url", "missing"],
     ["page_timeout", "unreachable"],
     ["ai_error", null],
     ["timeout", null],
-    ["http_status", null],
   ] as const)("a final %s: the item fails with %s, and the job keeps the code", async (code, value) => {
     const running = await runningItem(a);
     expect(await fail(running, code, false)).toBe("failed");
@@ -330,13 +350,29 @@ describe("fail_job keeps why the item couldn't be read", () => {
   });
 
   it.each([
-    ["an image", "image", "not_an_image"],
-    ["an image whose file is gone", "image", "file_missing"],
-    ["a note", "note", "empty_note"],
-  ] as const)("a final failure of %s: cannot", async (_what, kind, code) => {
+    ["an image Tuckaway doesn't read", "image", "not_an_image", "unsupported"],
+    ["an image too large", "image", "file_too_large", "unsupported"],
+    ["an image whose file is gone", "image", "file_missing", "missing"],
+    ["an image whose file won't open", "image", "unreadable", "missing"],
+    ["an empty note", "note", "empty_note", "missing"],
+  ] as const)("a final failure of %s: %s", async (_what, kind, code, value) => {
     const running = await runningItem(a, { kind });
     expect(await fail(running, code, false)).toBe("failed");
-    expect(await itemRow(running.itemId)).toMatchObject({ status: "failed", read_failure: "cannot" });
+    expect(await itemRow(running.itemId)).toMatchObject({ status: "failed", read_failure: value });
+    await removeItem(a, running.itemId);
+  });
+
+  // The app before USE-207 still stores the older code, which fail_job sorts by the attempt it failed on.
+  it.each([
+    [1, 5, "refused"],
+    [5, 5, "unreachable"],
+    [1, 3, "refused"],
+    [3, 3, "unreachable"],
+  ] as const)("an http_status from the app before USE-207, at attempt %i of %i: %s", async (attempts, maxAttempts, value) => {
+    const running = await runningItem(a, { attempts, maxAttempts });
+    expect(await fail(running, "http_status", false)).toBe("failed");
+    expect(await itemRow(running.itemId)).toMatchObject({ status: "failed", read_failure: value });
+    expect(await jobRows(running.itemId)).toEqual([{ status: "failed", last_error: "http_status", max_attempts: maxAttempts }]);
     await removeItem(a, running.itemId);
   });
 
@@ -444,7 +480,7 @@ describe("retry_item decides by the item's value", () => {
   it("decides by the value, not by the newest job's code", async () => {
     // Before USE-207 the code decided: invalid_url was refused, and dns_failed queued.
     const noValue = await failedItem(a, { codes: ["invalid_url"] });
-    const finalValue = await failedItem(a, { codes: ["dns_failed"], value: "not_found" });
+    const finalValue = await failedItem(a, { codes: ["dns_failed"], value: "gone" });
     await heldQueue(async () => {
       expect(await retry(a, noValue)).toBe("queued");
       expect(await retry(a, finalValue)).toBe("not_retryable");
@@ -488,7 +524,7 @@ describe("the two checks", () => {
     const itemId = await failedItem(a);
     for (const [change, what] of [
       [{ status: "pending", read_failure: "unreachable" }, "a waiting item"],
-      [{ status: "ready", read_failure: "not_found" }, "a ready item"],
+      [{ status: "ready", read_failure: "gone" }, "a ready item"],
       [{ read_failure: "made_up_value" }, "an unknown value"],
       [{ read_failure: "Refused" }, "a value in another case"],
       [{ read_failure: "" }, "an empty value"],
@@ -519,24 +555,29 @@ describe("the two checks", () => {
 describe("the backfill in the migration (decision 186)", () => {
   it("gives each failed item the value of its newest reading's code, leaves the rest, and changes nothing run again", async () => {
     const statement = backfillStatement();
-    expect(statement).toMatch(/^update public\.items i\s+set read_failure = private\.read_failure\(n\.last_error\)/);
+    expect(statement).toMatch(/^update public\.items i\s+set read_failure = private\.read_failure\(n\.last_error, n\.attempts, n\.max_attempts\)/);
 
     const cases = {
       refused: await failedItem(a, { codes: ["http_refused"] }),
-      notAPage: await failedItem(a, { codes: ["unsupported_content_type"] }),
+      unsupported: await failedItem(a, { codes: ["unsupported_content_type"] }),
       blocked: await failedItem(a, { codes: ["port_not_allowed"] }),
       // One of the eleven codes Try again refused before USE-207: still refused.
       gone: await failedItem(a, { kind: "image", codes: ["file_missing"] }),
       // The newest reading decides.
       newestBusy: await failedItem(a, { codes: ["http_not_found", "dns_failed"] }),
       newestFinal: await failedItem(a, { codes: ["dns_failed", "invalid_url"] }),
+      // The older code for every status, sorted by the attempt it failed on:
+      // before the last, a save's or a retry's, it wasn't busy.
+      oldStatusEarly: await failedItem(a, { codes: ["http_status"], attempts: 1, maxAttempts: 5 }),
+      oldStatusRetryEarly: await failedItem(a, { codes: ["http_status"], attempts: 2, maxAttempts: 3 }),
+      oldStatusLast: await failedItem(a, { codes: ["http_status"], attempts: 5, maxAttempts: 5 }),
+      oldStatusRetryLast: await failedItem(a, { codes: ["http_status"], attempts: 3, maxAttempts: 3 }),
       // Codes that say nothing about the page: none, and Try again stays.
-      oldStatus: await failedItem(a, { codes: ["http_status"] }),
-      oldTimeout: await failedItem(a, { codes: ["timeout"] }),
+      oldTimeout: await failedItem(a, { codes: ["timeout"], attempts: 1 }),
       ownSide: await failedItem(a, { codes: ["ai_error"] }),
       noJob: await failedItem(a, { codes: [] }),
       // A value already there is kept.
-      valued: await failedItem(a, { codes: ["http_refused"], value: "not_found" }),
+      valued: await failedItem(a, { codes: ["http_refused"], value: "gone" }),
       // Each account's item gets its own reading's value.
       theirs: await failedItem(b, { codes: ["http_not_found"] }),
     };
@@ -565,22 +606,25 @@ describe("the backfill in the migration (decision 186)", () => {
     const valueOf = (id: string) => after.rows.find((row) => row.id === id)?.read_failure;
     expect(Object.fromEntries(Object.entries(cases).map(([name, id]) => [name, valueOf(id)]))).toEqual({
       refused: "refused",
-      notAPage: "not_a_page",
-      blocked: "cannot",
-      gone: "cannot",
+      unsupported: "unsupported",
+      blocked: "not_allowed",
+      gone: "missing",
       newestBusy: "unreachable",
-      newestFinal: "cannot",
-      oldStatus: null,
+      newestFinal: "not_allowed",
+      oldStatusEarly: "refused",
+      oldStatusRetryEarly: "refused",
+      oldStatusLast: "unreachable",
+      oldStatusRetryLast: "unreachable",
       oldTimeout: null,
       ownSide: null,
       noJob: null,
-      valued: "not_found",
-      theirs: "not_found",
+      valued: "gone",
+      theirs: "gone",
     });
     expect(after.rows.find((row) => row.id === waiting)).toMatchObject({ status: "pending", read_failure: null });
     expect(after.rows.find((row) => row.id === ready)).toMatchObject({ status: "ready", read_failure: null });
-    // Seven of these, and perhaps rows other test runs left.
-    expect(after.first).toBeGreaterThanOrEqual(7);
+    // Eleven of these, and perhaps rows other test runs left.
+    expect(after.first).toBeGreaterThanOrEqual(11);
     expect(after.again).toBe(0);
     // Rolled back: nothing of it stayed.
     expect(await itemRow(cases.refused)).toMatchObject({ status: "failed", read_failure: null });
@@ -592,14 +636,14 @@ describe("the backfill in the migration (decision 186)", () => {
 
 describe("another account", () => {
   it("can't read B's value through the Data API, and B can", async () => {
-    const theirs = await failedItem(b, { value: "not_found" });
+    const theirs = await failedItem(b, { value: "gone" });
     const asked = await a.client.from("items").select("id, read_failure").eq("id", theirs);
     expect(asked.error).toBeNull();
     expect(asked.data).toEqual([]);
     const signedOut = await anon.from("items").select("id, read_failure").eq("id", theirs);
     expect(signedOut.data ?? []).toEqual([]);
     const own = await b.client.from("items").select("id, read_failure").eq("id", theirs);
-    expect(own.data).toEqual([{ id: theirs, read_failure: "not_found" }]);
+    expect(own.data).toEqual([{ id: theirs, read_failure: "gone" }]);
     await removeItem(b, theirs);
   });
 

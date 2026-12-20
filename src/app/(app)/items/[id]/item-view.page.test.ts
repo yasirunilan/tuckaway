@@ -158,7 +158,7 @@ describe('"Check now" on a pending item', () => {
   // USE-207, docs/DESIGN.md section 7: with no Try again, focus goes to the
   // status line and paragraph, read once, and nothing is said.
   it.each([
-    ["failed for good", { status: "failed", readFailure: "cannot" }],
+    ["failed for good", { status: "failed", readFailure: "missing" }],
     ["failed, marked don't analyze", { status: "failed", skipAi: true }],
   ] as const)("%s: Check now is gone, focus is on the status line and paragraph, and nothing is said", async (_name, change) => {
     const { network, button, status } = await pressCheckNow();
@@ -229,7 +229,7 @@ describe('"Try again" on a failed item', () => {
   it("ready, and the read finds it failed for good: no button, focus on the status line and paragraph, nothing said", async () => {
     const { network, button, status } = await pressTryAgain();
     await network.answer(reply({ result: "ready", owner: OWNER }));
-    await network.answer(reply({ owner: OWNER, item: detail({ kind: "link", url: "https://example.com/", status: "failed", readFailure: "not_found" }) }));
+    await network.answer(reply({ owner: OWNER, item: detail({ kind: "link", url: "https://example.com/", status: "failed", readFailure: "gone" }) }));
     expect(button.isConnected).toBe(false);
     const focused = document.activeElement as HTMLElement;
     expect(focused.getAttribute("tabindex")).toBe("-1");

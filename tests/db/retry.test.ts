@@ -59,9 +59,9 @@ const SITE = `https://${HOST}`;
 const ACCOUNT = "x-tuckaway-account";
 const RACES = 50;
 // Why a failed item couldn't be read (USE-207). Since then the item's own
-// value decides, not the job queue's codes: these four can't change on
+// value decides, not the job queue's codes: these five can't change on
 // another try, and the other value and none can.
-const FINAL = ["refused", "not_found", "not_a_page", "cannot"] as const;
+const FINAL = ["refused", "gone", "unsupported", "not_allowed", "missing"] as const;
 const PASSING = ["unreachable", null] as const;
 
 type User = TestUser & { jar: Jar; name: string };
@@ -355,7 +355,7 @@ describe("retry_item: what it does with each state", () => {
 
   // The snapshot holds the item's row, so the value is kept as it was.
   it.each(FINAL)("answers not_retryable for an item whose value is %s, and writes and counts nothing", async (value) => {
-    const itemId = await failedItem(a, { readFailure: value, kind: value === "cannot" ? "image" : "link" });
+    const itemId = await failedItem(a, { readFailure: value, kind: value === "missing" ? "image" : "link" });
     const before = await snapshot(a);
     expect(await retry(a, itemId)).toBe("not_retryable");
     expect(await snapshot(a)).toBe(before);
@@ -378,7 +378,7 @@ describe("retry_item: what it does with each state", () => {
     // The newest job's code was final before USE-207, but the item has no value: queued.
     const finalCode = await failedItem(a, { kind: "link", error: "invalid_url" });
     // The newest job's code could pass, but the item's value is final: refused.
-    const finalValue = await failedItem(a, { kind: "link", error: "dns_failed", readFailure: "not_found" });
+    const finalValue = await failedItem(a, { kind: "link", error: "dns_failed", readFailure: "gone" });
     await heldQueue(async () => {
       expect(await retry(a, finalCode)).toBe("queued");
       expect(await retry(a, finalValue)).toBe("not_retryable");
@@ -722,7 +722,7 @@ describe("cross-account: A never reaches B's item", () => {
   });
 
   it("through the route: refusals keep their codes and fixed words", async () => {
-    const permanent = await failedItem(a, { kind: "image", error: "not_an_image", readFailure: "cannot" });
+    const permanent = await failedItem(a, { kind: "image", error: "not_an_image", readFailure: "unsupported" });
     const limited = await failedItem(a, { jobs: 4 });
     const notRetryable = await ask(a, permanent);
     expect(notRetryable.status).toBe(409);

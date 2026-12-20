@@ -252,7 +252,7 @@ describe("an item that couldn't be read (USE-207)", () => {
       const body = JSON.parse(text);
       expect(body.item).toMatchObject({ id: b.itemId, status: "failed", readFailure: "refused" });
       expect(Object.keys(body.item).sort()).toEqual(Object.keys(ready).sort());
-      // No code and no status number: the five words are all it says.
+      // No code and no status number: the six words are all it says.
       expect(text).not.toMatch(/http_|"40[134]"|:40[134][,}]/);
       // The page's loader reads the same row.
       const page = await jars.current.run(b.jar, () => loadItemPage(b.itemId));
@@ -260,14 +260,14 @@ describe("an item that couldn't be read (USE-207)", () => {
     });
   });
 
-  it.each(["refused", "not_found", "not_a_page", "cannot", "unreachable", null])("answers A's request for B's item failed with %s exactly as for an id that never existed", async (value) => {
+  it.each(["refused", "gone", "unsupported", "not_allowed", "missing", "unreachable", null])("answers A's request for B's item failed with %s exactly as for an id that never existed", async (value) => {
     const reference = await whole(await ask("detail", a, UNKNOWN));
     expect(reference.status).toBe(404);
     await failedFor(b, value, async () => {
       const reply = await whole(await ask("detail", a, b.itemId));
       expect(reply).toEqual(reference);
       expectNothingOf(b, reply.body);
-      // Not the value's own word: "not_found" is also the 404's error code.
+      // Not the value's own word: "missing" or "gone" could be in any reply's words.
       expect(reply.body).not.toContain("readFailure");
       const page = await jars.current.run(a.jar, () => loadItemPage(b.itemId));
       expect(page.result).toBe("not_found");
