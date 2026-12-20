@@ -3565,11 +3565,22 @@ What is deleted
 Everything goes at once, except images, which are removed from storage within about a day. Anything already sent to an AI provider to be read can't be called back.
 [Only while backups are kept: Copies in backups are deleted as the backups expire, within {N} days.]
 
+What is kept for a while
+These are deleted too, but not at once:
+- A record of each sign-in email we sent you, which holds no address and no content: 40 days after the email was sent.
+- Copies of the emails the app sent you: 30 days after each was sent.
+- Logs at the services that host Tuckaway: within a day.
+- Your network address in our bot check's dashboard: within a week.
+- Any copies in our database host's own daily backups: within about a week.
+- Emails between you and us: 12 months after the last message.
+- Your details in the Android test group, if you joined it: when you leave the group or ask us to remove you, or we delete it.
+See [How long we keep it] in the privacy policy.  → https://usetuckaway.com/privacy#how-long-we-keep-it
+
 If you can't sign in
 Email hello@usetuckaway.com from the address your account uses, and ask us to delete the account. We reply to that address to confirm, and delete the account within 7 days of your reply. We act only on requests that come from the account's own address.
 ```
 
-"Go to Delete account" is a plain link styled as that site's main button. The words match the privacy policy's "Delete your account" section. Where they differ on the day of publishing, change the policy to match the app.
+"Go to Delete account" is a plain link styled as that site's main button. The words match the privacy policy's "Delete your account" section. Where they differ on the day of publishing, change the policy to match the app. "What is kept for a while" sums up, for a deleted account, what the policy's "How long we keep it" and "Testing the Android app" say (USE-206). Change them together.
 
 ### 6. Focus and announcements
 
