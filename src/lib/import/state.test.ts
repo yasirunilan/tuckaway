@@ -350,3 +350,21 @@ describe("an import the account's limits cut short (USE-102)", () => {
     expect(isUnfinished([{ state: "held", reason: null }])).toBe(true);
   });
 });
+
+describe("today's room for imports, kept for the end's words (USE-189)", () => {
+  const CAP = { outcome: "import_cap", limit: 40, resetsAt: "2026-12-10T00:00:00.000Z" } as const;
+  const DAY = { perDay: 50, cap: 40, keptFits: true, fillsCap: true, resetsAt: "2026-12-10T00:00:00.000Z" };
+
+  it("is none unless the page planned with it", () => {
+    expect(batchOf(2).day).toBeNull();
+    expect(newBatch(IMPORT, false, 0, batchOf(2).entries, false, null, DAY).day).toEqual(DAY);
+  });
+
+  it("stays through the import, to Finished, a stop at the cap and a try again", () => {
+    const start = newBatch(IMPORT, false, 0, batchOf(3).entries, false, null, DAY);
+    const finished = run(start, ...send(0), { type: "saved", index: 0 }, ...send(1), { type: "saved", index: 1 }, ...send(2), { type: "failed", index: 2, reason: "server" });
+    expect(finished).toMatchObject({ phase: "finished", day: DAY });
+    const again = run(finished, { type: "retry" }, ...send(2), { type: "limit", index: 2, stop: CAP });
+    expect(again).toMatchObject({ phase: "limited", limit: CAP, day: DAY });
+  });
+});

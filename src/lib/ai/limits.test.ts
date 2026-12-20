@@ -2,6 +2,7 @@ import { APICallError, RetryError } from "ai";
 import { MockEmbeddingModelV4, MockLanguageModelV4 } from "ai/test";
 import { describe, expect, it } from "vitest";
 
+import { cpuTimed } from "../../../tests/cpu-time";
 import { cutToBytes, utf8Length } from "@/lib/text";
 
 import { createAiAdapter, createEmbedder, MAX_EMBED_BYTES, MAX_OUTPUT_TOKENS, SHORT_EMBED_BYTES, type BilledTokens } from "./adapter";
@@ -207,11 +208,12 @@ describe("a cut reply built to make the check on it throw or run slowly", () => 
   ];
   const cases = [20_000, 100_000].flatMap((levels) => shapes.map(([shape, build]) => [`${levels.toLocaleString("en")} levels of ${shape}`, build(levels)] as const));
 
+  // "Quick" is this thread's CPU time, which a busy machine does not stretch
+  // as it does the wall clock (USE-158).
   it.each(cases)("is not used, does not throw and is quick for %s", async (_name, text) => {
     const { adapter, model } = scripted([{ text, finish: "length", output: 4000 }, { text: short, output: 60 }]);
-    const started = performance.now();
-    const result = await adapter.describe(IMAGE);
-    expect(performance.now() - started).toBeLessThan(1000);
+    const [result, ms] = await cpuTimed(() => adapter.describe(IMAGE));
+    expect(ms).toBeLessThan(1000);
     expect(result).toEqual({ status: "ok", cut: true, model: "test/describe", inputTokens: 240, outputTokens: 4060, description: { ...whole, extractedText: "" } });
     expect(model.doGenerateCalls).toHaveLength(2);
   });
@@ -219,9 +221,9 @@ describe("a cut reply built to make the check on it throw or run slowly", () => 
   it("is quick for a long, flat list of numbers before the text", async () => {
     const text = `${before}"extra":[${"1,".repeat(200_000)}1],"extractedText":"Item one. `;
     const { adapter, model } = scripted([{ text, finish: "length", output: 4000 }]);
-    const started = performance.now();
-    expect(await adapter.describe(IMAGE)).toMatchObject({ status: "ok", cut: true, description: { extractedText: "Item one. " } });
-    expect(performance.now() - started).toBeLessThan(1000);
+    const [result, ms] = await cpuTimed(() => adapter.describe(IMAGE));
+    expect(result).toMatchObject({ status: "ok", cut: true, description: { extractedText: "Item one. " } });
+    expect(ms).toBeLessThan(1000);
     expect(model.doGenerateCalls).toHaveLength(1);
   });
 

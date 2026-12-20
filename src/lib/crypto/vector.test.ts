@@ -125,6 +125,8 @@ describe("a scrambled vector", () => {
   // 1e30, and the search would then go on without its meaning half while
   // reporting it used. A rotation can make one number up to sqrt(n) times the
   // largest given, so the bound must hold after scrambling, not only before.
+  // Seconds of work on a busy machine, past the usual limit of five
+  // (USE-158); nothing here is timed.
   it("stays within 1e30 after scrambling, for the allowed vector that grows one number most", () => {
     const key = keyFor(A);
     for (const size of [64, MAX_VECTOR_LENGTH]) {
@@ -141,7 +143,7 @@ describe("a scrambled vector", () => {
       expect(Math.abs(turned[0])).toBeGreaterThan(MAX_VECTOR_VALUE * 4);
       expect(turned.every((value) => Math.abs(value) <= 1e30)).toBe(true);
     }
-  });
+  }, 60_000);
 });
 
 describe("a rotation", () => {

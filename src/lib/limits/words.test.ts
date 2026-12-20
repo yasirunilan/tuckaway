@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { importFit, TYPICAL_IMPORT_BYTES, type MyLimits } from "./limits";
+import { importFit, TYPICAL_IMPORT_BYTES, type ImportDay, type MyLimits } from "./limits";
 import {
   DAILY_COUNT_LINE,
   dailyCountRestarts,
   fitNote,
+  importsDoneText,
   limitEnd,
   limitMb,
   limitRows,
@@ -22,7 +23,7 @@ import {
 const ZONE = { timeZone: "Europe/Paris", locale: "en-US" };
 const NOW = Date.parse("2026-12-09T15:00:00Z");
 const RESETS = "2026-12-10T00:00:00.000Z";
-const LIMITS: MyLimits = { items: 312, itemsMax: 500, itemsToday: 12, itemsPerDay: 50, filesBytes: null, filesBytesMax: null, resetsAt: RESETS };
+const LIMITS: MyLimits = { items: 312, itemsMax: 500, itemsToday: 12, itemsPerDay: 50, importCap: null, filesBytes: null, filesBytesMax: null, resetsAt: RESETS };
 const DAILY = { outcome: "daily_limit", limit: 50, resetsAt: RESETS } as const;
 const ITEMS = { outcome: "item_limit", limit: 500 } as const;
 
@@ -156,6 +157,182 @@ describe("the import's end state when a limit stops it", () => {
     expect(daily.paragraph).toBe("Today's limit of 50 new items is reached. The 400 images can be imported from 1:00 AM tomorrow: open Import and choose the same images.");
     const items = limitEnd(ITEMS, { total: 400, saved: 0, left: 400 }, NOW, ZONE);
     expect(items.paragraph).toBe("Your library has reached its limit of 500 items, so the 400 images weren't imported. To import them, delete items you don't need, then open Import and choose the same images.");
+  });
+});
+
+// The part of the day an import may use (USE-189): the designer's words,
+// word for word, with 50 new items a day, 40 for imports and 10 kept.
+describe("the import cap (USE-189)", () => {
+  const CAPPED: MyLimits = { ...LIMITS, importCap: 40 };
+  const saved = (itemsToday: number, change: Partial<MyLimits> = {}): MyLimits => ({ ...CAPPED, itemsToday, ...change });
+  const note = (limits: MyLimits, chosen: number) => fitNote(importFit(limits, chosen), limits, chosen, NOW, ZONE);
+  const CAP = { outcome: "import_cap", limit: 40, resetsAt: RESETS } as const;
+  const DAY: ImportDay = { perDay: 50, cap: 40, keptFits: true, fillsCap: false, resetsAt: RESETS };
+
+  describe("the note before starting", () => {
+    it("nothing saved today", () => {
+      expect(note(saved(0), 400)).toEqual({
+        icon: "pause",
+        blocking: false,
+        text: "Only 40 of these fit today. Your account takes 50 new items a day. Imports stop at 40 of them, so the last 10 are kept for everything else you save later today. The first 40 are imported now; the rest can be imported from 1:00 AM tomorrow.",
+      });
+    });
+
+    it("some saved today", () => {
+      expect(note(saved(12), 400)).toEqual({
+        icon: "pause",
+        blocking: false,
+        text: "Only 28 of these fit today. Your account takes 50 new items a day, and 12 are saved already. Imports stop at 40 of them, so the last 10 are kept for everything else you save later today. The first 28 are imported now; the rest can be imported from 1:00 AM tomorrow.",
+      });
+    });
+
+    it("none fit: the day has room only for other saves", () => {
+      expect(note(saved(43), 400)).toEqual({
+        icon: "pause",
+        blocking: true,
+        text: "None of these fit today. Your account takes 50 new items a day, and 43 are saved already. Imports stop at 40 of them, so the 7 left are kept for everything else you save later today. Choose these again from 1:00 AM tomorrow.",
+      });
+      expect(note(saved(40), 400)?.text).toBe(
+        "None of these fit today. Your account takes 50 new items a day, and 40 are saved already. Imports stop at 40 of them, so the 10 left are kept for everything else you save later today. Choose these again from 1:00 AM tomorrow.",
+      );
+    });
+
+    it("the singular forms", () => {
+      expect(note(saved(39), 5)?.text).toBe(
+        "Only 1 of these fits today. Your account takes 50 new items a day, and 39 are saved already. Imports stop at 40 of them, so the last 10 are kept for everything else you save later today. The first 1 is imported now; the rest can be imported from 1:00 AM tomorrow.",
+      );
+      expect(note(saved(1), 400)?.text).toBe(
+        "Only 39 of these fit today. Your account takes 50 new items a day, and 1 is saved already. Imports stop at 40 of them, so the last 10 are kept for everything else you save later today. The first 39 are imported now; the rest can be imported from 1:00 AM tomorrow.",
+      );
+      expect(note(saved(0, { importCap: 49 }), 400)?.text).toBe(
+        "Only 49 of these fit today. Your account takes 50 new items a day. Imports stop at 49 of them, so the last 1 is kept for everything else you save later today. The first 49 are imported now; the rest can be imported from 1:00 AM tomorrow.",
+      );
+      expect(note(saved(49), 1)?.text).toBe(
+        "None of these fit today. Your account takes 50 new items a day, and 49 are saved already. Imports stop at 40 of them, so the 1 left is kept for everything else you save later today. Choose this again from 1:00 AM tomorrow.",
+      );
+    });
+
+    it("never promises room the library won't hold", () => {
+      // 49 items left, 40 imported: 9 left after it, not 10.
+      expect(note(saved(0, { items: 451 }), 400)?.text).toBe(
+        "Only 40 of these fit today. Your account takes 50 new items a day. Imports stop at 40 of them. The first 40 are imported now; the rest can be imported from 1:00 AM tomorrow.",
+      );
+      expect(note(saved(0, { items: 450 }), 400)?.text).toContain("so the last 10 are kept");
+      // 6 items left, 7 of the day.
+      expect(note(saved(43, { items: 494 }), 400)?.text).toBe(
+        "None of these fit today. Your account takes 50 new items a day, and 43 are saved already. Imports stop at 40 of them. Choose these again from 1:00 AM tomorrow.",
+      );
+      expect(note(saved(43, { items: 493 }), 400)?.text).toContain("so the 7 left are kept");
+    });
+
+    it("says nothing when every image fits, also when they use the whole cap", () => {
+      expect(note(saved(12), 28)).toBeNull();
+      expect(note(saved(0), 40)).toBeNull();
+    });
+
+    it("reads as before when the day is full, the library is, or nothing of the day is kept from imports", () => {
+      expect(note(saved(50), 3)?.text).toBe("None of these fit today. Your account takes 50 new items a day, and they're all saved already. Choose these again from 1:00 AM tomorrow.");
+      expect(note(saved(0, { items: 480 }), 400)?.text).toBe(
+        "Only 20 of these fit. Your library holds up to 500 items and has 480. The first 20 are imported now. To import the rest, delete items you don't need.",
+      );
+      for (const importCap of [null, 50]) {
+        expect(note(saved(12, { importCap }), 400)?.text).toBe(
+          "Only 38 of these fit today. Your account takes 50 new items a day, and 12 are saved already. The first 38 are imported now; the rest can be imported from 1:00 AM tomorrow.",
+        );
+      }
+    });
+  });
+
+  describe("the end when the cap stops the import", () => {
+    it("planned or part of the way: a wait, as the day's limit is", () => {
+      expect(limitEnd(CAP, { total: 400, saved: 40, left: 360 }, NOW, ZONE, DAY)).toEqual({
+        kind: "daily",
+        status: "Done for today",
+        heading: "40 of 400 imported",
+        paragraph:
+          "Imports stop at 40 of the day's 50 new items, so the last 10 are kept for everything else you save later today. The other 360 can be imported from 1:00 AM tomorrow: open Import and choose the same images. The ones already saved are skipped.",
+        announcement: "Import done for today. 40 of 400 imported.",
+      });
+    });
+
+    it("nothing saved (USE-91)", () => {
+      expect(limitEnd(CAP, { total: 400, saved: 0, left: 400 }, NOW, ZONE, DAY)).toMatchObject({
+        heading: "Nothing was imported",
+        paragraph: "Imports stop at 40 of the day's 50 new items, so the last 10 are kept for everything else you save later today. The 400 images can be imported from 1:00 AM tomorrow: open Import and choose the same images.",
+        announcement: "Import done for today. 0 of 400 imported.",
+      });
+    });
+
+    it("one left, and one kept", () => {
+      expect(limitEnd(CAP, { total: 41, saved: 40, left: 1 }, NOW, ZONE, DAY).paragraph).toBe(
+        "Imports stop at 40 of the day's 50 new items, so the last 10 are kept for everything else you save later today. The other 1 can be imported from 1:00 AM tomorrow: open Import and choose the same images. The ones already saved are skipped.",
+      );
+      expect(limitEnd({ ...CAP, limit: 49 }, { total: 400, saved: 49, left: 351 }, NOW, ZONE, { ...DAY, cap: 49 }).paragraph).toMatch(
+        /^Imports stop at 49 of the day's 50 new items, so the last 1 is kept for everything else you save later today\. /,
+      );
+    });
+
+    it("guesses no number it doesn't have", () => {
+      const other = "Imports leave room in the day for everything else you save. The other 360 can be imported from 1:00 AM tomorrow: open Import and choose the same images. The ones already saved are skipped.";
+      expect(limitEnd(CAP, { total: 400, saved: 40, left: 360 }, NOW, ZONE).paragraph).toBe(other);
+      expect(limitEnd({ ...CAP, limit: null }, { total: 400, saved: 40, left: 360 }, NOW, ZONE).paragraph).toBe(other);
+      // A refusal at another cap than the import planned with: neither number is sure.
+      expect(limitEnd({ ...CAP, limit: 24 }, { total: 400, saved: 40, left: 360 }, NOW, ZONE, DAY).paragraph).toBe(other);
+      // The refusal without its number: the numbers the import planned with.
+      expect(limitEnd({ ...CAP, limit: null }, { total: 400, saved: 40, left: 360 }, NOW, ZONE, DAY).paragraph).toMatch(/^Imports stop at 40 of the day's 50 new items, so the last 10 are kept/);
+    });
+
+    it("never promises room the library won't hold", () => {
+      expect(limitEnd(CAP, { total: 400, saved: 40, left: 360 }, NOW, ZONE, { ...DAY, keptFits: false }).paragraph).toBe(
+        "Imports stop at 40 of the day's 50 new items. The other 360 can be imported from 1:00 AM tomorrow: open Import and choose the same images. The ones already saved are skipped.",
+      );
+    });
+
+    it("leaves today's limit as it is, at 50", () => {
+      const counts = { total: 400, saved: 38, left: 362 };
+      expect(limitEnd(DAILY, counts, NOW, ZONE, DAY)).toEqual(limitEnd(DAILY, counts, NOW, ZONE));
+      expect(limitEnd(DAILY, counts, NOW, ZONE, DAY).paragraph).toMatch(/^Today's limit of 50 new items is reached\. /);
+    });
+  });
+
+  describe("Finished, when the import used what imports had left today", () => {
+    it("says imports are done for today", () => {
+      expect(importsDoneText({ ...DAY, fillsCap: true }, NOW, ZONE)).toBe(
+        "Imports are done for today: they stop at 40 of the day's 50 new items, so the last 10 are kept for everything else you save later today. You can import more from 1:00 AM tomorrow.",
+      );
+    });
+
+    it("never promises room the library won't hold", () => {
+      expect(importsDoneText({ ...DAY, fillsCap: true, keptFits: false }, NOW, ZONE)).toBe(
+        "Imports are done for today: they stop at 40 of the day's 50 new items. You can import more from 1:00 AM tomorrow.",
+      );
+    });
+
+    it("reads as before when the import wasn't planned so, the page can't tell, or the day is over", () => {
+      expect(importsDoneText(DAY, NOW, ZONE)).toBeNull();
+      expect(importsDoneText(null, NOW, ZONE)).toBeNull();
+      expect(importsDoneText({ ...DAY, fillsCap: true }, Date.parse(RESETS), ZONE)).toBeNull();
+    });
+  });
+
+  it("the add sheet and the share page, which never send an import, never call it the library's limit", () => {
+    expect(sheetLimitText(CAP, NOW, ZONE)).toEqual({ icon: "pause", text: "Couldn't save: you've reached the daily limit of new items. You can save again from 1:00 AM tomorrow." });
+    expect(shareLimitView(CAP, NOW, ZONE)).toEqual({ icon: "pause", heading: "Today's saving limit is reached", paragraph: "Nothing was saved. Share it again from 1:00 AM tomorrow." });
+  });
+
+  it("never says share or cap", () => {
+    const words = [
+      note(saved(0), 400)?.text,
+      note(saved(12), 400)?.text,
+      note(saved(43), 400)?.text,
+      limitEnd(CAP, { total: 400, saved: 40, left: 360 }, NOW, ZONE, DAY).paragraph,
+      limitEnd(CAP, { total: 400, saved: 40, left: 360 }, NOW, ZONE).paragraph,
+      importsDoneText({ ...DAY, fillsCap: true }, NOW, ZONE),
+    ];
+    for (const text of words) {
+      expect(text).toBeTruthy();
+      expect(text).not.toMatch(/share|\bcap\b/i);
+    }
   });
 });
 

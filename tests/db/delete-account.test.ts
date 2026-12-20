@@ -784,12 +784,23 @@ const imageUnits = (units: number, sent: number) => async (tx: postgres.Transact
   return `allowed:${row.allowed}`;
 };
 
+/** The racer's picture of 1 MiB as storage records it, planted by counted(): 4 image units. */
+const RACER_FILE = { size: 1_048_576, eTag: '"5d41402abc4b2a76b9719d911017c592"', mimetype: "application/octet-stream" };
+
+/** The image route's file count since USE-183 (take_image_file), for the racer's picture: 3 more rate units, then 4 sent. */
+const imageFile = async (tx: postgres.TransactionSql, r: Counted) => {
+  const [row] = await tx`select outcome from public.take_image_file(${r.imageItemId}::uuid, null, ${NO_LIMIT}, ${NO_LIMIT})`;
+  return row.outcome === "allowed" ? "allowed:true" : `outcome:${row.outcome}`;
+};
+
 /** Each call split between its two writes, where a deletion can come in. */
 const COUNTS_CALLS: CountsCall[] = [
   // The steps of QA's deadlock.mjs: the route's first call, then its second for a file of up to 256 KiB.
   { name: "take_image_units (1, 0) then (0, 1)", asAccount: true, first: imageUnits(1, 0), second: imageUnits(0, 1) },
   // The route's second call for a file over 256 KiB.
   { name: "take_image_units (1, 0) then (1, 2)", asAccount: true, first: imageUnits(1, 0), second: imageUnits(1, 2) },
+  // The route's two calls since USE-183: its first count, then the file's own count, for a file over 256 KiB.
+  { name: "take_image_units (1, 0) then take_image_file (a file over 256 KiB)", asAccount: true, first: imageUnits(1, 0), second: imageFile },
   {
     name: "take_image_units (1, 0) then take_image_request (1)",
     asAccount: true,
@@ -925,6 +936,11 @@ describe("a deletion and the account's request counts (USE-168, threat 92)", () 
   afterAll(async () => {
     // A control round whose deletion was the side aborted leaves its account.
     for (const id of made) await deleteAccount(id);
+    // An account's deletion leaves its files to the sweep: the planted records go here.
+    await sql.begin(async (tx) => {
+      await tx`select set_config('storage.allow_delete_query', 'true', true)`;
+      await tx`delete from storage.objects where bucket_id = 'items' and split_part(name, '/', 1) = any(${made})`;
+    });
   });
 
   /**
@@ -934,11 +950,14 @@ describe("a deletion and the account's request counts (USE-168, threat 92)", () 
    * nothing; and the race's token capture would make the account's capture
    * row, the one cycle through these rows that threat 92 leaves (an account's
    * first counted capture), so the race could fail by chance. Its token has
-   * never been used, so a capture writes it.
+   * never been used, so a capture writes it. Its picture has storage's record
+   * of a 1 MiB file, with no file behind it, so the file's count lets it in
+   * (USE-183).
    */
   async function counted(): Promise<Counted> {
     const r = await racer();
     made.push(r.id);
+    await sql`insert into storage.objects (bucket_id, name, metadata) values ('items', ${`${r.id}/${r.imageItemId}.png`}, ${sql.json(RACER_FILE)})`;
     await sql.begin(async (tx) => {
       await tx`select set_config('request.jwt.claims', ${JSON.stringify(r.claims)}, true)`;
       await tx`set local role authenticated`;
@@ -986,18 +1005,20 @@ describe("a deletion and the account's request counts (USE-168, threat 92)", () 
 
   it("a deletion, three picture counts and a token capture of the account at the same moment, 25 times: always `deleted`, and never a deadlock", async () => {
     const seen: Record<string, number> = {};
+    // Two of the route's file counts since USE-183, and the second call of the app before it.
+    const calls: ((tx: postgres.TransactionSql, r: Counted) => Promise<string>)[] = [imageFile, imageUnits(1, 2), imageFile];
     for (let round = 0; round < ROUNDS; round += 1) {
       const r = await counted();
       const pictures = async () => {
         const answers: string[] = [];
-        for (let i = 0; i < 3; i += 1) {
+        for (const call of calls) {
           answers.push(
             await outcome(
               other.begin(async (tx) => {
                 await tx`set local lock_timeout = '20s'`;
                 await tx`select set_config('request.jwt.claims', ${JSON.stringify(r.claims)}, true)`;
                 await tx`set local role authenticated`;
-                return imageUnits(1, 2)(tx);
+                return call(tx, r);
               }),
             ),
           );
@@ -1025,8 +1046,8 @@ describe("a deletion and the account's request counts (USE-168, threat 92)", () 
       for (const answer of [...counts, capture]) tally(seen, answer);
       expect(await leftOf(r.id)).toEqual({});
     }
-    // A call that came after the deletion fails its foreign key or finds no token; none deadlocks.
-    expect(Object.keys(seen).filter((key) => !/^(allowed:true|found|none|error:23503)$/.test(key))).toEqual([]);
+    // A call that came after the deletion fails its foreign key, or finds no token or no picture; none deadlocks.
+    expect(Object.keys(seen).filter((key) => !/^(allowed:true|found|none|outcome:missing|error:23503)$/.test(key))).toEqual([]);
   }, 120_000);
 
   it("keeps its owner's rights and its pinned search path", async () => {
@@ -1049,6 +1070,7 @@ describe("a deletion and the account's request counts (USE-168, threat 92)", () 
       "private.count_request",
       "private.count_request_units",
       "public.count_file_read",
+      "public.take_image_file",
       "public.take_image_request",
       "public.take_image_units",
       "public.take_request",

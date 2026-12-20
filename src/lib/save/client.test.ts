@@ -63,6 +63,14 @@ describe("a save refused by one of the account's limits (USE-102)", () => {
     expect(await saveImage(fetcher, image)).toEqual({ outcome: "item_limit", limit: 500 });
     expect(calls).toHaveLength(2);
   });
+
+  it("brings back an imported image's refusal at the cap with its number and time, never as 'refused' (USE-189)", async () => {
+    const { fetcher } = fakeFetch([uploaded(), json(429, { error: "import_cap", message: "m", limit: 40, resetsAt: "2026-12-10T00:00:00.000Z" })]);
+    const result = await saveImage(fetcher, image);
+    expect(result).toEqual({ outcome: "import_cap", limit: 40, resetsAt: "2026-12-10T00:00:00.000Z" });
+    if (result.outcome === "saved") throw new Error("saved at the cap");
+    expect(failureOf(result)).toEqual(result);
+  });
 });
 
 describe("saveImage, as an import's upload gate relies on it (USE-149)", () => {

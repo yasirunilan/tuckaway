@@ -6,10 +6,13 @@ import path from "node:path";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 
+import { DEFAULT_REQUEST_LIMITS, imageUnits } from "@/lib/limits/requests";
+
 import { cookieHeader, signIn, type SessionUser } from "../db/app-session";
 import { admin, createUserWithData, deleteUser, parkQueuedJobs, PNG } from "../db/helpers";
 import { fileKeyOf, openStoredImage, SEALED_LABEL, SEALED_OVERHEAD, sealImage } from "../db/sealed-files";
 import { startBuiltApp, type BuiltApp } from "./start-app";
+import { storageBytesSent } from "./storage-sent";
 
 // The image route through the real server (USE-130, threat 208). The proxy
 // sets its own policy, with a nonce, and `private, no-store` on every reply
@@ -25,11 +28,17 @@ import { startBuiltApp, type BuiltApp } from "./start-app";
 // own made-up main key, so the account keys planted for these accounts open
 // there; the uploads below go through the same server.
 // Needs `pnpm build` (against the local stack) and the local Supabase stack.
+//
+// Since USE-183 a picture is counted before storage is asked for it, so a
+// refused read costs storage nothing: measured here on the storage
+// container's own counter (./storage-sent.ts).
 
 const local = inject("supabase");
 let BASE: string;
 let app: BuiltApp;
 const IMAGE_POLICY = "default-src 'none'; img-src 'self'; sandbox";
+/** The image limit the server runs with, named so a test can stand an account just under it. */
+const IMAGE_LIMIT = DEFAULT_REQUEST_LIMITS.image;
 
 type Reply = { status: number; headers: Map<string, string[]>; body: Buffer };
 
@@ -65,7 +74,12 @@ let owner: SessionUser;
 let other: SessionUser;
 
 beforeAll(async () => {
-  app = await startBuiltApp({ CONTENT_KEY: process.env.CONTENT_KEY!, CONTENT_KEY_CHECK: process.env.CONTENT_KEY_CHECK!, SUPABASE_SECRET_KEY: local.serviceRoleKey });
+  app = await startBuiltApp({
+    CONTENT_KEY: process.env.CONTENT_KEY!,
+    CONTENT_KEY_CHECK: process.env.CONTENT_KEY_CHECK!,
+    SUPABASE_SECRET_KEY: local.serviceRoleKey,
+    REQUEST_LIMIT_IMAGE: `${IMAGE_LIMIT.perMinute}/${IMAGE_LIMIT.perDay}`,
+  });
   BASE = app.base;
   owner = await signIn(await createUserWithData("built-picture-owner"), { secure: true });
   other = await signIn(await createUserWithData("built-picture-other"), { secure: true });
@@ -173,6 +187,71 @@ describe("GET /api/items/[id]/image on the built app", () => {
     const reply = await send(`/api/items/${owner.imageItemId}/image`, { cookie: cookieHeader(owner.jar), headers: { "sec-fetch-site": "same-origin", "sec-fetch-dest": "document" } });
     expect(reply.status).toBe(403);
     expect(reply.body.includes(PNG)).toBe(false);
+  });
+});
+
+// USE-183, threat 258. Before USE-183 the rest of a picture's units were
+// counted once storage had started to send it, so a read the rate refused
+// still took part of the file out of storage: QA measured 576 to 1,105 KiB
+// for each such read, for pictures of 1 to 10 MiB (799 KiB for 4 MiB). The
+// counter is the storage container's own: every byte storage sends the app
+// crosses it.
+describe("what storage sends the app (USE-183, threat 258)", () => {
+  const FOUR_MIB = 4 * 1024 * 1024;
+  const itemId = randomUUID();
+  let filePath: string;
+  let sql: postgres.Sql;
+  const ask = () => send(`/api/items/${itemId}/image`, { cookie: cookieHeader(owner.jar), headers: AS_IMAGE });
+  /** The owner's image count for today at `day`, with a new minute. */
+  const standAt = (day: number) => sql`
+    insert into private.request_counts as c (user_id, kind, minute_start, minute_count, day, day_count)
+    values (${owner.id}, 'image', now(), 0, (now() at time zone 'utc')::date, ${day})
+    on conflict (user_id, kind) do update set minute_start = excluded.minute_start, minute_count = 0, day = excluded.day, day_count = excluded.day_count`;
+
+  beforeAll(async () => {
+    sql = postgres(local.dbUrl, { max: 1, onnotice: () => {} });
+    const bytes = Buffer.alloc(FOUR_MIB);
+    PNG.copy(bytes);
+    filePath = `${owner.id}/${itemId}.png`;
+    const upload = await admin.storage.from("items").upload(filePath, await sealImage(owner.id, itemId, bytes), { contentType: SEALED_LABEL });
+    if (upload.error) throw new Error(`plant: ${upload.error.message}`);
+    const item = await admin.from("items").insert({ id: itemId, user_id: owner.id, kind: "image", status: "ready", file_path: filePath, skip_ai: true });
+    if (item.error) throw new Error(`plant: ${item.error.message}`);
+  });
+
+  afterAll(async () => {
+    await admin.from("items").delete().eq("id", itemId);
+    await admin.storage.from("items").remove([filePath]);
+    await sql.end();
+  });
+
+  // Each records what it measured, for the pull request and QA (`--reporter=verbose` shows it).
+  it("sends none of a picture whose own count is refused: ten refusals of a 4 MiB picture, under 512 KiB from storage in all", async ({ annotate }) => {
+    // The first count's unit is let in; the file's other units then pass the day's limit.
+    const rest = imageUnits(FOUR_MIB + SEALED_OVERHEAD) - 1;
+    expect(IMAGE_LIMIT.perDay - 2 + 1 + rest).toBeGreaterThan(IMAGE_LIMIT.perDay);
+    const before = storageBytesSent();
+    for (let round = 0; round < 10; round++) {
+      await standAt(IMAGE_LIMIT.perDay - 2);
+      const reply = await ask();
+      expect(reply.status, `round ${round}`).toBe(429);
+      expect(JSON.parse(reply.body.toString())).toMatchObject({ error: "slow_down" });
+    }
+    const grown = storageBytesSent() - before;
+    await annotate(`storage sent ${grown} bytes for ten refused reads`, "storage-bytes");
+    expect(grown, `storage sent ${grown} bytes for ten refused reads`).toBeLessThan(512 * 1024);
+  });
+
+  it("sends the picture once, and no more, for a read that is let in", async ({ annotate }) => {
+    await standAt(0);
+    const before = storageBytesSent();
+    const reply = await ask();
+    expect(reply.status).toBe(200);
+    expect(reply.body.byteLength).toBe(FOUR_MIB);
+    const grown = storageBytesSent() - before;
+    await annotate(`storage sent ${grown} bytes for one read of a file of ${FOUR_MIB + SEALED_OVERHEAD}`, "storage-bytes");
+    expect(grown, `storage sent ${grown} bytes for one read of a file of ${FOUR_MIB + SEALED_OVERHEAD}`).toBeGreaterThanOrEqual(FOUR_MIB);
+    expect(grown, `storage sent ${grown} bytes for one read of a file of ${FOUR_MIB + SEALED_OVERHEAD}`).toBeLessThan(FOUR_MIB + 512 * 1024);
   });
 });
 

@@ -410,21 +410,23 @@ describe("runWorker", () => {
 
   it("gives the embed step a time budget of its own and stores the description when it runs out", async () => {
     const memory = memoryQueue(["one"]);
-    let aborted = false;
+    let stoppedBy: unknown;
     const ai = okAi({
       embed: (_text, options) =>
         new Promise((_resolve, reject) => {
           options?.signal?.addEventListener("abort", () => {
-            aborted = true;
+            stoppedBy = options.signal?.reason;
             reject(new Error("aborted"));
           });
         }),
     });
-    const started = Date.now();
-    // The budget ends a tenth of the job's time before its deadline.
+    // The budget ends a tenth of the job's time before its deadline. What
+    // stopped the call is checked rather than the time it took, which a busy
+    // machine stretches (USE-158): the budget's own timer stops it with a
+    // TimeoutError, the job's deadline with an AbortError and a timed-out job.
     expect(await runWorker(deps(memory.queue, ai).deps, { jobTimeoutMs: 400 })).toMatchObject({ done: 1, retried: 0 });
-    expect(Date.now() - started).toBeLessThan(400);
-    expect(aborted).toBe(true);
+    expect(stoppedBy).toBeInstanceOf(DOMException);
+    expect((stoppedBy as DOMException).name).toBe("TimeoutError");
     expect(memory.completed[0].result).toMatchObject({ content: { title: "T" }, embedding: null });
   });
 

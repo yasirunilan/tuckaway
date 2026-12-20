@@ -13,7 +13,9 @@ import { admin, anon, createAccount, createUserWithData, deleteAccount, deleteUs
 // worker's file reads), where it is refused (the route's first count and the
 // worker's question before a read), who can call what, the cycle it starts
 // again at, and that no account reaches or changes another's. The image
-// route's own replies are in tests/db/image-route.test.ts.
+// route's own replies are in tests/db/image-route.test.ts, and since USE-183
+// its file's own count, which is refused at the allowance too, in
+// tests/db/image-file-count.test.ts.
 //
 // This file changes the one allowance and the cycle day every account's
 // count is read against, and adds to the one count of the cycle, so it runs
@@ -174,7 +176,7 @@ describe("who can call what", () => {
              has_function_privilege('service_role', p.oid, 'execute') as service_role
         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
        where (n.nspname = 'private' and p.proname in ('capacity_turnover_after', 'data_budget_used', 'data_budget_reached', 'count_image_sent'))
-          or (n.nspname = 'public' and p.proname in ('take_image_units', 'file_read_budget', 'data_budget_for_me', 'take_image_request', 'count_file_read'))
+          or (n.nspname = 'public' and p.proname in ('take_image_units', 'file_read_budget', 'data_budget_for_me', 'take_image_request', 'count_file_read', 'take_image_file'))
        order by p.oid::regprocedure::text collate "C"`;
     expect(rows.map((r) => ({ ...r }))).toEqual([
       { name: "count_file_read(uuid,integer)", anon: false, authenticated: false, service_role: true },
@@ -185,6 +187,7 @@ describe("who can call what", () => {
       { name: "private.count_image_sent(uuid,integer)", anon: false, authenticated: false, service_role: false },
       { name: "private.data_budget_reached(uuid)", anon: false, authenticated: false, service_role: false },
       { name: "private.data_budget_used(uuid,date)", anon: false, authenticated: false, service_role: false },
+      { name: "take_image_file(uuid,text,integer,integer)", anon: false, authenticated: true, service_role: false },
       { name: "take_image_request(integer,integer,integer)", anon: false, authenticated: true, service_role: false },
       { name: "take_image_units(integer,integer,integer,integer)", anon: false, authenticated: true, service_role: false },
     ]);
@@ -248,7 +251,8 @@ describe("what counts", () => {
     expect(await row(a)).toMatchObject({ month_units: "4", day_count: 3 });
   });
 
-  it("counts a file's sent units even when its rate units are refused: the file has left storage", async () => {
+  // The route's own second call before USE-183, which an app not yet deployed may still make. Since then the route counts a file before it is read (take_image_file), so a refusal reads nothing and counts nothing sent.
+  it("take_image_units still counts a file's sent units when its rate units are refused, as the app before USE-183 needs: its file had left storage", async () => {
     expect((await take(a, 1, 0, 2)).units.allowed).toBe(true);
     const refused = (await take(a, 2, 3, 2)).units;
     expect(refused.allowed).toBe(false);

@@ -221,9 +221,17 @@ describe("the confirm deadline (USE-28)", () => {
   it.each([
     ["TI003", "daily_limit", "50", 50],
     ["TI004", "item_limit", "500", 500],
-  ] as const)("answers the trigger's %s as %s, with the number from DETAIL (USE-102)", async (code, outcome, details, limit) => {
+    ["TI005", "import_cap", "40", 40],
+  ] as const)("answers the trigger's %s as %s, with the number from DETAIL (USE-102, USE-189)", async (code, outcome, details, limit) => {
     const ctx = sessionContext(USER, refusing(code, details), TEST_TIMEOUT_MS);
     expect(await ctx.insertItem(ROW)).toEqual({ outcome, limit });
+  });
+
+  it.each(["Failing row contains (receipt SENTINEL)", "", "-1", "40 "])("answers an imported image at the cap with no number from a DETAIL that is not one: %j (USE-189)", async (details) => {
+    const ctx = sessionContext(USER, refusing("TI005", details), TEST_TIMEOUT_MS);
+    const inserted = await ctx.insertItem({ ...ROW, kind: "image", file_path: `${USER}/${ID}.png`, import_id: ID });
+    expect(inserted).toEqual({ outcome: "import_cap", limit: null });
+    expect(JSON.stringify(inserted)).not.toContain("SENTINEL");
   });
 
   it.each(["Failing row contains (receipt SENTINEL)", "", "-1", "1e3", "50 ", "12345678901"])("takes no number from a DETAIL that is not a plain whole number: %j", async (details) => {

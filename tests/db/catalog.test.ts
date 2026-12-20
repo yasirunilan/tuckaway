@@ -316,6 +316,8 @@ describe("the rest of the schema", () => {
     // USE-138: search by word fingerprints, the caller's own rows only (tests/db/search-fingerprints.test.ts).
     { name: "search_sealed_items", arguments: "p_title integer[], p_about integer[], p_text integer[], p_note integer[], p_link integer[], p_embedding double precision[], p_embedding_model text, p_min_similarity double precision, p_strong_similarity double precision, p_limit integer", definer: false },
     { name: "session_state", arguments: "", definer: false },
+    // USE-183: the image route's count of one of the caller's own files, before storage is asked for it, for auth.uid() only (tests/db/image-file-count.test.ts).
+    { name: "take_image_file", arguments: "p_item_id uuid, p_if_none_match text, p_per_minute integer, p_per_day integer, OUT outcome text, OUT retry_after_seconds integer, OUT budget_resets_at timestamp with time zone, OUT file_bytes integer, OUT etag text", definer: true },
     // USE-130: the image route's count, in units, for auth.uid() only (tests/db/image-route.test.ts).
     { name: "take_image_request", arguments: "p_units integer, p_per_minute integer, p_per_day integer, OUT allowed boolean, OUT retry_after_seconds integer", definer: true },
     // USE-166: the image route's count since then, rate and sent units, for auth.uid() only (tests/db/data-budget.test.ts).
@@ -325,8 +327,15 @@ describe("the rest of the schema", () => {
   // The uuid parameters a user may pass: an item id and an import id, each
   // checked against auth.uid() inside its function (tests/db/retry.test.ts,
   // tests/db/imports.test.ts, tests/db/delete.test.ts, tests/db/correct.test.ts,
-  // tests/db/analyze.test.ts). Never a user.
-  const UUID_PARAMETERS: Record<string, string[]> = { retry_item: ["p_item_id"], analyze_item: ["p_item_id"], check_import: ["p_import_id"], delete_item: ["p_item_id"], correct_item: ["p_item_id"] };
+  // tests/db/analyze.test.ts, tests/db/image-file-count.test.ts). Never a user.
+  const UUID_PARAMETERS: Record<string, string[]> = {
+    retry_item: ["p_item_id"],
+    analyze_item: ["p_item_id"],
+    check_import: ["p_import_id"],
+    delete_item: ["p_item_id"],
+    correct_item: ["p_item_id"],
+    take_image_file: ["p_item_id"],
+  };
 
   it("exposes exactly the reviewed functions to signed-in users", async () => {
     const functions = await sql`

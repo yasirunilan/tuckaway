@@ -102,7 +102,7 @@ describe("the invitation to the Play test", () => {
     expect(within(region).getByRole("heading", { level: 2, name: HEADING })).toBeTruthy();
     expect([...region.querySelectorAll("p")].map((p) => p.textContent).filter(Boolean)).toEqual([
       "Before Tuckaway can be on Google Play, it needs testers. It's the same Tuckaway, with your Tuckaway account and items.",
-      "First, join the test's Google Group. Joining shows whoever runs this Tuckaway your Google name and email address.",
+      "First, join the test's Google Group. Joining shows whoever runs this Tuckaway your name, profile picture, email address, the date you joined and your email setting for the group.",
       "Then, once you're in the group, become a tester with the same Google account. Install Tuckaway from Google Play and stay in the test for 14 days.",
     ]);
     // The links in their order, with the owner's addresses as they are.

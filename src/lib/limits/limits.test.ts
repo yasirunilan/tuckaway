@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { importFit, localDateTime, localTime, nextUtcMidnight, parseLimitRefusal, parseMyLimits, planStop, secondsUntil, type MyLimits } from "./limits";
+import { importCapOf, importDay, importFit, isLimitRefusal, localDateTime, localTime, nextUtcMidnight, parseLimitRefusal, parseMyLimits, planStop, secondsUntil, type MyLimits } from "./limits";
 
 const ROW = { items: 312, items_max: 500, items_today: 12, items_per_day: 50, files_bytes: null, files_bytes_max: null, resets_at: "2026-12-10T00:00:00+00:00" };
-const LIMITS: MyLimits = { items: 312, itemsMax: 500, itemsToday: 12, itemsPerDay: 50, filesBytes: null, filesBytesMax: null, resetsAt: "2026-12-10T00:00:00.000Z" };
+const LIMITS: MyLimits = { items: 312, itemsMax: 500, itemsToday: 12, itemsPerDay: 50, importCap: null, filesBytes: null, filesBytesMax: null, resetsAt: "2026-12-10T00:00:00.000Z" };
 
 describe("parseMyLimits", () => {
   it("reads the one row my_limits() returns, as PostgREST sends it", () => {
@@ -91,6 +91,118 @@ describe("importFit", () => {
     expect(planStop(LIMITS, "items")).toEqual({ outcome: "item_limit", limit: 500 });
     expect(planStop(LIMITS, "space")).toBeNull();
     expect(planStop(LIMITS, null)).toBeNull();
+  });
+});
+
+// The part of the day an import may use (USE-189): 40 of 50, with 10 kept
+// for every other way of saving. The designer's numbers, in the designer's
+// order (docs/DESIGN.md, "Limits", section 4).
+describe("the import cap (USE-189)", () => {
+  const CAPPED: MyLimits = { ...LIMITS, importCap: 40 };
+  const saved = (itemsToday: number, change: Partial<MyLimits> = {}): MyLimits => ({ ...CAPPED, itemsToday, ...change });
+
+  it("reads the cap from my_limits(), as nothing from a database without it, and refuses a row with an unusable one", () => {
+    expect(parseMyLimits([{ ...ROW, import_cap: 40 }])).toEqual(CAPPED);
+    expect(parseMyLimits([{ ...ROW, import_cap: null }])).toEqual(LIMITS);
+    expect(parseMyLimits([ROW])).toEqual(LIMITS);
+    for (const import_cap of [-1, 1.5, "40", "forty"]) expect(parseMyLimits([{ ...ROW, import_cap }])).toBeNull();
+  });
+
+  it("reads the refusal as the daily limit is read, with the next UTC midnight when its time is unusable", () => {
+    const NOW = Date.parse("2026-12-09T15:00:00Z");
+    expect(parseLimitRefusal({ error: "import_cap", limit: 40, resetsAt: "2026-12-10T00:00:00.000Z" }, NOW)).toEqual({ outcome: "import_cap", limit: 40, resetsAt: "2026-12-10T00:00:00.000Z" });
+    expect(parseLimitRefusal({ error: "import_cap", limit: 40, resetsAt: "soon" }, NOW)).toEqual({ outcome: "import_cap", limit: 40, resetsAt: "2026-12-10T00:00:00.000Z" });
+    for (const limit of ["40", -1, 1.5, undefined]) {
+      expect(parseLimitRefusal({ error: "import_cap", limit, resetsAt: "2026-12-10T00:00:00.000Z" }, NOW)).toEqual({ outcome: "import_cap", limit: null, resetsAt: "2026-12-10T00:00:00.000Z" });
+    }
+  });
+
+  it("is a limit, so an import stops at it and never tries the file again", () => {
+    expect(isLimitRefusal({ outcome: "import_cap" })).toBe(true);
+    expect(isLimitRefusal({ outcome: "import_ca" })).toBe(false);
+  });
+
+  it("keeps nothing from imports without a cap below the day's limit: the page then works as before", () => {
+    expect(importCapOf(CAPPED)).toBe(40);
+    expect(importCapOf(LIMITS)).toBeNull();
+    expect(importCapOf({ ...CAPPED, importCap: 50 })).toBeNull();
+    expect(importCapOf({ ...CAPPED, importCap: 60 })).toBeNull();
+    expect(importFit({ ...LIMITS, itemsToday: 0 }, 400)).toEqual({ fits: 50, binding: "daily" });
+    expect(importFit(saved(0, { importCap: 50 }), 400)).toEqual({ fits: 50, binding: "daily" });
+    expect(importFit(saved(43, { importCap: 50 }), 400)).toEqual({ fits: 7, binding: "daily" });
+  });
+
+  it("fits what imports may still take today, every save of the day counted", () => {
+    expect(importFit(saved(0), 400)).toEqual({ fits: 40, binding: "import_cap" });
+    expect(importFit(saved(12), 400)).toEqual({ fits: 28, binding: "import_cap" });
+    expect(importFit(saved(39), 400)).toEqual({ fits: 1, binding: "import_cap" });
+  });
+
+  it("fits nothing from the cap on, and names the day only once it is full", () => {
+    expect(importFit(saved(40), 400)).toEqual({ fits: 0, binding: "import_cap" });
+    expect(importFit(saved(43), 5)).toEqual({ fits: 0, binding: "import_cap" });
+    expect(importFit(saved(49), 5)).toEqual({ fits: 0, binding: "import_cap" });
+    expect(importFit(saved(50), 5)).toEqual({ fits: 0, binding: "daily" });
+    expect(importFit(saved(70), 5)).toEqual({ fits: 0, binding: "daily" });
+  });
+
+  it("names the item limit when it gives the smaller number, or the same: waiting a day does not help", () => {
+    expect(importFit(saved(0, { items: 480 }), 400)).toEqual({ fits: 20, binding: "items" });
+    expect(importFit(saved(0, { items: 460 }), 400)).toEqual({ fits: 40, binding: "items" });
+    expect(importFit(saved(0, { items: 459 }), 400)).toEqual({ fits: 40, binding: "import_cap" });
+    expect(importFit(saved(43, { items: 500 }), 5)).toEqual({ fits: 0, binding: "items" });
+  });
+
+  it("names the space first when it is full: nothing frees it but deleting", () => {
+    const full = { filesBytes: 26_214_400, filesBytesMax: 26_214_400 };
+    expect(importFit(saved(43, full), 5)).toEqual({ fits: 0, binding: "space" });
+    expect(importFit(saved(50, full), 5)).toEqual({ fits: 0, binding: "space" });
+    expect(importFit(saved(0, { ...full, items: 500 }), 5)).toEqual({ fits: 0, binding: "space" });
+  });
+
+  it("fits everything chosen when it is no more than imports may still take, the whole cap included", () => {
+    expect(importFit(saved(12), 28)).toEqual({ fits: 28, binding: null });
+    expect(importFit(saved(12), 27)).toEqual({ fits: 27, binding: null });
+    expect(importFit(saved(12), 29)).toEqual({ fits: 28, binding: "import_cap" });
+  });
+
+  it("plans the stop at the cap with the cap and the time imports open again", () => {
+    expect(planStop(saved(12), "import_cap")).toEqual({ outcome: "import_cap", limit: 40, resetsAt: LIMITS.resetsAt });
+    expect(planStop(saved(12), "daily")).toEqual({ outcome: "daily_limit", limit: 50, resetsAt: LIMITS.resetsAt });
+  });
+
+  it("keeps today's room for the end's words, as planned when the import starts", () => {
+    expect(importDay(saved(12), importFit(saved(12), 400), 400)).toEqual({ perDay: 50, cap: 40, keptFits: true, fillsCap: false, resetsAt: LIMITS.resetsAt });
+    expect(importDay(LIMITS, importFit(LIMITS, 400), 400)).toBeNull();
+    expect(importDay(saved(12, { importCap: 50 }), importFit(saved(12, { importCap: 50 }), 400), 400)).toBeNull();
+  });
+
+  it("knows when the images are exactly what imports had left today", () => {
+    const day = (limits: MyLimits, wanted: number) => importDay(limits, importFit(limits, wanted), wanted)?.fillsCap;
+    expect(day(saved(12), 28)).toBe(true);
+    expect(day(saved(0), 40)).toBe(true);
+    expect(day(saved(12), 27)).toBe(false);
+    // Cut at the cap: it ends as a stop, not as Finished.
+    expect(day(saved(12), 29)).toBe(false);
+    // Cut by the library, which holds fewer.
+    expect(day(saved(12, { items: 480 }), 28)).toBe(false);
+    // The library holds exactly these: they all fit and use the cap, but fill
+    // the library too, so nothing more can be imported tomorrow either.
+    expect(day(saved(12, { items: 472 }), 28)).toBe(false);
+    // The design review's case: 488 items, 28 saved today, 12 chosen.
+    expect(day(saved(28, { items: 488 }), 12)).toBe(false);
+    // One more item of room in the library, and imports are done for today only.
+    expect(day(saved(12, { items: 471 }), 28)).toBe(true);
+    expect(day(saved(28, { items: 487 }), 12)).toBe(true);
+  });
+
+  it("says the last items are kept only while the library could hold them after the import", () => {
+    const kept = (limits: MyLimits, wanted: number) => importDay(limits, importFit(limits, wanted), wanted)?.keptFits;
+    expect(kept(saved(0, { items: 450 }), 400)).toBe(true);
+    expect(kept(saved(0, { items: 451 }), 400)).toBe(false);
+    expect(kept(saved(0, { items: 480 }), 400)).toBe(false);
+    expect(kept(saved(12, { items: 462 }), 28)).toBe(true);
+    expect(kept(saved(12, { items: 463 }), 28)).toBe(false);
   });
 });
 

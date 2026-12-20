@@ -15,7 +15,7 @@ import { createUploadGate, type Press } from "@/lib/import/gate";
 import { browserRecordStore, clearOtherImportRecords, entriesOf, findImport, readUnfinished, type ImportRecord, type Unfinished } from "@/lib/import/manifest";
 import { batchReducer, classifyChoice, continueRoom, countsOf, entryFor, matchChosen, MAX_FILES, newBatch, type Batch, type Choice, type Entry, type Match, type Phase, type Plan } from "@/lib/import/state";
 import { getMyLimits } from "@/lib/limits/actions";
-import { importFit, planStop, type Fit, type MyLimits } from "@/lib/limits/limits";
+import { importDay, importFit, planStop, type Fit, type ImportDay, type MyLimits } from "@/lib/limits/limits";
 import { fitNote, spaceNote } from "@/lib/limits/words";
 import { getSkipAiByDefault } from "@/lib/settings/manage";
 import { callServer } from "@/lib/tokens/call";
@@ -78,10 +78,12 @@ type Props = {
 
 /**
  * How many of `wanted` images fit now, the note that says so, and the plan
- * the import starts with. Null when the limits are not known: then nothing is
- * said before starting, and a refusal part of the way stops the import.
+ * the import starts with: its cut, and today's room for imports for the
+ * words at its end (USE-189). Null when the limits are not known: then
+ * nothing is said before starting, and a refusal part of the way stops the
+ * import.
  */
-type FitNow = { fit: Fit; note: ReturnType<typeof fitNote>; space: ReturnType<typeof spaceNote>; plan: Plan | null };
+type FitNow = { fit: Fit; note: ReturnType<typeof fitNote>; space: ReturnType<typeof spaceNote>; plan: Plan | null; day: ImportDay | null };
 
 /**
  * Exported for tests. `space` is the note that the space left for images
@@ -97,6 +99,7 @@ export function fitNow(limits: MyLimits | null, wanted: number, now: number): Fi
     note: fitNote(fit, limits, wanted, now),
     space: fit.fits > 0 ? spaceNote(limits, fit.fits) : null,
     plan: stop && fit.fits > 0 ? { room: fit.fits, stop } : null,
+    day: importDay(limits, fit, wanted),
   };
 }
 
@@ -468,7 +471,7 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
     const entries = usable.map((file) => entryFor(file, crypto.randomUUID()));
     // The server fixed the batch's choice; a batch it made "don't analyze" has no note.
     // Only what fits is sent now; the rest stays in the device's record for another day (USE-102).
-    const batch = begin(newBatch(importId, created.skipAi, Date.now(), entries, false, fit?.plan ?? null), press);
+    const batch = begin(newBatch(importId, created.skipAi, Date.now(), entries, false, fit?.plan ?? null, fit?.day ?? null), press);
     setView({ kind: "batch", started: { batch, files: usable, note: created.skipAi ? null : batchNote(note), since: press.at } });
   }
 
@@ -507,7 +510,7 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
     const fit = fitNow(limits, sending, Date.now());
     if (fit && fit.fit.fits === 0) return;
     const note = noteFor(!record.skipAi && record.analysisStopped !== true, fit ? fit.fit.fits : sending);
-    const batch = begin(newBatch(record.importId, record.skipAi, record.createdAt, entries, record.analysisStopped === true, fit?.plan ?? null), press);
+    const batch = begin(newBatch(record.importId, record.skipAi, record.createdAt, entries, record.analysisStopped === true, fit?.plan ?? null, fit?.day ?? null), press);
     setView({ kind: "batch", started: { batch, files: aligned, note: batchNote(note), since: press.at, recorded: true } });
   }
 

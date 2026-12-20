@@ -11,14 +11,15 @@ import { dataBudgetResponse } from "./data-budget";
 // capture with upload, and images. They guard the hosting plan's monthly
 // function allowance and transfer, which every account shares, and the
 // database behind it. The count is kept in the database (`take_request`,
-// `take_image_units`, `verify_capture_token`), so it holds across function
-// instances and regions, and requests sent at the same moment are counted one
-// after the other.
+// `take_image_units`, `take_image_file`, `verify_capture_token`), so it holds
+// across function instances and regions, and requests sent at the same moment
+// are counted one after the other.
 //
 // Images are counted in units of 256 KiB (`IMAGE_UNIT_BYTES`), not in
 // requests, so their limit also caps the bytes the app sends: each image
 // request is one unit, and a file larger than a unit one more for each unit
-// it has started.
+// it has started, counted from storage's own record of the file before it is
+// read (USE-183).
 //
 // The numbers are deployment settings, because only the app's own server
 // spends the allowance: a person who calls `take_request` with larger numbers
@@ -155,7 +156,7 @@ export async function takeRequest(supabase: SupabaseClient, kind: CountedKind, l
   return verdictOf(() => supabase.rpc("take_request", { p_kind: kind, p_per_minute: limit.perMinute, p_per_day: limit.perDay }).abortSignal(AbortSignal.timeout(timeoutMs)));
 }
 
-const SIGNED_OUT: RequestVerdict = { outcome: "signed_out" };
+const SIGNED_OUT: { outcome: "signed_out" } = { outcome: "signed_out" };
 
 /** The answer's one row, or `SIGNED_OUT` itself. Throws `RequestCountError` when there is no usable answer. */
 async function answerOf(ask: () => PromiseLike<{ data: unknown; error: unknown }>): Promise<unknown> {
@@ -198,10 +199,12 @@ export function imageUnits(bytes: number): number {
 }
 
 /**
- * The image route's two counts (USE-166). `rate`: units against the image
+ * Units for `take_image_units` (USE-166). `rate`: units against the image
  * limit, which a 304 or a refusal also uses. `sent`: units of a reply that
  * carries a file, which count against the account's image allowance. Each 0
- * to 40, and not both 0.
+ * to 40, and not both 0. Since USE-183 the image route makes only its first
+ * count here, `{ rate: 1, sent: 0 }`; a file's own units are counted by
+ * `takeImageFile`, before the file is read.
  */
 export type ImageUnits = { rate: number; sent: number };
 
@@ -239,6 +242,95 @@ export type TakeImageRequest = (supabase: SupabaseClient, units: ImageUnits) => 
 /** The app's: the deployment's image limit, read for each request, then the count. */
 export const takeSessionImageRequest: TakeImageRequest = async (supabase, units) => takeImageRequest(supabase, units, requestLimitOrReport("image"));
 
+/** A verdict that ends the request. */
+export type RequestRefusal = Exclude<RequestVerdict, { outcome: "allowed" }>;
+
+/** The largest file one count covers: the bucket's limit, 40 units. */
+export const MAX_IMAGE_FILE_BYTES = MAX_IMAGE_UNITS * IMAGE_UNIT_BYTES;
+
+/**
+ * The count of one of the caller's own files, made before storage is asked
+ * for it (USE-183, decision 173), from the size and ETag storage recorded:
+ * - `allowed`: all of the file's units were counted as sent, so the read
+ *   may take up to `bytes`, and no more;
+ * - `not_modified`: the browser's copy is the stored file, and nothing more
+ *   was counted; `etag` is the stored file's own tag, the one a 200 carries;
+ * - `missing`: the caller has no such picture, or storage no file for it;
+ * - `unusable`: storage records a size outside 1 byte to 10 MiB;
+ * - or a refusal, as the first count gives it: `slow_down` for the rest of
+ *   the file's rate units (no sent units counted), `data_budget` at the
+ *   image allowance, `signed_out`.
+ */
+export type ImageFileVerdict =
+  | { outcome: "allowed"; bytes: number }
+  | { outcome: "not_modified"; etag: string }
+  | { outcome: "missing" }
+  | { outcome: "unusable" }
+  | RequestRefusal;
+
+const ITEM_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const fileRow = z.object({
+  outcome: z.enum(["allowed", "not_modified", "missing", "unusable", "slow_down", "data_budget"]),
+  retry_after_seconds: wait.nullable(),
+  budget_resets_at: z
+    .string()
+    .refine((value) => Number.isFinite(Date.parse(value)))
+    .nullable(),
+  file_bytes: z.number().int().nullable(),
+  etag: z.string().nullable(),
+});
+
+/**
+ * Count one of the signed-in account's own files with its own client:
+ * `take_image_file` answers for `auth.uid()` only, and only for the caller's
+ * own image item. `ifNoneMatch` is the browser's one checked ETag, or null.
+ * Throws `RequestCountError` as `takeRequest` does, also for an answer whose
+ * parts do not hang together.
+ */
+export async function takeImageFile(
+  supabase: SupabaseClient,
+  itemId: string,
+  ifNoneMatch: string | null,
+  limit: RequestLimit,
+  timeoutMs: number = REQUEST_COUNT_TIMEOUT_MS,
+): Promise<ImageFileVerdict> {
+  if (!ITEM_ID.test(itemId)) throw new RequestCountError();
+  const answer = await answerOf(() =>
+    supabase
+      .rpc("take_image_file", { p_item_id: itemId, p_if_none_match: ifNoneMatch, p_per_minute: limit.perMinute, p_per_day: limit.perDay })
+      .abortSignal(AbortSignal.timeout(timeoutMs)),
+  );
+  if (answer === SIGNED_OUT) return SIGNED_OUT;
+  const row = fileRow.safeParse(answer);
+  if (!row.success) throw new RequestCountError();
+  const { outcome, retry_after_seconds: seconds, budget_resets_at: resetsAt, file_bytes: bytes, etag } = row.data;
+  if (outcome === "allowed") {
+    if (seconds !== 0 || resetsAt !== null || bytes === null || bytes < 1 || bytes > MAX_IMAGE_FILE_BYTES) throw new RequestCountError();
+    return { outcome, bytes };
+  }
+  if (bytes !== null) throw new RequestCountError();
+  if (outcome === "slow_down") {
+    if (seconds === null || seconds < 1 || resetsAt !== null) throw new RequestCountError();
+    return { outcome, retryAfter: seconds };
+  }
+  if (outcome === "data_budget") {
+    if (seconds === null || seconds < 1 || resetsAt === null) throw new RequestCountError();
+    return { outcome, retryAfter: seconds, resetsAt: new Date(Date.parse(resetsAt)).toISOString() };
+  }
+  if (seconds !== null || resetsAt !== null) throw new RequestCountError();
+  if (outcome === "not_modified") {
+    if (etag === null) throw new RequestCountError();
+    return { outcome, etag };
+  }
+  return { outcome };
+}
+
+/** What the image route is given: count one of the caller's own files, with the caller's own client. */
+export type TakeImageFile = (supabase: SupabaseClient, itemId: string, ifNoneMatch: string | null) => Promise<ImageFileVerdict>;
+
+/** The app's: the deployment's image limit, read for each request, then the file's count. */
+export const takeSessionImageFile: TakeImageFile = async (supabase, itemId, ifNoneMatch) => takeImageFile(supabase, itemId, ifNoneMatch, requestLimitOrReport("image"));
+
 /** Fixed words, for every caller: the app's own pages show their own. */
 export const SLOW_DOWN_MESSAGE = "Too many requests. Try again after the number of seconds in Retry-After.";
 
@@ -259,7 +351,11 @@ export function slowDownResponse(retryAfter: number): Response {
  * endpoint gives for a session the database refused.
  */
 export function refusedRequest(verdict: RequestVerdict): Response | null {
-  if (verdict.outcome === "allowed") return null;
+  return verdict.outcome === "allowed" ? null : refusalResponse(verdict);
+}
+
+/** The reply for a refusal, as `refusedRequest` gives it. */
+export function refusalResponse(verdict: RequestRefusal): Response {
   if (verdict.outcome === "slow_down") return slowDownResponse(verdict.retryAfter);
   if (verdict.outcome === "data_budget") return dataBudgetResponse(verdict.retryAfter, verdict.resetsAt);
   return Response.json(UNAUTHORIZED_BODY, { status: 401, headers: { "cache-control": "private, no-store" } });
