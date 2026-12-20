@@ -255,7 +255,7 @@ describe("as the backup role", () => {
   const unverified = randomUUID();
 
   beforeAll(async () => {
-    // A verified authenticator, which a restore keeps, and one still being set up, which it does not (decision 161).
+    // A verified authenticator, which a restore keeps, and one still being set up, which it does not (decision 157, the owner's answer to question 161).
     await sql`insert into auth.mfa_factors (id, user_id, friendly_name, factor_type, status, created_at, updated_at, secret)
               values (${verified}, ${a!.id}, 'made-up app', 'totp', 'verified', now(), now(), 'made-up'),
                      (${unverified}, ${a!.id}, 'made-up app 2', 'totp', 'unverified', now(), now(), 'made-up')`;

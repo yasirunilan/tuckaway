@@ -176,9 +176,9 @@ as $$
   select i.* from auth.identities i where i.user_id = p_user_id order by i.id
 $$;
 
--- Verified authenticator-app factors only (the owner's decision 161 of 18
--- December 2026): without them a restore would quietly turn off the second
--- step at sign-in. A factor still being set up is not kept.
+-- Verified authenticator-app factors only (decision 157, the owner's answer to
+-- question 161 on 18 December 2026): without them a restore would quietly
+-- turn off the second step at sign-in. A factor still being set up is not kept.
 create function backup.auth_factors(p_user_id uuid)
 returns setof auth.mfa_factors
 language sql

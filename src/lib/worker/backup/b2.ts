@@ -9,7 +9,8 @@ import { StoreError, VERSION_LIST_LIMIT, type BackupStore, type ListedVersion, t
 // b2_upload_file, b2_hide_file, b2_list_file_names, and
 // b2_list_file_versions for runs/ only (decision 162). It never downloads,
 // never deletes a version and never sends a retention or legal-hold header:
-// the bucket's default retention locks every upload (decision 158).
+// the bucket's default retention locks every upload (the owner's answer to
+// question 158).
 //
 // Trust boundary 11 (the app to the backup store): every address is fixed or
 // comes from B2's own replies, never from a person or a page, so it needs no
