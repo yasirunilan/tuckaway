@@ -70,6 +70,19 @@ describe("pnpm check:live --local", () => {
     expect(run.status).toBe(0);
   });
 
+  it("finds the backup's secrets too (USE-47), and prints none of them", () => {
+    const writerKey = "K005made-up-writer-key-0123456789abcd";
+    const database = "postgresql://tuckaway_backup.madeupref:made-up-password-0123@pooler.example.com:5432/postgres";
+    writeFileSync(path.join(folder, ".next", "static", "z.js"), `self.b2 = "${writerKey}";\n`);
+    const run = checkLive({ BACKUP_B2_KEY: writerKey, BACKUP_DATABASE_URL: `BACKUP_DATABASE_URL=${database}` });
+    expect(run.out).toContain("  BACKUP_B2_KEY: FOUND");
+    expect(run.out).toContain("  BACKUP_DATABASE_URL: not found");
+    for (const name of ["BACKUP_B2_KEY_ID", "BACKUP_B2_BUCKET", "BACKUP_HEALTHCHECK_URL"]) expect(run.out).toContain(`  ${name}: not checked (not set in this shell)`);
+    expect(run.printed).not.toContain("made-up-writer");
+    expect(run.printed).not.toContain("made-up-password");
+    expect(run.status).toBe(1);
+  });
+
   // USE-142: the key replacing the main key is searched for in the same way.
   it("finds the next main key, given as its whole line, and fails", () => {
     const run = checkLive({ [`${KEY}_NEXT`]: `${KEY}_NEXT=${built.key}` });

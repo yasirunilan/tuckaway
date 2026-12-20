@@ -84,6 +84,8 @@ describe("the content main key's settings", () => {
     ["the owner's script that makes the key", "scripts/content-key.mjs"],
     ["that script's test", "scripts/content-key.test.ts"],
     ["the check for secrets in public files", "scripts/check-live.mjs"],
+    ["the restore tool, which reads the owner's key file (USE-47)", "scripts/backup-restore.mjs"],
+    ["the restore tool's test", "scripts/backup-restore.test.ts"],
     // tests/ is not covered: the test set-up gives every test a made-up key.
     ["the test set-up", "tests/content-key-env.ts"],
     ["a database test", "tests/db/account-keys.test.ts"],
@@ -241,7 +243,7 @@ describe("the real source tree", () => {
       .filter((result) => /^(?!tests\/).*(?<!\.test\.ts)$/.test(relative(result.filePath)) && new RegExp(`\\b${KEY}`).test(sourceOf(result)))
       .map((result) => relative(result.filePath))
       .sort();
-    expect(naming).toEqual(["eslint-rules/content-key-read.mjs", "scripts/check-live.mjs", "scripts/content-key.mjs", "src/lib/crypto/errors.ts", "src/lib/crypto/main-key.ts"]);
+    expect(naming).toEqual(["eslint-rules/content-key-read.mjs", "scripts/backup-restore.mjs", "scripts/check-live.mjs", "scripts/content-key.mjs", "src/lib/crypto/errors.ts", "src/lib/crypto/main-key.ts"]);
     // errors.ts names them only inside its fixed log lines, which the rule
     // allows: the main key's two settings, and the next key's (USE-142).
     expect(sourceOf(results.find((result) => relative(result.filePath) === "src/lib/crypto/errors.ts")!).match(new RegExp(`${KEY}\\w*`, "g"))).toEqual([
@@ -258,7 +260,7 @@ describe("the real source tree", () => {
       .map((result) => relative(result.filePath))
       .filter((file) => file !== "src/lib/crypto/content-key-rule.test.ts" && file !== "eslint-rules/content-key-read.mjs")
       .sort();
-    expect(loaders).toEqual(["src/lib/crypto/account-key.ts", "src/lib/crypto/main-key.test.ts"]);
+    expect(loaders).toEqual(["src/lib/crypto/account-key.ts", "src/lib/crypto/backup-proof.ts", "src/lib/crypto/main-key.test.ts"]);
     // Lints the whole tree, which takes longer than the default 5 seconds on a slow machine.
   }, 60_000);
 });

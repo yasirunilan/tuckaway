@@ -5,6 +5,11 @@
       "schedule": "*/15 * * * *",
       "path": "/api/worker/run",
       "requestMethod": "POST"
+    },
+    "backup": {
+      "schedule": "20 1,7,13,19 * * *",
+      "path": "/api/backup/run",
+      "requestMethod": "POST"
     }
   }
 }

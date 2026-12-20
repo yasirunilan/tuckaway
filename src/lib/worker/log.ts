@@ -7,6 +7,8 @@ const CODE = /^[a-z_]{1,40}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const isCode = (value: unknown): value is string => typeof value === "string" && CODE.test(value);
+/** Up to ten codes, joined by commas. */
+const isCodes = (value: unknown): value is string => typeof value === "string" && /^[a-z_]{1,40}(?:,[a-z_]{1,40}){0,9}$/.test(value);
 const isUuid = (value: unknown): value is string => typeof value === "string" && UUID.test(value);
 const isCount = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value) && value >= 0;
@@ -27,6 +29,15 @@ const ALLOWED = {
   input: isCode,
   counted: isTrue,
   attempt: isCount,
+  accounts: isCount,
+  departed: isCount,
+  left: isCount,
+  uploaded: isCount,
+  hidden: isCount,
+  strays: isCount,
+  repaired: isCount,
+  snapshot: isBoolean,
+  alarms: isCodes,
   removed: isCount,
   notRemoved: isCount,
   skipped: isCount,
@@ -71,6 +82,29 @@ export type LogFields = {
   /** A job's release counted a wrong-setting answer as being about its item (USE-52). Only ever `true`. */
   counted?: true;
   attempt?: number;
+  /**
+   * The daily backup (USE-47), event `backup_run`, counts only: accounts
+   * finished, departed accounts whose objects were hidden, due accounts
+   * left for the next run, objects uploaded, names hidden, names nobody
+   * recorded that were hidden (`strays`), objects found changed in the
+   * bucket and uploaded again (`repaired`), and whether the day's snapshot
+   * was written. `outcome` is `ok`, `partial`, `already_done`,
+   * `not_configured`, `config_error`, `db_error`, `storage_error`,
+   * `store_error`, `timeout`, `snapshot_too_large` or `tampered`; `setting`
+   * names a wrong setting by its code; `errorCode` is the store's,
+   * database's or main key's fixed code; `alarms` lists, comma-separated,
+   * what the check under runs/ found (./backup/runs-check.ts). Never an
+   * account, a name, a version, a size or an address.
+   */
+  accounts?: number;
+  departed?: number;
+  left?: number;
+  uploaded?: number;
+  hidden?: number;
+  strays?: number;
+  repaired?: number;
+  snapshot?: boolean;
+  alarms?: string;
   /**
    * The sweep of unconfirmed uploads (USE-28), counts only: files storage
    * removed, files sent and not removed, names the path rule refused, and
