@@ -273,13 +273,227 @@ The app is tied to one deployment's address and one package name. If you deploy 
 Steps 1 to 4 need no Google Play account.
 
 1. **Make the Android project.** Install JDK 17 and Bubblewrap 1.28.1 (`npm install -g @bubblewrap/cli@1.28.1`; Bubblewrap downloads the Android command-line tools itself, several GB). In a new folder **outside this repository**, run `bubblewrap init --manifest=https://<app>/manifest.webmanifest`. Answer with the values in `android/twa-manifest.example.json`, with your package name in place of `com.example.tuckaway` (it can never change once uploaded to Google Play), and "No" to notifications and to every optional feature such as Play Billing or location. Let it create the upload key in that folder. Then check the folder's `twa-manifest.json`: `enableNotifications` false, `fallbackType` `customtabs`, `features` empty.
+
+   **Bubblewrap 1.28.1 sets `enableNotifications` to `true` by default,** and that adds the `POST_NOTIFICATIONS` permission to the app (threat 195). It did on the owner's run on 20 December 2026 (USE-74). If the file says `true`, change it to `false`, and change any other value that differs from the example to the example's (on that run, the two divider colours too). Then run `bubblewrap update --skipVersionUpgrade` in the same folder. It makes the Android project again from the file, without raising the version code.
 2. **Keep the key.** Put the keystore file and both passwords in your password manager, and one copy offline. Read the key's SHA-256 fingerprint with `keytool -list -v -keystore android.keystore -alias android`. The fingerprint is public; the key and passwords are not.
 3. **Publish the fingerprint.** On Vercel, set `ANDROID_APP_PACKAGE` and `ANDROID_APP_SHA256` (the upload key's fingerprint) for Production, and redeploy. `https://<app>/.well-known/assetlinks.json` then shows them. Check Google's view of it: `https://digitalassetlinks.googleapis.com/v1/statements:list?source.web.site=https://<app>&relation=delegate_permission/common.handle_all_urls`.
-4. **Install it from your computer and check it.** Run `bubblewrap build` and type the passwords when asked. Install `app-release-signed.apk` with `bubblewrap install` or `adb install`. Run the phone checks in USE-74 and record them there. If the app shows Chrome's address bar, the fingerprint or package on Vercel does not match the app.
-5. **On Google Play** (needs the developer account): create the app ("Tuckaway", Free), open Internal testing, upload `app-release-bundle.aab`, and accept the Google-generated app-signing key.
+4. **Install it from your computer and check it.** Run `bubblewrap build` and type the passwords when asked.
+
+   **Before you install it, check its permissions** (threat 195). Use `aapt2` from the build tools Bubblewrap downloaded: it is under `build-tools/<version>/` in the Android SDK folder that `androidSdkPath` names in `~/.bubblewrap/config.json`. Give its full path.
+   - The APK: `aapt2 dump permissions app-release-signed.apk` and `aapt2 dump xmltree --file AndroidManifest.xml app-release-signed.apk`.
+   - The AAB, in a new empty folder: `unzip -j <project folder>/app-release-bundle.aab base/manifest/AndroidManifest.xml base/resources.pb`, then `zip proto.apk AndroidManifest.xml resources.pb`, then the same two commands on `proto.apk`.
+
+   Each must show one declared permission and one used permission, both `<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`. The declaration's `protectionLevel` must be signature (value 2). There must be no other `uses-permission` or `uses-permission-sdk-23`. If anything else is there, don't install or upload the build: read threat 195 first.
+
+   **What a passing build prints.** These are the lines the first build printed (version 1, 20 December 2026; QA's comment eceb00fe on USE-74 has the whole output), with `<your package>` in place of its package name. Either build-tools version that Bubblewrap installed, 35.0.0 or 36.1.0, prints the same. `dump permissions`, the same for the APK and `proto.apk`:
+
+   ```
+   package: <your package>
+   permission: <your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION
+   uses-permission: name='<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'
+   ```
+
+   The permission lines of the APK's `dump xmltree`:
+
+   ```
+         E: permission (line=43)
+           A: http://schemas.android.com/apk/res/android:name(0x01010003)="<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" (Raw: "<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
+           A: http://schemas.android.com/apk/res/android:protectionLevel(0x01010009)=0x00000002
+         E: uses-permission (line=47)
+           A: http://schemas.android.com/apk/res/android:name(0x01010003)="<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" (Raw: "<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
+   ```
+
+   The same lines of `proto.apk`'s. It is decoded from Google's own format, so the same manifest prints differently, with `(Raw: …)` and whitespace lines:
+
+   ```
+         E: permission (line=43)
+           A: http://schemas.android.com/apk/res/android:name(0x01010003)="<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" (Raw: "<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
+           A: http://schemas.android.com/apk/res/android:protectionLevel(0x01010009)=0x00000002 (Raw: "signature")
+         T: '\n\n    '
+         E: uses-permission (line=47)
+           A: http://schemas.android.com/apk/res/android:name(0x01010003)="<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" (Raw: "<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
+   ```
+
+   Compare a new APK with the APK's lines, and a new AAB with `proto.apk`'s. Each tree must have exactly one `E: permission`, at `protectionLevel` `0x00000002`, exactly one `E: uses-permission`, and no `uses-permission-sdk-23`. The `(line=N)` numbers, and resource ids elsewhere in the tree, can change between builds without meaning anything: the check is about the permission lines. `dump permissions` doesn't show the protection level; only `dump xmltree` does, as `protectionLevel(0x01010009)=0x00000002`, which `proto.apk`'s tree also spells `(Raw: "signature")`.
+
+   Then install `app-release-signed.apk` with `bubblewrap install` or `adb install`. Run the phone checks in USE-74 and record them there. If the app shows Chrome's address bar, the fingerprint or package on Vercel does not match the app.
+5. **On Google Play** (needs the developer account): create the app ("Tuckaway", Free), open Internal testing, upload `app-release-bundle.aab`, and accept the Google-generated app-signing key. **Turn off automatic protection for this release** before you roll it out: while you prepare the release, click the information button next to automatic protection and choose "Turn off protection for this release" (the owner's decision of 20 December 2026, decision 181). Play Console has no switch for the whole app, and every upload gets automatic protection again, so do this for every release, on every track. With it on, Google adds its own installer check to the app's code, and threat 195 and the Data safety answers assume it adds nothing. Internal testing needs no Data safety form. The closed-test release does: see "Google Play's Data safety form (USE-111)" below.
+
+   **After the first release exists,** open the Automatic protection settings page: Test and release > App integrity, then scroll down to Automatic protection ("Protected with Play" links to it too). If "Share app telemetry with Google" is there, turn it off. Record on USE-74 what the page showed and what you changed. Google doesn't say whether that switch starts on, and the page may show it only once a release exists.
 6. **Add Play's fingerprint.** Copy the app-signing key's SHA-256 from Play Console's app signing page, add it to `ANDROID_APP_SHA256` after the upload key's, separated by a comma, and redeploy. Do this before installing from Play, or the address bar shows.
 7. **Install from Play.** Add your Google account to the internal testers and open the opt-in link on the phone. Uninstall the build from step 4 first: it carries another signature, so Play cannot update it. Your session survives, because it lives in Chrome. Run the phone checks again. Once the Play app works, remove the app installed from Chrome, or the share sheet shows Tuckaway twice.
-8. **Later updates.** Web changes need nothing. Rebuild the Android app (`bubblewrap update`, which raises the version code, then `bubblewrap build`, then upload to the same track) only when the name, icons, colours or share target change, when Google Play's yearly target-API rule moves (each 31 August; upgrade Bubblewrap first), or for a security release of Bubblewrap's Android library.
+8. **Later updates.** Web changes need nothing. Rebuild the Android app (`bubblewrap update`, which raises the version code, then `bubblewrap build`, then check its permissions as in step 4 before you upload it to the same track) only when the name, icons, colours or share target change, when Google Play's yearly target-API rule moves (each 31 August; upgrade Bubblewrap first), or for a security release of Bubblewrap's Android library. Each upload gets automatic protection again: turn it off for that release before you roll it out, as in step 5. A new kind of file in the share target, or any wrapper feature turned on, changes the Data safety answers: update the form first (see "Changes that need the Data safety form updated first").
+
+### Google Play's Data safety form (USE-111)
+
+Google Play shows each app's Data safety answers on its store listing. They are a promise to everyone who installs the app, and wrong answers can get it removed. These are the answers for the project's own deployment, `app.usetuckaway.com` with the Production settings that "Submitting the Data safety form" checks. They were worked out from what the app does and checked against the code, the privacy policy and the threat model (the architect's answer set, USE-111, comment 433104ec and its reply 16d45138). One form covers the whole app: the Android app only shows the web app, so the answers cover the web app in Production as well as the Android wrapper. If you deploy your own copy, work out your own answers from your settings, starting from these.
+
+The owner decided the two open questions on 20 December 2026 (USE-111, comment 1a12932b): Cloudflare's bot check is listed as sharing "Device or other IDs" (decision 179), and saved links are listed as "Web browsing history" (decision 180).
+
+**When.** Internal testing (steps 5 to 7) needs no Data safety form: Google exempts apps that are only on internal testing. The closed-test release needs it, and Google reviews that release only once the form is submitted, so USE-112's closed test waits for it. You can fill the form in and save it as a draft at any time. Press Submit only on a day when every check under "Submitting the Data safety form" passes. One of them is that the privacy policy and the deletion page say what these answers say (USE-206).
+
+**How to read the tables.** Each row is an answer in Play Console's form (App content > Data safety), with what it rests on. The ids in the `PSL_…` form are the question and data type ids from Google's sample CSV, linked from Google's help under "Import or export your form responses"; QA matches the exported CSV with them. That sample is older than the 2023 deletion questions, and uses two old names: "Personal identifiers" is now "User IDs", and "Page views and taps in app" is now "App interactions". A purpose is ticked only where the owner uses the data for it. Google's pages quoted here were read on 20 December 2026: [Data safety](https://support.google.com/googleplay/android-developer/answer/10787469), [account deletion](https://support.google.com/googleplay/android-developer/answer/13327111), and automatic protection ([10183279](https://support.google.com/googleplay/android-developer/answer/10183279), [15621622](https://support.google.com/googleplay/android-developer/answer/15621622)). Cloudflare's words come from its Turnstile Privacy Addendum, updated 18 June 2025, and the privacy policy's from its version of 20 December 2026.
+
+**What the listing will show.**
+
+- Data shared: "This app may share these data types with third parties: Device or other IDs". That is Cloudflare's bot check, for fraud prevention, security and compliance.
+- Data collected: Personal info (email address, user IDs), Photos and videos (photos), Web browsing (web browsing history), App activity (app interactions, other user-generated content, other actions), App info and performance (diagnostics), and Device or other IDs. The short card may show some of them only as one of "N others".
+- Security practices: data is encrypted in transit, and people can ask for it to be deleted.
+- Search words are declared in the form, but as processed ephemerally, and Google doesn't show ephemeral data on the listing.
+- No ads, no advertising ID and no sale of data. No type is ticked for Advertising or marketing, Developer communications or Personalization. Analytics is ticked only because the hosts' short-lived logs are read to find and fix faults; there is no analytics service.
+
+**Data collection and security.**
+
+| Question | Answer | Why, and where it comes from |
+|---|---|---|
+| Does your app collect or share any of the required user data types? (`PSL_DATA_COLLECTION_COLLECTS_PERSONAL_DATA`) | Yes | The data types below |
+| Is all of the user data collected by your app encrypted in transit? (`PSL_DATA_COLLECTION_ENCRYPTED_IN_TRANSIT`) | Yes | The app and the website are served only over HTTPS, with HSTS (`HSTS_HEADER` in `src/lib/security/headers.ts`; health check 1). The wrapper opens only the app's `https` address (`android/twa-manifest.example.json`). Every service the device talks to, Vercel, Supabase and Cloudflare, is reached over HTTPS. Google asks about data "between a user's device and the app's servers". One later leg is not encrypted: the app's server fetches a saved `http://` link as written (`src/lib/fetcher/url.ts`, `src/lib/fetcher/transport.ts`). That leaves this answer as it is, but makes the privacy policy's "Everything travels over HTTPS." too broad, which USE-206 corrects (P4) |
+| Do you provide a way for users to request that their data is deleted? (`PSL_DATA_COLLECTION_USER_REQUEST_DELETE`) | Yes | In the app: Settings > "Delete account", also at `https://app.usetuckaway.com/delete-account` (USE-105: `src/lib/account/delete.ts`, `public.delete_own_account()`). The public page, `https://usetuckaway.com/delete-account`, also gives the email route, `hello@usetuckaway.com`, for people who can't sign in (see "Deleting an account") |
+
+Google added the account deletion questions in 2023, and the sample CSV doesn't have them, so check their wording on screen:
+
+| Question | Answer | Why, and where it comes from |
+|---|---|---|
+| How people create an account | "Username and other authentication" (check the label on screen) | An email address and a one-time code from email, with an optional authenticator app (USE-49), made by `src/lib/auth/sign-up.ts` (USE-106). Not "OAuth": "Continue with Google" works only for an account that already exists |
+| Delete account URL | `https://usetuckaway.com/delete-account` | It meets Google's requirements (answer 13327111): it loads without signing in, names Tuckaway in its title and heading, puts the steps first and gives the email route. It doesn't yet say what is kept after a deletion; USE-206 adds that line |
+| Deleting some data without deleting the account | Yes. If a link is asked for: `https://usetuckaway.com/privacy#your-choices` | Deleting an item removes its image at once: the route removes the file first, then the item's row, its content, vector and jobs, in one transaction (USE-45, threat 114, `src/lib/items/delete.ts`). If storage doesn't confirm within 5 seconds, the item stays and the app says "It is still saved."; deleting it again finishes the job. "Within about a day" is only for a deleted account's images (USE-89) |
+
+**What outlives a deletion.** Google says it must be disclosed, "for example, within your privacy policy". The policy's "How long we keep it" and "Delete your account" cover each of these:
+
+- After an account is deleted: its images in storage, removed within about a day and unreadable from the moment of deletion (USE-89); the record of each sign-in email, until 40 days after it was sent (decision 138); Supabase's sign-in log, 24 hours; Supabase's own logs, 1 day; Resend's copies of sent emails, 30 days; Vercel's logs, 1 hour; emails the person sent to `hello@usetuckaway.com`, 12 months after the last message; and, once backups run (USE-47), backups, 35 days.
+- After one item is deleted: its id and the time it was deleted, with no content, while the account exists (`public.item_deletions`; the policy's "A deleted item"); its id in the hosts' logs, 1 hour at Vercel and 1 day at Supabase.
+
+**Data types, and how each is used and handled.** Tick exactly these, and answer for each:
+
+| Data type | Collected or shared | Processed ephemerally | Required or optional | Purposes |
+|---|---|---|---|---|
+| Personal info: Email address (`PSL_EMAIL`) | Collected | No | Required | Fraud prevention, security, and compliance; Account management |
+| Personal info: User IDs (`PSL_USER_ACCOUNT`) | Collected | No | Required | App functionality; Analytics; Fraud prevention, security, and compliance; Account management |
+| Photos and videos: Photos (`PSL_PHOTOS`) | Collected | No | Optional | App functionality |
+| Web browsing: Web browsing history (`PSL_WEB_BROWSING_HISTORY`) | Collected | No | Optional | App functionality |
+| App activity: App interactions (`PSL_USER_INTERACTION`) | Collected | No | Required | App functionality; Analytics; Fraud prevention, security, and compliance; Account management |
+| App activity: In-app search history (`PSL_IN_APP_SEARCH_HISTORY`) | Collected | **Yes** | Optional | App functionality |
+| App activity: Other user-generated content (`PSL_USER_GENERATED_CONTENT`) | Collected | No | Optional | App functionality |
+| App activity: Other actions (`PSL_OTHER_APP_ACTIVITY`) | Collected | No | Optional | App functionality |
+| App info and performance: Diagnostics (`PSL_PERFORMANCE_DIAGNOSTICS`) | Collected | No | Required | Analytics |
+| Device or other IDs (`PSL_DEVICE_ID`) | Collected and **shared** | No | Required | Collected for: Analytics; Fraud prevention, security, and compliance; Account management. Shared for: Fraud prevention, security, and compliance |
+
+Google's rule for optional and required:
+
+> "Optional" includes the ability to opt into or opt out of data collection. For example, you can declare a data type as "optional" where a user has control over its collection and can use the app without providing it; or where a user chooses whether to manually provide that data type. If your app's primary functionality requires the data type, you should declare that data as "required."
+
+Optional is allowed only where every user, on any device and in any region, has that choice. Saving things is Tuckaway's primary function, but no single kind of content is needed for it: a person can use Tuckaway with only links, only notes or only images, and each kind is something every person chooses to provide. So each kind of content is optional, and so are search and the other actions, which exist only when the person does them. What every account needs is required: the email address, the account id, the session details, the counts and the logs.
+
+Saved content is sealed at rest, but not end-to-end encrypted: the server can unseal it, so Google's exemption for end-to-end encrypted data doesn't apply. Everyone who handles it is a service provider, which Google doesn't count as sharing. Supabase stores it, in Singapore. Vercel runs the app, and content passes through it. Anthropic and Microsoft receive it through Vercel AI Gateway, with zero data retention and no other company allowed; the gateway's record of each request holds the model, the company, the size, the cost and the time, and no content. Resend carries only sign-in and security emails, never saved content.
+
+Why each answer:
+
+- **Email address.** Sign-in codes, and security notices when an authenticator app is added or removed (`supabase/templates/mfa_factor_enrolled.html`, `mfa_factor_unenrolled.html`). Supabase's sign-in log keeps it 24 hours, to protect sign-in (Fraud prevention, security, and compliance). Service providers, which isn't sharing: Supabase stores it and sends the emails; Resend delivers them and keeps each one 30 days; once backups run (USE-47), Backblaze holds an encrypted copy. Cloudflare never gets it. Not Developer communications: changes are announced in the app (the policy's "Changes").
+- **User IDs.** The account id, in every session and on every row, and the Google account id too once Google sign-in is on. Fraud prevention: the per-account limits (`private.request_counts`) and the record of each sign-in email, kept 40 days (`private.sign_in_emails`). Analytics: Supabase's own logs (1 day) can hold the account id from the session, and are read only to find faults; USE-109's totals will count accounts. The app's own log lines leave the account id out (`src/lib/capture/log.ts`, threat 24).
+- **Photos.** Images a person saves, shares to the app or imports. Location, time and device details are removed on the device before upload (`src/lib/save/shrink.ts`) and from every stored image in the background (USE-58), and an import's file names stay on the device (`src/lib/import/names.ts`; the import endpoints take no name, `src/lib/import/schema.ts`). Stored sealed (CLAUDE.md rule 8). Service providers: Supabase Storage holds the images, and Anthropic, through Vercel AI Gateway with zero data retention, describes each one unless "Don't analyze" is on.
+- **Web browsing history** (decision 180). The links a person saves. The app never reads the browser's history, and USE-206 makes the privacy policy say so (P5).
+- **App interactions.** Per-account counts (`public.usage`, `private.request_counts`): items each day, AI cost each day, searches by meaning each day, requests each minute and each day, images exported each week and picture data each month. Sign-in times. The pages opened, kept in Vercel's logs for 1 hour. App functionality: the allowances the app shows and enforces. Analytics: the hosts' logs, read only to find faults, and USE-109's totals once built. Fraud prevention: the request limits (`REQUEST_LIMIT_*`). Account management: the last sign-in.
+- **In-app search history.** What is typed in search, used for that one search and not kept: see "Why search words are processed ephemerally" below. A search by meaning sends the words to Microsoft's embedding model through the gateway, with zero data retention.
+- **Other user-generated content.** What the person provides: notes, the text shared with a link, titles and tags they change, and the names they give capture tokens. What the app makes and keeps with each item: page text, title, description, tags, text read from images, word fingerprints and scrambled search vectors. All of it is sealed (CLAUDE.md rule 8), except capture token names, which the policy lists as readable to the operator. Service providers: Supabase, and Anthropic and Microsoft through the gateway with zero data retention, unless "Don't analyze" is on. The saved links themselves are declared as Web browsing history, not here. The app's server fetches a saved page as `Tuckaway-Fetcher/1` (`src/lib/fetcher/transport.ts`): the site sees the server, not the person, and the person asked for the save, so Google's exception for a user-initiated action applies and it isn't sharing.
+- **Other actions.** Choices kept as settings: "Don't analyze" (`user_settings.skip_ai_by_default`, `imports.skip_ai`) and closing the invitation to the Play test (`user_settings.play_test_notice_closed`), which Google's examples call "dialog options". Each deleted item's id and the time it was deleted, with no content, kept while the account exists so that the item can't come back by mistake (`public.item_deletions`; the policy's "A deleted item").
+- **Diagnostics.** The app's log lines. Each holds the event, the item or job id, the kind, the outcome, a fixed error code and the time taken (the allow-list in `src/lib/capture/log.ts`; the worker, item and search loggers; threat 24). Vercel keeps them 1 hour, and Supabase keeps its own logs 1 day. An item id leads back to an account, and Google says "if you collect diagnostic information with a device identifier, you should still disclose … Diagnostics". Analytics, because Google's definition covers reading logs "to diagnose and fix bugs or crashes", though there is no analytics service; USE-206 changes the privacy policy's "no analytics or tracking" to say so (P1 to P3).
+- **Device or other IDs** (decision 179). The sign-in session id, in a cookie and in Supabase's session record, with that browser's network (IP) address and browser type (the policy's "Sign-in records"); the network address and browser type that Vercel, Supabase and Cloudflare see on each request; and Cloudflare's own storage entry, `cf.turnstile.u`. What Cloudflare's check sees counts as the app's collection, because its script runs in the app's own pages; when a code is asked for, Supabase also sends Cloudflare the check's token and the network address. Google says to declare IP addresses "based on their particular usage": here they keep sessions apart, limit repeated attempts and help find faults, and none is used to work out a location. **Shared:** Cloudflare's Turnstile Privacy Addendum (updated 18 June 2025) makes it a processor when it protects the app's pages, but also "a data controller of Signals that we process to improve Turnstile's bot detection capabilities". That role isn't "on behalf of the developer and based on the developer's instructions", Google's test for a service provider. Cloudflare says it "does not have the ability to directly identify any individuals" from those signals, but that isn't "fully anonymized", so Google's exception for anonymous data doesn't apply either. USE-206 makes the privacy policy's Cloudflare row, and the threat model's, say why (P6). No advertising ID, Android ID or hardware id: the app is a web page in Chrome and can't read them, and the wrapper asks for no advertising ID permission (threat 195).
+
+**Not collected.** Leave these unticked:
+
+| Data type | Why it is not collected |
+|---|---|
+| Personal info: Name (`PSL_NAME`) | Only "Continue with Google" would bring one, and Supabase's Google provider is off (`external_google_enabled: false`, `GOOGLE_SIGN_IN` unset; USE-119). The form follows Production on the day it is submitted (decision 182), so Name goes in **before "Continue with Google (optional)" step 7**, which turns the provider on: from then Supabase can store a Google name for an existing account, even before step 9 shows the button. Then it is collected, not shared, not ephemeral, optional, for Account management. Google sends Supabase the person's name, a link to their profile picture and their Google account id; Supabase keeps them in `auth.identities` and the account's metadata, and the app reads none of them. The picture link is never opened, so Photos isn't declared for it |
+| Personal info: Address, Phone number, Race and ethnicity, Political or religious beliefs, Sexual orientation or gender identity, Other personal info | Besides the email address, the app keeps only the version of the terms agreed to and when the account was made (`src/lib/auth/sign-up.ts`). The policy: "We don't collect your contacts, your location, your phone number or your messages." |
+| Financial info; Health and fitness | The app never asks for them. Tuckaway is free, with no payments |
+| Messages | The app never reads messages (CLAUDE.md rule 7). Text shared from another app arrives as a note or a link |
+| Photos and videos: Videos | The share target accepts only JPEG, PNG and WebP (`public/manifest.webmanifest`, `android/twa-manifest.example.json`) |
+| Audio files; Files and docs; Calendar; Contacts | The app never reads them. An import's file names, sizes and dates stay on the device, and exports are built in the browser |
+| App activity: Installed apps | The wrapper only asks Android which browser can show the app, and that stays on the device |
+| Location: Approximate location, Precise location (`PSL_APPROX_LOCATION`, `PSL_PRECISE_LOCATION`) | See "Why location is not collected" below |
+| App info and performance: Crash logs | The app has no crash or error reporting: `src/instrumentation-client.ts` only sets zod's `jitless`, nothing in `src/` uses `onRequestError`, `sendBeacon` or a reporting service, and server errors are reduced to fixed codes (threat 24). Android's own crash reports (Android vitals) are collected by Android and Google Play under Google's terms, not by the app |
+| App info and performance: Other app performance data | The only measure of performance, the time each step took, is in the log lines declared as Diagnostics |
+
+No Play data type covers credentials: the one-time sign-in codes, which Supabase makes and checks (Resend keeps each sent email 30 days), and the authenticator app's secret, which Supabase keeps and the policy names. The app never reaches the authenticator app itself; the person types its code.
+
+**Outside the form: the invitation to the Play test** (USE-174, USE-204). The app sends Google nothing: its links open Google's own pages, which are the open web, and joining the test's Google Group is the person's own act, under Google's terms. The member details the owner sees come from Google Groups, and the privacy policy's "Testing the Android app" covers them. The app keeps one yes or no, declared under Other actions, and reads the browser type only to decide whether to show the invitation (`src/lib/items/deps.ts`), keeping nothing (threat 254).
+
+**Why search words are processed ephemerally.** Google's test is "accessing and using it while the data is only stored in memory and retained for no longer than necessary to service the specific request in real-time". The words meet it, and not even the numbers made from them are kept:
+
+- The browser sends them in the body of a `POST` (`src/lib/search/client.ts`), never in an address, so no address, history or access log holds them. The server uses them in memory and never logs them (threat 66). The policy: "We don't store what you type in the search box."
+- The database receives the query's word fingerprints, keyed with the account's key, and for a search by meaning its vector, scrambled with that key; never the words. Without the key they mean nothing. With it, which the operator holds, a fingerprint can only be checked against a guessed word (threat 223).
+- The hosted database logs neither. Its logging was read on 20 December 2026: `log_statement` is `ddl`, nothing is logged for being slow (`log_min_duration_statement` is `-1`), pgaudit logs nothing (`pgaudit.log` is `none`), and a failed statement, a timeout included, is logged with its SQL but without its values (`log_parameter_max_length_on_error` is `0`). The database API passes the request body as a bind value, and `search_sealed_items` runs only fixed SQL (`supabase/migrations/20261216150000_no_readable_content.sql`), so no error line holds them.
+- One setting could log them: auto_explain logs any statement that runs 10 seconds or more, with all its values. The database API stops a statement after 3 seconds signed out and 8 signed in, and auto_explain logs only statements that finish, so a search never reaches it.
+- Nothing builds a profile from searches. Google says profile-building "cannot be treated as ephemeral".
+
+So the answer holds while Production's gateway settings, Supabase's logging settings and the database API's timeouts stay as they are (decision 183). "Submitting the Data safety form" reads them on the day, and "Changes that need the Data safety form updated first" says what would end it.
+
+**Why location is not collected.** Google says a location "inferred, such as via IP address" must be declared as Approximate location. Nothing in Tuckaway infers one:
+
+- nothing in `src/` or `scripts/` reads Vercel's location headers (`x-vercel-ip-*`), `cf-ipcountry` or `x-forwarded-for`, and there is no geolocation helper;
+- there is no analytics package: no Vercel Web Analytics, Speed Insights or `@vercel/functions` in `package.json`, and step B7 keeps Web Analytics and Speed Insights off;
+- the browser's location API is blocked on the app's pages (`geolocation=()` in `src/lib/security/headers.ts`);
+- `vercel.json` holds only the worker's schedule;
+- the one firewall rule limits `POST`s to `/sign-in` per IP address, not per place (step B8, threats 146 and 157);
+- an image's location is removed on the device before upload, and from every stored image (USE-58).
+
+Vercel's and Cloudflare's dashboards may show a country for a request. Nobody uses it and no rule acts on it, and "Submitting the Data safety form" checks the live settings. A rule or setting that acts on a visitor's country or location needs Approximate location declared first.
+
+**App content's other answers must agree:** Ads, No. Advertising ID, No. Target audience, 18 and over. Privacy policy, the same address as `PRIVACY_URL` (`https://usetuckaway.com/privacy`).
+
+### Changes that need the Data safety form updated first
+
+Before any of these reaches Production, read the answers above again, and update them, here and in Play Console, where they change. The listing must never say less than the app does.
+
+- **Supabase's Google provider is turned on** ("Continue with Google (optional)" step 7). Add Name: collected, optional, for Account management.
+- **A rule or setting acts on a visitor's country or location:** a Vercel firewall rule, a Cloudflare setting, or code that reads location headers. Add Approximate location, for Fraud prevention, security, and compliance.
+- **Usage counting starts (USE-109).** Confirm Analytics on User IDs and App interactions. The privacy policy's "The numbers we look at" and threat 24 change in the same change.
+- **Backups start (USE-47).** No new data type: Backblaze is a service provider holding encrypted copies, in the United States, so the answers stay as they are. The privacy policy, the terms and the deletion page change first, to say that deleted data lasts up to 35 days in backups and that a restore brings back anything deleted after the backup was made (threat 142).
+- **A new company receives data, or a new script or SDK runs in the app's pages** (error reporting, analytics, a different bot check). Declare the types it sees, and declare sharing unless it is only a service provider. Update the privacy policy's list of companies and the threat model's table (see "Changing the policy pages"). Replacing or removing Cloudflare's check changes decision 179's answer.
+- **The AI settings change:** `AI_GATEWAY_ONLY_PROVIDERS` gains a company, or `AI_GATEWAY_ZERO_DATA_RETENTION` is turned off. The service-provider answers for Photos, Other user-generated content and search no longer hold as written, and neither does search's "processed ephemerally".
+- **Search words are kept,** for example as recent searches. In-app search history is no longer ephemeral.
+- **A database change lets a search's values reach a log:** any role's `statement_timeout` raised to 10 seconds or more (`anon`, `authenticated`, `authenticator`, or a new role the database API uses); a direct database connection that carries a query's fingerprints or vector (direct connections have the database's 120-second default); or statement logging turned on, or values logged with errors. Revisit In-app search history's "ephemeral" answer and threat 66 first.
+- **The app starts keeping something new about a person or device:** a location; file names; a phone number; a push subscription, from web push or Bubblewrap's `enableNotifications`; or new kinds of shared files, if the share target's `accept` list gains video, audio or documents.
+- **A release goes out with automatic protection on** (decision 181). Make threat 195's check on the app Google delivers, add to the privacy policy's Google row that Google Play checks the copy came from Google Play, and check the telemetry switch (step 5).
+- **A feature of the Android wrapper is turned on:** an entry in `features` of `twa-manifest.json`, such as Play Billing or location delegation, or `fallbackType` `webview`. Threat 195 keeps all of them off today. Work out what the feature collects or shares before the build that carries it is uploaded. The same goes for a build whose permission check (step 4) finds anything other than the AndroidX permission: a permission isn't a data type, but `AD_ID` would change the Advertising ID answer, and a location permission would change Location.
+- **The app emails people about anything other than signing in and security.** Email address gains Developer communications.
+- **Deletion changes:** a new way to delete, a new address for the public page, or a change to what is kept or for how long.
+
+Not a form change, but the privacy policy changes first: the fetcher trying `https` first for an `http://` link (P4's wording).
+
+### Submitting the Data safety form
+
+The owner enters the answers and QA checks them. Fill the form in and save it as a draft at any time.
+
+**On the day, before Submit,** the owner and QA check each of these and record the results on USE-111. If one differs, stop: the answer it supports changes first.
+
+- USE-206 is live: the privacy policy and the deletion page say what these answers say, and the threat model's Cloudflare row agrees. `https://usetuckaway.com/privacy` and `https://usetuckaway.com/delete-account` load.
+- Vercel, Production: `AI_GATEWAY_ZERO_DATA_RETENTION=true` and `AI_GATEWAY_ONLY_PROVIDERS=anthropic,azure`.
+- Supabase's Google provider is off: `pnpm hosted:auth <project ref>` reads back `external_google_enabled: false`. If it reads `true`, Name must be in the form. `GOOGLE_SIGN_IN` on Vercel is unset, or matches the Name answer.
+- Resend: open tracking and click tracking are off for the sending domain. Otherwise sign-in emails would carry a tracking pixel or rewritten links, which the form doesn't declare.
+- No Vercel firewall rule and no Cloudflare setting acts on a visitor's country or location. Vercel's Firewall shows only step B8's rule, keyed on the IP address.
+- Supabase's database logging is still as read on 20 December 2026. Run this in SQL Editor; it only reads:
+
+  ```sql
+  select name, setting from pg_settings
+   where name in ('log_statement', 'log_min_duration_statement', 'log_parameter_max_length_on_error',
+                  'auto_explain.log_min_duration', 'pgaudit.log');
+  select r.rolname, s.setconfig from pg_db_role_setting s join pg_roles r on r.oid = s.setrole
+   where r.rolname in ('anon', 'authenticated', 'authenticator', 'service_role');
+  ```
+
+  Expected: `log_statement` is `ddl` or `none`; `log_min_duration_statement` is `-1`; `log_parameter_max_length_on_error` is `0`; `auto_explain.log_min_duration` is `10000`; `pgaudit.log` is `none`. No role has a `statement_timeout` of 10 seconds or more: on 20 December 2026, `anon` had `3s`, `authenticated` and `authenticator` `8s`, and `service_role` none of its own. Anything else: revisit search's "processed ephemerally" answer and threat 66 before Submit.
+- The bundle sent to the closed test passed threat 195's permission check (step 4): its only permission is the app's own `<package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`, so there is no advertising ID permission (`com.google.android.gms.permission.AD_ID`). The first build's check is recorded on USE-74 (comment c9ff4e91, which gives the bundle's SHA-256): if that is the bundle uploaded, the record covers it, and a rebuilt bundle is checked again. Play Console shows automatic protection turned off for its release.
+- App content's other answers match (above).
+
+**Then:**
+
+1. Before you submit, Play shows a preview of the store listing's Data safety section. Take screenshots of all of it.
+2. Press Submit.
+3. Export the answers to a CSV file from the Data safety page.
+4. Add the CSV and the screenshots to USE-111. QA compares both with this section, line by line: every data type, each answer about it and each purpose, the deletion answers, and the preview against "What the listing will show". QA records the result there.
+
+**After the first release exists,** check the telemetry switch (step 5) and record the result on USE-74.
 
 ### Inviting Android users to the closed test (USE-174)
 
