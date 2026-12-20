@@ -12,8 +12,10 @@ import { SHARE_WAITING_STATUS, SHARE_WAITING_TEXT, shareSlowDownView, type SlowD
 import { shareLimitView } from "@/lib/limits/words";
 import { safeHttpUrl } from "@/lib/items/url";
 import { shrinkImage } from "@/lib/save/shrink";
+import { arrivedByRedirect, navigationEntries } from "@/lib/share/arrival";
 import { mayAutoSave } from "@/lib/share/auto-save";
 import { browserCaches, deleteEntry, isHeld, isShareId, markOpened, pruneInbox, readEntry } from "@/lib/share/inbox";
+import { platformOf } from "@/lib/share/install";
 import { interpretShare, sharedText, type Interpretation } from "@/lib/share/interpret";
 import { prepareImage, type PreparedImage } from "@/lib/save/prepare";
 import { saveShare, type Saveable } from "@/lib/share/save";
@@ -162,7 +164,15 @@ export function ShareScreen({ owner, shareId, missed, skipAiByDefault }: ShareSc
         await deleteEntry(storage, shareId);
         return setPhase({ name: "failed", cause: causeOfRefusal(what.reason), held: false });
       }
-      const auto = mayAutoSave({ standalone: window.matchMedia("(display-mode: standalone)").matches, receivedAt: meta.receivedAt, openedAt: meta.openedAt, now });
+      const auto = mayAutoSave({
+        android: platformOf(navigator.userAgent, navigator.maxTouchPoints) === "android",
+        standalone: window.matchMedia("(display-mode: standalone)").matches,
+        // How this document was loaded: a page the app opened from a hand-off is a new load (USE-212).
+        arrivedByRedirect: arrivedByRedirect(navigationEntries(window.performance), shareId, location.origin),
+        receivedAt: meta.receivedAt,
+        openedAt: meta.openedAt,
+        now,
+      });
       // Any later look at this share (a reload, coming back to it) asks first.
       await markOpened(storage, meta, now);
       if (auto) await save(held);

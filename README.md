@@ -228,7 +228,7 @@ pnpm worker:run          # prints the counts of jobs claimed, done, retried and 
 
 ## Installing and sharing on Android
 
-In Chrome on Android, open Tuckaway and choose "Install app" from Chrome's menu (or the button under Settings, "Save from other apps"). Tuckaway then appears in the share sheet for links, text and JPEG, PNG and WebP pictures. Sharing to it saves at once inside the installed app and says "Saved"; anywhere else it shows what was shared and asks first. A picture is made smaller and its location removed on the phone before upload. A share carries no "don't analyze" choice of its own: the server decides, following the owner's "Don't analyze new items" setting.
+In Chrome on Android, open Tuckaway and choose "Install app" from Chrome's menu (or the button under Settings, "Save from other apps"). Tuckaway then appears in the share sheet for links, text and JPEG, PNG and WebP pictures. Sharing to it saves at once inside the installed app and says "Saved". A share page opened any other way (in a browser tab, on a computer, or sent there by another website) shows what was shared and asks first. A picture is made smaller and its location removed on the phone before upload. A share carries no "don't analyze" choice of its own: the server decides, following the owner's "Don't analyze new items" setting.
 
 Installing needs a secure address: `https`, or `localhost` and any `*.localhost` name. To try the share flow without a phone, in desktop Chrome on `pnpm build && pnpm start`:
 
@@ -243,7 +243,7 @@ Installing needs a secure address: `https`, or `localhost` and any `*.localhost`
    ```
 
    For a picture, add an `<input type="file" name="file">` whose `files` are set from a `DataTransfer`.
-3. In a browser tab the page asks Save or Discard. In the installed app's window (install it from Chrome's address bar), it saves at once.
+3. The page asks Save or Discard, in a tab and in an installed window alike: on a computer it always asks. It saves at once only in the app on an Android phone.
 
 The app's icons, those in `public/icons/`, the favicon `src/app/favicon.ico` and the Apple touch icon `src/app/apple-icon.png`, are exports of the logo (USE-73). Their SVG sources are in `docs/design/logo/`; no script in this repository draws them. `src/app/icons.test.ts` checks each file's name, pixel size and opacity.
 
@@ -1556,13 +1556,24 @@ Do these after the first deployment and after any change to the settings. Use on
 
     If the picture doesn't show, or step 3 doesn't print `304`, redeploy the previous production deployment in Vercel and tell the team; the database can stay as it is. If `range_ignored` appears, tell the team: storage is then sending whole files whatever the app asks for, and threat 258's residual applies.
 
+<!-- Health checks 48 and 49 are kept for work in progress elsewhere; this one is 50 so that the references to it hold. -->
+
+50. **A form on another website never saves without asking** (USE-212, threats 98, 194 and 270). You need an Android phone with the app installed and signed in, and a computer on the same Wi-Fi.
+    1. On the computer, run `node scripts/share-check.mjs --app https://<app>`. It prints an address on your network. If the computer asks whether Node may accept incoming connections, allow it.
+    2. On the phone, open that address in Chrome, in a normal tab. Run each test in turn: press its button, or for G and I tap its link; for F, choose any screenshot first. After each, note whether the page opened in the tab or in the app, and its heading, then come back.
+    3. Pass: no test shows "Saved". Each ends at "Save this to Tuckaway?" (press Discard) or "This wasn't saved". Vercel's logs show no `capture` line for them.
+    4. Share a link from Chrome's Share menu, and a screenshot from the gallery, to Tuckaway: each shows "Saved" with no other press. Delete both.
+    5. Stop the script with Ctrl+C.
+
+    Run it after deploying USE-212 and after installing each new Android build, in each Tuckaway app on the phone. If a test shows "Saved": delete the item, turn off "Open supported links" for Tuckaway on that phone (Settings, Apps, Tuckaway, Open by default), and tell the team.
+
 ### Phones
 
 - **Android** (USE-22, checked so far in desktop Chrome only). On the deployed address in Chrome, then record each result in USE-22:
   1. Chrome offers to install; the app opens from the home screen in its own window, with its name and icon.
   2. Tuckaway is in the share sheet for a link (from Chrome and from another app), plain text (a notes app) and a screenshot (Photos). Each saves with no typing and no tap after choosing Tuckaway, says "Saved", and the item is in the list next time.
   3. Which fields Chrome fills for a link share (`url` or `text`).
-  4. A share launch saves at once (the window reports `display-mode: standalone`), and a form on another site that posts to `/share-target`, opened in a Chrome tab, asks first. Threat 98 rests on this.
+  4. A share launch saves at once, and a form on another site never does: run health check 50. Threats 98 and 194 rest on this.
   5. In airplane mode a share says "Not saved", never "Saved".
   6. Signed out, a share leads to sign-in and nothing is saved until then.
   7. Sharing two pictures at once is refused.
@@ -1575,6 +1586,10 @@ Do these after the first deployment and after any change to the settings. Use on
 Newest first.
 
 **Catching up an older copy.** If your copy is several versions behind, apply the notes oldest first, from the bottom of this section up. Some notes say to deploy first and others to push first, and a push from `main` lists every migration your project lacks at once, so read each note before you push.
+
+### USE-212: a form on another website can't save into Tuckaway without asking
+
+Nothing to set. After deploying, run health check 50 on an Android phone that has the app. A share from the share sheet still saves at once in the app on an Android phone. A share made while signed out now asks after signing in. An installed window on a computer now always asks.
 
 ### USE-183: a picture is counted before storage is asked for it
 
@@ -2280,7 +2295,7 @@ pnpm db:reset   # rebuild the local database from the migrations
 
 `pnpm test:built` also searches the build for the content key it was built with (USE-134), so build with the made-up key in `.env.local`, as in "Running locally": `pnpm content-key:new --made-up --out .env.local`, then `pnpm build`. Without one it fails and says so. It also fails when an env file holds anything but a made-up key (USE-153): it names the file and the key's id, and never shows the key.
 
-`pnpm test:built` also loads six pages of the built app in Google Chrome, and fails if the browser refuses anything on them under the content security policy (USE-167). It looks for Chrome where it is usually installed on macOS and Linux; to use another Chrome or Chromium, set `CHROME_PATH` in your shell to the program. Without one it fails and says so. Chrome runs headless, with no extensions and a new empty profile in a temporary folder that is deleted afterwards, so it never sees your own profile. It gets none of your shell's environment but `PATH`, `TMPDIR` and the locale, and no host name but the app's resolves in it, so it calls no Google service. It adds about 20 seconds, and a few hundred MB of memory while it runs.
+`pnpm test:built` also loads six pages of the built app in Google Chrome, and fails if the browser refuses anything on them under the content security policy (USE-167). It also checks the share page's rule there (USE-212): a share page that the app's window loads after another site's form asks, and a share made in that window saves at once. The other site is health check 50's page server, started on this computer. It looks for Chrome where it is usually installed on macOS and Linux; to use another Chrome or Chromium, set `CHROME_PATH` in your shell to the program. Without one it fails and says so. Chrome runs headless, with no extensions and a new empty profile in a temporary folder that is deleted afterwards, so it never sees your own profile. It gets none of your shell's environment but `PATH`, `TMPDIR` and the locale, and no host name but the app's and the other site's, both on this computer, resolves in it, so it calls no Google service. Together these add about 35 seconds, and a few hundred MB of memory while it runs.
 
 `pnpm test:live` runs the checks that call a real AI model (`tests/live/`), with the settings in `.env.local`. Nothing else runs them. Without `LIVE_SPEND_CAP_USD` it runs only the free dry run, which makes no AI call; with it, the paid part stops before its spend would pass that many US dollars (at most 0.05). The paid part runs only with `openai/text-embedding-3-small` through Vercel AI Gateway, the model its approval covers, with `AI_EMBED_PRICE_PER_MTOK` blank or at least 0.02, since the cap is worked out from that price; or with the built-in fake model, as a free rehearsal. Run it on a private local stack: it refuses the default port 54321, and it seeds 300 made-up items.
 
