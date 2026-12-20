@@ -350,7 +350,7 @@ describe("as the backup role", () => {
   it("names the newest migration applied", async () => {
     const [{ version }] = await sql`select max(version) as version from supabase_migrations.schema_migrations`;
     expect(await reader!.newestMigration()).toBe(version);
-    expect(version >= "20261219115000").toBe(true);
+    expect(version >= "20261220100000").toBe(true);
   });
 
   it("cannot write, reach auth, storage, private or vault, run the record's functions, or become another role", async () => {

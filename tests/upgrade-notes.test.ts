@@ -441,28 +441,30 @@ describe("the README's upgrade note for USE-189", () => {
 });
 
 // USE-47's migration changes nothing the app before it calls, so it is merged
-// first and pushed from main, as USE-168's is. Its file was renamed on 19
-// December 2026 to go after the hosted project's newest: the note must name the
-// file this checkout holds, or the owner looks for one the push never lists.
-// USE-174's sorts just before it, so until USE-174's note is done a push from
-// main lists the two together.
+// first and pushed from main, as USE-168's is. Its file was renamed on 19 and
+// again on 20 December 2026 to go after the hosted project's newest: the note
+// must name the file this checkout holds, or the owner looks for one the push
+// never lists. USE-183's sorts just before it, and USE-183's note pushes that
+// one, with USE-189's, before USE-183 merges, so a push from main lists this
+// one alone, as USE-99's did after USE-166's. A migration sorted between the
+// two would be listed too: the test fails then, as it did when USE-189's and
+// USE-183's came between USE-174's and this one.
 describe("the README's upgrade note for USE-47", () => {
   const heading = "### USE-47: daily encrypted backups to Backblaze B2";
-  const migration = "20261219115000_backups.sql";
+  const migration = "20261220100000_backups.sql";
+  const before = "20261219140000_count_images_before_reading.sql";
   const note = section(heading);
   const text = note.join("\n");
 
-  it("names its own migration, and USE-174's, the one before, which this checkout holds too", () => {
-    const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])].sort();
-    expect(named).toEqual([PLAY_TEST_NOTICE, migration]);
-    expect(nextToEachOther(PLAY_TEST_NOTICE, migration)).toEqual([PLAY_TEST_NOTICE, migration]);
+  it("names only its own migration, which this checkout holds just after USE-183's", () => {
+    const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])];
+    expect(named).toEqual([migration]);
+    expect(nextToEachOther(before, migration)).toEqual([before, migration]);
   });
 
-  it("says USE-174's migration may be listed before its own, that both can go in one push, and sends the owner to USE-174's check", () => {
-    expect(text).toContain(
-      `lists the migrations to apply: \`${migration}\`, with USE-174's \`${PLAY_TEST_NOTICE}\` before it if USE-174's note below isn't done yet. Both can go in this one push. Then answer yes, and if USE-174's was in the list, do step 3 of its note too.`,
-    );
-    expect(text).not.toContain("should list exactly one migration");
+  it("says the push lists its own migration alone, and to answer no to any other", () => {
+    expect(text).toContain(`should list exactly one migration to apply, \`${migration}\`. Then answer yes.`);
+    expect(text).toContain("If it lists any other migration, answer no and tell the team.");
   });
 
   it("merges first, then pushes once from an up-to-date main, never from a branch", () => {
