@@ -287,7 +287,21 @@ function AddForm({ initial, setting, error, busy, onSubmit, onDraft, onClose }: 
   const [imageError, setImageError] = useState<string | null>(null);
   const [reading, setReading] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
+  const chooseButton = useRef<HTMLButtonElement>(null);
+  const removeButton = useRef<HTMLButtonElement>(null);
+  // The image button that takes focus when the other one goes, set only if
+  // focus was on the one that goes: focus moved on meanwhile stays where it
+  // is (USE-240). Moved in a layout effect, so in the same task as the change
+  // that removes the old button, before anything is painted.
+  const focusNext = useRef<"remove" | "choose" | null>(null);
   const { previews } = useSave();
+
+  useLayoutEffect(() => {
+    const next = focusNext.current;
+    focusNext.current = null;
+    if (next === "remove") removeButton.current?.focus();
+    if (next === "choose") chooseButton.current?.focus();
+  }, [image]);
 
   const typed = classifyText(text);
   // A limit (USE-102, USE-101) is not an error in `danger`: it has its own icon and the server's numbers.
@@ -327,12 +341,14 @@ function AddForm({ initial, setting, error, busy, onSubmit, onDraft, onClose }: 
     }
     const previewUrl = URL.createObjectURL(shrunk.blob);
     previews.track(previewUrl);
+    if (chooseButton.current !== null && document.activeElement === chooseButton.current) focusNext.current = "remove";
     setImage({ ...shrunk, previewUrl });
     setAttemptId(null);
   }
 
   function removeImage() {
     if (image) previews.release(image.previewUrl);
+    if (removeButton.current !== null && document.activeElement === removeButton.current) focusNext.current = "choose";
     setImage(null);
     setAttemptId(null);
   }
@@ -384,6 +400,7 @@ function AddForm({ initial, setting, error, busy, onSubmit, onDraft, onClose }: 
               <p className="text-meta text-muted">Made smaller and location removed before upload.</p>
             </div>
             <Button
+              ref={removeButton}
               variant="text"
               onClick={() => {
                 if (!busy) removeImage();
@@ -410,14 +427,14 @@ function AddForm({ initial, setting, error, busy, onSubmit, onDraft, onClose }: 
                 void choose(file);
               }}
             />
-            {/* Only marked while the sheet saves, so focus stays on it. While a chosen image is read it is disabled (USE-240). */}
+            {/* Only marked, never disabled, while the sheet saves or a chosen image is made smaller, so it keeps focus. */}
             <Button
+              ref={chooseButton}
               variant="outlined"
               onClick={() => {
-                if (!busy) picker.current?.click();
+                if (!busy && !reading) picker.current?.click();
               }}
-              disabled={reading}
-              aria-disabled={busy || undefined}
+              aria-disabled={busy || reading || undefined}
               className="aria-disabled:text-muted"
             >
               Choose an image

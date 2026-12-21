@@ -1,13 +1,23 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Activity, createElement, type ActivityProps } from "react";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { ShrunkImage } from "@/lib/save/shrink";
 import { EMPTY_DRAFT, INITIAL_SAVE_STATE, type SaveState } from "@/lib/save/state";
 
+import { focusWhenGone } from "../../../tests/focus-when-gone";
 import { AddControl, TopBarSave } from "./add-control";
 import { SaveProvider } from "./save-provider";
+
+// A chosen image is made smaller only when a test answers, so focus can be
+// checked while it is and once it is done (USE-240).
+const shrink = vi.hoisted(() => ({ waiting: [] as ((image: ShrunkImage | null) => void)[] }));
+vi.mock("@/lib/save/shrink", async (original) => ({
+  ...(await original<typeof import("@/lib/save/shrink")>()),
+  shrinkImage: () => new Promise<ShrunkImage | null>((resolve) => shrink.waiting.push(resolve)),
+}));
 
 // The add sheet's focus on a simulated page (USE-35): where focus starts, the
 // order through the sheet, and focus going back to the Save button that
@@ -501,5 +511,123 @@ describe("the add sheet, while a note saves", () => {
     expect(toggle.checked).toBe(true);
     await user.click(image);
     expect(pick).toHaveBeenCalledTimes(1);
+  });
+});
+
+// Where focus goes when the image button or "Remove" goes (USE-240,
+// docs/DESIGN.md, "Where focus goes when the image button goes"): to the one
+// that takes its place, only if focus was on the one that went, and in the
+// same task, so it never falls to the page.
+describe("the add sheet's image buttons, when one takes the other's place", () => {
+  const SHRUNK: ShrunkImage = { blob: new Blob(["x"], { type: "image/webp" }), contentType: "image/webp", width: 10, height: 10 };
+  const UNUSABLE = "That file can't be saved as an image. Choose a different one.";
+
+  beforeEach(() => {
+    shrink.waiting.length = 0;
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:made-for-this-draft");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** The sheet open, "Choose an image" pressed, and a file chosen in the dialog it opened: it is being made smaller. */
+  async function chosen() {
+    const user = userEvent.setup();
+    const page = draw();
+    await user.click(page.floating);
+    const picker = page.dialog.querySelector<HTMLInputElement>('input[type="file"]')!;
+    // The browser's own file dialog: focus stays on the page's button while it is open.
+    const pick = vi.spyOn(picker, "click").mockImplementation(() => {});
+    const choose = screen.getByRole("button", { name: "Choose an image" });
+    await user.click(choose);
+    expect(pick).toHaveBeenCalledTimes(1);
+    fireEvent.change(picker, { target: { files: [new File(["x"], "photo.jpg", { type: "image/jpeg" })] } });
+    expect(shrink.waiting).toHaveLength(1);
+    const alert = page.dialog.querySelector('[role="alert"]')!;
+    return { user, choose, pick, alert };
+  }
+
+  /** The image made smaller, answered inside `act`, for a test that checks only where focus ends up. */
+  async function shrunk(image: ShrunkImage | null) {
+    await act(async () => {
+      shrink.waiting.shift()?.(image);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+
+  it("keeps Choose an image in place, focused and marked, while the chosen image is made smaller, and a press does nothing", async () => {
+    const { user, choose, pick } = await chosen();
+    expect(screen.getByRole("button", { name: "Choose an image" })).toBe(choose);
+    expect(document.activeElement).toBe(choose);
+    expect(choose.getAttribute("aria-disabled")).toBe("true");
+    expect(choose.hasAttribute("disabled")).toBe(false);
+    // The look it had when it was disabled.
+    expect(choose.className).toContain("aria-disabled:text-muted");
+
+    await user.click(choose);
+    await user.keyboard("{Enter}");
+    await user.keyboard(" ");
+    expect(pick).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(choose);
+  });
+
+  it("moves focus to Remove in the task that draws the image row, and announces nothing new", async () => {
+    const { choose, alert } = await chosen();
+    const focused = await focusWhenGone(choose, () => shrink.waiting.shift()?.(SHRUNK));
+    const remove = screen.getByRole("button", { name: "Remove" });
+    expect(screen.getByText("1 image chosen")).toBeTruthy();
+    expect(focused).toBe(remove);
+    expect(document.activeElement).toBe(remove);
+    expect(alert.textContent).toBe("");
+  });
+
+  it("moves focus to Choose an image in the task that takes the image row away after Remove", async () => {
+    const { choose } = await chosen();
+    await focusWhenGone(choose, () => shrink.waiting.shift()?.(SHRUNK));
+    const remove = screen.getByRole("button", { name: "Remove" });
+    expect(document.activeElement).toBe(remove);
+
+    // Enter or a tap on it: focus is on it as it goes.
+    const focused = await focusWhenGone(remove, () => remove.click());
+    const again = screen.getByRole("button", { name: "Choose an image" });
+    expect(focused).toBe(again);
+    expect(document.activeElement).toBe(again);
+    expect(again.hasAttribute("aria-disabled")).toBe(false);
+  });
+
+  it("keeps focus on Choose an image when the file can't be used, and the error is read out", async () => {
+    const { user, choose, pick, alert } = await chosen();
+    await shrunk(null);
+    expect(screen.getByRole("button", { name: "Choose an image" })).toBe(choose);
+    expect(document.activeElement).toBe(choose);
+    expect(choose.hasAttribute("aria-disabled")).toBe(false);
+    expect(alert.textContent).toBe(UNUSABLE);
+    expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
+
+    await user.click(choose);
+    expect(pick).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves focus where it was moved while the image was made smaller", async () => {
+    const { user, choose } = await chosen();
+    const field = screen.getByRole("textbox");
+    await user.click(field);
+    const focused = await focusWhenGone(choose, () => shrink.waiting.shift()?.(SHRUNK));
+    expect(screen.getByRole("button", { name: "Remove" })).toBeTruthy();
+    expect(focused).toBe(field);
+    expect(document.activeElement).toBe(field);
+  });
+
+  it("leaves focus where it is when Remove is clicked without focus on it", async () => {
+    await chosen();
+    await shrunk(SHRUNK);
+    const remove = screen.getByRole("button", { name: "Remove" });
+    const field = screen.getByRole("textbox");
+    act(() => field.focus());
+    const focused = await focusWhenGone(remove, () => remove.click());
+    expect(screen.getByRole("button", { name: "Choose an image" })).toBeTruthy();
+    expect(focused).toBe(field);
+    expect(document.activeElement).toBe(field);
   });
 });
