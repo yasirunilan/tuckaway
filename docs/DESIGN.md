@@ -960,6 +960,14 @@ The top bar's only action on a phone is a text button, "Settings", in `muted`. I
 * **The answer shows in that space.** A line that comes back is put in afresh, so a screen reader says it as it does today, even when its words are the same. If the answer needs more or less room than the line before it, what is below moves then, once. New rows show above, as today, and the day's line and the signed-out message take the button's place, as today.
 * **Until now** the line went at the press, so the button moved up under the finger: by 32px at 320px, and by 102px with 200% text. After the minute's line, by 51px and 181px.
 
+**Where focus goes when "Show more" goes** (USE-240). Focus never falls to the page. It moves only if it was on the button:
+
+* **The last page comes:** the button goes, and focus moves to the first new row, where the rows just loaded start. If that page brought no row, focus moves to the last row.
+* **Signed out:** "Sign in again" takes the button's place, and focus moves to it, as the item page's picture does (USE-148). The message above it is read out as today.
+* **The day's line** takes the button's place and its focus, as [Limits](#limits-use-100-use-101-use-102-use-116-use-189) says.
+* **A page that isn't the last, a failure and the minute's line** leave the button in place, and it keeps focus.
+* Focus is moved in the same task as the change that removes the button, before anything is painted. Nothing new is announced: a screen reader reads the row or the link that takes focus.
+
 "Show more" is a button, not automatic loading on scroll, so the page never moves on its own and the end of the list can be reached.
 
 Coming back from an item, home shows what it showed before: the same rows with every loaded page, at the same scroll position, with focus on the row that was opened. This is kept in memory only.
@@ -1013,6 +1021,11 @@ The Save button opens a sheet. Focus goes to the text field.
 
 - **One field, no kind picker.** The app decides link or note from what was typed and says which in the helper text. The helper is empty while the field is empty.
 - **Image.** "Choose an image" opens the system picker. Once chosen, the button is replaced by the image row with a 56px preview. One image per save.
+- **Where focus goes when the image button goes** (USE-240). Focus never falls to the page. It moves only if it was on the control that goes:
+  - **While the chosen image is made smaller,** "Choose an image" stays in place, marked `aria-disabled`, never `disabled`, so it keeps focus. A press does nothing, and it looks as it does today.
+  - **Once the image row shows,** focus moves to its "Remove". If the file can't be used, the button stays with focus, and the error is read out as today.
+  - **After "Remove",** focus moves to "Choose an image", which takes the row's place.
+  - Focus is moved in the same task as the change that removes the old control, before anything is painted. Nothing new is announced: a screen reader reads the control that takes focus.
 - **Switch.** Starts at the owner's "Don't analyze new items" setting for every new draft: off unless that setting is on. It is never carried from one save to the next. See [Don't analyze by default](#dont-analyze-by-default-use-25).
 - **Closing does not discard.** If the sheet is closed with text, an image or the switch on, that draft is kept in memory for the rest of the visit and the sheet opens with it next time, switch included. It is cleared when it is saved or when the person empties it. It is never written to storage, so a reload starts fresh.
 - **Save** is disabled until the field has text or an image is chosen.
