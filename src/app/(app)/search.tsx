@@ -310,7 +310,7 @@ function SearchView({ owner, search, slow, now, timeZone, onClear, onRetry }: Se
   // here too, and a row it deleted is gone, without searching again.
   const found = useSeen(owner, results);
   useReturnFocus(owner, results);
-  // The status's count drops with the count line's (USE-214).
+  // A delete empties the status rather than counting again (USE-214).
   const { drawn } = search;
   useEffect(() => {
     drawn(results, found.length);

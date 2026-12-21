@@ -2086,7 +2086,7 @@ The words are "match" and "matches" throughout, never "results" or "hits".
 
 ### Screen readers
 
-A visually hidden polite status region, separate from the visible label, is written to once each time a search settles. It never contains the query. Nothing is announced while typing or while a request is in flight.
+A visually hidden polite status region, separate from the visible label, is written to once each time a search settles. It never contains the query. Nothing is announced while typing or while a request is in flight. A delete from the results (USE-214), from a row or on the item page, empties it, which is not read out, so it never holds a count the count line no longer shows; with more than 50 matched it keeps its words, which stay true.
 
 | When | Announcement |
 |---|---|
@@ -3514,7 +3514,7 @@ For a device whose main pointer is fine and can hover (`(hover: hover) and (poin
 |---|---|---|
 | The row's Delete is pressed | "Cancel" | The sheet's name and description, as on the item page |
 | Closed without deleting: "Cancel", "Close", Escape, a tap on the scrim, Back | The row's Delete. The row closes; with a keyboard it shows open again, because its Delete has keyboard focus | Nothing |
-| Deleted | The link of the row now in its place; if it was the last row, the row above; if none is left, the empty state's heading or the "No matches" heading (tabindex -1, no visible outline) | "Item deleted." once, from the polite status region, also when the line already shows from an earlier delete |
+| Deleted | The link of the row now in its place; if it was the last row, the row above; if none is left, the empty state's heading or the "No matches" heading (tabindex -1, no visible outline) | "Item deleted." once, from the polite status region, also when the line already shows from an earlier delete. Nothing else: in search results, search's own status region is emptied, which is not read out, so it never holds a count the count line no longer shows; with more than 50 matched it keeps its words |
 | A failure, or signed out | Stays on the sheet's "Delete", as on the item page | The message, from the sheet's alert region |
 | Tab out of date | Home's out-of-date notice, with "This item wasn't deleted." | As today |
 | The row left the screen while the sheet was open (a search settled behind it) | The search box | After a delete, "Item deleted." |

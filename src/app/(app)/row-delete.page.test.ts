@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { createElement, type ComponentProps, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { deletedFor, itemPath, resetOpened } from "@/lib/items/opened";
+import { deletedFor, itemPath, noteDeleted, resetOpened } from "@/lib/items/opened";
 import { toListItem, unreadableListItem, type ItemSource, type ListItem } from "@/lib/items/summary";
 import { startSearch, type SearchState } from "@/lib/search/state";
 import type { SearchItem } from "@/lib/search/types";
@@ -89,6 +89,12 @@ function heldFetch() {
         await new Promise((resolve) => setTimeout(resolve, 150));
       });
     },
+    /** Answers the oldest open request, and leaves the page to take it in by itself, as `heard` needs. */
+    release(response: Response) {
+      const next = answers.shift();
+      if (!next) throw new Error("no request is open");
+      next(response);
+    },
   };
 }
 
@@ -106,6 +112,48 @@ const status = () =>
     .map((region) => region.textContent)
     .filter(Boolean)
     .join("|");
+
+/**
+ * What a screen reader is given after `start`, in order: where focus goes,
+ * and each time a status region's text changes to words (a region emptied
+ * says nothing). It runs outside `act`, so React takes each step in its own
+ * time, as in the browser. Inside `act` a delete is one update, and the order
+ * can't be seen (des207's check of becb583). It ends once "Item deleted." is
+ * given and nothing more comes for 200ms.
+ */
+async function heard(start: () => void): Promise<string[]> {
+  const globals = globalThis as Record<string, unknown>;
+  const given: string[] = [];
+  const held = new Map<Element, string>();
+  const regions = () => [...document.querySelectorAll("[role=status]")];
+  for (const region of regions()) held.set(region, region.textContent ?? "");
+  const observer = new MutationObserver(() => {
+    for (const region of regions()) {
+      const text = region.textContent ?? "";
+      if (text === (held.get(region) ?? "")) continue;
+      held.set(region, text);
+      if (text.trim()) given.push(text.trim());
+    }
+  });
+  const focused = (event: FocusEvent) => {
+    const target = event.target as Element;
+    given.push(`focus: ${target.getAttribute("href") ?? target.textContent}`);
+  };
+  const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  observer.observe(document.body, { subtree: true, childList: true, characterData: true });
+  document.addEventListener("focusin", focused);
+  globals.IS_REACT_ACT_ENVIRONMENT = false;
+  try {
+    start();
+    for (let waited = 0; !given.includes("Item deleted.") && waited < 3_000; waited += 10) await pause(10);
+    await pause(200);
+  } finally {
+    globals.IS_REACT_ACT_ENVIRONMENT = true;
+    document.removeEventListener("focusin", focused);
+    observer.disconnect();
+  }
+  return given;
+}
 
 // The page's clock, as the browser stamps its events. Each touch starts well after the last.
 let clock = 10_000;
@@ -376,32 +424,47 @@ describe("after deleting from a row", () => {
     expect(screen.queryByRole("link")).toBeNull();
   });
 
-  it("in search results, drops the count by one without searching again, then shows No matches with its heading focused", async () => {
+  it("in search results, drops the count line by one without searching again, then shows No matches with its heading focused", async () => {
     const user = userEvent.setup();
     const network = heldFetch();
-    // What a screen reader finds in the status regions.
-    const said = () => screen.getAllByRole("status").map((region) => region.textContent?.trim());
-    home([A, B, C], { search: results([A, B]) });
+    home([A, B, C], { search: { ...results([A, B]), announcement: "2 matches" } });
     // The count line.
     expect(screen.getByRole("heading", { name: "2 matches" })).toBeDefined();
     await user.click(deleteOf(A));
     await user.click(screen.getByRole("button", { name: "Delete" }));
     await network.answer(reply({ result: "deleted", owner: OWNER }));
     expect(screen.getByRole("heading", { name: "1 match" })).toBeDefined();
-    // The search's status holds the same count, not the one before the delete.
-    expect(said()).toContain("1 match");
-    expect(said()).not.toContain("2 matches");
+    // Search's status is emptied, so it never holds a count the line no longer shows.
+    expect(status()).toBe("Item deleted.");
     expect(document.activeElement).toBe(linkTo(B));
     await user.click(deleteOf(B));
     await user.click(screen.getByRole("button", { name: "Delete" }));
     await network.answer(reply({ result: "deleted", owner: OWNER }));
     const none = screen.getByRole("heading", { name: "No matches" });
     expect(document.activeElement).toBe(none);
-    expect(said()).toContain("No matches");
-    expect(said()).not.toContain("1 match");
+    expect(status()).toBe("Item deleted.");
     expect(screen.getByText("Item deleted.", { selector: "span" })).toBeDefined();
     // Two deletes, and nothing else was asked of the server.
     expect(network.stub).toHaveBeenCalledTimes(2);
+  });
+
+  it("in search results, is heard as the row now in focus and then Item deleted., never a count, in the order the browser runs it", async () => {
+    const user = userEvent.setup();
+    const network = heldFetch();
+    home([A, B, C], { search: { ...results([A, B]), announcement: "2 matches" } });
+    await user.click(deleteOf(A));
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+    expect(await heard(() => network.release(reply({ result: "deleted", owner: OWNER })))).toEqual([`focus: ${itemPath(B.id)}`, "Item deleted."]);
+    // The last match: the focused heading says "No matches", and only it does.
+    await user.click(deleteOf(B));
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+    expect(await heard(() => network.release(reply({ result: "deleted", owner: OWNER })))).toEqual(["focus: No matches", "Item deleted."]);
+  });
+
+  it("back in search results after a delete on the item page, is heard as Item deleted. alone, never a count", async () => {
+    noteDeleted(OWNER, A.id, "announce");
+    expect(await heard(() => home([A, B, C], { search: { ...results([A, B]), announcement: "2 matches" } }))).toEqual(["Item deleted."]);
+    expect(screen.getByRole("heading", { name: "1 match" })).toBeDefined();
   });
 });
 

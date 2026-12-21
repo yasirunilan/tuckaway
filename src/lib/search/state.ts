@@ -171,11 +171,14 @@ export function searchReducer(now: SearchState, action: SearchAction): SearchSta
       return { ...now, text: "", view: { kind: "recent" }, pending: null, searching: false, announcement: announce(now.announcement, CLEARED) };
     }
     case "drawn": {
-      // What screen readers find holds the count the count line shows. The
-      // best 50 say no count, and results since replaced are not on screen.
+      // A delete is heard as "Item deleted." alone, as on home. A new count
+      // would be read out before it, so the status is emptied instead, which
+      // is not read out, and never holds a count the count line no longer
+      // shows. The best 50 stay true, and results since replaced are not on
+      // screen. The next search that settles fills it as usual.
       if (now.view.kind !== "results" || now.view.items !== action.results || now.view.more) return now;
-      const say = action.count === 0 ? "No matches" : matches(action.count);
-      return say === now.announcement.trim() ? now : { ...now, announcement: say };
+      if (action.count === now.view.items.length || now.announcement === "") return now;
+      return { ...now, announcement: "" };
     }
   }
 }
