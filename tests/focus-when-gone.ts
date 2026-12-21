@@ -6,6 +6,10 @@
 // by the end of that task; a passive effect or a timer has not. Inside `act`
 // all of them run before it returns, so this runs the change outside it.
 
+// The real timer, kept before a test can fake it: the waits here are for
+// React's own tasks, which run on real time whatever the test's clock does.
+const { setTimeout: realSetTimeout } = globalThis;
+
 /**
  * Runs `change` outside `act` and gives back the element that had focus once
  * `control` was gone. Mutation records come in a microtask, so after the task
@@ -23,12 +27,12 @@ export async function focusWhenGone(control: Element, change: () => void): Promi
         if (!control.isConnected) resolve(document.activeElement);
       });
       observer.observe(document, { childList: true, subtree: true });
-      setTimeout(() => reject(new Error("The control was never taken away.")), 2000);
+      realSetTimeout(() => reject(new Error("The control was never taken away.")), 2000);
     });
     change();
     const focused = await gone;
     // React's passive effects, and what they set off, run before `act` is back.
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await new Promise((resolve) => realSetTimeout(resolve, 50));
     return focused;
   } finally {
     observer?.disconnect();

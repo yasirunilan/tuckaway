@@ -9,6 +9,7 @@ import type { ItemDetail } from "@/lib/items/detail";
 import { resetOpened, seenFor } from "@/lib/items/opened";
 import { allowanceTime } from "@/lib/limits/data-budget-words";
 
+import { focusWhenGone } from "../../../../../tests/focus-when-gone";
 import { SaveProvider } from "../../save-provider";
 import { ItemScreen } from "./item-view";
 
@@ -55,6 +56,8 @@ function detail(change: Partial<ItemDetail> = {}): ItemDetail {
 }
 
 const reply = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+/** Turned away for the day (USE-116). */
+const dayLimit = () => Response.json({ error: "slow_down", message: "m", retryAfter: 40_000 }, { status: 429, headers: { "retry-after": "40000" } });
 
 /** A fetch whose answers the test gives, one request at a time. */
 function heldFetch() {
@@ -71,6 +74,13 @@ function heldFetch() {
         next(response);
         await vi.advanceTimersByTimeAsync(SHOWN_MS);
       });
+    },
+    /** The same outside `act`, for `focusWhenGone`. */
+    release(response: Response) {
+      const next = answers.shift();
+      if (!next) throw new Error("no request is open");
+      next(response);
+      vi.advanceTimersByTime(SHOWN_MS);
     },
   };
 }
@@ -145,6 +155,15 @@ describe('"Check now" on a pending item', () => {
     expect(button.isConnected).toBe(false);
     expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
     expect(status.textContent).toBe("Ready");
+  });
+
+  it("turned away for the day: Check now is gone, and focus is on the day's line from the task that took it away", async () => {
+    const { network, button } = await pressCheckNow();
+    const focused = await focusWhenGone(button, () => network.release(dayLimit()));
+    expect(button.isConnected).toBe(false);
+    const line = screen.getByText(/^You've reached today's limit for loading items\. It works again from /).closest("p");
+    expect(focused).toBe(line);
+    expect(document.activeElement).toBe(line);
   });
 
   it("failed: Check now is gone, and focus is on Try again", async () => {
@@ -266,21 +285,22 @@ describe('"Show all" on text with more to load', () => {
   });
 
   // USE-116: turned away for the day, the button goes, and focus goes to the line that says why.
-  it("moves focus to the day's line when too many requests take the button away", async () => {
+  it("moves focus to the day's line in the task that takes the button away, when too many requests do", async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     const network = heldFetch();
     draw(detail({ kind: "link", status: "ready", url: "https://example.com/", text: { start: START, more: true } }));
     const button = screen.getByRole("button", { name: "Show all of the text from the page" });
     button.focus();
     await user.keyboard("{Enter}");
-    await network.answer(Response.json({ error: "slow_down", message: "m", retryAfter: 40_000 }, { status: 429, headers: { "retry-after": "40000" } }));
+    const focused = await focusWhenGone(button, () => network.release(dayLimit()));
     expect(button.isConnected).toBe(false);
     const line = screen.getByText(/^You've reached today's limit for loading items\. It works again from /);
+    expect(focused).toBe(line.closest("p"));
     expect(document.activeElement).toBe(line.closest("p"));
     expect(line.closest("p")?.getAttribute("tabindex")).toBe("-1");
   });
 
-  it("moves focus to the day's line when the picture's Try again is taken away (fix round 2)", async () => {
+  it("moves focus to the day's line in the task that takes the picture's Try again away (fix round 2)", async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     const network = heldFetch();
     // The simulated page loads no picture, so it has failed before the page's
@@ -290,9 +310,10 @@ describe('"Show all" on text with more to load', () => {
     const again = screen.getByRole("button", { name: "Try again to show the image" });
     again.focus();
     await user.keyboard("{Enter}");
-    await network.answer(Response.json({ error: "slow_down", message: "m", retryAfter: 40_000 }, { status: 429, headers: { "retry-after": "40000" } }));
+    const focused = await focusWhenGone(again, () => network.release(dayLimit()));
     expect(again.isConnected).toBe(false);
     const line = screen.getByText(/^You've reached today's limit for loading images\. It works again from /).closest("p");
+    expect(focused).toBe(line);
     expect(document.activeElement).toBe(line);
   });
 

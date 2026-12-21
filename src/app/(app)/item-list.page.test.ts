@@ -43,6 +43,7 @@ const pageOf = (ns: number[], nextCursor: string | null): ItemsPage => ({ items:
 
 const FAILED = () => new Response(null, { status: 500 });
 const SIGNED_OUT = () => new Response(null, { status: 401 });
+const DAY = () => Response.json({ error: "slow_down" }, { status: 429, headers: { "retry-after": "3600" } });
 const MINUTE = () => Response.json({ error: "slow_down" }, { status: 429, headers: { "retry-after": "60" } });
 const PAGE = (ns: number[], nextCursor: string | null) => () => Response.json({ ...pageOf(ns, nextCursor), owner: OWNER });
 
@@ -254,6 +255,15 @@ describe("home's Show more, when its answer takes it away", () => {
     expect(focused).toBe(signIn);
     expect(document.activeElement).toBe(signIn);
     expect(shownLines().map((line) => line.textContent)).toEqual(["You've been signed out. Sign in again to see more."]);
+  });
+
+  it("moves focus to the day's line in the task that takes it away, when the answer is a slow-down for the day", async () => {
+    const { network, more } = await pressed(DAY);
+    const focused = await focusWhenGone(more, network.release);
+    const day = shownLines();
+    expect(day.map((line) => line.textContent)).toEqual([expect.stringMatching(/^You've reached today's limit for loading items\./)]);
+    expect(focused).toBe(day[0]);
+    expect(document.activeElement).toBe(day[0]);
   });
 
   it.each([
