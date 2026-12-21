@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { readSessionBusy, SESSION_BUSY, sessionBusyActionResponse, sessionBusyResponse } from "./session-busy";
+import { isSessionBusyError, readSessionBusy, SESSION_BUSY, sessionBusyActionResponse, sessionBusyResponse } from "./session-busy";
 
 // USE-162: the busy answer, and how the browser tells it apart from a plain
 // 503 (still "the server failed") and from `slow_down` (a 429).
@@ -50,5 +50,20 @@ describe("readSessionBusy", () => {
     ["a 401", Response.json({ error: "unauthorized" }, { status: 401 })],
   ])("is null for %s", async (_name, response) => {
     expect(await readSessionBusy(response)).toBeNull();
+  });
+});
+
+// USE-226: Next.js's action client rejects a call whose answer is 400 or more
+// and exactly text/plain with `new Error(<the body>)` (server-action-reducer,
+// Next.js 16.5.3). The built test pins that part.
+describe("isSessionBusyError", () => {
+  it("is true only for the error the action client makes from the busy answer", async () => {
+    expect(isSessionBusyError(new Error(await sessionBusyActionResponse().text()))).toBe(true);
+    expect(isSessionBusyError(new Error("An unexpected response was received from the server."))).toBe(false);
+    expect(isSessionBusyError(new Error("session_busy "))).toBe(false);
+    expect(isSessionBusyError(new TypeError("Failed to fetch"))).toBe(false);
+    expect(isSessionBusyError("session_busy")).toBe(false);
+    expect(isSessionBusyError({ message: "session_busy" })).toBe(false);
+    expect(isSessionBusyError(undefined)).toBe(false);
   });
 });

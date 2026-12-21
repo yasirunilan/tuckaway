@@ -4,6 +4,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent
 
 import { Button, FOCUS, TEXT_LINK } from "@/components/button";
 import { CloseIcon, ErrorIcon, PadlockIcon, PencilIcon } from "@/components/icons";
+import { BUSY_EDIT_TEXT } from "@/lib/auth/busy-words";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import {
   addTyped,
@@ -21,6 +22,8 @@ import {
 } from "@/lib/items/correct-state";
 import type { ItemDetail } from "@/lib/items/detail";
 import { correctItem, type Fetcher } from "@/lib/items/detail-client";
+
+import { BusyLine } from "../../busy-line";
 
 // "Edit title and tags" under the item page's header, and its sheet (USE-50,
 // docs/DESIGN.md "Correcting an item's title and tags"). The rules are in
@@ -41,7 +44,7 @@ const FIELD = "w-full rounded-control bg-surface text-body text-foreground";
 const FIELD_BORDER = "border border-border-strong px-[16px] outline-none focus:border-2 focus:border-accent focus:px-[15px]";
 const FIELD_ERROR = "border-2 border-danger px-[15px] outline-accent focus:outline-2 focus:outline-offset-2";
 
-const PROBLEM_TEXT: Record<Exclude<SaveProblem, "signed_out">, string> = {
+const PROBLEM_TEXT: Record<Exclude<SaveProblem, "signed_out" | "session_busy">, string> = {
   failed: "Couldn't save your changes. Check your connection and try again.",
   server_error: "Couldn't save your changes. Something went wrong on our side. Try again.",
   refused: "Couldn't save these changes. The item may have changed while you were editing. Cancel, then edit it again.",
@@ -184,8 +187,12 @@ export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChange
         onGone();
         return;
       case "signed_out":
-        setSheet((now) => (now ? saveFailed(now, "signed_out") : now));
+      case "session_busy": {
+        // Nothing was saved, and the read after it is not made: busy would meet it too (USE-226).
+        const problem = answer.result;
+        setSheet((now) => (now ? saveFailed(now, problem) : now));
         return;
+      }
       default:
         // The page behind shows what the read found; the sheet keeps the list it opened with.
         if (answer.item) onItem(answer.item);
@@ -381,6 +388,8 @@ export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChange
                       Sign in again
                     </a>
                   </>
+                ) : sheet.problem === "session_busy" ? (
+                  <BusyLine>{BUSY_EDIT_TEXT}</BusyLine>
                 ) : sheet.problem ? (
                   <ErrorLine>{PROBLEM_TEXT[sheet.problem]}</ErrorLine>
                 ) : null}

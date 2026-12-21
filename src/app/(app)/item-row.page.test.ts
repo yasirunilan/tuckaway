@@ -2,6 +2,8 @@ import { act, render, screen } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { observe, requestSent, resetSpell } from "@/lib/auth/busy-spell";
+import { sessionBusyResponse } from "@/lib/auth/session-busy";
 import { itemPath, noteDeleted, noteOpened, resetOpened } from "@/lib/items/opened";
 import { toListItem, type ListItem } from "@/lib/items/summary";
 
@@ -144,5 +146,85 @@ describe("a thumbnail that failed before the page's script ran", () => {
       completeSpy.mockRestore();
       widthSpy.mockRestore();
     }
+  });
+});
+
+// USE-226, docs/DESIGN.md "Tuckaway is busy in the other places", section 4:
+// a failed picture doesn't say why, so each failed thumbnail tries once more
+// at the first answer that isn't busy to a request sent after it failed. The
+// answers are the page's own, as busy-spell.ts takes them in.
+describe("a thumbnail that failed, when a busy spell ends", () => {
+  const ROUTE = "/api/items/eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee/image";
+  const PICTURE = toListItem(
+    { id: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", kind: "image", status: "ready", sourceUrl: null, note: null, skipAi: false, createdAt: "2026-12-05T11:00:00+00:00", title: "A made-up picture" },
+    ROUTE,
+  );
+  const pictures = () => document.querySelectorAll("main li img");
+  /** As the browser hands back an answer from this app's own address, or another's. */
+  const from = (response: Response, type: ResponseType = "basic") => Object.defineProperty(response, "type", { value: type });
+  const clear = () => from(new Response("{}", { status: 200 }));
+  const busy = () => from(sessionBusyResponse());
+  const answer = (response: Response, request = requestSent()) =>
+    act(() => {
+      observe(request, response);
+    });
+  const failAgain = () => act(async () => void pictures()[0].dispatchEvent(new Event("error")));
+
+  beforeEach(() => {
+    resetSpell();
+  });
+
+  it("draws its picture again, still lazy, at the first answer that isn't busy to a request sent after it failed", async () => {
+    const early = requestSent();
+    // The simulated page loads no picture: it fails as the page is drawn.
+    await showHome(home([PICTURE]));
+    expect(pictures()).toHaveLength(0);
+    await answer(busy());
+    expect(pictures()).toHaveLength(0);
+    // Sent before it failed: no news of now.
+    await answer(clear(), early);
+    expect(pictures()).toHaveLength(0);
+    // Another address's answer says nothing about the session.
+    await answer(from(new Response("{}"), "cors"));
+    expect(pictures()).toHaveLength(0);
+    await answer(clear());
+    expect(pictures()).toHaveLength(1);
+    expect(pictures()[0].getAttribute("src")).toBe(ROUTE);
+    expect(pictures()[0].getAttribute("loading")).toBe("lazy");
+  });
+
+  it("gets that one try after any failure, busy or not, as with a missing file", async () => {
+    await showHome(home([PICTURE]));
+    await answer(from(Response.json({ error: "unavailable" }, { status: 503 })));
+    expect(pictures()).toHaveLength(1);
+  });
+
+  it("keeps its placeholder after failing that try until a later request is answered busy and one after it isn't, so nothing loops", async () => {
+    await showHome(home([PICTURE]));
+    await answer(clear());
+    expect(pictures()).toHaveLength(1);
+    await failAgain();
+    expect(pictures()).toHaveLength(0);
+    await answer(clear());
+    await answer(clear());
+    expect(pictures()).toHaveLength(0);
+    await answer(busy());
+    expect(pictures()).toHaveLength(0);
+    await answer(clear());
+    expect(pictures()).toHaveLength(1);
+    // The next spell doesn't take it away again.
+    await answer(busy());
+    expect(pictures()).toHaveLength(1);
+  });
+
+  it("doesn't try again for a spell seen only before its one more try failed", async () => {
+    await showHome(home([PICTURE]));
+    const seen = requestSent();
+    await answer(clear());
+    await failAgain();
+    // A busy answer to a request sent before that failure, come late.
+    await answer(busy(), seen);
+    await answer(clear());
+    expect(pictures()).toHaveLength(0);
   });
 });

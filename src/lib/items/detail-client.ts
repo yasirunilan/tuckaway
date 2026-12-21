@@ -1,4 +1,5 @@
 import { PAGE_ACCOUNT_HEADER } from "@/lib/auth/page-account";
+import { readSessionBusy } from "@/lib/auth/session-busy";
 import { parseDataBudgetReply } from "@/lib/limits/data-budget";
 import { readSlowDown, type SlowDown } from "@/lib/limits/slow-down";
 
@@ -24,11 +25,13 @@ const TIMEOUT_MS = 15_000;
  * - `account_changed`: the session now belongs to another account than the
  *   page was drawn for. Nothing from the reply is kept.
  * - `not_found`: there is no such item for this account (any more).
+ * - `session_busy`: Tuckaway is busy (USE-162, USE-226). The proxy answered
+ *   before any of the app ran, so nothing was read, written or sent.
  * - `failed`: no usable answer.
  */
-export type Refusal = "signed_out" | "account_changed" | "not_found" | "failed";
+export type Refusal = "signed_out" | "account_changed" | "not_found" | "session_busy" | "failed";
 
-const REFUSALS: readonly string[] = ["signed_out", "account_changed", "not_found", "failed"];
+const REFUSALS: readonly string[] = ["signed_out", "account_changed", "not_found", "session_busy", "failed"];
 
 /**
  * The item page's data turned away for the account's request limits
@@ -172,6 +175,7 @@ async function ask<Own extends string = never>(
     if (response.status === 404) return "not_found";
     const slowDown = await readSlowDown(response, Date.now());
     if (slowDown) return { slowDown };
+    if (await readSessionBusy(response)) return "session_busy";
     if (response.status === 409 || response.status === 429) {
       const refusal = (await response.json().catch(() => null)) as { error?: unknown } | null;
       if (response.status === 409 && refusal?.error === "account_changed") return "account_changed";
@@ -248,6 +252,7 @@ export async function checkImage(fetcher: Fetcher, id: string, owner: string): P
     }
     const slowDown = await readSlowDown(response, Date.now());
     if (slowDown) return { slowDown };
+    if (await readSessionBusy(response)) return "session_busy";
     if (response.status === 429) {
       const allowance = parseDataBudgetReply(await response.json().catch(() => null));
       return allowance ? { allowanceResetsAt: allowance.resetsAt } : "failed";
@@ -334,7 +339,7 @@ export async function deleteItem(fetcher: Fetcher, id: string, owner: string): P
 export type CorrectionResult =
   | { result: "saved"; item: ItemDetail }
   | { result: "refused" | "failed" | "server_error"; item: ItemDetail | null }
-  | { result: "signed_out" | "account_changed" | "not_found" };
+  | { result: "signed_out" | "account_changed" | "not_found" | "session_busy" };
 
 /**
  * Save the owner's title and tags. The page reads the item once after a
@@ -344,7 +349,8 @@ export type CorrectionResult =
  */
 export async function correctItem(fetcher: Fetcher, id: string, owner: string, change: Correction): Promise<CorrectionResult> {
   const reply = await ask<"refused" | "server_error">(fetcher, "PATCH", id, "", owner, ["refused", "server_error"], JSON.stringify(change));
-  if (reply === "signed_out" || reply === "account_changed" || reply === "not_found") return { result: reply };
+  // Busy is answered before anything runs, so nothing was stored, and the read after it would only meet busy again.
+  if (reply === "signed_out" || reply === "account_changed" || reply === "not_found" || reply === "session_busy") return { result: reply };
   if (typeof reply !== "string" && !isSlowed(reply)) {
     const item = toDetail(reply.body.item);
     if (reply.body.result === "saved" && item && item.id === id) return { result: "saved", item };

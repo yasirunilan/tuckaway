@@ -1,5 +1,7 @@
+import { BUSY_BOTH_CODES_TEXT, BUSY_SEND_CODE_TEXT } from "@/lib/auth/busy-words";
 import { PAGE_ACCOUNT_HEADER, SESSION_CHECK_PATH } from "@/lib/auth/page-account";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
+import { isSessionBusyError, readSessionBusy } from "@/lib/auth/session-busy";
 import { CODE_FORMAT_MESSAGE, emailSchema, RESEND_WAIT_SECONDS } from "@/lib/auth/sign-in-state";
 import { supabaseEnv } from "@/lib/supabase/env";
 
@@ -95,10 +97,12 @@ export function codeParagraph(authenticator: boolean): { before: string; after: 
 export const WARNING_LINE = "This can't be undone.";
 
 /** The answers to "Email me a code" that stay on the first view. */
-export type SendProblem = "busy" | "offline" | "server_error" | "signed_out";
+/** `busy`: the sign-in service's limit. `session_busy`: Tuckaway is busy (USE-226), so nothing was sent. */
+export type SendProblem = "busy" | "session_busy" | "offline" | "server_error" | "signed_out";
 
 export const SEND_PROBLEM_TEXT: Record<SendProblem, string> = {
   busy: "Couldn't send a code right now. Nothing was deleted. Wait a few minutes, then try again.",
+  session_busy: BUSY_SEND_CODE_TEXT,
   offline: "Couldn't send a code. Nothing was deleted. Check your connection and try again.",
   server_error: "Couldn't send a code. Nothing was deleted. Something went wrong on our side. Try again.",
   signed_out: "You've been signed out, so nothing was deleted. Sign in again to continue.",
@@ -177,7 +181,8 @@ export function emailMeLabel(secondsLeft: number): string {
 // usable answer
 // ---------------------------------------------------------------------------
 
-export type SessionCheck = "live" | "signed_out" | "account_changed" | "failed" | "offline";
+/** `session_busy`: the check met Tuckaway busy (USE-226), so it says nothing about the session. */
+export type SessionCheck = "live" | "signed_out" | "account_changed" | "session_busy" | "failed" | "offline";
 
 /** What the session check says of this tab's account. Never throws. */
 export async function checkSession(fetcher: Fetcher, owner: string): Promise<SessionCheck> {
@@ -190,6 +195,7 @@ export async function checkSession(fetcher: Fetcher, owner: string): Promise<Ses
     if (response.ok) return "live";
     if (response.status === 401) return "signed_out";
     if (response.status === 409) return "account_changed";
+    if (await readSessionBusy(response)) return "session_busy";
     return "failed";
   } catch {
     return "offline";
@@ -240,7 +246,7 @@ export async function sendDeleteCode(
 ): Promise<SendAnswer> {
   const session = await checkSession(fetcher, owner);
   if (session === "signed_out" || session === "account_changed") return { sent: false, problem: session };
-  if (session === "offline") return { sent: false, problem: "offline" };
+  if (session === "offline" || session === "session_busy") return { sent: false, problem: session };
   if (session === "failed") return { sent: false, problem: "server_error" };
   const address = emailSchema.safeParse(email);
   if (!address.success) return { sent: false, problem: "server_error" };
@@ -302,6 +308,8 @@ export type RunDeleteDeps = {
   call(): Promise<DeleteAccountResult>;
   /** The session check, asked once after a call with no usable answer. */
   check(): Promise<SessionCheck>;
+  /** Whether the call sent an app code as well as the email code: the busy answer then goes in the app code's place (B33). */
+  withAppCode: boolean;
   /** "Sign out"'s marker for this device's import records. */
   markSignedOut(now: number): void;
   clearImportRecords(): Promise<void>;
@@ -324,13 +332,19 @@ export type RunDeleteDeps = {
  *   lost, so the session check is asked once. Still signed in: nothing was
  *   deleted. Signed out: this device is cleared as after a deletion, and
  *   sign-in loads with the line that says it may have been. Not known: the
- *   page says so.
+ *   page says so, also when the session check meets busy.
+ * - Busy (USE-226, arch194's answer): the proxy answered the call itself
+ *   before any of the app ran, so no code was checked, used or spent and
+ *   nothing was deleted. Known for certain, so the session check is not
+ *   asked. The code field's busy notice, word for word, or with both codes
+ *   B33 in the app code's place, which keeps the email code.
  */
 export async function runDeleteAccount(deps: RunDeleteDeps): Promise<DeleteOutcome> {
   let result: DeleteAccountResult;
   try {
     result = await deps.call();
-  } catch {
+  } catch (error) {
+    if (isSessionBusyError(error)) return deps.withAppCode ? { place: "app_code", kind: "notice", text: BUSY_BOTH_CODES_TEXT } : { place: "code", kind: "notice", text: BUSY_TEXT };
     const now = await deps.check();
     if (now === "live") return { place: "area", text: OFFLINE_TEXT };
     if (now === "account_changed") return "account_changed";

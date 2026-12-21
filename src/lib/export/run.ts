@@ -80,7 +80,8 @@ type Running = { plan: ExportPlan; withImages: boolean; part: number; sent: Sent
 export type ExportState =
   | { phase: "counting" }
   /** `slow_down`: the plan was turned away for the account's request limits (USE-116). */
-  | { phase: "count_failed"; reason: "server" | "network" }
+  /** `session_busy`: Tuckaway is busy (USE-226). Counting never tries again by itself: "Try again" does. */
+  | { phase: "count_failed"; reason: "server" | "network" | "session_busy" }
   | { phase: "count_failed"; reason: "slow_down"; slowDown: SlowDown }
   | { phase: "empty" }
   | { phase: "too_large" }
@@ -533,7 +534,7 @@ export function createExportRun(deps: RunDeps): ExportRun {
         if (result.error === "account_changed") return set({ phase: "account_changed" });
         if (result.error === "too_large") return set({ phase: "too_large" });
         if (result.error === "slow_down") return set({ phase: "count_failed", reason: "slow_down", slowDown: result.slowDown });
-        return set({ phase: "count_failed", reason: result.error === "network" ? "network" : "server" });
+        return set({ phase: "count_failed", reason: result.error === "network" || result.error === "session_busy" ? result.error : "server" });
       }
       set(result.value.items === 0 ? { phase: "empty" } : { phase: "ready", plan: result.value });
     });

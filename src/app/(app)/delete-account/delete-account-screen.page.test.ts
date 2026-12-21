@@ -4,7 +4,9 @@ import { createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BACKUPS_LINE, pageParagraph, REVIEW_ACCOUNT_LINE, REVIEW_ACCOUNT_TEXT, type DeleteAccountResult } from "@/lib/account/delete-state";
+import { BUSY_BOTH_CODES_TEXT, BUSY_SEND_CODE_TEXT } from "@/lib/auth/busy-words";
 import { CHECK_WAITING_MESSAGE, DELETE_CHECK_UNAVAILABLE_MESSAGE, DELETE_CHECK_UNFINISHED_MESSAGE } from "@/lib/auth/check-answers";
+import { sessionBusyResponse } from "@/lib/auth/session-busy";
 import { INITIAL_SAVE_STATE } from "@/lib/save/state";
 
 import { installFakeTurnstile } from "../../../../tests/fake-turnstile";
@@ -171,6 +173,24 @@ describe("the first view", () => {
     await user.click(screen.getByRole("button", { name: "Email me a code" }));
     expect((await screen.findByRole("alert")).textContent).toContain(words);
     expect(sent).toEqual(["/api/session"]);
+  });
+
+  // USE-226, B32: the session check met busy, so no code was sent. A plain 503 keeps today's words.
+  it("Email me a code while busy: B32 in the page's error area, as a notice, and sends no code", async () => {
+    sessionReply = () => sessionBusyResponse();
+    const user = userEvent.setup();
+    page();
+    await user.click(screen.getByRole("button", { name: "Email me a code" }));
+    const line = (await screen.findByText(BUSY_SEND_CODE_TEXT)).closest("p")!;
+    expect(line.closest('[role="alert"]')).not.toBeNull();
+    expect(line.className).toContain("text-pending");
+    expect(line.className).not.toContain("text-danger");
+    expect(sent).toEqual(["/api/session"]);
+
+    sessionReply = () => Response.json({ error: "unavailable" }, { status: 503 });
+    await user.click(screen.getByRole("button", { name: "Email me a code" }));
+    await vi.waitFor(() => expect(screen.queryByText(BUSY_SEND_CODE_TEXT)).toBeNull());
+    expect(screen.getByRole("alert").textContent).toContain("Couldn't send a code. Nothing was deleted. Something went wrong on our side. Try again.");
   });
 
   it("offers Sign in again that comes back here, when signed out", async () => {
@@ -342,6 +362,49 @@ describe("the code view", () => {
     // Selected, so the next app code replaces it.
     expect(app.selectionStart).toBe(0);
     expect(app.selectionEnd).toBe(6);
+  });
+
+  // USE-226, section 3 of "Tuckaway is busy in the other places": the proxy
+  // answered the delete action busy, which Next.js's action client rejects
+  // with Error("session_busy"). Nothing was checked, so nothing is emptied
+  // and the session check is not asked.
+  it("busy with the email code: the code field's busy notice, word for word, the code kept, and focus on Delete account", async () => {
+    mocks.deleteAccount.mockRejectedValue(new Error("session_busy"));
+    const user = await toCodeView();
+    await user.type(screen.getByLabelText("10-digit code"), CODE);
+    const asked = sent.length;
+    await user.click(screen.getByRole("button", { name: "Delete account" }));
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Sign-in is busy right now, so your code wasn't checked. Your account wasn't deleted. Wait a few minutes, then try the same code again."));
+    expect(screen.getByLabelText<HTMLInputElement>("10-digit code").value).toBe(CODE);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Delete account" }));
+    expect(sent.length).toBe(asked);
+    expect(document.body.textContent).not.toContain("it isn't known whether your account was deleted");
+  });
+
+  it("busy with both codes: B33 in the app code's notice, the email code kept, and focus on the app code, selected", async () => {
+    mocks.deleteAccount.mockRejectedValue(new Error("session_busy"));
+    const user = await toCodeView(userEvent.setup(), { authenticator: true });
+    await user.type(screen.getByLabelText("10-digit code"), CODE);
+    await user.type(screen.getByLabelText("6-digit code from your authenticator app"), "123456");
+    const asked = sent.length;
+    await user.click(screen.getByRole("button", { name: "Delete account" }));
+    await vi.waitFor(() => expect(document.body.textContent).toContain(BUSY_BOTH_CODES_TEXT));
+    expect(screen.getByLabelText<HTMLInputElement>("10-digit code").value).toBe(CODE);
+    const app = screen.getByLabelText<HTMLInputElement>("6-digit code from your authenticator app");
+    expect(document.activeElement).toBe(app);
+    expect(app.selectionStart).toBe(0);
+    expect(app.selectionEnd).toBe(6);
+    expect(app.getAttribute("aria-invalid")).not.toBe("true");
+    expect(sent.length).toBe(asked);
+  });
+
+  it("another failure whose session check meets busy: it isn't known, word for word", async () => {
+    mocks.deleteAccount.mockRejectedValue(new Error("An unexpected response was received from the server."));
+    const user = await toCodeView();
+    sessionReply = () => sessionBusyResponse();
+    await user.type(screen.getByLabelText("10-digit code"), CODE);
+    await user.click(screen.getByRole("button", { name: "Delete account" }));
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Couldn't reach Tuckaway, so it isn't known whether your account was deleted."));
   });
 
   it("puts the error area 12px above the buttons, and keeps 24px with none", async () => {

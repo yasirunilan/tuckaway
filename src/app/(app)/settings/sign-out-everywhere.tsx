@@ -5,6 +5,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent
 import { Button, FOCUS, TEXT_LINK } from "@/components/button";
 import { ClockIcon, CloseIcon, KeyIcon, PhoneIcon, UploadIcon } from "@/components/icons";
 import { signOutEverywhere } from "@/lib/auth/actions";
+import { BUSY_SIGN_OUT_EVERYWHERE_TEXT } from "@/lib/auth/busy-words";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import {
   AUTHENTICATOR_LINE,
@@ -23,6 +24,7 @@ import { clearAllImportRecords } from "@/lib/import/manifest";
 import { markSignedOut } from "@/lib/import/writer";
 import { explainFailure } from "@/lib/tokens/call";
 
+import { BusyLine } from "../busy-line";
 import { ErrorLine } from "./messages";
 
 // "Sign out everywhere", in the settings page's Account section, and its one
@@ -250,6 +252,8 @@ export function SignOutEverywhere({ owner, activeTokens, importOnDevice, authent
                       Sign in again
                     </a>
                   </>
+                ) : problem === "session_busy" ? (
+                  <BusyLine>{BUSY_SIGN_OUT_EVERYWHERE_TEXT}</BusyLine>
                 ) : problem ? (
                   <ErrorLine>{PROBLEM_TEXT[problem]}</ErrorLine>
                 ) : null}

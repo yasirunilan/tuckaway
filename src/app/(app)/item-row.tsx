@@ -19,6 +19,7 @@ import {
   withSeen,
   type SeenRow,
 } from "@/lib/items/opened";
+import { clearSeqNow, endedSeqNow, lastSent, subscribeSpell } from "@/lib/auth/busy-spell";
 import { rowView, UNREADABLE_TITLE, type ListItem } from "@/lib/items/summary";
 import { midSentence, relativeTime } from "@/lib/items/time";
 
@@ -157,8 +158,26 @@ export function DeletedLine({ owner, className }: { owner: string; className: st
 
 const KIND_ICON = { link: LinkIcon, image: ImageIcon, note: NoteIcon } as const;
 
+/**
+ * A thumbnail that failed (USE-226): `at`, the requests sent before it
+ * failed; `tried`, whether that was its one more try.
+ */
+type Failed = { at: number; tried: boolean };
+const failedNow = (was: Failed | null): Failed => ({ at: lastSent(), tried: was !== null });
+// A thumbnail that hasn't failed doesn't listen, so an answer redraws only the failed ones.
+const none = () => 0;
+const notListening = () => () => {};
+
 function Thumbnail({ item }: { item: ListItem }) {
-  const [broken, setBroken] = useState(false);
+  const [failed, setFailed] = useState<Failed | null>(null);
+  // A failed picture doesn't say why, so each one tries once more at the
+  // first answer that isn't busy to a request sent after it failed, still
+  // lazily, and never on a timer (docs/DESIGN.md "Tuckaway is busy in the
+  // other places", section 4). One that fails that try too waits until a
+  // later request is answered busy and a request after that isn't, so
+  // nothing loops.
+  const passed = useSyncExternalStore(failed ? subscribeSpell : notListening, failed === null ? none : failed.tried ? endedSeqNow : clearSeqNow, none);
+  const broken = failed !== null && passed <= failed.at;
   const image = useRef<HTMLImageElement>(null);
   // While the image allowance is reached (USE-166), a picture's placeholder
   // reads "on hold", not "missing". The picture is still asked for, and one
@@ -174,7 +193,7 @@ function Thumbnail({ item }: { item: ListItem }) {
     // would show instead of the placeholder. A lazy picture not yet asked for
     // is not `complete`, and is left to its own events.
     const element = image.current;
-    if (element?.complete && element.naturalWidth === 0) setBroken(true);
+    if (element?.complete && element.naturalWidth === 0) setFailed(failedNow);
   }, []);
 
   return (
@@ -193,7 +212,7 @@ function Thumbnail({ item }: { item: ListItem }) {
           loading="lazy"
           decoding="async"
           referrerPolicy="no-referrer"
-          onError={() => setBroken(true)}
+          onError={() => setFailed(failedNow)}
           className="absolute inset-0 size-full object-cover"
         />
       ) : null}

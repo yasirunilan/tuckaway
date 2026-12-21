@@ -5,6 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, 
 import { Button, FOCUS } from "@/components/button";
 import { BlockedIcon, InfoIcon, PlusIcon } from "@/components/icons";
 import { hasPolicyLink, NO_POLICY_LINKS, PolicyLinksLine } from "@/components/policy-link";
+import { BUSY_TOKENS_TEXT } from "@/lib/auth/busy-words";
 import { SIGN_OUT_PATH } from "@/lib/auth/routes";
 import { initialSecondStepScreen, secondStepReducer, type SecondStepScreen } from "@/lib/auth/second-step-screen";
 import type { SecondStepStatus } from "@/lib/auth/second-step-state";
@@ -39,6 +40,7 @@ import { LimitsLoading, LimitsSection } from "./limits-section";
 import { StaleNotice } from "../item-list";
 import { MetaPart } from "../item-row";
 import { ReviewAccountLine } from "../review-account-line";
+import { BusyLine } from "../busy-line";
 import { useSave } from "../save-provider";
 import { ErrorLine, SignedOut } from "./messages";
 import { NewItems, NewItemsHeading, SettingRowLoading } from "./new-items";
@@ -388,7 +390,7 @@ function Settings({
       return;
     }
     if (changed(result.error)) return;
-    const errors: Record<string, CreateError> = { invalid_label: labelProblem(label) ?? "invalid", too_many_tokens: "too_many", signed_out: "signed_out", review_account: "review_account" };
+    const errors: Record<string, CreateError> = { invalid_label: labelProblem(label) ?? "invalid", too_many_tokens: "too_many", signed_out: "signed_out", review_account: "review_account", session_busy: "session_busy" };
     act({ type: "create_failed", request, error: errors[result.error] ?? "failed" });
   }
 
@@ -398,7 +400,7 @@ function Settings({
     if (result.ok) return act({ type: "revoked", id, at: new Date().toISOString() });
     if (changed(result.error)) return;
     if (result.error === "not_found") return act({ type: "revoke_gone", id });
-    act({ type: "revoke_failed", error: result.error === "signed_out" ? "signed_out" : "failed" });
+    act({ type: "revoke_failed", error: result.error === "signed_out" || result.error === "session_busy" ? result.error : "failed" });
   }
 
   async function reload() {
@@ -407,7 +409,7 @@ function Settings({
     const result = await callServer(() => listTokens(owner), fetcher, owner);
     if (result.ok) return act({ type: "reloaded", tokens: result.tokens });
     if (changed(result.error)) return;
-    act({ type: "reload_failed", error: result.error === "signed_out" ? "signed_out" : "failed" });
+    act({ type: "reload_failed", error: result.error === "signed_out" || result.error === "session_busy" ? result.error : "failed" });
   }
 
   const limit = atLimit(screen.tokens);
@@ -515,7 +517,15 @@ function TokenList({ screen, serverNow, timeZone, act, onReload, reviewAccount =
   if (tokens === null) {
     return (
       <div className="mt-6 px-4 md:px-0">
-        <div role="alert">{load.error === "signed_out" ? <SignedOut /> : <ErrorLine>Couldn&apos;t load your tokens. Check your connection and try again.</ErrorLine>}</div>
+        <div role="alert">
+          {load.error === "signed_out" ? (
+            <SignedOut />
+          ) : load.error === "session_busy" ? (
+            <BusyLine>{BUSY_TOKENS_TEXT}</BusyLine>
+          ) : (
+            <ErrorLine>Couldn&apos;t load your tokens. Check your connection and try again.</ErrorLine>
+          )}
+        </div>
         {load.error === "signed_out" ? null : (
           <Button variant="outlined" onClick={onReload} aria-disabled={load.busy || undefined} className="mt-3 w-auto! aria-disabled:text-muted">
             Try again

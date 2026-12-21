@@ -5,6 +5,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalSto
 
 import { Button, FOCUS, TEXT_LINK } from "@/components/button";
 import { ClockIcon, CloseIcon, ErrorIcon, ExternalLinkIcon, EyeOffIcon, ImageIcon, InfoIcon, LinkIcon, NoteIcon, PauseCircleIcon, SpinnerIcon } from "@/components/icons";
+import { BUSY_CHECK_NOW_TEXT, BUSY_NOT_STARTED_TEXT, BUSY_PICTURE_TEXT, BUSY_SHOW_ALL_TEXT } from "@/lib/auth/busy-words";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { pausedNow } from "@/lib/budget/notice";
 import type { BudgetStatus } from "@/lib/budget/status";
@@ -34,6 +35,7 @@ import { itemDataText, pictureText, type SlowDown } from "@/lib/limits/slow-down
 
 import { useBlobAddress } from "../../blob-address";
 import { PausedNotice, usePauseClock } from "../../budget-notice";
+import { BusyLine } from "../../busy-line";
 import { useDialogClosed } from "../../dialog-closed";
 import { StaleNotice } from "../../item-list";
 import { MetaPart, useDeleted } from "../../item-row";
@@ -77,7 +79,7 @@ const SAVED_TEXT = "whitespace-pre-wrap wrap-anywhere";
 const never = () => () => {};
 
 /** What to do with a refusal that is not the control's own to show. Returns what is left for the control. */
-type Settle = (refusal: Refusal) => "signed_out" | "failed" | null;
+type Settle = (refusal: Refusal) => "signed_out" | "session_busy" | "failed" | null;
 
 function ErrorLine({ children }: { children: ReactNode }) {
   return (
@@ -651,7 +653,7 @@ function PendingBlock({ item, owner, onItem, say, settle, moveFocus, focus, budg
   // which no paid call holds back (design review of PR #116).
   const paused = !held && !item.skipAi && pausedNow(budget, clock.now) === "app" ? "app" : null;
   // `slowDown`: turned away for the account's request limits (USE-116).
-  const [problem, setProblem] = useState<"signed_out" | "failed" | SlowDown | null>(null);
+  const [problem, setProblem] = useState<"signed_out" | "session_busy" | "failed" | SlowDown | null>(null);
   const busy = useRef(false);
   const checkNow = useTakeFocus<HTMLButtonElement>(focus);
 
@@ -721,6 +723,7 @@ function PendingBlock({ item, owner, onItem, say, settle, moveFocus, focus, budg
       <div role="alert" className={`empty:hidden ${typeof problem === "object" && problem?.forTheDay ? "mt-2" : ""}`}>
         {problem === "signed_out" ? <SignedOut /> : null}
         {problem === "failed" ? <ErrorLine>Couldn&apos;t check. Check your connection and try again.</ErrorLine> : null}
+        {problem === "session_busy" ? <BusyLine>{BUSY_CHECK_NOW_TEXT}</BusyLine> : null}
         {typeof problem === "object" && problem !== null ? (
           <SlowDownLine slowDown={problem} takeFocus>
             {itemDataText(problem)}
@@ -777,7 +780,7 @@ const RETRY_NAME: Record<ItemDetail["kind"], string> = { link: " to read this pa
  */
 function FailedBlock({ item, owner, paused, onItem, say, settle, moveFocus, focus, allowance = null, serverNow = 0 }: PendingProps & { paused: boolean }) {
   const clock = usePauseClock(serverNow);
-  const [phase, setPhase] = useState<"idle" | "starting" | "not_retryable" | "retry_limit" | "setting_on" | "failed" | "signed_out">("idle");
+  const [phase, setPhase] = useState<"idle" | "starting" | "not_retryable" | "retry_limit" | "setting_on" | "session_busy" | "failed" | "signed_out">("idle");
   const busy = useRef(false);
   const buttonFocus = focus?.target === "retry" ? focus : null;
   const tryAgain = useTakeFocus<HTMLButtonElement>(buttonFocus);
@@ -872,6 +875,7 @@ function FailedBlock({ item, owner, paused, onItem, say, settle, moveFocus, focu
               </p>
             ) : null}
             {phase === "failed" ? <ErrorLine>Couldn&apos;t start. Check your connection and try again.</ErrorLine> : null}
+            {phase === "session_busy" ? <BusyLine>{BUSY_NOT_STARTED_TEXT}</BusyLine> : null}
             {phase === "signed_out" ? <SignedOut /> : null}
           </div>
         </>
@@ -900,7 +904,8 @@ type AnalyzeProps = Omit<PendingProps, "focus"> & { paused: boolean };
  */
 function AnalyzeThis({ item, owner, paused, onItem, say, settle, moveFocus, allowance = null, serverNow = 0 }: AnalyzeProps) {
   const clock = usePauseClock(serverNow);
-  const [phase, setPhase] = useState<"idle" | "starting" | "setting_on" | "busy" | "analyze_limit" | "failed" | "signed_out">("idle");
+  // `busy`: an earlier read of the item is still finishing. `session_busy`: Tuckaway is busy (USE-226).
+  const [phase, setPhase] = useState<"idle" | "starting" | "setting_on" | "busy" | "analyze_limit" | "session_busy" | "failed" | "signed_out">("idle");
   const busy = useRef(false);
   const pausedBlock = useRef<HTMLDivElement>(null);
 
@@ -972,6 +977,7 @@ function AnalyzeThis({ item, owner, paused, onItem, say, settle, moveFocus, allo
         {phase === "busy" ? <ErrorLine>Not started. An earlier read of this item is still finishing. Try again in a few minutes.</ErrorLine> : null}
         {phase === "analyze_limit" ? <ErrorLine>Not started. Items can be sent for reading only so often, and the limit has been reached for now. Try again in 24 hours.</ErrorLine> : null}
         {phase === "failed" ? <ErrorLine>Couldn&apos;t start. Check your connection and try again.</ErrorLine> : null}
+        {phase === "session_busy" ? <BusyLine>{BUSY_NOT_STARTED_TEXT}</BusyLine> : null}
         {phase === "signed_out" ? <SignedOut /> : null}
       </div>
     </>
@@ -1053,7 +1059,7 @@ type LongTextProps = {
 function LongText({ label, what, start, more, load, bodyClass, settle }: LongTextProps) {
   const [open, setOpen] = useState(false);
   const [fetched, setFetched] = useState<string | null>(null);
-  const [phase, setPhase] = useState<"idle" | "loading" | "failed" | "signed_out" | SlowDown>("idle");
+  const [phase, setPhase] = useState<"idle" | "loading" | "session_busy" | "failed" | "signed_out" | SlowDown>("idle");
   const heading = useRef<HTMLDivElement>(null);
 
   const whole = more ? fetched : start;
@@ -1108,6 +1114,7 @@ function LongText({ label, what, start, more, load, bodyClass, settle }: LongTex
           {/* Always present, so a screen reader announces a problem when it appears. */}
           <div role="alert" className="mt-2 empty:hidden">
             {phase === "failed" ? <ErrorLine>Couldn&apos;t load the rest. Try again.</ErrorLine> : null}
+            {phase === "session_busy" ? <BusyLine>{BUSY_SHOW_ALL_TEXT}</BusyLine> : null}
             {typeof phase === "object" ? (
               <SlowDownLine slowDown={phase} takeFocus>
                 {itemDataText(phase)}
@@ -1339,6 +1346,8 @@ function Picture({ id, owner, initialUrl, settle, onUnreadable }: PictureProps) 
   // Why it failed, when the account's image allowance is reached (USE-166):
   // when it starts again, when that answer came, and whether a press asked.
   const [overAllowance, setOverAllowance] = useState<{ resetsAt: string; at: number; pressed: boolean } | null>(null);
+  // Why it failed, when Tuckaway was busy (USE-226). Only a press asks again: it never tries by itself.
+  const [busyAnswer, setBusyAnswer] = useState(false);
   // "Try again" has been offered. From then on it stays in place, marked
   // busy while the page asks, so focus never drops to the page (fix round 1).
   const [offered, setOffered] = useState(!initialUrl);
@@ -1372,7 +1381,8 @@ function Picture({ id, owner, initialUrl, settle, onUnreadable }: PictureProps) 
     asking.current = false;
     setSlowed(isSlowed(result) ? { slowDown: result.slowDown, pressed } : null);
     setOverAllowance(isOverAllowance(result) ? { resetsAt: result.allowanceResetsAt, at: Date.now(), pressed } : null);
-    if (isSlowed(result) || isOverAllowance(result)) {
+    setBusyAnswer(result === "session_busy");
+    if (isSlowed(result) || isOverAllowance(result) || result === "session_busy") {
       fail("failed");
       return;
     }
@@ -1385,7 +1395,8 @@ function Picture({ id, owner, initialUrl, settle, onUnreadable }: PictureProps) 
     if (isRefusal(result)) {
       // A picture that is not there is this block's failure, not a missing page.
       const settled = result === "not_found" ? "failed" : settle(result);
-      if (settled) fail(settled);
+      // Busy was answered above: settle hands back only the refusal it was given.
+      if (settled === "failed" || settled === "signed_out") fail(settled);
       return;
     }
     focusView.current = pressed;
@@ -1512,7 +1523,8 @@ function Picture({ id, owner, initialUrl, settle, onUnreadable }: PictureProps) 
           </SlowDownLine>
         ) : null}
         {held ? <AllowanceLine takeFocus={held.pressed}>{itemImageLine(allowanceTime(held.resetsAt, held.at))}</AllowanceLine> : null}
-        {phase === "failed" && !slowed && !held ? <ErrorLine>Couldn&apos;t show this image.</ErrorLine> : null}
+        {phase === "failed" && busyAnswer ? <BusyLine>{BUSY_PICTURE_TEXT}</BusyLine> : null}
+        {phase === "failed" && !slowed && !held && !busyAnswer ? <ErrorLine>Couldn&apos;t show this image.</ErrorLine> : null}
         {phase === "signed_out" ? <SignedOut /> : null}
       </div>
       {/* Turned away for the day (USE-116): no button until it works again. */}

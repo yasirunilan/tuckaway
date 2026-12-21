@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import type { CallFailure } from "@/lib/tokens/call";
 import type { TokenSummary } from "@/lib/tokens/types";
 
 import type { SignOutEverywhereResult } from "./actions";
@@ -9,7 +10,7 @@ import { activeTokenCount, PROBLEM_TEXT, runSignOutEverywhere, SIGNED_OUT_TEXT, 
 // are recorded in order: on `ok` the marker comes before the clear, and both
 // before the page leaves; on anything else nothing is cleared.
 
-function deps(answer: SignOutEverywhereResult | Error, check: "signed_out" | "account_changed" | "failed" = "failed") {
+function deps(answer: SignOutEverywhereResult | Error, check: CallFailure = "failed") {
   const steps: string[] = [];
   const run: RunDeps = {
     call: async () => {
@@ -66,6 +67,21 @@ describe("runSignOutEverywhere", () => {
     const { run, steps } = deps(new TypeError("Failed to fetch"), "account_changed");
     expect(await runSignOutEverywhere(run)).toBe("account_changed");
     expect(steps).toEqual(["call", "check"]);
+  });
+
+  // USE-226: the proxy's busy answer to the action, as Next.js's action client rejects with it.
+  it("on the busy answer: says busy without asking the session check, and clears nothing", async () => {
+    const { run, steps } = deps(new Error("session_busy"), "signed_out");
+    expect(await runSignOutEverywhere(run)).toBe("session_busy");
+    expect(steps).toEqual(["call"]);
+  });
+
+  it("on another failure whose session check meets busy: says busy, and on a plain 503 says nothing changed as before", async () => {
+    const busy = deps(new Error("An unexpected response was received from the server."), "session_busy");
+    expect(await runSignOutEverywhere(busy.run)).toBe("session_busy");
+    expect(busy.steps).toEqual(["call", "check"]);
+    const plain = deps(new Error("An unexpected response was received from the server."), "failed");
+    expect(await runSignOutEverywhere(plain.run)).toBe("offline");
   });
 });
 
