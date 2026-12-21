@@ -263,7 +263,12 @@ describe("the controls", () => {
     expect(response.headers.get("location")).toBe("https://tuckaway.example/sign-in?next=%2Fsettings");
     expect(setCookies(response).some((line) => line.startsWith(`${SESSION_COOKIE}=;`))).toBe(true);
     expect(setCookies(response).some((line) => line.startsWith("tuckaway-session-ended=1"))).toBe(true);
-    expect(passedCookies(response)).not.toContain(SESSION_COOKIE);
+    // On the request too: a public page passed on doesn't see the session.
+    const passedOn = await proxy(ask("/sign-in", { cookie: `${cookieOf(session(nowSeconds() + 30))}; other=kept` }));
+    expect(passed(passedOn)).toBe(true);
+    expect(passedCookies(passedOn)).toBe("other=kept");
+    expect(setCookies(passedOn).some((line) => line.startsWith(`${SESSION_COOKIE}=;`))).toBe(true);
+    expect(setCookies(passedOn).some((line) => line.startsWith("tuckaway-session-ended=1"))).toBe(true);
   });
 
   it("sends a visitor with no session to sign in, asking nothing of the service", async () => {

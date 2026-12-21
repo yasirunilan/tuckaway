@@ -129,7 +129,9 @@ export async function proxy(request: NextRequest) {
       // everywhere" on another device, the account deleted). The visitor is
       // signed out from here on: this browser's session cookies are cleared,
       // on the reply and on the request, so no page or endpoint behind this
-      // proxy sees them.
+      // proxy sees them. That holds after a refresh refused inside the
+      // token's last 90 seconds too: the cookie writer holds nothing back
+      // once the request is signed in.
       ended = true;
       try {
         // "local": the service has nothing left to end. Never without a scope.
