@@ -906,16 +906,19 @@ describe("the session check (USE-48)", () => {
 // as values. The database logs a failed statement with its SQL and its
 // error's message, so SQL or a message built from them while a search runs
 // could carry them into the log. The bodies are read from the catalog, so a
-// later migration's version is the one read. They are read as stored,
-// comments and strings included: taking those out first is what a string
-// such as '--' fooled (QA, round 1). A comment can fail these tests, never
-// pass one.
+// later migration's version is the one read. The scans for words read them
+// as stored, comments and strings included: taking those out with a pattern
+// is what a string such as '--' fooled (QA, round 1). The scan for calls
+// reads them as Postgres does, with a lexer. A comment can fail these
+// tests, never pass one. What they reach is read from the catalog too.
 //
-// What they reach is read from the catalog too, and Postgres's own objects
-// (made with the database, so with an oid below 16384) and extensions'
-// objects are taken as made. A migration that redefines one of those, like
-// one that changes what the database logs, is beyond these tests and is
-// for review to catch.
+// The bar: these tests catch a plausible change, made in the open by
+// someone who might miss what it means for privacy. They don't try to
+// defeat a migration written to get around them, since whoever can write
+// one can also edit this file. So Postgres's own objects (made with the
+// database, so with an oid below 16384) and extensions' objects are taken
+// as made, and a migration that redefines one of those, like one that
+// changes what the database logs, is for review to catch.
 describe("the functions that receive the search words (USE-211)", () => {
   // Each is held to every test below. A function of the app's that one of
   // them starts calling fails "name nothing outside Postgres's own schema"
@@ -1020,13 +1023,19 @@ describe("the functions that receive the search words (USE-211)", () => {
     expect([...named].sort()).toEqual(REACHED);
   });
 
-  it("reach nothing of the app's but auth.uid() through those names, Postgres's own schema or a cast", async () => {
+  it("reach no function, operator, cast or type of the app's but auth.uid(), named or not", async () => {
     // The app's is what was made after Postgres's own and isn't an
-    // extension's. A name, an operator or a type written without a schema
-    // reaches Postgres's own schema; an operator such as extensions.& can be
-    // given another pair of types (QA, round 2); a cast is found without
-    // being named; and turning a value into one of the tables' rows checks
-    // each column's type, a domain's check included.
+    // extension's. A domain's check can call any function, and each of these
+    // reaches one without naming it:
+    // - a name, an operator or a type written without a schema reaches
+    //   Postgres's own schema;
+    // - an operator such as extensions.& can be given another pair of types
+    //   (QA, round 2);
+    // - a cast is used without being named;
+    // - a value turned into one of the tables' rows takes each column's type;
+    // - an argument or a returned row takes the function's own types.
+    // A table's row type belongs to its table, so it is read through its
+    // columns.
     const found = await sql`
       with object as (
         select 'pg_proc'::regclass as catalog, p.oid, p.pronamespace as schema, p.proname::text as name from pg_proc p
@@ -1040,6 +1049,13 @@ describe("the functions that receive the search words (USE-211)", () => {
           join pg_type t on t.oid = a.atttypid
           cross join lateral (select case when t.typelem <> 0 and t.typlen = -1 then t.typelem else t.oid end as oid) b
          where n.nspname || '.' || r.relname = any(${REACHED}::text[]) and a.attnum > 0 and not a.attisdropped
+        union all
+        select 'pg_type'::regclass, b.oid, null, null
+          from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+          cross join lateral unnest(coalesce(p.proallargtypes, p.proargtypes::oid[]) || p.prorettype) s(type)
+          join pg_type t on t.oid = s.type
+          cross join lateral (select case when t.typelem <> 0 and t.typlen = -1 then t.typelem else t.oid end as oid) b
+         where n.nspname || '.' || p.proname = any(${SEARCH_WORD_FUNCTIONS}::text[])
       )
       select distinct i.type || ' ' || i.identity as object
         from object x left join pg_namespace n on n.oid = x.schema
@@ -1052,15 +1068,12 @@ describe("the functions that receive the search words (USE-211)", () => {
     expect(found.map((row) => row.object)).toEqual(["function auth.uid()"]);
   });
 
-  // Words that come before a parenthesis without calling a function. None is
-  // the name of one in Postgres's own schema, so reading them as syntax
-  // hides no call.
-  const SYNTAX = [
-    "all", "and", "any", "array", "as", "assert", "between", "by", "case", "cast", "coalesce", "distinct", "else", "elsif", "exists",
-    "filter", "from", "greatest", "group", "having", "if", "in", "join", "lateral", "least", "limit", "materialized", "not", "nullif",
-    "offset", "on", "operator", "or", "over", "perform", "query", "return", "row", "select", "some", "then", "using", "values", "when",
-    "where", "while",
-  ];
+  // The words of SQL's own syntax that they put before a parenthesis today,
+  // such as `coalesce(` and `exists (`. Each name before a parenthesis must
+  // be here or in CALLED, so a new one fails until it is checked and added.
+  // None is the name of a function in Postgres's own schema (checked below),
+  // so a word here calls nothing.
+  const SYNTAX = ["and", "any", "as", "coalesce", "exists", "filter", "from", "greatest", "lateral", "least", "operator", "select"];
 
   type Token = { kind: "word" | "quoted" | "literal" | "other"; text: string };
 
@@ -1075,11 +1088,11 @@ describe("the functions that receive the search words (USE-211)", () => {
     const plain = backslash ? String.raw`'(?:[^'\\]|\\[\s\S]|'')*'` : String.raw`'(?:[^']|'')*'`;
     const gap = /[ \t\n\r\f\v]+|--[^\n\r]*/y;
     const literal = new RegExp(
-      String.raw`[eE]'(?:[^'\\]|\\[\s\S]|'')*'|[uU]&'(?:[^']|'')*'|[bBxX]'[^']*'|${plain}|(\$(?:[A-Za-z_\x80-￿][\w\x80-￿]*)?\$)[\s\S]*?\1|\$\d+|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?`,
+      String.raw`[eE]'(?:[^'\\]|\\[\s\S]|'')*'|[uU]&'(?:[^']|'')*'|[bBxX]'[^']*'|${plain}|(\$(?:[A-Za-z_\x80-\uffff][\w\x80-\uffff]*)?\$)[\s\S]*?\1|\$\d+|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?`,
       "y",
     );
     const quoted = /"((?:[^"]|"")*)"/y;
-    const word = /[A-Za-z_\x80-￿][\w$\x80-￿]*/y;
+    const word = /[A-Za-z_\x80-\uffff][\w$\x80-\uffff]*/y;
     const found: Token[] = [];
     let at = 0;
     const take = (pattern: RegExp) => {
@@ -1112,7 +1125,13 @@ describe("the functions that receive the search words (USE-211)", () => {
     return found;
   }
 
-  /** The functions of Postgres's own schema that a body calls by name, read both ways: without a schema, since the search path is empty, or with pg_catalog's. */
+  /**
+   * Each name a body puts before a parenthesis, read both ways, apart from
+   * other schemas' names, which reach() checks: a call to a function of
+   * Postgres's own schema (without a schema, since the search path is empty,
+   * or with pg_catalog's), or a word of SQL's syntax. A quoted name is kept
+   * in its quotes, since it is always a function's name, never syntax.
+   */
   function calls(body: string) {
     const names = new Set<string>();
     for (const backslash of [false, true]) {
@@ -1120,26 +1139,26 @@ describe("the functions that receive the search words (USE-211)", () => {
       list.forEach((token, at) => {
         const [schema, before, name] = [list[at - 3], list[at - 2], list[at - 1]];
         if (token.kind !== "other" || token.text !== "(" || (name?.kind !== "word" && name?.kind !== "quoted")) return;
+        const text = name.kind === "quoted" ? `"${name.text}"` : name.text;
         if (before?.kind === "other" && before.text === ".") {
-          // Another schema's names are reach()'s to check.
-          if ((schema?.kind === "word" || schema?.kind === "quoted") && schema.text === "pg_catalog") names.add(name.text);
-        } else if (name.kind === "quoted" || !(SYNTAX.includes(name.text) || (before?.kind === "word" && before.text === "as"))) {
-          // After `as` it names a table's columns, as in `as x(value)`.
-          names.add(name.text);
+          if ((schema?.kind === "word" || schema?.kind === "quoted") && schema.text === "pg_catalog") names.add(text);
+        } else if (!(before?.kind === "word" && before.text === "as")) {
+          // After `as` a name is an alias with its columns, as in `as x(value)`.
+          names.add(text);
         }
       });
     }
     return [...names].sort();
   }
 
-  it("call none of Postgres's own functions but these", async () => {
+  it("call only today's functions of Postgres's own, with only today's words before a parenthesis", async () => {
     // A call is found however it is written: across comments, nested ones
     // too, and after strings that hold a comment's or a string's marks,
     // with a backslash read either way.
     const samples: [string, string[]][] = [
       ["perform pg_catalog.lo_from_bytea(0, p_title::text::bytea);", ["lo_from_bytea"]],
       ["perform lo_from_bytea /* ( */ (0, p_title::text::bytea);", ["lo_from_bytea"]],
-      [`perform pg_catalog /* a /* nested */ comment */ . "lo_from_bytea"(0, p_title::text::bytea);`, ["lo_from_bytea"]],
+      [`perform pg_catalog /* a /* nested */ comment */ . "lo_from_bytea"(0, p_title::text::bytea);`, ['"lo_from_bytea"']],
       ["perform pg_catalog.length('--'), setval('public.s', p_title[1]); -- '", ["length", "setval"]],
       ["perform pg_catalog.length($q$ ' $q$), pg_notify('c', p_title::text);", ["length", "pg_notify"]],
       [String.raw`perform pg_catalog.length(E'\''), pg_notify('c', p_title::text); -- '`, ["length", "pg_notify"]],
@@ -1147,7 +1166,8 @@ describe("the functions that receive the search words (USE-211)", () => {
       [String.raw`perform pg_catalog.length('\'), pg_notify('c', p_title::text); -- '`, ["length", "pg_notify"]],
       [String.raw`perform pg_catalog.length('\''), pg_notify('c', p_title::text); -- '`, ["length", "pg_notify"]],
       ["-- a comment ends at a carriage return\rperform pg_notify('c', p_title::text);", ["pg_notify"]],
-      ["perform 1 from pg_catalog.unnest(a) as x(value) where exists (select 1) and coalesce(a, b) = any (c); perform private.helper(p_title), auth.uid();", ["unnest"]],
+      // Syntax words count, an alias's columns don't, and other schemas' names are reach()'s.
+      ["perform 1 from pg_catalog.unnest(a) as x(value) where exists (select 1) and coalesce(a, b) = any (c); perform private.helper(p_title), auth.uid();", ["any", "coalesce", "exists", "unnest"]],
     ];
     for (const [body, called] of samples) expect(calls(body), body).toEqual(called);
     const functions = await listed();
@@ -1155,8 +1175,8 @@ describe("the functions that receive the search words (USE-211)", () => {
       // Never to be added to CALLED: each runs the checks of a type named at run time (QA, round 2).
       expect(body, name).not.toMatch(/pg_input_(is_valid|error_info)/i);
     }
-    // Exactly today's, so the scan finds what a search calls.
-    expect([...new Set(functions.flatMap(({ body }) => calls(body)))].sort()).toEqual(CALLED);
+    // Exactly today's: the scan finds what a search calls, and anything new fails.
+    expect([...new Set(functions.flatMap(({ body }) => calls(body)))].sort()).toEqual([...CALLED, ...SYNTAX].sort());
     const syntax = await sql`select proname from pg_proc where pronamespace = 'pg_catalog'::regnamespace and proname = any(${SYNTAX}::text[])`;
     expect(syntax.map((row) => row.proname)).toEqual([]);
     // Each is Postgres's own, and the test above finds no other function of that name there.
