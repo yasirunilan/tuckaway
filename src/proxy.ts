@@ -184,7 +184,7 @@ export async function proxy(request: NextRequest) {
     logBusy(busy ?? "refresh_limited", kind);
     if (kind === "page") {
       // A page load, or a form posted before the page's scripts ran.
-      response = asNext(busyPageResponse(request.nextUrl.pathname, request.method));
+      response = asNext(busyPageResponse(request.nextUrl.pathname, request.nextUrl.searchParams, request.method));
       ownPolicy = true;
     } else {
       // A server action called by script gets plain text; Next.js's client

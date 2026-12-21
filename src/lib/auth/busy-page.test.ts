@@ -2,7 +2,16 @@ import { createHash } from "node:crypto";
 
 import { describe, expect, it } from "vitest";
 
-import { BUSY_PAGE_POLICY, BUSY_PAGE_STYLE, busyPage, busyPageResponse } from "./busy-page";
+import { BUSY_PAGE_POLICY, BUSY_PAGE_STYLE, busyPage, busyPageResponse, isShareAddress } from "./busy-page";
+
+// A share's id: the inbox's shape, a version 4 UUID in lower case.
+const SHARE_ID = "00000000-0000-4000-8000-000000000000";
+
+/** The busy page for an address, as the proxy asks for it. */
+function respond(address: string, method = "GET") {
+  const url = new URL(address, "https://tuckaway.example");
+  return busyPageResponse(url.pathname, url.searchParams, method);
+}
 
 // The busy page (USE-162): fixed words from docs/DESIGN.md, its own policy,
 // and nothing that runs, loads or comes from the request.
@@ -25,8 +34,8 @@ describe("the busy page", () => {
       const html = busyPage(atShare);
       expect(html).not.toMatch(/<script|<img|<link|<iframe|@font-face|url\(|\sstyle=|\son[a-z]+=/i);
     }
-    for (const path of ["/", "/share", "/sign-in", "/settings", "/items/00000000-0000-4000-8000-000000000000"]) {
-      expect(await busyPageResponse(path, "GET").text(), path).not.toMatch(/<script/i);
+    for (const address of ["/", "/share", `/share?id=${SHARE_ID}`, "/sign-in", "/settings", "/items/00000000-0000-4000-8000-000000000000"]) {
+      expect(await respond(address).text(), address).not.toMatch(/<script/i);
     }
   });
 
@@ -55,8 +64,8 @@ describe("the busy page", () => {
     for (const atShare of [false, true]) expect(busyPage(atShare)).not.toMatch(/signed in|signed out|sign in|code|email/i);
   });
 
-  it("is sent with 503, its own policy, a minute's Retry-After and no-store; the share lines go by the path alone", async () => {
-    const response = busyPageResponse("/share", "GET");
+  it("is sent with 503, its own policy, a minute's Retry-After and no-store; the share lines only at a share's address", async () => {
+    const response = respond(`/share?id=${SHARE_ID}`);
     expect(response.status).toBe(503);
     expect(response.headers.get("content-security-policy")).toBe(BUSY_PAGE_POLICY);
     expect(response.headers.get("retry-after")).toBe("60");
@@ -64,12 +73,38 @@ describe("the busy page", () => {
     expect(response.headers.get("x-tuckaway-busy")).toBe("1");
     expect(response.headers.get("content-type")).toBe("text/html; charset=utf-8");
     expect(await response.text()).toBe(busyPage(true));
-    expect(await busyPageResponse("/settings", "POST").text()).toBe(busyPage(false));
-    expect(await busyPageResponse("/share/x", "GET").text()).toBe(busyPage(false));
+    expect(await respond("/settings", "POST").text()).toBe(busyPage(false));
+    expect(await respond("/share").text()).toBe(busyPage(false));
+    expect(await respond("/share?missed=1").text()).toBe(busyPage(false));
+  });
+
+  // The plan's addendum, 2: the worker opens `/share?id=<id>` for a share it
+  // kept, and the share target's fallback opens `/share?missed=1` when no
+  // worker caught one. The share lines are true only at the first.
+  it("counts as a share's address only the share page with one id of the inbox's shape and no missed", () => {
+    const at = (address: string) => {
+      const url = new URL(address, "https://tuckaway.example");
+      return isShareAddress(url.pathname, url.searchParams);
+    };
+    expect(at(`/share?id=${SHARE_ID}`)).toBe(true);
+    for (const address of [
+      "/share",
+      "/share?missed=1",
+      "/share?id=x",
+      // Capitals: the worker only makes ids in lower case.
+      "/share?id=ABCDEF00-0000-4000-8000-000000000000",
+      `/share?id=${SHARE_ID}&missed=1`,
+      `/share?missed=&id=${SHARE_ID}`,
+      `/share?id=${SHARE_ID}&id=${SHARE_ID}`,
+      `/share/x?id=${SHARE_ID}`,
+      `/shared?id=${SHARE_ID}`,
+    ]) {
+      expect(at(address), address).toBe(false);
+    }
   });
 
   it("answers HEAD with the same headers and no body", async () => {
-    const response = busyPageResponse("/", "HEAD");
+    const response = respond("/", "HEAD");
     expect(response.status).toBe(503);
     expect(response.headers.get("content-security-policy")).toBe(BUSY_PAGE_POLICY);
     expect(response.headers.get("retry-after")).toBe("60");

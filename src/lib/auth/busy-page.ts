@@ -1,6 +1,7 @@
 import { busyPagePolicy } from "@/lib/security/headers";
+import { isShareId } from "@/lib/share/inbox";
 
-import { BUSY_HEADING, BUSY_PARAGRAPH, BUSY_SHARE_PARAGRAPH, BUSY_SHARE_STATUS, BUSY_TAB_TITLE } from "./busy-words";
+import { BUSY_HEADING, BUSY_PARAGRAPH, BUSY_SHARE_PARAGRAPH, BUSY_SHARE_STATUS, BUSY_SIGN_OUT, BUSY_TAB_TITLE, BUSY_TRY_AGAIN } from "./busy-words";
 import { SESSION_BUSY_HEADERS } from "./session-busy";
 
 // The busy page (USE-162): what a page address shows while the session
@@ -18,7 +19,7 @@ import { SESSION_BUSY_HEADERS } from "./session-busy";
 // the proxy ask the sign-in service again, so a page that polled would use up
 // the allowance it waits for.
 
-/** The share page's address. Only the path decides whether the share lines show; the query is never read. */
+/** The share page's path. */
 export const SHARE_PAGE_PATH = "/share";
 
 /**
@@ -60,10 +61,11 @@ function text(words: string): string {
 }
 
 /**
- * The busy page's markup. `atShare`: the address is the share page, which
- * adds "Not saved yet" and says what was shared is kept on this device. The
- * page never reads, prunes or deletes the share, so it cannot know whether one
- * is held; "up to" keeps the line true when there is none.
+ * The busy page's markup. `atShare`: the address is a share's
+ * (`isShareAddress`), which adds "Not saved yet" and says what was shared is
+ * kept on this device. The page never reads, prunes or deletes the share, so
+ * it cannot know whether it is still held; "up to" keeps the line true when it
+ * has gone.
  */
 export function busyPage(atShare: boolean): string {
   const status = atShare ? `<p class="status">${CLOCK}${text(BUSY_SHARE_STATUS)}</p>` : "";
@@ -73,20 +75,31 @@ export function busyPage(atShare: boolean): string {
     '<body><header><p class="bar">Tuckaway</p></header><main>' +
     `${status}<h1>${text(BUSY_HEADING)}</h1><p class="body">${text(atShare ? BUSY_SHARE_PARAGRAPH : BUSY_PARAGRAPH)}</p>` +
     // An empty href loads the same address again, with its query.
-    '<a class="button" href="">Try again</a>' +
+    `<a class="button" href="">${text(BUSY_TRY_AGAIN)}</a>` +
     // A plain form post: Sign out works while busy (src/app/api/sign-out/route.ts).
-    '<form method="post" action="/api/sign-out"><button class="quiet" type="submit">Sign out</button></form>' +
+    `<form method="post" action="/api/sign-out"><button class="quiet" type="submit">${text(BUSY_SIGN_OUT)}</button></form>` +
     "</main></body></html>"
   );
 }
 
-/** Whether a path is the share page's. Takes a path the proxy has already freed of trailing slashes. */
-export function isSharePage(pathname: string): boolean {
-  return pathname === SHARE_PAGE_PATH;
+/**
+ * Whether an address is a share's: the share page with exactly one `id` of
+ * the inbox's shape and no `missed` (the plan's addendum, 2). The service
+ * worker keeps each share it receives, then opens `/share?id=<id>`, so only
+ * there was something kept. The share target's fallback sends people to
+ * `/share?missed=1` when no worker caught the share, and a bare `/share` says
+ * nothing; the share lines would be false at both. Only the id's shape is
+ * read, never written into the page. Takes a path the proxy has already freed
+ * of trailing slashes.
+ */
+export function isShareAddress(pathname: string, query: URLSearchParams): boolean {
+  if (pathname !== SHARE_PAGE_PATH || query.has("missed")) return false;
+  const ids = query.getAll("id");
+  return ids.length === 1 && isShareId(ids[0]);
 }
 
 /** The busy page as the proxy sends it: 503, its own policy, never cached. `HEAD` gets the same headers and no body. */
-export function busyPageResponse(pathname: string, method: string): Response {
+export function busyPageResponse(pathname: string, query: URLSearchParams, method: string): Response {
   const headers = { ...SESSION_BUSY_HEADERS, "content-type": "text/html; charset=utf-8", "content-security-policy": BUSY_PAGE_POLICY };
-  return new Response(method === "HEAD" ? null : busyPage(isSharePage(pathname)), { status: 503, headers });
+  return new Response(method === "HEAD" ? null : busyPage(isShareAddress(pathname, query)), { status: 503, headers });
 }

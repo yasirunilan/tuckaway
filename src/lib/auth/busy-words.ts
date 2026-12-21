@@ -36,3 +36,13 @@ export const BUSY_IMPORT_STATUS = "Import waiting: Tuckaway is busy.";
 export const BUSY_EXPORT_TEXT = "Tuckaway is busy right now. The export tries again by itself every minute.";
 /** B14: the export's status, announced once. */
 export const BUSY_EXPORT_STATUS = "Export waiting: Tuckaway is busy.";
+
+// The busy page's two buttons. They are not busy words, and the app uses
+// them elsewhere too, but they are kept here so that every word of that page
+// comes from this one module, which imports nothing: USE-208's service
+// worker can then take them as they are (the plan's addendum, 3).
+
+/** The busy page's button: loads the same address again. */
+export const BUSY_TRY_AGAIN = "Try again";
+/** The busy page's quiet button: a form post that signs out. */
+export const BUSY_SIGN_OUT = "Sign out";

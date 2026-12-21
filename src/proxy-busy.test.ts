@@ -1,3 +1,4 @@
+import { createChunks } from "@supabase/ssr";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -118,12 +119,36 @@ describe("an expired session whose refresh the sign-in service turns away (429)"
     }
   });
 
-  it("adds the share lines at the share page only, whatever its query", async () => {
-    const share = await (await proxy(ask("/share?id=00000000-0000-4000-8000-000000000000", { cookie: expired() }))).text();
+  // The plan's addendum, 2: only where the worker kept a share is it true
+  // that something was kept. `/share?missed=1` is where the share target's
+  // fallback sends people when no worker caught the share.
+  it("adds the share lines only at a share's address: one id of the inbox's shape, and no missed", async () => {
+    const ID = "00000000-0000-4000-8000-000000000000";
+    const share = await (await proxy(ask(`/share?id=${ID}`, { cookie: expired() }))).text();
     expect(share).toContain("Not saved yet");
     expect(share).toContain("What was shared is kept on this device for up to 10 minutes. Wait a minute, then try again.");
-    const other = await (await proxy(ask("/shared", { cookie: expired() }))).text();
-    expect(other).not.toContain("Not saved yet");
+    for (const path of ["/share", "/share?missed=1", "/share?id=x", `/share?id=${ID}&missed=1`, `/share?id=${ID}&id=${ID}`, "/shared"]) {
+      const response = await proxy(ask(path, { cookie: expired() }));
+      expectBusyHeaders(response);
+      const other = await response.text();
+      expect(other, path).toContain("<h1>Tuckaway is busy</h1>");
+      expect(other, path).toContain('<p class="body">Wait a minute, then try again.</p>');
+      expect(other, path).not.toContain("Not saved yet");
+      expect(other, path).not.toContain("kept on this device");
+    }
+  });
+
+  // arch194's review of the filter (587e2078): when the library removes the
+  // session it also clears every pending Google sign-in's verifier, and
+  // @supabase/ssr writes those removals at once, in calls of their own, not
+  // with the session's. Each of those calls is held back too.
+  it("writes no cookie at all with a Google sign-in under way: its verifier slot and the index of flows are kept too", async () => {
+    const FLOW = "AbCdEfGh12345678";
+    const pending = [`${SESSION_COOKIE}-flows-code-verifier=base64-${part([FLOW])}`, `${SESSION_COOKIE}-flow-${FLOW}-code-verifier=base64-${part("made-up-verifier/PKCE")}`];
+    const response = await proxy(ask("/settings", { cookie: [expired(), ...pending].join("; ") }));
+    expectBusyHeaders(response);
+    expect(response.headers.has("set-cookie")).toBe(false);
+    expect(calledFor("/auth/v1/token")).toHaveLength(1);
   });
 
   it("answers HEAD with the same headers and no body", async () => {
@@ -269,6 +294,22 @@ describe("the controls", () => {
     expect(passedCookies(passedOn)).toBe("other=kept");
     expect(setCookies(passedOn).some((line) => line.startsWith(`${SESSION_COOKIE}=;`))).toBe(true);
     expect(setCookies(passedOn).some((line) => line.startsWith("tuckaway-session-ended=1"))).toBe(true);
+  });
+
+  // arch194's review of the filter (587e2078): the hold is let go inside the
+  // token's last 90 seconds only if the watch reads the session's expiry, and
+  // a long session, as Google sign-ins can make, is written in chunks.
+  it("clears every chunk of a session the database says has ended, when the refusal came inside its token's last 90 seconds", async () => {
+    net.state = "ended";
+    const long = { ...session(nowSeconds() + 30), user: { ...USER, user_metadata: { note: "x".repeat(3000) } } };
+    const chunks = createChunks(SESSION_COOKIE, `base64-${part(long)}`);
+    expect(chunks.map((chunk) => chunk.name)).toEqual([`${SESSION_COOKIE}.0`, `${SESSION_COOKIE}.1`]);
+    const response = await proxy(ask("/settings", { cookie: chunks.map(({ name, value }) => `${name}=${value}`).join("; ") }));
+    expect(calledFor("/auth/v1/token")).toHaveLength(1);
+    expect(response.status).toBe(307);
+    expect(response.headers.get("location")).toBe("https://tuckaway.example/sign-in?next=%2Fsettings");
+    for (const { name } of chunks) expect(setCookies(response).some((line) => line.startsWith(`${name}=;`)), name).toBe(true);
+    expect(setCookies(response).some((line) => line.startsWith("tuckaway-session-ended=1"))).toBe(true);
   });
 
   it("sends a visitor with no session to sign in, asking nothing of the service", async () => {
