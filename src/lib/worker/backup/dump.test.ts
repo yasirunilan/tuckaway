@@ -228,10 +228,12 @@ describe("the account list (USE-178)", () => {
     }
   });
 
-  it("is read with select *, and no statement names deleted_at, so either shape of backup.accounts() works", () => {
+  it("is read with select *, unprepared, and no statement names deleted_at, so either shape of backup.accounts() works", () => {
     const text = readFileSync(path.join(SRC, "lib/worker/backup/dump.ts"), "utf8");
     const statements = text.match(/`[^`]*`/g) ?? [];
     expect(statements.filter((statement) => statement.includes("backup.accounts()"))).toEqual(["`select * from backup.accounts()`"]);
+    // Prepared, a run going on at the push would fail its second read (tests/db/backup.test.ts shows it).
+    expect(text).toContain("`select * from backup.accounts()`.simple()");
     // Named, it would fail with 42703 on the list from before the migration, and so would every run until the push.
     expect(statements.filter((statement) => statement.includes("deleted_at"))).toEqual([]);
   });

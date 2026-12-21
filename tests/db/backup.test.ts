@@ -366,16 +366,14 @@ describe("as the backup role", () => {
     expect(await deletionOf(a!)).toBeNull();
   });
 
-  it("reads the account list from before USE-178's migration too, as no deletion, so the run works until the owner pushes it", async () => {
+  it("reads the account list from before USE-178's migration too, as no deletion, even on a connection that read the other shape", async () => {
     const rollback = new Error("rollback");
     let compared = false;
     await expect(
       sql.begin(async (tx) => {
-        // Not prepared: the function's result type changes in this transaction,
-        // and Postgres refuses a prepared statement whose result type changed
-        // (0A000). The run reads the list once on a connection of its own.
-        const list = () => tx.unsafe("select * from backup.accounts()", [], { prepare: false });
-        const after = accountStates(await list());
+        // Prepared, as a tagged query is by default: the connection now holds
+        // a plan with the four columns, as a run's has after its first read.
+        const after = accountStates(await tx`select * from backup.accounts()`);
         // The function as 20261220100000_backups.sql made it.
         await tx`drop function backup.accounts()`;
         await tx`
@@ -396,7 +394,10 @@ describe("as the backup role", () => {
               ) a
              order by a.departed desc, a.checked_at nulls first, a.user_id
           $$`;
-        const rows = await list();
+        // Prepared again, the read is refused: the columns changed under the plan.
+        await expect(tx.savepoint((inner) => inner`select * from backup.accounts()`)).rejects.toMatchObject({ code: "0A000" });
+        // dump.ts's read, unprepared (its source check pins the form), gets the other shape.
+        const rows = await tx<Record<string, unknown>[]>`select * from backup.accounts()`.simple();
         expect(Object.keys(rows[0]).sort()).toEqual(["checked_at", "departed", "user_id"]);
         expect(accountStates(rows)).toEqual(after.map((account) => ({ ...account, deletedAt: null })));
         expect(after.length).toBeGreaterThan(1);

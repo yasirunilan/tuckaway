@@ -330,7 +330,10 @@ export function openBackupDatabase(setting: Extract<DatabaseSetting, { status: "
         sql.begin("read only", async (tx) => {
           await settle(tx, withinMs);
           // Every column, so the list from before USE-178's migration is read too.
-          return accountStates(await tx<Record<string, unknown>[]>`select * from backup.accounts()`);
+          // Unprepared: a run reads the list twice on one connection, and
+          // Postgres refuses a prepared statement whose columns changed (0A000),
+          // so a run going on at the owner's push would fail its second read.
+          return accountStates(await tx<Record<string, unknown>[]>`select * from backup.accounts()`.simple());
         }),
       );
     },
