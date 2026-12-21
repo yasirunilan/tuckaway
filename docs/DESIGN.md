@@ -4852,10 +4852,9 @@ The words await the owner's approval, word for word, on USE-221. Paragraph 4 has
 - No link to the README, and no quote of its headings.
 - No account detail in the panel: it says "the address your account uses", never the address itself.
 - **Focus.** While the panel is open, the address is the next stop after the disclosure, and then the page goes on as before. A closed panel holds no stop.
-- **Measured** in Chrome with the app's styles, the 3-day-wait version:
-  - **390px, light:** the open panel is 386px tall, and the address fits on one line.
-  - **320px with 200% text, dark:** the panel is about 2,080px tall. The address takes three lines, "hello@", "usetuckaway" and ".com", and nothing scrolls sideways.
-  - **With no address:** about 2,120px.
+- **Measured** in Chrome with the app's styles:
+  - **390px, light, the 3-day-wait version:** the open panel is 386px tall, and the address fits on one line.
+  - **320px with 200% text, dark:** the panel is about 2,120px tall with the wait, and about 2,080px without it, with or without an address. The address takes three lines, "hello@", "usetuckaway" and ".com", and nothing scrolls sideways.
 - **Contrast.** The link is `accent` on `background`: 7.0 to 1 in light, 9.4 in dark. The text around it is `muted`: 5.6 and 6.9. The underline marks the link, so colour is not the only sign.
 
 ### 6. Sign out everywhere and the ended line
