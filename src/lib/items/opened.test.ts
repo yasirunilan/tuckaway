@@ -257,6 +257,17 @@ describe("the control that led away from home", () => {
     expect(takeReturnFocus()).toBeNull();
   });
 
+  it("gets no focus on a new entry of home reached by a link, after a step back to home that home did not take", () => {
+    const history = withEntryKeys();
+    noteLeftBy("/settings");
+    history.push("/settings");
+    // A step back to home's first entry, which home did not take.
+    history.step(-1);
+    // The wordmark, which notes nothing: home again, in a new entry.
+    history.push("/");
+    expect(takeReturnFocus()).toBeNull();
+  });
+
   it("is noted for each of home's entries in history, where the browser tells them apart", () => {
     const history = withEntryKeys();
     noteOpened(ID);

@@ -623,6 +623,17 @@ describe("focus on home shown again by Back", () => {
       expect(document.activeElement).toBe(importLink());
     });
 
+    it("goes to the import row instead once an import has started, as it leads to the same page", async () => {
+      const network = server(firstPage(pageOf([]), { importBacklog: BACKLOG }));
+      const view = render(page("visible", EMPTY));
+      await awayAndBack(view, "/import", { link: "/import", props: EMPTY });
+      expect(document.activeElement).toBe(heading());
+      await network.answer();
+      expect(importLink()).toBeNull();
+      expect(document.activeElement).toBe(screen.getByRole("link", { name: /^Reading 10 imported images/ }));
+      expect(document.activeElement?.getAttribute("href")).toBe("/import");
+    });
+
     it("stays on the heading when the answer brings rows instead of the guide", async () => {
       const network = server(firstPage(pageOf([2, 1])));
       const view = render(page("visible", EMPTY));
