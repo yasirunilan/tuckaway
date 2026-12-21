@@ -132,7 +132,13 @@ describe("Chrome's environment", () => {
   });
 });
 
-describe("the reaper", () => {
+// A run that hangs is ended at RUN_MS, and fails. Upper bounds, not
+// measurements: a run takes well under a second, and on a busy machine, about
+// a load of 57 on 10 cores, the first one went past the old 3 seconds
+// (USE-200).
+const RUN_MS = 15_000;
+
+describe("the reaper", { timeout: RUN_MS + 15_000 }, () => {
   // Stand-ins named pgrep, pkill, rm and sleep, alone on the reaper's PATH,
   // that only write down how they were called: nothing is killed or removed.
   let bin = "";
@@ -144,13 +150,16 @@ describe("the reaper", () => {
       // pgrep finds nothing, as when Chrome has gone.
       writeFileSync(path.join(bin, name), `#!/bin/sh\necho "${name} $*" >> '${calls}'\nexit ${name === "pgrep" ? 1 : 0}\n`, { mode: 0o755 });
     }
-  });
+    // Each is run once here, not first inside a case's time: macOS checks a
+    // newly written program the first time it runs (USE-200).
+    for (const name of ["pgrep", "pkill", "rm", "sleep"]) spawnSync(path.join(bin, name), { timeout: RUN_MS });
+  }, RUN_MS * 4 + 15_000);
   afterAll(() => rmSync(bin, { recursive: true, force: true }));
 
   function run(profile: string, watched: number, temp: string) {
     rmSync(calls, { force: true });
     const { file, args, env } = reaperCommand(profile, watched, temp, { NODE_ENV: "test", PATH: bin });
-    const ran = spawnSync(file, args, { env, timeout: 3_000 });
+    const ran = spawnSync(file, args, { env, timeout: RUN_MS });
     return { status: ran.status, calls: existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n") : [] };
   }
 
