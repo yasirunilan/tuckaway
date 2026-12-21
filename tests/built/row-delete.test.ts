@@ -68,7 +68,9 @@ afterAll(async () => {
 describe("a row's Delete in Chrome, with a mouse or trackpad", () => {
   it("is named Delete, a space and the row's title, for a row the server drew", async () => {
     await tab.open(`${app.base}/`, { until: SHOWS_TITLE });
-    expect(await tab.accessibleName(`document.querySelector("[data-row-delete]")`)).toBe("Delete row-delete title");
+    // The link's row: the account's picture is drawn first.
+    const button = `[...document.querySelectorAll("[data-row-delete]")].find((button) => button.querySelector("bdi")?.textContent === "row-delete title")`;
+    expect(await tab.accessibleName(button)).toBe("Delete row-delete title");
   });
 
   it("shows the accent ring, 2px wide and 2px outside it, once Tab reaches it", async () => {
