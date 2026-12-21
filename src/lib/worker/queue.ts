@@ -829,6 +829,8 @@ export function createQueue(
     async loadItem(owner: ItemOwner) {
       // Never final_url: the address a page led to must not reach the
       // fetcher or a model, and every read starts from the saved address.
+      // Never shared_title_sealed: the title another app sent with a link
+      // must not reach a model either (USE-209, threat 273).
       const { data, error } = await bounded("load", timeoutMs, (signal) =>
         client
           .from("items")

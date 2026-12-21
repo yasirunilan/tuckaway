@@ -25,7 +25,7 @@ const sql = postgres(local.dbUrl, { max: 1, onnotice: () => {} });
 const CHECK_VIOLATION = "23514";
 
 /** Each sealed column and the most bytes it holds. */
-const ITEM_COLUMNS = { source_url: 8221, final_url: 2077, user_note: 40029 } as const;
+const ITEM_COLUMNS = { source_url: 8221, final_url: 2077, user_note: 40029, shared_title: 829 } as const;
 const CONTENT_COLUMNS = { title: 2029, summary: 16029, item_type: 229, tags: 4890, extracted_text: 800029, owner_title: 829, owner_tags_added: 1690, owner_tags_removed: 9750 } as const;
 
 /** Bytes shaped like a sealed value: the format's first byte, then anything, `length` in all. */
@@ -65,8 +65,8 @@ const LINK = { kind: "link", source_url_sealed: asBytea(shaped(40)) };
 
 describe("each sealed column on items holds only a sealed value of its size", () => {
   for (const [column, most] of Object.entries(ITEM_COLUMNS)) {
-    // A final address is a link's alone; a link's address goes on a link, and a note on a note.
-    const base = column === "source_url" || column === "final_url" ? LINK : NOTE;
+    // A final address and a shared title are a link's alone (USE-209); a link's address goes on a link, and a note on a note.
+    const base = column === "source_url" || column === "final_url" || column === "shared_title" ? LINK : NOTE;
     const sealed = `${column}_sealed`;
 
     it(`takes a value of 29 bytes and of ${most} bytes: ${sealed}`, async () => {
@@ -87,6 +87,13 @@ describe("each sealed column on items holds only a sealed value of its size", ()
 
   it("refuses a sealed final address on a note", async () => {
     expect(await insertItem({ ...NOTE, final_url_sealed: asBytea(shaped(40)) })).toBe(CHECK_VIOLATION);
+  });
+
+  it("refuses a shared title on a note or an image, and takes it on a link (USE-209)", async () => {
+    expect(await insertItem({ ...NOTE, shared_title_sealed: asBytea(shaped(40)) })).toBe(CHECK_VIOLATION);
+    const id = randomUUID();
+    expect(await insertItem({ kind: "image", file_path: `${userId}/${id}.png`, shared_title_sealed: asBytea(shaped(40)) })).toBe(CHECK_VIOLATION);
+    expect(await insertItem({ ...LINK, shared_title_sealed: asBytea(shaped(40)) })).toBeNull();
   });
 
   it("takes a note whose text is sealed only, and a link whose address is sealed only", async () => {
@@ -137,6 +144,8 @@ describe("who may write a sealed column", () => {
       // Without these, the refusals below would also pass if nothing could be saved.
       expect(await insert({ kind: "note", user_note_sealed: asBytea(shaped(40)), ...words })).toBeNull();
       expect(await insert({ kind: "link", source_url_sealed: asBytea(shaped(40)), user_note_sealed: asBytea(shaped(40)), ...words })).toBeNull();
+      // USE-209: a link's shared title, sealed, chosen when it is saved.
+      expect(await insert({ kind: "link", source_url_sealed: asBytea(shaped(40)), shared_title_sealed: asBytea(shaped(40)), ...words })).toBeNull();
       // No readable column is left to name (USE-143, tests/db/readable-gone.test.ts).
       expect(await insert({ kind: "note", user_note: "readable", ...words })).toBe("PGRST204");
 
@@ -149,13 +158,16 @@ describe("who may write a sealed column", () => {
         ["words with no version", { kind: "note", user_note_sealed: asBytea(shaped(40)), own_words: [1] }, CHECK_VIOLATION],
         ["a version with no words", { kind: "note", user_note_sealed: asBytea(shaped(40)), words_version: 1 }, CHECK_VIOLATION],
         ["a final link, the worker's", { kind: "link", source_url_sealed: asBytea(shaped(40)), final_url_sealed: asBytea(shaped(40)), ...words }, "42501"],
+        ["readable text as a shared title", { kind: "link", source_url_sealed: asBytea(shaped(40)), shared_title_sealed: "A readable title", ...words }, CHECK_VIOLATION],
+        ["a shared title too large", { kind: "link", source_url_sealed: asBytea(shaped(40)), shared_title_sealed: asBytea(shaped(830)), ...words }, CHECK_VIOLATION],
+        ["a shared title on a note", { kind: "note", user_note_sealed: asBytea(shaped(40)), shared_title_sealed: asBytea(shaped(40)), ...words }, CHECK_VIOLATION],
         ["another account as the owner", { kind: "note", user_note_sealed: asBytea(shaped(40)), ...words, user_id: userId }, "42501"],
       ];
       for (const [name, columns, code] of refused) expect(await insert(columns), name).toBe(code);
 
       const { data: own } = await client.from("items").select("id").not("user_note_sealed", "is", null);
       expect(own).toHaveLength(2);
-      for (const change of [{ user_note_sealed: asBytea(shaped(40)) }, { source_url_sealed: asBytea(shaped(40)) }, { own_words: [9] }, { words_version: 2 }]) {
+      for (const change of [{ user_note_sealed: asBytea(shaped(40)) }, { source_url_sealed: asBytea(shaped(40)) }, { shared_title_sealed: asBytea(shaped(40)) }, { shared_title_sealed: null }, { own_words: [9] }, { words_version: 2 }]) {
         const { error } = await client.from("items").update(change).eq("id", own![0].id);
         expect(error?.code, Object.keys(change)[0]).toBe("42501");
       }
@@ -216,7 +228,23 @@ describe("search_sealed_items (USE-136, USE-143)", () => {
       const byId = Object.fromEntries(data.map((row: { id: string }) => [row.id, row]));
       expect(byId[note.id]).toMatchObject({ user_note_sealed: asBytea(big), title_sealed: asBytea(shaped(60)), matched: ["meaning"] });
       expect(byId[link.id]).toMatchObject({ source_url_sealed: asBytea(shaped(50)), user_note_sealed: null });
-      expect(Object.keys(byId[note.id])).toEqual(["id", "kind", "status", "skip_ai", "created_at", "file_path", "matched", "source_url_sealed", "user_note_sealed", "owner_title_sealed", "title_sealed"]);
+      // USE-209: why a link couldn't be read and the title its sharing app sent, so the app opens that title only when it shows it.
+      expect(Object.keys(byId[note.id])).toEqual([
+        "id",
+        "kind",
+        "status",
+        "skip_ai",
+        "created_at",
+        "file_path",
+        "matched",
+        "source_url_sealed",
+        "user_note_sealed",
+        "owner_title_sealed",
+        "title_sealed",
+        "read_failure",
+        "shared_title_sealed",
+      ]);
+      expect(byId[link.id]).toMatchObject({ read_failure: null, shared_title_sealed: null });
       // A sealed value has no words to be found by: nothing readable to match.
       const words = await client.rpc("search_sealed_items", { ...wordArgs(owner, "ab"), p_embedding: null, p_embedding_model: null, p_min_similarity: 0.3, p_strong_similarity: null, p_limit: 51 });
       expect(words).toMatchObject({ error: null, data: [] });

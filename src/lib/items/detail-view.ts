@@ -127,15 +127,20 @@ export function writtenAddress(address: string): string {
 }
 
 /**
- * The page's heading: the enrichment title, or the host of a link, or the
- * kind's own word. Never the note or the address. For an item that can't be
- * read, the fixed words (USE-136).
+ * The page's heading: the enrichment title, or a link's shared title while
+ * the page shows it (USE-209), or the host of a link, or the kind's own
+ * word. Never the note or the address. For an item that can't be read, the
+ * fixed words (USE-136).
  */
-export function detailTitle(item: Pick<ItemDetail, "kind" | "title" | "url"> & { unreadable?: boolean }): string {
+export function detailTitle(item: Pick<ItemDetail, "kind" | "title" | "url"> & { sharedTitle?: string | null; unreadable?: boolean }): string {
   if (item.unreadable) return UNREADABLE_TITLE;
   const title = item.title?.trim();
   if (title) return title;
-  if (item.kind === "link") return linkTarget(item.url)?.host ?? KIND_WORD.link;
+  if (item.kind === "link") {
+    const shared = item.sharedTitle?.trim();
+    if (shared) return shared;
+    return linkTarget(item.url)?.host ?? KIND_WORD.link;
+  }
   return KIND_WORD[item.kind];
 }
 

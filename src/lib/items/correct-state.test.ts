@@ -19,6 +19,14 @@ describe("opening", () => {
     expect(open(null).title).toBe("");
     expect(open("   ").title).toBe("");
   });
+  it("starts from a link's shared title when the page shows it, and sends it only once changed (USE-209)", () => {
+    const shared = openSheet({ title: null, sharedTitle: "A shared page", tags: [] });
+    expect(shared).toMatchObject({ title: "A shared page", startTitle: "A shared page" });
+    expect(sent(shared)).toBe("close");
+    expect(sent(typeTitle(shared, "A shared page, renamed"))).toEqual({ title: "A shared page, renamed" });
+    expect(openSheet({ title: "A title", sharedTitle: "A shared page", tags: [] }).title).toBe("A title");
+    expect(openSheet({ title: null, sharedTitle: " ", tags: [] }).title).toBe("");
+  });
 });
 
 describe("the title field", () => {

@@ -380,11 +380,52 @@ describe("POST /api/search: the reply", () => {
   });
 
   // The search fails, rather than showing rows without their titles.
-  it.each(["source_url_sealed", "user_note_sealed", "owner_title_sealed", "title_sealed"])("fails on a row without %s", async (column) => {
+  it.each(["source_url_sealed", "user_note_sealed", "owner_title_sealed", "title_sealed", "read_failure", "shared_title_sealed"])("fails on a row without %s", async (column) => {
     const short: Record<string, unknown> = row();
     delete short[column];
     use({ search: [{ data: [short], error: null }] });
     expect((await searchFor({ q: QUERY })).status).toBe(500);
+  });
+});
+
+describe("POST /api/search: a link's shared title (USE-209)", () => {
+  const failedLink = (change: Record<string, unknown> = {}) =>
+    row({ kind: "link", status: "failed", read_failure: "gone", source_url: "https://www.example.com/a", user_note: null, shared_title: "Storm lantern repair", matched: ["title"], ...change });
+  // Not a sealed value at all: opening it would make the row unreadable.
+  const NEVER_OPENED = "\\x01" + "00".repeat(40);
+
+  it("is the row's title once the page couldn't be read, and a match in it is in the title", async () => {
+    const link = failedLink();
+    use({ search: [{ data: [link], error: null }] });
+    const body = await (await searchFor({ q: QUERY })).json();
+    expect(body.items).toEqual([
+      { id: link.id, kind: "link", status: "failed", title: "Storm lantern repair", site: "example.com", notAnalyzed: false, createdAt: link.created_at, thumbUrl: null, unreadable: false, titleFrom: "title", match: { in: ["title"], meaning: false } },
+    ]);
+  });
+
+  it.each([
+    ["while the link waits to be read", { status: "pending", read_failure: null }],
+    ["once the reading gave a title", { ai_title: "Reading's title" }],
+    ["once the owner gave a title", { owner_title: "Mine" }],
+  ])("is never opened %s", async (_when, change) => {
+    const link = failedLink({ ...change, shared_title: null, shared_title_sealed: NEVER_OPENED, matched: ["link"] });
+    use({ search: [{ data: [link], error: null }] });
+    const body = await (await searchFor({ q: QUERY })).json();
+    expect(body.items[0]).toMatchObject({ unreadable: false });
+    expect(body.items[0].title).not.toBe("Storm lantern repair");
+  });
+
+  it("is never a note's or an image's", async () => {
+    const note = row({ shared_title: null, shared_title_sealed: NEVER_OPENED, read_failure: "missing", status: "failed" });
+    use({ search: [{ data: [note], error: null }] });
+    const body = await (await searchFor({ q: QUERY })).json();
+    expect(body.items[0]).toMatchObject({ unreadable: false, title: "a note" });
+  });
+
+  it("makes the row unreadable, as any field, when it won't open", async () => {
+    use({ search: [{ data: [failedLink({ shared_title: null, shared_title_sealed: NEVER_OPENED })], error: null }] });
+    const body = await (await searchFor({ q: QUERY })).json();
+    expect(body.items[0]).toMatchObject({ unreadable: true, title: "" });
   });
 });
 

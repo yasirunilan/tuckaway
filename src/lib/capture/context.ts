@@ -15,7 +15,12 @@ export type NewItem = {
   source_url_sealed?: SealedHex<"items.source_url">;
   file_path?: string;
   user_note_sealed?: SealedHex<"items.user_note">;
-  /** The words of the link and the note, as fingerprints, and the version of the cutter that cut them. */
+  /**
+   * The title the sharing app sent with a link, cleaned (USE-209). Sessions
+   * only, and the column takes no update: it is written here or never.
+   */
+  shared_title_sealed?: SealedHex<"items.shared_title">;
+  /** The words of the link, the shared title and the note, as fingerprints, and the version of the cutter that cut them. */
   own_words: number[];
   words_version: number;
   /**

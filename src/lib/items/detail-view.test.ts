@@ -85,6 +85,14 @@ describe("detailTitle", () => {
     expect(detailTitle({ kind: "link", title: "  A page  ", url: "https://example.com/" })).toBe("A page");
   });
 
+  it("is a link's shared title when it has no title of its own, never over one (USE-209)", () => {
+    expect(detailTitle({ kind: "link", title: null, sharedTitle: " A shared page ", url: "https://www.example.com/x" })).toBe("A shared page");
+    expect(detailTitle({ kind: "link", title: "A page", sharedTitle: "A shared page", url: "https://www.example.com/x" })).toBe("A page");
+    expect(detailTitle({ kind: "link", title: null, sharedTitle: "  ", url: "https://www.example.com/x" })).toBe("www.example.com");
+    expect(detailTitle({ kind: "note", title: null, sharedTitle: "A shared page", url: null })).toBe("Note");
+    expect(detailTitle({ kind: "link", title: null, sharedTitle: "A shared page", url: "https://www.example.com/x", unreadable: true })).toBe("This item can't be shown");
+  });
+
   it("falls back to the whole host for a link, and to the kind's word otherwise", () => {
     expect(detailTitle({ kind: "link", title: null, url: "https://www.example.com:8443/x" })).toBe("www.example.com:8443");
     expect(detailTitle({ kind: "link", title: "   ", url: "javascript:alert(1)" })).toBe("Link");

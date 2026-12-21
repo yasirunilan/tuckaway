@@ -8,6 +8,7 @@ import { AccountKeyError, ContentKeyError, isScramblable, type AccountKey, type 
 import { isUuid, toCursorTime } from "@/lib/items/cursor";
 import { imageUrlOf } from "@/lib/items/image-url";
 import { isUnreadable, openFields } from "@/lib/items/sealed-read";
+import { showsSharedTitle } from "@/lib/items/shared-title";
 import { displayTitle, toListItem, unreadableListItem, type ItemSource } from "@/lib/items/summary";
 import { KeyStoreError, sessionAccountKey } from "@/lib/keys/session";
 
@@ -97,6 +98,10 @@ const rowSchema = z.object({
   user_note_sealed: z.string().nullable(),
   owner_title_sealed: z.string().nullable(),
   title_sealed: z.string().nullable(),
+  // USE-209: whether a link shows the title its sharing app sent, and that
+  // title, sealed, sent as stored and opened only when it is shown.
+  read_failure: z.string().nullable(),
+  shared_title_sealed: z.string().nullable(),
 });
 
 type Row = z.infer<typeof rowSchema>;
@@ -241,14 +246,16 @@ async function callSearch(supabase: SupabaseClient, words: QueryWords, vector: Q
 /**
  * One result as the list shows it, its fields each opened, as on
  * home (src/lib/items/list.ts): the two titles, a link's address and a
- * note's text. A row whose fields can't be read becomes the fixed state,
- * which still says why it matched for the screen to leave unsaid.
+ * note's text, and a link's shared title while it shows it (USE-209). A row
+ * whose fields can't be read becomes the fixed state, which still says why
+ * it matched for the screen to leave unsaid.
  */
 async function toSearchItem(row: Row, userId: string, key: AccountKey, writeLine: (line: string) => void): Promise<SearchItem> {
   const match = {
     in: MATCH_FIELDS.filter((field: MatchField) => row.matched.includes(field)),
     meaning: row.matched.includes("meaning"),
   };
+  const shown = showsSharedTitle({ kind: row.kind, readFailure: row.read_failure, titleSealed: row.title_sealed, ownerTitleSealed: row.owner_title_sealed });
   const opened = await openFields(
     row.id,
     {
@@ -256,6 +263,7 @@ async function toSearchItem(row: Row, userId: string, key: AccountKey, writeLine
       title: { field: "item_content.title", sealed: row.title_sealed },
       sourceUrl: { field: "items.source_url", sealed: row.kind === "link" ? row.source_url_sealed : null },
       note: { field: "items.user_note", sealed: row.kind === "note" ? row.user_note_sealed : null },
+      sharedTitle: { field: "items.shared_title", sealed: shown ? row.shared_title_sealed : null },
     },
     async () => key,
     writeLine,
@@ -271,6 +279,7 @@ async function toSearchItem(row: Row, userId: string, key: AccountKey, writeLine
     createdAt: row.created_at,
     // The owner's title when they gave one (USE-50).
     title: opened.ownerTitle ?? opened.title,
+    sharedTitle: opened.sharedTitle,
   };
   // A picture is shown through the app's own image route; storage is not asked.
   return { ...toListItem(source, imageUrlOf(userId, row)), titleFrom: displayTitle(source).from, match };

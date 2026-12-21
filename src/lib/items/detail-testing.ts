@@ -57,7 +57,7 @@ export function itemKey(userId: string = USER): AccountKey {
   return openAccountKey(userId, wrappedKeyOf(userId));
 }
 
-const ITEM_TEXT: Record<string, TextField> = { source_url: "items.source_url", final_url: "items.final_url", user_note: "items.user_note" };
+const ITEM_TEXT: Record<string, TextField> = { source_url: "items.source_url", final_url: "items.final_url", user_note: "items.user_note", shared_title: "items.shared_title" };
 const CONTENT_TEXT: Record<string, TextField> = {
   title: "item_content.title",
   summary: "item_content.summary",

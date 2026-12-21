@@ -16,7 +16,8 @@ export type Fetcher = (input: string, init: RequestInit) => Promise<Response>;
  * setting. `false` asks for analysis even with the setting on, so send it
  * only when the owner chose that for this item (see `wireSkipAi` in state.ts).
  */
-export type TextSave = { id: string; skipAi?: boolean } & ({ kind: "link"; url: string } | { kind: "note"; note: string });
+/** `sharedTitle`: the title a sharing app sent with the link (USE-209), from the share page only. */
+export type TextSave = { id: string; skipAi?: boolean } & ({ kind: "link"; url: string; sharedTitle?: string } | { kind: "note"; note: string });
 
 export type ImageSave = {
   id: string;
@@ -157,7 +158,10 @@ function withSkipAi(body: Record<string, unknown>, skipAi: boolean | undefined):
 /** Save a link or a note. Never throws. */
 export async function saveText(fetcher: Fetcher, input: TextSave, owner: string | null = null): Promise<SaveResult> {
   try {
-    const body = input.kind === "link" ? { kind: "link", id: input.id, url: input.url } : { kind: "note", id: input.id, note: input.note };
+    const body =
+      input.kind === "link"
+        ? { kind: "link", id: input.id, url: input.url, ...(input.sharedTitle !== undefined ? { sharedTitle: input.sharedTitle } : {}) }
+        : { kind: "note", id: input.id, note: input.note };
     return await resultOf(await post(fetcher, CAPTURE_PATH, withSkipAi(body, input.skipAi), owner));
   } catch {
     return { outcome: "failed" };

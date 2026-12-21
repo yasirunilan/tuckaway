@@ -32,6 +32,24 @@ describe("the terms of an item", () => {
     expect(named(headTerms({ title: "Cakes", summary: "A bake", tags: ["tea"] }))).toEqual(["title cake", "about bake", "about tea", "title cak", "about bak"]);
   });
 
+  it("of a link hold the words of the title its sharing app sent as a title's, after the link's and before the note's (USE-209)", () => {
+    expect(named(ownTerms({ note: "Lisbon", sourceUrl: "https://www.example.com/abcd", finalUrl: null, sharedTitle: "Storm lanterns" }))).toEqual([
+      "link exampl",
+      "link com",
+      "link abcd",
+      "title storm",
+      "title lantern",
+      "note lisbon",
+      ...["link exa", "link exam", "link examp", "link abc"],
+      ...["title sto", "title stor", "title lan", "title lant", "title lante", "title lanter"],
+      ...["note lis", "note lisb", "note lisbo"],
+    ]);
+    // None, or none given, is what an item had before.
+    const before = ownTerms({ note: "Lisbon", sourceUrl: "https://www.example.com/abcd", finalUrl: null });
+    expect(ownTerms({ note: "Lisbon", sourceUrl: "https://www.example.com/abcd", finalUrl: null, sharedTitle: null })).toEqual(before);
+    expect(ownTerms({ note: "Lisbon", sourceUrl: "https://www.example.com/abcd", finalUrl: null, sharedTitle: "" })).toEqual(before);
+  });
+
   it("of a page's text are whole words only", () => {
     expect(named(textTerms("The hotels of Lisbon"))).toEqual(["text hotel", "text lisbon"]);
   });
@@ -111,6 +129,10 @@ describe("past a column's limit", () => {
   it("is not reached by ordinary English: the longest note, title, summary, tags and page", () => {
     const tags = Array.from({ length: 30 }, (_, n) => englishProse(40, n));
     expect(ownTerms({ note: englishProse(10_000), sourceUrl: `https://example.com/${englishProse(2_000, 3)}`, finalUrl: `https://example.com/${englishProse(2_000, 4)}` }).length).toBeLessThan(8_192);
+    // With the longest title a sharing app's can be kept as (USE-209).
+    expect(
+      ownTerms({ note: englishProse(10_000), sourceUrl: `https://example.com/${englishProse(2_000, 3)}`, finalUrl: `https://example.com/${englishProse(2_000, 4)}`, sharedTitle: englishProse(200, 6) }).length,
+    ).toBeLessThan(8_192);
     expect(headTerms({ title: englishProse(500), summary: englishProse(4_000, 5), tags }).length).toBeLessThan(8_192);
     expect(textTerms(englishProse(TEXT_CHARS)).length).toBeLessThan(16_384);
   });

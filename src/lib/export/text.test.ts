@@ -87,7 +87,7 @@ describe("the export's own words and names", () => {
   });
 
   it("writes items.json as one valid document, a piece per item", () => {
-    const record = { id: ITEM, kind: "note", status: "ready", createdAt: "x", updatedAt: "x", url: null, finalUrl: null, note: "a \"quoted\"\nnote", analyze: true, unreadable: false, image: null, description: null, edited: null } as const;
+    const record = { id: ITEM, kind: "note", status: "ready", createdAt: "x", updatedAt: "x", url: null, finalUrl: null, sharedTitle: null, note: "a \"quoted\"\nnote", analyze: true, unreadable: false, image: null, description: null, edited: null } as const;
     const pieces = itemsJson({ exportedAt: "2026-12-06T12:00:00.000Z", parts: 1, imagesIncluded: true }, [record, record]);
     expect(pieces).toHaveLength(4);
     expect(JSON.parse(pieces.join(""))).toEqual({ format: "tuckaway-export", version: 1, exportedAt: "2026-12-06T12:00:00.000Z", parts: 1, imagesIncluded: true, items: [record, record] });
@@ -157,9 +157,10 @@ describe("the words for images left out of an export (USE-58)", () => {
       [
         '  analyze      false when it was saved with "Don\'t analyze"',
         "  unreadable   true when the item can't be shown in Tuckaway. Then url,",
-        "               finalUrl, note, description and edited are null, and a",
-        "               link is left out of bookmarks.html. Added within version 1:",
-        "               an export made before it was added has no such field",
+        "               finalUrl, sharedTitle, note, description and edited are",
+        "               null, and a link is left out of bookmarks.html. Added",
+        "               within version 1: an export made before it was added has",
+        "               no such field",
         "  image        null for links and notes.",
       ].join("\n"),
     );
@@ -176,6 +177,11 @@ describe("the words for images left out of an export (USE-58)", () => {
   it("lists the address a link led to among the fields of an item (USE-57)", () => {
     expect(README_TEXT).toMatch(/\n {2}url {10}the saved address, for links; otherwise null\n {2}finalUrl {5}for a link, the address it led to/);
     expect(README_TEXT).toContain("chosen by the page, not by you");
+  });
+
+  it("lists the title a sharing app sent among the fields of an item, as untrusted (USE-209)", () => {
+    expect(README_TEXT).toMatch(/yourself may lead somewhere else\n {2}sharedTitle {2}for a link shared from another app, the title that app\n/);
+    expect(README_TEXT.replace(/\s+/g, " ")).toContain("It was chosen by that app, not by you: treat it as untrusted text.");
   });
 });
 

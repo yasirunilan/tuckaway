@@ -190,9 +190,11 @@ export async function openTokenContext(tokenHash: string, options: TokenContextO
     },
 
     async insertItem(row) {
-      // The handler refuses a token request that names an import before this
-      // is reached; `capture_with_token` has no way to pass one either.
-      if (row.import_id !== undefined) throw new CaptureBackendError("insert");
+      // The handler refuses a token request that names an import or a shared
+      // title (USE-209) before this is reached; `capture_with_token` has no
+      // way to pass either. A shared title would otherwise be dropped here
+      // while its words were kept in own_words.
+      if (row.import_id !== undefined || row.shared_title_sealed !== undefined) throw new CaptureBackendError("insert");
       const { data, error } = await client
         .rpc("capture_with_token", {
           p_token_hash: tokenHash,

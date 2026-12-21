@@ -38,6 +38,12 @@ export type ItemSource = {
   createdAt: string;
   /** From enrichment: written by a model or taken from a page. */
   title: string | null;
+  /**
+   * A link's title as the sharing app sent it (USE-209), only while the row
+   * shows it (`showsSharedTitle` in src/lib/items/shared-title.ts): the
+   * caller opens it then and at no other time. Left out, the row has none.
+   */
+  sharedTitle?: string | null;
 };
 
 // A title is cut to two lines on screen. This bounds what is sent to the
@@ -52,7 +58,11 @@ function oneLine(text: string): string {
   return `${characters.slice(0, MAX_TITLE_LENGTH).join("").trimEnd()}…`;
 }
 
-/** Where a row's title text came from: the enrichment title, the saved address, the note's opening words, or the kind's name. */
+/**
+ * Where a row's title text came from: a title (the enrichment's or the
+ * owner's, or a link's shared title), the saved address, the note's opening
+ * words, or the kind's name.
+ */
 export type TitleSource = "title" | "link" | "note" | "kind";
 
 /** The title a row shows and where it came from. Search uses the second to avoid saying what the title already shows. */
@@ -60,6 +70,9 @@ export function displayTitle(source: ItemSource): { text: string; from: TitleSou
   const title = oneLine(source.title ?? "");
   if (title) return { text: title, from: "title" };
   if (source.kind === "link") {
+    // Its words are searched as a title's, so a match in it is "in the title" too.
+    const shared = oneLine(source.sharedTitle ?? "");
+    if (shared) return { text: shared, from: "title" };
     const link = oneLine((source.sourceUrl ?? "").replace(/^https:\/\//i, ""));
     if (link) return { text: link, from: "link" };
   }

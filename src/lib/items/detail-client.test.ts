@@ -16,6 +16,7 @@ const sent = (change: Record<string, unknown> = {}) => ({
   createdAt: "2026-11-12T14:05:09.000000Z",
   skipAi: false,
   title: "T",
+  sharedTitle: null,
   titleChanged: false,
   tagsChanged: false,
   url: "https://example.com/",
@@ -93,7 +94,7 @@ describe("fetchItem", () => {
   });
 
   it("keeps nothing of an item that can't be read, whatever the reply holds (USE-136)", async () => {
-    const carried = sent({ unreadable: true, title: "made-up", titleChanged: true, tagsChanged: true, note: "made-up", summary: "made-up", tags: ["made-up"], text: { start: "made-up", more: true }, finalUrl: "https://made-up.example/", tokenLabel: "made-up", image: { url: ROUTE } });
+    const carried = sent({ unreadable: true, title: "made-up", sharedTitle: "made-up", titleChanged: true, tagsChanged: true, note: "made-up", summary: "made-up", tags: ["made-up"], text: { start: "made-up", more: true }, finalUrl: "https://made-up.example/", tokenLabel: "made-up", image: { url: ROUTE } });
     const item = await fetchItem(reply({ item: carried, owner: USER }), ID, USER);
     expect(item).toEqual({ ...sent(), title: null, url: null, tags: [], text: null, unreadable: true });
     expect(JSON.stringify(item)).not.toContain("made-up");
@@ -124,8 +125,15 @@ describe("toDetail", () => {
     ["a flag that is not a flag", { skipAi: "no" }],
     ["a token label that is not text", { tokenLabel: 1 }],
     ["a picture that is not an object", { image: SIGNED }],
+    ["a shared title that is not text", { sharedTitle: { __html: "<b>" } }],
   ])("refuses a reply with %s", (_what, change) => {
     expect(toDetail(sent(change))).toBeNull();
+  });
+
+  it("takes a link's shared title as text, and none from a server before USE-209 or for a note", () => {
+    expect(toDetail(sent({ title: null, sharedTitle: "A shared page" }))).toMatchObject({ title: null, sharedTitle: "A shared page" });
+    expect(toDetail(sent({ sharedTitle: undefined }))).toMatchObject({ sharedTitle: null });
+    expect(toDetail(sent({ kind: "note", sharedTitle: "A shared page" }))).toMatchObject({ sharedTitle: null });
   });
 
   it("refuses what is not an object", () => {

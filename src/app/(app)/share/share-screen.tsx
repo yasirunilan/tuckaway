@@ -76,6 +76,10 @@ export function ShareScreen({ owner, shareId, missed, skipAiByDefault }: ShareSc
   const heading = useRef<HTMLHeadingElement>(null);
   const prepared = useRef<PreparedImage | null>(null);
   const started = useRef(false);
+  // Whether this share was saved without asking. Only such a save sends a
+  // link's shared title (USE-209), and every later try of it, Try again or
+  // the minute's wait, sends the same.
+  const savedWithoutAsking = useRef(false);
 
   async function save(entry: Shared) {
     const storage = browserCaches();
@@ -93,6 +97,7 @@ export function ShareScreen({ owner, shareId, missed, skipAiByDefault }: ShareSc
       what,
       id: shareId,
       owner,
+      withTitle: savedWithoutAsking.current,
       fetcher: (input, init) => fetch(input, init),
       // Made ready once, and the same bytes sent on every try.
       image: async () => (prepared.current ??= entry.file ? await prepareImage(entry.file, shrinkImage) : { ok: false, cause: "unsupported_type" }),
@@ -175,8 +180,10 @@ export function ShareScreen({ owner, shareId, missed, skipAiByDefault }: ShareSc
       });
       // Any later look at this share (a reload, coming back to it) asks first.
       await markOpened(storage, meta, now);
-      if (auto) await save(held);
-      else setPhase({ name: "check" });
+      if (auto) {
+        savedWithoutAsking.current = true;
+        await save(held);
+      } else setPhase({ name: "check" });
     })();
     // The screen is keyed by account and share, so this runs once for each.
     // eslint-disable-next-line react-hooks/exhaustive-deps

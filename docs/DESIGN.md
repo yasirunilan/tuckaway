@@ -2164,7 +2164,7 @@ These screens do not depend on how the share reaches the app; that is the archit
 | One image, JPEG, PNG or WebP | An image, made smaller on the phone and with its location removed before upload, as the add sheet does |
 | Anything else | Nothing. See "Wrong type" |
 
-- **The other words beside a shared link are dropped** (designer's recommendation). They are usually the page title, which the item gets anyway when it is read, or a line the other app adds ("Shared from …"). Putting them in the note would show words the owner never wrote under "Your note". The architect's plan keeps them as the note. Dropping them was decided by the owner on 6 December 2026.
+- **The other words beside a shared link are dropped** (designer's recommendation). They are usually the page title, which the item gets anyway when it is read, or a line the other app adds ("Shared from …"). Putting them in the note would show words the owner never wrote under "Your note". The architect's plan keeps them as the note. Dropping them was decided by the owner on 6 December 2026. They are still never the note; since USE-209 the share's `title` field is kept for one use only, as the title of a link whose page can't be read (the owner, 20 December 2026; see "For USE-209" under USE-207).
 - The "don't analyze" value is the owner's setting (USE-25). There is no switch on this page: a switch would add a step, and the item is saved before anyone could reach it.
 
 ### Layout
@@ -2336,14 +2336,14 @@ For either: the motif sits inside the centre 80% circle of the maskable icon (ra
 ### Open points
 
 - The icon: candidate 1, decided by the owner on 6 December 2026; replaced by the logo in USE-73.
-- The words beside a shared link: dropped, decided by the owner on 6 December 2026.
+- The words beside a shared link: dropped, decided by the owner on 6 December 2026. The share's `title` field is kept for one use since USE-209: the title of a link whose page can't be read (the owner, 20 December 2026).
 - Whether every share must be confirmed (threat 94 in the architect's plan): not needed, decided by the owner on 6 December 2026. The design supports both.
 - "Check before saving", "Discarded", the expired, not-ready and account-changed states, the sign-in line and the worker's offline page are specified in words only, not rendered.
 
 ### Built in USE-22
 
 - Built: every state in the table, the sign-in line, the worker's offline page, the "Save from other apps" settings section, the home empty-state line, the manifest and the theme colours. Looked at in desktop Chrome, dark theme, on a production build.
-- **Words beside a link are dropped**, as recommended here; decided by the owner on 6 December 2026. Text with two or more `http(s)` addresses is saved whole as a note, per the "exactly one" rule above.
+- **Words beside a link are dropped**, as recommended here; decided by the owner on 6 December 2026. Text with two or more `http(s)` addresses is saved whole as a note, per the "exactly one" rule above. Since USE-209 the `title` field of a link saved without asking is kept, sealed, as the link's title for when its page can't be read; it is never the note.
 - **The icon is candidate 1**, decided by the owner on 6 December 2026 and no longer a placeholder, drawn by `scripts/make-icons.mjs`. USE-73 replaced it with the logo and removed the script. The monochrome icon, the 180 px `apple-touch-icon` and the favicon followed in USE-43.
 - **The privacy line under a saved item** follows the server's reply: "Not analyzed, as set in Settings" when the reply says the item is not analyzed, otherwise the info line with both sentences. Until USE-25 it read only the first sentence, because "To stop this for new items, use Settings." would have pointed at a switch that did not exist; USE-25 put it back.
 - **A picture that cannot be used** (QA round 1): one that is not really a JPEG, PNG or WebP gets "Wrong type"; one too large to decode, such as 30,000 by 30,000 pixels, or that the phone otherwise cannot redraw, gets "Too large".
@@ -6932,7 +6932,7 @@ Built to the sections above, with the words word for word. Where the build settl
 
 * **The designer's, which the owner may change:** variant A for the row, with "Saved {time}"; the words; the info icon; the retry-limit line in the Limits style; one focus rule for a failed item without "Try again"; keeping "That can take a few minutes"; "Not read" on the import page.
 * **Agreed with the architect, and fixed as final by the team lead:** the seven values (six and none); rows without a value; older `http_status` items sorted by when they failed; no waiting state.
-* **For USE-209** (the title a sharing app sends): no word here changes with a title, and none refers to one, so every state reads right with the shared title and without it. With one, the row's title and the page's heading are that title, shown as plain text like every title; it never goes into the status words, the paragraph or an announcement, and the link block still shows the address. Recommended to that issue: the shared title brings no "You edited the title." line (USE-50); a line saying where the title came from belongs in the header with the other quiet lines, not in the status block; while an item is read, its shared title is muted like any title of an item being read.
+* **For USE-209** (the title a sharing app sends): no word here changes with a title, and none refers to one, so every state reads right with the shared title and without it. With one, the row's title and the page's heading are that title, shown as plain text like every title; it never goes into the status words, the paragraph or an announcement, and the link block still shows the address. Recommended to that issue: the shared title brings no "You edited the title." line (USE-50); a line saying where the title came from belongs in the header with the other quiet lines, not in the status block. Changed by USE-209's plan (Done when 3: a page that can be read looks exactly as today): the shared title shows only once the link's page couldn't be read. While a link is read, the first time, after Try again or after "Analyze this", its row and page show the address, as they do today for any link being read, and never the shared title; a page that is read then shows its own title, and the shared title is deleted. The designer reviews this change.
 * **For USE-172:** the reading times and the suggested sentence in section 4.
 
 ## Accessibility checks

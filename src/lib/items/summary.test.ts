@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { MAX_TITLE_LENGTH, rowView, toListItem, type ItemSource } from "./summary";
+import { displayTitle, MAX_TITLE_LENGTH, rowView, toListItem, type ItemSource } from "./summary";
 
 const base: ItemSource = {
   id: "00000000-0000-4000-8000-000000000001",
@@ -16,6 +16,16 @@ const base: ItemSource = {
 describe("toListItem", () => {
   it("uses the title when there is one", () => {
     expect(toListItem({ ...base, title: "  A  page\ntitle " }).title).toBe("A page title");
+  });
+
+  it("shows a link's shared title when it has no title, as a title, and never over one (USE-209)", () => {
+    expect(displayTitle({ ...base, sharedTitle: "  A shared\npage " })).toEqual({ text: "A shared page", from: "title" });
+    expect(toListItem({ ...base, sharedTitle: "A shared page" })).toMatchObject({ title: "A shared page", site: "example.com" });
+    expect(displayTitle({ ...base, title: "The page's own", sharedTitle: "A shared page" })).toEqual({ text: "The page's own", from: "title" });
+    expect(displayTitle({ ...base, sharedTitle: "   " })).toEqual({ text: "www.example.com/a/b?c=d", from: "link" });
+    expect(displayTitle({ ...base, sharedTitle: null })).toEqual({ text: "www.example.com/a/b?c=d", from: "link" });
+    // Only a link has one.
+    expect(displayTitle({ ...base, kind: "note", sourceUrl: null, note: "a note", sharedTitle: "A shared page" })).toEqual({ text: "a note", from: "note" });
   });
 
   it("shows a link with no title without its https://", () => {

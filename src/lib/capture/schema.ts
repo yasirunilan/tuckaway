@@ -9,6 +9,12 @@ import { MAX_FILE_BYTES, MAX_FILE_MB } from "./file-size";
 // upload route; the bucket's own limit is larger.
 export const MAX_URL_LENGTH = 2048;
 export const MAX_NOTE_LENGTH = 10_000;
+/**
+ * The longest title a sharing app's title may be when it is sent, in UTF-16
+ * units (USE-209). The share page sends it cleaned, at most 200 characters;
+ * this bounds what the server cleans again. No column holds it readable.
+ */
+export const MAX_SHARED_TITLE_LENGTH = 1000;
 export { MAX_FILE_BYTES };
 
 /** The file extension for each accepted image type. The client never names a file. */
@@ -39,6 +45,7 @@ export const VALIDATION_MESSAGES = {
   file_too_large: `The image is larger than ${MAX_FILE_MB}.`,
   incomplete_body: "The image did not arrive whole. Send it again.",
   invalid_import: '"importId" must be a UUID, and is sent without "skipAi": an imported image follows its import.',
+  invalid_title: `"sharedTitle" must be text of at most ${MAX_SHARED_TITLE_LENGTH.toLocaleString("en-US")} characters.`,
 } as const;
 
 export type ValidationCode = keyof typeof VALIDATION_MESSAGES;
@@ -111,6 +118,20 @@ const optionalNote = z
   .optional();
 
 /**
+ * The title a sharing app sent with a link (USE-209). Only its type and size
+ * are checked here: `captureItem` cleans it, and a title that cleans to
+ * nothing is dropped, not refused, so a title never costs a save. The size
+ * is in UTF-16 units, not zod's characters, so it bounds the request's bytes
+ * (MAX_BODY_BYTES) and the work of cleaning.
+ */
+const sharedTitle = z
+  .string(issue("invalid_title"))
+  .check((context) => {
+    if (context.value.length > MAX_SHARED_TITLE_LENGTH) fail(context, "invalid_title");
+  })
+  .optional();
+
+/**
  * A link is stored in the form the URL parser prints it, so what is saved is
  * what was checked. The parser also drops tabs and line breaks.
  */
@@ -142,30 +163,35 @@ const contentType = z.enum(Object.keys(IMAGE_TYPES) as [ImageType, ...ImageType[
 // Strict objects: a field that is not listed, such as `user_id`, `status` or
 // `file_path`, refuses the whole request. The owner comes from the session,
 // the status from the database, and the file path is built by the server.
-const captureSchema = z.discriminatedUnion(
-  "kind",
-  [
-    z.strictObject({ kind: z.literal("link"), id, url: link, note: optionalNote, skipAi }),
-    z.strictObject({ kind: z.literal("note"), id, note: requiredNote, skipAi }),
-    // The second step of saving an image: the id names the upload to confirm.
-    // `importId` names the batch it comes in with (USE-24). The batch holds
-    // its own "don't analyze", which the database applies, so a request that
-    // names a batch may not also say what to do.
-    z
-      .strictObject({
-        kind: z.literal("image"),
-        id: z.uuid(issue("invalid_id")).transform((value) => value.toLowerCase()),
-        contentType,
-        note: optionalNote,
-        skipAi,
-        importId,
-      })
-      .check((context) => {
-        if (context.value.importId !== undefined && context.value.skipAi !== undefined) fail(context, "invalid_import");
-      }),
-  ],
-  issue("invalid_kind"),
-);
+const linkFields = { kind: z.literal("link"), id, url: link, note: optionalNote, skipAi };
+
+const noteSchema = z.strictObject({ kind: z.literal("note"), id, note: requiredNote, skipAi });
+
+// The second step of saving an image: the id names the upload to confirm.
+// `importId` names the batch it comes in with (USE-24). The batch holds its
+// own "don't analyze", which the database applies, so a request that names a
+// batch may not also say what to do.
+const imageSchema = z
+  .strictObject({
+    kind: z.literal("image"),
+    id: z.uuid(issue("invalid_id")).transform((value) => value.toLowerCase()),
+    contentType,
+    note: optionalNote,
+    skipAi,
+    importId,
+  })
+  .check((context) => {
+    if (context.value.importId !== undefined && context.value.skipAi !== undefined) fail(context, "invalid_import");
+  });
+
+// A session's link may carry the title its sharing app sent (USE-209).
+const captureSchema = z.discriminatedUnion("kind", [z.strictObject({ ...linkFields, sharedTitle }), noteSchema, imageSchema], issue("invalid_kind"));
+
+// A capture token's link may not: its schema is the one before USE-209, so a
+// token request that names `sharedTitle` is refused as any unlisted field is
+// (`unknown_field`), whatever its value, and after any problem with a listed
+// field, exactly as before.
+const tokenCaptureSchema = z.discriminatedUnion("kind", [z.strictObject(linkFields), noteSchema, imageSchema], issue("invalid_kind"));
 
 export type CaptureInput = z.infer<typeof captureSchema>;
 
@@ -220,7 +246,8 @@ function parse<T>(schema: z.ZodType<T>, body: unknown): Parsed<T> {
   return { ok: false, code: isCode(first.message) ? first.message : "invalid_json" };
 }
 
-export function parseCapture(body: unknown): Parsed<CaptureInput> {
-  return parse(captureSchema, body);
+/** A capture request's body, by who sent it: only a session may send a link's `sharedTitle` (USE-209). */
+export function parseCapture(body: unknown, auth: "session" | "token" = "session"): Parsed<CaptureInput> {
+  return parse<CaptureInput>(auth === "session" ? captureSchema : tokenCaptureSchema, body);
 }
 

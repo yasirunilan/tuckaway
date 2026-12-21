@@ -38,10 +38,13 @@ export type EditSheet = {
 };
 
 /** The sheet as it opens: from the item as the page shows it. */
-export function openSheet(item: Pick<ItemDetail, "title" | "tags">): EditSheet {
-  // The title the page shows when it is a title (the owner's or the AI's);
-  // empty when the page shows the host or a kind word.
-  const title = item.title && item.title.trim() !== "" ? item.title : "";
+export function openSheet(item: Pick<ItemDetail, "title" | "tags"> & { sharedTitle?: string | null }): EditSheet {
+  // The title the page shows when it is a title (the owner's or the AI's,
+  // or a link's shared title, USE-209); empty when the page shows the host
+  // or a kind word. Left as it is, it is not sent: a shared title becomes
+  // the owner's only when they change it.
+  const shown = [item.title, item.sharedTitle].find((text) => text && text.trim() !== "");
+  const title = shown ?? "";
   return {
     opened: [...item.tags],
     startTitle: title,

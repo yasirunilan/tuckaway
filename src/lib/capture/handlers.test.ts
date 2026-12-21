@@ -72,7 +72,7 @@ function fakeBackend() {
     const item = items.get(id);
     if (!item) return undefined;
     const row: Record<string, unknown> = { ...item };
-    for (const field of ["items.source_url", "items.user_note"] as const) {
+    for (const field of ["items.source_url", "items.user_note", "items.shared_title"] as const) {
       const name = field.slice("items.".length);
       const bytes = sealedFromDatabase(row[`${name}_sealed`]);
       delete row[`${name}_sealed`];
@@ -325,6 +325,82 @@ describe("handleCapture: saving", () => {
   });
 });
 
+describe("handleCapture: a link's shared title (USE-209)", () => {
+  const TITLE = `${SENTINEL} Storm lantern repair`;
+
+  it("stores it cleaned and sealed, with its words, and never says it back", async () => {
+    const response = await capture({ kind: "link", url: "https://example.com/a", sharedTitle: `  ${TITLE}\n${String.fromCodePoint(0x202e)}`, id: ID });
+    expect(response.status).toBe(201);
+    const text = await response.text();
+    expect(JSON.parse(text)).toEqual({ id: ID, status: "saved", skipAi: false });
+    expect(text).not.toContain(SENTINEL);
+    expect(backend.saved(ID)).toEqual({ id: ID, kind: "link", source_url: "https://example.com/a", shared_title: TITLE, owner: USER });
+
+    const row = backend.items.get(ID)!;
+    expect(row.shared_title_sealed).toMatch(/^\\x01[0-9a-f]{56,}$/);
+    expect(JSON.stringify(row)).not.toMatch(/lantern|SENTINEL/i);
+    const key = backend.keyOf(USER);
+    expect(row.own_words).toEqual(ownWords(key, { note: null, sourceUrl: "https://example.com/a", finalUrl: null, sharedTitle: TITLE }));
+    // The title's words are in the title field: a search for "lantern" in titles finds them.
+    expect(row.own_words).toContain(key.fingerprint("title", "lantern"));
+    expect(row.own_words).not.toEqual(ownWords(key, { note: null, sourceUrl: "https://example.com/a", finalUrl: null }));
+    expect(lines.join("\n")).not.toMatch(/lantern|SENTINEL/i);
+  });
+
+  it.each([
+    ["empty", ""],
+    ["blank", " \n\t "],
+    ["only invisible characters", String.fromCodePoint(0x200b, 0x202e, 0x2066)],
+    ["only the address", "https://example.com/a"],
+    ["the address without its scheme", "example.com/a/"],
+    ["the host", "EXAMPLE.COM"],
+    ["another address", "http://elsewhere.example/x"],
+  ])("saves the link without one when the title is %s", async (_what, sharedTitle) => {
+    const response = await capture({ kind: "link", url: "https://example.com/a", sharedTitle, id: ID });
+    expect(response.status).toBe(201);
+    expect(backend.items.get(ID)).not.toHaveProperty("shared_title_sealed");
+    expect(backend.items.get(ID)?.own_words).toEqual(ownWords(backend.keyOf(USER), { note: null, sourceUrl: "https://example.com/a", finalUrl: null }));
+  });
+
+  it("keeps the first 200 characters of a longer title", async () => {
+    await capture({ kind: "link", url: "https://example.com/a", sharedTitle: "y".repeat(1000), id: ID });
+    expect(backend.saved(ID)?.shared_title).toBe("y".repeat(200));
+  });
+
+  it("refuses a title that isn't text of at most 1,000 units, and saves nothing", async () => {
+    for (const sharedTitle of [7, null, ["x"], "x".repeat(1001)]) {
+      await expectRefused(await capture({ kind: "link", url: "https://example.com/a", sharedTitle, id: ID }), 400, "invalid_title");
+    }
+    await expectRefused(await capture({ kind: "note", note: "n", sharedTitle: "A page", id: ID }), 400, "unknown_field");
+  });
+
+  it("is refused from a capture token as an unknown field, before anything is stored", async () => {
+    const TOKEN = generateToken();
+    let asked = false;
+    deps.authenticate = (request) =>
+      authenticate(request, {
+        session: async () => null,
+        token: async (tokenHash) => {
+          if (tokenHash !== hashToken(TOKEN)) return null;
+          const ctx = backend.context(USER);
+          return {
+            ...ctx,
+            auth: "token",
+            async insertItem(row) {
+              asked = true;
+              return ctx.insertItem(row);
+            },
+          };
+        },
+      });
+    const response = await capture({ kind: "link", url: "https://example.com/a", sharedTitle: TITLE, id: ID }, { headers: { authorization: `Bearer ${TOKEN}`, origin: null } });
+    await expectRefused(response, 400, "unknown_field");
+    expect(asked).toBe(false);
+    expect(lines.join("\n")).not.toContain(SENTINEL);
+    expect(JSON.parse(lines[0])).toMatchObject({ auth: "token", outcome: "unknown_field" });
+  });
+});
+
 describe("handleCapture: who and from where", () => {
   it("refuses a signed-out request before reading it", async () => {
     signedInAs = null;
@@ -395,21 +471,22 @@ describe("handleCapture: the body", () => {
 
   it("holds the largest valid request written entirely as JSON escapes", async () => {
     // 10,000 characters outside the basic plane, 12 bytes each, with a
-    // 2,048-character link at 6 bytes each: the arithmetic behind the cap.
+    // 2,048-character link and a 1,000-unit shared title (USE-209) at 6
+    // bytes each: the arithmetic behind the cap.
     const escaped = (text: string) =>
       text
         .split("")
         .map((unit) => "\\u" + unit.charCodeAt(0).toString(16).padStart(4, "0"))
         .join("");
     const url = "https://example.com/" + "a".repeat(2048 - "https://example.com/".length);
-    const raw = `{"kind":"link","id":"${ID}","url":"${escaped(url)}","note":"${escaped("😀".repeat(10_000))}","skipAi":false}`;
+    const raw = `{"kind":"link","id":"${ID}","url":"${escaped(url)}","note":"${escaped("😀".repeat(10_000))}","sharedTitle":"${escaped("😀".repeat(500))}","skipAi":false}`;
     const bytes = Buffer.byteLength(raw);
-    expect(bytes).toBeGreaterThan(132_000);
+    expect(bytes).toBeGreaterThan(138_000);
     expect(bytes).toBeLessThan(MAX_BODY_BYTES);
 
     const response = await capture(null, { raw });
     expect(response.status).toBe(201);
-    expect(backend.saved(ID)).toMatchObject({ source_url: url, user_note: "😀".repeat(10_000) });
+    expect(backend.saved(ID)).toMatchObject({ source_url: url, user_note: "😀".repeat(10_000), shared_title: "😀".repeat(200) });
   });
 
   it("accepts a body of exactly the cap and refuses one byte more", async () => {
