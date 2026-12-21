@@ -375,6 +375,12 @@ export type ChromeTab = {
    * the worker first, from the page, which must be the app's.
    */
   setWorkerOffline: (offline: boolean) => Promise<void>;
+  /**
+   * Sends one DevTools protocol command to this tab, for what the methods
+   * above don't cover. The Play listing's screenshots use it for the phone's
+   * screen size and the pictures themselves (scripts/play-listing/, USE-215).
+   */
+  send: <T>(method: string, params?: Record<string, unknown>) => Promise<T>;
 };
 
 export type Chrome = {
@@ -600,6 +606,8 @@ export async function launchChrome(): Promise<Chrome> {
     }
 
     return {
+      send,
+
       async setCookies(base, cookies) {
         for (const [name, value] of cookies) {
           const reply = await send<{ success?: boolean }>("Network.setCookie", { name, value, url: `${base}/`, path: "/", secure: true, httpOnly: true, sameSite: "Lax" });

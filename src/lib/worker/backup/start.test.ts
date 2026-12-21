@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -19,6 +20,7 @@ vi.mock("./dump", async (original) => ({ ...(await original<typeof import("./dum
 vi.mock("./notify", async (original) => ({ ...(await original<typeof import("./notify")>()), sendBackupPing }));
 vi.mock("../queue", () => ({ createQueue }));
 
+import { RECORDED, startFakePostgres, type FakePostgres, type Refusal } from "../../../../tests/fake-postgres";
 import { FakeStore } from "./fake-store";
 import { startBackupRun } from "./start";
 
@@ -149,5 +151,72 @@ describe("a backup run", () => {
 
     expect(result).toMatchObject({ outcome: "config_error", setting: "fake_store" });
     expect(runBackup).not.toHaveBeenCalled();
+  });
+});
+
+// USE-216. The run here is the real one, with the real database connection,
+// against a made-up server on this computer that refuses every login as the
+// database or the pooler does (tests/fake-postgres.ts). The B2 settings are
+// made up, and nothing reaches B2: the run stops at its first read.
+describe("a backup run that can't log in to the database", () => {
+  const REF = "madeupref";
+  const LOGIN_PASSWORD = `made-up-${randomBytes(12).toString("hex")}`;
+  const servers: FakePostgres[] = [];
+  const NONE = { accounts: 0, departed: 0, left: 0, uploaded: 0, hidden: 0, strays: 0, repaired: 0, snapshot: false };
+
+  beforeEach(async () => {
+    const dump = await vi.importActual<typeof import("./dump")>("./dump");
+    const run = await vi.importActual<typeof import("./run")>("./run");
+    openBackupDatabase.mockImplementation(dump.openBackupDatabase);
+    runBackup.mockImplementation(run.runBackup);
+  });
+
+  afterEach(async () => {
+    for (const server of servers.splice(0)) await server.close();
+  });
+
+  async function serverRefusing(refusal: Refusal) {
+    const server = await startFakePostgres(refusal);
+    servers.push(server);
+    return server;
+  }
+
+  const address = (user: string, port: number) => `postgresql://${user}:${LOGIN_PASSWORD}@127.0.0.1:${port}/postgres`;
+
+  it.each([
+    ["postgres. in front of the role, the 21 December 2026 mistake", `postgres.tuckaway_backup.${REF}`],
+    ["Supabase's own user from the Connect dialog, unchanged", `postgres.${REF}`],
+    ["the project's superuser alone", "postgres"],
+  ])("with %s, ends config_error database_url at once, pings /fail, and nothing reaches the database", async (_name, user) => {
+    const server = await serverRefusing(RECORDED.poolerNoRole());
+
+    const result = await startBackupRun(b2Settings({ BACKUP_DATABASE_URL: address(user, server.port) }));
+
+    expect(result).toEqual({ outcome: "config_error", setting: "database_url", ...NONE });
+    expect(sendBackupPing).toHaveBeenCalledWith(new URL(PING), "fail", "config_error");
+    expect(server.startups).toEqual([]);
+    for (const mock of [openBackupDatabase, createQueue, runBackup]) expect(mock).not.toHaveBeenCalled();
+    expect(lines).toHaveLength(1);
+    expect(JSON.parse(lines[0])).toEqual({ source: "worker", event: "backup_run", outcome: "config_error", setting: "database_url", ...NONE, ms: 0 });
+    for (const value of [LOGIN_PASSWORD, REF, user, "127.0.0.1"]) expect(lines[0]).not.toContain(value);
+  });
+
+  it.each([
+    ["the pooler finds no such role, as on 21 December 2026", `tuckaway_backup.${REF}`, RECORDED.poolerNoRole()],
+    ["the pooler refuses the password", `tuckaway_backup.${REF}`, RECORDED.poolerPassword("tuckaway_backup")],
+    ["the database refuses the password", "tuckaway_backup", RECORDED.databasePassword("tuckaway_backup")],
+  ])("ends db_error auth, pings /fail, and logs nothing of the address or the server's words, when %s", async (_name, user, refusal) => {
+    const server = await serverRefusing(refusal);
+
+    const result = await startBackupRun(b2Settings({ BACKUP_DATABASE_URL: address(user, server.port) }));
+
+    expect(server.startups).toEqual([expect.objectContaining({ user, application_name: "tuckaway-backup" })]);
+    expect(result).toEqual({ outcome: "db_error", ...NONE });
+    expect(sendBackupPing).toHaveBeenCalledWith(new URL(PING), "fail", "db_error");
+    expect(sendBackupPing).toHaveBeenCalledTimes(1);
+    expect(lines).toHaveLength(1);
+    expect(JSON.parse(lines[0])).toEqual({ source: "worker", event: "backup_run", outcome: "db_error", errorCode: "auth", ...NONE, ms: expect.any(Number) });
+    const said = refusal.error.find(([letter]) => letter === "M")![1];
+    for (const value of [LOGIN_PASSWORD, REF, user, "127.0.0.1", said, "EAUTHQUERY", "password authentication"]) expect(lines[0]).not.toContain(value);
   });
 });
