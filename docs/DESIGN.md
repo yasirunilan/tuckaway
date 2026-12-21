@@ -4829,7 +4829,7 @@ USE-31's code field, with 6 digits.
 
 There are no backup codes. The way back is the README's "If you lose your authenticator app", which whoever runs this Tuckaway follows in the Supabase dashboard (architect's plan, section 7), once the request has passed the README's "Requests about an account" (USE-118). The app's part is one disclosure, with the same words on the app-code step and in Settings while the authenticator app is on. Since USE-221 it tells the person whom to email, from which address, and what happens next. It no longer sends anyone to the README, which is written for whoever runs this Tuckaway, not for the people who use it. Stitch: Sign in - App code, lost authenticator app open, which shows the panel's earlier words; the table below is the text.
 
-The words await the owner's approval, word for word, on USE-221. Paragraph 4 has two versions, and only one ships: the owner's answer to USE-118's question 1, the 3-day wait, picks it.
+The words await the owner's approval, word for word, on USE-221. The sentence in braces in paragraph 4 ships only if the owner approves the 3-day wait (USE-118's question 1), as the one in braces in email 2 does.
 
 | Element | Text |
 |---|---|
@@ -4838,8 +4838,7 @@ The words await the owner's approval, word for word, on USE-221. Paragraph 4 has
 | Panel, paragraph 2, with a contact address | If not, email {contact address} from the address your account uses, and ask for the authenticator app to be removed. There are no backup codes. |
 | Panel, paragraph 2, with no contact address | If not, email whoever runs this Tuckaway from the address your account uses, and ask for the authenticator app to be removed. There are no backup codes. |
 | Panel, paragraph 3 | You'll then get a new email at that address asking you to confirm, with a reference to keep in your reply. |
-| Panel, paragraph 4, with the 3-day wait | Between 3 and 7 days after your reply, the authenticator app is removed from your account and an email says so. Then a code from your email is enough to sign in. |
-| Panel, paragraph 4, with no wait | Within 7 days of your reply, the authenticator app is removed from your account and an email says so. Then a code from your email is enough to sign in. |
+| Panel, paragraph 4 | Within 7 days of your reply, the authenticator app is removed from your account.{ This takes at least 3 days.} You'll get an email when it's done. Then a code from your email is enough to sign in. |
 | Panel, paragraph 5 | No one from Tuckaway will ask you for a sign-in code, so don't send one. |
 | Subject of the email the address starts | Remove the authenticator app from my Tuckaway account |
 
@@ -4853,8 +4852,8 @@ The words await the owner's approval, word for word, on USE-221. Paragraph 4 has
 - No account detail in the panel: it says "the address your account uses", never the address itself.
 - **Focus.** While the panel is open, the address is the next stop after the disclosure, and then the page goes on as before. A closed panel holds no stop.
 - **Measured** in Chrome with the app's styles:
-  - **390px, light, the 3-day-wait version:** the open panel is 386px tall, and the address fits on one line.
-  - **320px with 200% text, dark:** the panel is about 2,120px tall with the wait, and about 2,080px without it, with or without an address. The address takes three lines, "hello@", "usetuckaway" and ".com", and nothing scrolls sideways.
+  - **390px, light, with the sentence in braces:** the open panel is 386px tall, and the address fits on one line.
+  - **320px with 200% text, dark:** the panel is about 2,170px tall with the sentence in braces, and about 2,120px without it, with or without an address. The address takes three lines, "hello@", "usetuckaway" and ".com", and nothing scrolls sideways.
 - **Contrast.** The link is `accent` on `background`: 7.0 to 1 in light, 9.4 in dark. The text around it is `muted`: 5.6 and 6.9. The underline marks the link, so colour is not the only sign.
 
 ### 6. Sign out everywhere and the ended line
@@ -4944,7 +4943,7 @@ No other new components. The sheets are the Sheet, the fields are the Text field
 - "Turned on." and "Turned off." both say other devices are signed out.
 - Every failure in a sheet that changed nothing says "Nothing changed", and only once the page knows it. A turn-off that may have signed the other devices out says so instead (decision 96).
 - Busy is never red and never marks the field. After busy or a failed request, "the newest code from your app", never "the same code".
-- The "Lost your authenticator app?" panel word for word, with the one version of paragraph 4 the owner chose. The contact address is shown exactly as set, or as "whoever runs this Tuckaway" when none is set; never an empty or broken link. No backup codes anywhere.
+- The "Lost your authenticator app?" panel word for word, with paragraph 4's sentence in braces only if the owner approved the wait. The contact address is shown exactly as set, or as "whoever runs this Tuckaway" when none is set; never an empty or broken link. No backup codes anywhere.
 - The ended line's "If you didn't expect this".
 
 ### 13. Where the words go
