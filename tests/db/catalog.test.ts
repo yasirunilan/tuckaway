@@ -903,39 +903,47 @@ describe("the session check (USE-48)", () => {
 // is typed in the search box is processed ephemerally (README, "Why search
 // words are processed ephemerally"). In the database that rests on the
 // query's word fingerprints and vector meeting only SQL written in advance,
-// as values. The database logs a failed statement with its SQL, so SQL built
-// from them while a search runs could carry them into the log. The bodies
-// are read from the catalog, so a later migration's version is the one read.
+// as values. The database logs a failed statement with its SQL and its
+// error's message, so SQL or a message built from them while a search runs
+// could carry them into the log. The bodies are read from the catalog, so a
+// later migration's version is the one read. They are read as stored,
+// comments and strings included: taking those out first is what a string
+// such as '--' fooled (QA, round 1). A comment can fail these tests, never
+// pass one.
 describe("the functions that receive the search words (USE-211)", () => {
-  // Each is held to both tests below. A function that one of them starts
-  // calling fails the second test until it is listed here, and so held to
-  // the same. One entry per line.
+  // Each is held to every test below. A function of the app's that one of
+  // them starts calling fails the third test until it is listed here, and so
+  // held to the same. One entry per line.
   const SEARCH_WORD_FUNCTIONS = [
     // The only one: a search sends its words to the database nowhere else (src/lib/search/search.ts).
     "public.search_sealed_items",
   ];
 
-  /** Every version of each listed function, with its body's comments taken out. */
+  // What they name outside Postgres's own schema, besides each other: the
+  // tables they read, pgvector's type, intarray's and pgvector's operators,
+  // and Supabase's auth.uid(), which takes no argument. A new name fails the
+  // third test until it is checked and added here, or, for a function of the
+  // app's, to SEARCH_WORD_FUNCTIONS.
+  const REACHED = ["auth.uid", "extensions.&", "extensions.<=>", "extensions.vector", "public.item_content", "public.item_embeddings", "public.items"];
+
+  /** Every version of each listed function, with its body as stored. */
   async function listed() {
     const rows = await sql`
-      select n.nspname || '.' || p.proname as name, coalesce(p.proconfig, '{}')::text[] as config, p.prosrc as source
+      select n.nspname || '.' || p.proname as name, coalesce(p.proconfig, '{}')::text[] as config, p.provolatile as volatility, p.prosrc as body
         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
        where n.nspname || '.' || p.proname = any(${SEARCH_WORD_FUNCTIONS}::text[])
        order by 1`;
-    // Every listed function is there to be read, so neither test passes on nothing.
+    // Every listed function is there to be read, so no test passes on nothing.
     expect([...new Set(rows.map((row) => row.name))]).toEqual([...SEARCH_WORD_FUNCTIONS].sort());
-    return rows.map((row) => ({
-      name: row.name as string,
-      config: row.config as string[],
-      body: (row.source as string).replace(/\/\*[\s\S]*?\*\//g, " ").replace(/--[^\n]*/g, " "),
-    }));
+    return rows.map((row) => ({ name: row.name as string, config: row.config as string[], volatility: row.volatility as string, body: row.body as string }));
   }
 
-  // EXECUTE, and Postgres's own functions that run a query given as text.
-  const BUILT_AT_RUN_TIME = /\b(execute|query_to_xml\w*|ts_stat|ts_rewrite)\b/i;
+  // EXECUTE, and Postgres's own functions that run a query given as text:
+  // query_to_xml and the other *_to_xml functions, ts_stat and ts_rewrite.
+  const BUILT_AT_RUN_TIME = /\b(execute|\w*_to_xml\w*|ts_stat|ts_rewrite)\b/i;
 
   it("run no SQL built at run time", async () => {
-    for (const statement of ["execute v_sql", "RETURN QUERY EXECUTE format('select %L', p_title)", "for r in\n  Execute v_sql loop", "perform pg_catalog.query_to_xml(v_sql, true, false, '')"]) {
+    for (const statement of ["RETURN QUERY EXECUTE format('select %L', p_title)", "perform pg_catalog.length('--'); execute 'select 1'", "perform pg_catalog.table_to_xml('public.items'::regclass, true, false, '')"]) {
       expect(statement).toMatch(BUILT_AT_RUN_TIME);
     }
     const functions = await listed();
@@ -944,30 +952,97 @@ describe("the functions that receive the search words (USE-211)", () => {
     expect(functions.find(({ name }) => name === "public.search_sealed_items")?.body).toMatch(/\breturn query\b[\s\S]*\bfrom public\.items i\b/);
   });
 
-  // A function named with its schema, as `schema.name(`: quoted or not, in
-  // any case, with or without spaces.
-  const NAME = String.raw`("(?:[^"]|"")+"|[a-z_][\w$]*)`;
-  const CALL = new RegExp(String.raw`(?<![\w$"])${NAME}\s*\.\s*${NAME}\s*\(`, "gi");
-  /** The functions a body calls by schema, each named as Postgres reads it: an unquoted name in lower case. */
-  const calls = (body: string) =>
-    [...body.matchAll(CALL)].map((match) => [match[1], match[2]].map((part) => (part.startsWith('"') ? part.slice(1, -1).replaceAll('""', '"') : part.toLowerCase())).join("."));
-
-  it("call no function but Postgres's own, auth.uid() and listed ones", async () => {
-    for (const statement of ["perform private.helper(p_title)", 'select * from "private"."helper" (p_title)', "v := PRIVATE . Helper\n(p_title);"]) {
-      expect(calls(statement), statement).toEqual(["private.helper"]);
+  it("keep an empty search path, so a name without a schema reaches only Postgres's own", async () => {
+    for (const { name, config, volatility, body } of await listed()) {
+      expect(config, name).toContain('search_path=""');
+      // Postgres refuses SET and RESET in a function that isn't volatile, and
+      // set_config() changes the path without them (QA, round 1).
+      expect(["i", "s"], name).toContain(volatility);
+      expect(body, name).not.toMatch(/\b(set_config|search_path)\b/i);
     }
+  });
+
+  // A name after a schema's: a table, function or type, quoted or not, or an operator.
+  const NAME = String.raw`"(?:[^"]|"")+"|[a-z_][\w$]*|[-+*/<>=~!@#%^&|\x60?]+`;
+
+  /** What a body names in each of these schemas, as Postgres reads it, and each place it names one other than plainly, as `schema.name`. */
+  function reach(body: string, schemas: string[]) {
+    const named: string[] = [];
+    const unclear: string[] = [];
+    for (const schema of schemas) {
+      const escaped = schema.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      for (const found of body.matchAll(new RegExp(String.raw`(?<![\w$])"?${escaped}(?![\w$])`, "gi"))) {
+        const reference = new RegExp(String.raw`("?)(${escaped})\1\s*\.\s*(${NAME})`, "iy");
+        reference.lastIndex = found.index;
+        const parts = reference.exec(body);
+        if (!parts) {
+          unclear.push(body.slice(found.index, found.index + 40));
+          continue;
+        }
+        const name = parts[3].startsWith('"') ? parts[3].slice(1, -1).replaceAll('""', '"') : /^\w/.test(parts[3]) ? parts[3].toLowerCase() : parts[3];
+        named.push(`${parts[1] ? parts[2] : parts[2].toLowerCase()}.${name}`);
+      }
+    }
+    return { named, unclear };
+  }
+
+  it("name nothing outside Postgres's own schema but what they reach today and each other", async () => {
+    // A reference is found however it is written, and one that a comment splits is unclear.
+    expect(reach('perform private.helper(p_title); select "private"."helper"(p_title); v := PRIVATE . Helper\n(p_title);', ["private"])).toEqual({
+      named: ["private.helper", "private.helper", "private.helper"],
+      unclear: [],
+    });
+    expect(reach("perform private/**/.helper(p_title);", ["private"])).toEqual({ named: [], unclear: ["private/**/.helper(p_title);"] });
+    // pg_temp names the session's own temporary schema.
+    const schemas = [...(await sql`select nspname from pg_namespace where nspname <> 'pg_catalog'`).map((row) => row.nspname as string), "pg_temp"];
+    const named = new Set<string>();
+    for (const { name, body } of await listed()) {
+      // A name written with Unicode escapes would hide which schema it is in.
+      expect(body, name).not.toMatch(/u&"/i);
+      const found = reach(body, schemas);
+      expect(found.unclear, name).toEqual([]);
+      for (const reference of found.named) if (!SEARCH_WORD_FUNCTIONS.includes(reference)) named.add(reference);
+    }
+    // Exactly today's: nothing new, and the scan finds what a search reaches.
+    expect([...named].sort()).toEqual(REACHED);
+    // None of those names is a function of the app's: each one that is a
+    // function is an extension's, or Supabase's auth.uid().
+    const functions = await sql`
+      select n.nspname || '.' || p.proname as name from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+       where n.nspname || '.' || p.proname = any(${REACHED}::text[])
+         and not exists (select 1 from pg_depend d where d.classid = 'pg_proc'::regclass and d.objid = p.oid and d.deptype = 'e')`;
+    expect(functions.map((row) => row.name)).toEqual(["auth.uid"]);
+  });
+
+  // Text written in advance: a message with no placeholder (`%%` prints a
+  // percent sign), a condition's name, or options that are each text.
+  const TEXT = String.raw`'(?:[^']|'')*'`;
+  const OPTION = String.raw`(?:message|detail|hint|errcode|column|constraint|datatype|table|schema)\s*:?=\s*${TEXT}`;
+  const OPTIONS = String.raw`using\s+${OPTION}(?:\s*,\s*${OPTION})*`;
+  const FIXED_RAISE = new RegExp(
+    String.raw`raise\s+(?:(?:debug|log|info|notice|warning|exception)\s+)?(?:'(?:[^'%]|''|%%)*'(?:\s+${OPTIONS})?|(?:sqlstate\s+'\w{5}'|[a-z_]\w*)(?:\s+${OPTIONS})?|${OPTIONS})\s*;`,
+    "iy",
+  );
+
+  /** Each raise in a body that can carry more than text written in advance, and each assert, whose message is raised too. */
+  function loose(body: string) {
+    return [...body.matchAll(/(?<![\w$])(raise|assert)(?![\w$])/gi)]
+      .filter((found) => {
+        if (found[1].toLowerCase() === "assert") return true;
+        FIXED_RAISE.lastIndex = found.index;
+        return !FIXED_RAISE.test(body);
+      })
+      .map((found) => body.slice(found.index, found.index + 60));
+  }
+
+  it("raise only text written in advance", async () => {
+    for (const statement of ["raise notice 'search %', p_title;", "raise exception using message = p_title::text;", "raise;", "raise 'a;b %', p_title;", "assert v_n < 12, p_title::text;"]) {
+      expect(loose(statement), statement).toEqual([statement]);
+    }
+    expect(loose("raise exception using errcode = '22023', message = 'a; fixed, 100%';")).toEqual([]);
     const functions = await listed();
-    // With an empty search path, a name without a schema reaches only
-    // Postgres's own functions, so any other call names its schema.
-    for (const { name, config } of functions) expect(config, name).toContain('search_path=""');
-    const unlisted = functions.flatMap(({ name, body }) =>
-      calls(body)
-        // auth.uid() is Supabase's, and takes no argument.
-        .filter((callee) => !callee.startsWith("pg_catalog.") && callee !== "auth.uid" && !SEARCH_WORD_FUNCTIONS.includes(callee))
-        .map((callee) => `${name} calls ${callee}`),
-    );
-    expect(unlisted).toEqual([]);
-    // The calls found are the ones a search makes.
-    expect(calls(functions.find(({ name }) => name === "public.search_sealed_items")?.body ?? "")).toEqual(expect.arrayContaining(["auth.uid", "pg_catalog.cardinality", "pg_catalog.generate_series"]));
+    expect(functions.flatMap(({ name, body }) => loose(body).map((statement) => `${name}: ${statement}`))).toEqual([]);
+    // The scan finds the search's one raise, which is fixed text.
+    expect(functions.find(({ name }) => name === "public.search_sealed_items")?.body.match(/(?<![\w$])raise(?![\w$])/gi)).toHaveLength(1);
   });
 });
