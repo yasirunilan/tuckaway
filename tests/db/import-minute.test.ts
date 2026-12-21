@@ -109,6 +109,12 @@ async function counts(client: SupabaseClient, limit: RequestLimit, n: number): P
   return allowed;
 }
 
+/** The seconds from now to the next UTC midnight, give or take the request's own time: the day's wait. */
+function untilUtcMidnight(): number {
+  const now = new Date();
+  return Math.ceil((Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1) - now.getTime()) / 1000);
+}
+
 function expectMinuteWait(answer: Answer) {
   expect(answer.allowed).toBe(false);
   expect(answer.retry_after_seconds).toBeGreaterThanOrEqual(1);
@@ -173,12 +179,15 @@ describe("take_request with the import's part and the whole minute", () => {
     const importDay = importCaptureLimit({ perMinute: 100, perDay: 5 });
     expect(importDay).toEqual({ perMinute: 80, perDay: 5 });
     expect(await counts(a.client, importDay, 5)).toBe(5);
+    const expected = untilUtcMidnight();
     const refused = await take(a.client, importDay);
     expect(refused.allowed).toBe(false);
-    expect(refused.retry_after_seconds).toBeGreaterThan(60);
+    expect(refused.retry_after_seconds).toBeGreaterThanOrEqual(expected - 5);
+    expect(refused.retry_after_seconds).toBeLessThanOrEqual(expected);
     const other = await take(a.client, { perMinute: 100, perDay: 5 });
     expect(other.allowed).toBe(false);
-    expect(other.retry_after_seconds).toBeGreaterThan(60);
+    expect(other.retry_after_seconds).toBeGreaterThanOrEqual(expected - 5);
+    expect(other.retry_after_seconds).toBeLessThanOrEqual(expected);
   });
 });
 
