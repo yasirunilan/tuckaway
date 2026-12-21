@@ -11,13 +11,16 @@ import { startBuiltApp, type BuiltApp } from "./start-app";
 // "Lost your authenticator app?" (USE-221) in a production build: the
 // contact address is the server's setting, read with each request, so a
 // server started with `CONTACT_EMAIL` shows it on both pages that draw the
-// panel without a new build. A server started with a value that isn't one
-// plain address shows "whoever runs this Tuckaway", and neither server writes
-// the address to its log. Needs `pnpm build` and the local Supabase stack.
+// panel without a new build. A server whose setting tries to add a subject
+// and a body to the link shows "whoever runs this Tuckaway" and none of it,
+// and neither server writes the address to its log. Needs `pnpm build` and
+// the local Supabase stack.
 
 const ADDRESS = "help@example.com";
 const LINK = `<a href="mailto:${ADDRESS}?subject=Remove%20the%20authenticator%20app%20from%20my%20Tuckaway%20account" translate="no" class="`;
 const LINK_TEXT = "help@<wbr/>example<wbr/>.com</a>";
+// Link parts of its own: not one plain address, so it counts as unset.
+const INJECTED = `${ADDRESS}?subject=Locked&body=Reply%20with%20your%20sign-in%20code`;
 const NOBODY = "If not, email whoever runs this Tuckaway from the address your account uses, and ask for the authenticator app to be removed. There are no backup codes.";
 
 let withAddress: BuiltApp;
@@ -29,8 +32,7 @@ let emailCodeOnly: SessionUser;
 beforeAll(async () => {
   [withAddress, notAnAddress] = await Promise.all([
     startBuiltApp({ CONTACT_EMAIL: ADDRESS }, { stdout: true }),
-    // A name around the address: not one plain address, so it counts as unset.
-    startBuiltApp({ CONTACT_EMAIL: `Tuckaway <${ADDRESS}>` }, { stdout: true }),
+    startBuiltApp({ CONTACT_EMAIL: INJECTED }, { stdout: true }),
   ]);
   owner = await createUserWithData("built-lost-app");
   await parkQueuedJobs(owner);
@@ -70,12 +72,13 @@ describe("Lost your authenticator app?", () => {
     }
   });
 
-  it("names whoever runs this Tuckaway, with no link, when the setting isn't one plain address", async () => {
+  it("names whoever runs this Tuckaway, with no link, when the setting tries to add a subject and a body", async () => {
     for (const html of await pages(notAnAddress)) {
       expect(html).toContain("Lost your authenticator app?");
       expect(html).toContain(NOBODY);
       expect(html).not.toContain("mailto:");
       expect(html).not.toContain(ADDRESS);
+      expect(html).not.toMatch(/subject=Locked|Reply%20with|Reply with your sign-in code/);
     }
   });
 

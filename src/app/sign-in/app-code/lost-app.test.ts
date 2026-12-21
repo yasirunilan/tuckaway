@@ -2,7 +2,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { LOST_APP_WAIT_APPROVED } from "@/lib/auth/second-step-state";
+import { readContactEmail } from "@/lib/auth/contact-email";
+import { LOST_APP_WAIT_APPROVED, lostAppMailto } from "@/lib/auth/second-step-state";
 
 import { LostAuthenticatorApp } from "./lost-app";
 
@@ -82,4 +83,48 @@ describe("Lost your authenticator app?", () => {
     // The two versions differ by the sentence in braces alone.
     expect(REMOVED_AFTER_THE_WAIT.replace(" This takes at least 3 days.", "")).toBe(REMOVED);
   });
+});
+
+// From the setting to the link: the page passes the panel what
+// readContactEmail made of CONTACT_EMAIL. A value that brings link parts of
+// its own, a subject, a body, a second recipient or an anchor, plain or
+// escaped, counts as unset, so none of it reaches the page.
+describe("a CONTACT_EMAIL that tries to add to the link", () => {
+  const fromSetting = (value: string) => render(readContactEmail({ CONTACT_EMAIL: value }));
+
+  it.each([
+    "help@example.com?subject=Your%20account%20is%20locked",
+    "help@example.com?body=Reply%20with%20your%20sign-in%20code",
+    "help@example.com&body=Reply%20with%20your%20sign-in%20code",
+    "help@example.com?subject=Locked&body=Reply%20with%20your%20sign-in%20code",
+    "help@example.com?cc=other@example.com",
+    "help@example.com%3Fbody%3DReply%20with%20your%20sign-in%20code",
+    "help@example.com#body=Reply",
+    "help@example.com ?body=Reply",
+    "help@example.com\n?body=Reply",
+    "mailto:help@example.com?body=Reply",
+    "help@example.com,other@example.com?body=Reply",
+  ])("draws no link, and none of %j", (value) => {
+    const html = fromSetting(value);
+    expect(links(html)).toEqual([]);
+    expect(html).not.toMatch(/mailto|subject=|body=|cc=|Reply|Locked|help@|other@/);
+    expect(paragraphs(html)[1]).toBe(ASK("whoever runs this Tuckaway"));
+  });
+
+  it("draws the one link, with the app's own subject and nothing else, for a plain address", () => {
+    const html = fromSetting("help@example.com");
+    expect(links(html)).toHaveLength(1);
+    const href = links(html)[0]?.match(/href="([^"]*)"/)?.[1] ?? "";
+    expect(href).toBe(`mailto:help@example.com?subject=${encodeURIComponent(SUBJECT)}`);
+  });
+
+  it.each(["help@example.com", "hello@usetuckaway.com", "first.last+tuckaway@mail.example.co.uk", "admin@localhost"])(
+    "builds the link from %s with the address as its whole path and the subject as its only part",
+    (address) => {
+      const url = new URL(lostAppMailto(address));
+      expect([url.protocol, url.pathname]).toEqual(["mailto:", address]);
+      expect([...url.searchParams]).toEqual([["subject", SUBJECT]]);
+      expect(url.hash).toBe("");
+    },
+  );
 });
