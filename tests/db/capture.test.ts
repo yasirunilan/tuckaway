@@ -9,6 +9,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, inject, i
 import { cookieOptions } from "@/lib/supabase/cookie-options";
 import { JPEG_SAMPLE, WEBP_LOSSLESS_SAMPLE } from "@/lib/worker/enrichers/image-samples";
 
+import { differentImages, expectOneStored, holdUploads } from "./held-uploads";
 import { admin, createUserWithData, deleteUser, PNG, type TestUser } from "./helpers";
 import { accountKeyOf, openedItemRow } from "./opened";
 import { SEALED_SHAPE } from "./queue-helpers";
@@ -47,6 +48,8 @@ const { POST: uploadRoute } = await import("@/app/api/capture/upload/route");
 const { captureItem, storeUpload } = await import("@/lib/capture/capture");
 const { MAX_FILE_BYTES } = await import("@/lib/capture/schema");
 const { CaptureBackendError, sessionContext } = await import("@/lib/capture/context");
+const { handleUpload } = await import("@/lib/capture/handlers");
+const { captureDeps } = await import("@/lib/capture/deps");
 
 const HOST = "tuckaway.example";
 const SITE = `https://${HOST}`;
@@ -92,7 +95,14 @@ async function signIn(user: TestUser): Promise<User> {
   return { ...user, jar };
 }
 
-type SendOptions = { headers?: Record<string, string | null>; raw?: BodyInit; skipProxy?: boolean; query?: string };
+type SendOptions = {
+  headers?: Record<string, string | null>;
+  raw?: BodyInit;
+  skipProxy?: boolean;
+  query?: string;
+  /** Called in place of the route handler, behind the same proxy and cookie jar. */
+  via?: (request: NextRequest) => Promise<Response>;
+};
 
 /** One request the way the app receives it: through the proxy, then the route handler. */
 async function send(user: User | null, path: keyof typeof ROUTES, body: unknown, options: SendOptions = {}): Promise<Response> {
@@ -109,7 +119,7 @@ async function send(user: User | null, path: keyof typeof ROUTES, body: unknown,
     const gate = await proxy(request);
     if (gate.headers.get("x-middleware-next") !== "1") return gate;
   }
-  return jars.current.run(jar, () => ROUTES[path](request));
+  return jars.current.run(jar, () => (options.via ?? ROUTES[path])(request));
 }
 
 const capture = (user: User | null, body: unknown, options?: SendOptions) => send(user, "/api/capture", body, options);
@@ -415,6 +425,25 @@ describe("saving an image", () => {
     expect((await openStoredImage(a.id, id, Buffer.from(await kept.data!.arrayBuffer()))).equals(PNG)).toBe(true);
   });
 
+  // USE-131: uploads of one new id at the same moment. Each is held after
+  // the route's own look for the file until all six have looked, so storage
+  // decides every time, however busy the machine is (held-uploads.ts).
+  it("stores one file when six uploads of one new id all get past the route's look: one 201, five upload_exists, none overwritten", async () => {
+    const id = randomUUID();
+    const images = differentImages(6);
+    const held = holdUploads(captureDeps, images.length);
+    const replies = await Promise.all(images.map((bytes) => upload(a, bytes, "image/png", { id, via: (request) => held.handle(request, handleUpload) })));
+    held.expectStorageDecided();
+    await expectOneStored(a.id, id, images, replies);
+  });
+
+  it("stores one file when six uploads of one new id are sent at once to the route as it is", async () => {
+    const id = randomUUID();
+    const images = differentImages(6);
+    const replies = await Promise.all(images.map((bytes) => upload(a, bytes, "image/png", { id })));
+    await expectOneStored(a.id, id, images, replies);
+  });
+
   it("hands out no upload link, so nothing but the app can write the bytes", async () => {
     const response = await upload(a, PNG, "image/png");
     const body = await response.json();
@@ -471,6 +500,7 @@ describe("saving an image", () => {
   it.each([
     ["HTML", "image/png", Buffer.from("<html><script>alert(1)</script>")],
     ["an SVG", "image/png", Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>')],
+    ["a text file", "image/jpeg", Buffer.from("made-up notes, saved as a text file and renamed to end in .jpg")],
     ["a PNG", "image/jpeg", PNG],
     ["a JPEG", "image/webp", Buffer.from(JPEG_SAMPLE)],
   ])("looks inside the file: %s sent as %s is refused with 415, nothing is stored, and no key is made (USE-140)", async (_name, contentType, bytes) => {

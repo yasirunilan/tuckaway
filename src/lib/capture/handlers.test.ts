@@ -967,6 +967,14 @@ describe("logs and replies carry no content", () => {
     ]);
   });
 
+  it("keeps a file refused for its bytes out of the reply and the log, which names only the outcome (USE-131)", async () => {
+    const page = Buffer.from(`<!doctype html><title>${SENTINEL}</title><p>${SENTINEL}</p>`);
+    const response = await upload({ contentType: "image/png", id: ID }, { raw: new Uint8Array(page) });
+    expect(response.status).toBe(415);
+    expect(await response.text()).not.toContain(SENTINEL);
+    expect(lines.map((line) => JSON.parse(line))).toEqual([{ source: "capture", event: "upload_store", auth: "session", outcome: "unsupported_file_type", ms: 5 }]);
+  });
+
   it("answers a backend failure with a fixed 500 and logs no detail", async () => {
     backend.fail();
     const saved = await capture({ kind: "note", note: SENTINEL });

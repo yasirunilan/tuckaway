@@ -10,6 +10,7 @@ import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, inject, it, vi } from "vitest";
 
 import { cookieHeader, PAGE_HEADERS, signIn, withJar, type SessionUser } from "./app-session";
+import { differentImages, expectOneStored, holdUploads } from "./held-uploads";
 import { admin, anon, createUserWithData, deleteUser, parkQueuedJobs, PNG, type TestUser } from "./helpers";
 import { openedItemRow } from "./opened";
 import { SEALED_SHAPE, tokenSaveArgs } from "./queue-helpers";
@@ -36,6 +37,8 @@ const sql = postgres(local.dbUrl, { max: 1, onnotice: () => {} });
 const { proxy } = await import("@/proxy");
 const { POST: captureRoute } = await import("@/app/api/capture/route");
 const { POST: uploadRoute } = await import("@/app/api/capture/upload/route");
+const { handleUpload } = await import("@/lib/capture/handlers");
+const { captureDeps } = await import("@/lib/capture/deps");
 const { createToken, revokeToken } = await import("@/lib/tokens/manage");
 const { generateToken } = await import("@/lib/tokens/format");
 
@@ -73,6 +76,8 @@ type SendOptions = {
   session?: SessionUser;
   headers?: Record<string, string | null>;
   skipProxy?: boolean;
+  /** Called in place of the route handler, behind the same proxy. */
+  via?: (request: NextRequest) => Promise<Response>;
 };
 
 /** One request the way the app receives it: through the proxy, then the route handler. */
@@ -93,7 +98,7 @@ async function send(routePath: keyof typeof ROUTES, body: unknown, options: Send
     const gate = await proxy(request);
     if (gate.headers.get("x-middleware-next") !== "1") return gate;
   }
-  return withJar(options.session?.jar, () => ROUTES[routePath](request));
+  return withJar(options.session?.jar, () => (options.via ?? ROUTES[routePath])(request));
 }
 
 const capture = (body: unknown, options?: SendOptions) => send("/api/capture", body, options);
@@ -300,6 +305,28 @@ describe("saving with a token", () => {
     // B's id names a file in A's folder, never in B's.
     expect((await reserve({ contentType: "image/png", size: PNG.byteLength, id: b.imageItemId }, { token: tokenA.token })).status).toBe(201);
     expect(await filesOf(b)).toEqual([b.filePath]);
+  });
+
+  // USE-131, as a phone sends them: each upload held after the route's own
+  // look for the file until all six have looked, so storage decides every
+  // time (held-uploads.ts).
+  it("stores one file when six uploads of one new id all get past the route's look: one 201, five upload_exists, none overwritten", async () => {
+    const id = randomUUID();
+    const images = differentImages(6);
+    const held = holdUploads(captureDeps, images.length);
+    const replies = await Promise.all(
+      images.map((bytes) =>
+        send("/api/capture/upload", null, {
+          token: tokenA.token,
+          query: `?id=${id}`,
+          raw: bytes as BodyInit,
+          headers: { "content-type": "image/png" },
+          via: (request) => held.handle(request, handleUpload),
+        }),
+      ),
+    );
+    held.expectStorageDecided();
+    await expectOneStored(a.id, id, images, replies);
   });
 
   it("refuses to confirm an upload that is missing or is not what was announced", async () => {
