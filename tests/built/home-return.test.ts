@@ -7,13 +7,16 @@ import { type Chrome, type ChromeTab, launchChrome } from "./chrome";
 
 // A step back through history onto home, in Chrome with the built app, on a
 // 320px phone (USE-188; docs/DESIGN.md, "Focus when home is shown again"):
-// focus goes to the control that led away, the page stays where it was left,
-// and when home's answer takes away the row that has focus, focus moves to
-// the row that took its place. On an empty library it goes back to the
-// guide's link, or to home's heading when rows have come in its place, which
-// a screen reader reads as the heading "Saved items". Never to the page
-// itself. Needs `pnpm build`, the local stack, and Google Chrome or Chromium
-// (README, "Checks").
+// - focus goes to the control that led away, and the page stays where it
+//   was left;
+// - a row opened earlier that home's answer takes away does not take focus
+//   with it, and when that answer takes away the row that has focus, focus
+//   moves at once to the row that took its place;
+// - on an empty library focus goes back to the guide's link, or to home's
+//   heading when rows have come in its place, which a screen reader reads as
+//   the heading "Saved items".
+// Never to the page itself. Needs `pnpm build`, the local stack, and Google
+// Chrome or Chromium (README, "Checks").
 
 const APP = inject("builtApp");
 const NOTES = 12;
@@ -66,6 +69,25 @@ async function back(tab: ChromeTab, shown = HOME_SHOWN) {
   await tab.run(`new Promise((done) => setTimeout(() => done(true), 1500))`);
 }
 
+/** The addresses of `count` rows on screen, from the `from`th (from 0). */
+async function rowAddresses(tab: ChromeTab, from: number, count: number): Promise<string[]> {
+  const found = await tab.run(`[...document.querySelectorAll('main li a[href^="/items/"]')].filter((a) => a.checkVisibility()).slice(${from}, ${from + count}).map((a) => a.getAttribute("href"))`);
+  expect(found).toHaveLength(count);
+  return found as string[];
+}
+
+/** Deleted meanwhile, as from another device: home's next answer leaves its row out. */
+async function removeItem(href: string) {
+  const { error } = await admin.from("items").delete().eq("id", href.slice("/items/".length));
+  if (error) throw new Error(`delete: ${error.message}`);
+}
+
+/** Presses home's "Settings" and waits for the settings page. */
+async function toSettings(tab: ChromeTab) {
+  await tab.run(`(document.querySelector('header a[href="/settings"]').click(), true)`);
+  await tab.waitFor(`location.pathname === "/settings" && [...document.querySelectorAll("h1")].some((h) => h.textContent.trim() === "Settings" && h.checkVisibility())`, "the settings page");
+}
+
 /** Presses the guide's "Import screenshots" and waits for the import page. */
 async function toImport(tab: ChromeTab) {
   await tab.run(`([...document.querySelectorAll('main a[href="/import"]')].find((a) => a.checkVisibility()).click(), true)`);
@@ -95,22 +117,45 @@ it("puts focus on Settings after Back from it, with home where it was left", asy
   const tab = await phoneHome();
   const left = await tab.run(`(window.scrollTo({ top: 300, behavior: "instant" }), scrollY)`);
   expect(left).toBe(300);
-  await tab.run(`(document.querySelector('header a[href="/settings"]').click(), true)`);
-  await tab.waitFor(`location.pathname === "/settings" && [...document.querySelectorAll("h1")].some((h) => h.textContent.trim() === "Settings" && h.checkVisibility())`, "the settings page");
+  await toSettings(tab);
   await back(tab);
   expect(await tab.run(`({ focused: ${FOCUSED}, scrollY })`)).toEqual({ focused: "header a /settings", scrollY: left });
 });
 
-it("moves focus to the row that took its place when home's answer no longer has the row that was opened", async () => {
+// The case USE-188 was raised for: the row opened earlier goes on the Back from Settings.
+it("keeps focus on Settings after Back from it while home's answer takes away the row opened before", async () => {
   const tab = await phoneHome();
-  const [opened, below] = (await tab.run(`[...document.querySelectorAll("main li a")].filter((a) => a.checkVisibility()).slice(2, 4).map((a) => a.getAttribute("href"))`)) as [string, string];
+  const [opened] = await rowAddresses(tab, 2, 1);
   await tab.run(`(document.querySelector('main li a[href="${opened}"]').click(), true)`);
   await tab.waitFor(`location.pathname === "${opened}" && [...document.querySelectorAll("main h1")].some((h) => h.checkVisibility())`, "the item page");
-  // Deleted meanwhile, as from another device.
-  const { error } = await admin.from("items").delete().eq("id", opened.slice("/items/".length));
-  expect(error).toBeNull();
+  await back(tab);
+  // The Back from the item: its row has focus, and stays for this answer (USE-161).
+  expect(await tab.run(FOCUSED)).toBe(`main a ${opened}`);
+  await toSettings(tab);
+  await removeItem(opened);
   await back(tab);
   expect(await tab.run(`!document.querySelector('main li a[href="${opened}"]')`)).toBe(true);
+  expect(await tab.run(FOCUSED)).toBe("header a /settings");
+});
+
+it("moves focus at once to the row that took its place when home's answer takes away the row that has it", async () => {
+  const tab = await phoneHome();
+  const [gone, below] = await rowAddresses(tab, 2, 2);
+  await toSettings(tab);
+  await removeItem(gone);
+  // Home's answer comes 2 seconds late, so that focus can be moved down to that row first.
+  await tab.run(`(() => {
+    const original = window.fetch;
+    window.fetch = (input, init) => (String(input).startsWith("/api/items") ? new Promise((done) => setTimeout(() => done(original(input, init)), 2000)) : original(input, init));
+    return true;
+  })()`);
+  await tab.run(`(history.back(), true)`);
+  await tab.waitFor(HOME_SHOWN, "home shown again");
+  await tab.run(`new Promise((done) => setTimeout(() => done(true), 300))`);
+  expect(await tab.run(FOCUSED)).toBe("header a /settings");
+  await tab.run(`(document.querySelector('main li a[href="${gone}"]').focus({ preventScroll: true }), true)`);
+  await tab.waitFor(`!document.querySelector('main li a[href="${gone}"]')`, "home's answer without the row");
+  await tab.run(`new Promise((done) => setTimeout(() => done(true), 300))`);
   expect(await tab.run(FOCUSED)).toBe(`main a ${below}`);
 });
 
