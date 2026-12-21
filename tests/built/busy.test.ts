@@ -1,6 +1,6 @@
 import { request } from "node:http";
 
-import { stringFromBase64URL, stringToBase64URL } from "@supabase/ssr";
+import { combineChunks, createChunks, isChunkLike, stringFromBase64URL, stringToBase64URL } from "@supabase/ssr";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 
 import { BUSY_PAGE_POLICY } from "@/lib/auth/busy-page";
@@ -68,19 +68,26 @@ function applied(jar: Jar, reply: Reply): Jar {
 
 const sessionNames = (jar: Jar) => [...jar.keys()].filter((name) => name === SESSION || name.startsWith(`${SESSION}.`) || name.startsWith(`${SESSION}-`));
 
+/** The session stored in `jar`, whole or in chunks, as @supabase/ssr reads it. */
+async function storedSession(jar: Jar): Promise<{ refresh_token: string; expires_at: number } | null> {
+  const value = await combineChunks(SESSION, (name) => jar.get(name));
+  return value?.startsWith("base64-") ? JSON.parse(stringFromBase64URL(value.slice("base64-".length))) : null;
+}
+
 /** The same session, marked as having run out ten minutes ago: the proxy must refresh it. */
-function expired(jar: Jar): Jar {
-  const value = jar.get(SESSION);
-  if (!value?.startsWith("base64-")) throw new Error("expected one unchunked session cookie");
-  const session = JSON.parse(stringFromBase64URL(value.slice("base64-".length)));
+async function expired(jar: Jar): Promise<Jar> {
+  const session = await storedSession(jar);
+  if (!session) throw new Error("no session cookie");
   session.expires_at = Math.floor(Date.now() / 1000) - 600;
-  return new Map([...jar, [SESSION, `base64-${stringToBase64URL(JSON.stringify(session))}`]]);
+  const next = new Map([...jar].filter(([name]) => !isChunkLike(name, SESSION)));
+  for (const chunk of createChunks(SESSION, `base64-${stringToBase64URL(JSON.stringify(session))}`)) next.set(chunk.name, chunk.value);
+  return next;
 }
 
 /** The renewed session the reply wrote, if any, as an expired one again. */
-function renewedFrom(jar: Jar, reply: Reply): Jar {
+async function renewedFrom(jar: Jar, reply: Reply): Promise<Jar> {
   const next = applied(jar, reply);
-  return next.has(SESSION) ? expired(next) : jar;
+  return sessionNames(next).length > 0 ? expired(next) : jar;
 }
 
 /** Uses up this address's allowance of refreshes at the local sign-in service, with made-up refresh tokens. */
@@ -104,7 +111,7 @@ let jar: Jar;
 
 beforeAll(async () => {
   busyUser = await signIn(await createUserWithData("built-busy"), { secure: true });
-  jar = expired(busyUser.jar);
+  jar = await expired(busyUser.jar);
 }, 60_000);
 
 afterAll(async () => {
@@ -117,22 +124,27 @@ describe("Sign out on a request the proxy also refreshes", () => {
   it("ends with no session cookie: the route's deletions come after the proxy's renewed cookies, and the renewed session is ended", async () => {
     const user = await signIn(await createUserWithData("built-busy-refreshed"), { secure: true });
     try {
-      const before = expired(user.jar);
+      const before = await expired(user.jar);
       const reply = await send("/api/sign-out", { method: "POST", cookie: cookieLine(before), headers: { "sec-fetch-site": "same-origin", origin: BASE, host: new URL(BASE).host } });
       expect(reply.status).toBe(303);
       expect(header(reply, "location")).toEqual(["/sign-in"]);
-      const lines = header(reply, "set-cookie").filter((line) => line.startsWith(`${SESSION}=`));
-      // The proxy renewed the session on this request, and the route deleted it after.
-      const renewed = lines.find((line) => !/^[^=]+=;/.test(line));
-      expect(renewed, "the proxy did not renew the session on this request").toBeDefined();
-      expect(lines.at(-1)).toMatch(/^[^=]+=;.*Max-Age=0/i);
+      // The proxy renewed the session on this request: the reply carries the new session first.
+      const written = new Map<string, string>();
+      for (const line of header(reply, "set-cookie")) {
+        const pair = line.slice(0, line.indexOf(";"));
+        const name = pair.slice(0, pair.indexOf("="));
+        const value = pair.slice(pair.indexOf("=") + 1);
+        if (isChunkLike(name, SESSION) && value !== "" && !written.has(name)) written.set(name, value);
+      }
+      const renewed = await storedSession(written);
+      expect(renewed, "the proxy did not renew the session on this request").not.toBeNull();
+      expect(renewed!.refresh_token).not.toBe((await storedSession(before))!.refresh_token);
+      // The route's deletions come after it, so the browser keeps no session.
       const after = applied(before, reply);
       expect(sessionNames(after)).toEqual([]);
       expect(after.get(MARKER)).toBe("out");
       // The renewed session was the one ended: its refresh token no longer works.
-      const value = renewed!.slice(SESSION.length + 1, renewed!.indexOf(";"));
-      const refresh = JSON.parse(stringFromBase64URL(value.slice("base64-".length))).refresh_token as string;
-      const again = await fetch(`${local.url}/auth/v1/token?grant_type=refresh_token`, { method: "POST", headers: { apikey: local.anonKey, "content-type": "application/json" }, body: JSON.stringify({ refresh_token: refresh }) });
+      const again = await fetch(`${local.url}/auth/v1/token?grant_type=refresh_token`, { method: "POST", headers: { apikey: local.anonKey, "content-type": "application/json" }, body: JSON.stringify({ refresh_token: renewed!.refresh_token }) });
       expect(again.status).toBe(400);
     } finally {
       await deleteUser(user);
@@ -147,7 +159,7 @@ describe("while the sign-in service turns refreshes away", () => {
       await spendRefreshAllowance();
       const reply = await send(path, { ...options, cookie: cookieLine(jar) });
       if (reply.status === 503) return reply;
-      jar = renewedFrom(jar, reply);
+      jar = await renewedFrom(jar, reply);
     }
     throw new Error(`${path} was never answered busy`);
   }
@@ -195,7 +207,7 @@ describe("while the sign-in service turns refreshes away", () => {
         await tab.setCookies(BASE, user.jar);
         await tab.open(`${BASE}/`);
         // The session's hour is up as far as the proxy can tell, and the service is busy.
-        await tab.setCookies(BASE, expired(user.jar));
+        await tab.setCookies(BASE, await expired(user.jar));
         await spendRefreshAllowance();
         await tab.run(`document.querySelector('a[href="/settings"]').click()`);
         await tab.waitFor(`location.pathname === "/settings" && document.readyState === "complete" && document.querySelector("h1") !== null`, "The click did not reach Settings");
