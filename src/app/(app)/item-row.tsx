@@ -194,7 +194,12 @@ function Thumbnail({ item }: { item: ListItem }) {
           decoding="async"
           referrerPolicy="no-referrer"
           onError={() => setBroken(true)}
-          className="absolute inset-0 size-full object-cover"
+          // The `after:` layer covers a picture that failed before the
+          // effect above can run, in CSS alone (USE-148): Chromium draws an
+          // image's ::after only once the image has failed, so the plain
+          // `sunken` box shows rather than the browser's broken-image icon
+          // and border. A picture loading or loaded is drawn as before.
+          className="absolute inset-0 size-full object-cover after:absolute after:inset-0 after:bg-sunken"
         />
       ) : null}
     </span>
