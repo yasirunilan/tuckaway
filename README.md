@@ -1124,7 +1124,7 @@ Once sign-ups are open, people make their own account on the sign-in page. That 
 - your own account (step A8);
 - the review account ("Google Play's review sign-in (USE-110)");
 - someone you know and invite before sign-ups open;
-- someone moving to a new address while sign-ups are closed (email 3 under "Requests about an account").
+- someone moving to a new address while sign-ups are closed, only when the move was asked from their old account's own address and that account is gone ("A new address" under "Requests about an account").
 
 The Play closed test doesn't need it: testers use the account they already have (USE-112).
 
@@ -1146,7 +1146,7 @@ The Play closed test doesn't need it: testers use the account they already have 
 select private.delete_account('someone@example.com');
 ```
 
-**Never paste their address** into Linear, GitHub, a chat or an agent session.
+**Never paste their address or emails** into Linear, GitHub, a chat or an agent session.
 
 **Leaving.** They delete the account themselves in Settings, "Delete account", or ask by email ("Requests about an account"). Nothing is removed when a test ends.
 
@@ -1249,7 +1249,7 @@ People write to the contact address about their account: a lost authenticator ap
 
 **The check, before you change anything:**
 
-1. **The sender.** Act only on a request sent from the account's own address. From any other address, send email 1 and do nothing else, whatever the request, unless it asks for a new address (below). Email 1 says nothing about whether an account exists (threat 37).
+1. **The sender.** Act only on a request sent from the account's own address. From any other address, send email 1 and do nothing else, whatever the request. Email 1 says nothing about whether an account exists (threat 37). The one exception is the end of a move while sign-ups are closed, and only as "A new address" below says.
 2. **Look the account up** in the SQL Editor, with the address the request came from:
    ```sql
    select u.id, exists (select 1 from auth.mfa_factors f where f.user_id = u.id and f.status = 'verified') as has_authenticator
@@ -1268,7 +1268,7 @@ People write to the contact address about their account: a lost authenticator ap
 
 - **A lost authenticator app.** Steps 1 and 2 of "If you lose your authenticator app", with the account's address. Removing it this way sends no notice email, so email 4b is the notice.
 - **Deleting an account they can't sign in to.** Run `select private.delete_account('someone@example.com');` with the account's address ("Deleting an account"), then send email 4a. It can't be undone: a backup restores a whole project, never one account. If they can still sign in, point them to Settings, "Delete account", which asks for the authenticator app's code too.
-- **A new address.** Never change an account's address, on request or otherwise. Send email 3 to whichever address asked. It needs no check, because it changes nothing and says nothing about whether an account exists.
+- **A new address.** Never change an account's address, on request or otherwise. After steps 1 and 2, send email 3 in a new email to the account's address, never with Reply. It needs no confirming email, because it changes nothing. While sign-ups are closed, make the account for the new address ("Making an account for someone else") only when both hold: the move was asked from the old account's own address, as above, and that account is gone, so the lookup in step 2 with the old address returns no row. Otherwise a request from the new address gets email 1, as in step 1.
 - **A stopped account.** You decide, as for any stop ("Stopping an account"). Check the request before running `restart_account`.
 - **Someone else got in.** If they can still sign in, they change their email's password, use "Sign out everywhere" in Settings, revoke the capture tokens they don't know, and turn the authenticator app on. If they can't, run `select * from private.stop_account('someone@example.com');` with the account's address after the check, and restart the account ("Stopping an account") when they say their email is safe again.
 
