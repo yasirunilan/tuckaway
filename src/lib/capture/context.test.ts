@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { newWrappedCandidate, openAccountKey, sealFile } from "@/lib/crypto";
 import { TOKENIZER_VERSION } from "@/lib/search/words";
@@ -35,15 +35,18 @@ type Storage = { upload(path: string, bytes: Uint8Array, options: unknown): Prom
  * tests: an insert is recorded, and answers the way the database would with no
  * "Don't analyze new items" setting.
  */
-function clientWith(storage: Storage): { client: SupabaseClient; inserts: unknown[]; selected: string[] } {
+function clientWith(storage: Storage): { client: SupabaseClient; inserts: unknown[]; selected: string[]; counted: unknown[] } {
   const inserts: unknown[] = [];
   const selected: string[] = [];
+  /** The arguments of each request count, in order. */
+  const counted: unknown[] = [];
   const client = {
     storage: { from: () => storage },
     // The request count (USE-116) lets every request in, and the account's
     // first key (USE-134) is stored as offered. Nothing else is asked this way here.
     rpc: (name: string, args: { p_kek_id?: string; p_wrapped?: string }) => ({
       abortSignal: async () => {
+        if (name === "take_request") counted.push(args);
         if (name === "take_request") return { data: { allowed: true, retry_after_seconds: 0 }, error: null };
         if (name === "create_account_key") return { data: [{ kek_id: args.p_kek_id, wrapped: args.p_wrapped }], error: null };
         return { data: null, error: { message: "no" } };
@@ -71,7 +74,7 @@ function clientWith(storage: Storage): { client: SupabaseClient; inserts: unknow
       }),
     }),
   } as unknown as SupabaseClient;
-  return { client, inserts, selected };
+  return { client, inserts, selected, counted };
 }
 
 const silent: Storage = { upload: never, info: never };
@@ -274,5 +277,64 @@ describe("the session's image allowance", () => {
     expect(asked).toEqual([{ name: "data_budget_for_me", args: undefined }]);
     answer = { data: null, error: { message: "no" } };
     expect(await ctx.dataBudget?.()).toBeNull();
+  });
+});
+
+// USE-194, decision 203: the numbers a session's capture request is counted
+// with. A request marked as the import's gets four fifths of the deployment's
+// minute and the same day; every other request the whole of both.
+describe("the numbers a session's capture is counted with (USE-194)", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  const whole = (perMinute: number, perDay: number) => ({ p_kind: "capture", p_per_minute: perMinute, p_per_day: perDay });
+  const MARK = { "x-tuckaway-import": "1" };
+  const marked = (request: Request) => {
+    for (const [name, value] of Object.entries(MARK)) request.headers.set(name, value);
+    return request;
+  };
+  // Storage with nothing in it, which takes any file.
+  const storage = (): Storage => ({ upload: async (path: string) => ({ data: { path }, error: null }), info: async () => ({ data: null, error: { statusCode: "404" } }) });
+
+  it("are 48 a minute and 300 a day for an import's request at the default setting, and 60 and 300 for any other", async () => {
+    const { client, counted } = clientWith(silent);
+    const ctx = sessionContext(USER, client, TEST_TIMEOUT_MS, TEST_TIMEOUT_MS);
+    expect(await ctx.takeRequest("import")).toEqual({ outcome: "allowed" });
+    expect(await ctx.takeRequest()).toEqual({ outcome: "allowed" });
+    expect(counted).toEqual([whole(48, 300), whole(60, 300)]);
+  });
+
+  it("follow REQUEST_LIMIT_CAPTURE: 8 and 100 for an import's request at 10/100", async () => {
+    vi.stubEnv("REQUEST_LIMIT_CAPTURE", "10/100");
+    const { client, counted } = clientWith(silent);
+    const ctx = sessionContext(USER, client, TEST_TIMEOUT_MS, TEST_TIMEOUT_MS);
+    await ctx.takeRequest("import");
+    await ctx.takeRequest();
+    expect(counted).toEqual([whole(8, 100), whole(10, 100)]);
+  });
+
+  it("reach the count from the endpoints: a marked upload and save with the import's, unmarked with the whole minute", async () => {
+    const lines: string[] = [];
+    const { client, counted } = clientWith(storage());
+    const deps = depsFor(client, lines);
+    expect((await handleUpload(marked(uploadRequest(ID, pngBytes(70))), deps)).status).toBe(201);
+    expect((await handleCapture(marked(post("/api/capture", { kind: "note", note: "marked", id: ID })), deps)).status).toBe(201);
+    expect((await handleCapture(post("/api/capture", { kind: "note", note: "unmarked", id: ID }), deps)).status).toBe(201);
+    expect(counted).toEqual([whole(48, 300), whole(48, 300), whole(60, 300)]);
+  });
+
+  it("fail both, with 500 and nothing counted, when REQUEST_LIMIT_CAPTURE is wrong", async () => {
+    vi.stubEnv("REQUEST_LIMIT_CAPTURE", "lots");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const lines: string[] = [];
+    const { client, counted, inserts } = clientWith(storage());
+    const deps = depsFor(client, lines);
+    expect((await handleCapture(marked(post("/api/capture", { kind: "note", note: "x", id: ID })), deps)).status).toBe(500);
+    expect((await handleCapture(post("/api/capture", { kind: "note", note: "x", id: ID }), deps)).status).toBe(500);
+    expect((await handleUpload(marked(uploadRequest(ID, pngBytes(70))), deps)).status).toBe(500);
+    expect(counted).toEqual([]);
+    expect(inserts).toEqual([]);
   });
 });

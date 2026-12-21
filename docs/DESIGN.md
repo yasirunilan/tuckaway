@@ -5895,7 +5895,7 @@ The `app` case is required by USE-100. If the others are left out, those pauses 
 
 The search and export kinds count every request, not only embeds. The search embed cap (200 a day) is separate and silent: past it, search answers by keyword with no sign, as today.
 
-**Waiting by itself.** A `slow_down` is waited out by itself only for a minute (`Retry-After` of 60 seconds or less), and only in the import, the share page and the export. Everywhere else the person is asked to try again, and for the day nothing waits.
+**Waiting by itself.** A `slow_down` is waited out by itself only for a minute (`Retry-After` of 60 seconds or less), and only in the import, the share page and the export. Everywhere else the person is asked to try again, and for the day nothing waits. Since USE-194 the import's requests are turned away at four fifths of the minute (48 of 60), so that other saves keep room. It waits with the same note and status.
 
 ### 8. Stopped account (USE-116)
 
