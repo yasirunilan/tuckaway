@@ -356,7 +356,12 @@ When the wordmark and the action do not fit on one line, as on a 320px screen at
 
 **Button, text.** No border or fill, `label` size, weight 500, at least 44px tall. Colour `accent`, or `muted` for low-priority actions such as "Settings" and "Back" in the top bar. A text button that sits in a line of text, such as "Change" beside the address, is underlined, so it does not rely on colour to be seen as a link. A text button that stands alone is not underlined.
 
-**Save button.** The floating primary action on home. 56px tall, 20px side padding, plus icon and "Save", fixed 16px from the bottom and right edges, above the safe area.
+**Save button.** The floating primary action on home. 56px tall, 20px side padding, plus icon and "Save", fixed 16px from the bottom and right edges, above the safe area. These sizes are set in rem, so they grow with the text size: at 200% text the button is 112px tall and 32px from the edges.
+
+* **It never covers the control that has keyboard focus** (USE-184; WCAG 2.2, 2.4.11). While it shows, the page's scroller has `scroll-padding-bottom: calc(5.5rem + env(safe-area-inset-bottom))`. That is the button's 3.5rem, its 1rem from the bottom edge and the safe area, plus 1rem to spare. A control that takes focus, by Tab or by a script that doesn't ask for no scrolling, is then scrolled clear of the button. Its focus ring ends at least 12px above the button at the default text size, and 28px above it at 200%. Nothing on screen changes until focus moves.
+* **It shows** on home below 768px, in every state except "This tab is out of date": the list, search results, the guide for an empty library, and "Couldn't load your items". From 768px it is hidden, and the padding is 0.
+* **Every one of those states ends with at least 6rem of space below its last control** (96px at the default text size, 192px at 200%). Scrolling to the end then always brings the last control clear of the button, where the padding can't help because the page can't scroll further. "Couldn't load your items" with no rows saved in this visit has no space below its "Try again" today, and needs it.
+* **Checked by the designer** (22 December 2026) in headless Chrome at 320px wide, at 100% and 200% text, with the button's own sizes and this padding. A row that took focus while under the button moved above it: 28px clear at 200% text, and centred on screen at 100%, as Chrome does. The last row, scrolled to the end, sat 20px above the button at 100% and 44px at 200%. Without the padding, the focused row stayed under the button at both sizes. Colour plays no part, so light and dark behave the same.
 
 **Text field.** Label above in `label`. Field at least 3.25rem tall, which is 52px at the default text size (a text area grows from 6rem, which is 96px), `surface` fill, 1px `border-strong` border, 16px side padding, `body` text. The height is set in rem so the field grows with the person's text size. The side padding is set in px and stays 16px at any text size (USE-75); while the field is focused or in error, its 2px border takes 1px of it, so the text is 17px from the field's left and right edges in every state and never moves sideways. This holds for the text area too, and for every field built as the Text field, such as the edit sheet's title and add fields. At 320px with 200% text, the sign-in column's field has 190px for text: a 6-digit code (173px) shows whole, and longer text, such as the 10-digit email code or an address, scrolls inside the field. Placeholder text in `muted`. Helper text 8px below in `meta`, colour `muted`. Error: 2px `danger` border and, 8px below, an error icon and message in `label` size, colour `danger`. The error replaces the helper text. Notice (USE-31): a message that is not a verdict on what was typed, such as the sign-in service being busy, goes in the same place with a 16px clock icon and text in `label` size, weight 400, colour `pending`. It leaves the border as it is and does not mark the field invalid. See [3. Code step, service busy](#3-code-step-service-busy).
 
@@ -921,7 +926,7 @@ The code step stays. The code field keeps its text. The answer goes 8px below "S
 
 ## Home (USE-18)
 
-Layout, top to bottom: top bar; search box; section label "RECENT" in `caps`, colour `muted`, with a hairline below; the item rows; "Show more"; the Save button floating at the bottom right. The list has 96px of bottom padding so the Save button never covers the last row.
+Layout, top to bottom: top bar; search box; section label "RECENT" in `caps`, colour `muted`, with a hairline below; the item rows; "Show more"; the Save button floating at the bottom right. The list has 6rem (96px at the default text size) of bottom padding so the Save button never covers the last row, at any text size. The Save button also never covers the control that has focus (USE-184; see the Save button under [Components](#components)).
 
 The search box sits 12px below the top bar and the section label 16px below the box. While the box holds a query the section label and rows show search results instead; see [Search](#search-use-20). In the empty state there is no search box.
 
@@ -1963,7 +1968,7 @@ One search box at the top of home. While it holds a query, the results take the 
 
 Top to bottom on home, when the library has items: top bar; search box 12px below; section label 16px below the box; rows; then "Show more" (recent list) or the best-50 line (results); the Save button as on home.
 
-Search adds nothing to the top bar and does not move the Save button. On a phone the Save button floats over results as it does over the list, and the same 96px bottom padding applies.
+Search adds nothing to the top bar and does not move the Save button. On a phone the Save button floats over results as it does over the list, and the same 6rem bottom padding and focus rule apply (USE-184).
 
 ### Search box
 
