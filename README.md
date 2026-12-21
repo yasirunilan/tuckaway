@@ -1840,6 +1840,28 @@ Newest first.
 
 **Catching up an older copy.** If your copy is several versions behind, apply the notes oldest first, from the bottom of this section up. Some notes say to deploy first and others to push first, and a push from `main` lists every migration your project lacks at once, so read each note before you push.
 
+### USE-203: old sign-in email records go at most 1,000 a run and 100 with each email, whatever plan the database picks
+
+The migration is `20261221200000_sign_in_emails_bounded.sql`. It replaces `check_capacity`, the scheduled run's capacity check, and `private.count_sign_in_email`, which counts each sign-in email, with the same arguments, answers and grants. It changes one statement in each, the one that removes the records in `private.sign_in_emails` older than 40 days. One plan the database could pick for that statement chose its rows again for every row of the table, so it removed every old record at once, past its limit, with work that grows with the square of their number. Now each statement chooses its rows once, so the limit holds whatever the plan. The same records go: those older than 40 days, the scheduled run's oldest first, skipping any row another transaction holds. It adds no table, column or grant, and nothing in the app changes, so both orders work. **Merge first, then push from `main`.** Until the push, records still go 40 days after their email, as before.
+
+1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
+2. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. Run the first line, then the second:
+   ```sh
+   git fetch origin && git switch main && git pull --ff-only && pnpm install
+   pnpm exec supabase db push --remote
+   ```
+   It asks for the database password and should list exactly one migration to apply, `20261221200000_sign_in_emails_bounded.sql`. Then answer yes.
+   - If it lists any other migration, answer no and tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
+   - If it stops with anything else, tell the team.
+3. **Check it took,** in the SQL Editor:
+   ```sql
+   select count(*) as bounded from pg_proc where prosrc like '%USE-203%' and oid in ('public.check_capacity(integer, bigint, bigint, bigint, integer)'::regprocedure, 'private.count_sign_in_email()'::regprocedure);
+   ```
+   gives `2`. Tell the team it is applied. Health check 34 still shows the old records going.
+
+- **What changes now.** Nothing anyone sees.
+
 ### USE-207: a link whose page can't be read shows as saved, and Try again shows only when it could work
 
 **Push first, from the pull request's branch, then merge** (as USE-183 was). The migration is `20261220130000_read_failure.sql`. It adds `items.read_failure`, which keeps why an item couldn't be read as one of six fixed values, and gives items that failed before it their value. It changes `fail_job` and `retry_item` without changing what they take or answer, and adds `private.read_failure`, which sorts a job's code into a value and which only the service key may call. It adds no table or policy, and no insert or update privilege on the new column.
