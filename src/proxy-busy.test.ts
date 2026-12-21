@@ -82,6 +82,8 @@ function expectBusyHeaders(response: Response) {
   expect(response.status).toBe(503);
   expect(response.headers.get("retry-after")).toBe("60");
   expect(response.headers.get("cache-control")).toBe("private, no-store");
+  // Fixed, so USE-208's service worker can tell busy from any other 5xx.
+  expect(response.headers.get("x-tuckaway-busy")).toBe("1");
   // No session cookie written, none deleted, and no ended marker.
   expect(setCookies(response)).toEqual([]);
   expect(passed(response)).toBe(false);
@@ -255,7 +257,7 @@ describe("the controls", () => {
   });
 });
 
-describe("the sign-in service down (threat 124)", () => {
+describe("the sign-in service down (threat 124, Done when 4)", () => {
   it("gives busy, with the cookies kept, once the library's own retries are spent", async () => {
     vi.useFakeTimers();
     net.token = TOKEN_ANSWERS.down;
@@ -270,14 +272,21 @@ describe("the sign-in service down (threat 124)", () => {
     expect(log.mock.calls).toEqual([[JSON.stringify({ source: "auth", event: "refresh_unavailable", kind: "page" })]]);
   });
 
-  it("gives busy when the service cannot be reached at all", async () => {
+  it("gives busy, with the cookies kept, when the service cannot be reached at all", async () => {
     vi.useFakeTimers();
-    vi.spyOn(console, "log").mockImplementation(() => {});
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    let tries = 0;
     vi.stubGlobal("fetch", async () => {
+      tries += 1;
       throw new TypeError("fetch failed");
     });
     const asked = proxy(ask("/api/items", { cookie: expired() }));
     await vi.runAllTimersAsync();
-    expectBusyHeaders(await asked);
+    const response = await asked;
+    expectBusyHeaders(response);
+    expect(await response.json()).toEqual({ error: "session_busy", message: expect.any(String) });
+    // The library tried more than once: a network failure is one it retries.
+    expect(tries).toBeGreaterThan(1);
+    expect(log.mock.calls).toEqual([[JSON.stringify({ source: "auth", event: "refresh_unavailable", kind: "api" })]]);
   });
 });

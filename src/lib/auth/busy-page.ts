@@ -6,8 +6,11 @@ import { SESSION_BUSY_HEADERS } from "./session-busy";
 // The busy page (USE-162): what a page address shows while the session
 // cannot be refreshed. The proxy draws it, as the service worker draws its
 // offline page (public/sw.js), with status 503 at the address that was asked
-// for, so "Try again" is a plain reload. It is not an app document: no script,
-// no image, no font file, nothing of any account and nothing from the request.
+// for, so "Try again" is a plain reload. It is not an app document: no script
+// at any address, the share address included, no image, no font file, nothing
+// of any account and nothing from the request. USE-208's service worker shows
+// its own page for a share it keeps, telling busy by `X-Tuckaway-Busy`, so it
+// needs no script here (the plan, 1e).
 // The router never keeps a 503 that is not an RSC answer, so a link pressed
 // inside the app loads the address as a new page and shows this one.
 //

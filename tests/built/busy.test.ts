@@ -164,15 +164,18 @@ describe("while the sign-in service turns refreshes away", () => {
     throw new Error(`${path} was never answered busy`);
   }
 
-  it("answers a page with the busy page at its address, under its own policy alone, keeping every cookie", async () => {
-    const reply = await whileBusy("/settings", { headers: PAGE });
-    expect(header(reply, "content-security-policy")).toEqual([BUSY_PAGE_POLICY]);
-    expect(header(reply, "retry-after")).toEqual(["60"]);
-    expect(header(reply, "cache-control")).toEqual(["private, no-store"]);
-    expect(header(reply, "set-cookie")).toEqual([]);
-    expect(header(reply, "location")).toEqual([]);
-    expect(reply.body).toContain("<h1>Tuckaway is busy</h1>");
-    expect(reply.body).not.toContain("<script");
+  it("answers a page with the busy page at its address, under its own policy alone, keeping every cookie, with no script at any address", async () => {
+    for (const path of ["/settings", "/share?id=00000000-0000-4000-8000-000000000000"]) {
+      const reply = await whileBusy(path, { headers: PAGE });
+      expect(header(reply, "content-security-policy"), path).toEqual([BUSY_PAGE_POLICY]);
+      expect(header(reply, "retry-after"), path).toEqual(["60"]);
+      expect(header(reply, "cache-control"), path).toEqual(["private, no-store"]);
+      expect(header(reply, "x-tuckaway-busy"), path).toEqual(["1"]);
+      expect(header(reply, "set-cookie"), path).toEqual([]);
+      expect(header(reply, "location"), path).toEqual([]);
+      expect(reply.body, path).toContain("<h1>Tuckaway is busy</h1>");
+      expect(reply.body, path).not.toContain("<script");
+    }
   });
 
   it("answers the router's own requests for a page, a prefetch included, with the same page that no cache keeps", async () => {
@@ -183,6 +186,7 @@ describe("while the sign-in service turns refreshes away", () => {
       const reply = await whileBusy("/settings", { headers });
       expect(header(reply, "content-type")).toEqual(["text/html; charset=utf-8"]);
       expect(header(reply, "cache-control")).toEqual(["private, no-store"]);
+      expect(header(reply, "x-tuckaway-busy")).toEqual(["1"]);
       expect(header(reply, "set-cookie")).toEqual([]);
       expect(reply.body).toContain("<h1>Tuckaway is busy</h1>");
     }
@@ -192,6 +196,7 @@ describe("while the sign-in service turns refreshes away", () => {
     const reply = await whileBusy("/api/items", { headers: { "sec-fetch-site": "same-origin" } });
     expect(JSON.parse(reply.body)).toMatchObject({ error: "session_busy" });
     expect(header(reply, "retry-after")).toEqual(["60"]);
+    expect(header(reply, "x-tuckaway-busy")).toEqual(["1"]);
     expect(header(reply, "set-cookie")).toEqual([]);
   });
 

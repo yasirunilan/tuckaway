@@ -3,6 +3,7 @@ import { Activity, createElement, type ActivityProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BUSY_EXPORT_STATUS, BUSY_EXPORT_TEXT } from "@/lib/auth/busy-words";
+import { EXPORT_WAITING_STATUS, EXPORT_WAITING_TEXT } from "@/lib/limits/slow-down";
 
 import { SaveProvider } from "../save-provider";
 import { ExportScreen } from "./export-screen";
@@ -336,7 +337,8 @@ describe("the export page while Tuckaway is busy", () => {
     act(() => screen.getByRole("button", { name: "Start export" }).click());
     await until(() => screen.queryByText(BUSY_EXPORT_TEXT) !== null);
     expect(screen.getByText(BUSY_EXPORT_TEXT)).toBeTruthy();
-    expect(screen.queryByText(/minute of too many/i)).toBeNull();
+    // Never the minute's words, which would give the wrong reason (the plan, 1f).
+    expect(screen.queryByText(EXPORT_WAITING_TEXT)).toBeNull();
     const asked = () => vi.mocked(fetch).mock.calls.filter(([input]) => String(input).startsWith("/api/export/items")).length;
     expect(asked()).toBe(1);
     await settle(60_000);
@@ -345,6 +347,8 @@ describe("the export page while Tuckaway is busy", () => {
     expect(asked()).toBe(3);
     // Still waiting on the third answer: the note stays, and was said once.
     expect(screen.getByText(BUSY_EXPORT_TEXT)).toBeTruthy();
+    expect(screen.queryByText(EXPORT_WAITING_TEXT)).toBeNull();
     expect(texts.filter((text) => text === BUSY_EXPORT_STATUS)).toHaveLength(1);
+    expect(texts).not.toContain(EXPORT_WAITING_STATUS);
   });
 });

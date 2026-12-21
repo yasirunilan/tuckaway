@@ -11,6 +11,7 @@ describe("the busy answers", () => {
     expect(response.status).toBe(503);
     expect(response.headers.get("retry-after")).toBe("60");
     expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(response.headers.get("x-tuckaway-busy")).toBe("1");
     expect(response.headers.get("content-type")).toMatch(/^application\/json/);
     expect(await response.json()).toEqual({ error: SESSION_BUSY, message: "Tuckaway is busy. Try again after the number of seconds in Retry-After." });
   });
@@ -20,6 +21,7 @@ describe("the busy answers", () => {
     expect(response.status).toBe(503);
     expect(response.headers.get("content-type")).toBe("text/plain");
     expect(response.headers.get("retry-after")).toBe("60");
+    expect(response.headers.get("x-tuckaway-busy")).toBe("1");
     expect(await response.text()).toBe("session_busy");
   });
 });

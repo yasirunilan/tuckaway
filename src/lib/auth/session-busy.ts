@@ -16,8 +16,13 @@ export const SESSION_BUSY_WAIT_SECONDS = 60;
 /** For developers, in the style of `slow_down`'s. The app never shows it. */
 export const SESSION_BUSY_MESSAGE = "Tuckaway is busy. Try again after the number of seconds in Retry-After.";
 
-/** On every busy answer, whatever its body. */
-export const SESSION_BUSY_HEADERS = { "retry-after": String(SESSION_BUSY_WAIT_SECONDS), "cache-control": "private, no-store" } as const;
+/**
+ * On every busy answer, whatever its body. `X-Tuckaway-Busy` is fixed, so
+ * that USE-208's service worker can tell busy from any other 5xx by the
+ * header alone, without reading the body, and show its own page for a share
+ * it keeps (the plan, 1d and 1e).
+ */
+export const SESSION_BUSY_HEADERS = { "retry-after": String(SESSION_BUSY_WAIT_SECONDS), "cache-control": "private, no-store", "x-tuckaway-busy": "1" } as const;
 
 /** An endpoint's busy answer. */
 export function sessionBusyResponse(): Response {

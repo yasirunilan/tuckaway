@@ -17,10 +17,16 @@ describe("the busy page", () => {
     }
   });
 
-  it("has no script, no image, no font, no link to load and no style attribute", () => {
+  // Absolute, with no exception for any address: USE-208's service worker
+  // shows its own page for a share it keeps, so the share page needs no
+  // script either (the plan, 1e).
+  it("has no script at any address, the share address included, and no image, font, link to load or style attribute", async () => {
     for (const atShare of [false, true]) {
       const html = busyPage(atShare);
       expect(html).not.toMatch(/<script|<img|<link|<iframe|@font-face|url\(|\sstyle=|\son[a-z]+=/i);
+    }
+    for (const path of ["/", "/share", "/sign-in", "/settings", "/items/00000000-0000-4000-8000-000000000000"]) {
+      expect(await busyPageResponse(path, "GET").text(), path).not.toMatch(/<script/i);
     }
   });
 
@@ -55,6 +61,7 @@ describe("the busy page", () => {
     expect(response.headers.get("content-security-policy")).toBe(BUSY_PAGE_POLICY);
     expect(response.headers.get("retry-after")).toBe("60");
     expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(response.headers.get("x-tuckaway-busy")).toBe("1");
     expect(response.headers.get("content-type")).toBe("text/html; charset=utf-8");
     expect(await response.text()).toBe(busyPage(true));
     expect(await busyPageResponse("/settings", "POST").text()).toBe(busyPage(false));
@@ -65,6 +72,8 @@ describe("the busy page", () => {
     const response = busyPageResponse("/", "HEAD");
     expect(response.status).toBe(503);
     expect(response.headers.get("content-security-policy")).toBe(BUSY_PAGE_POLICY);
+    expect(response.headers.get("retry-after")).toBe("60");
+    expect(response.headers.get("x-tuckaway-busy")).toBe("1");
     expect(await response.text()).toBe("");
   });
 });

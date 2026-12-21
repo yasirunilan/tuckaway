@@ -7025,7 +7025,7 @@ The proxy draws the page, as the service worker draws its offline page (`public/
   * no "Go to your items", because home would be busy too;
   * nothing of the account: no items, no address, no setting. Nothing from the request goes into the page (the plan, 1e).
 * **It never checks by itself.** There is no countdown, no "Checking…" and nothing announced. "Try again" pressed too early shows the same page again. That is the only sign, as on the offline page.
-* **It clears nothing:** not the session's cookies, not the share inbox, not an import's record. The answer is `503`, with `Retry-After: 60` and `Cache-Control: private, no-store` (the plan, 1d).
+* **It clears nothing:** not the session's cookies, not the share inbox, not an import's record. The answer is `503`, with `Retry-After: 60`, `Cache-Control: private, no-store` and `X-Tuckaway-Busy: 1` (the plan, 1d).
 
 **At a share address** (`/share`, with any query). Stitch: Share - Tuckaway is busy.
 
@@ -7041,7 +7041,7 @@ The proxy draws the page, as the service worker draws its offline page (`public/
 * **"Up to 10 minutes" is the share inbox's limit** (`MAX_AGE_MS` in `src/lib/share/inbox.ts`). If that changes, this sentence changes with it.
   * Once it has passed, the share page shows its existing state "The share has expired or was handled already".
   * Keeping a share longer while busy is out of scope (threats 98 to 100).
-* **USE-208 must revisit this line.** With USE-208, the page may carry one fixed script, and a share may wait in the service worker instead (the plan, 1e). The page can't tell a waiting share from a held one, so the line must then be true for both. USE-208's designer proposes its new words there.
+* **USE-208 doesn't change this line** (the plan, 1e). With USE-208, when the server answers busy, a share the service worker keeps, or hasn't yet decided on, shows the worker's own page instead, in USE-208's words. A share the worker doesn't keep is held on this device and gets this page, with "Not saved yet" and this line unchanged. So at a share address only a share held on this device sees the busy page, and the line stays true as written. The busy page never carries a script, at any address.
 * **The page never says the person shared anything** (threat 271). "What was shared" is the share page's own phrase. Nothing shared is in the page or its title.
 
 ### 2. A press on a page that is already open
@@ -7271,17 +7271,17 @@ The issue's Done when 2 fits either choice, and USE-226 follows the one the owne
 4. **The add sheet's words** follow the export notes' width rule: "screen" below 768px, "tab" from 768px.
 5. **The busy reply's `message`** is for developers, in the style of `slow_down`'s. The app never shows it.
 6. **The words live in one module,** word for word from the table (the plan's file list). The busy page reads the same module.
-7. **The share line has to change with USE-208** (section 1). Whichever of the two merges second checks it.
+7. **The busy page has no script at any address,** the share address included (1e). With USE-208, its service worker shows its own page for a share it keeps, and tells busy from any other server error by `X-Tuckaway-Busy: 1`. The share line stays as written (section 1).
 8. **A real `slow_down` keeps its own words** in the import and the export. Only a `session_busy` answer shows B11 to B14 (1f).
 
 ### Agreed with the architect (USE-162)
 
-The architect's plan (04b915ca) took the states the designer sent on 21 and 22 December (its 1g), and its later edit took the designer's answers. The designer confirmed the edited plan to the architect on 22 December. Checked against it:
+The architect's plan (04b915ca) took the states the designer sent on 21 and 22 December (its 1g), and its later edits took the designer's answers. The designer confirmed the edited plan to the architect on 22 December, and the architect checked this design against the plan's last edit the same day. Checked against it:
 
 * **Agreed:**
   * The busy page is the proxy's own page, at the same address, with status `503`, for every page load. That covers the sign-in pages, both Google steps, and links pressed inside the app (1d, 1e).
   * It never checks by itself. "Try again" is a plain reload of the same address (1e).
-  * At a share address it always shows "Not saved yet" and the share line (1e). The line must change with USE-208.
+  * At a share address it always shows "Not saved yet" and the share line (1e). USE-208 doesn't change the line: its service worker shows its own page for a share it keeps, so only a share held on this device sees the busy page.
   * "Sign out" is on the busy page and works while busy (1h). The sign-in page shows no line after it, so no new words are needed.
   * Endpoints answer `session_busy`, and the add sheet, the share page, the import and the export tell it apart from signed out and from a plain 503 (1d, 1f).
   * Busy is answered in the proxy before anything runs, so no code is checked or used, nothing is written, and nothing is cleared (1c, 1d).
@@ -7298,6 +7298,7 @@ The architect's plan (04b915ca) took the states the designer sent on 21 and 22 D
   * The "Sign out" failure line is gone, because "Sign out" works while busy.
   * Settings, the item page, account deletion, starting an import, the export's count before it starts, and pictures moved to [Later (USE-226)](#later-use-226), as the issue was split.
   * The export's busy words while it builds are back in this issue (B13 and B14), as the plan's 1g.6 and the issue's Done when 3 say.
+  * The busy page carries no script at any address, and the share line no longer has to change with USE-208. The plan's later edit on 22 December replaced the script first agreed with the service worker's own page (des110's option A).
 * **Still open:** only the owner's approval of the words, and the choice between W1 and W2.
 
 ### Decisions to confirm (USE-162)
