@@ -34,16 +34,32 @@ type TextFieldProps = Omit<ComponentProps<"input">, "id"> & {
 const ADDRESS_BREAK = /(?<=@)|(?<=[\p{L}\p{N}])(?=\.[\p{L}\p{N}])/u;
 
 /**
- * A message with a break point (`<wbr>`) where an email or web address in it
- * may break: after its "@", and before a "." inside it. At 320px with 200%
- * text, "name@example.com" then breaks after the "@" rather than inside
- * "example"; `wrap-break-word` still breaks anywhere when one piece is longer
- * than the line (docs/DESIGN.md, "Text field", USE-164). Built from the
- * string, never from HTML. `<wbr>` adds no character, so the text read out
- * and copied is the message itself.
+ * A message with each email or web address in it kept whole (docs/DESIGN.md,
+ * "Text field", USE-164). An address is a run of characters without a space
+ * that has a break point inside it: after its "@", or before a "." with a
+ * letter or digit on both sides. It goes in an `inline-block` span with the
+ * punctuation that ends it, so when it doesn't fit at the end of a line it
+ * starts the next one, and its closing "." never starts a line. Only an
+ * address wider than a whole line breaks, at its break points (`<wbr>`), as
+ * "name@example.com" does at 320px with 200% text. The span is at most the
+ * line's width: an inline-block is otherwise as wide as its longest piece,
+ * and would widen the page instead of letting `wrap-break-word` break a
+ * piece longer than the line anywhere. A run such as "1.5" is kept whole the
+ * same way. Built from the string, never from HTML. Spans and `<wbr>` add no
+ * character, so the text content, and the text copied, is the message
+ * itself. Chrome's accessible text has a space at each break point
+ * ("name@ example .com."), which the design accepts.
  */
 export function withAddressBreaks(message: string): ReactNode[] {
-  return message.split(ADDRESS_BREAK).flatMap((part, index) => (index === 0 ? [part] : [<wbr key={index} />, part]));
+  return message.split(/(\s+)/).map((run, index) => {
+    const parts = run.split(ADDRESS_BREAK);
+    if (parts.length === 1) return run;
+    return (
+      <span key={index} className="inline-block max-w-full">
+        {parts.flatMap((part, at) => (at === 0 ? [part] : [<wbr key={at} />, part]))}
+      </span>
+    );
+  });
 }
 
 /** The text field of docs/DESIGN.md: label above, helper, error or notice below. */
