@@ -26,9 +26,11 @@
 //
 // A target on this computer must be this checkout's own local stack, at the
 // ports its supabase/config.toml names, never the stack every checkout names:
-// on a computer where coding agents work, that one is theirs (USE-233; README,
-// health check 42). Otherwise it refuses with `local_target_refused`, before
-// it reads a key file or opens the target.
+// on a computer where coding agents work, that one is theirs (USE-233, threat
+// 286; README, health check 42). That stack's ports are refused on any host.
+// The check comes straight after the arguments are read, before the snapshot
+// store is opened or a key read, and refuses with `local_target_refused`
+// (`localTargetProblem` in scripts/backup-drill.mjs).
 //
 // What it does, in this order, stopping before anything is written at the
 // first refusal:
@@ -84,7 +86,7 @@ import postgres from "postgres";
 import { z } from "zod";
 
 import { keyMatchesCheck } from "./content-key.mjs";
-import { configAt, localTargetProblem } from "./drill-check.mjs";
+import { localTargetProblem, readStackConfig } from "./backup-drill.mjs";
 
 export const USAGE = [
   "Usage: pnpm backup:restore --age-key <file> --main-key <file> --db <postgres address> --api <project address> [--db-ca <file>] [--at <stamp>] [--from-dir <folder>]",
@@ -1141,12 +1143,14 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     target = postgresTarget,
     uploader = storageUploader,
     limits = SNAPSHOT_LIMITS,
-    root = path.join(import.meta.dirname, ".."),
+    stackConfig = readStackConfig,
   } = deps;
   let opened = null;
   let loading = false;
   try {
     const options = parseArgs(argv);
+    const local = localTargetProblem({ db: options.db, api: options.api, local: LOOPBACK, config: stackConfig });
+    if (local) throw new Refused("local_target_refused", `local_target_refused: ${local} Nothing was loaded.`);
     if (!options.fromDir && !(env.BACKUP_B2_KEY_ID && env.BACKUP_B2_KEY && env.BACKUP_B2_BUCKET)) throw new Refused("usage", USAGE);
     const reader = options.fromDir
       ? createDirReader(options.fromDir)
@@ -1171,8 +1175,6 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     const secretKey = (env.SUPABASE_SECRET_KEY ?? "").trim();
     if (!secretKey) throw new Refused("usage", "Set SUPABASE_SECRET_KEY, the new project's secret key, in the shell for this command.");
     const api = checkApi(options.api);
-    const local = localTargetProblem({ db: options.db, api: options.api, local: LOOPBACK, config: () => configAt(root) });
-    if (local) throw new Refused("local_target_refused", `local_target_refused: ${local} Nothing was loaded.`);
     const mainKeys = readMainKeys(options.mainKeys.map((file) => readFileSync(file, "utf8")));
     const identities = await readAgeIdentities(readFileSync(options.ageKey), askPassphrase);
 

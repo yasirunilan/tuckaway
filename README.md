@@ -1741,25 +1741,20 @@ Do these after the first deployment and after any change to the settings. Use on
     ```
     The first prints a number; the second fails with `permission denied for schema auth`. If the login fails with a certificate error, stop and report it on USE-47: don't turn the check off.
 41. **The first backup** (decisions 151 and 153). After the deployment with the settings, wait for the next scheduled time (01:20, 07:20, 13:20 or 19:20 UTC), or run one: `curl -s -X POST -H "authorization: Bearer <cron secret>" https://<app>/api/backup/run`, which can take up to 5 minutes. It answers `"outcome":"ok"` and `"snapshot":true`, and Vercel's Logs show the same in a `backup_run` line; a second call at once answers `already_done`. The Schedules tab shows `backup`, and Healthchecks shows a ping on the `backup` check. In the B2 web console, Browse Files shows `runs/` with one snapshot and `o/` with the objects; open one file under `o/`: its details show Object Lock `governance` until about 30 days from now. That proves the bucket's default lock applies to the run's uploads, which send no lock of their own. On the day this passes, and not before, the site changes to the version that says backups are running (see the start of "Backups (USE-47)"). If the first backup fails, the site waits.
-42. **The restore drill, with the real backup** (decision 71, threat 142). Within a week of the first backup, and then every 3 months, on your computer, in a local stack of its own (USE-233). Run it only when no coding agent is working on the computer and no other local stack is running. Every checkout's `supabase/config.toml` names the same stack, `project_id` `tuckaway` on ports 54321 and 54322, and that is the stack the agents share on this computer. In a fresh checkout as it comes, `pnpm db:start` would join that stack, `pnpm db:reset` would wipe it, the restore would put every account where the agents' tests reach it, and `supabase stop --no-backup` would delete it. Even in a stack of its own, every account is open to whatever runs on the computer until the stack is gone.
-    1. In a fresh checkout of the deployed commit, give the drill its own `project_id` and ports, as the made-up drill's step 1 does: in `supabase/config.toml`, set `project_id = "restore-drill"`, change each port from 54320 to 54329 to the same number from 58320 to 58329, and change 8083 to 58083.
-    2. Check, start and empty the stack, as one line:
-       ```sh
-       pnpm drill:check && pnpm db:start && pnpm db:reset
-       ```
-       `pnpm drill:check` stops the line before anything starts or is wiped, and says why, if the file still names the shared stack's `project_id` or one of its ports, or if another local stack is running.
-    3. Run step 3 of "Restoring from a backup" with the restore key, your age key and one of the main key's offline copies, with `--db postgresql://postgres:postgres@127.0.0.1:58322/postgres --api http://127.0.0.1:58321` and the drill stack's service role key (`pnpm exec supabase status` shows it) as `SUPABASE_SECRET_KEY`. The tool refuses a target on this computer that isn't this checkout's own stack, with `local_target_refused`, before it reads a key file. It must print `Main-key check passed.` and `Result: complete.`, with the snapshot's counts. Record the date and the counts on USE-47, and alternate the main key's copy each time, so both are proven. Don't start the app on that stack with the live main key.
-    4. Delete the stack, its data and its network, even if a step failed:
-       ```sh
-       pnpm exec supabase stop --no-backup
-       docker network rm supabase_network_restore-drill
-       ```
-       The first deletes the local copy. The second may answer that there is no such network, if the stop removed it. Then each of these prints nothing:
-       ```sh
-       docker ps -aq --filter label=com.supabase.cli.project=restore-drill
-       docker volume ls -q --filter label=com.supabase.cli.project=restore-drill
-       docker network ls -q --filter name=supabase_network_restore-drill
-       ```
+42. **The restore drill, with the real backup** (decision 71, threats 142 and 286). Within a week of the first backup, and then every 3 months, on your computer, in a local stack of its own (USE-233).
+    1. Run it only when no coding agent is working on the computer and `docker ps` shows no other local stack: stop each one from its own checkout with `pnpm db:stop`, which keeps its data. Every checkout's `supabase/config.toml` names the same stack, `project_id` `tuckaway` with the API on 54321 and the database on 54322, and on this computer that is the stack the coding agents share. From a checkout that still names it, starting a stack would join that one, emptying it would wipe it, the restore would put every account where the agents' tests reach it, and stopping it without its data would delete it. Even in a stack of its own, every account is open to whatever runs on the computer until step 10 deletes it.
+    2. Make a fresh checkout of the deployed commit. It has no `.env` file; don't add one: the CLI also takes `SUPABASE_*` settings from those, so `pnpm backup:drill` stops while one sets any.
+    3. In its `supabase/config.toml`, set `project_id = "restore-drill"`, change each port from 54320 to 54329 to the same number from 58320 to 58329, and change 8083 to 58083, as the made-up drill's step 1 does.
+    4. `pnpm install`.
+    5. `pnpm backup:drill check`. It must print `The drill's stack: project_id restore-drill, the API on 58321 and the database on 58322.` It stops, and says why, while the file still names the shared stack's `project_id` or one of its two ports, while an `.env` file sets a `SUPABASE_*` variable, or while anything of an earlier drill is left. It warns if another local stack is running: then go back to step 1.
+    6. `pnpm backup:drill start`.
+    7. `pnpm backup:drill reset`, which empties the drill's database and applies the migrations.
+    8. Run step 3 of "Restoring from a backup" with the restore key, your age key and one of the main key's offline copies, with `--db postgresql://postgres:postgres@127.0.0.1:58322/postgres --api http://127.0.0.1:58321` and the drill stack's service role key (`pnpm exec supabase status` shows it) as `SUPABASE_SECRET_KEY`. Before it reads a key, the tool refuses with `local_target_refused` a target on this computer that isn't this checkout's own stack, and the shared stack's ports on any host. It must print `Main-key check passed.` and `Result: complete.`, with the snapshot's counts. Don't start the app on that stack with the live main key.
+    9. Record the date and the counts on USE-47, and alternate the main key's copy each time, so both are proven.
+    10. `pnpm backup:drill stop`, even if a step failed. It deletes the drill's stack with its data, and its Docker network, then shows that nothing is left: it must end with `Nothing of the drill's stack is left`.
+    11. Start the stacks you stopped in step 1 again, each from its own checkout with `pnpm db:start`.
+
+    If the drill stops partway, run `pnpm backup:drill stop` before anything else.
 
 <!-- Health check 43 is kept for work in progress elsewhere; this one is 44 so that the references to it hold. -->
 

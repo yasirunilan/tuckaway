@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -37,6 +37,7 @@ import {
   snapshotProofTag,
   unwrapsAccountKey,
 } from "./backup-restore.mjs";
+import { readStackConfig } from "./backup-drill.mjs";
 import { makeContentKey } from "./content-key.mjs";
 
 // The restore tool (USE-47) against a backup the app's own modules wrote into
@@ -331,16 +332,6 @@ const OWN_CONFIG = 'project_id = "restore-test"\n\n[api]\nport = 56721\n\n[db]\n
 const OWN_DB = "postgresql://postgres:postgres@127.0.0.1:56722/postgres";
 const OWN_API = "http://127.0.0.1:56721";
 
-/** A checkout whose supabase/config.toml is `config`, or that has none. */
-function checkout(config: string | null = OWN_CONFIG): string {
-  const root = folder();
-  if (config !== null) {
-    mkdirSync(path.join(root, "supabase"));
-    writeFileSync(path.join(root, "supabase", "config.toml"), config);
-  }
-  return root;
-}
-
 type MainKeyFile = { key: string; check: string };
 type RunOptions = {
   mainKeys?: MainKeyFile[];
@@ -349,12 +340,12 @@ type RunOptions = {
   dir: string;
   project?: ReturnType<typeof project>;
   limits?: { textBytes: number; storedBytes: number };
-  root?: string;
+  stackConfig?: () => string | null;
   db?: string;
   api?: string;
 };
 
-async function restore({ mainKeys = [mainKeySettings() as MainKeyFile], ageKey, extra = [], dir, project: stand = project(), limits, root = checkout(), db = OWN_DB, api = OWN_API }: RunOptions) {
+async function restore({ mainKeys = [mainKeySettings() as MainKeyFile], ageKey, extra = [], dir, project: stand = project(), limits, stackConfig = () => OWN_CONFIG, db = OWN_DB, api = OWN_API }: RunOptions) {
   const files = folder();
   const keyArgs = mainKeys.flatMap((mainKey, at) => {
     const file = path.join(files, `main-key-${at}.txt`);
@@ -373,7 +364,7 @@ async function restore({ mainKeys = [mainKeySettings() as MainKeyFile], ageKey, 
       askPassphrase: async () => "made-up passphrase",
       target: stand.target,
       uploader: stand.uploader,
-      root,
+      stackConfig,
       ...(limits ? { limits } : {}),
     },
   );
@@ -1232,18 +1223,19 @@ describe("the target's schema checks", () => {
 });
 
 describe("a target on this computer (USE-233)", () => {
-  // Only read, never started: the stack every checkout names.
-  const REPOSITORY_CONFIG = readFileSync(new URL("../supabase/config.toml", import.meta.url), "utf8");
+  // Only ever refused here: no test reaches a stack.
   const SHARED_DB = "postgresql://postgres:postgres@127.0.0.1:54322/postgres";
   const SHARED_API = "http://127.0.0.1:54321";
-  const MISMATCH = "--db and --api must both be this checkout's own local stack, at the ports its supabase/config.toml names: the database on 56722 and the API on 56721.";
+  const DRILL_DB = "postgresql://postgres:postgres@127.0.0.1:58322/postgres";
+  const DRILL_API = "http://127.0.0.1:58321";
+  const SHARED_PORT = "--db is at port 54322, a port of the shared local stack, which a restore never loads into, whatever the host.";
+  const MISMATCH = "--db and --api must be this checkout's own local stack, at the ports its supabase/config.toml names: the database on 56722 and the API on 56721.";
+  const config = (id: string, api: number | string, db: number | string) => () => `project_id = "${id}"\n\n[api]\nport = ${api}\n\n[db]\nport = ${db}\n`;
 
   /** Refused before the snapshot was opened, a key file read or the target opened, saying why. */
   function expectRefusedFirst(run: Awaited<ReturnType<typeof restore>>, why: string) {
     expect(run.code).toBe(1);
-    expect(run.errors).toMatch(/^local_target_refused: /);
-    expect(run.errors).toContain(why);
-    expect(run.errors).toMatch(/ Nothing was loaded\.$/);
+    expect(run.errors).toBe(`local_target_refused: ${why} Nothing was loaded.`);
     expect(run.out).toBe("");
     expect(run.project.calls).toEqual([]);
     expect(run.project.uploads).toEqual([]);
@@ -1259,72 +1251,103 @@ describe("a target on this computer (USE-233)", () => {
     expect(run.project.calls).toEqual(["check", "load", "end"]);
   });
 
-  it("refuses the stack every checkout names, from a checkout as it comes", async () => {
-    const { dir } = await writeBackup();
-
-    const run = await restore({ dir, root: checkout(REPOSITORY_CONFIG), db: SHARED_DB, api: SHARED_API });
-
-    expectRefusedFirst(run, `this checkout's local stack isn't one of its own: supabase/config.toml still has the project_id every checkout has, "tuckaway".`);
-    expect(run.errors).toContain("supabase/config.toml still has port = 54322 in [db], a port every checkout uses.");
-  });
-
-  it.each([
-    ["the shared project id, at its own ports", 'project_id = "tuckaway"\n[api]\nport = 56721\n[db]\nport = 56722\n', OWN_DB, OWN_API, 'still has the project_id every checkout has, "tuckaway".'],
-    ["the shared project id as the CLI reads it", 'project_id = ".tuckaway"\n[api]\nport = 56721\n[db]\nport = 56722\n', OWN_DB, OWN_API, 'still has the project_id every checkout has, "tuckaway".'],
-    ["the shared API port", 'project_id = "restore-test"\n[api]\nport = 54321\n[db]\nport = 56722\n', OWN_DB, SHARED_API, "still has port = 54321 in [api], a port every checkout uses."],
-    ["the shared database port", 'project_id = "restore-test"\n[api]\nport = 56721\n[db]\nport = 54322\n', SHARED_DB, OWN_API, "still has port = 54322 in [db], a port every checkout uses."],
-  ])("refuses a checkout whose file keeps %s", async (_, config, db, api, why) => {
-    const { dir } = await writeBackup();
-    expectRefusedFirst(await restore({ dir, root: checkout(config), db, api }), why);
-  });
-
-  it.each([
-    ["--db at the shared database port", SHARED_DB, OWN_API],
-    ["--api at the shared API port", OWN_DB, SHARED_API],
-    ["--db at another port on this computer", "postgresql://postgres:postgres@localhost:56799/postgres", OWN_API],
-    ["--api elsewhere while --db is here", OWN_DB, "https://new-ref.example.com"],
-  ])("refuses %s, though the checkout's own stack is one of its own", async (_, db, api) => {
-    const { dir } = await writeBackup();
-    expectRefusedFirst(await restore({ dir, db, api }), MISMATCH);
-  });
-
-  it("refuses a target on this computer from a folder with no supabase/config.toml", async () => {
-    const { dir } = await writeBackup();
-    expectRefusedFirst(await restore({ dir, root: checkout(null) }), "this checkout has no supabase/config.toml to say which local stack is its own.");
-  });
-
-  it("refuses before it reads a key file: key files that aren't there are never asked for", async () => {
-    const { dir } = await writeBackup();
-    const errors: string[] = [];
-    const asked: string[] = [];
+  it("refuses the shared stack's addresses with the committed supabase/config.toml, before the store, a key, a passphrase, a fetch or the target", async () => {
+    const missing = path.join(folder(), "not-there");
+    const called: string[] = [];
     const stand = project();
+    // Without --from-dir and the B2 settings, and with it on a folder that isn't there.
+    for (const store of [[], ["--from-dir", missing]]) {
+      const errors: string[] = [];
+      const code = await main(["--age-key", path.join(missing, "age-key.txt"), "--main-key", path.join(missing, "main-key.txt"), "--db", SHARED_DB, "--api", SHARED_API, ...store], {
+        env: {},
+        log: () => {},
+        error: (line: string) => errors.push(line),
+        fetchImpl: (async () => {
+          called.push("fetch");
+          throw new Error("no fetch in this test");
+        }) as typeof fetch,
+        askPassphrase: async () => {
+          called.push("passphrase");
+          return "made-up passphrase";
+        },
+        target: () => {
+          called.push("target");
+          return stand.target();
+        },
+        uploader: stand.uploader,
+      });
 
-    const code = await main(["--age-key", path.join(dir, "no-age-key.txt"), "--main-key", path.join(dir, "no-main-key.txt"), "--db", SHARED_DB, "--api", SHARED_API, "--from-dir", dir], {
-      env: { SUPABASE_SECRET_KEY: "made-up-secret-key" },
-      log: () => {},
-      error: (line: string) => errors.push(line),
-      askPassphrase: async (question: string) => {
-        asked.push(question);
-        return "made-up passphrase";
-      },
-      target: stand.target,
-      uploader: stand.uploader,
-      root: checkout(REPOSITORY_CONFIG),
-    });
-
-    expect(code).toBe(1);
-    expect(errors.join("\n")).toMatch(/^local_target_refused: /);
-    expect(asked).toEqual([]);
+      expect(code).toBe(1);
+      expect(errors).toEqual([`local_target_refused: ${SHARED_PORT} Nothing was loaded.`]);
+    }
+    expect(called).toEqual([]);
     expect(stand.calls).toEqual([]);
   });
 
-  it("leaves a target elsewhere to the other checks, from a checkout as it comes", async () => {
+  it("refuses the drill's addresses with the committed supabase/config.toml, naming its project id and ports", async () => {
     const { dir } = await writeBackup();
 
-    const run = await restore({ dir, root: checkout(REPOSITORY_CONFIG), db: "postgresql://postgres@pooler.example.com:5432/postgres", api: "https://new-ref.example.com" });
+    const run = await restore({ dir, stackConfig: readStackConfig, db: DRILL_DB, api: DRILL_API });
+
+    expectRefusedFirst(
+      run,
+      "--db and --api are on this computer, and this checkout's local stack isn't one of its own: " +
+        'supabase/config.toml still has the project_id every checkout has, "tuckaway". ' +
+        "supabase/config.toml still has port = 54321 in [api], a port of the shared stack (the API on 54321, the database on 54322). " +
+        "supabase/config.toml still has port = 54322 in [db], a port of the shared stack (the API on 54321, the database on 54322).",
+    );
+  });
+
+  it.each([
+    ["the shared project id", config("tuckaway", 56721, 56722), 'supabase/config.toml still has the project_id every checkout has, "tuckaway".'],
+    ["the shared project id as the CLI reads it", config("-tuckaway", 56721, 56722), 'supabase/config.toml has project_id "-tuckaway", the same stack as "tuckaway", the project_id every checkout has.'],
+    ["the shared project id in capitals", config("Tuckaway", 56721, 56722), 'supabase/config.toml has project_id "Tuckaway", the same stack as "tuckaway", the project_id every checkout has.'],
+    ["the shared API port", config("restore-test", 54321, 56722), "supabase/config.toml still has port = 54321 in [api], a port of the shared stack (the API on 54321, the database on 54322)."],
+    ["the shared database port", config("restore-test", 56721, 54322), "supabase/config.toml still has port = 54322 in [db], a port of the shared stack (the API on 54321, the database on 54322)."],
+  ])("refuses a checkout whose file keeps %s, though --db and --api are elsewhere on this computer", async (_, stackConfig, why) => {
+    const { dir } = await writeBackup();
+    expectRefusedFirst(await restore({ dir, stackConfig }), `--db and --api are on this computer, and this checkout's local stack isn't one of its own: ${why}`);
+  });
+
+  it.each([
+    ["--db at 54322 on another host", "postgresql://postgres@db.example.com:54322/postgres", "https://new-ref.example.com", SHARED_PORT],
+    ["--db at 54322 on this computer written another way", "postgresql://postgres:postgres@127.1:54322/postgres", OWN_API, SHARED_PORT],
+    ["--api at 54321 on another host", OWN_DB, "https://new-ref.example.com:54321", "--api is at port 54321, a port of the shared local stack, which a restore never loads into, whatever the host."],
+    ["--db here and --api hosted", OWN_DB, "https://new-ref.example.com", "--db is on this computer and --api isn't. A restore goes either to this checkout's own local stack, with both on this computer, or to a hosted project, with neither."],
+    ["--db hosted and --api here", "postgresql://postgres@db.example.com:5432/postgres", OWN_API, "--api is on this computer and --db isn't. A restore goes either to this checkout's own local stack, with both on this computer, or to a hosted project, with neither."],
+    ["--db at another port on this computer", "postgresql://postgres:postgres@localhost:56799/postgres", OWN_API, MISMATCH],
+    ["--api at the database's port", OWN_DB, "http://[::1]:56722", MISMATCH],
+  ])("refuses %s, with the checkout's own stack named in its file", async (_, db, api, why) => {
+    const { dir } = await writeBackup();
+    expectRefusedFirst(await restore({ dir, db, api }), why);
+  });
+
+  it("refuses a target on this computer when the checkout has no supabase/config.toml", async () => {
+    const { dir } = await writeBackup();
+    expectRefusedFirst(await restore({ dir, stackConfig: () => null }), "--db and --api are on this computer, and this checkout has no supabase/config.toml to say which local stack is its own.");
+  });
+
+  it("leaves a hosted target to the other checks, without reading supabase/config.toml", async () => {
+    const { dir } = await writeBackup();
+    const stackConfig = () => {
+      throw new Error("supabase/config.toml was read");
+    };
+
+    const run = await restore({ dir, stackConfig, db: "postgresql://postgres@db.example.com:5432/postgres", api: "https://new-ref.example.com" });
 
     expect(run.errors).toBe("");
     expect(run.code).toBe(0);
     expect(run.project.calls).toEqual(["check", "load", "end"]);
+  });
+
+  it("lists snapshots as before: --list has no target", async () => {
+    const { dir } = await writeBackup();
+    const out: string[] = [];
+    const stackConfig = () => {
+      throw new Error("supabase/config.toml was read");
+    };
+
+    expect(await main(["--list", "--from-dir", dir], { env: {}, log: (line: string) => out.push(line), error: () => {}, stackConfig })).toBe(0);
+    expect(out.join("\n")).toContain("Snapshots, oldest first");
   });
 });
