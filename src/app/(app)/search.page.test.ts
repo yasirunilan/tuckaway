@@ -30,6 +30,22 @@ function draw(initial?: SearchState) {
   return screen.getByRole<HTMLInputElement>("textbox", { name: "Search everything you've saved" });
 }
 
+// USE-185 (docs/DESIGN.md, Search box, "Placeholder"): at 320px the
+// placeholder showed "Search everything you've save". It is set a size below
+// the typed text, and ends in an ellipsis where it still doesn't fit, as at
+// 200% text. happy-dom draws nothing, so the classes are what is checked here;
+// tests/built/field-fit.test.ts measures them in Chrome.
+describe("the search box's placeholder", () => {
+  it("keeps the words, a size below the typed text, and ends in an ellipsis rather than being cut", () => {
+    const box = draw();
+    expect(box.placeholder).toBe("Search everything you've saved");
+    const classes = box.className.split(/\s+/);
+    expect(classes).toEqual(expect.arrayContaining(["placeholder:text-body-sm", "text-ellipsis", "placeholder:text-muted", "text-body"]));
+    // What is typed stays `body`, so a phone doesn't zoom in when the box takes focus.
+    expect(classes.filter((name) => /^text-(body|body-sm|label|meta)$/.test(name))).toEqual(["text-body"]);
+  });
+});
+
 describe('"Try again" after a search failed', () => {
   it("moves focus to the search box at once, before any answer", async () => {
     const user = userEvent.setup();

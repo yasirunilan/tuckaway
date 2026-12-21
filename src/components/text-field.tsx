@@ -1,4 +1,4 @@
-import type { ComponentProps } from "react";
+import type { ComponentProps, ReactNode } from "react";
 
 import { ClockIcon, ErrorIcon, InfoIcon } from "./icons";
 
@@ -30,10 +30,27 @@ type TextFieldProps = Omit<ComponentProps<"input">, "id"> & {
   inputClassName?: string;
 };
 
+// After each "@", and before each "." with a letter or digit on both sides.
+const ADDRESS_BREAK = /(?<=@)|(?<=[\p{L}\p{N}])(?=\.[\p{L}\p{N}])/u;
+
+/**
+ * A message with a break point (`<wbr>`) where an email or web address in it
+ * may break: after its "@", and before a "." inside it. At 320px with 200%
+ * text, "name@example.com" then breaks after the "@" rather than inside
+ * "example"; `wrap-break-word` still breaks anywhere when one piece is longer
+ * than the line (docs/DESIGN.md, "Text field", USE-164). Built from the
+ * string, never from HTML. `<wbr>` adds no character, so the text read out
+ * and copied is the message itself.
+ */
+export function withAddressBreaks(message: string): ReactNode[] {
+  return message.split(ADDRESS_BREAK).flatMap((part, index) => (index === 0 ? [part] : [<wbr key={index} />, part]));
+}
+
 /** The text field of docs/DESIGN.md: label above, helper, error or notice below. */
 export function TextField({ id, label, helper, error, notice, refusal, info, inputClassName, ...props }: TextFieldProps) {
   const noteId = `${id}-note`;
-  const message = error || refusal || notice || info;
+  const refused = error || refusal;
+  const message = refused || notice || info;
   // The side padding is in px, not rem, so it does not double with the text
   // size: at 200% text on a 320px screen a 6-digit code still fits (USE-75).
   // One pixel less padding with the 2px border, so the text does not move. A
@@ -59,20 +76,20 @@ export function TextField({ id, label, helper, error, notice, refusal, info, inp
       {/* Always present, so a screen reader announces an error or a notice when it appears.
           A long word, such as a domain name at 200% text, wraps instead of widening the page. */}
       <div id={noteId} role={message ? "alert" : undefined} className="mt-2 empty:hidden">
-        {error || refusal ? (
+        {refused ? (
           <p className="flex items-start gap-2 text-label text-danger">
             <ErrorIcon className="mt-0.5" />
-            <span className="min-w-0 wrap-break-word">{error || refusal}</span>
+            <span className="min-w-0 wrap-break-word">{withAddressBreaks(refused)}</span>
           </p>
         ) : notice ? (
           <p className="flex items-start gap-2 text-label text-pending">
             <ClockIcon className="mt-0.5" />
-            <span className="min-w-0 wrap-break-word">{notice}</span>
+            <span className="min-w-0 wrap-break-word">{withAddressBreaks(notice)}</span>
           </p>
         ) : info ? (
           <p className="flex items-start gap-2 text-label text-foreground">
             <InfoIcon className="mt-0.5" />
-            <span className="min-w-0 wrap-break-word">{info}</span>
+            <span className="min-w-0 wrap-break-word">{withAddressBreaks(info)}</span>
           </p>
         ) : helper ? (
           <p className="text-meta text-muted">{helper}</p>

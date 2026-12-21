@@ -262,7 +262,10 @@ export function SearchArea({ owner, now, timeZone, children, initial, notice, in
             // The side padding is in px, like the icons it makes room for,
             // so the room for typing does not shrink at a larger text size.
             // One pixel less with the 2px focus border, so the text does not move.
-            className={`min-h-[3.25rem] w-full rounded-control border border-border-strong bg-surface pl-[48px] text-body text-foreground outline-none placeholder:text-muted focus:border-2 focus:border-accent focus:pl-[47px] ${hasText ? "pr-[48px] focus:pr-[47px]" : "pr-[16px] focus:pr-[15px]"}`}
+            // The placeholder a size below the typed text, so it shows whole at
+            // 320px; where it still doesn't fit it ends in an ellipsis (USE-185).
+            // What is typed stays `body`, so phones don't zoom in on focus.
+            className={`min-h-[3.25rem] w-full rounded-control border border-border-strong bg-surface pl-[48px] text-body text-ellipsis text-foreground outline-none placeholder:text-body-sm placeholder:text-muted focus:border-2 focus:border-accent focus:pl-[47px] ${hasText ? "pr-[48px] focus:pr-[47px]" : "pr-[16px] focus:pr-[15px]"}`}
           />
           {hasText ? (
             <button

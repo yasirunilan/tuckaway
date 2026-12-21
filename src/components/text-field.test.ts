@@ -2,6 +2,10 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
+import * as checkAnswers from "@/lib/auth/check-answers";
+import * as secondStep from "@/lib/auth/second-step-state";
+import * as signIn from "@/lib/auth/sign-in-state";
+
 import { classesOf, sideInset, TEXT_FIELD_INSET } from "../../tests/side-inset";
 
 import { InfoIcon } from "./icons";
@@ -42,9 +46,10 @@ describe("TextField", () => {
 
   // USE-103: "…allow challenges.cloudflare.com." at 320px with 200% text
   // widened the page by about 100px before the words could wrap mid-word.
+  // Since USE-164 the name breaks before its dots first.
   it.each(["error", "refusal", "notice", "info"] as const)("lets a long word in its %s wrap instead of widening the page", (kind) => {
     const html = draw({ [kind]: "If a content blocker is on, allow challenges.cloudflare.com." });
-    expect(html).toContain('<span class="min-w-0 wrap-break-word">If a content blocker is on, allow challenges.cloudflare.com.</span>');
+    expect(html).toContain('<span class="min-w-0 wrap-break-word">If a content blocker is on, allow challenges<wbr/>.cloudflare<wbr/>.com.</span>');
   });
 
   // USE-106: no room for a new account is no error, but it is the answer to
@@ -101,6 +106,54 @@ describe("TextField", () => {
     const html = draw({ helper: "A helper" });
     expect(html).toContain('<div id="code-note" class="mt-2 empty:hidden"><p class="text-meta text-muted">A helper</p></div>');
     expect(html).not.toContain('role="alert"');
+  });
+});
+
+// USE-164 (docs/DESIGN.md, Text field): an email or web address in a message
+// breaks only after its "@" or before a "." inside it, never inside a word,
+// at 320px with 200% text. The words don't change.
+describe("an address in the field's message", () => {
+  const span = (html: string) => html.match(/<span class="min-w-0 wrap-break-word">([\s\S]*?)<\/span>/)?.[1] ?? "";
+  const text = (html: string) => html.replace(/<[^>]+>/g, "").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
+
+  it("the email error: the words exactly, with a break point after the @ and before .com, and no other", () => {
+    const message = span(draw({ error: signIn.INVALID_EMAIL_MESSAGE }));
+    expect(text(message)).toBe(signIn.INVALID_EMAIL_MESSAGE);
+    expect(message).toBe("Enter a valid email address, like name@<wbr/>example<wbr/>.com.");
+    expect(message.match(/<wbr\/>/g)).toHaveLength(2);
+  });
+
+  it.each(["error", "refusal", "notice", "info"] as const)("the security check's refusal as %s: breaks before each dot of challenges.cloudflare.com", (kind) => {
+    const message = span(draw({ [kind]: checkAnswers.CHECK_UNAVAILABLE_MESSAGE }));
+    expect(text(message)).toBe(checkAnswers.CHECK_UNAVAILABLE_MESSAGE);
+    expect(message).toContain("allow challenges<wbr/>.cloudflare<wbr/>.com.");
+    expect(message.match(/<wbr\/>/g)).toHaveLength(2);
+  });
+
+  it.each([
+    ["a dot at the end of a sentence", "Try again.", "Try again."],
+    ["a dot before a space", "Wait. Then try again.", "Wait. Then try again."],
+    ["a dot with no letter before it", "Version .5 is out.", "Version .5 is out."],
+    ["an @ on its own", "Write to @ the address", "Write to @<wbr/> the address"],
+    ["a subdomain and a digit", "Open b2.example.com now.", "Open b2<wbr/>.example<wbr/>.com now."],
+  ])("%s", (_name, message, drawn) => {
+    expect(span(draw({ error: message }))).toBe(drawn);
+  });
+
+  // Every message the app's fields show today: break points only inside the two addresses they hold.
+  const MESSAGES = Object.entries({ ...signIn, ...checkAnswers, ...secondStep }).flatMap(([name, value]): [string, string][] =>
+    name.endsWith("_MESSAGE") && typeof value === "string" ? [[name, value]] : [],
+  );
+
+  it("covers the app's field messages", () => {
+    expect(MESSAGES.length).toBeGreaterThan(15);
+  });
+
+  it.each(MESSAGES)("%s: the words exactly, and break points only inside an address", (_name, message) => {
+    const drawn = span(draw({ error: message }));
+    expect(text(drawn)).toBe(message);
+    const breaks = (message.match(/name@example\.com/g)?.length ?? 0) * 2 + (message.match(/challenges\.cloudflare\.com/g)?.length ?? 0) * 2;
+    expect(drawn.match(/<wbr\/>/g)?.length ?? 0).toBe(breaks);
   });
 });
 
