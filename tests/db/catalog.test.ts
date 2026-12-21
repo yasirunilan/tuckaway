@@ -111,6 +111,14 @@ describe("every table, including ones added in future", () => {
       select has_column_privilege('authenticated', 'public.items', 'skip_ai', 'UPDATE') as update,
              has_column_privilege('authenticated', 'public.items', 'skip_ai', 'INSERT') as insert`;
     expect({ ...mark }).toEqual({ update: false, insert: true });
+    // Why an item couldn't be read is written by fail_job and cleared by
+    // retry_item, never by the owner (USE-207, threat 268). They read it.
+    const [failure] = await sql`
+      select has_column_privilege('authenticated', 'public.items', 'read_failure', 'UPDATE') as update,
+             has_column_privilege('authenticated', 'public.items', 'read_failure', 'INSERT') as insert,
+             has_column_privilege('authenticated', 'public.items', 'read_failure', 'SELECT') as select,
+             has_column_privilege('anon', 'public.items', 'read_failure', 'SELECT') as anon`;
+    expect({ ...failure }).toEqual({ update: false, insert: false, select: true, anon: false });
   });
 
   // USE-136, decision 125; USE-143. The column grants pinned above say who
@@ -154,18 +162,38 @@ describe("every table, including ones added in future", () => {
     );
   });
 
-  it("has no text, text list or tsvector column on items, item_content or item_embeddings but kind, status, file_path and model (USE-143)", async () => {
+  // items.read_failure (USE-207) is not content: like status, it is one of a
+  // few fixed words chosen by Tuckaway's code, and holds nothing the person
+  // saved and nothing a site sent (rule 8). The next test holds it to them.
+  it("has no text, text list or tsvector column on items, item_content or item_embeddings but kind, status, read_failure, file_path and model (USE-143, USE-207)", async () => {
     const columns = await sql`
       select table_name || '.' || column_name as name from information_schema.columns
        where table_schema = 'public' and table_name in ('items', 'item_content', 'item_embeddings')
          and (data_type in ('text', 'character varying', 'character', 'tsvector', 'json', 'jsonb') or (data_type = 'ARRAY' and udt_name not in ('_int4')))
        order by 1`;
-    expect(columns.map((row) => row.name)).toEqual(["item_content.model", "item_embeddings.model", "items.file_path", "items.kind", "items.status"]);
+    expect(columns.map((row) => row.name)).toEqual(["item_content.model", "item_embeddings.model", "items.file_path", "items.kind", "items.read_failure", "items.status"]);
     // The positive side: the sealed columns are there to be found by the same read.
     const [{ count }] = await sql`
       select count(*)::int as count from information_schema.columns
        where table_schema = 'public' and table_name in ('items', 'item_content') and data_type = 'bytea'`;
     expect(count).toBe(11);
+  });
+
+  it("holds why an item couldn't be read to six fixed words, on a failed item only, with no default (USE-207, threat 268)", async () => {
+    const [column] = await sql`
+      select data_type, is_nullable, column_default from information_schema.columns
+       where table_schema = 'public' and table_name = 'items' and column_name = 'read_failure'`;
+    expect({ ...column }).toEqual({ data_type: "text", is_nullable: "YES", column_default: null });
+    const checks = await sql`
+      select conname, pg_get_constraintdef(oid) as definition from pg_constraint
+       where conrelid = 'public.items'::regclass and contype = 'c' and pg_get_constraintdef(oid) like '%read_failure%' order by 1`;
+    expect(checks.map((row) => ({ ...row }))).toEqual([
+      {
+        conname: "items_read_failure_known",
+        definition: "CHECK ((read_failure = ANY (ARRAY['refused'::text, 'gone'::text, 'unsupported'::text, 'not_allowed'::text, 'missing'::text, 'unreachable'::text])))",
+      },
+      { conname: "items_read_failure_only_failed", definition: "CHECK (((read_failure IS NULL) OR (status = 'failed'::text)))" },
+    ]);
   });
 
   it("moves item_content's updated_at on a new description, the model included, and on nothing the owner changes (decision 126, USE-143)", async () => {
@@ -696,6 +724,34 @@ describe("the rest of the schema", () => {
         arguments:
           "p_job_id uuid, p_user_id uuid, p_lock_token uuid, p_outcome text, p_error_code text, p_wait_seconds integer, p_next_utc_day boolean, p_embedding double precision[], p_embedding_model text, p_embedding_tokens bigint",
         definer: false,
+      },
+    ]);
+  });
+
+  // USE-207: the one sorting of a stored code into why an item couldn't be
+  // read. fail_job runs with its caller's rights, so the service role runs it
+  // too; nobody else does (tests/db/read-failure.test.ts sorts every code).
+  it("lets only the service role sort a failure code, with the caller's rights and a pinned search path", async () => {
+    const functions = await sql`
+      select p.oid::regprocedure::text as name, pg_get_function_result(p.oid) as result, p.prosecdef as definer, p.provolatile as volatility,
+             p.proconfig as config,
+             has_function_privilege('public', p.oid, 'execute') as everyone,
+             has_function_privilege('anon', p.oid, 'execute') as anon,
+             has_function_privilege('authenticated', p.oid, 'execute') as authenticated,
+             has_function_privilege('service_role', p.oid, 'execute') as service_role
+        from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+       where n.nspname = 'private' and p.proname = 'read_failure'`;
+    expect(functions.map((row) => ({ ...row }))).toEqual([
+      {
+        name: "private.read_failure(text,integer,integer)",
+        result: "text",
+        definer: false,
+        volatility: "i",
+        config: ['search_path=""'],
+        everyone: false,
+        anon: false,
+        authenticated: false,
+        service_role: true,
       },
     ]);
   });

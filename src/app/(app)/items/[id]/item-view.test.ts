@@ -10,7 +10,7 @@ import { INITIAL_SAVE_STATE, type SaveState } from "@/lib/save/state";
 
 import { AddControl } from "../../add-control";
 import { SaveProvider } from "../../save-provider";
-import { afterAnalyzeFound, afterRetryFound, ItemLoadError, ItemScreen } from "./item-view";
+import { afterAnalyzeFound, afterFailedFound, afterRetryFound, ItemLoadError, ItemScreen } from "./item-view";
 
 // There is no router outside the app. The page asks it for nothing while it
 // is drawn; `notFound` is called only after a reply these tests never get.
@@ -35,6 +35,7 @@ function detail(change: Partial<ItemDetail> = {}): ItemDetail {
     id: ID,
     kind: "link",
     status: "ready",
+    readFailure: null,
     createdAt: "2026-11-12T14:05:09.000000Z",
     skipAi: false,
     title: "A title",
@@ -319,21 +320,23 @@ describe("the item page, rendered", () => {
     expectOnlyOwnMarkup(html);
   });
 
+  // USE-207: with no value, the calm status line, today's paragraph word for
+  // word, and Try again. It also holds older failures whose reason isn't known.
   it.each([
-    ["link", "Couldn&#x27;t read this page", "The link is saved, but the page couldn&#x27;t be read."],
-    ["image", "Couldn&#x27;t read this image", "The image is saved, but it couldn&#x27;t be read."],
-    ["note", "Couldn&#x27;t read this note", "The note is saved, but it couldn&#x27;t be read."],
-  ] as const)("says a failed %s could not be read, with no reason, and offers to try reading it again", (kind, words, paragraph) => {
+    ["link", "Page couldn&#x27;t be read", "The link is saved, but the page couldn&#x27;t be read."],
+    ["image", "Image couldn&#x27;t be read", "The image is saved, but it couldn&#x27;t be read."],
+    ["note", "Note couldn&#x27;t be read", "The note is saved, but it couldn&#x27;t be read."],
+  ] as const)("says a failed %s with no value is saved but couldn't be read, with today's paragraph, and offers to try reading it again", (kind, words, paragraph) => {
     const html = render(detail({ kind, status: "failed", url: kind === "link" ? "https://example.com/" : null, title: null, note: "kept", image: kind === "image" ? { url: STORAGE_LINK } : null }));
-    expect(html).toContain(words);
+    expect(html).toContain(`<span>${words}</span></p>`);
     expect(html).toContain(paragraph);
     expect(html).toContain("kept");
     // One "Try again" straight after the paragraph. Its name starts with the
     // visible words, then hidden text inside it: "Try again to read this page".
-    expect(html).toMatch(/be read\. There is no summary[^<]*<\/p><button type="button" class="min-h-12 /);
+    expect(html).toMatch(/be read\. There is no summary[^<]*<\/p><\/div><button type="button" class="min-h-12 /);
     const object = { link: "page", image: "image", note: "note" }[kind];
     expect(html.match(new RegExp(`>Try again<span class="sr-only"> to read this ${object}</span></button>`, "g"))).toHaveLength(1);
-    expect(html).not.toMatch(/Check now|Retry|won&#x27;t help|tried as often|Couldn&#x27;t start/);
+    expect(html).not.toMatch(/Check now|Retry|won&#x27;t help|tried as often|Couldn&#x27;t start|Couldn&#x27;t read/);
     expectOnlyOwnMarkup(html);
   });
 
@@ -362,10 +365,11 @@ describe("the item page, rendered", () => {
 
   it("moves focus to what replaced the control that had it, and announces a failure that Check now finds", () => {
     const source = readFileSync(fileURLToPath(new URL("./item-view.tsx", import.meta.url)), "utf8");
-    // Check now: failed again goes to Try again and says the failed words; ready goes to the title.
-    expect(source).toContain('if (pressed && result.status === "failed") say(failedWords(result.kind));');
+    // Check now: failed goes where afterFailedFound says, and says what it says (USE-207); ready goes to the title.
+    expect(source).toContain('const failed = result.status === "failed" ? afterFailedFound(result) : null;');
+    expect(source).toContain("if (pressed && failed?.say) say(failed.say);");
     expect(source).toContain('if (hadFocus && result.status === "ready") moveFocus("title");');
-    expect(source).toContain('if (hadFocus && result.status === "failed") moveFocus("retry");');
+    expect(source).toContain("if (hadFocus && failed) moveFocus(failed.focus);");
     // Try again: started goes to Check now.
     expect(source).toContain('moveFocus("check");');
     // Try again that finds the item failed again leaves its button ready to press, not on "Starting…".
@@ -382,15 +386,22 @@ describe("the item page, rendered", () => {
     ["failed", "retry"],
   ] as const)("after Try again finds the item read, says what a %s answer is and moves focus to %s", (status, focus) => {
     for (const kind of ["link", "image", "note"] as const) {
-      const found = afterRetryFound({ kind, status });
+      const found = afterRetryFound({ kind, status, skipAi: false, readFailure: null });
       expect(found.focus).toBe(focus);
       if (status === "ready") expect(found.say).toBe("Ready");
       else {
         expect(found.say).not.toBe("Ready");
         // The same words the page shows for that status.
-        expect(render(detail({ kind, status, url: kind === "link" ? "https://example.com/" : null, image: kind === "image" ? { url: null } : null }))).toContain(escaped(found.say));
+        expect(render(detail({ kind, status, url: kind === "link" ? "https://example.com/" : null, image: kind === "image" ? { url: null } : null }))).toContain(escaped(found.say ?? "nothing said"));
       }
     }
+  });
+
+  // USE-207, docs/DESIGN.md section 7: failed again with a reason another
+  // try can't change, nothing is said, and focus goes to the status line and
+  // paragraph, which are read once.
+  it.each(["refused", "gone", "unsupported", "not_allowed", "missing"] as const)("after Try again finds the item failed for good (%s), says nothing and moves focus to the status", (readFailure) => {
+    expect(afterRetryFound({ kind: "link", status: "failed", skipAi: false, readFailure })).toEqual({ say: null, focus: "status" });
   });
 
   it("makes the title focusable from script only, with no visible outline", () => {
@@ -718,6 +729,137 @@ describe("the could-not-load screen of the item page", () => {
 });
 
 // USE-54: while "Don't analyze new items" is on, "Try again" is paused.
+// docs/DESIGN.md "A link whose page can't be read (USE-207)": the status
+// block of an item whose reading failed, by kind and value.
+describe("an item whose reading failed (USE-207)", () => {
+  const drawn = (item: ItemDetail, retryPaused: boolean | null = false) =>
+    renderToStaticMarkup(createElement(SaveProvider, { initial: INITIAL_SAVE_STATE }, createElement(ItemScreen, { owner: OWNER, initial: item, retryPaused })));
+  const failed = (change: Partial<ItemDetail> = {}) => {
+    const kind = change.kind ?? "link";
+    return detail({ kind, status: "failed", url: kind === "link" ? "https://example.com/" : null, title: null, note: "kept", image: kind === "image" ? { url: STORAGE_LINK } : null, ...change });
+  };
+  /** The status block, whole: the failed block's own section, which holds no other. */
+  const block = (html: string) => {
+    const start = html.indexOf('<section class="mt-5">');
+    expect(start).toBeGreaterThan(-1);
+    return html.slice(start, html.indexOf("</section>", start) + "</section>".length);
+  };
+  const ERROR_ICON = 'd="M10 6.5v4"';
+  const INFO_ICON = 'd="M10 9.5v4"';
+  const PAUSED = "Trying again is paused";
+  const STATUS_WORDS = { link: "Page couldn&#x27;t be read", image: "Image couldn&#x27;t be read", note: "Note couldn&#x27;t be read" };
+
+  it.each([
+    ["link", "refused", "The link is saved, but the site didn&#x27;t give Tuckaway the page. There is no summary, tags or page text. Trying again won&#x27;t help."],
+    ["link", "gone", "The link is saved, but the site says the page doesn&#x27;t exist. There is no summary, tags or page text. Trying again won&#x27;t help."],
+    ["link", "unsupported", "The link is saved, but it leads to something Tuckaway can&#x27;t read, such as a PDF. There is no summary, tags or page text. Trying again won&#x27;t help."],
+    ["link", "not_allowed", "The link is saved, but for safety Tuckaway doesn&#x27;t open addresses like this one. There is no summary, tags or page text. Trying again won&#x27;t help."],
+    ["link", "missing", "The link is saved without an address, so there is nothing to read. There is no summary, tags or page text. Trying again won&#x27;t help."],
+    ["image", "unsupported", "The image is saved, but it&#x27;s too large or in a format Tuckaway can&#x27;t read. There is no summary, tags or text from it. Trying again won&#x27;t help."],
+    ["image", "missing", "The image&#x27;s file is missing or damaged, so there is nothing to read. There is no summary, tags or text from it. Trying again won&#x27;t help."],
+    ["note", "missing", "The note is saved, but it&#x27;s empty, so there is nothing to read. There is no summary or tags. Trying again won&#x27;t help."],
+  ] as const)("a %s that failed for good (%s) says why, and offers no Try again and no paused sentence, with the setting off or on", (kind, readFailure, paragraph) => {
+    for (const retryPaused of [false, true, null]) {
+      const html = drawn(failed({ kind, readFailure }), retryPaused);
+      // The status line and the paragraph in one element focusable from script only, then nothing.
+      expect(html).toContain(
+        `<section class="mt-5"><div tabindex="-1" class="outline-none"><p class="flex items-start gap-1.5 text-label font-medium text-foreground"><svg`,
+      );
+      expect(block(html)).toContain(`<span>${STATUS_WORDS[kind]}</span></p><p class="mt-2 text-body-sm text-muted">${paragraph}</p></div></section>`);
+      expect(html).not.toMatch(/>Try again<|to read this|Open Settings/);
+      expect(html).not.toContain(PAUSED);
+      expectOnlyOwnMarkup(html);
+    }
+  });
+
+  it("a link that couldn't be reached says so, and offers Try again, or the paused sentence while the setting is on", () => {
+    const paragraph = "The link is saved, but the page couldn&#x27;t be reached. The site may have been down or busy. There is no summary, tags or page text.";
+    const off = drawn(failed({ readFailure: "unreachable" }));
+    expect(off).toContain(`${paragraph}</p></div><button type="button"`);
+    expect(off).toContain('>Try again<span class="sr-only"> to read this page</span></button>');
+    expect(off).not.toContain("won&#x27;t help");
+    const on = drawn(failed({ readFailure: "unreachable" }), true);
+    expect(on).toContain(`${paragraph}</p></div><div tabindex="-1" class="mt-4 flex items-start gap-2 outline-none">`);
+    expect(on).toContain(PAUSED);
+    expect(on).not.toContain(">Try again<");
+  });
+
+  it.each([null, "refused", "gone", "unsupported", "not_allowed", "missing", "unreachable"] as const)(
+    "a failed item marked don't analyze never gets Try again or the paused sentence, whatever its value (%s)",
+    (readFailure) => {
+      for (const retryPaused of [false, true]) {
+        const html = drawn(failed({ skipAi: true, readFailure }), retryPaused);
+        expect(html).not.toMatch(/>Try again<|to read this|Open Settings/);
+        expect(html).not.toContain(PAUSED);
+        expect(html).toContain("Not analyzed. There is no summary");
+      }
+    },
+  );
+
+  it.each(["link", "image", "note"] as const)("never draws a failed %s in danger or with the error icon, for any value", (kind) => {
+    for (const readFailure of [null, "refused", "gone", "unsupported", "not_allowed", "missing", "unreachable"] as const) {
+      const html = block(drawn(failed({ kind, readFailure })));
+      expect(html).toContain(INFO_ICON);
+      expect(html).not.toContain(ERROR_ICON);
+      expect(html).not.toContain("text-danger");
+      // The thing first, never "Couldn't", which starts the app's error messages.
+      expect(html).not.toMatch(/Couldn&#x27;t|refused|blocked/);
+    }
+  });
+
+  it("shows no number from the address in the status block of a link saved as https://403.example/404", () => {
+    for (const readFailure of [null, "refused", "gone", "not_allowed", "unreachable"] as const) {
+      const html = block(drawn(failed({ url: "https://403.example/404", readFailure })));
+      const words = html.replace(/<[^>]+>/g, " ");
+      expect(words).not.toMatch(/403|404/);
+    }
+  });
+
+  it("takes a value it does not know as none, from a reply the page checks", () => {
+    // `toDetail` reads it leniently; here the page is given what it would make of it.
+    const html = drawn(failed({ readFailure: null }));
+    expect(html).toContain('>Try again<span class="sr-only"> to read this page</span></button>');
+  });
+
+  it("restyles the answers to a press about the item itself: calm, never red; a failed press stays red", () => {
+    const source = readFileSync(fileURLToPath(new URL("./item-view.tsx", import.meta.url)), "utf8");
+    expect(source).toContain(
+      '<p className="flex items-start gap-2 text-body-sm text-muted">\n            <InfoIcon className="mt-1" />\n            <span>{CANNOT_RETRY}</span>',
+    );
+    expect(source).toContain(
+      '<p className="flex items-start gap-2 text-label text-foreground">\n                <PauseCircleIcon className="mt-0.5 text-pending" />\n                <span>This has been tried as often as allowed for now. Try again in 24 hours.</span>',
+    );
+    expect(source).not.toContain("<ErrorLine>{CANNOT_RETRY}</ErrorLine>");
+    expect(source).not.toContain("<ErrorLine>This has been tried as often as allowed for now.");
+    expect(source).toContain('{phase === "failed" ? <ErrorLine>Couldn&apos;t start. Check your connection and try again.</ErrorLine> : null}');
+  });
+
+  it("moves focus to the status line and paragraph when there is no Try again, and says nothing", () => {
+    for (const kind of ["link", "image", "note"] as const) {
+      for (const readFailure of ["refused", "gone", "unsupported", "not_allowed", "missing"] as const) {
+        expect(afterFailedFound({ kind, skipAi: false, readFailure })).toEqual({ say: null, focus: "status" });
+      }
+      // Marked "don't analyze": this replaces the move to the title (USE-33), so the reason is heard.
+      expect(afterFailedFound({ kind, skipAi: true, readFailure: null })).toEqual({ say: null, focus: "status" });
+      for (const readFailure of [null, "unreachable"] as const) {
+        expect(afterFailedFound({ kind, skipAi: false, readFailure })).toEqual({ say: STATUS_WORDS[kind].replace("&#x27;", "'"), focus: "retry" });
+      }
+    }
+    const source = readFileSync(fileURLToPath(new URL("./item-view.tsx", import.meta.url)), "utf8");
+    expect(source).toContain('const status = useTakeFocus<HTMLDivElement>(focus?.target === "status" ? focus : null);');
+    expect(source).toContain('focus={focusTo?.target === "retry" || focusTo?.target === "status" ? focusTo : null}');
+  });
+
+  it("never names a value or a code in what it says", () => {
+    for (const kind of ["link", "image", "note"] as const) {
+      for (const readFailure of [null, "refused", "gone", "unsupported", "not_allowed", "missing", "unreachable"] as const) {
+        const said = afterFailedFound({ kind, skipAi: false, readFailure }).say ?? "";
+        expect(said).not.toMatch(/refused|gone|unsupported|not_allowed|missing|unreachable|http|\d/);
+      }
+    }
+  });
+});
+
 describe("Try again while \"Don't analyze new items\" is on", () => {
   const source = readFileSync(fileURLToPath(new URL("./item-view.tsx", import.meta.url)), "utf8");
   const PAUSED = "Trying again is paused while “Don&#x27;t analyze new items” is on: it would send this item to an AI provider.";
@@ -729,7 +871,7 @@ describe("Try again while \"Don't analyze new items\" is on", () => {
     // No button at all, greyed out or otherwise.
     expect(html).not.toContain(">Try again<");
     expect(html).toMatch(
-      /be read\. There is no summary[^<]*<\/p><div tabindex="-1" class="mt-4 flex items-start gap-2 outline-none"><svg[^>]*class="[^"]*text-muted[^"]*"[^>]*>[\s\S]*?<\/svg><div><p class="text-body-sm text-muted">Trying again is paused/,
+      /be read\. There is no summary[^<]*<\/p><\/div><div tabindex="-1" class="mt-4 flex items-start gap-2 outline-none"><svg[^>]*class="[^"]*text-muted[^"]*"[^>]*>[\s\S]*?<\/svg><div><p class="text-body-sm text-muted">Trying again is paused/,
     );
     // The sentence and the link share one column after the icon, so the link lines up with the text at any size.
     expect(html).toContain(`<div><p class="text-body-sm text-muted">${PAUSED}</p><a href="/settings"`);
@@ -761,7 +903,8 @@ describe("Try again while \"Don't analyze new items\" is on", () => {
     expect(source).toContain("{refused ? `Not started. ${sentence}` : sentence}");
     expect(source).toContain('if (phase === "setting_on") pausedBlock.current?.focus();');
     // Check now finding the item failed moves focus to where Try again would be: the paused sentence.
-    expect(source).toContain("const pausedBlock = useTakeFocus<HTMLDivElement>(focus);");
+    expect(source).toContain("const pausedBlock = useTakeFocus<HTMLDivElement>(buttonFocus);");
+    expect(source).toContain('const buttonFocus = focus?.target === "retry" ? focus : null;');
   });
 
   it("Check now that finds the item stopped by the setting says Not analyzed, not Ready", () => {
@@ -857,18 +1000,23 @@ describe("Analyze this", () => {
   });
 
   it.each([
-    [{ status: "pending", skipAi: false }, "check", "Reading this"],
-    [{ status: "ready", skipAi: false }, "title", "Ready"],
-    [{ status: "failed", skipAi: false }, "retry", "Couldn't read this"],
-    // A failed item marked "don't analyze" has neither Try again nor the paused sentence.
-    [{ status: "failed", skipAi: true }, "title", "Couldn't read this"],
+    [{ status: "pending", skipAi: false, readFailure: null }, "check", "Reading this"],
+    [{ status: "ready", skipAi: false, readFailure: null }, "title", "Ready"],
+    [{ status: "failed", skipAi: false, readFailure: null }, "retry", "couldn't be read"],
+    [{ status: "failed", skipAi: false, readFailure: "unreachable" }, "retry", "couldn't be read"],
+    // No Try again (USE-207): nothing is said, and focus goes to the status line and paragraph.
+    [{ status: "failed", skipAi: false, readFailure: "refused" }, "status", null],
+    // A failed item marked "don't analyze" has neither Try again nor the
+    // paused sentence. Since USE-207 the status, in place of the title, so the reason is heard.
+    [{ status: "failed", skipAi: true, readFailure: null }, "status", null],
     // Still not analyzed: the button stays, and focus with it.
-    [{ status: "ready", skipAi: true }, null, "Not analyzed"],
+    [{ status: "ready", skipAi: true, readFailure: null }, null, "Not analyzed"],
   ] as const)("after a read finds %j, moves focus to %s and says the status's words", (found, focus, words) => {
     for (const kind of ["link", "image", "note"] as const) {
       const next = afterAnalyzeFound({ kind, ...found });
       expect(next.focus).toBe(focus);
-      expect(next.say.startsWith(words)).toBe(true);
+      if (words === null) expect(next.say).toBeNull();
+      else expect(next.say).toContain(words);
     }
   });
 });

@@ -24,6 +24,8 @@ Home's empty state is the guide to the ways to save, with what is sent to an AI 
 
 Designed overnight on 19 December 2026, while the owner was asleep; the owner may revisit it: the one-time invitation on home to join the Play closed test in two steps, the test's Google Group and then Google Play, shown on Android only (USE-174), see [Play test invitation (USE-174)](#play-test-invitation-use-174).
 
+Designed and built on 20 December 2026: an item whose reading failed looks saved, with no `danger` and no error icon; its page says why in fixed words and shows "Try again" only when another try could work; the import page counts such images as "Not read" (USE-207), see [A link whose page can't be read (USE-207)](#a-link-whose-page-cant-be-read-use-207).
+
 ## How to use this file
 
 - Designs are made in Google Stitch. Stitch output is a reference for layout and style only.
@@ -382,7 +384,7 @@ Titles, notes and links are plain text. Nothing saved is rendered as markup.
 | Pending | spinner, "Reading this page…", "Reading this image…" or "Reading this note…" | `pending` |
 | Ready | The normal metadata. No badge | `muted` |
 | Ready, not analyzed | Normal metadata, then a crossed-eye icon and "Not analyzed" | `muted` |
-| Failed | error icon, "Couldn't read this page", "Couldn't read this image" or "Couldn't read this note". The row keeps its thumbnail or placeholder and has no button | `danger` |
+| Failed | The normal metadata with "Saved" before the time ("Saved 2 hours ago"), then a 16px info icon and "Page couldn't be read", "Image couldn't be read" or "Note couldn't be read", the same for every reason (USE-207). The row keeps its thumbnail or placeholder and has no button. No `danger` and no error icon | `muted` |
 
 A pending or failed item with no title shows its raw link or note as the title. A pending title is in `muted`; a failed one is in `foreground`.
 
@@ -1703,7 +1705,7 @@ Only for pending and failed items. 20px below the header. No box and no fill.
 
 **Pending.** Not rendered. Spinner icon and the status words in `label` size, weight 500, colour `pending`. 8px below, a paragraph in `body-sm`, `muted`. 4px below, the text button "Check now" (`accent`). The page does not update by itself. "Check now" asks again; while it asks it reads "Checking…" and is disabled. The page also asks again when its tab comes back to the front. When the item has become ready the page shows it; when it has not, nothing changes.
 
-**Failed.** Error icon and the status words in `label` size, weight 500, colour `danger`. 8px below, a paragraph in `body-sm`, `muted`, which says what is kept and what is missing. Then "Try again", under [Trying again](#trying-again-separate-issue) (built in USE-33; in USE-21 the block was these two lines). The reason for the failure is never shown.
+**Failed.** Since USE-207: a 16px info icon and the status words in `label` size, weight 500, colour `foreground`, with the icon top-aligned to the first line. 8px below, a paragraph in `body-sm`, `muted`, which says that the item is saved, why it wasn't read, and what is missing. Then "Try again", under [Trying again](#trying-again-separate-issue), only when another try could work (built in USE-33; in USE-21 the block was these two lines). Why it failed is shown only in the fixed words of [A link whose page can't be read (USE-207)](#a-link-whose-page-cant-be-read-use-207): never a status number, a code or anything the site sent.
 
 ### Trying again (separate issue)
 
@@ -1711,14 +1713,14 @@ Not built in USE-21. Everything about retry is here, so the item page above stan
 
 - 16px below the failed paragraph, an outlined button "Try again", 48px tall, as wide as its label. Stitch: Item - Link, failed.
 - Pressing it: the button reads "Starting…" and is disabled. When the retry has started, or the item turns out to be pending already, the block becomes the pending block and "Reading this page…" (or image, note) is announced.
-- The button promises nothing. The page cannot know beforehand whether a retry can work, and is not told why one cannot.
+- The button shows only when another try could work: for the values `unreachable` and none of [USE-207](#a-link-whose-page-cant-be-read-use-207), and never for an item marked "don't analyze". It is a hint only: the database decides, so a race or a page left open from before can still be answered `not_retryable`.
 
 | Answer | What shows |
 |---|---|
 | Started, or already pending | The pending block |
 | Already ready | The page shows the ready item, and "Ready" is announced |
-| It can never work (`not_retryable`) | The button is removed. In its place: error icon and the "can't be read" line in `label` size, `danger`. The button is back after a reload, since the page cannot know; pressing it gives the same answer |
-| Limit reached (`retry_limit`) | The button stays and is enabled. 8px below it: error icon and the "limit" line in `label` size, `danger` |
+| It can never work (`not_retryable`) | The button is removed. In its place: a 16px info icon and the "can't be read" line in `body-sm`, `muted` (USE-207; it was the error icon in `danger`). After a reload the page has the item's value, and shows no button for a value that can't change |
+| Limit reached (`retry_limit`) | The button stays and is enabled. 8px below it: a 16px pause-circle icon in `pending` and the "limit" line in `label` size, `foreground`, the Limits style for a wait with a known end (USE-207; it was the error icon in `danger`) |
 | No answer, or a server error | The button returns. 8px below it: error icon and the "couldn't start" line in `label` size, `danger` |
 | Signed out | The signed-out message and "Sign in again" under the button |
 | Not found | The not-found screen |
@@ -1740,8 +1742,8 @@ Tab order: "Try again" comes straight after "Back". A failed row on home never h
 
 - **"Starting…" is marked busy, not disabled.** The button carries `aria-disabled` and ignores presses while it starts, so keyboard focus stays on it, as on "Check now" and "Show all". It reads "Starting…" for at least 600ms, as "Checking…" does.
 - **Where focus goes when the button goes.** When the block becomes the pending block, focus moves to its "Check now". When `not_retryable` removes the button, focus moves to the sentence that takes its place, so it is read out and focus does not fall to the top of the page. When the item turns out to be ready, focus moves to the title. See [Headings, names and focus](#headings-names-and-focus). Focus is moved in the same task as the change that removed the old control, before anything is painted.
-- **A failed item marked "don't analyze" shows no button and no "can't be read" line.** The page knows trying again cannot help, so the failed block is its two lines; the "Not analyzed" paragraph further down already says why. A control that cannot work is not shown.
-- **Already ready.** The page asks for the item again and shows it, and "Ready" is announced. If, in a rare race, that answer is pending, the page shows the pending block, announces "Reading this page…", "Reading this image…" or "Reading this note…", and focus goes to "Check now". If it is failed, the button reads "Try again" again and keeps focus, nothing else on screen changes, and "Couldn't read this page", "Couldn't read this image" or "Couldn't read this note" is announced (USE-32). If that request gets no answer, the button returns with the "couldn't start" line, although the retry was not needed.
+- **A failed item marked "don't analyze" shows no button and no "can't be read" line.** The page knows trying again cannot help, so the failed block is its two lines; the "Not analyzed" paragraph further down already says why. A control that cannot work is not shown. Since USE-207, when "Check now" or "Analyze this" turns the page into such an item, focus goes to its status line and paragraph, not to the title, so the reason is heard.
+- **Already ready.** The page asks for the item again and shows it, and "Ready" is announced. If, in a rare race, that answer is pending, the page shows the pending block, announces "Reading this page…", "Reading this image…" or "Reading this note…", and focus goes to "Check now". If it is failed, the button reads "Try again" again and keeps focus, nothing else on screen changes, and "Page couldn't be read", "Image couldn't be read" or "Note couldn't be read" is announced (USE-32). If it is failed for good (USE-207), the button goes, focus moves to the status line and paragraph, and nothing is announced. If that request gets no answer, the button returns with the "couldn't start" line, although the retry was not needed.
 - **The limit line says "Try again in 24 hours."** The per-item limit counts the last 24 hours and the account limit a UTC day, so 24 hours from the refusal is always enough for both, wherever the person is. "Tomorrow" was untrue near midnight and far from UTC. Numbers: the owner's decision of 5 December 2026 (3 retries of an item in 24 hours, 50 a day per account).
 - **The button's accessible name starts with its visible words**: "Try again" followed by visually hidden " to read this page" (or image, note) inside the button, not from aria-label, so a voice command that says the visible label finds it.
 
@@ -1818,10 +1820,11 @@ Every block of saved text sets its own reading direction from its content, and l
 | Pending, paragraph | The summary and tags will show here when it's done. That can take a few minutes. |
 | Pending, text button | Check now |
 | Pending, text button while asking | Checking… |
-| Failed, status | Couldn't read this page / Couldn't read this image / Couldn't read this note |
-| Failed, paragraph, link | The link is saved, but the page couldn't be read. There is no summary, tags or page text. |
-| Failed, paragraph, image | The image is saved, but it couldn't be read. There is no summary, tags or text from it. |
-| Failed, paragraph, note | The note is saved, but it couldn't be read. There is no summary or tags. |
+| Failed, status | Page couldn't be read / Image couldn't be read / Note couldn't be read (USE-207) |
+| Failed, paragraph | Sentence 1 by kind and value, sentence 2 by kind and tags, and "Trying again won't help." for a final value: see [A link whose page can't be read (USE-207)](#a-link-whose-page-cant-be-read-use-207) |
+| Failed, paragraph, link, no value | The link is saved, but the page couldn't be read. There is no summary, tags or page text. |
+| Failed, paragraph, image, no value | The image is saved, but it couldn't be read. There is no summary, tags or text from it. |
+| Failed, paragraph, note, no value | The note is saved, but it couldn't be read. There is no summary or tags. |
 | Open link | Open link |
 | Copy link | Copy link |
 | Copy link, done | Copied |
@@ -1867,8 +1870,8 @@ The failed and not-analyzed paragraphs change once the owner gives the item a ti
 | Try again, picture | Try again to show the image |
 | Tags | A list named "Tags" |
 
-- Status messages, polite, once each: "Link copied"; "Ready" when "Check now" or "Try again" finds the item ready; "Still reading" when "Check now" finds it still pending; the failed status words ("Couldn't read this page", or image, note) when "Check now" finds it failed. Nothing saved is ever placed in a status message.
-- When the control that had focus is removed by the answer, focus moves: to "Check now" when the block becomes pending; to "Try again" when it becomes failed; to the title (h1, tabindex -1, no visible outline) when the item becomes ready; to the "can't be read" sentence when not_retryable removes the button.
+- Status messages, polite, once each: "Link copied"; "Ready" when "Check now" or "Try again" finds the item ready; "Still reading" when "Check now" finds it still pending; the failed status words ("Page couldn't be read", or image, note) when "Check now" finds it failed with "Try again". A failed item with no "Try again" announces nothing: focus reads it (USE-207). Nothing saved, and no value's name, is ever placed in a status message.
+- When the control that had focus is removed by the answer, focus moves: to "Check now" when the block becomes pending; to "Try again" when it becomes failed with "Try again"; to the status line and paragraph, one `div` with tabindex -1 and no visible outline, when it becomes failed with no "Try again" (a final value, or marked "don't analyze"; USE-207); to the title (h1, tabindex -1, no visible outline) when the item becomes ready; to the "can't be read" sentence when not_retryable removes the button.
 - **Saved data is only ever a text node.** A name that includes saved data, such as the host in "Open link to example.com in a new tab" or the title after "Link: ", is built from the visible text plus visually hidden text inside the control. It is never put in `aria-label`, `title`, `alt` or any other attribute. The picture's alt text is the fixed "Saved image". Names made only of fixed words may use any means.
 - The spinner does not turn when reduced motion is asked for.
 
@@ -2485,7 +2488,7 @@ There is no Save button and no search box on this page.
 
 **Progress bar.** 8px tall, full width, 4px radius (fully rounded at this height), track `sunken`, fill `accent` while running and `border-strong` while paused or interrupted. The height is fixed in px. Fill against track: 6.4 to 1 light, 7.5 dark (running); 3.2 light, 3.8 dark (paused). It is decorative: `aria-hidden="true"`, no `role="progressbar"`, because screen readers announce every change of a progress bar and an import changes it hundreds of times. The counts beside it carry the same information as text. The fill never animates; with "reduce motion" nothing changes, since nothing moves.
 
-**Counts.** Three equal columns in a `dl`. Each: the number in Geist 22px (1.375rem) weight 500, tabular figures, `foreground`; the label 4px below in `meta` `muted`. A count of failures above zero is in `danger` with a 16px error icon after the number, so it is not colour alone. When a column would be narrower than 88px (320px screens at large text, or 200% text), the counts become rows: label on the left in `body-sm`, number on the right in `body` weight 500, hairlines between, as in "Import - Continue last import". The numbers are not a live region (see Announcements).
+**Counts.** Three equal columns in a `dl`. Each: the number in Geist 22px (1.375rem) weight 500, tabular figures, `foreground`; the label 4px below in `meta` `muted`. A count of failures above zero is in `danger` with a 16px error icon after the number, so it is not colour alone. The exception is the Reading block's "Not read" (USE-207): those images are saved, so its number stays `foreground`, with a 16px info icon in `muted` after it above zero. When a column would be narrower than 88px (320px screens at large text, or 200% text), the counts become rows: label on the left in `body-sm`, number on the right in `body` weight 500, hairlines between, as in "Import - Continue last import". The numbers are not a live region (see Announcements).
 
 **File row.** A flat row in a failure list, not a link, with no thumbnail: 14px top and bottom padding, hairline between rows. Line 1: the file name in `body-sm`, `foreground`, Geist (it is not a title the owner wrote, so not the serif), wrapping anywhere (`overflow-wrap: anywhere`), at most 3 lines then an ellipsis. Line 2, 4px below: 16px error icon and the reason in `meta`, `danger`. See [File names are untrusted](#file-names-are-untrusted).
 
@@ -2595,16 +2598,17 @@ Stitch: Import - Finished with failures.
 | Element | Text |
 |---|---|
 | Section label | Reading |
-| Counts | Read / Waiting (16px clock icon, `pending`) / Couldn't read (above zero: `danger` with the 16px error icon, as in Counts) |
+| Counts | Read / Waiting (16px clock icon, `pending`) / Not read (the number in `foreground`, as Read's is; above zero, a 16px info icon in `muted` after the number; never `danger` or the error icon, USE-207) |
 | Line under the counts, while any wait | Leave this screen open to read them faster. If you close it, the rest are read in the background, more slowly. |
-| Line once none wait | All 388 are read. |
+| Line once none wait, all read | All 388 are read. |
+| Line once none wait, any not read (USE-207) | Reading is done. The 3 not read are saved in your list; open one to see why. |
 | Batch not analyzed, instead of the block (crossed-eye note) | Not analyzed. They're in your list now; search won't find them. |
 
 - "Try 9 again" uploads only the failed files that can succeed (connection, server, refused), with their own item ids. Wrong type and too large are not retried. The page returns to Running.
 - "Done" and "Go to your items" go home and drop the device's record of this import, as the architect's plan asks. "Import more" drops it and reads the device's record, as on arrival: Start, or "Your last import didn't finish" when another tab left an import unfinished meanwhile, even one declined earlier on this page (USE-149). After "Done" or "Go to your items", Import reads the device's record next time, as on arrival, even while the app still keeps the page (USE-149). A summary left any other way (the wordmark, Back, a link) shows again as it was while the app keeps the page, unless another tab left an import unfinished meanwhile: then "Your last import didn't finish" shows in its place, as on arrival.
-- The Reading counts come from the server's check every 30 seconds while the page is open (the architect's plan). Read failures show as "Couldn't read"; those items are ordinary failed items on home, with "Try again" on their item page.
+- The Reading counts come from the server's check every 30 seconds while the page is open (the architect's plan). Images that were saved but couldn't be read show as "Not read" (USE-207): they are saved, so the count follows the row rule, with no red and no error icon, and a label that names the count as "Read" and "Waiting" do. It never starts with "Couldn't", which on this screen means a file that was never saved. Those items are ordinary failed items on home, each with "Try again" on its item page where another try could work. The line once none wait names no reason.
 - When any wrong-type failure is in the list, one note under "Can't be imported" (info icon): "Photos saved as HEIC, as iPhones do by default, can't be imported. Screenshots can."
-- **A count of 1 (USE-82).** Every counted string on the import page takes the singular for 1: "Importing 1 screenshot", "1 screenshot imported", "The other 1 wasn't imported.", "1 couldn't be imported. It is listed below." (and the same after "can't"), "1 of 2 is saved and stays in Tuckaway." when leaving, and "1 of 3 images was saved on 6 Dec." for an interrupted import. "None of the 1 images…" becomes "The 1 image couldn't be saved. It is listed below.", and "All 1 are read." becomes "The 1 image is read." (on screen and when announced). On "Continue your last import", with one image that wasn't in it, the switch's helper is "It joins this import and follows its choice: analyzed." and the note when it can't join ends "Import it on its own afterwards."
+- **A count of 1 (USE-82).** Every counted string on the import page takes the singular for 1: "Importing 1 screenshot", "1 screenshot imported", "The other 1 wasn't imported.", "1 couldn't be imported. It is listed below." (and the same after "can't"), "1 of 2 is saved and stays in Tuckaway." when leaving, and "1 of 3 images was saved on 6 Dec." for an interrupted import. "None of the 1 images…" becomes "The 1 image couldn't be saved. It is listed below.", and "All 1 are read." becomes "The 1 image is read." (on screen and when announced). With images not read, the line is "Reading is done. The 1 image not read is saved in your list; open it to see why." for one, and "Reading is done. The 3 not read are saved in your list; open one to see why." for more (USE-207). On "Continue your last import", with one image that wasn't in it, the switch's helper is "It joins this import and follows its choice: analyzed." and the note when it can't join ends "Import it on its own afterwards."
 
 **Lines without a number, for one image (USE-83, USE-88).** These lines speak of the images in the plural without giving a count. When the count each one follows is exactly 1, they take the singular. With 2 or more they are unchanged.
 
@@ -2770,7 +2774,7 @@ Screen readers must hear progress without being flooded. One polite status regio
 | Account changed | alert, once | Import stopped. This tab is signed in to a different account now. |
 | Finished | status | Import finished. 388 of 400 imported, 12 couldn't be. |
 | Retry starts | status | Trying 9 again. |
-| Every image read (checked while the page is open) | status, once | All 388 are read. |
+| Every image read (checked while the page is open) | status, once | All 388 are read. With any not read: "Reading is done. The 3 not read are saved in your list; open one to see why." (USE-207), the same text as on screen |
 | Cancelled | status | Import stopped. 143 saved. |
 
 - **Never announced:** each file saved, each file failed, each count change, the bar, the Reading counts as they change, any file name.
@@ -3081,7 +3085,7 @@ In Finished and Cancelled, for an analyzed batch not stopped by the setting, whi
 | New line, 4px below, `meta`, `muted`, no icon | With your daily AI limit, the rest may take about 2 days. |
 
 - Each check (every 30 seconds) updates it quietly. It is never announced.
-- It goes when the rest fit in today. Once none wait, both lines give way to "All 388 are read.", as today.
+- It goes when the rest fit in today. Once none wait, both lines give way to "All 388 are read.", as today, or to the line for images not read (USE-207).
 
 ### 7. Reading block, imports paused
 
@@ -4122,7 +4126,7 @@ Copy in the tables is exact. The setting's name inside a sentence is in curly do
 - **The paused sentence never promises that the read will work.** It says what is paused and why, not what turning the setting off would do. Some failed items can never be read, and the page does not know which until it asks.
 - **"Setting saved." stays the only confirmation.** No count of stopped items is available without extra work, and a sentence about stopped items would also be said when nothing was waiting. Line 2 under the switch says what turning it on does, before the switch is pressed.
 - **The "Not analyzed" paragraph says what is missing, not why.** No reason is stored, so the same words must be true for an item marked "don't analyze" when it was saved and for one the setting stopped while it waited.
-- **An import the setting stopped says so, and stops counting.** The page cannot tell items read before the change from items stopped by it, so the Read, Waiting and Couldn't read counts are replaced by one note.
+- **An import the setting stopped says so, and stops counting.** The page cannot tell items read before the change from items stopped by it, so the Read, Waiting and Not read (Couldn't read before USE-207) counts are replaced by one note.
 - **Home draws nothing new.**
 
 | Variant for the item page | Verdict |
@@ -4171,6 +4175,7 @@ Drawn when the page reads the owner's setting as on (`retryPaused` true) and the
 
 - Tab order: "Back", then "Open Settings" (where "Try again" was), then the rest of the page as today.
 - A failed item that is itself marked "don't analyze" is unchanged: no button and no paused sentence.
+- A failed item whose value is final (`refused`, `gone`, `unsupported`, `not_allowed` or `missing`, USE-207) gets no paused sentence either: turning the setting off would not help it, so nothing suggests it. Its paragraph ends "Trying again won't help."
 - The page reads the setting each time it loads. If the browser's Back shows a cached copy after the setting was turned off, the paused sentence can stay until the page loads again. That is acceptable: it offers nothing that fails.
 - With the setting off, the page shows "Try again" as today. If the item can never be read, a press gives the existing "This can't be read, and trying again won't help. What you saved is still here."
 
@@ -4267,7 +4272,7 @@ Nothing new to draw.
 - The paused state replaces the button. It is never a disabled "Try again".
 - "Not started." only after a press.
 - The "Not analyzed" paragraphs without "as you chose when saving", and without a claim that nothing was sent.
-- An import the setting stopped shows no Read, Waiting or Couldn't read counts.
+- An import the setting stopped shows no Read, Waiting or Not read counts (Couldn't read before USE-207).
 
 ## Sign-in codes that can't be used against you (USE-31)
 
@@ -5092,7 +5097,7 @@ Today the tags section shows on ready, analyzed items only. It now shows wheneve
 
 The failed paragraph and the not-analyzed paragraph say what is missing. Once the item has tags, or a title the owner gave it, part of that stops being true. The pending paragraph ("The summary and tags will show here when it's done. That can take a few minutes.") stays: the AI's tags join the owner's when it is done.
 
-The failed paragraph, in the status block:
+The failed paragraph, in the status block. Since USE-207 this table is its sentence 2, after a sentence 1 chosen by kind and the item's value, and before "Trying again won't help." for a final value; see [A link whose page can't be read (USE-207)](#a-link-whose-page-cant-be-read-use-207). With no value, the paragraph is as below.
 
 | Kind | No tags to show (unchanged) | Tags to show |
 |---|---|---|
@@ -5588,7 +5593,7 @@ While starting, the button reads "Starting…" for at least 600ms. It carries `a
 | `ready` (already analyzed, from a stale tab) | The page reads the item again and shows it | Ready | The title |
 | `ready`, and the read shows it is still not analyzed (a race with the setting) | The button reads "Analyze this" again. Nothing else changes | Not analyzed | Stays on the button |
 | `ready` or `failed`, and the read finds it pending | The pending block, as for `queued` | Reading this page… (or image, note) | "Check now" |
-| `failed` | The page reads the item again and shows the failed block, with "Try again", the paused sentence, or neither, as built | Couldn't read this page / image / note | "Try again". If retry is paused, the paused wrapper. If there is neither, the title |
+| `failed` | The page reads the item again and shows the failed block, with "Try again", the paused sentence, or neither, as built | Page couldn't be read / Image couldn't be read / Note couldn't be read, when it has "Try again"; nothing otherwise (USE-207) | "Try again". If retry is paused, the paused wrapper. If there is neither, the status line and paragraph (USE-207; the title before) |
 | `setting_on` | The sending line and the button are replaced by block B, with "Not started." at the start of the sentence. The item is unchanged and the page does not reload | Nothing. The focused text is read out once | The wrapper of block B |
 | `busy` | The button returns, enabled. The line goes under it | Through the alert region | Stays on the button |
 | `limit` (429 `analyze_limit`) | The button returns, enabled. The line goes under it | Through the alert region | Stays on the button |
@@ -5935,7 +5940,7 @@ There is no Stitch render: the spec is complete in words, from the tokens under 
 
 ### Decisions (USE-136)
 
-- **The words are "This item can't be shown".** In Tuckaway "read" is what the app does to a page, a picture or a note: "Reading this page…", "Couldn't read this page". A failed item that can never be read already says "This can't be read, and trying again won't help. What you saved is still here.", which is the opposite of this state. "Can't" is the house word for a standing fact ("can't be exported", "can't be opened from here"); "Couldn't" is for an attempt that another try may fix.
+- **The words are "This item can't be shown".** In Tuckaway "read" is what the app does to a page, a picture or a note: "Reading this page…", "Page couldn't be read" ("Couldn't read this page" before USE-207). A failed item that can never be read already says "This can't be read, and trying again won't help. What you saved is still here.", which is the opposite of this state. "Can't" is the house word for a standing fact ("can't be exported", "can't be opened from here"); "Couldn't" is for an attempt that another try may fix.
 - **One look for every kind and status.** A pending, failed, not-analyzed, edited or token-added item in this state looks like any other. Status words, "Not analyzed", the token line and the edited line would each make the state vary, so none of them shows.
 - **The app's words, in the app's type.** On a row the words take the title's place in sans and `muted`, never in the serif of saved titles, so they can't pass for a title someone saved. On the item page they are the `h1`, serif like every heading.
 - **Still a row, still a page.** The item keeps its place on home and can appear in search results. Its row opens its page, which is the only place to delete it.
@@ -5954,7 +5959,7 @@ There is no Stitch render: the spec is complete in words, from the tokens under 
 | Row | Verdict |
 |---|---|
 | A. The words in the title's place, then the kind and the time | **Taken.** The same words lead the row and the page |
-| B. The kind word as the title, and the words as a status in the metadata line | Not taken. A link titled "Link" reads as a saved title, and the status line holds states that change, such as "Couldn't read this page" |
+| B. The kind word as the title, and the words as a status in the metadata line | Not taken. A link titled "Link" reads as a saved title, and the status line holds states that change, such as "Page couldn't be read" (USE-207; "Couldn't read this page" before) |
 | C. Left out of home and search | Not taken. It would look deleted, and its page is the only place to delete it |
 
 ### 1. The row, on home and in search results
@@ -5967,7 +5972,7 @@ There is no Stitch render: the spec is complete in words, from the tokens under 
 | Search reason line | None, whatever matched |
 | Hover, press, focus | As on every row: the `sunken` fill, and the 2px `accent` outline just inside the row |
 
-- Left out: the title, the site, the picture, the status words ("Reading this page…", "Couldn't read this page" and the others) and "Not analyzed".
+- Left out: the title, the site, the picture, the status words ("Reading this page…", "Page couldn't be read" and the others) and "Not analyzed".
 - In search results the row counts as a match ("3 matches") and keeps the server's order. It can be found by meaning, or by a field that still opens.
 - Back from its page, focus is on the row, and the row shows what the page found (`noteSeen`), as it does for status today.
 
@@ -6744,13 +6749,199 @@ One constant per line, shared by the line and its refusal, next to each place's 
 * **Apple's review.** On an iPhone, the empty-library guide's "Set up a capture token" button leads to the tokens line. To be designed with Apple's review.
 * **Trying the three features for real.** The Play instructions say why they are off and that every other account has them (README, "Google Play's review sign-in (USE-110)"). The fallback, if Google ever asks, is in the same place.
 
+## A link whose page can't be read (USE-207)
+
+*Designer, 20 December 2026* (the comments "Design: words and states" and "Addendum: import page count" on USE-207), against main at `b45841b`. Built in USE-207. No Stitch: every state reuses a built layout, and the change is words, one icon and colour tokens. The designer checked wrapping at 320px with 200% text, and the dark theme, in a throwaway mock built from this file's tokens; it is not in the repository.
+
+An item whose reading failed is a saved item, so it looks like one. Its row is the same as any saved item's, with a quiet note at the end. There is no red, no error icon, and no line that starts with "Couldn't". The item page says why, in fixed words, and shows "Try again" only when another try could work.
+
+### 1. The values
+
+The item keeps one value that says why its reading failed (decision 184 in `docs/ARCHITECTURE.md`, which lists the codes in each). The item page gets it with the item. Rows carry none.
+
+| Value | Kinds | "Try again" |
+|---|---|---|
+| `refused` | link | No |
+| `gone` | link | No |
+| `unsupported` | link, image | No |
+| `not_allowed` | link | No |
+| `missing` | link, image, note | No |
+| `unreachable` | link | Yes, after the automatic tries |
+| none | all | Yes |
+
+* **The browser gets only the value.** Never the status number, the reason code, anything the site sent, or anything from the address (threat 30).
+* **Older failures** (decision 186). One stored as `http_status` is sorted by when it failed: before its job's last try it becomes `refused`, and on the last try `unreachable`. An old refusal and an old missing page both become `refused`, so the `refused` words must be true of both. An older `timeout` gets none.
+* **A value the page doesn't know is read as none.** The page then shows today's words and "Try again", and the database still decides.
+
+### 2. Home and search: the row
+
+The same for every value:
+
+* **Title.** As built: the item's title, or for a link with none, its address without `https://`, in `foreground`.
+* **Metadata line.** `meta`, `muted`, with the row's " · " wrap rule. Three parts:
+  1. The kind icon, then the site for a link or the kind word ("Image", "Note") otherwise, as on a ready row.
+  2. "Saved " and the time: Saved just now / Saved 1 minute ago / Saved 2 hours ago / Saved yesterday / Saved 3 days ago / Saved 12 Nov / Saved 12 Nov 2025. Only the time words are inside the `time` element. If the time can't be written, the part is just "Saved".
+  3. A 16px info icon, a 6px gap, then **Page couldn't be read**, **Image couldn't be read** or **Note couldn't be read**, in `muted` at weight 400. When this part wraps, the icon is top-aligned with its first line.
+* **Unchanged:** the right side, the search reason line, hover, press and focus.
+* No `danger`, no error icon and no button.
+
+| Variant | Metadata line | Verdict |
+|---|---|---|
+| A | example.com · Saved 2 hours ago · Page couldn't be read | **Taken.** It looks like any saved link, says "Saved" in words, and keeps the site. It follows the "Not analyzed" pattern: the normal line, then a quiet note at the end |
+| B | Link saved · Page couldn't be read · 2 hours ago | Not taken. It drops the site, as a pending row does |
+| C | example.com · 2 hours ago · Page couldn't be read | Not taken. Home wouldn't say in words that the link is saved |
+
+### 3. The item page
+
+The status block stays where it is, 20px below the header. What shows follows this order:
+
+1. An item that can't be shown (USE-136) shows that state instead, as built.
+2. An item marked "don't analyze" never gets "Try again", as built.
+3. `refused`, `gone`, `unsupported`, `not_allowed` and `missing` (the final values) get their reason and no "Try again". They get no paused sentence either, even with "Don't analyze new items" on.
+4. `unreachable` and none get "Try again", or the paused sentence (USE-54) while that setting is on.
+
+| Part | Spec |
+|---|---|
+| Status line | A 16px info icon, a 6px gap, then the words in `label` at weight 500. Words and icon are both `foreground`, and the icon is top-aligned with the first line. The words, for every value: **Page couldn't be read**, **Image couldn't be read** or **Note couldn't be read** |
+| Paragraph | 8px below, `body-sm`, `muted`. Up to three sentences, below |
+| After the paragraph | `unreachable` and none: "Try again" as built (USE-33), with the image allowance line (USE-166) and the paused sentence (USE-54) as built. The final values, and an item marked "don't analyze": nothing |
+
+**The paragraph** is sentence 1 by kind and value, then sentence 2 by kind and tags (unchanged from USE-21 and USE-50), then "Trying again won't help." for the five final values only.
+
+| Kind | Value | Sentence 1 |
+|---|---|---|
+| Link | `refused` | The link is saved, but the site didn't give Tuckaway the page. |
+| Link | `gone` | The link is saved, but the site says the page doesn't exist. |
+| Link | `unsupported` | The link is saved, but it leads to something Tuckaway can't read, such as a PDF. |
+| Link | `not_allowed` | The link is saved, but for safety Tuckaway doesn't open addresses like this one. |
+| Link | `missing` | The link is saved without an address, so there is nothing to read. |
+| Link | `unreachable` | The link is saved, but the page couldn't be reached. The site may have been down or busy. |
+| Link | none | The link is saved, but the page couldn't be read. *(unchanged)* |
+| Image | `unsupported` | The image is saved, but it's too large or in a format Tuckaway can't read. |
+| Image | `missing` | The image's file is missing or damaged, so there is nothing to read. |
+| Image | none | The image is saved, but it couldn't be read. *(unchanged)* |
+| Note | `missing` | The note is saved, but it's empty, so there is nothing to read. |
+| Note | none | The note is saved, but it couldn't be read. *(unchanged)* |
+
+| Kind | Sentence 2, no tags to show | Sentence 2, tags to show |
+|---|---|---|
+| Link | There is no summary, tags or page text. | There is no summary or page text. |
+| Image | There is no summary, tags or text from it. | There is no summary or text from it. |
+| Note | There is no summary or tags. | There is no summary. |
+
+A value a kind has no sentence 1 for, which the database never writes for it, takes that kind's sentence 1 for none (see [Built in USE-207](#built-in-use-207) for the rest).
+
+* **`refused`** is true of a refusal and of a page that doesn't exist, which older failures can't tell apart. It is also true of an answer that isn't a refusal (such as 400 or 418), too many redirects, a broken redirect and a failed secure connection (TLS). Never write "refused" or "blocked".
+* **`unreachable`** is true of no answer, a busy site (429, 503), a name that doesn't resolve and a failed connection. It always comes after the automatic tries, but the words don't count them.
+* **`missing` for an image** is the one sentence 1 that doesn't say "saved": its file may be gone or may not open, and the words must stay true. Its row still says "Saved {time}", which is when it was saved. A link or note whose saved value won't open shows the "can't be shown" state instead (rule 1 above).
+* **none** keeps today's words. It holds a failure on Tuckaway's side, or an older `timeout`, which could have been the page's own time limit. Today's words are true of both, and "Try again" is offered.
+
+**Answers to "Try again".** A press can still be answered that trying again won't help (a race, or a page left open from before), or that the limit is reached. The words are as built; two lines are restyled so that nothing about the item itself is red:
+
+| Answer | What shows |
+|---|---|
+| `not_retryable` | The line takes the button's place and gets focus, as built, with a 16px info icon and `body-sm` text in `muted`: "This can't be read, and trying again won't help. What you saved is still here." |
+| `retry_limit` | The line sits 8px below the button, as built, with a 16px pause-circle in `pending` and `label` text in `foreground`, the Limits style for a wait with a known end: "This has been tried as often as allowed for now. Try again in 24 hours." |
+| No answer, signed out | Unchanged, in `danger`. These are failures of the press, not of the item |
+
+### 4. The states asked for
+
+1. **The site refused, or the page doesn't exist** (`refused`, `gone`; `unsupported`, `not_allowed` and `missing` work the same way). The row is as in section 2. The item page gives the reason, ending "Trying again won't help.". There is no button.
+2. **Worth trying again** (`unreachable`). The paragraph says the page couldn't be reached and that the site may have been down or busy. "Try again" shows.
+3. **Failed before this change.** These items get no words of their own: each takes its value from what was stored and reads like a new failure, so all of them read as saved.
+   * An `http_status` failure that stopped before its last try is `refused`, with no button. The owner's two links from 20 December will most likely show "The link is saved, but the site didn't give Tuckaway the page."
+   * One that ended on its last try is `unreachable`, with "Try again".
+   * An older `timeout` gets none, with "Try again".
+4. **Waiting for an automatic try: no change.** While an item is pending, the system can't tell a first read from an automatic retry. The row keeps "Reading this page…" and the page keeps "The summary and tags will show here when it's done. That can take a few minutes."
+   * **How long the tries really take.** A new save gets 5 tries. The waits add up to about 40 minutes: about 30 seconds, then 2, 8 and 32 minutes. Each try also waits for the next run of the 15-minute backstop, unless another save starts one. So a site that doesn't answer keeps its link reading for about 40 minutes to 2 hours, and for 1.5 to 2 hours when nothing else is saved (README health check 8). A press of "Try again" or "Analyze this" gets 3 tries.
+   * **The designer's call:** keep "That can take a few minutes" here. It is true for nearly every save, and USE-172 owns the reading state. Suggested to USE-172 for links: "That usually takes a few minutes, but can take up to 2 hours if the site doesn't answer."
+
+**The share result screen** doesn't change. Its "Saved" state shows the row as the save's reply gives it, "Reading this page…" or ready with "Not analyzed", and reading starts only after the save, so it never shows a page that couldn't be read.
+
+### 5. Screen readers and focus
+
+| Where | What is heard |
+|---|---|
+| Row | The link's name is unchanged: "Link: " and the title. Then the metadata in order: the site, "Saved 2 hours ago", "Page couldn't be read". The info icon is hidden from screen readers. Nothing is announced |
+| Status block | "Page couldn't be read", then the paragraph, in page order |
+| "Check now", "Try again" or "Analyze this" turns the page into a failed item that has "Try again" | Announced politely: "Page couldn't be read" (or "Image …", "Note …"). Focus goes to "Try again", as built |
+| The same, with no "Try again" (a final value, or an item marked "don't analyze") | Focus goes to the status line and paragraph. Both sit in one `div` with `tabindex="-1"` and no visible outline, so they are read once. Nothing goes in the status region, so nothing is read twice. For an item marked "don't analyze", this replaces the move to the title (USE-33), so the reason is heard |
+| `not_retryable` | Focus goes to its line, as built |
+| `retry_limit` | Read through the alert region, as built |
+
+* The tab order is unchanged. "Try again" is in it only when it shows. Nothing is announced when the page opens.
+* An announcement never holds anything saved, a value's name or anything from the site.
+
+### 6. The import page's count
+
+The Reading block counts images that were saved but couldn't be read. That count follows the row rule. "Couldn't import" stays exactly as built, because those files were never saved.
+
+| Part | Before | Now |
+|---|---|---|
+| Label | Couldn't read | **Not read** |
+| Number | `danger` above zero | `foreground`, as "Read" is |
+| Icon | 16px error icon above zero | 16px info icon in `muted`, after the number, above zero. No icon at zero |
+
+The order is unchanged: Read, Waiting, Not read. The label doesn't change with the number. While any image waits, the line under the counts is unchanged. Once none wait:
+
+| Not read | Line |
+|---|---|
+| 0 | As built: "All 388 are read.", or "The 1 image is read." |
+| 1 | Reading is done. The 1 image not read is saved in your list; open it to see why. |
+| 2 or more | Reading is done. The 3 not read are saved in your list; open one to see why. |
+
+* Numbers are written as on screen (1,000). Each image's row says it couldn't be read, and its page gives the reason, where it is known, and "Try again" where one could work.
+* The line is announced once, in the polite status region, with the same text as on screen, as "All 388 are read." is. The count itself is never announced; moving to it reads "Not read, 3". Nothing goes in the alert region.
+
+### 7. Phone, 320px, 200% text, desktop and dark
+
+* **412px.** The row's metadata takes two lines: the site and "Saved …", then "Page couldn't be read". On the item page the status block and "Open link" fit in the first screen. On the import page the line under the counts takes two lines.
+* **320px and 360px, default text.** With a long site name the metadata takes three lines, one part per line, each part whole.
+* **320px, 200% text.** Nothing scrolls sideways. The site is truncated, as today. "Saved 2 hours ago" and "Page couldn't be read" each wrap inside their own part, with the info icon 16px and top-aligned with the first line; the thumbnail stays 56px and the row grows. On the item page the heading wraps to as many lines as it needs, the status line wraps with its icon on the first line, and "Try again" grows with its label. On the import page the line under the counts wraps to four lines.
+* **Desktop.** From 768px wide, the 640px column, as today.
+* **Dark.** Tokens only.
+
+### 8. Accessibility
+
+* **Contrast**, light then dark: the row's metadata, `muted`, 5.6 and 6.9 (5.1 and 5.5 on the `sunken` hover fill); the status line, `foreground`, 16.0 and 14.8; the paragraph, `muted`, 5.6 and 6.9; the limit line's `pending` icon, 6.7 and 9.3.
+* **Targets.** No new controls. "Try again" stays 48px tall. The row stays at least 64px tall, and all of it is the link.
+* **Not by colour alone.** The state is said in words with the info icon, and no longer uses colour at all.
+* **Focus.** As in section 5. Every control keeps the visible 2px `accent` ring.
+
+### 9. Do not approximate
+
+* No `danger` and no error icon on the row, or in the status block of an item whose reading failed. The only red that can appear on its page is a failed press (no answer, signed out).
+* The row keeps the site and says "Saved {time}".
+* The status words start with the thing ("Page", "Image", "Note"), never with "Couldn't", because that is how the app's error messages start.
+* The `refused` words stay "didn't give Tuckaway the page". Never "refused" or "blocked", which an old missing page would make untrue.
+* "Try again" shows only for `unreachable` and none. It is never shown disabled. The paused sentence never takes its place for a final value.
+* none keeps today's paragraph word for word.
+* The import page's line is exactly as in section 6, with its pointer: "open it to see why" for one image, "open one to see why" for more.
+* Every word is fixed: no status number, no words from the site, nothing from the address. A title the sharing app sent (USE-209) is the item's title only.
+
+### Built in USE-207
+
+Built to the sections above, with the words word for word. Where the build settles something:
+
+* **The page reads the value leniently.** A value it doesn't know, or none at all from a server before USE-207, is read as none, and the reply is never turned away for it: the deploy is push first, so a later value must not stop the page.
+* **The status line and paragraph are one focus target** even when "Try again" shows; it takes focus only when the button is not there.
+* **A value a kind has no sentence 1 for** (a link's value on an image or a note, which the database never writes) keeps that kind's sentence 1 for none, but, like every final value, ends "Trying again won't help." and has no "Try again": `retry_item` refuses the value whatever the kind, so a button would only ever be refused.
+* **"Saved" and the time on the row** lower only "Just now" and "Yesterday" to "just now" and "yesterday"; a date stays as written ("Saved 12 Nov").
+
+### Decisions (USE-207)
+
+* **The designer's, which the owner may change:** variant A for the row, with "Saved {time}"; the words; the info icon; the retry-limit line in the Limits style; one focus rule for a failed item without "Try again"; keeping "That can take a few minutes"; "Not read" on the import page.
+* **Agreed with the architect, and fixed as final by the team lead:** the seven values (six and none); rows without a value; older `http_status` items sorted by when they failed; no waiting state.
+* **For USE-209** (the title a sharing app sends): no word here changes with a title, and none refers to one, so every state reads right with the shared title and without it. With one, the row's title and the page's heading are that title, shown as plain text like every title; it never goes into the status words, the paragraph or an announcement, and the link block still shows the address. Recommended to that issue: the shared title brings no "You edited the title." line (USE-50); a line saying where the title came from belongs in the header with the other quiet lines, not in the status block; while an item is read, its shared title is muted like any title of an item being read.
+* **For USE-172:** the reading times and the suggested sentence in section 4.
+
 ## Accessibility checks
 
 - Text contrast is at least 4.5 to 1 for every pair in the colour table, in both themes.
 - Field and outlined button borders are at least 3 to 1 against the page.
 - Every control is at least 44px tall and wide. The smallest are the 44px text buttons and the close button. Text links inside a sentence, such as "Don't analyze new items" in the guide's AI note and "Settings" in a privacy line, are the one exception (WCAG 2.5.8 exempts inline links). Each is underlined, has the visible focus ring, and is the only control on its line.
 - At 200% text size: fields, buttons and rows grow taller and thumbnails keep their size. "Try again" drops below the text when the row is narrower than 320px. Buttons never clip their label, and a field never clips the height of its text.
-- Screen readers: each row reads kind, title, status, then time. The countdown button announces only when it becomes available. Errors are announced when they appear.
+- Screen readers: each row reads kind, title, status, then time; a failed row reads its site, when it was saved, then its status, as a not-analyzed row does (USE-207). The countdown button announces only when it becomes available. Errors are announced when they appear.
 - Deleting an account asks for a new code from the person's email, says what goes and when before it asks, offers the export first, and says in every failure that nothing was deleted (USE-105).
 - The disabled "Send a new code" label uses `muted`, not a lighter grey.
 - A field in error still shows focus: the `danger` border stays and the `accent` outline is added.
@@ -6777,6 +6968,7 @@ One constant per line, shared by the line and its refusal, next to each place's 
 - The app never says a file was saved when it only handed it to the browser.
 - A control that a setting pauses is replaced by a sentence that names the setting and links to it. It is never shown disabled, and the sentence never promises what changing the setting would do.
 - A failure that another try can't fix is counted and explained apart from one that it can, and no try is offered for it.
+- An item that is saved but couldn't be read looks saved: no `danger`, no error icon, words that say it is saved and why it wasn't read, and a try only when one could work (USE-207).
 - When a finished step moves focus to its next action, past the lines that explain the step, its announcement carries what those lines count.
 - A message that is not a verdict on what was typed, such as the sign-in service being busy, never marks the field as wrong. Focus goes to the control to press next.
 - A wait longer than a few minutes is counted in minutes, not seconds.
@@ -6806,7 +6998,7 @@ Differences between the renders and this specification. Build to the specificati
 - The email placeholder and the disabled "Send a new code" label render lighter than `muted`.
 - The add sheet renders with empty space under the Save button; the sheet fits its content.
 - The add sheet's dimmed background shows an invented list with thumbnails on the left. Ignore it.
-- "Item - Link, failed" draws the status in a brighter red than `danger`, and its paragraph reads "The link and your note are saved."; the text is in the copy table.
+- "Item - Link, failed" draws the status in a brighter red than `danger`, and its paragraph reads "The link and your note are saved."; the text is in the copy table. Since USE-207 the failed status is not red at all: `foreground`, with an info icon.
 - "Item - Image, ready" shows the picture box wider than the picture with `sunken` at the sides; the box takes the picture's shape, so bands show only when the 70% height limit applies.
 - On the item screens hairlines render grey-green; they are `border`.
 - "Item - Link, failed" shows the "Try again" button, which belongs to the retry issue. In USE-21 the block ends after the paragraph.

@@ -114,14 +114,21 @@ export function unreadableListItem(source: Pick<ItemSource, "id" | "kind" | "sta
 
 const KIND_LABEL = { link: "Link", image: "Image", note: "Note" } as const;
 const READING = { link: "Reading this page…", image: "Reading this image…", note: "Reading this note…" } as const;
-const FAILED = { link: "Couldn't read this page", image: "Couldn't read this image", note: "Couldn't read this note" } as const;
+// USE-207: the thing first, never "Couldn't", which starts the app's error
+// messages. The same for every reason: rows never say why.
+const FAILED = { link: "Page couldn't be read", image: "Image couldn't be read", note: "Note couldn't be read" } as const;
 
 export type RowView = {
   /** Read out before the title; the icon shows it to everyone else. */
   kindLabel: string;
-  /** The status in words. Null for a ready item: its line is the normal metadata. */
-  status: { tone: "pending" | "danger"; text: string } | null;
-  /** The first metadata part of a ready item: the site, or the kind. */
+  /**
+   * The status in words. Null for a ready item: its line is the normal
+   * metadata. `pending`: in place of the source, in the waiting colour.
+   * `calm`: a failed item, which is saved, so its line is a saved item's with
+   * this as a quiet note at the end, never in `danger` (USE-207).
+   */
+  status: { tone: "pending" | "calm"; text: string } | null;
+  /** The first metadata part of a ready or failed item: the site, or the kind. */
   source: string;
   /** A waiting item's title is quieter, since it may still change. */
   titleMuted: boolean;
@@ -137,7 +144,7 @@ export function rowView(item: Pick<ListItem, "kind" | "status" | "site">): RowVi
     case "pending":
       return { kindLabel, source, titleMuted: true, status: { tone: "pending", text: READING[item.kind] } };
     case "failed":
-      return { kindLabel, source, titleMuted: false, status: { tone: "danger", text: FAILED[item.kind] } };
+      return { kindLabel, source, titleMuted: false, status: { tone: "calm", text: FAILED[item.kind] } };
     default:
       return { kindLabel, source, titleMuted: false, status: null };
   }

@@ -1448,7 +1448,7 @@ Do these after the first deployment and after any change to the settings. Use on
 5. **The function runs next to the database.** Run `curl -sI -X POST https://<app>/api/worker/run | grep -i x-vercel-id`. The header lists the regions the request went through, for example `sin1::sin1::...`; the region you chose in step B3 should be the one just before the final id. In Vercel, the deployment's page also shows the region under Functions. If it shows `iad1` and you chose another region, redeploy (step B4).
 6. **Sign in, then sign in on a second device.** Open `https://<app>` on your phone, ask for a code for your address, and sign in with it. The email should arrive within about a minute, with a 10-digit code and no link. Then, a minute after you asked, ask for a code on your computer: it should arrive within about a minute too, and sign you in there. Each email counts against the project's hourly email limit (20, as `pnpm hosted:auth` sets it). If the second code does not come although a minute had passed, run `pnpm hosted:auth <project ref>` again and check its read-back (threat 148).
 7. **Save, and see it picked up.** On the home screen, save a short note and the link `https://example.com/`. Each save should answer in under a second. Within about a minute, without doing anything else, each should change from waiting to ready (or to failed, with a real key that is refused). In Vercel, Logs, you should see a line `"event":"run_finished"` from the `/api/capture` function.
-8. **The backstop picks up what the first run left.** Save the link `https://example.invalid/`. Addresses ending in `.invalid` never exist, so the page cannot be found; the app treats that as possibly temporary, and the item waits to be tried again in about 30 seconds. The run that the save started has finished by then, so only the schedule can pick it up. Do not save anything else for the next 30 minutes, since a new save would start a run too. Within about 30 minutes, Vercel's Logs should show, from the `/api/worker/run` function, a line with `"event":"job_finished"`, `"outcome":"retry"` and `"errorCode":"dns_failed"`, and the Schedules tab should show a run of `worker-backstop` that answered 200. Later scheduled runs try it again, with waits of 2, 8 and 32 minutes in between, each rounded up to the next scheduled run. After the fifth try, about 1.5 to 2 hours after saving, it shows as failed. Delete it.
+8. **The backstop picks up what the first run left.** Save the link `https://example.invalid/`. Addresses ending in `.invalid` never exist, so the page cannot be found; the app treats that as possibly temporary, and the item waits to be tried again in about 30 seconds. The run that the save started has finished by then, so only the schedule can pick it up. Do not save anything else for the next 30 minutes, since a new save would start a run too. Within about 30 minutes, Vercel's Logs should show, from the `/api/worker/run` function, a line with `"event":"job_finished"`, `"outcome":"retry"` and `"errorCode":"dns_failed"`, and the Schedules tab should show a run of `worker-backstop` that answered 200. Later scheduled runs try it again, with waits of 2, 8 and 32 minutes in between, each rounded up to the next scheduled run. After the fifth try, about 1.5 to 2 hours after saving, it shows as saved, its page couldn't be reached, with Try again. Delete it.
 9. **Previews hold no secrets.** If you have a preview deployment, run `curl -si -X POST -H "authorization: Bearer <cron secret>" https://<preview address>/api/worker/run | head -20`. Either answer is a pass, but note which one you got:
    - **Vercel's own 401**, from Deployment Protection: the body is an HTML page asking you to sign in to Vercel, and there is no `content-security-policy` header. The request never reached the app.
    - **The app's own 401**: an empty body (`content-length: 0`), `cache-control: no-store`, and the app's `content-security-policy`. The preview has no `CRON_SECRET`, so it refuses even the real one.
@@ -1787,7 +1787,27 @@ Do these after the first deployment and after any change to the settings. Use on
 
     If step 1 doesn't sign in, see "If Google says it couldn't sign in". If step 3 signs you in, or a log line holds the code or the address, blank `REVIEW_ACCOUNT_CODE`, redeploy and tell the team.
 
-<!-- Health check 49 is kept for work in progress elsewhere; this one is 50 so that the references to it hold. -->
+49. **A page that can't be read shows as saved** (USE-207, threats 267 to 269).
+    1. In the SQL Editor, run:
+       ```sql
+       select c, private.read_failure(c, 1, 5) from unnest(array['http_refused', 'http_not_found', 'unsupported_content_type', 'port_not_allowed', 'empty_note', 'http_unavailable', 'http_status', 'ai_error']) as c;
+       ```
+       It answers `refused`, `gone`, `unsupported`, `not_allowed`, `missing`, `unreachable`, `refused`, then nothing.
+    2. Run:
+       ```sql
+       select private.read_failure('http_status', 5, 5);
+       ```
+       It answers `unreachable`.
+    3. Run:
+       ```sql
+       select count(*) from public.items where read_failure is not null and status <> 'failed';
+       ```
+       It answers `0`.
+    4. In the app, with "Don't analyze new items" off, save `https://example.com:8443/`. Tuckaway never opens that port, so nothing is sent.
+    5. Shortly after, home shows the link as saved, with no red. Its page says Tuckaway doesn't open addresses like this one and trying again won't help, and shows no Try again.
+    6. Delete it.
+
+    If step 1, 2 or 3 answers anything else, or the page shows red or a Try again, redeploy the previous production deployment in Vercel and tell the team; the database can stay as it is.
 
 50. **A form on another website never saves without asking** (USE-212, threats 98, 194 and 270). You need an Android phone with the app installed and signed in, and a computer on the same Wi-Fi.
     1. On the computer, run `node scripts/share-check.mjs --app https://<app>`. It prints an address on your network. If the computer asks whether Node may accept incoming connections, allow it.
@@ -1817,6 +1837,33 @@ Do these after the first deployment and after any change to the settings. Use on
 Newest first.
 
 **Catching up an older copy.** If your copy is several versions behind, apply the notes oldest first, from the bottom of this section up. Some notes say to deploy first and others to push first, and a push from `main` lists every migration your project lacks at once, so read each note before you push.
+
+### USE-207: a link whose page can't be read shows as saved, and Try again shows only when it could work
+
+**Push first, from the pull request's branch, then merge** (as USE-183 was). The migration is `20261220130000_read_failure.sql`. It adds `items.read_failure`, which keeps why an item couldn't be read as one of six fixed values, and gives items that failed before it their value. It changes `fail_job` and `retry_item` without changing what they take or answer, and adds `private.read_failure`, which sorts a job's code into a value and which only the service key may call. It adds no table or policy, and no insert or update privilege on the new column.
+
+**Why the app on `main` keeps working on the new database.** The app on `main` doesn't read the new column. The codes its fetcher stores, `http_status` included, are sorted the same way older ones are. The new app reads the column for every item it opens, so it can't open an item on the old database: never merge first.
+
+1. **Push only when the pull request says its branch is up to date with `main`,** from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
+   ```sh
+   git fetch origin && git switch --detach origin/use-207-read-failure && pnpm install && pnpm exec supabase db push --remote
+   git switch main && pnpm install
+   ```
+   It asks for the database password and lists the migrations to apply: `20261220130000_read_failure.sql`, with USE-47's `20261220100000_backups.sql` and USE-110's `20261220120000_review_account.sql` before it if their notes below aren't done yet. All of them can go in this one push, in that order; pushed later from `main`, the older two would land before one already applied, which the push refuses. Then answer yes, and for each of those two that was in the list, do step 3 of its note too. If the push stops with a message USE-47's note names, do what that note says.
+   - If it lists any other migration, answer no. If that one belongs to another change that has merged and whose note you haven't done yet, do that note first, then start this one again; otherwise tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, the branch lacks a migration the hosted project has. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
+   - If it stops with anything else, tell the team.
+2. **Until this pull request merges, push nothing from `main`.** The hosted project then holds a migration that `main` lacks, so `db push` from `main` stops with the same message.
+3. **Check it took,** in the SQL Editor:
+   ```sql
+   select private.read_failure('http_refused', 1, 5);
+   ```
+   gives `refused`. Tell the team it is applied; the team merges, and Vercel deploys within a few minutes.
+4. **After the deploy, run health check 49.**
+5. **To undo it in practice,** redeploy the previous production deployment in Vercel. It works with the new database, and the column can stay where it is.
+
+- **What changes now.** An item whose reading failed shows as saved, with no red, and says why in fixed words. A link that a site refused, that doesn't exist, that leads to something that isn't a page, or whose address Tuckaway never opens no longer offers Try again, which failed the same way each time; a busy or unanswering site still does. Items that failed before the push take their reason from what was stored: one that stopped with a status number before its last try shows the site didn't give Tuckaway the page, with no Try again, and one that stopped on its last try shows the page couldn't be reached, with Try again.
+- **A short lock.** The migration checks the two new rules on `items` while it holds that table, and moves `updated_at` on the failed items it gives a value. The table is small, so this takes a moment.
 
 ### USE-212: a form on another website can't save into Tuckaway without asking
 

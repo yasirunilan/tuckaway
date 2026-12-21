@@ -164,6 +164,8 @@ describe("the paragraphs that follow the owner's title and tags", () => {
     expect(notAnalyzedParagraph(kind, title, tags)).toBe(words);
   });
 
+  // With no value, the words from before USE-207, word for word: they also
+  // hold older failures whose reason isn't known.
   it.each([
     ["link", false, "The link is saved, but the page couldn't be read. There is no summary, tags or page text."],
     ["link", true, "The link is saved, but the page couldn't be read. There is no summary or page text."],
@@ -171,8 +173,52 @@ describe("the paragraphs that follow the owner's title and tags", () => {
     ["image", true, "The image is saved, but it couldn't be read. There is no summary or text from it."],
     ["note", false, "The note is saved, but it couldn't be read. There is no summary or tags."],
     ["note", true, "The note is saved, but it couldn't be read. There is no summary."],
-  ] as const)("failed, a %s, tags %s", (kind, tags, words) => {
-    expect(failedParagraph(kind, tags)).toBe(words);
+  ] as const)("failed with no value, a %s, tags %s", (kind, tags, words) => {
+    expect(failedParagraph(kind, tags, null)).toBe(words);
+  });
+
+  // docs/DESIGN.md "A link whose page can't be read (USE-207)": sentence 1 by
+  // kind and value, sentence 2 by tags, and "Trying again won't help." for
+  // the five final values.
+  it.each([
+    ["link", "refused", false, "The link is saved, but the site didn't give Tuckaway the page. There is no summary, tags or page text. Trying again won't help."],
+    ["link", "refused", true, "The link is saved, but the site didn't give Tuckaway the page. There is no summary or page text. Trying again won't help."],
+    ["link", "gone", false, "The link is saved, but the site says the page doesn't exist. There is no summary, tags or page text. Trying again won't help."],
+    ["link", "gone", true, "The link is saved, but the site says the page doesn't exist. There is no summary or page text. Trying again won't help."],
+    ["link", "unsupported", false, "The link is saved, but it leads to something Tuckaway can't read, such as a PDF. There is no summary, tags or page text. Trying again won't help."],
+    ["link", "not_allowed", false, "The link is saved, but for safety Tuckaway doesn't open addresses like this one. There is no summary, tags or page text. Trying again won't help."],
+    ["link", "missing", false, "The link is saved without an address, so there is nothing to read. There is no summary, tags or page text. Trying again won't help."],
+    ["link", "unreachable", false, "The link is saved, but the page couldn't be reached. The site may have been down or busy. There is no summary, tags or page text."],
+    ["link", "unreachable", true, "The link is saved, but the page couldn't be reached. The site may have been down or busy. There is no summary or page text."],
+    ["image", "unsupported", false, "The image is saved, but it's too large or in a format Tuckaway can't read. There is no summary, tags or text from it. Trying again won't help."],
+    ["image", "unsupported", true, "The image is saved, but it's too large or in a format Tuckaway can't read. There is no summary or text from it. Trying again won't help."],
+    ["image", "missing", false, "The image's file is missing or damaged, so there is nothing to read. There is no summary, tags or text from it. Trying again won't help."],
+    ["note", "missing", false, "The note is saved, but it's empty, so there is nothing to read. There is no summary or tags. Trying again won't help."],
+    ["note", "missing", true, "The note is saved, but it's empty, so there is nothing to read. There is no summary. Trying again won't help."],
+  ] as const)("failed, a %s, %s, tags %s", (kind, failure, tags, words) => {
+    expect(failedParagraph(kind, tags, failure)).toBe(words);
+  });
+
+  // An image or a note never gets a link's values; if one did, the words
+  // stay general and still never offer a try that can't help.
+  it.each([
+    ["image", "refused", "The image is saved, but it couldn't be read. There is no summary, tags or text from it. Trying again won't help."],
+    ["note", "unsupported", "The note is saved, but it couldn't be read. There is no summary or tags. Trying again won't help."],
+    ["image", "unreachable", "The image is saved, but it couldn't be read. There is no summary, tags or text from it."],
+  ] as const)("failed, a %s with a link's value %s, keeps the general words", (kind, failure, words) => {
+    expect(failedParagraph(kind, false, failure)).toBe(words);
+  });
+
+  it("never names a value, a code or a number, and never says refused or blocked", () => {
+    for (const kind of ["link", "image", "note"] as const) {
+      for (const failure of [null, "refused", "gone", "unsupported", "not_allowed", "missing", "unreachable"] as const) {
+        const words = failedParagraph(kind, false, failure);
+        expect(words).not.toMatch(/refused|blocked|not_allowed|unsupported|unreachable|http|\d/i);
+        // An image whose file is missing is the one that doesn't say "saved": its file may be gone.
+        if (kind === "image" && failure === "missing") expect(words.startsWith("The image's file is missing")).toBe(true);
+        else expect(words.startsWith(`The ${kind} is saved`)).toBe(true);
+      }
+    }
   });
 
   it("says which words are the owner's", () => {

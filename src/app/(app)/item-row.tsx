@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
-import { CheckCircleIcon, ClockIcon, ErrorIcon, EyeOffIcon, ImageIcon, LinkIcon, NoteIcon, PauseCircleIcon } from "@/components/icons";
+import { CheckCircleIcon, ClockIcon, EyeOffIcon, ImageIcon, InfoIcon, LinkIcon, NoteIcon, PauseCircleIcon } from "@/components/icons";
 import {
   clearDeletedNotice,
   deletedFor,
@@ -20,7 +20,7 @@ import {
   type SeenRow,
 } from "@/lib/items/opened";
 import { rowView, UNREADABLE_TITLE, type ListItem } from "@/lib/items/summary";
-import { relativeTime } from "@/lib/items/time";
+import { midSentence, relativeTime } from "@/lib/items/time";
 
 import { ImagesPaused } from "./allowance-notice";
 import { WaitingIcon } from "./budget-notice";
@@ -205,11 +205,12 @@ function Thumbnail({ item }: { item: ListItem }) {
  * One part of the metadata line. Each part carries the " · " that comes
  * before it inside its own left padding, and the line is pulled left by the
  * same amount and clipped. So the dot of whichever part starts a line falls
- * outside the line, and no line can start or end with a separator.
+ * outside the line, and no line can start or end with a separator. `top`:
+ * its icon and dot sit on its first line when its words wrap.
  */
-export function MetaPart({ className = "", children }: { className?: string; children: ReactNode }) {
+export function MetaPart({ className = "", top = false, children }: { className?: string; top?: boolean; children: ReactNode }) {
   return (
-    <span className={`relative flex max-w-full min-w-0 items-center gap-1.5 pl-4 ${className}`}>
+    <span className={`relative flex max-w-full min-w-0 ${top ? "items-start" : "items-center"} gap-1.5 pl-4 ${className}`}>
       <span aria-hidden="true" className="absolute left-0 w-4 text-center text-muted">
         ·
       </span>
@@ -243,6 +244,10 @@ export function ItemRow({ item, now, timeZone, reason }: ItemRowProps) {
   // (USE-166): the still clock, as under the AI's pauses. Links and notes are
   // still read, and keep the spinner.
   const imageHeld = imagesPaused && item.kind === "image" && item.status === "pending";
+  // A waiting item's status takes the source's place. A failed item is saved
+  // (USE-207): its line is a saved item's, then a quiet note, never in red.
+  const waiting = view.status?.tone === "pending" ? view.status.text : null;
+  const failed = view.status?.tone === "calm" ? view.status.text : null;
   const title = (
     <>
       <span className="sr-only">{view.kindLabel}: </span>
@@ -271,10 +276,10 @@ export function ItemRow({ item, now, timeZone, reason }: ItemRowProps) {
         </p>
         <p className="mt-1 overflow-hidden text-meta text-muted">
           <span className="-ml-4 flex flex-wrap items-center">
-            {view.status ? (
-              <MetaPart className={view.status.tone === "danger" ? "text-danger" : "text-pending"}>
-                {view.status.tone === "danger" ? <ErrorIcon /> : imageHeld ? <ClockIcon /> : <WaitingIcon />}
-                {view.status.text}
+            {waiting ? (
+              <MetaPart className="text-pending">
+                {imageHeld ? <ClockIcon /> : <WaitingIcon />}
+                {waiting}
               </MetaPart>
             ) : (
               <MetaPart>
@@ -282,9 +287,28 @@ export function ItemRow({ item, now, timeZone, reason }: ItemRowProps) {
                 <bdi className="truncate">{view.source}</bdi>
               </MetaPart>
             )}
-            {time ? (
+            {failed ? (
+              <MetaPart>
+                {/* One run of words, so it wraps inside its own part. Only the time is in the time element. */}
+                <span>
+                  Saved
+                  {time ? (
+                    <>
+                      {" "}
+                      <time dateTime={item.createdAt}>{midSentence(time)}</time>
+                    </>
+                  ) : null}
+                </span>
+              </MetaPart>
+            ) : time ? (
               <MetaPart>
                 <time dateTime={item.createdAt}>{time}</time>
+              </MetaPart>
+            ) : null}
+            {failed ? (
+              <MetaPart top>
+                <InfoIcon className="mt-px" />
+                <span>{failed}</span>
               </MetaPart>
             ) : null}
             {item.notAnalyzed ? (
