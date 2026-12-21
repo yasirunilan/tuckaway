@@ -370,7 +370,7 @@ Every row is a link to its item. The link is the title, and its hit area is stre
 
 | Kind | Title | Metadata when ready | Right side |
 |---|---|---|---|
-| Link | Page title, or the link without `https://` when there is no title | link icon, site name, time | Thumbnail, or placeholder with link icon |
+| Link | Page title, or the title its sharing app sent where [Decisions (USE-207)](#decisions-use-207) allows it, or the link without `https://` when there is no title | link icon, site name, time | Thumbnail, or placeholder with link icon |
 | Image | Title, or "Image" when there is none | image icon, "Image", time | Thumbnail of the image, or placeholder with image icon |
 | Note | Title, or the first words of the note | note icon, "Note", time | Nothing. Text uses the full width |
 
@@ -1695,7 +1695,7 @@ USE-50 (built, not yet checked on the owner's phone) adds the edited line and "E
 | Part | Spec |
 |---|---|
 | Title | An `h1` in `heading` (Newsreader 22px, weight 500), `foreground`, 24px below the top bar. Never cut off: it wraps to as many lines as it needs and long words break. Always `foreground`, also while pending |
-| Title when the item has none | Link: the host, as in the link block. Note: "Note". Image: "Image". Never the first words of the note or the whole address; both are shown in full further down |
+| Title when the item has none | Link: the title its sharing app sent where [Decisions (USE-207)](#decisions-use-207) allows it (USE-209), otherwise the host, as in the link block. Note: "Note". Image: "Image". Never the first words of the note or the whole address; both are shown in full further down |
 | Metadata line | 8px below, `meta`, `muted`: kind icon, kind word ("Link", "Note", "Image"), " · ", "Saved 12 Nov 2026 at 14:05". The date is day, short month, year; the time is 24-hour, in the device's time zone; both inside a `time` element. For a not-analyzed item: " · ", crossed-eye icon, "Not analyzed". The wrap rule for " · " from the item row applies |
 | Token line | Only when a capture token added the item. 4px below, `meta`, `muted`: "Added with " and the token's label. Shown the same way when the token has since been revoked. Not a link |
 
@@ -2164,7 +2164,7 @@ These screens do not depend on how the share reaches the app; that is the archit
 | One image, JPEG, PNG or WebP | An image, made smaller on the phone and with its location removed before upload, as the add sheet does |
 | Anything else | Nothing. See "Wrong type" |
 
-- **The other words beside a shared link are dropped** (designer's recommendation). They are usually the page title, which the item gets anyway when it is read, or a line the other app adds ("Shared from …"). Putting them in the note would show words the owner never wrote under "Your note". The architect's plan keeps them as the note. Dropping them was decided by the owner on 6 December 2026. They are still never the note; since USE-209 the share's `title` field is kept for one use only, as the title of a link whose page can't be read (the owner, 20 December 2026; see "For USE-209" under USE-207).
+- **The other words beside a shared link are dropped** (designer's recommendation). They are usually the page title, which the item gets anyway when it is read, or a line the other app adds ("Shared from …"). Putting them in the note would show words the owner never wrote under "Your note". The architect's plan keeps them as the note. Dropping them was decided by the owner on 6 December 2026. They are still never the note; since USE-209 the share's `title` field is kept for one use only, as the title of a link whose page can't be read, and only when the page saves the share without asking (the owner, 20 December 2026; see "For USE-209" under USE-207). A share saved through "Check before saving" keeps no title, so another website's form can't name a link (threat 271).
 - The "don't analyze" value is the owner's setting (USE-25). There is no switch on this page: a switch would add a step, and the item is saved before anyone could reach it.
 
 ### Layout
@@ -2336,7 +2336,7 @@ For either: the motif sits inside the centre 80% circle of the maskable icon (ra
 ### Open points
 
 - The icon: candidate 1, decided by the owner on 6 December 2026; replaced by the logo in USE-73.
-- The words beside a shared link: dropped, decided by the owner on 6 December 2026. The share's `title` field is kept for one use since USE-209: the title of a link whose page can't be read (the owner, 20 December 2026).
+- The words beside a shared link: dropped, decided by the owner on 6 December 2026. The `title` field of a link saved without asking is kept for one use since USE-209: the title of a link whose page can't be read (the owner, 20 December 2026).
 - Whether every share must be confirmed (threat 94 in the architect's plan): not needed, decided by the owner on 6 December 2026. The design supports both.
 - "Check before saving", "Discarded", the expired, not-ready and account-changed states, the sign-in line and the worker's offline page are specified in words only, not rendered.
 
@@ -5177,7 +5177,7 @@ Stitch: Item - Edit title and tags; Item - Edit title and tags, errors; Item - E
 
 | Behaviour | Spec |
 |---|---|
-| Starts with | The title the page shows, when it is a title: the owner's or the AI's. Empty when the page shows the host or a kind word ("Note", "Image", "Link") because there is no title. On an item marked "don't analyze", the owner's title or nothing |
+| Starts with | The title the page shows, when it is a title: the owner's or the AI's, or a link's shared title while the page shows it (USE-209). Empty when the page shows the host or a kind word ("Note", "Image", "Link") because there is no title. On an item marked "don't analyze", the owner's title or nothing. A shared title left as it is is not sent, so it stays a stand-in that a reading deletes; changed, it becomes the owner's title |
 | Shape | One line of text that wraps so all of it shows: a one-row `textarea` that grows with its text up to five lines, then scrolls inside. At 320px a 200-character title can be read whole while it is edited. Not resizable by hand |
 | Line breaks | It never holds one. Line breaks and tabs that are pasted become single spaces as they arrive |
 | Enter | Moves focus to the add field (`enterkeyhint="next"`). It never saves: on Android the keyboard's action key is often pressed only to close the keyboard |
@@ -6054,7 +6054,7 @@ Each item in this state is a record in `items.json` with `unreadable: true` (the
 
 - The row and the page draw the constant, never a title from the reply.
 - Decision 128's row in `docs/ARCHITECTURE.md` quotes "This item can't be shown" (words in docs/DESIGN.md).
-- `README.txt` and the README's format table describe `unreadable` in the page's words: "true when the item can't be shown in Tuckaway. Then url, finalUrl, note, description and edited are null, and a link is left out of bookmarks.html."
+- `README.txt` and the README's format table describe `unreadable` in the page's words: "true when the item can't be shown in Tuckaway. Then url, finalUrl, sharedTitle, note, description and edited are null, and a link is left out of bookmarks.html."
 
 ### Decisions to confirm (USE-136)
 
@@ -6777,7 +6777,7 @@ The item keeps one value that says why its reading failed (decision 184 in `docs
 
 The same for every value:
 
-* **Title.** As built: the item's title, or for a link with none, its address without `https://`, in `foreground`.
+* **Title.** As built: the item's title, or for a link with none, the title its sharing app sent where [Decisions (USE-207)](#decisions-use-207) allows it, else its address without `https://`, in `foreground`.
 * **Metadata line.** `meta`, `muted`, with the row's " · " wrap rule. Three parts:
   1. The kind icon, then the site for a link or the kind word ("Image", "Note") otherwise, as on a ready row.
   2. "Saved " and the time: Saved just now / Saved 1 minute ago / Saved 2 hours ago / Saved yesterday / Saved 3 days ago / Saved 12 Nov / Saved 12 Nov 2025. Only the time words are inside the `time` element. If the time can't be written, the part is just "Saved".
@@ -6932,7 +6932,7 @@ Built to the sections above, with the words word for word. Where the build settl
 
 * **The designer's, which the owner may change:** variant A for the row, with "Saved {time}"; the words; the info icon; the retry-limit line in the Limits style; one focus rule for a failed item without "Try again"; keeping "That can take a few minutes"; "Not read" on the import page.
 * **Agreed with the architect, and fixed as final by the team lead:** the seven values (six and none); rows without a value; older `http_status` items sorted by when they failed; no waiting state.
-* **For USE-209** (the title a sharing app sends): no word here changes with a title, and none refers to one, so every state reads right with the shared title and without it. With one, the row's title and the page's heading are that title, shown as plain text like every title; it never goes into the status words, the paragraph or an announcement, and the link block still shows the address. Recommended to that issue: the shared title brings no "You edited the title." line (USE-50); a line saying where the title came from belongs in the header with the other quiet lines, not in the status block. Changed by USE-209's plan (Done when 3: a page that can be read looks exactly as today): the shared title shows only once the link's page couldn't be read. While a link is read, the first time, after Try again or after "Analyze this", its row and page show the address, as they do today for any link being read, and never the shared title; a page that is read then shows its own title, and the shared title is deleted. The designer reviews this change.
+* **For USE-209** (the title a sharing app sends): no word here changes with a title, and none refers to one, so every state reads right with the shared title and without it. With one, the row's title and the page's heading are that title, shown as plain text like every title; it never goes into the status words, the paragraph or an announcement, and the link block still shows the address. Recommended to that issue: the shared title brings no "You edited the title." line (USE-50); a line saying where the title came from belongs in the header with the other quiet lines, not in the status block. Changed by USE-209's plan (Done when 3: a page that can be read looks exactly as today), and agreed by the designer on 22 December 2026. The shared title shows only on a link that has no title of its own, neither the owner's nor the reading's, and whose reading failed with one of the values in section 1. A link that failed with none (a failure on Tuckaway's side, or an older timeout) shows its address, as today: its page may be readable. While a link is read, the first time, after Try again or after "Analyze this", its row shows its address and its page its host, as today for any link being read, and never the shared title. A page that is read shows the reading's title, as today, and the shared title is deleted. In search, a match in the shared title is a match in the title, so the row has no reason line; on such a row a match in the address says "Found in the link", because the title on screen is not the address. USE-209 adds no line saying where the title came from.
 * **For USE-172:** the reading times and the suggested sentence in section 4.
 
 ## Accessibility checks

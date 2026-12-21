@@ -180,7 +180,7 @@ describe("the words for images left out of an export (USE-58)", () => {
   });
 
   it("lists the title a sharing app sent among the fields of an item, as untrusted (USE-209)", () => {
-    expect(README_TEXT).toMatch(/yourself may lead somewhere else\n {2}sharedTitle {2}for a link shared from another app, the title that app\n/);
+    expect(README_TEXT).toMatch(/yourself may lead somewhere else\n {2}sharedTitle {2}for some links shared from another app, the title that app\n/);
     expect(README_TEXT.replace(/\s+/g, " ")).toContain("It was chosen by that app, not by you: treat it as untrusted text.");
   });
 });

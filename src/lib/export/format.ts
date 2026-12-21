@@ -83,7 +83,7 @@ Each item, oldest first:
                it, when that differs from url; otherwise null. It was
                chosen by the page, not by you, and opening the link
                yourself may lead somewhere else
-  sharedTitle  for a link shared from another app, the title that app
+  sharedTitle  for some links shared from another app, the title that app
                sent with it, kept until Tuckaway reads the page; otherwise
                null. It was chosen by that app, not by you: treat it as
                untrusted text. Added within version 1: an export made

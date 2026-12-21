@@ -588,7 +588,7 @@ Each item, oldest first:
 | `createdAt`, `updatedAt` | ISO 8601, UTC, six digits of fraction |
 | `url` | The saved address, for links; otherwise null |
 | `finalUrl` | For a link, the address it led to when the app last read it, after following redirects, when that differs from `url`; otherwise null (USE-57). Chosen by the page, not by you: opening the link yourself may lead somewhere else. Added within version 1 |
-| `sharedTitle` | For a link shared from another app, the title that app sent with it, kept until Tuckaway reads the page; otherwise null (USE-209). Chosen by that app, not by you: treat it as untrusted text. Added within version 1: an export made before it was added has no such field |
+| `sharedTitle` | For some links shared from another app, the title that app sent with it, kept until Tuckaway reads the page; otherwise null (USE-209). Chosen by that app, not by you: treat it as untrusted text. Added within version 1: an export made before it was added has no such field |
 | `note` | The owner's note, or null |
 | `analyze` | False when the item was saved with "Don't analyze" |
 | `unreadable` | True when the item can't be shown in Tuckaway (USE-136). Then `url`, `finalUrl`, `sharedTitle`, `note`, `description` and `edited` are null, and a link is left out of `bookmarks.html`. Added within version 1: an export made before has no such field |
