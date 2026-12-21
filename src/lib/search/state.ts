@@ -69,7 +69,12 @@ export type SearchAction =
   | { type: "refused"; slowDown: SlowDown }
   /** A minute's refusal is over: the text in the box is searched once more. */
   | { type: "resume" }
-  | { type: "clear" };
+  | { type: "clear" }
+  /**
+   * `count` of `results` are drawn: rows deleted in this visit leave the
+   * results without searching again (USE-214).
+   */
+  | { type: "drawn"; results: SearchItem[]; count: number };
 
 export function startSearch(owner: string): SearchState {
   return { owner, text: "", view: { kind: "recent" }, pending: null, searching: false, announcement: "", slowed: null };
@@ -105,8 +110,10 @@ function settled(query: string, outcome: SearchOutcome): { view: SearchView; say
   if (outcome.items.length === 0) return { view: { kind: "none", query }, say: "No matches" };
   const view: SearchView = { kind: "results", query, items: outcome.items, more: outcome.more };
   if (outcome.more) return { view, say: "Best 50 matches shown. More items matched." };
-  return { view, say: outcome.items.length === 1 ? "1 match" : `${outcome.items.length} matches` };
+  return { view, say: matches(outcome.items.length) };
 }
+
+const matches = (count: number) => (count === 1 ? "1 match" : `${count} matches`);
 
 export function searchReducer(now: SearchState, action: SearchAction): SearchState {
   switch (action.type) {
@@ -162,6 +169,13 @@ export function searchReducer(now: SearchState, action: SearchAction): SearchSta
     case "clear": {
       if (now.text === "" && now.view.kind === "recent" && now.pending === null) return now;
       return { ...now, text: "", view: { kind: "recent" }, pending: null, searching: false, announcement: announce(now.announcement, CLEARED) };
+    }
+    case "drawn": {
+      // What screen readers find holds the count the count line shows. The
+      // best 50 say no count, and results since replaced are not on screen.
+      if (now.view.kind !== "results" || now.view.items !== action.results || now.view.more) return now;
+      const say = action.count === 0 ? "No matches" : matches(action.count);
+      return say === now.announcement.trim() ? now : { ...now, announcement: say };
     }
   }
 }
@@ -226,7 +240,7 @@ export function retryFromButton(box: { focus(): void } | null, retry: () => void
 export function resultsLabel(view: SearchView): string | null {
   if (view.kind !== "results") return null;
   if (view.more) return "Best 50 matches";
-  return view.items.length === 1 ? "1 match" : `${view.items.length} matches`;
+  return matches(view.items.length);
 }
 
 /** Whether a search is in the box or on screen, so that "home" means "back to the list". */

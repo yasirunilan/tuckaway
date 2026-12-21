@@ -133,9 +133,10 @@ export function RowDeletes({ owner, backups, onAccountChanged, children }: RowDe
   const deleted = useRef(false);
 
   const setOpen = useCallback((id: string | null, slide: string | null) => {
-    if (live.current.open === id) return;
+    // A row let go after a short swipe was never open, and still slides back.
+    if (live.current.open === id && slide === null) return;
     live.current.open = id;
-    setOpened({ id, sliding: slide });
+    setOpened((now) => (now.id === id && now.sliding === slide ? now : { id, sliding: slide }));
   }, []);
 
   // A row slides only as it settles after a touch. After that, keyboard
@@ -347,8 +348,8 @@ function LiveRow({ rows, item, className, children }: { rows: Rows; item: ListIt
   /**
    * While a finger moves it, the Delete's leading edge follows the finger;
    * null hands it back to its classes. Set through the CSSOM: the content
-   * security policy refuses style attributes in the markup
-   * (src/lib/security/headers.ts).
+   * security policy refuses style attributes in the markup, and not this
+   * (src/lib/security/headers.ts, docs/ARCHITECTURE.md).
    */
   function follow(reveal: number | null, direction: Direction = "ltr") {
     const style = panel.current?.style;
@@ -487,7 +488,9 @@ function LiveRow({ rows, item, className, children }: { rows: Rows; item: ListIt
             "flex items-center justify-center",
             "touch:h-full touch:w-full touch:flex-col touch:gap-1 touch:bg-danger touch:px-4 touch:text-background touch:group-active/del:bg-[color-mix(in_srgb,var(--danger)_88%,var(--foreground))]",
             open ? "touch:translate-x-0" : "touch:translate-x-full touch:rtl:-translate-x-full",
-            sliding ? "touch:transition-[translate] touch:duration-150 touch:ease-out motion-reduce:transition-none" : "",
+            // Only while motion is welcome. A `motion-reduce:transition-none`
+            // beside them lost to them, as it came first in the built CSS.
+            sliding ? "touch:motion-safe:transition-[translate] touch:motion-safe:duration-150 touch:motion-safe:ease-out" : "",
             // Keyboard focus opens the row at once, with a ring inside the
             // red: the usual ring can't be seen on it.
             "touch:group-focus-visible/del:translate-x-0 touch:group-focus-visible/del:transition-none touch:group-focus-visible/del:outline-2 touch:group-focus-visible/del:-outline-offset-4 touch:group-focus-visible/del:outline-background",
@@ -499,13 +502,17 @@ function LiveRow({ rows, item, className, children }: { rows: Rows; item: ListIt
           </span>
         </span>
         <span className="sr-only">
-          Delete
+          {/* The word and its space are one text node, as "Remove" is on the
+              edit sheet. As two, the server's render puts a comment between
+              them, and Chrome leaves the space out of the name. */}
           {NAME_HAS_TITLE ? (
             <>
-              {" "}
+              {"Delete "}
               <bdi>{title}</bdi>
             </>
-          ) : null}
+          ) : (
+            "Delete"
+          )}
         </span>
       </button>
     </li>

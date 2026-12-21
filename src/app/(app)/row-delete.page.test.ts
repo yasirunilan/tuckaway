@@ -194,6 +194,11 @@ describe("a row's Delete, without swiping", () => {
     expect(button).toBe(deleteOf(A));
     for (const attribute of ["aria-label", "aria-labelledby", "aria-describedby", "title"]) expect(button.hasAttribute(attribute)).toBe(false);
     expect(button.querySelector("bdi")?.textContent).toBe("First made-up item");
+    // The word and its space are one text node. As two, the server's render
+    // puts a comment between them, and Chrome leaves the space out of the
+    // name (tests/built/row-delete.test.ts reads the name Chrome gives).
+    const name = button.querySelector(".sr-only")!;
+    expect([...name.childNodes].map((node) => (node.nodeType === Node.TEXT_NODE ? node.textContent : node.nodeName))).toEqual(["Delete ", "BDI"]);
     // The icon is hidden from screen readers.
     expect(button.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
   });
@@ -220,6 +225,23 @@ describe("a row's Delete, without swiping", () => {
     expect(document.activeElement).toBe(within(sheet).getByRole("button", { name: "Cancel" }));
     // The row stays open behind the scrim, so it is clear which row the sheet is about.
     expect(isOpen(A)).toBe(true);
+    expect(network.stub).not.toHaveBeenCalled();
+  });
+
+  it("closes the row, with focus on its Delete, when the browser closes the confirmation itself", async () => {
+    const user = userEvent.setup();
+    const network = heldFetch();
+    home([A, B]);
+    await user.click(deleteOf(B));
+    expect(isOpen(B)).toBe(true);
+    // As Chrome does when the dialog's cancel can't be stopped, or Back closes it.
+    await act(async () => {
+      document.querySelector("dialog")!.close();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(isOpen(B)).toBe(false);
+    expect(document.activeElement).toBe(deleteOf(B));
     expect(network.stub).not.toHaveBeenCalled();
   });
 
@@ -357,18 +379,26 @@ describe("after deleting from a row", () => {
   it("in search results, drops the count by one without searching again, then shows No matches with its heading focused", async () => {
     const user = userEvent.setup();
     const network = heldFetch();
+    // What a screen reader finds in the status regions.
+    const said = () => screen.getAllByRole("status").map((region) => region.textContent?.trim());
     home([A, B, C], { search: results([A, B]) });
-    expect(screen.getByText("2 matches")).toBeDefined();
+    // The count line.
+    expect(screen.getByRole("heading", { name: "2 matches" })).toBeDefined();
     await user.click(deleteOf(A));
     await user.click(screen.getByRole("button", { name: "Delete" }));
     await network.answer(reply({ result: "deleted", owner: OWNER }));
-    expect(screen.getByText("1 match")).toBeDefined();
+    expect(screen.getByRole("heading", { name: "1 match" })).toBeDefined();
+    // The search's status holds the same count, not the one before the delete.
+    expect(said()).toContain("1 match");
+    expect(said()).not.toContain("2 matches");
     expect(document.activeElement).toBe(linkTo(B));
     await user.click(deleteOf(B));
     await user.click(screen.getByRole("button", { name: "Delete" }));
     await network.answer(reply({ result: "deleted", owner: OWNER }));
     const none = screen.getByRole("heading", { name: "No matches" });
     expect(document.activeElement).toBe(none);
+    expect(said()).toContain("No matches");
+    expect(said()).not.toContain("1 match");
     expect(screen.getByText("Item deleted.", { selector: "span" })).toBeDefined();
     // Two deletes, and nothing else was asked of the server.
     expect(network.stub).toHaveBeenCalledTimes(2);
@@ -461,8 +491,8 @@ describe("the swipe, on a touch screen", () => {
     expect(isOpen(B)).toBe(true);
     expect(isOpen(A)).toBe(false);
     // At once: A's Delete does not slide out.
-    expect(panelOf(A).className).not.toContain("touch:transition-[translate]");
-    expect(panelOf(B).className).toContain("touch:transition-[translate] touch:duration-150 touch:ease-out");
+    expect(panelOf(A).className).not.toContain("transition-[translate]");
+    expect(panelOf(B).className).toContain("touch:motion-safe:transition-[translate] touch:motion-safe:duration-150 touch:motion-safe:ease-out");
   });
 
   it("only closes the open row on a tap on any row, the open one included, and opens nothing", () => {
@@ -529,11 +559,24 @@ describe("motion", () => {
     home([A]);
     swipe(rowOf(A), 80);
     const settling = panelOf(A).className;
-    expect(settling).toContain("touch:transition-[translate] touch:duration-150 touch:ease-out motion-reduce:transition-none");
+    // Only while motion is welcome: what Chrome draws with reduced motion is
+    // checked on the built app (tests/built/row-delete.test.ts).
+    expect(settling).toContain("touch:motion-safe:transition-[translate] touch:motion-safe:duration-150 touch:motion-safe:ease-out");
     expect(settling).toContain("touch:group-focus-visible/del:translate-x-0 touch:group-focus-visible/del:transition-none");
     // Once settled, nothing slides: keyboard focus opens and closes it at once.
     await wait(250);
-    expect(panelOf(A).className).not.toContain("touch:transition-[translate]");
+    expect(panelOf(A).className).not.toContain("transition-[translate]");
+  });
+
+  it("slides a row let go after a short swipe back closed, though it was never open", async () => {
+    home([A]);
+    swipe(rowOf(A), 30);
+    expect(isOpen(A)).toBe(false);
+    expect(followed(A)).toBe("");
+    expect(panelOf(A).className).toContain("touch:translate-x-full");
+    expect(panelOf(A).className).toContain("touch:motion-safe:transition-[translate]");
+    await wait(250);
+    expect(panelOf(A).className).not.toContain("transition-[translate]");
   });
 });
 

@@ -144,15 +144,19 @@ export function DeleteSheet({ item, owner, backups, open, onCancel, onDeleted, o
   });
 
   // Whether the sheet is open follows `open` and nothing else. Focus starts
-  // on "Cancel", and goes where the opener says when the sheet closes.
+  // on "Cancel", and goes where the opener says when the sheet closes, also
+  // when the browser closed the dialog before `open` turned false.
+  const showing = useRef(false);
   useEffect(() => {
     const element = dialog.current;
     if (!element) return;
     if (open && !element.open) {
       element.showModal();
+      showing.current = true;
       cancel.current?.focus();
-    } else if (!open && element.open) {
-      element.close();
+    } else if (!open && showing.current) {
+      showing.current = false;
+      if (element.open) element.close();
       closed.current();
     }
   }, [open]);
@@ -166,6 +170,8 @@ export function DeleteSheet({ item, owner, backups, open, onCancel, onDeleted, o
     const element = dialog.current;
     return () => {
       hidden.current = true;
+      // Closed with the page: nothing is said about it when the page is shown again.
+      showing.current = false;
       setProblem(null);
       element?.close();
     };

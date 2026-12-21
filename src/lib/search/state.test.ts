@@ -213,6 +213,34 @@ describe("when a search settles", () => {
     expect(out.text).toBe("pricing guide");
   });
 
+  it("holds the count the count line shows once rows are deleted in this visit, and still announces a search that ends with it", () => {
+    const shown = answered("pricing", page(4));
+    const results = shown.view.kind === "results" ? shown.view.items : [];
+    // Every row drawn: nothing changes.
+    expect(run(shown, { type: "drawn", results, count: 4 })).toBe(shown);
+    const three = run(shown, { type: "drawn", results, count: 3 });
+    expect(three.announcement).toBe("3 matches");
+    expect(three.view).toBe(shown.view);
+    expect(run(three, { type: "drawn", results, count: 1 }).announcement).toBe("1 match");
+    expect(run(three, { type: "drawn", results, count: 0 }).announcement).toBe("No matches");
+    // A search whose answer says the same words is a change, so it is read out.
+    const again = run(three, { type: "type", text: "pricing guide" }, { type: "start", query: "pricing guide" }, settle("pricing guide", page(3)));
+    expect(again.announcement).not.toBe(three.announcement);
+    expect(again.announcement.trim()).toBe("3 matches");
+  });
+
+  it("leaves the status alone for the best 50, for results no longer on screen, and with no results", () => {
+    const best = answered("pricing", page(50, true));
+    const bestItems = best.view.kind === "results" ? best.view.items : [];
+    expect(run(best, { type: "drawn", results: bestItems, count: 49 })).toBe(best);
+    const shown = answered("pricing", page(4));
+    const replaced = run(shown, { type: "type", text: "pricing guide" }, { type: "start", query: "pricing guide" }, settle("pricing guide", page(4)));
+    const old = shown.view.kind === "results" ? shown.view.items : [];
+    expect(run(replaced, { type: "drawn", results: old, count: 3 })).toBe(replaced);
+    const none = answered("qqq", page(0));
+    expect(run(none, { type: "drawn", results: [], count: 0 })).toBe(none);
+  });
+
   it("announces the same words again when two searches end the same way", () => {
     const first = answered("qqq", page(0));
     const second = run(first, { type: "type", text: "zzz" }, { type: "start", query: "zzz" }, settle("zzz", page(0)));

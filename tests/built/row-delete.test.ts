@@ -5,12 +5,15 @@ import { createUserWithData, deleteUser, parkQueuedJobs } from "../db/helpers";
 import { type Chrome, type ChromeTab, launchChrome } from "./chrome";
 import { startBuiltApp, type BuiltApp } from "./start-app";
 
-// A row's Delete on home, as Chrome draws it from the built app's own CSS
-// (USE-214). The page tests read its classes; this reads what they come to.
-// With a mouse or trackpad, as headless Chrome is, a Delete that Tab reaches
-// shows the 2px accent ring 2px outside it (docs/DESIGN.md, "The Delete with
-// a mouse or trackpad"). An `outline-none` on the button once took the ring's
-// style away while its classes still read right.
+// A row's Delete on home, as Chrome names it from the server's markup and
+// draws it from the built app's own CSS (USE-214). The page tests read the
+// classes, and markup drawn in the browser; this reads what Chrome makes of
+// them. Each once read right there while Chrome did something else:
+// - the name a screen reader is told, for a row the server drew;
+// - with a mouse or trackpad, as headless Chrome is, the 2px accent ring 2px
+//   outside a Delete that Tab reaches (docs/DESIGN.md, "The Delete with a
+//   mouse or trackpad");
+// - on a touch screen, a swiped row's slide, and none with "reduce motion".
 //
 // The server is this file's own, with the run's made-up main key, so the
 // account's items open. Needs `pnpm build`, the local stack, and Google
@@ -20,6 +23,27 @@ const local = inject("supabase");
 
 const SHOWS_TITLE = `document.body.innerText.includes(${JSON.stringify("row-delete title")})`;
 const ON_DELETE = `document.activeElement?.matches("[data-row-delete]") === true`;
+const MOUSE = `matchMedia("(hover: hover) and (pointer: fine)").matches`;
+
+/**
+ * Watches the first row from now on: whether it opens, whether its Delete
+ * takes the classes it settles with, and each transition that runs on it.
+ * Returns a point on the row to swipe from, clear of the screen's edges.
+ */
+const WATCH_FIRST_ROW = `(() => {
+  const row = document.querySelector("[data-swipe-row]");
+  const panel = row.querySelector("[data-row-delete] > span");
+  const watched = { open: false, settling: false, settled: false, slides: [] };
+  window.__row = watched;
+  new MutationObserver(() => {
+    if (row.hasAttribute("data-row-open")) watched.open = true;
+    if (panel.className.includes("transition-[translate]")) watched.settling = true;
+    else if (watched.settling) watched.settled = true;
+  }).observe(row, { attributes: true, subtree: true, attributeFilter: ["class", "data-row-open"] });
+  panel.addEventListener("transitionrun", (event) => watched.slides.push(event.propertyName));
+  const box = row.getBoundingClientRect();
+  return { x: Math.round(box.left + box.width * 0.6), y: Math.round(box.top + box.height / 2) };
+})()`;
 
 let app: BuiltApp;
 let user: SessionUser;
@@ -42,9 +66,14 @@ afterAll(async () => {
 });
 
 describe("a row's Delete in Chrome, with a mouse or trackpad", () => {
+  it("is named Delete, a space and the row's title, for a row the server drew", async () => {
+    await tab.open(`${app.base}/`, { until: SHOWS_TITLE });
+    expect(await tab.accessibleName(`document.querySelector("[data-row-delete]")`)).toBe("Delete row-delete title");
+  });
+
   it("shows the accent ring, 2px wide and 2px outside it, once Tab reaches it", async () => {
     await tab.open(`${app.base}/`, { until: SHOWS_TITLE });
-    expect(await tab.run(`matchMedia("(hover: hover) and (pointer: fine)").matches`), "headless Chrome is a mouse device").toBe(true);
+    expect(await tab.run(MOUSE), "headless Chrome is a mouse device").toBe(true);
     for (let presses = 0; presses < 40 && (await tab.run(ON_DELETE)) !== true; presses++) await tab.pressTab();
     expect(await tab.run(ON_DELETE), "Tab reached a row's Delete").toBe(true);
 
@@ -64,5 +93,26 @@ describe("a row's Delete in Chrome, with a mouse or trackpad", () => {
       };
     })()`);
     expect(drawn).toEqual({ keyboardFocus: true, shown: "1", ring: { style: "solid", width: "2px", offset: "2px", accent: true } });
+  });
+});
+
+describe("a row swiped open in Chrome, on a touch screen", () => {
+  it.each([
+    ["slides into place", false, ["translate"]],
+    ["settles at once with reduce motion", true, []],
+  ])("%s", async (_, reducedMotion, slides) => {
+    const phone = await chrome.newTab();
+    await phone.setCookies(app.base, user.jar);
+    await phone.emulate({ touch: true, reducedMotion });
+    await phone.open(`${app.base}/`, { until: SHOWS_TITLE });
+    expect(await phone.run(MOUSE), "a touch screen is the only pointer").toBe(false);
+    expect(await phone.run(`matchMedia("(prefers-reduced-motion: reduce)").matches`)).toBe(reducedMotion);
+
+    const from = (await phone.run(WATCH_FIRST_ROW)) as { x: number; y: number };
+    // Toward the row's start, past half of the Delete's 88px and short of all
+    // of it, so it moves on as it settles.
+    await phone.touch([0, 12, 30, 50].map((by) => ({ x: from.x - by, y: from.y })));
+    await phone.waitFor("window.__row.open && window.__row.settled", "the swiped row to open and settle");
+    expect(await phone.run("window.__row.slides")).toEqual(slides);
   });
 });
