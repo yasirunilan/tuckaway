@@ -596,6 +596,54 @@ describe("focus on home shown again by Back", () => {
     expect(document.activeElement).toBe(screen.getByRole("link", { name: "Settings" }));
   });
 
+  // An empty library shows a skeleton until its answer is in: the guide's
+  // link is not on screen when home is shown again.
+  describe("on a Back to an empty library from a link in its guide", () => {
+    const EMPTY = { initial: pageOf([]) };
+    const importLink = () => screen.queryByRole("link", { name: "Import screenshots" });
+
+    it.each([
+      ["", false],
+      [" under StrictMode, where home asks twice", true],
+    ])("waits on the heading, then goes back to the link once the guide is back%s", async (_how, strict) => {
+      const network = server(firstPage(pageOf([])), firstPage(pageOf([])), firstPage(pageOf([])));
+      let answered = 0;
+      const answerAll = async () => {
+        for (; answered < network.asked.length; answered += 1) await network.answer();
+      };
+      const view = render(page("visible", EMPTY, strict));
+      // Under StrictMode the first mount looks like home shown again, and asks too.
+      await answerAll();
+      expect(importLink()).not.toBeNull();
+      await awayAndBack(view, "/import", { link: "/import", props: EMPTY, strict });
+      expect(importLink()).toBeNull();
+      expect(document.activeElement).toBe(heading());
+      await answerAll();
+      expect(importLink()).not.toBeNull();
+      expect(document.activeElement).toBe(importLink());
+    });
+
+    it("stays on the heading when the answer brings rows instead of the guide", async () => {
+      const network = server(firstPage(pageOf([2, 1])));
+      const view = render(page("visible", EMPTY));
+      await awayAndBack(view, "/import", { link: "/import", props: EMPTY });
+      await network.answer();
+      expect(titles()).toEqual(["Item 2", "Item 1"]);
+      expect(document.activeElement).toBe(heading());
+    });
+
+    it("leaves focus where the person moved it while home asked", async () => {
+      const network = server(firstPage(pageOf([])));
+      const view = render(page("visible", EMPTY));
+      await awayAndBack(view, "/import", { link: "/import", props: EMPTY });
+      const settings = screen.getByRole("link", { name: "Settings" });
+      settings.focus();
+      await network.answer();
+      expect(importLink()).not.toBeNull();
+      expect(document.activeElement).toBe(settings);
+    });
+  });
+
   // Only home's answer moves it: "Show more" going with its last page
   // leaves the browser's place, so the next Tab carries on from there.
   it("is not moved to the heading when Show more goes with its last page", async () => {

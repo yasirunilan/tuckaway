@@ -9,55 +9,85 @@ import { type Chrome, type ChromeTab, launchChrome } from "./chrome";
 // 320px phone (USE-188; docs/DESIGN.md, "Focus when home is shown again"):
 // focus goes to the control that led away, the page stays where it was left,
 // and when home's answer takes away the row that has focus, focus moves to
-// the row that took its place. Never to the page itself. Needs `pnpm build`,
-// the local stack, and Google Chrome or Chromium (README, "Checks").
+// the row that took its place. On an empty library it goes back to the
+// guide's link, or to home's heading when rows have come in its place, which
+// a screen reader reads as the heading "Saved items". Never to the page
+// itself. Needs `pnpm build`, the local stack, and Google Chrome or Chromium
+// (README, "Checks").
 
 const APP = inject("builtApp");
 const NOTES = 12;
 
 let chrome: Chrome;
 let user: SessionUser;
+let empty: SessionUser;
+
+/** A note saved for `owner`, as from another device. */
+async function saveNote(owner: { id: string }, text: string) {
+  const { error } = await admin.from("items").insert(await sealedItem({ user_id: owner.id, kind: "note", user_note: text, skip_ai: true }));
+  if (error) throw new Error(`${text}: ${error.message}`);
+}
 
 beforeAll(async () => {
   const owner = await createUserWithData("home-return");
   // Enough rows for home to scroll.
-  for (let n = 1; n <= NOTES; n++) {
-    const { error } = await admin.from("items").insert(await sealedItem({ user_id: owner.id, kind: "note", user_note: `Made-up note ${n}`, skip_ai: true }));
-    if (error) throw new Error(`note ${n}: ${error.message}`);
-  }
-  await parkQueuedJobs(owner);
+  for (let n = 1; n <= NOTES; n++) await saveNote(owner, `Made-up note ${n}`);
+  // And an account with nothing saved, which home greets with its guide.
+  const nothing = await createUserWithData("home-return-empty");
+  const { error } = await admin.from("items").delete().eq("user_id", nothing.id);
+  if (error) throw new Error(`empty the library: ${error.message}`);
+  await parkQueuedJobs(owner, nothing);
   user = await signIn(owner, { secure: true });
+  empty = await signIn(nothing, { secure: true });
   chrome = await launchChrome();
 }, 90_000);
 
 afterAll(async () => {
   await chrome?.close();
-  if (user) await deleteUser(user);
+  for (const account of [user, empty]) if (account) await deleteUser(account);
 });
 
-/** A signed-in tab the size of a 320px phone, showing home with every row. */
-async function phoneHome(): Promise<ChromeTab> {
+/** A tab the size of a 320px phone, signed in as `who`, showing home once `until` holds. */
+async function phoneHome(who = user, until = `document.querySelectorAll("main li a").length >= ${NOTES}`): Promise<ChromeTab> {
   const tab = await chrome.newTab();
   await tab.send("Emulation.setDeviceMetricsOverride", { width: 320, height: 640, deviceScaleFactor: 1, mobile: true });
-  await tab.setCookies(APP, user.jar);
-  await tab.open(`${APP}/`, { until: `document.querySelectorAll("main li a").length >= ${NOTES}` });
+  await tab.setCookies(APP, who.jar);
+  await tab.open(`${APP}/`, { until });
   return tab;
 }
 
-const HOME_SHOWN = `location.pathname === "/" && [...document.querySelectorAll("main li a")].some((a) => a.checkVisibility())`;
+const HOME_SHOWN = `location.pathname === "/" && [...document.querySelectorAll('main li a[href^="/items/"]')].some((a) => a.checkVisibility())`;
+const GUIDE_SHOWN = `[...document.querySelectorAll('main a[href="/import"]')].some((a) => a.checkVisibility())`;
 
-/** The browser's Back, then home shown again, its answer taken and the focus placed. */
-async function back(tab: ChromeTab) {
+/** The browser's Back, then home shown again once `shown` holds, its answer taken and the focus placed. */
+async function back(tab: ChromeTab, shown = HOME_SHOWN) {
   await tab.run(`(history.back(), true)`);
-  await tab.waitFor(HOME_SHOWN, "home shown again");
+  await tab.waitFor(shown, "home shown again");
   await tab.run(`new Promise((done) => setTimeout(() => done(true), 1500))`);
+}
+
+/** Presses the guide's "Import screenshots" and waits for the import page. */
+async function toImport(tab: ChromeTab) {
+  await tab.run(`([...document.querySelectorAll('main a[href="/import"]')].find((a) => a.checkVisibility()).click(), true)`);
+  await tab.waitFor(`location.pathname === "/import" && [...document.querySelectorAll("h1")].some((h) => h.textContent.trim() === "Import screenshots" && h.checkVisibility())`, "the import page");
+}
+
+type AxNode = { role?: { value: string }; name?: { value: string }; properties?: { name: string; value: { value: unknown } }[] };
+
+/** What a screen reader is told of the element that has focus: its role, name, level and whether it is focused. */
+async function readOut(tab: ChromeTab) {
+  await tab.send("Accessibility.enable");
+  const { result } = await tab.send<{ result: { objectId?: string } }>("Runtime.evaluate", { expression: "document.activeElement" });
+  const { nodes } = await tab.send<{ nodes: AxNode[] }>("Accessibility.getPartialAXTree", { objectId: result.objectId, fetchRelatives: false });
+  const property = (name: string) => nodes[0]?.properties?.find((each) => each.name === name)?.value.value;
+  return { role: nodes[0]?.role?.value, name: nodes[0]?.name?.value, level: property("level"), focused: property("focused") };
 }
 
 // What has focus: the page itself, or where the element is and its address.
 const FOCUSED = `(() => {
   const element = document.activeElement;
   if (!element || element === document.body) return "the page itself";
-  const where = element.closest("header") ? "header" : element.closest("main li") ? "row" : element.closest("main") ? "main" : "elsewhere";
+  const where = element.closest("header") ? "header" : element.closest("main") ? "main" : "elsewhere";
   return where + " " + element.tagName.toLowerCase() + " " + (element.getAttribute("href") ?? element.textContent.trim());
 })()`;
 
@@ -81,5 +111,21 @@ it("moves focus to the row that took its place when home's answer no longer has 
   expect(error).toBeNull();
   await back(tab);
   expect(await tab.run(`!document.querySelector('main li a[href="${opened}"]')`)).toBe(true);
-  expect(await tab.run(FOCUSED)).toBe(`row a ${below}`);
+  expect(await tab.run(FOCUSED)).toBe(`main a ${below}`);
+});
+
+it("goes back to the guide's link on a Back to an empty library, once the guide is back", async () => {
+  const tab = await phoneHome(empty, GUIDE_SHOWN);
+  await toImport(tab);
+  await back(tab, GUIDE_SHOWN);
+  expect(await tab.run(FOCUSED)).toBe("main a /import");
+});
+
+it("puts focus on home's heading, read as such, when rows have come in place of the guide", async () => {
+  const tab = await phoneHome(empty, GUIDE_SHOWN);
+  await toImport(tab);
+  await saveNote(empty, "Made-up note saved elsewhere");
+  await back(tab);
+  expect(await tab.run(FOCUSED)).toBe("main h1 Saved items");
+  expect(await readOut(tab)).toEqual({ role: "heading", name: "Saved items", level: 1, focused: true });
 });

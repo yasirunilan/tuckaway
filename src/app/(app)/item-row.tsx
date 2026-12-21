@@ -118,15 +118,28 @@ function focusInPlaceOf(href: string, rows: readonly { id: string }[]) {
  * and never falls to the page itself. `answers` counts the answers taken.
  * Nothing else that takes a control away moves the focus: after "Show more"
  * goes with its last page, the next Tab carries on from where it was.
+ *
+ * An empty library shows a skeleton until its answer is in (`skeleton`), so
+ * a link in its guide is not on screen yet: focus waits on home's heading,
+ * and goes to that link once the guide is back, unless the person has moved
+ * it meanwhile. If the answer brings rows instead, it stays on the heading.
  */
-export function useReturnFocus(rows: readonly ListItem[] = [], answers = 0) {
-  const drawn = useRef({ rows, answers });
+export function useReturnFocus(rows: readonly ListItem[] = [], answers = 0, skeleton = false) {
+  const drawn = useRef({ rows, answers, skeleton });
   // What has focus on home, outside the add sheet. Only home is on screen while this listens.
   const focused = useRef<Element | null>(null);
+  // The control to go back to once the skeleton is gone.
+  const awaited = useRef<string | null>(null);
 
   useLayoutEffect(() => {
     const before = drawn.current;
-    drawn.current = { rows, answers };
+    drawn.current = { rows, answers, skeleton };
+    const href = awaited.current;
+    if (href !== null && !skeleton) {
+      awaited.current = null;
+      if (document.activeElement === onScreen(`main [${HOME_HEADING}]`) && !focusOn(linkTo(href))) focusInPlaceOf(href, rows);
+      return;
+    }
     const lost = focused.current;
     if (answers === before.answers || !lost || lost.isConnected) return;
     focused.current = null;
@@ -143,6 +156,7 @@ export function useReturnFocus(rows: readonly ListItem[] = [], answers = 0) {
     return () => {
       document.removeEventListener("focusin", onFocus);
       focused.current = null;
+      awaited.current = null;
     };
   }, []);
 
@@ -150,6 +164,11 @@ export function useReturnFocus(rows: readonly ListItem[] = [], answers = 0) {
     const timer = setTimeout(() => {
       const href = takeReturnFocus();
       if (!href || focusOn(linkTo(href))) return;
+      if (drawn.current.skeleton) {
+        awaited.current = href;
+        focusOn(onScreen(`main [${HOME_HEADING}]`));
+        return;
+      }
       focusInPlaceOf(href, drawn.current.rows);
     }, 0);
     return () => clearTimeout(timer);

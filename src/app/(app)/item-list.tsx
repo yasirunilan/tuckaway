@@ -294,7 +294,6 @@ function LoadedList({
   const items = useSeen(owner, loaded, older);
   // The answers taken as home was shown again: focus that one of them takes away moves at once (USE-188).
   const [answers, setAnswers] = useState(0);
-  useReturnFocus(loaded, answers);
   useClearDeletedOnLeave();
   // The invitation to the Play test (USE-174) keeps the links home was first
   // drawn with: home's data read again mid-visit does not take it away.
@@ -327,6 +326,10 @@ function LoadedList({
   }
   // Or in answer to this, when home is shown again.
   const asking = useFirstPageAgain(owner, serverNow, list, added, (page, saved, seen, opened) => takeFirstPage(page, "back", saved, seen, opened));
+  // Home shown again does not show the guide before the server has
+  // answered, unless the last item was deleted in this visit.
+  const skeleton = items.length === 0 && !importBacklog && asking && loaded.length === 0;
+  useReturnFocus(loaded, answers, skeleton);
   // The user's own pause and "off" only while something waits: with nothing
   // pending there is nothing paused to explain. AI credit that has run out,
   // and the whole app's pause (USE-100), are shown to every signed-in user,
@@ -371,9 +374,7 @@ function LoadedList({
 
   // An empty library has nothing to search, and no search box. Imported
   // images still waiting to be read are not nothing: they have their row.
-  // Home shown again does not show the guide before the server has
-  // answered, unless the last item was deleted in this visit.
-  if (items.length === 0 && !importBacklog) return asking && loaded.length === 0 ? <ListSkeleton /> : <EmptyState owner={owner} guide={guide} reviewAccount={reviewAccount} />;
+  if (items.length === 0 && !importBacklog) return skeleton ? <ListSkeleton /> : <EmptyState owner={owner} guide={guide} reviewAccount={reviewAccount} />;
 
   // The spacing of the design: 16px under the search box, 20px above
   // "Recent". The image allowance's notice comes first, because it explains
