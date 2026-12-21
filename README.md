@@ -1383,7 +1383,7 @@ A developer or QA runs this on made-up data before a change to the backup is mer
 8. Sign in again. The items, the picture, word search and search by meaning show what they showed before, and the content reads. Both deleted notes stay gone: saving either again under its id gets `409`. The old capture token gets `401`. In SQL, `select count(*) from auth.users` answers 1: the second account stays deleted.
 9. `pnpm exec supabase stop --no-backup`, and delete the folder, the drill's age key and the second key file.
 
-The developer ran this for USE-47 on 19 December 2026; the PR records what it showed. `BACKUP_FAKE_STORE_DIR` works only under `pnpm dev`, never in a build or on Vercel.
+The developer ran this for USE-47 on 19 December 2026, and with the second account and second backup for USE-178 on 22 December 2026; each PR records what it showed. `BACKUP_FAKE_STORE_DIR` works only under `pnpm dev`, never in a build or on Vercel.
 
 #### Replacing a backup key
 
