@@ -9,9 +9,11 @@ import { type Chrome, type ChromeTab, launchChrome } from "./chrome";
 // (USE-184; docs/DESIGN.md, "Save button"), in Chrome with the built app's
 // styles, on a 320px phone at 100% and 200% text, in light and dark:
 // - a row that is wholly on screen but under the button, reached with Tab, is
-//   scrolled clear of it; without the room the page keeps, Chrome leaves it
-//   under the button;
-// - scrolled to the end, the last row sits above the button;
+//   scrolled clear of it: its focus ring, drawn just inside the row, ends at
+//   least 12px above the button at 100% text and 28px at 200%. Without the
+//   room the page keeps, Chrome leaves it under the button;
+// - scrolled to the end, the last row sits above the button, with at least
+//   6rem below it;
 // - the room is the button's 3.5rem, its 1rem from the bottom and 1rem to
 //   spare, and there is none from 768px, where the button is hidden, nor once
 //   another page is shown.
@@ -23,9 +25,10 @@ const APP = inject("builtApp");
 const NOTES = 14;
 const THEMES = ["light", "dark"] as const;
 type Theme = (typeof THEMES)[number];
+// The root's text size, the room kept, and how far above the button a focused row's ring ends at least.
 const SIZES = [
-  [100, "88px"],
-  [200, "176px"],
+  [100, "88px", 12],
+  [200, "176px", 28],
 ] as const;
 
 let chrome: Chrome;
@@ -106,7 +109,7 @@ async function tabOntoCoveredRow(tab: ChromeTab): Promise<Clearance> {
 
 describe("on a 320px phone", () => {
   for (const theme of THEMES) {
-    for (const [percent, room] of SIZES) {
+    for (const [percent, room, clearance] of SIZES) {
       describe(`in ${theme}, at ${percent} per cent text`, () => {
         let tab: ChromeTab;
         beforeAll(async () => {
@@ -126,7 +129,7 @@ describe("on a 320px phone", () => {
           const result = await tabOntoCoveredRow(tab);
           expect(result.focused).toBe(true);
           expect(result.scrolled).toBe(true);
-          expect(result.clear, `the row ends ${-result.clear}px below the button's top`).toBeGreaterThanOrEqual(0);
+          expect(result.clear, `the row ends ${result.clear}px above the button's top`).toBeGreaterThanOrEqual(clearance);
         });
 
         it("leaves that row under the button without the room, so the room is what moves it", async () => {
@@ -140,13 +143,15 @@ describe("on a 320px phone", () => {
           }
         });
 
-        it("shows the last row above the button once the page is scrolled to its end", async () => {
+        it("shows the last row above the button once the page is scrolled to its end, with 6rem below it", async () => {
           const result = (await tab.run(`(() => { ${PARTS}
             scrollTo(document.documentElement.scrollHeight);
-            return { scrolled: scrollY > 0, clear: button().getBoundingClientRect().top - rowOf(links().at(-1)).bottom };
-          })()`)) as { scrolled: boolean; clear: number };
+            const last = rowOf(links().at(-1));
+            return { scrolled: scrollY > 0, clear: button().getBoundingClientRect().top - last.bottom, below: innerHeight - last.bottom };
+          })()`)) as { scrolled: boolean; clear: number; below: number };
           expect(result.scrolled).toBe(true);
-          expect(result.clear).toBeGreaterThanOrEqual(0);
+          expect(result.clear).toBeGreaterThan(0);
+          expect(result.below).toBeGreaterThanOrEqual((6 * 16 * percent) / 100);
         });
       });
     }
