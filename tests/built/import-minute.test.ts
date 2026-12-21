@@ -83,7 +83,7 @@ describe("the import's part of the minute on the built app", () => {
     // The same image, unmarked, as the add sheet sends it.
     const shared = randomUUID();
     expect((await send(app.base, `/api/capture/upload?id=${shared}`, PNG, { ...page, "content-type": "image/png" })).status).toBe(201);
-    expect((await send(app.base, "/api/capture", json({ kind: "image", id: shared, contentType: "image/png" }), { ...page, "content-type": "application/json" })).status).toBe(201);
+    expect((await send(app.base, "/api/capture", json({ kind: "image", id: shared, contentType: "image/png", skipAi: true }), { ...page, "content-type": "application/json" })).status).toBe(201);
     expect((await send(app.base, "/api/capture", json({ kind: "link", url: "https://example.com/during-the-import", skipAi: true }), { ...page, "content-type": "application/json" })).status).toBe(201);
     const token = generateToken();
     await sql`insert into public.capture_tokens (user_id, token_hash, label) values (${user.id}, ${hashToken(token)}, 'built minute')`;
