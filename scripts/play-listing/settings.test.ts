@@ -40,4 +40,8 @@ describe("localAddress", () => {
       expect(() => localAddress("APP", value), value).toThrow(/local stack only/);
     }
   });
+
+  it("reads localhost@evil.example as a user name on evil.example, and refuses it", () => {
+    expect(() => localAddress("APP", "http://localhost@evil.example")).toThrow("not http://evil.example: the screenshots are made from a local stack only");
+  });
 });

@@ -224,9 +224,15 @@ async function main() {
     await tab.run(blur);
     await shoot(tab, "6-settings");
 
-    // The end of Settings: the authenticator app, who is signed in, and Delete account.
-    await tab.run(`window.scrollTo(0, document.documentElement.scrollHeight)`);
-    await tab.waitFor(pageShows(`Signed in as ${ACCOUNT}`, "Delete account"), "the end of Settings");
+    // The end of Settings: the authenticator app, who is signed in, and Delete
+    // account. It starts with the "Authenticator app" line 8px below the top,
+    // and Delete account must show whole (the designer's review, 9bb8074a). The
+    // "Sign-in" label above that line doesn't fit as well.
+    const authenticatorLine = `[...document.querySelectorAll("p")].find((line) => line.textContent.trim() === "Authenticator app")`;
+    const deleteAccount = `[...document.querySelectorAll("a")].find((link) => link.textContent.trim() === "Delete account")`;
+    await tab.waitFor(`${pageShows(`Signed in as ${ACCOUNT}`)} && !!${authenticatorLine} && !!${deleteAccount}`, "the end of Settings");
+    await tab.run(`window.scrollTo(0, ${authenticatorLine}.getBoundingClientRect().top + scrollY - 8)`);
+    if (!(await tab.run(`${deleteAccount}.getBoundingClientRect().bottom <= innerHeight`))) throw new Error("Delete account doesn't show whole on screen 7.");
     await shoot(tab, "7-settings-account");
   } finally {
     await chrome.close();
