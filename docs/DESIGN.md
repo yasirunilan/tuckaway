@@ -7027,7 +7027,7 @@ The proxy draws the page, as the service worker draws its offline page (`public/
 * **It never checks by itself.** There is no countdown, no "Checking…" and nothing announced. "Try again" pressed too early shows the same page again. That is the only sign, as on the offline page.
 * **It clears nothing:** not the session's cookies, not the share inbox, not an import's record. The answer is `503`, with `Retry-After: 60`, `Cache-Control: private, no-store` and `X-Tuckaway-Busy: 1` (the plan, 1d).
 
-**At a share address** (`/share`, with any query). Stitch: Share - Tuckaway is busy.
+**At a share address** (`/share` with exactly one `id` of the share inbox's shape and no `missed`: the plan's addendum, 2). That is the address the service worker opens for each share it receives. Any other address gets the plain page above, a bare `/share` and the share target's `/share?missed=1` included. Stitch: Share - Tuckaway is busy.
 
 | Part | Spec |
 |---|---|
@@ -7035,7 +7035,7 @@ The proxy draws the page, as the service worker draws its offline page (`public/
 | Paragraph | In place of the plain one: What was shared is kept on this device for up to 10 minutes. Wait a minute, then try again. |
 | "Try again" and "Sign out" | As above |
 
-* **The address alone decides** (the plan, 1e). The page never reads, prunes or deletes the share, so it doesn't know whether one is held. "Up to" keeps the line true when there is none.
+* **The address alone decides** (the plan, 1e, and its addendum, 2). The page never reads, prunes or deletes the share, so it doesn't know whether one is held. "Up to" keeps the line true when there is none.
 * **There is no "What was shared" block.**
 * **"Try again" loads the share page, which asks before saving** ("Save this to Tuckaway?"), as it does after any reload (decision 187). So a share that arrives while Tuckaway is busy is saved with one more press, "Save". Nobody has to share or type it again.
 * **"Up to 10 minutes" is the share inbox's limit** (`MAX_AGE_MS` in `src/lib/share/inbox.ts`). If that changes, this sentence changes with it.
