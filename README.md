@@ -619,7 +619,7 @@ You need:
 - a Vercel account on the Hobby plan. Hobby is for personal, non-commercial use only;
 - a Supabase account with one project on the Free plan;
 - a domain of your own, where you can add DNS records, and an account with a mail provider, such as Resend's free plan (see "Sign-in emails");
-- on your computer: pnpm, on Node.js 22.13 or later, with this repository checked out and `pnpm install` run in it. That brings Node.js 26 and Supabase CLI 3.5 into the checkout (see "Running locally"); Docker is not needed for these steps.
+- on your computer: pnpm, on Node.js 22.13 or later, with this repository checked out and `pnpm install` run in it. That brings Node.js 26 and Supabase CLI 3.7 into the checkout (see "Running locally"); Docker is not needed for these steps.
 
 Do the steps in this order. Each one says what you should see. If you see something else, stop there.
 

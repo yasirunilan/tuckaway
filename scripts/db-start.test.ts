@@ -192,6 +192,57 @@ describe("the stack's network", () => {
     },
     SLOW,
   );
+
+  // QA (qa74, #193): the script decides what to remove from Docker's
+  // description, so a description of any other network stops it.
+  it(
+    "isn't touched, and nothing starts, when Docker describes another network",
+    () => {
+      const other = JSON.stringify([{ Name: "supabase_network_tuckaway", Id: "beef", Driver: "bridge", Options: {}, Containers: {}, Labels: {} }]);
+      const run = dbStart([answer(INSPECT, { stdout: other })]);
+      expect(run.status).toBe(1);
+      expect(run.calls).toEqual([INSPECT]);
+      expect(run.err).toContain(`Docker described another network than ${NETWORK}, so nothing was started.`);
+    },
+    SLOW,
+  );
+
+  it(
+    "isn't touched, and nothing starts, when Docker's description can't be read",
+    () => {
+      const run = dbStart([answer(INSPECT, { stdout: "Name: not JSON\n" })]);
+      expect(run.status).toBe(1);
+      expect(run.calls).toEqual([INSPECT]);
+      expect(run.err).toContain(`Docker's description of the network ${NETWORK} couldn't be read, so nothing was started.`);
+    },
+    SLOW,
+  );
+
+  it(
+    "isn't made again, and nothing starts, when Docker can't remove it",
+    () => {
+      const refused = "Error response from daemon: error while removing network: network supabase_network_tuckaway-qa9 has active endpoints\n";
+      const run = dbStart([existing({}), answer(REMOVE, { status: 1, stderr: refused })]);
+      expect(run.status).toBe(1);
+      expect(run.calls).toEqual([INSPECT, REMOVE]);
+      expect(run.err).toContain(
+        `Docker couldn't remove the network ${NETWORK}, which publishes ports on every network, so nothing was started: Error response from daemon: error while removing network`,
+      );
+    },
+    SLOW,
+  );
+
+  it(
+    "stops everything when Docker can't make it",
+    () => {
+      const full = "Error response from daemon: all predefined address pools have been fully subnetted\n";
+      const run = dbStart([missing, answer(CREATE, { status: 1, stderr: full })]);
+      expect(run.status).toBe(1);
+      expect(run.calls).toEqual([INSPECT, CREATE]);
+      expect(run.err).toContain(`Docker couldn't make the network ${NETWORK}, so nothing was started: ${full.trim()}`);
+    },
+    SLOW,
+  );
 });
 
 describe("the start", () => {
