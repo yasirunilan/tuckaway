@@ -114,16 +114,24 @@ export async function storeUpload(
   if (input.id !== undefined && (await ctx.idDeleted(id))) return { outcome: "conflict" };
 
   const path = imagePath(ctx.userId, id, input.contentType);
-  // Before the space is looked at: a file already uploaded for this id (an
-  // earlier try whose confirm was lost) is counted in the space used, and
-  // its confirm must still go through.
-  if (input.id !== undefined && (await ctx.fileInfo(path)) !== null) return { outcome: "upload_exists" };
+  // A file already stored for this id: an earlier try whose confirm was lost,
+  // or another upload of the id. Only an id the client chose can have one.
+  const found = async () => input.id !== undefined && (await ctx.fileInfo(path)) !== null;
+  // Before the space is looked at: such a file is counted in the space used,
+  // and its confirm must still go through.
+  if (await found()) return { outcome: "upload_exists" };
 
   // What storage will hold, and count against the account's space.
   const storedBytes = input.bytes.byteLength + SEALED_FILE_OVERHEAD;
   const full = async (): Promise<StoreResult | null> => {
     const space = await ctx.fileSpace();
-    return space !== null && !fitsInSpace(space, storedBytes) ? { outcome: "storage_full", limitBytes: space.max } : null;
+    if (space === null || fitsInSpace(space, storedBytes)) return null;
+    // The space may be full just because another upload of this id stored
+    // its file after the look above, as when a retry is sent while the first
+    // try is still being stored (USE-131). This upload would add nothing to
+    // that file, so it gets the look's answer, and the client confirms the
+    // item: the client takes storage_full as final.
+    return (await found()) ? { outcome: "upload_exists" } : { outcome: "storage_full", limitBytes: space.max };
   };
   // An image that cannot fit is not sent to storage at all.
   const refused = await full();
@@ -134,8 +142,8 @@ export async function storeUpload(
     stored = await ctx.storeFile(path, sealFile(key, id, input.bytes));
   } catch (error) {
     // Another upload of the account's can take the room between the look
-    // above and the bytes: storage's trigger then refuses them. Read again,
-    // that is space, not a fault.
+    // above and the bytes, and storage's trigger then refuses them. Read
+    // again, that is space, or this id's own file, not a fault.
     if (error instanceof CaptureBackendError) {
       const late = await full();
       if (late) return late;

@@ -9,6 +9,8 @@ import { NextRequest } from "next/server";
 import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, inject, it, vi } from "vitest";
 
+import { JPEG_SAMPLE, WEBP_LOSSLESS_SAMPLE } from "@/lib/worker/enrichers/image-samples";
+
 import { cookieHeader, PAGE_HEADERS, signIn, withJar, type SessionUser } from "./app-session";
 import { differentImages, expectOneStored, holdUploads } from "./held-uploads";
 import { admin, anon, createUserWithData, deleteUser, parkQueuedJobs, PNG, type TestUser } from "./helpers";
@@ -47,6 +49,8 @@ const SITE = `https://${HOST}`;
 const ROUTES = { "/api/capture": captureRoute, "/api/capture/upload": uploadRoute } as const;
 const UNAUTHORIZED = '401 {"error":"unauthorized","message":"Sign in first."}';
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
+/** A real image of each type the upload takes. */
+const IMAGES: Readonly<Record<string, Uint8Array>> = { "image/png": PNG, "image/jpeg": JPEG_SAMPLE, "image/webp": WEBP_LOSSLESS_SAMPLE };
 
 type Issued = { id: string; token: string };
 
@@ -327,6 +331,26 @@ describe("saving with a token", () => {
     );
     held.expectStorageDecided();
     await expectOneStored(a.id, id, images, replies);
+  });
+
+  // Threat 18, since USE-140: the upload checks the image itself before it
+  // is sealed, for a token's request as for a session's (capture.test.ts).
+  it.each([
+    ["HTML", "image/png", Buffer.from("<html><script>alert(1)</script>")],
+    ["an SVG", "image/png", Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>')],
+    ["a text file", "image/jpeg", Buffer.from("made-up notes, saved as a text file and renamed to end in .jpg")],
+    ["a PNG", "image/jpeg", PNG],
+    ["a JPEG", "image/webp", Buffer.from(JPEG_SAMPLE)],
+  ])("looks inside the file: %s sent as %s is refused with 415, and nothing is stored (USE-131)", async (_name, contentType, bytes) => {
+    const id = randomUUID();
+    const upload = (body: Uint8Array) => send("/api/capture/upload", null, { token: tokenA.token, query: `?id=${id}`, raw: body as BodyInit, headers: { "content-type": contentType } });
+    const refused = await upload(bytes);
+    expect(refused.status).toBe(415);
+    expect((await refused.json()).error).toBe("unsupported_file_type");
+    expect(await filesOf(a)).toEqual([a.filePath]);
+    // A real image of that type, at the same id, is stored.
+    expect((await upload(IMAGES[contentType])).status).toBe(201);
+    expect((await filesOf(a)).filter((file) => file.startsWith(`${a.id}/${id}.`))).toHaveLength(1);
   });
 
   it("refuses to confirm an upload that is missing or is not what was announced", async () => {

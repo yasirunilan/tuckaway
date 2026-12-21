@@ -81,6 +81,99 @@ export function holdUploads(deps: CaptureDeps, count: number) {
   };
 }
 
+/**
+ * Two uploads of one id in a fixed order, as a retry sent while the first
+ * try is still being stored (USE-131, QA's finding): the second gets past
+ * the route's look for the file before the first is stored, and with
+ * `gap: "space"` past its read of the account's space too. It goes on only
+ * once the first has been stored. Send both at once, the first through
+ * `first` and the second through `second`.
+ */
+export function repeatWhileStoring(deps: CaptureDeps, gap: "look" | "space") {
+  let reachedGap!: () => void;
+  const secondAtGap = new Promise<void>((resolve) => {
+    reachedGap = resolve;
+  });
+  let storedFirst!: () => void;
+  const firstStored = new Promise<void>((resolve) => {
+    storedFirst = resolve;
+  });
+  let waited = false;
+  let firstAnswer: StorageAnswer | undefined;
+
+  const firstDeps: CaptureDeps = {
+    ...deps,
+    async authenticate(request) {
+      const ctx = await deps.authenticate(request);
+      if (!ctx) return ctx;
+      return {
+        ...ctx,
+        // Stored only once the second has got that far.
+        async storeFile(path, sealed) {
+          await secondAtGap;
+          try {
+            firstAnswer = await ctx.storeFile(path, sealed);
+            return firstAnswer;
+          } finally {
+            storedFirst();
+          }
+        },
+      };
+    },
+  };
+  const secondDeps: CaptureDeps = {
+    ...deps,
+    async authenticate(request) {
+      const ctx = await deps.authenticate(request);
+      if (!ctx) return ctx;
+      // Once, at the gap: a later look or read goes straight on.
+      const wait = async () => {
+        if (waited) return;
+        waited = true;
+        reachedGap();
+        await firstStored;
+      };
+      return {
+        ...ctx,
+        async fileInfo(path) {
+          const found = await ctx.fileInfo(path);
+          if (gap === "look") await wait();
+          return found;
+        },
+        async fileSpace() {
+          const space = await ctx.fileSpace();
+          if (gap === "space") await wait();
+          return space;
+        },
+      };
+    },
+  };
+
+  return {
+    /** The first upload. One that ends without storing lets the second go on. */
+    async first(request: Request, handler: Handler): Promise<Response> {
+      try {
+        return await handler(request, firstDeps);
+      } finally {
+        storedFirst();
+      }
+    },
+    /** The second upload. One that ends before the gap lets the first go on. */
+    async second(request: Request, handler: Handler): Promise<Response> {
+      try {
+        return await handler(request, secondDeps);
+      } finally {
+        reachedGap();
+      }
+    },
+    /** The order was kept: the second waited at the gap, and storage stored the first. */
+    expectOrderKept() {
+      expect(waited).toBe(true);
+      expect(firstAnswer).toBe("stored");
+    },
+  };
+}
+
 /** `count` PNG images that differ, so the stored file shows whose bytes it holds. */
 export const differentImages = (count: number): Buffer[] => Array.from({ length: count }, (_unused, n) => Buffer.concat([PNG, Buffer.from(`copy ${n}`)]));
 
