@@ -2,33 +2,35 @@
 // docs/design/play-listing/README.md describes. It signs in to the made-up
 // account through the app's own sign-in page, saves the made-up items through
 // the app's own save endpoints, runs the app's own worker route, and
-// photographs six screens in a phone-sized window that acts as the installed
-// Android app: no address bar and no status bar.
+// photographs seven screens in a phone-sized window that acts as the
+// installed Android app: no address bar and no status bar.
 //
 //   node scripts/play-listing/make-screenshots.mjs
 //
-// It reads two settings from .env.local and nothing else, so no key of the
-// stack's comes into this process: CRON_SECRET, to run the worker route as the
-// schedule does, and AI_DESCRIBE_BASE_URL, where it starts the stand-in
-// describe server. It also needs PLAY_LISTING_MAIL_URL (the stack's mail
-// catcher, from `pnpm exec supabase status`), and the app built and started
-// on PLAY_LISTING_APP_URL (default http://127.0.0.1:3000) with the same
-// .env.local. Run it once per fresh stack: it saves the items every time.
+// From .env.local it picks out two settings and drops every other line before
+// parsing, so the stack's keys never become values here, and it makes no call
+// with them: CRON_SECRET, to run the worker route as the schedule does, and
+// AI_DESCRIBE_BASE_URL, where it starts the stand-in describe server. It also
+// needs PLAY_LISTING_MAIL_URL (the stack's mail catcher, from `pnpm exec
+// supabase status`), and the app built and started on PLAY_LISTING_APP_URL
+// (default http://127.0.0.1:3000) with the same .env.local. Both must be http
+// on 127.0.0.1 or localhost: it refuses any other address. Run it once per
+// fresh stack: it saves the items every time.
 
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { parseEnv } from "node:util";
 
 import { launchChrome } from "../../tests/built/chrome.ts";
 import { startDescribeStandIn } from "./describe-stand-in.mjs";
 import { ACCOUNT, ITEMS, SEARCH_WORD, TYPED_ADDRESS } from "./items.mjs";
+import { localAddress, pickSettings } from "./settings.mjs";
 
-const APP = (process.env.PLAY_LISTING_APP_URL ?? "http://127.0.0.1:3000").replace(/\/$/, "");
-const MAIL = process.env.PLAY_LISTING_MAIL_URL?.replace(/\/$/, "");
-const SETTINGS = parseEnv(readFileSync(path.join(process.cwd(), ".env.local"), "utf8"));
+const APP = localAddress("PLAY_LISTING_APP_URL", process.env.PLAY_LISTING_APP_URL ?? "http://127.0.0.1:3000");
+const MAIL = localAddress("PLAY_LISTING_MAIL_URL", need("PLAY_LISTING_MAIL_URL", process.env.PLAY_LISTING_MAIL_URL));
+const SETTINGS = pickSettings(readFileSync(path.join(process.cwd(), ".env.local"), "utf8"), ["CRON_SECRET", "AI_DESCRIBE_BASE_URL"]);
 const OUT = path.join(process.cwd(), "docs/design/play-listing/screenshots");
 // 360 × 640 CSS pixels at 3 device pixels each: 1,080 × 1,920, as Play takes.
 const PHONE = { width: 360, height: 640, deviceScaleFactor: 3, mobile: true };
@@ -165,7 +167,6 @@ async function shoot(tab, name) {
 }
 
 async function main() {
-  need("PLAY_LISTING_MAIL_URL", MAIL);
   const standIn = await startDescribeStandIn(need("AI_DESCRIBE_BASE_URL", SETTINGS.AI_DESCRIBE_BASE_URL));
   const chrome = await launchChrome();
   try {
@@ -202,7 +203,8 @@ async function main() {
 
     await tab.open(`${APP}/`, { until: pageShows(g.description.title) });
     await type(tab, "#search-box", SEARCH_WORD);
-    await tab.waitFor(`${pageShows(g.description.title)} && !${pageShows(a.description.title)}`, "the search's one result");
+    // G is found by its picture's text alone: the word is in neither its title, its summary nor its tags.
+    await tab.waitFor(`${pageShows(g.description.title, "Found in the text in the image")} && !${pageShows(a.description.title)}`, "the search's one result, found in the text in the image");
     await tab.run(`document.activeElement?.blur()`);
     await shoot(tab, "2-search");
 
@@ -221,6 +223,11 @@ async function main() {
     await tab.open(`${APP}/settings`, { until: pageShows("Don't analyze new items") });
     await tab.run(blur);
     await shoot(tab, "6-settings");
+
+    // The end of Settings: the authenticator app, who is signed in, and Delete account.
+    await tab.run(`window.scrollTo(0, document.documentElement.scrollHeight)`);
+    await tab.waitFor(pageShows(`Signed in as ${ACCOUNT}`, "Delete account"), "the end of Settings");
+    await shoot(tab, "7-settings-account");
   } finally {
     await chrome.close();
     await standIn.close();

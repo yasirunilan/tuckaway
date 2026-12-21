@@ -73,7 +73,7 @@ export const ITEMS = [
     picture: { width: 1080, height: 1350, lines: ["Community garden open day.", "Saturday, 10:00 to 16:00.", "Free seedlings."] },
     description: {
       title: "Community garden open day",
-      summary: "A poster for a community garden open day on Saturday from 10:00 to 16:00, with free seedlings.",
+      summary: "A poster for a community garden open day on Saturday, from 10:00 to 16:00.",
       itemType: "event",
       tags: ["events", "garden"],
     },
@@ -92,5 +92,5 @@ export const ITEMS = [
 /** C is never saved: screen 5 shows its address typed into the Add sheet. */
 export const TYPED_ADDRESS = "https://example.com/articles/sleep-and-memory";
 
-/** The word screen 2 searches for. It is only in G's picture. */
+/** The word screen 2 searches for. It is only in the text of G's picture, not in its description. */
 export const SEARCH_WORD = "seedlings";

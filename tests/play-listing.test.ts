@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
@@ -14,6 +15,15 @@ const SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const RGB = 2;
 const RGBA = 6;
 
+// The texts the owner approved word for word on 21 December 2026 (USE-215,
+// comment 13930369), pinned by their bytes. A change to either file needs the
+// owner's new word-for-word approval on USE-215 first; only then does its
+// hash here change with it.
+const APPROVED_SHA256: Record<string, string> = {
+  "short-description.txt": "9b889fc9aaf28050c26287460504a4bf02f8eb5d7b83e07d45dced5322d7727e",
+  "full-description.txt": "1532ee09927274fccbb916e6b477c45498ed942e3897ffc50b17b0922b94ca54",
+};
+
 const text = (name: string) => readFileSync(path.join(DIR, name), "utf8");
 const characters = (value: string) => [...value].length;
 
@@ -27,6 +37,12 @@ function readHeader(file: string): PngHeader {
 }
 
 describe("the Play listing's texts", () => {
+  it("are byte for byte the texts the owner approved", () => {
+    for (const [name, sha256] of Object.entries(APPROVED_SHA256)) {
+      expect(createHash("sha256").update(readFileSync(path.join(DIR, name))).digest("hex"), name).toBe(sha256);
+    }
+  });
+
   it("keeps the short description to one line of at most 80 characters", () => {
     const short = text("short-description.txt");
     expect(short.trim()).toBe(short);

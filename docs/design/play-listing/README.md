@@ -8,7 +8,7 @@ The texts and images for Tuckaway's main store listing in Google Play Console. T
 | `full-description.txt` | The full description, 2,622 characters (2,655 counting two per line break) | 4,000 characters |
 | `icon-512.png` | The app icon, 512 × 512, 32-bit PNG | 512 × 512, 32-bit PNG, up to 1 MB |
 | `feature-graphic-1024x500.png` | The feature graphic, 1,024 × 500, 24-bit PNG with no alpha | 1,024 × 500, JPEG or 24-bit PNG |
-| `screenshots/1-home.png` … `6-settings.png` | Six phone screenshots, 1,080 × 1,920, 24-bit PNG with no alpha | JPEG or 24-bit PNG; up to 8, and at least 4 of 1,080 px or more for Play to recommend the app |
+| `screenshots/1-home.png` … `7-settings-account.png` | Seven phone screenshots, 1,080 × 1,920, 24-bit PNG with no alpha | JPEG or 24-bit PNG; up to 8, and at least 4 of 1,080 px or more for Play to recommend the app |
 
 ## The texts
 
@@ -52,11 +52,12 @@ Each shows the app alone, as the installed Android app shows it: light theme, no
 | Screen | What it shows |
 |---|---|
 | 1, home | The search box and every kind of item, one still being read: D, G, A, E, B, F |
-| 2, search | "seedlings", a word found only in a picture's text: G |
+| 2, search | "seedlings", a word only in a picture's text, "Found in the text in the image": G |
 | 3, link page | A's title, address, summary and tags |
 | 4, picture page | G's picture and the text read from it |
 | 5, Add sheet | C's address typed in, with the "Don't analyze" switch and its helper |
 | 6, Settings | "Don't analyze new items", at the top of Settings |
+| 7, Settings, the end | The authenticator app, "Signed in as reader@example.com" and "Delete account" |
 
 ### What they're made from
 
@@ -70,6 +71,8 @@ They're made on a local stack, never the hosted one, by `scripts/play-listing/ma
 4. It waits until every title shows, running the app's own worker route as the schedule would.
 5. It saves D last, and photographs screens 1 and 5 first, while D is still being read.
 6. It photographs the other screens in a 360 × 640 window at 3 device pixels per pixel, and ImageMagick drops the alpha channel.
+
+The script refuses an app or mail address that isn't http on 127.0.0.1 or localhost.
 
 The descriptions don't come from an AI company. The app's describe setting points at `scripts/play-listing/describe-stand-in.mjs`, a stand-in server that the script starts on 127.0.0.1. It makes no outbound call. It answers each of the listing's items with the fixed title, summary, type, tags and picture text in `items.mjs`, and refuses anything else. It holds D's request open, so D shows "Reading this page…"; the worker gives up on it after a minute. Like the fetcher's fake web, it is something the app talks to, not code that calls a provider.
 
@@ -103,15 +106,15 @@ PLAY_LISTING_APP_URL=http://127.0.0.1:3215 PLAY_LISTING_MAIL_URL=<MAILPIT_URL> \
   node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/play-listing/make-screenshots.mjs
 ```
 
-The script reads only `CRON_SECRET` and `AI_DESCRIBE_BASE_URL` from `.env.local`. It saves the items every time it runs, so run it once per fresh stack. To run it again, use `pnpm db:stop --no-backup`, `pnpm db:start` and `pnpm owner:create reader@example.com`. The stack sends an address at most one email a minute. The app's log warns that the stand-in's model doesn't take a response format; that is expected.
+From `.env.local` the script picks out only `CRON_SECRET` and `AI_DESCRIBE_BASE_URL`, and drops every other line before parsing. So the stack's keys never become values in its process, and it makes no call with them. It saves the items every time it runs, so run it once per fresh stack. To run it again, use `pnpm db:stop --no-backup`, `pnpm db:start` and `pnpm owner:create reader@example.com`. The stack sends an address at most one email a minute. The app's log warns that the stand-in's model doesn't take a response format; that is expected.
 
 Afterwards, stop the app, run `pnpm db:stop --no-backup`, put `supabase/config.toml` back and delete `.env.local`.
 
 ### Differences from the designer's plan
 
 - **Addresses.** A, B and D are `https://example.com/?recipe=lemon-garlic-spaghetti`, `https://example.com/?guide=repot-a-houseplant` and `https://example.com/?article=learning-to-draw`, not the plan's paths. A save starts reading at once, example.com answers 404 for any path but its first page, and a page that answers 404 shows "Page couldn't be read". D's address shows on screen 1. C is never saved, so it keeps the plan's address.
-- **Summaries and types.** The plan gives titles and tags. The one-sentence summaries and the item types in `items.mjs` are made up for these screenshots.
+- **Summaries and types.** The plan gives titles and tags. The one-sentence summaries and the item types in `items.mjs` are made up for these screenshots. G's summary is the designer's wording from the screenshot review (comment 83635c7e). It leaves out "seedlings", so screen 2 finds G by its picture's text alone.
 - **Screen 4.** The picture and the text read from it don't fit on one screen. It is scrolled to show the picture's lower part, the summary, the tags and the text in the image. The poster's details sit low, so they still show.
-- **Screen 6.** The plan names "Don't analyze new items", Export, the authenticator app and Delete account. On a phone they span about 2,570 of the page's 2,743 CSS pixels, and a screen shows 640, so one screenshot can't show them all. Screen 6 shows the top of Settings.
-- **Screens 7 and 8.** Not made. 7, an import in progress, was optional. 8 needs a real share on an Android phone.
+- **Screen 6.** The plan names "Don't analyze new items", Export, the authenticator app and Delete account. On a phone they span about 2,570 of the page's 2,743 CSS pixels, and a screen shows 640, so one screenshot can't show them all. Screen 6 shows the top of Settings, and screen 7, added at the designer's review, shows its end: the authenticator app, who is signed in, and Delete account. Export, in the middle, is in neither.
+- **The plan's screens 7 and 8.** Not made. Its 7, an import in progress, was optional. Its 8 needs a real share on an Android phone.
 - **Times.** The item pages show when an item was saved, in the time zone of the computer that made them.
