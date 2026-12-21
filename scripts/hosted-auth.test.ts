@@ -7,10 +7,12 @@ import { inspect } from "node:util";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  ALLOWED_TAGS,
   apiError,
   buildPayload,
   CODE_LENGTH,
   CODE_MARKUP,
+  CODE_STYLE,
   expectedRedirect,
   main,
   OTP_PER_5_MINUTES, parseRef, parseToml, payloadProblems, readBack, readToken, TOKEN_REFRESH_PER_5_MINUTES, VERIFY_PER_5_MINUTES } from "./hosted-auth.mjs";
@@ -134,9 +136,109 @@ describe("the checks on a payload", () => {
     expect(problems.every((problem) => problem.startsWith("mailer_templates_magic_link_content"))).toBe(true);
   });
 
+  // Since USE-171 the link is also a tag outside the allowed set.
   it('refuses a link in a notice, in any case: <a HREF="x">', () => {
     const problems = payloadProblems({ ...good, mailer_templates_invite_content: '<p><a HREF="x">x</a></p>' });
-    expect(problems).toEqual(['mailer_templates_invite_content contains "href": no email may carry a link.']);
+    expect(problems).toEqual([
+      'mailer_templates_invite_content contains "href": no email may carry a link.',
+      "mailer_templates_invite_content holds a tag outside the allowed set: <p>, <strong> and the code's paragraph, each written as in today's templates.",
+    ]);
+  });
+
+  // USE-171: what an email may be made of, so that a template that skipped
+  // `pnpm check` can't load anything from another site, hold an address a
+  // mail app makes a link, or fail to render, which sends no email at all.
+  // Each case fails if its check is taken out. Every message names the
+  // template, never its body.
+  describe("on the markup (USE-171)", () => {
+    const key = "mailer_templates_invite_content";
+    const inNotice = (html: string) => payloadProblems({ ...good, [key]: html });
+    const tag = `${key} holds a tag outside the allowed set: <p>, <strong> and the code's paragraph, each written as in today's templates.`;
+    const attribute = `${key} holds an attribute outside the allowed set: the code paragraph's style, exactly as designed, is the only one.`;
+    const open = `${key} leaves a tag or an attribute's quote open, so the sign-in service could not render it and would send no email.`;
+    const reference = `${key} holds a character reference other than the code's &zwnj;, which could spell out what the other checks look for.`;
+    const address = `${key} holds text that looks like a web address or domain name, which a mail app may make a link.`;
+
+    it("allows exactly the tags today's templates use", () => {
+      const contents = Object.entries(good).filter(([name]) => name.endsWith("_content"));
+      expect(contents).toHaveLength(10);
+      const used = new Set(contents.flatMap(([, html]) => String(html).match(/<[^>]*>/g) ?? []));
+      expect([...used].sort()).toEqual([...ALLOWED_TAGS].sort());
+    });
+
+    it.each([
+      ["an image from another site", '<p>Hello</p>\n<img src="//tracker.example/p.png">\n'],
+      ["a form that sends to another site", '<form action="//forms.example/collect">\n<p>Hello</p>\n</form>\n'],
+      ["a link with no marker in it", "<p><a>Hello</a></p>\n"],
+      ["a tag in capitals", "<P>Hello</P>\n"],
+      ["a comment", "<p>Hello<!-- x --></p>\n"],
+      ["a lone angle bracket", "<p>1 < 2</p>\n"],
+    ])("refuses %s", (_, html) => {
+      expect(inNotice(html)).toEqual([tag]);
+    });
+
+    it.each([
+      ["an image as a paragraph's background", '<p background="//tracker.example/p.png">Hello</p>\n'],
+      ["a style that loads an image", '<p style="background: url(//tracker.example/p.png)">Hello</p>\n'],
+      ["the code's style on bold", `<p><strong style="${CODE_STYLE}">Hello</strong></p>\n`],
+      ["a title", '<p title="Hello">Hello</p>\n'],
+    ])("refuses %s", (_, html) => {
+      expect(inNotice(html)).toEqual([attribute]);
+    });
+
+    it.each([
+      ["an attribute's quote", '<p>Hello</p>\n<p title="'],
+      ["a tag", "<p>Hello</p>\n<p"],
+      ["a quote that runs to the end", '<p title="Hello>Hello</p>\n'],
+    ])("refuses %s left open", (_, html) => {
+      expect(inNotice(html)).toEqual([open]);
+    });
+
+    it.each([
+      ["a dot by its number", "evil&#46;example"],
+      ["a dot by its name", "evil&period;example"],
+      ["a letter by its number in hex", "&#x68;ttps"],
+      ["an ampersand by its name", "Q&amp;A"],
+      ["the separator in capitals", "&ZWNJ;"],
+    ])("refuses %s", (_, text) => {
+      expect(inNotice(`<p>${text}</p>\n`)).toEqual([reference]);
+    });
+
+    it.each([
+      ["a domain name", "evil.example.com"],
+      ["a host in capitals", "WWW.example.org"],
+      ["an email address", "Write to help@evil.example"],
+      ["a name that ends in a digit", "tracker9.example"],
+      ["a name split by the code's separator", "evil&zwnj;.example"],
+      ["a name split by an invisible space", "evil​.example"],
+      ["a name split by bold", "evil<strong>.</strong>example"],
+      ["a name with a full-width dot", "evil．example"],
+    ])("refuses %s as text", (_, text) => {
+      expect(inNotice(`<p>${text}</p>\n`)).toEqual([address]);
+    });
+
+    it.each([
+      ["a sentence's end", "It was sent. A new code replaces it."],
+      ["a number", "Wait 1.5 minutes."],
+      ["a version", "Version 2.0 is out."],
+      ["two paragraphs side by side", "Done.</p><p>Next"],
+      ["bold after a sentence", "Done.<strong> Next</strong>"],
+      ["an ampersand that starts no reference, and the code's separator", "Questions & answers&zwnj;"],
+    ])("accepts %s", (_, text) => {
+      expect(inNotice(`<p>${text}</p>\n`)).toEqual([]);
+    });
+
+    it.each([
+      '<p>Hello</p>\n<img src="//do-not-print-me.example/p.png">\n',
+      '<p background="do-not-print-me">Hello</p>\n',
+      '<p title="do-not-print-me',
+      "<p>&do-not-print-me;</p>\n",
+      "<p>do-not-print-me.example</p>\n",
+    ])("never quotes the template in what it reports: %s", (html) => {
+      const problems = inNotice(html);
+      expect(problems).not.toEqual([]);
+      expect(problems.join("\n")).not.toContain("do-not-print-me");
+    });
   });
 
   // USE-170, threat 243: the code emails hold the code's markup exactly, once,
