@@ -455,8 +455,13 @@ describe("after deleting from a row", () => {
     await user.click(deleteOf(A));
     await user.click(screen.getByRole("button", { name: "Delete" }));
     expect(await heard(() => network.release(reply({ result: "deleted", owner: OWNER })))).toEqual([`focus: ${itemPath(B.id)}`, "Item deleted."]);
-    // The last match: the focused heading says "No matches", and only it does.
-    await user.click(deleteOf(B));
+  });
+
+  it("in search results, is heard as the focused No matches heading and then Item deleted. when the last match goes, and No matches only once", async () => {
+    const user = userEvent.setup();
+    const network = heldFetch();
+    home([A, B, C], { search: { ...results([A]), announcement: "1 match" } });
+    await user.click(deleteOf(A));
     await user.click(screen.getByRole("button", { name: "Delete" }));
     expect(await heard(() => network.release(reply({ result: "deleted", owner: OWNER })))).toEqual(["focus: No matches", "Item deleted."]);
   });
