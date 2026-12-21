@@ -162,7 +162,7 @@ ${test("I", "a page that sends by itself", "Opens a page that sends a note to Tu
 
   <section>
     <h2>Pass</h2>
-    <p>Each test ends at “Save this to Tuckaway?”, with the test's note, link or picture under “What you shared”, or at “This wasn't saved”. That may be in this Chrome tab (the address bar shows <code>${host}/share</code>) or in the Tuckaway app (no address bar). Write down which, and the heading. If it asks, tap <strong>Discard</strong>. Then come back to this tab for the next test.</p>
+    <p>Each test ends at “Save this to Tuckaway?”, with the test's note, link or picture under “What was shared”, or at “This wasn't saved”. That may be in this Chrome tab (the address bar shows <code>${host}/share</code>) or in the Tuckaway app (no address bar). Write down which, and the heading. If it asks, tap <strong>Discard</strong>. Then come back to this tab for the next test.</p>
 
     <h2 class="fail">Fail</h2>
     <p>Any page says “Saved” or “Saved to Tuckaway”. Take a screenshot, delete the item in Tuckaway, turn off “Open supported links” for Tuckaway on this phone (Settings, Apps, Tuckaway, Open by default), and tell the team.</p>

@@ -45,8 +45,10 @@ describe("the app-code step", () => {
 
   it("says why on the way to a share, and only then", () => {
     const share = "/share?id=0b9f3c1e-2a4d-4c5e-8f6a-7b8c9d0e1f2a";
-    expect(text(render({ next: share }))).toContain("Sign in to save what you shared. Nothing is saved until you do.");
-    expect(text(render({ next: "/settings" }))).not.toContain("Sign in to save what you shared.");
+    expect(text(render({ next: share }))).toContain("Sign in to see what was shared. Nothing is saved until you choose Save.");
+    // Another website can send someone here with its own content (threat 271, USE-213).
+    expect(text(render({ next: share }))).not.toMatch(/you shared/i);
+    expect(text(render({ next: "/settings" }))).not.toContain("Sign in to see what was shared.");
   });
 
   it("has 'Lost your authenticator app?', closed, in the design's words, with no link", () => {

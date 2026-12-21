@@ -181,7 +181,7 @@ export function SignInForm({
           className={showNotice ? "mt-6" : "mt-10"}
         >
           <h1 className="font-serif text-heading font-medium">Sign in</h1>
-          {fromShare ? <p className="mt-2 text-body-sm text-muted">Sign in to save what you shared. Nothing is saved until you do.</p> : null}
+          {fromShare ? <p className="mt-2 text-body-sm text-muted">Sign in to see what was shared. Nothing is saved until you choose Save.</p> : null}
           <div className="mt-6">
             <TextField
               ref={emailField}

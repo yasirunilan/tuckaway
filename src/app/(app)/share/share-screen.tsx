@@ -277,7 +277,7 @@ function Body({ phase, shared, preview, skipAiByDefault, heading, onSave, onDisc
         <>
           <Status icon={<ShareIcon size={20} />}>Not saved yet</Status>
           {title("Save this to Tuckaway?")}
-          <Paragraph>Check that this is what you meant to save. Nothing is saved until you choose Save.</Paragraph>
+          <Paragraph>Nothing is saved until you choose Save. If you didn&apos;t share this, choose Discard.</Paragraph>
           {shared ? <SharedBlock shared={shared} preview={preview} checking /> : null}
           <PrivacyBefore skipAiByDefault={skipAiByDefault} />
           <Button variant="primary" className="mt-6" onClick={onSave}>
@@ -369,7 +369,7 @@ function Paragraph({ children }: { children: string }) {
 }
 
 /**
- * "What you shared": the plain text, or the phone's own preview of the
+ * "What was shared": the plain text, or the phone's own preview of the
  * picture. `preview` is the file's address while the page is shown; it is
  * made before the page is painted, so the picture is never drawn without one.
  */
@@ -421,7 +421,7 @@ function SharedBlock({ shared, preview, checking = false }: { shared: Shared; pr
   return (
     <section aria-labelledby="shared-label" className="mt-6 border-y border-border py-3">
       <h2 id="shared-label" className="mb-2 text-caps font-medium tracking-[0.06em] text-muted uppercase">
-        What you shared
+        What was shared
       </h2>
       {content}
     </section>
