@@ -946,13 +946,19 @@ The top bar's only action on a phone is a text button, "Settings", in `muted`. I
 | Empty | The guide: see [First screen: ways to save (USE-107)](#first-screen-ways-to-save-use-107). No section label and no search box. |
 | Loaded | Stitch: Home - Loaded. Newest first |
 | More to load | An outlined "Show more" button, full width, 16px below the last row |
-| Loading more | The button reads "Loading…" and is a **Busy button** ([Components](#components)): it keeps focus, and a press sends nothing |
+| Loading more | The button reads "Loading…" and is a **Busy button** ([Components](#components)): it keeps focus, and a press sends nothing. After a failure it doesn't move either: see below |
 | No more | No button and no message |
 | Could not load | In place of the list: heading "Couldn't load your items", paragraph "Check your connection and try again.", outlined button "Try again". If items were saved in this visit, they are listed first under the section label "Saved in this visit", and the error block follows 40px below the last row. The search box stays above all of it |
 | Could not load more | Rows stay. Below them, error icon and "Couldn't load more." in `danger`, then the "Show more" button reading "Try again" |
 | Signed out while loading more | Rows stay. Below them, error icon and "You've been signed out. Sign in again to see more." in `danger`, then a text button "Sign in again" in place of "Show more" |
 | The tab is out of date | The browser has become signed in to another account in another tab, and this tab pressed "Show more" or saved. The notice replaces everything below the top bar (a search box, when there is one, goes too): heading "This tab is out of date", paragraph "You're signed in to a different account now. Reload to see that account's items.", outlined button "Reload". All item data held in the page is dropped and no rows of either account are shown. Copy reviewed by the designer |
 | Offline | Not part of USE-18. A later issue adds a line under the top bar |
+
+**"Try again" after a failure** (USE-239). A line shows above the button after a failed press, such as "Couldn't load more." or the minute's line ([Limits](#limits-use-100-use-101-use-102-use-116-use-189), section 0), and the button reads "Try again". When it is pressed:
+
+* **Nothing moves while it loads.** The line's words go, but its space stays at the height it had, with the gap below it. The button, now "Loading…", stays exactly where it was, at 320px with 200% text too. Nothing in that space is shown or read.
+* **The answer shows in that space.** A line that comes back is put in afresh, so a screen reader says it as it does today, even when its words are the same. If the answer needs more or less room than the line before it, what is below moves then, once. New rows show above, as today, and the day's line and the signed-out message take the button's place, as today.
+* **Until now** the line went at the press, so the button moved up under the finger: by 32px at 320px, and by 102px with 200% text. After the minute's line, by 51px and 181px.
 
 "Show more" is a button, not automatic loading on scroll, so the page never moves on its own and the end of the list can be reached.
 
