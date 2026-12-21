@@ -43,12 +43,15 @@ const net = {
   calls: [] as Call[],
   token: TOKEN_ANSWERS.limited as () => Response,
   state: "live" as string,
+  // Runs as the database is asked for the session's state.
+  asked: () => {},
 };
 
 beforeEach(() => {
   net.calls = [];
   net.token = TOKEN_ANSWERS.limited;
   net.state = "live";
+  net.asked = () => {};
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
     const method = (init?.method ?? "GET").toUpperCase();
@@ -56,7 +59,10 @@ beforeEach(() => {
     if (url.origin !== SUPABASE) throw new Error(`unexpected call to ${url.origin}`);
     if (url.pathname === "/auth/v1/token") return net.token();
     if (url.pathname === "/auth/v1/user") return json(200, USER);
-    if (url.pathname === "/rest/v1/rpc/session_state") return json(200, net.state);
+    if (url.pathname === "/rest/v1/rpc/session_state") {
+      net.asked();
+      return json(200, net.state);
+    }
     if (url.pathname === "/auth/v1/logout") return new Response(null, { status: 204 });
     throw new Error(`unexpected call to ${url.pathname}`);
   });
@@ -294,6 +300,34 @@ describe("the controls", () => {
     expect(passedCookies(passedOn)).toBe("other=kept");
     expect(setCookies(passedOn).some((line) => line.startsWith(`${SESSION_COOKIE}=;`))).toBe(true);
     expect(setCookies(passedOn).some((line) => line.startsWith("tuckaway-session-ended=1"))).toBe(true);
+  });
+
+  // qa206s's round 2 note 2 on #201: the token runs out between the refusal
+  // and the database's answer, and the library's sign-out then ends on the
+  // refusal it keeps, removing nothing. Nothing is kept for an ended session.
+  it("clears a session the database says has ended when its token ran out after the refusal inside its last 90 seconds", async () => {
+    vi.useFakeTimers({ now: Date.parse("2026-12-22T00:00:00Z"), toFake: ["Date"] });
+    net.state = "ended";
+    net.asked = () => vi.setSystemTime(Date.now() + 2000);
+    for (const [path, extra] of [["/settings", ""], ["/sign-in", "; other=kept"]] as const) {
+      vi.setSystemTime(Date.parse("2026-12-22T00:00:00Z"));
+      const response = await proxy(ask(path, { cookie: `${cookieOf(session(nowSeconds() + 1))}${extra}` }));
+      expect(setCookies(response).some((line) => line.startsWith(`${SESSION_COOKIE}=;`)), path).toBe(true);
+      expect(setCookies(response).some((line) => line.startsWith("tuckaway-session-ended=1")), path).toBe(true);
+      if (path === "/settings") expect(response.headers.get("location")).toBe("https://tuckaway.example/sign-in?next=%2Fsettings");
+      // On the request too: a public page passed on doesn't see the session.
+      else expect(passedCookies(response)).toBe("other=kept");
+    }
+  });
+
+  // qa206s's round 2 note 3 on #201: a hand-made cookie whose expiry isn't a
+  // whole number, which the watch can't read, on an ended session.
+  it("clears a session the database says has ended when its stored expiry isn't a whole number", async () => {
+    net.state = "ended";
+    const response = await proxy(ask("/settings", { cookie: cookieOf(session(nowSeconds() + 30.5)) }));
+    expect(response.status).toBe(307);
+    expect(setCookies(response).some((line) => line.startsWith(`${SESSION_COOKIE}=;`))).toBe(true);
+    expect(setCookies(response).some((line) => line.startsWith("tuckaway-session-ended=1"))).toBe(true);
   });
 
   // arch194's review of the filter (587e2078): the hold is let go inside the

@@ -80,8 +80,9 @@ export async function proxy(request: NextRequest) {
         // library removes the stored session. The refresh was refused, not
         // the session: the cookies stay, on the browser and on the request,
         // and the request is answered "busy" below (USE-162, threat 253). A
-        // refusal inside the token's last 90 seconds holds nothing back, so
-        // the sign-out below for an ended session still clears the cookies.
+        // refusal inside the token's last 90 seconds holds nothing back while
+        // the token works, and the sign-out below for an ended session
+        // clears its cookies itself.
         if (watch.holding()) return;
         for (const cookie of cookiesToSet) {
           // The page rendered after this proxy must see the new session too,
@@ -130,14 +131,22 @@ export async function proxy(request: NextRequest) {
       // signed out from here on: this browser's session cookies are cleared,
       // on the reply and on the request, so no page or endpoint behind this
       // proxy sees them. That holds after a refresh refused inside the
-      // token's last 90 seconds too: the cookie writer holds nothing back
-      // once the request is signed in.
+      // token's last 90 seconds too.
       ended = true;
       try {
         // "local": the service has nothing left to end. Never without a scope.
         await supabase.auth.signOut({ scope: "local" });
       } catch {
         // The cookies stay; the next request is turned away the same way.
+      }
+      // The library can leave the session in place here: when the token ran
+      // out after its refresh was refused, its sign-out ends on the refusal
+      // it keeps, and a stored expiry the watch can't read keeps the hold.
+      // The database says the session has ended, so its cookies go anyway.
+      for (const { name } of request.cookies.getAll()) {
+        if (!isSessionCookie(name)) continue;
+        request.cookies.delete(name);
+        if (!refreshed.some((cookie) => cookie.name === name)) refreshed.push({ name, value: "", options: { path: "/", maxAge: 0, httpOnly: true, sameSite: "lax", secure: cookieOptions.secure === true } });
       }
     } else {
       // A session that has given only the email code, on an account with an
