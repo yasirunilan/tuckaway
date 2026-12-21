@@ -209,10 +209,11 @@ describe("the checks on a payload", () => {
       ["a host in capitals", "WWW.example.org"],
       ["an email address", "Write to help@evil.example"],
       ["a name that ends in a digit", "tracker9.example"],
+      ["a name that ends in an accent no letter takes in", "q\u0301.example"],
       ["a name split by the code's separator", "evil&zwnj;.example"],
-      ["a name split by an invisible space", "evil​.example"],
+      ["a name split by an invisible space", "evil\u200b.example"],
       ["a name split by bold", "evil<strong>.</strong>example"],
-      ["a name with a full-width dot", "evil．example"],
+      ["a name with a full-width dot", "evil\uff0eexample"],
     ])("refuses %s as text", (_, text) => {
       expect(inNotice(`<p>${text}</p>\n`)).toEqual([address]);
     });
