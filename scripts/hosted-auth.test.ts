@@ -158,6 +158,8 @@ describe("the checks on a payload", () => {
     const open = `${key} leaves a tag or an attribute's quote open, so the sign-in service could not render it and would send no email.`;
     const reference = `${key} holds a character reference other than the code's &zwnj;, which could spell out what the other checks look for.`;
     const address = `${key} holds text that looks like a web address or domain name, which a mail app may make a link.`;
+    const contains = (marker: string) => `${key} contains "${marker}": no email may carry a link.`;
+    const shows = (marker: string) => `${key} holds "${marker}" in the text a mail app shows: no email may carry a link.`;
 
     it("allows exactly the tags today's templates use", () => {
       const contents = Object.entries(good).filter(([name]) => name.endsWith("_content"));
@@ -214,14 +216,32 @@ describe("the checks on a payload", () => {
       ["a name split by an invisible space", "evil\u200b.example"],
       ["a name split by bold", "evil<strong>.</strong>example"],
       ["a name with a full-width dot", "evil\uff0eexample"],
+      ["a name with a variation selector after the dot", "evil.\ufe0fexample"],
+      ["a name with the combining grapheme joiner after the dot", "evil.\u034fexample"],
+      ["a name whose last part is invisible letters", "evil.\u3164\u3164 now"],
+      ["an address of numbers", "Write to 203.0.113.7/help for help."],
+      ["an address of numbers in full-width digits", "\uff12\uff10\uff13.0.113.7"],
     ])("refuses %s as text", (_, text) => {
       expect(inNotice(`<p>${text}</p>\n`)).toEqual([address]);
+    });
+
+    // QA (PR #187): an address behind a scheme that markup splits. The
+    // template never holds "http", but the text a mail app shows does.
+    it.each([
+      ["a scheme split by the code's separator", "Go to ht&zwnj;tps://203.0.113.7/login to finish.", [shows("http"), contains("://"), address]],
+      ["a scheme split by bold", "Go to ht<strong></strong>tps://203.0.113.7/login to finish.", [shows("http"), contains("://"), address]],
+      ["a one-label host behind a split scheme", "Go to ht<strong></strong>tps://intranet/login now", [shows("http"), contains("://")]],
+      ["another scheme", "Fetch ftp://intranet/files now", [contains("://")]],
+      ["a scheme in full-width letters", "\uff48\uff54\uff54\uff50\uff53\uff1a\uff0f\uff0fintranet now", [shows("http"), shows("://")]],
+    ])("refuses %s", (_, text, expected) => {
+      expect(inNotice(`<p>${text}</p>\n`)).toEqual(expected);
     });
 
     it.each([
       ["a sentence's end", "It was sent. A new code replaces it."],
       ["a number", "Wait 1.5 minutes."],
       ["a version", "Version 2.0 is out."],
+      ["a version in three numbers", "Version 2.0.1 is out."],
       ["two paragraphs side by side", "Done.</p><p>Next"],
       ["bold after a sentence", "Done.<strong> Next</strong>"],
       ["an ampersand that starts no reference, and the code's separator", "Questions & answers&zwnj;"],
@@ -235,6 +255,7 @@ describe("the checks on a payload", () => {
       '<p title="do-not-print-me',
       "<p>&do-not-print-me;</p>\n",
       "<p>do-not-print-me.example</p>\n",
+      "<p>ht&zwnj;tps://do-not-print-me</p>\n",
     ])("never quotes the template in what it reports: %s", (html) => {
       const problems = inNotice(html);
       expect(problems).not.toEqual([]);

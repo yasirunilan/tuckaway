@@ -210,6 +210,19 @@ describe("sign-in settings in supabase/config.toml", () => {
     ]);
   });
 
+  // QA (PR #187): an address of numbers, bare or behind a scheme that markup
+  // splits, so the template never holds "http" for the check above to find.
+  it.each([
+    ["Go to ht&zwnj;tps://203.0.113.7/login to finish.", ['holds "http" in the text a mail app shows: no email may carry a link.', 'contains "://": no email may carry a link.']],
+    ["Go to ht<strong></strong>tps://203.0.113.7/login to finish.", ['holds "http" in the text a mail app shows: no email may carry a link.', 'contains "://": no email may carry a link.']],
+    ["Write to 203.0.113.7/help for help.", []],
+  ])("would refuse a template that says %s", (text, links) => {
+    expect(markupProblems(`${template("invite")}<p>${text}</p>\n`)).toEqual([
+      ...links,
+      "holds text that looks like a web address or domain name, which a mail app may make a link.",
+    ]);
+  });
+
   // USE-31: a stranger's request for either email must put a working code in
   // the owner's inbox, and the newest code must be found under one subject.
   it("sends the sign-in code under one subject, whether a sign-in or a password reset asked for it", () => {
