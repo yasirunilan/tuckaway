@@ -24,15 +24,19 @@
 //     BACKUP_DATABASE_URL, BACKUP_B2_KEY_ID, BACKUP_B2_KEY, BACKUP_B2_BUCKET
 //     and BACKUP_HEALTHCHECK_URL (USE-47), if they are set in this shell.
 //     Each may be given as the value alone or as its whole line as stored,
-//     `NAME=value` (USE-153).
+//     `NAME=value` (USE-153). A value of more than one line, such as both of
+//     the content key's stored lines pasted together, would be searched for
+//     whole and never found, so it is not searched for and the check fails
+//     (USE-160).
 // They print only "found" or "not found" for each name, never a value. Set the
 // secrets in the shell for the one command, not in a file:
 //
 //   SUPABASE_SECRET_KEY=... CRON_SECRET=... pnpm check:live https://<your-app>.vercel.app
 //
 // Exit code 1 means a secret or a marker was found, a file could not be read,
-// or (live mode) the sign-in page has no content security policy, or no
-// strict-transport-security header on an https address.
+// a setting held more than one line, or (live mode) the sign-in page has no
+// content security policy, or no strict-transport-security header on an https
+// address.
 
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -193,8 +197,14 @@ for (const marker of MARKERS) {
   console.log(`  ${marker}: ${hit ? "FOUND" : "not found"}`);
 }
 for (const name of SECRET_NAMES) {
+  const raw = (process.env[name] ?? "").trim();
+  if (/[\r\n]/.test(raw)) {
+    console.log(`  ${name}: NOT CHECKED (more than one line)`);
+    problems.push(`${name} holds more than one line, so it was not searched for. Give it its one line, ${name}=…, or the value alone.`);
+    continue;
+  }
   // A whole line pasted from a password manager is searched for as its value.
-  const value = settingValue(name, process.env[name]);
+  const value = settingValue(name, raw);
   if (!value) {
     console.log(`  ${name}: not checked (not set in this shell)`);
     continue;

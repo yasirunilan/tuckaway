@@ -1,3 +1,5 @@
+import { createCipheriv, randomBytes } from "node:crypto";
+
 import { madeUpContentKey, makeContentKey } from "../scripts/content-key.mjs";
 
 // The content main key's settings for tests (USE-134). Only src/lib/crypto/
@@ -54,26 +56,45 @@ export async function withMainKey<T>(settings: MainKeySettings, run: () => T | P
   }
 }
 
-/** The faults a deployment's settings can have, each with what shows it and the code it gives. */
+/**
+ * A key and its check value under any id, sealed here from the documented
+ * format: the owner's script refuses to make one whose id is in another form.
+ */
+export function pairUnder(id: string): { key: string; check: string } {
+  const bytes = randomBytes(32);
+  const nonce = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", bytes, nonce, { authTagLength: 16 });
+  cipher.setAAD(Buffer.from(`tuckaway:1:content-key-check:${id}`, "utf8"));
+  const body = Buffer.concat([cipher.update("tuckaway content key check 1", "utf8"), cipher.final()]);
+  const sealed = Buffer.concat([Buffer.of(1), nonce, cipher.getAuthTag(), body]);
+  return { key: `${id}.${bytes.toString("base64url")}`, check: `${id}.${sealed.toString("base64url")}` };
+}
+
+/**
+ * The faults a deployment's settings can have, each with what shows it and the
+ * code it gives. The first stays first: tests/db/sealed-descriptions.test.ts
+ * takes it as its wrong key.
+ */
 export function wrongMainKeys(): { name: string; code: string; settings: MainKeySettings }[] {
   const right = makeContentKey("k1");
   const other = makeContentKey("k1");
   const otherId = makeContentKey("k2");
   const madeUp = madeUpContentKey();
+  // Zero written another way is not an id at all (USE-153), so no spelling
+  // of a made-up key passes in production. The pair is sealed under k00
+  // itself, so only the id rule refuses it, and it comes before the other
+  // malformed case: the refusal's line is written once per process, and a
+  // test that counts it would otherwise find the other case's (USE-160).
+  const writtenK00 = pairUnder("k00");
   return [
     { name: "a check value made with another key", code: "check_failed", settings: { key: other.key, check: right.check } },
     { name: "no key", code: "missing", settings: { check: right.check } },
     { name: "an empty key", code: "missing", settings: { key: " \n", check: right.check } },
+    { name: "a made-up key written k00, in production", code: "malformed", settings: { ...writtenK00, vercelEnv: "production" } },
     { name: "a key cut short", code: "malformed", settings: { key: right.key.slice(0, -1), check: right.check } },
     { name: "no check value", code: "check_missing", settings: { key: right.key } },
     { name: "the check value of another key id", code: "ids_differ", settings: { key: right.key, check: otherId.check } },
     { name: "a made-up key in production", code: "made_up_key", settings: { key: madeUp.key, check: madeUp.check, vercelEnv: "production" } },
-    // Zero written another way is not an id at all (USE-153), so no spelling of a made-up key passes in production.
-    {
-      name: "a made-up key written k00, in production",
-      code: "malformed",
-      settings: { key: `k00.${madeUp.key.slice(3)}`, check: `k00.${madeUp.check.slice(3)}`, vercelEnv: "production" },
-    },
   ];
 }
 

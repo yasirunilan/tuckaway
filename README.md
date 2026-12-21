@@ -1430,7 +1430,7 @@ Do these after the first deployment and after any change to the settings. Use on
    ```sh
    SUPABASE_SECRET_KEY=<secret key> CRON_SECRET=<cron secret> pnpm check:live https://<app>
    ```
-   Add `CONTENT_KEY="$(pbpaste)"` with the content key copied from your password manager (macOS; clear the clipboard afterwards) to search for it too. Each secret can be given as the whole line you stored, such as `CONTENT_KEY=k1.…`, or as the value alone. Every line should read "not found", and the last line "Nothing secret was found". It prints names only, never a value. It also fails if the sign-in page has no content security policy or no `strict-transport-security`.
+   Add `CONTENT_KEY="$(pbpaste)"` with the content key copied from your password manager (macOS; clear the clipboard afterwards) to search for it too. Each secret can be given as the whole line you stored, such as `CONTENT_KEY=k1.…`, or as the value alone. Copy that one line, not both of the key's lines: a secret given as more than one line isn't searched for, and the check fails. Every line should read "not found", and the last line "Nothing secret was found". It prints names only, never a value. It also fails if the sign-in page has no content security policy or no `strict-transport-security`.
 
    **This covers only what a signed-out visitor downloads**: the sign-in page and its scripts. The scripts of the pages behind sign-in are not reached. To check those, build the app on your computer with the same public settings as the deployment, then scan the build:
    ```sh
@@ -1840,27 +1840,25 @@ Newest first.
 
 ### USE-207: a link whose page can't be read shows as saved, and Try again shows only when it could work
 
-**Push first, from the pull request's branch, then merge** (as USE-183 was). The migration is `20261220130000_read_failure.sql`. It adds `items.read_failure`, which keeps why an item couldn't be read as one of six fixed values, and gives items that failed before it their value. It changes `fail_job` and `retry_item` without changing what they take or answer, and adds `private.read_failure`, which sorts a job's code into a value and which only the service key may call. It adds no table or policy, and no insert or update privilege on the new column.
+**The owner applied `20261220100000_backups.sql` (USE-47), `20261220120000_review_account.sql` (USE-110) and `20261220130000_read_failure.sql` to the hosted project on 21 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. The migration is `20261220130000_read_failure.sql`, and the new app needs it: **push it before you deploy this version.** It adds `items.read_failure`, which keeps why an item couldn't be read as one of six fixed values, and gives items that failed before it their value. It changes `fail_job` and `retry_item` without changing what they take or answer, and adds `private.read_failure`, which sorts a job's code into a value and which only the service key may call. It adds no table or policy, and no insert or update privilege on the new column.
 
-**Why the app on `main` keeps working on the new database.** The app on `main` doesn't read the new column. The codes its fetcher stores, `http_status` included, are sorted the same way older ones are. The new app reads the column for every item it opens, so it can't open an item on the old database: never merge first.
+**Why the app before it keeps working on the new database.** The app before it doesn't read the new column. The codes its fetcher stores, `http_status` included, are sorted the same way older ones are. The new app reads the column for every item it opens, so it can't open an item on the old database: never deploy it first.
 
-1. **Push only when the pull request says its branch is up to date with `main`,** from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
+1. **Apply it** from `main`, from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
    ```sh
-   git fetch origin && git switch --detach origin/use-207-read-failure && pnpm install && pnpm exec supabase db push --remote
-   git switch main && pnpm install
+   git fetch origin && git switch --detach origin/main && pnpm install && pnpm exec supabase db push --remote
+   git switch main && git pull && pnpm install
    ```
-   It asks for the database password and lists the migrations to apply: `20261220130000_read_failure.sql`, with USE-47's `20261220100000_backups.sql` and USE-110's `20261220120000_review_account.sql` before it if their notes below aren't done yet. All of them can go in this one push, in that order; pushed later from `main`, the older two would land before one already applied, which the push refuses. Then answer yes, and for each of those two that was in the list, do step 3 of its note too. If the push stops with a message USE-47's note names, do what that note says.
-   - If it lists any other migration, answer no. If that one belongs to another change that has merged and whose note you haven't done yet, do that note first, then start this one again; otherwise tell the team.
-   - If it stops with `Remote migration versions not found in local migrations directory`, the branch lacks a migration the hosted project has. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
-   - If it stops with anything else, tell the team.
-2. **Until this pull request merges, push nothing from `main`.** The hosted project then holds a migration that `main` lacks, so `db push` from `main` stops with the same message.
-3. **Check it took,** in the SQL Editor:
+   `pnpm exec supabase db push --remote` asks for the database password and lists the migrations your project lacks, `20261220130000_read_failure.sql` among them. If it lists any other, answer no, do what that migration's own note in this section asks before it is applied, then run both lines again and answer yes. USE-47's `20261220100000_backups.sql` or USE-110's `20261220120000_review_account.sql` in the list means that issue's note below goes first.
+
+   If it stops with `Remote migration versions not found in local migrations directory`, your checkout lacks a migration your project has, such as one pushed from a branch. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on your project as reverted. Get a checkout that holds that migration first.
+2. **Check it took,** in the SQL Editor:
    ```sql
    select private.read_failure('http_refused', 1, 5);
    ```
-   gives `refused`. Tell the team it is applied; the team merges, and Vercel deploys within a few minutes.
-4. **After the deploy, run health check 49.**
-5. **To undo it in practice,** redeploy the previous production deployment in Vercel. It works with the new database, and the column can stay where it is.
+   gives `refused`. Then deploy this version.
+3. **After the deploy, run health check 49.**
+4. **To undo it in practice,** redeploy the previous production deployment in Vercel. It works with the new database, and the column can stay where it is.
 
 - **What changes now.** An item whose reading failed shows as saved, with no red, and says why in fixed words. A link that a site refused, that doesn't exist, that leads to something that isn't a page, or whose address Tuckaway never opens no longer offers Try again, which failed the same way each time; a busy or unanswering site still does. Items that failed before the push take their reason from what was stored: one that stopped with a status number before its last try shows the site didn't give Tuckaway the page, with no Try again, and one that stopped on its last try shows the page couldn't be reached, with Try again.
 - **A short lock.** The migration checks the two new rules on `items` while it holds that table, and moves `updated_at` on the failed items it gives a value. The table is small, so this takes a moment.
@@ -1920,27 +1918,25 @@ The migration is `20261220100000_backups.sql`. It adds the read-only role `tucka
 
 ### USE-183: a picture is counted before storage is asked for it
 
-**Push first, from the pull request's branch, then merge** (as USE-166 was). The migration is `20261219140000_count_images_before_reading.sql`. It adds one function, `take_image_file`, which the new app's image route calls with the person's session: it counts a picture's units from storage's own record of the file before the app asks storage for it. It adds no table, column or policy, and changes no function, grant or setting.
+**The owner applied `20261219130000_import_cap.sql` (USE-189) and `20261219140000_count_images_before_reading.sql` to the hosted project on 20 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. The migration is `20261219140000_count_images_before_reading.sql`, and the new app needs it: **push it before you deploy this version.** It adds one function, `take_image_file`, which the new app's image route calls with the person's session: it counts a picture's units from storage's own record of the file before the app asks storage for it. It adds no table, column or policy, and changes no function, grant or setting.
 
-**Why the app on `main` keeps working on the new database.** The app on `main` never calls `take_image_file`, and `take_image_units` and `take_image_request`, which it does call, are unchanged. The new app calls `take_image_file` for every picture, so it does not work against the old database: never merge first.
+**Why the app before it keeps working on the new database.** The app before it never calls `take_image_file`, and `take_image_units` and `take_image_request`, which it does call, are unchanged. The new app calls `take_image_file` for every picture, so it does not work against the old database: never deploy it first.
 
-1. **Push only when the pull request says its branch is up to date with `main`,** from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
+1. **Apply it** from `main`, from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
    ```sh
-   git fetch origin && git switch --detach origin/use-183-count-images-before-reading && pnpm install && pnpm exec supabase db push --remote
-   git switch main && pnpm install
+   git fetch origin && git switch --detach origin/main && pnpm install && pnpm exec supabase db push --remote
+   git switch main && git pull && pnpm install
    ```
-   It asks for the database password and lists the migrations to apply: `20261219140000_count_images_before_reading.sql`, with USE-189's `20261219130000_import_cap.sql` before it if USE-189's note below isn't done yet. Both can go in this one push. Then answer yes, and if USE-189's was in the list, do step 3 of its note too.
-   - If it lists any other migration, answer no. If that one belongs to another change that has merged and whose note you haven't done yet, do that note first, then start this one again; otherwise tell the team.
-   - If it stops with `Remote migration versions not found in local migrations directory`, the branch lacks a migration the hosted project has. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
-   - If it stops with anything else, tell the team.
-2. **Until this pull request merges, push nothing from `main`.** The hosted project then holds a migration that `main` lacks, so `db push` from `main` stops with the same message.
-3. **Check it took,** in the SQL Editor:
+   `pnpm exec supabase db push --remote` asks for the database password and lists the migrations your project lacks, `20261219140000_count_images_before_reading.sql` among them. If it lists any other, answer no, do what that migration's own note in this section asks before it is applied, then run both lines again and answer yes. From `main` today it lists every later migration too, each with its own note in this section: take those notes oldest first. USE-189's `20261219130000_import_cap.sql` in the list means its note below goes first.
+
+   If it stops with `Remote migration versions not found in local migrations directory`, your checkout lacks a migration your project has, such as one pushed from a branch. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on your project as reverted. Get a checkout that holds that migration first.
+2. **Check it took,** in the SQL Editor:
    ```sql
    select count(*) from pg_proc where proname = 'take_image_file' and pronamespace = 'public'::regnamespace;
    ```
-   gives `1`. Tell the team it is applied; the team merges, and Vercel deploys within a few minutes.
-4. **After the deploy, run health check 47.**
-5. **To undo it in practice,** redeploy the previous production deployment in Vercel. It works with the new database, and the new function can stay where it is.
+   gives `1`. Then deploy this version.
+3. **After the deploy, run health check 47.**
+4. **To undo it in practice,** redeploy the previous production deployment in Vercel. It works with the new database, and the new function can stay where it is.
 
 - **What changes now.** Nothing anyone sees while pictures load as they should. A picture refused for the image limit or at the account's allowance is no longer read from storage at all, and a revalidation (`304`) no longer asks storage. A picture whose read fails after its count, for example while storage is down, still counts against the person's image limit and allowance, at most that one picture each time (threat 259).
 
@@ -2480,19 +2476,21 @@ Nothing to do on its own: its migration, `20261211110000_search_fingerprints.sql
 
 ### USE-145: hostile text can't make the database spend minutes on search words
 
-**Only the owner applies `20261210110000_bounded_search_words.sql` to the hosted project,** after `20261210100000_account_keys.sql` (USE-134, below). It adds one function, `private.search_words`, gives both search columns new expressions that call it, and replaces `complete_enrich_job` with the same signature so that a store makes the search words once, so text built for Postgres's word parser can no longer make a save, a stored description or a correction cost the database minutes, or fail (see "How saved text becomes search words" in docs/ARCHITECTURE.md, section 4). Nothing in the app changes, so the order with the merge does not matter: push it, then the team merges as usual. No Vercel setting is needed.
+**The owner applied `20261210110000_bounded_search_words.sql` to the hosted project on 11 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. It goes after `20261210100000_account_keys.sql` (USE-134, below). It adds one function, `private.search_words`, gives both search columns new expressions that call it, and replaces `complete_enrich_job` with the same signature so that a store makes the search words once, so text built for Postgres's word parser can no longer make a save, a stored description or a correction cost the database minutes, or fail (see "How saved text becomes search words" in docs/ARCHITECTURE.md, section 4). Nothing in the app changes, so it does not matter whether you deploy or apply first. No Vercel setting is needed.
 
 1. **Before applying, look at the size of what it rewrites.** The migration rewrites `items` and `item_content` under a lock, and saves and searches wait until it ends. In SQL Editor run:
    ```sql
    select count(*) as items, coalesce(sum(char_length(extracted_text)), 0) as text_characters from public.item_content;
    ```
-   On a laptop's local stack, 1,000 items with 20,000 characters of page text each took 2.1 s to 3.4 s in different runs; expect perhaps two to three times that on the hosted project. Apply it at a quiet moment.
-2. **Apply it** from the pull request's branch, without changing your own checkout, from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`, also when the push stops early (a wrong password, a network error, or answering no):
+   On a laptop's local stack, 1,000 items with 20,000 characters of page text each took 2.1 s to 3.4 s in different runs; expect perhaps two to three times that on a hosted project. Apply it at a quiet moment.
+2. **Apply it** from `main`, from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
    ```sh
-   git fetch origin && git switch --detach origin/use-145-bounded-search-words && pnpm install && pnpm exec supabase db push --remote
-   git switch main && pnpm install
+   git fetch origin && git switch --detach origin/main && pnpm install && pnpm exec supabase db push --remote
+   git switch main && git pull && pnpm install
    ```
-   `pnpm exec supabase db push --remote` asks for the database password and should list one migration to apply, `20261210110000_bounded_search_words.sql` (if it lists earlier ones too, they were never applied: stop and tell the team); answer yes. Then tell the team it is applied.
+   `pnpm exec supabase db push --remote` asks for the database password and lists the migrations your project lacks, `20261210110000_bounded_search_words.sql` among them. If it lists any other, answer no, do what that migration's own note in this section asks before it is applied, then run both lines again and answer yes. From `main` today it lists every later migration too, each with its own note in this section: take those notes oldest first.
+
+   If it stops with `Remote migration versions not found in local migrations directory`, your checkout lacks a migration your project has, such as one pushed from a branch. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on your project as reverted. Get a checkout that holds that migration first.
 3. **Run health check 22** if you have not run it since USE-135: the break characters rest on the same character tables, so its fingerprint should equal the local one.
 4. **Run health check 24,** and write down both of its results.
 
@@ -2521,37 +2519,45 @@ No migration, and nothing to apply to the hosted project.
 
 ### USE-130: images are shown through the app
 
-**Only the owner applies `20261210090000_images_through_the_app.sql` to the hosted project,** after `20261209080000_request_limits.sql`. It adds a storage policy, `items_files_no_download_links`, that stops every signed-in session from signing a download link for the `items` bucket, the image kind of request count (`take_image_request`, counted in units of 256 KiB), and `private.count_request_units`, of which `count_request` is now the one-unit form.
+**The owner applied `20261210090000_images_through_the_app.sql` to the hosted project on 10 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. It goes after `20261209080000_request_limits.sql`. It adds a storage policy, `items_files_no_download_links`, that stops every signed-in session from signing a download link for the `items` bucket, the image kind of request count (`take_image_request`, counted in units of 256 KiB), and `private.count_request_units`, of which `count_request` is now the one-unit form.
 
-**Whichever goes first, something fails until the other follows.** Vercel deploys `main` as soon as the pull request merges, so the order is really about when you run `pnpm exec supabase db push --remote`:
+**Whichever goes first, something fails until the other follows:**
 
-- **Migration first, new app after** (push, then merge): until the new app is live, the old app's thumbnails and item pictures show their placeholders, and its export fails for images, because the old app signs a link for each and the database now refuses. Nothing is lost, and this lasts the few minutes until the new deployment is live.
-- **New app first, migration after** (merge, then push): until the migration is applied, `take_image_request` does not exist, so every picture answers with a server error, and the old gap stays open meanwhile.
+- **Migration first, new app after** (push, then deploy): until the new app is live, the old app's thumbnails and item pictures show their placeholders, and its export fails for images, because the old app signs a link for each and the database now refuses. Nothing is lost, and this lasts the few minutes until the new deployment is live.
+- **New app first, migration after** (deploy, then push): until the migration is applied, `take_image_request` does not exist, so every picture answers with a server error, and the old gap stays open meanwhile.
 
-**Recommended: push first, then merge.** Apply the migration from the pull request's branch before it merges, without changing your own checkout, from the repository's folder on your computer:
+**Recommended: push first, then deploy.**
 
-```sh
-git fetch origin && git switch --detach origin/use-130-images-through-the-app && pnpm exec supabase db push --remote && git switch main
-```
+1. **Apply it** from `main`, from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
+   ```sh
+   git fetch origin && git switch --detach origin/main && pnpm install && pnpm exec supabase db push --remote
+   git switch main && git pull && pnpm install
+   ```
+   `pnpm exec supabase db push --remote` asks for the database password and lists the migrations your project lacks, `20261210090000_images_through_the_app.sql` among them. If it lists any other, answer no, do what that migration's own note in this section asks before it is applied, then run both lines again and answer yes. From `main` today it lists every later migration too, each with its own note in this section: take those notes oldest first.
 
-`pnpm exec supabase db push --remote` asks for the database password and should list one migration to apply, `20261210090000_images_through_the_app.sql` (if it lists earlier ones too, they were never applied: stop and tell the team); answer yes. Then tell the team it is applied: the team merges the pull request straight after, and Vercel deploys it within a few minutes. No Vercel setting is needed: leave `REQUEST_LIMIT_IMAGE` blank for the default of 200 units a minute and 400 a day (see "Request limits for each account"). Then run health checks 1 and 20. A week later, look at Vercel's usage page for Fast Origin Transfer and function invocations, against the estimate in docs/ARCHITECTURE.md, "Images through the app".
+   If it stops with `Remote migration versions not found in local migrations directory`, your checkout lacks a migration your project has, such as one pushed from a branch. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on your project as reverted. Get a checkout that holds that migration first.
+2. **Then deploy this version.** No Vercel setting is needed: leave `REQUEST_LIMIT_IMAGE` blank for the default of 200 units a minute and 400 a day (see "Request limits for each account"). Then run health checks 1 and 20. A week later, look at Vercel's usage page for Fast Origin Transfer and function invocations, against the estimate in docs/ARCHITECTURE.md, "Images through the app".
 
 ### USE-116: request limits for each account
 
-**Only the owner applies `20261209080000_request_limits.sql` to the hosted project,** after `20261209070000_file_limit.sql`. It adds the request count (`private.request_counts`, `take_request`), changes `verify_capture_token` to count a token's request in the same call, and adds `private.stop_account` and `private.restart_account`.
+**The owner applied `20261209080000_request_limits.sql` to the hosted project on 10 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. It goes after `20261209070000_file_limit.sql`. It adds the request count (`private.request_counts`, `take_request`), changes `verify_capture_token` to count a token's request in the same call, and adds `private.stop_account` and `private.restart_account`.
 
-**Whichever goes first, something fails until the other follows.** Vercel deploys `main` as soon as the pull request merges, so the order is really about when you run `pnpm exec supabase db push --remote`:
+**Whichever goes first, something fails until the other follows:**
 
-- **New app first, migration after** (merge, then push): until the migration is applied, `take_request` does not exist, so search, the item page's data ("Show more", an item's text and picture), the export and every save, from the app and from capture tokens, answer with a server error. Home and the item page still load, and nothing is lost or written.
-- **Migration first, new app after** (push, then merge): until the new app is live, the old app asks `verify_capture_token` with one argument, which the migration replaced, so saving with a capture token answers with a server error. The app's own pages keep working.
+- **New app first, migration after** (deploy, then push): until the migration is applied, `take_request` does not exist, so search, the item page's data ("Show more", an item's text and picture), the export and every save, from the app and from capture tokens, answer with a server error. Home and the item page still load, and nothing is lost or written.
+- **Migration first, new app after** (push, then deploy): until the new app is live, the old app asks `verify_capture_token` with one argument, which the migration replaced, so saving with a capture token answers with a server error. The app's own pages keep working.
 
-**Recommended: push first, then merge.** That order breaks the least: only saving with a capture token, and only until the new deployment is live. Apply the migration from the pull request's branch before it merges, without changing your own checkout, from the repository's folder on your computer:
+**Recommended: push first, then deploy.** That order breaks the least: only saving with a capture token, and only until the new deployment is live.
 
-```sh
-git fetch origin && git switch --detach origin/use-116-request-limits && pnpm exec supabase db push --remote && git switch main
-```
+1. **Apply it** from `main`, from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
+   ```sh
+   git fetch origin && git switch --detach origin/main && pnpm install && pnpm exec supabase db push --remote
+   git switch main && git pull && pnpm install
+   ```
+   `git switch --detach` checks out `main`'s files without making a branch of your own, and `git switch main` takes you back; git stops before switching if your uncommitted changes would be overwritten, so commit or put them aside first. `pnpm exec supabase db push --remote` asks for the database password and lists the migrations your project lacks, `20261209080000_request_limits.sql` among them. If it lists any other, answer no, do what that migration's own note in this section asks before it is applied, then run both lines again and answer yes. From `main` today it lists every later migration too, each with its own note in this section: take those notes oldest first.
 
-`git switch --detach` checks out the branch's files without making a branch of your own, and `git switch main` takes you back; git stops before switching if your uncommitted changes would be overwritten, so commit or put them aside first. `pnpm exec supabase db push --remote` asks for the database password and should list one migration to apply, `20261209080000_request_limits.sql` (if it lists earlier ones too, they were never applied: stop and tell the team); answer yes. Then tell the team it is applied: the team merges the pull request straight after, and Vercel deploys it within a few minutes. The defaults need no Vercel setting: leave the four `REQUEST_LIMIT_*` settings blank, or set them (see "Request limits for each account"). Then run health check 21 with a test account.
+   If it stops with `Remote migration versions not found in local migrations directory`, your checkout lacks a migration your project has, such as one pushed from a branch. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on your project as reverted. Get a checkout that holds that migration first.
+2. **Then deploy this version.** The defaults need no Vercel setting: leave the four `REQUEST_LIMIT_*` settings blank, or set them (see "Request limits for each account"). Then run health check 21 with a test account.
 
 ### USE-101: each account has 25 MB for images
 

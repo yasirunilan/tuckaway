@@ -70,6 +70,35 @@ describe("pnpm check:live --local", () => {
     expect(run.status).toBe(0);
   });
 
+  // USE-160: both stored lines pasted as one value were searched for whole,
+  // never found, and the run passed on a build that held the key.
+  it.each([
+    ["as on macOS", "\n"],
+    ["as on Windows", "\r\n"],
+  ])("refuses both stored lines pasted as one value, with line ends %s, and fails on a build that holds the key", (_name, end) => {
+    const run = checkLive({ [KEY]: `${KEY}=${built.key}${end}${KEY}_CHECK=${built.check}${end}` });
+    expect(run.out).toContain(`  ${KEY}: NOT CHECKED (more than one line)`);
+    expect(run.printed).toContain(`${KEY} holds more than one line, so it was not searched for.`);
+    expect(run.out).not.toContain("Nothing secret was found.");
+    expect(run.status).toBe(1);
+    expect(run.printed).not.toContain(built.key.slice(3, 11));
+    expect(run.printed).not.toContain(built.check.slice(3, 11));
+  });
+
+  it("refuses any secret of more than one line, and fails though nothing was found", () => {
+    const run = checkLive({ CRON_SECRET: `${CRON}\n${CRON}` });
+    expect(run.out).toContain("  CRON_SECRET: NOT CHECKED (more than one line)");
+    expect(run.out).not.toContain("Nothing secret was found.");
+    expect(run.status).toBe(1);
+    expect(run.printed).not.toContain(CRON);
+  });
+
+  it("still takes one line with a line end after it", () => {
+    const run = checkLive({ [KEY]: `${KEY}=${built.key}\r\n` });
+    expect(run.out).toContain(`  ${KEY}: FOUND`);
+    expect(run.status).toBe(1);
+  });
+
   it("finds the backup's secrets too (USE-47), and prints none of them", () => {
     const writerKey = "K005made-up-writer-key-0123456789abcd";
     const database = "postgresql://tuckaway_backup.madeupref:made-up-password-0123@pooler.example.com:5432/postgres";

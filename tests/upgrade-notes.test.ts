@@ -11,10 +11,12 @@ import { describe, expect, it } from "vitest";
 // directory" and suggested a repair that would mark that migration reverted
 // there, and the command that put the owner's checkout back on main ran only
 // after a push that worked. These hold every such note to QA's fix, USE-136's,
-// both parts of USE-137's, USE-140's, USE-106's, USE-104's and USE-166's too. Once the
-// owner has applied one and it is merged, its note says how to push from main
-// instead, for someone running their own copy, and the same rules still hold.
-// Every note here is applied and merged now, so each pushes from main.
+// both parts of USE-137's, USE-140's, USE-106's, USE-104's and USE-166's too,
+// USE-183's and USE-207's, and the older USE-145's, USE-130's and USE-116's,
+// which named their deleted branches until USE-160. Once the owner has
+// applied one and it is merged, its note says how to push from main instead,
+// for someone running their own copy, and the same rules still hold. Every
+// note here is applied and merged now, so each pushes from main.
 
 const root = process.cwd();
 const readme = readFileSync(path.join(root, "README.md"), "utf8").split("\n");
@@ -57,6 +59,22 @@ function shellBlocks(lines: string[]): string[][] {
 }
 
 const NOTES: { issue: string; heading: string; migration: string; applied: string; appliedWhat?: string; alsoListed?: string }[] = [
+  {
+    issue: "USE-207",
+    heading: "### USE-207: a link whose page can't be read shows as saved, and Try again shows only when it could work",
+    migration: "20261220130000_read_failure.sql",
+    applied: "21 Dec 2026",
+    // Its push from its branch applied USE-47's and USE-110's migrations with its own.
+    appliedWhat: "`20261220100000_backups.sql` (USE-47), `20261220120000_review_account.sql` (USE-110) and `20261220130000_read_failure.sql`",
+  },
+  {
+    issue: "USE-183",
+    heading: "### USE-183: a picture is counted before storage is asked for it",
+    migration: "20261219140000_count_images_before_reading.sql",
+    applied: "20 Dec 2026",
+    // Its push from its branch applied USE-189's migration with its own.
+    appliedWhat: "`20261219130000_import_cap.sql` (USE-189) and `20261219140000_count_images_before_reading.sql`",
+  },
   {
     issue: "USE-166",
     heading: "### USE-166: one account can't use up everyone's free data transfer in a billing month",
@@ -108,6 +126,26 @@ const NOTES: { issue: string; heading: string; migration: string; applied: strin
     heading: "### USE-136: every screen reads encrypted items, and shows \"This item can't be shown\" when one won't decrypt",
     migration: "20261211105000_sealed_content_columns.sql",
     applied: "11 Dec 2026",
+  },
+  {
+    issue: "USE-145",
+    heading: "### USE-145: hostile text can't make the database spend minutes on search words",
+    migration: "20261210110000_bounded_search_words.sql",
+    applied: "11 Dec 2026",
+  },
+  // No record of these two pushes is left: each note asked for its push just
+  // before the merge, and both merged on 10 Dec 2026.
+  {
+    issue: "USE-130",
+    heading: "### USE-130: images are shown through the app",
+    migration: "20261210090000_images_through_the_app.sql",
+    applied: "10 Dec 2026",
+  },
+  {
+    issue: "USE-116",
+    heading: "### USE-116: request limits for each account",
+    migration: "20261209080000_request_limits.sql",
+    applied: "10 Dec 2026",
   },
 ];
 
@@ -444,9 +482,9 @@ describe("the README's upgrade note for USE-189", () => {
 // first and pushed from main, as USE-168's is. Its file was renamed on 19 and
 // again on 20 December 2026 to go after the hosted project's newest: the note
 // must name the file this checkout holds, or the owner looks for one the push
-// never lists. USE-183's sorts just before it, and USE-183's note pushes that
-// one, with USE-189's, before USE-183 merges, so a push from main lists this
-// one alone, as USE-99's did after USE-166's. A migration sorted between the
+// never lists. USE-183's sorts just before it, and USE-183's push from its
+// branch took that one, with USE-189's, before USE-183 merged, so a push from
+// main listed this one alone, as USE-99's did after USE-166's. A migration sorted between the
 // two would be listed too: the test fails then, as it did when USE-189's and
 // USE-183's came between USE-174's and this one.
 describe("the README's upgrade note for USE-47", () => {
@@ -495,11 +533,36 @@ describe("the README's upgrade note for USE-47", () => {
   });
 });
 
+// A push-first pull request's note names its own branch, which the owner
+// pushes from before the merge, and every merged branch is deleted on GitHub.
+// Such a pull request lists its branch here. Once the owner has pushed from
+// it, its note takes the form above, in NOTES with the date and pushing from
+// main, and its branch leaves this list, before the merge. USE-207's,
+// USE-183's, USE-145's, USE-130's and USE-116's notes went on naming their
+// branches after the merge (USE-160).
+const OPEN_PUSH_FIRST: string[] = [];
+
+/** A branch named for an issue, as `use-145-bounded-search-words` or `origin/use-145-…`, and never a link to a heading. */
+const BRANCH = /(?<![\w#-])use-\d+-[a-z0-9][a-z0-9-]*/g;
+
 describe("the README's upgrade notes, for an older copy", () => {
   it("open with how to catch up: oldest first, reading each note before pushing", () => {
     const intro = section("## Upgrade notes").join("\n").split("\n### ")[0];
     expect(intro).toContain("**Catching up an older copy.**");
     expect(intro).toContain("apply the notes oldest first");
     expect(intro).toContain("read each note before you push");
+  });
+
+  it("find a branch in each form a note has named one, and a heading's link in none", () => {
+    expect("git switch --detach origin/use-145-bounded-search-words && pnpm install".match(BRANCH)).toEqual(["use-145-bounded-search-words"]);
+    expect("from the branch `use-134-content-keys`.".match(BRANCH)).toEqual(["use-134-content-keys"]);
+    expect("see [USE-207](#use-207-a-link-whose-page) to reuse-12-times".match(BRANCH)).toBeNull();
+  });
+
+  it("name no branch, anywhere in the README, but an open push-first pull request's own", () => {
+    const named = readme.flatMap((line) => line.match(BRANCH) ?? []);
+    expect(named.filter((branch) => !OPEN_PUSH_FIRST.includes(branch))).toEqual([]);
+    // A branch whose note no longer names it is off the list too.
+    expect(OPEN_PUSH_FIRST.filter((branch) => !named.includes(branch))).toEqual([]);
   });
 });
