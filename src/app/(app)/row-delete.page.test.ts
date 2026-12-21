@@ -424,6 +424,13 @@ describe("after deleting from a row", () => {
     expect(screen.queryByRole("link")).toBeNull();
   });
 
+  // qa113: only the reducer covered this. A `drawn` that always emptied the
+  // status would leave every search without its count for a screen reader.
+  it("in search results with nothing deleted, keeps the count in the status once the rows are drawn", () => {
+    home([A, B, C], { search: { ...results([A, B]), announcement: "2 matches" } });
+    expect(status()).toBe("2 matches");
+  });
+
   it("in search results, drops the count line by one without searching again, then shows No matches with its heading focused", async () => {
     const user = userEvent.setup();
     const network = heldFetch();
