@@ -950,7 +950,29 @@ The top bar's only action on a phone is a text button, "Settings", in `muted`. I
 
 "Show more" is a button, not automatic loading on scroll, so the page never moves on its own and the end of the list can be reached.
 
-Coming back from an item, home shows what it showed before: the same rows with every loaded page, at the same scroll position, with focus on the row that was opened. This is kept in memory only.
+Coming back from an item, home shows what it showed before: the same rows with every loaded page, at the same scroll position, with focus on the row that was opened. This is kept in memory only. Where focus goes on a Back from any other page, and when the control it would go to is gone, is in [Focus when home is shown again (USE-188)](#focus-when-home-is-shown-again-use-188).
+
+### Focus when home is shown again (USE-188)
+
+*Designer, 22 December 2026.* This covers home shown again by a step through history: Back or Forward, by the browser, the system's back gesture or an item's "Back". Arriving at home by a link, such as the wordmark or Settings' "Back", is unchanged: focus goes where home puts it on arrival.
+
+1. **Focus goes back to the control on home that led away.**
+   * That is the row that was opened, the top bar's "Settings", the import row, or a link in the guide for an empty library.
+   * It doesn't matter how many pages the person went through. Two steps back through history from the import page, through Settings, land on "Settings". (Settings' own "Back" is a link, so it arrives as above.)
+   * So the row that was opened takes focus only on the Back from its own item. A later Back from Settings goes to "Settings", even though that row was opened earlier in the visit.
+   * Going Forward to the item and Back again still lands on its row, as before.
+2. **The page doesn't move.** Home comes back at the scroll position it was left at (USE-154), so the control is where the person left it.
+3. **When that control is gone:**
+   * A row that was deleted, or that has folded into the import row (USE-161): the row that took its place, else the row above. If no row is left, the empty state's heading or the "No matches" line. This is the rule after a delete ([Delete an item (USE-45)](#delete-an-item-use-45)), now for any row that is gone.
+   * Any other control, such as a guide link once the list has replaced the guide: the page's heading "Saved items". It is hidden from view, takes focus by script only (tabindex -1), and shows no outline.
+4. **After home's answer.** Home reads its list again when it is shown (USE-154). If the answer takes away the control that has focus, such as a row that folds, focus moves at once as in 3. Focus never falls to the page itself (`body`), in a production build or under StrictMode.
+5. **Nothing new is announced.** The screen reader reads the control that takes focus. A row that folded says nothing, as home says nothing about its other changes on return (USE-154). After a delete, "Item deleted." is still announced once (USE-45).
+
+| Variant | Where focus goes on a Back | Verdict |
+|---|---|---|
+| A | The control that led away from home, with the rule above when it is gone | **Taken.** It is where the person was. A browser does the same when it restores a page from its cache. On a Back from Settings it is "Settings", so a row that folds can't take focus with it. The product owner recommended it (USE-192) |
+| B | Always the row that was opened, else the row that took its place | Not taken. On a Back from Settings it puts focus deep in the list, where the person wasn't |
+| C | The section label "Recent" | Not taken. In a long list the person loses their place, and the label isn't focusable today |
 
 ### Copy
 
