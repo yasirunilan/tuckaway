@@ -3,7 +3,7 @@ import { join, relative } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { CODE_LENGTH as SCRIPT_CODE_LENGTH, CODE_LIFETIME_S, CODE_MARKUP, CODE_STYLE, markupProblems } from "../../../scripts/hosted-auth.mjs";
+import { CODE_LENGTH as SCRIPT_CODE_LENGTH, CODE_LIFETIME_S, CODE_MARKUP, CODE_STYLE, markupProblems, subjectProblems } from "../../../scripts/hosted-auth.mjs";
 
 import { CODE_LENGTH, RESEND_WAIT_SECONDS } from "./sign-in-state";
 import { SIGN_UP_CODE_MESSAGE } from "./sign-up-state";
@@ -57,6 +57,11 @@ const NOTICES = ["confirmation", "invite", "email_change", "reauthentication"];
 /** The text of the email template configured for one type. */
 function template(name: string): string {
   return readFileSync(join(root, JSON.parse(section(`auth.email.template.${name}`).content_path) as string), "utf8");
+}
+
+/** Every email's subject in a copy of supabase/config.toml, wherever its section is. */
+function subjects(text: string): string[] {
+  return [...text.matchAll(/^subject\s*=\s*(.+)$/gm)].map((match) => JSON.parse(match[1]) as string);
 }
 
 /**
@@ -221,6 +226,30 @@ describe("sign-in settings in supabase/config.toml", () => {
       ...links,
       "holds text that looks like a web address or domain name, which a mail app may make a link.",
     ]);
+  });
+
+  // USE-223: what `pnpm hosted:auth` refuses in a subject, refused here first.
+  // The sign-in service runs a subject as a template too, and inbox lists and
+  // lock screens show it: no template action, no link and no address.
+  it("holds every subject to the hosted-settings script's subject checks", () => {
+    const all = subjects(config);
+    expect(all).toHaveLength(10);
+    for (const subject of all) expect(subjectProblems(subject), subject).toEqual([]);
+  });
+
+  const ACTION = 'holds "{{", the start of a template action, and no subject may: it could put the code or a sign-in link where inbox lists and lock screens show it.';
+  const ADDRESS = "holds text that looks like a web address or domain name, which a mail app may make a link.";
+  // The four subjects that passed both layers on PR #187 (QA's review,
+  // USE-171), each in place of a real one.
+  it.each([
+    ["Sign in: {{ .ConfirmationURL }}", [ACTION, 'contains "ConfirmationURL": no email may carry a link.']],
+    ["Your code is {{ .Token }}", [ACTION]],
+    ["Go to https://evil.example/login", ['contains "http": no email may carry a link.', 'contains "://": no email may carry a link.', ADDRESS]],
+    ["Visit evil.example.com", [ADDRESS]],
+  ])("would refuse the subject %s", (subject, problems) => {
+    const edited = config.replace('subject = "About your Tuckaway account"', `subject = ${JSON.stringify(subject)}`);
+    expect(edited).not.toBe(config);
+    expect(subjects(edited).flatMap((one) => subjectProblems(one))).toEqual(problems);
   });
 
   // USE-31: a stranger's request for either email must put a working code in

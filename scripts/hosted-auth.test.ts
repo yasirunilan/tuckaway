@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { inspect } from "node:util";
@@ -15,7 +15,7 @@ import {
   CODE_STYLE,
   expectedRedirect,
   main,
-  OTP_PER_5_MINUTES, parseRef, parseToml, payloadProblems, readBack, readToken, TOKEN_REFRESH_PER_5_MINUTES, VERIFY_PER_5_MINUTES } from "./hosted-auth.mjs";
+  OTP_PER_5_MINUTES, parseRef, parseToml, payloadProblems, readBack, readToken, subjectProblems, TOKEN_REFRESH_PER_5_MINUTES, VERIFY_PER_5_MINUTES } from "./hosted-auth.mjs";
 
 // USE-93: the script that applies the sign-in emails and code settings to a
 // hosted project. USE-95: its main routine too, with fetch replaced and fake
@@ -373,6 +373,114 @@ describe("the checks on a payload", () => {
     const secretish = "<p>do-not-print-me</p>";
     const problems = payloadProblems({ ...good, mailer_templates_magic_link_content: secretish });
     expect(problems.join("\n")).not.toContain("do-not-print-me");
+  });
+
+  // USE-223: the sign-in service runs a subject as a template too, and inbox
+  // lists and lock screens show it, so no subject may hold a template action,
+  // a link or an address, however it is written. Each case fails if its check
+  // is taken out. Every message names the subject's setting, never its text.
+  describe("on the subjects (USE-223)", () => {
+    const subjects = Object.keys(good).filter((name) => name.startsWith("mailer_subjects_"));
+    const key = "mailer_subjects_invite";
+    const inSubject = (subject: string) => payloadProblems({ ...good, [key]: subject });
+    const action = `${key} holds "{{", the start of a template action, and no subject may: it could put the code or a sign-in link where inbox lists and lock screens show it.`;
+    const encoded = `${key} holds "=?", the start of an encoded word, which a mail app decodes, so it could spell out what the other checks look for.`;
+    const address = `${key} holds text that looks like a web address or domain name, which a mail app may make a link.`;
+    const contains = (marker: string) => `${key} contains "${marker}": no email may carry a link.`;
+    const shows = (marker: string) => `${key} holds "${marker}" in the text a mail app shows: no email may carry a link.`;
+
+    it("passes today's ten subjects, the six templates' and the four notices'", () => {
+      expect(subjects).toHaveLength(10);
+      expect(subjects.filter((name) => name.endsWith("_notification"))).toHaveLength(4);
+      for (const name of subjects) expect(subjectProblems(String(good[name])), name).toEqual([]);
+    });
+
+    it.each(subjects)("checks %s", (name) => {
+      expect(payloadProblems({ ...good, [name]: "Visit evil.example.com" })).toEqual([
+        `${name} holds text that looks like a web address or domain name, which a mail app may make a link.`,
+      ]);
+    });
+
+    // The first two here, and "a link" and "a domain name" below, passed both
+    // layers on PR #187 (QA's review, USE-171).
+    it.each([
+      ["the sign-in link", "Sign in: {{ .ConfirmationURL }}", [action, contains("ConfirmationURL")]],
+      ["the code", "Your code is {{ .Token }}", [action]],
+      ["the code with the spaces around it trimmed", "Your code is {{- .Token -}}", [action]],
+      ["a comment", "Hello{{/* x */}}", [action]],
+      ["an action left open", "Your code {{", [action]],
+    ])("refuses a template action: %s", (_, subject, expected) => {
+      expect(inSubject(subject)).toEqual(expected);
+    });
+
+    // Every way the template checks find a link marker, a subject's too.
+    it.each([
+      ["a link", "Go to https://evil.example/login", [contains("http"), contains("://"), address]],
+      ["a link in capitals", "Go to HTTPS://EVIL.EXAMPLE/LOGIN", [contains("http"), contains("://"), address]],
+      ["another scheme", "Fetch ftp://intranet now", [contains("://")]],
+      ["a scheme split by an invisible space", "Go to ht\u200btps://intranet now", [shows("http"), contains("://")]],
+      ["a scheme in capitals split by an invisible space", "Go to HT\u200bTPS://intranet now", [shows("http"), contains("://")]],
+      ["a scheme and its slashes split by invisible characters", "Go to ht\u200btps:\u2060//intranet now", [shows("http"), shows("://")]],
+      ["a scheme in full-width letters", "\uff48\uff54\uff54\uff50\uff53\uff1a\uff0f\uff0fintranet now", [shows("http"), shows("://")]],
+      ["a scheme split by bold, as the template checks read it", "Go to ht<strong></strong>tps://intranet now", [shows("http"), contains("://")]],
+      ["a scheme split by the code's separator, as the template checks read it", "Go to ht&zwnj;tps://intranet now", [shows("http"), contains("://")]],
+    ])("refuses %s", (_, subject, expected) => {
+      expect(inSubject(subject)).toEqual(expected);
+    });
+
+    it.each([
+      ["a domain name", "Visit evil.example.com"],
+      ["a host in capitals", "Visit WWW.EXAMPLE.ORG"],
+      ["an email address", "Write to help@evil.example"],
+      ["a name that ends in a digit", "Visit tracker9.example"],
+      ["a name split by an invisible space", "Visit evil\u200b.example"],
+      ["a name with a full-width dot", "Visit evil\uff0eexample"],
+      ["an address of numbers", "Visit 203.0.113.7 now"],
+      ["an address of numbers in full-width digits", "Visit \uff12\uff10\uff13.0.113.7 now"],
+      // A mail app shows a subject's angle brackets and what is between them;
+      // the template checks' reading takes them out as a tag.
+      ["a name between angle brackets", "Visit <evil.example> now"],
+      ["a name split by bold, as the template checks read it", "Visit evil<strong>.</strong>example"],
+      ["a name split by the code's separator, as the template checks read it", "Visit evil&zwnj;.example"],
+    ])("refuses %s as text", (_, subject) => {
+      expect(inSubject(subject)).toEqual([address]);
+    });
+
+    // A mail app decodes an encoded word (RFC 2047) in a subject: these two
+    // would show as "Visit https://evil.example now".
+    it.each([
+      ["an encoded word", "Visit =?utf-8?q?=68ttps=3A=2F=2Fevil=2Eexample?= now"],
+      ["an encoded word in base64", `Visit =?utf-8?b?${Buffer.from("https://evil.example").toString("base64")}?= now`],
+    ])("refuses %s", (_, subject) => {
+      expect(inSubject(subject)).toEqual([encoded]);
+    });
+
+    it.each([
+      ["a sentence's end", "Sent. Check your inbox"],
+      ["a number", "Wait 1.5 minutes"],
+      ["a version", "Version 2.0.1 is out"],
+      ["a colon", "Tuckaway: your account"],
+      ["an ampersand", "Questions & answers"],
+      ["a brace", "Your {code}"],
+      ["an equals sign and a question mark", "Is 2 + 2 = 4? Yes"],
+    ])("accepts %s", (_, subject) => {
+      expect(inSubject(subject)).toEqual([]);
+    });
+
+    it("refuses an empty subject", () => {
+      expect(inSubject(" ")).toEqual([`${key} is empty.`]);
+    });
+
+    it.each([
+      "Sign in, do-not-print-me: {{ .ConfirmationURL }}",
+      "Visit do-not-print-me.example",
+      "Visit =?utf-8?q?do-not-print-me?=",
+      "Go to ht\u200btps://do-not-print-me",
+    ])("never quotes the subject in what it reports: %s", (subject) => {
+      const problems = inSubject(subject);
+      expect(problems).not.toEqual([]);
+      expect(problems.join("\n")).not.toContain("do-not-print-me");
+    });
   });
 });
 
@@ -844,6 +952,33 @@ describe("the script", () => {
     expect(fetchMock).not.toHaveBeenCalled();
     expect(readFileSync(clipboard, "utf8")).toBe(sampleToken);
     expectNothingSecretPrinted();
+  });
+
+  // USE-223: a subject that fails its checks stops the script before it reads
+  // the token, as a template that fails its checks does.
+  it("sends nothing and leaves the clipboard alone when a subject fails its checks, naming the subject but never quoting it", async () => {
+    const copy = mkdtempSync(path.join(tmpdir(), "hosted-auth-root-"));
+    try {
+      const toml = readFileSync(path.join(root, "supabase", "config.toml"), "utf8");
+      const edited = toml.replace('subject = "About your Tuckaway account"', 'subject = "Do-not-print-me: {{ .ConfirmationURL }}"');
+      expect(edited).not.toBe(toml);
+      cpSync(path.join(root, "supabase", "templates"), path.join(copy, "supabase", "templates"), { recursive: true });
+      writeFileSync(path.join(copy, "supabase", "config.toml"), edited);
+      writeFileSync(clipboard, sampleToken);
+
+      expect(await main([ref], { ...fromClipboard, root: copy })).toBe(1);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(readFileSync(clipboard, "utf8")).toBe(sampleToken);
+      expect(printed).toEqual([
+        'mailer_subjects_invite holds "{{", the start of a template action, and no subject may: it could put the code or a sign-in link where inbox lists and lock screens show it.',
+        'mailer_subjects_invite contains "ConfirmationURL": no email may carry a link.',
+        "Nothing was sent.",
+      ]);
+      expect(output().toLowerCase()).not.toContain("do-not-print-me");
+      expectNothingSecretPrinted();
+    } finally {
+      rmSync(copy, { recursive: true, force: true });
+    }
   });
 
   it("prints only the message of a refused PATCH, skips the read-back and clears the clipboard", async () => {

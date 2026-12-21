@@ -59,8 +59,8 @@
 // SMTP password included, so neither is printed. The script prints the PATCH
 // status, the error message when a call fails, and a fixed list of
 // non-secret values from the read-back. Exit code 1 means the token or the ref
-// was refused, a template failed its checks, a call failed, or a value it set
-// did not read back as sent within READBACK_WAIT_S.
+// was refused, a template or a subject failed its checks, a call failed, or a
+// value it set did not read back as sent within READBACK_WAIT_S.
 
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -125,8 +125,8 @@ export const CODE_LENGTH = 10;
 export const CODE_MARKUP = Array.from({ length: CODE_LENGTH }, (_, digit) => `{{ slice .Token ${digit} ${digit + 1} }}`).join("&zwnj;");
 // What would put a link, or something that becomes one, into an email, in any
 // case. `://` is any scheme's, ftp's as much as https's. Each is looked for in
-// the template and in the text a mail app shows (USE-171), where markup or an
-// invisible character no longer splits it.
+// the template or subject and in the text a mail app shows (USE-171, USE-223),
+// where markup or an invisible character no longer splits it.
 const LINK_MARKERS = ["href", "http", "://", "ConfirmationURL", "TokenHash", "RedirectTo", "SiteURL"];
 // The code's paragraph's one style, exactly as designed (docs/DESIGN.md,
 // "5. Sign-in email"). It loads nothing and sets no colour, so the mail app's
@@ -314,21 +314,36 @@ function tagsOf(html) {
 }
 
 /**
+ * Plain text as a mail app shows it: the invisible characters (`INVISIBLE`)
+ * gone, and compatibility forms folded, so a full-width dot is a dot. An app
+ * that looks for links might skip what is invisible, so the checks do too.
+ *
+ * @param {string} text
+ */
+function shownPlain(text) {
+  return text.replace(INVISIBLE, "").normalize("NFKC");
+}
+
+/**
  * The words of a template as a mail app shows them, for the checks on links
- * and addresses: each paragraph apart, bold run into the words around it, the
- * code's separators and the other invisible characters (`INVISIBLE`) gone,
- * and compatibility forms folded, so a full-width dot is a dot. An app that
- * looks for links might skip what is invisible, so the checks do too.
+ * and addresses: each paragraph apart, bold run into the words around it, and
+ * the code's separators gone, then read as `shownPlain` reads plain text.
  *
  * @param {string} html
  */
 function shownText(html) {
-  return html
-    .replace(/<\/?strong>/g, "")
-    .replace(/<[^>]*>/g, " ")
-    .replaceAll(SEPARATOR, "")
-    .replace(INVISIBLE, "")
-    .normalize("NFKC");
+  return shownPlain(html.replace(/<\/?strong>/g, "").replace(/<[^>]*>/g, " ").replaceAll(SEPARATOR, ""));
+}
+
+/**
+ * Whether text a mail app shows looks like a web address or domain name, which
+ * the app may make a link: a dot between a letter, digit or mark and a
+ * letter, with no space, or four numbers joined by dots. See `looksLikeAddress`.
+ *
+ * @param {string} text
+ */
+function addressIn(text) {
+  return /[\p{L}\p{N}\p{M}]\.\p{L}/u.test(text) || /\p{N}+(?:\.\p{N}+){3}/u.test(text);
 }
 
 /**
@@ -345,8 +360,32 @@ function shownText(html) {
  * @param {string} html
  */
 export function looksLikeAddress(html) {
-  const text = shownText(html);
-  return /[\p{L}\p{N}\p{M}]\.\p{L}/u.test(text) || /\p{N}+(?:\.\p{N}+){3}/u.test(text);
+  return addressIn(shownText(html));
+}
+
+// The address check's reason, a template's and a subject's alike.
+const ADDRESS = "holds text that looks like a web address or domain name, which a mail app may make a link.";
+
+/**
+ * The link markers in an email's template or subject, in any case: as
+ * written, or in any of the ways a mail app may show it (`views`).
+ *
+ * @param {string} written
+ * @param {string[]} views
+ * @returns {string[]}
+ */
+function markerProblems(written, views) {
+  const problems = [];
+  const lower = written.toLowerCase();
+  const shown = views.map((view) => view.toLowerCase());
+  for (const marker of LINK_MARKERS) {
+    const sought = marker.toLowerCase();
+    if (lower.includes(sought)) problems.push(`contains "${marker}": no email may carry a link.`);
+    // Split by markup or an invisible character, or written in full-width
+    // letters: what the reader sees is a link all the same.
+    else if (shown.some((view) => view.includes(sought))) problems.push(`holds "${marker}" in the text a mail app shows: no email may carry a link.`);
+  }
+  return problems;
 }
 
 /**
@@ -361,16 +400,7 @@ export function looksLikeAddress(html) {
  * @returns {string[]}
  */
 export function markupProblems(html) {
-  const problems = [];
-  const lower = html.toLowerCase();
-  const shown = shownText(html).toLowerCase();
-  for (const marker of LINK_MARKERS) {
-    const sought = marker.toLowerCase();
-    if (lower.includes(sought)) problems.push(`contains "${marker}": no email may carry a link.`);
-    // Split by markup or an invisible character, or written in full-width
-    // letters: what the reader sees is a link all the same.
-    else if (shown.includes(sought)) problems.push(`holds "${marker}" in the text a mail app shows: no email may carry a link.`);
-  }
+  const problems = markerProblems(html, [shownText(html)]);
   const { tags, open } = tagsOf(html);
   const outside = tags.filter((tag) => !ALLOWED_TAGS.includes(tag));
   // An allowed tag's name with something after it: an attribute, or a style
@@ -382,11 +412,43 @@ export function markupProblems(html) {
   if (outside.some(withAttribute)) problems.push("holds an attribute outside the allowed set: the code paragraph's style, exactly as designed, is the only one.");
   if (open) problems.push("leaves a tag or an attribute's quote open, so the sign-in service could not render it and would send no email.");
   if (/&(?!zwnj;)[#A-Za-z]/.test(html)) problems.push("holds a character reference other than the code's &zwnj;, which could spell out what the other checks look for.");
-  if (looksLikeAddress(html)) problems.push("holds text that looks like a web address or domain name, which a mail app may make a link.");
+  if (looksLikeAddress(html)) problems.push(ADDRESS);
   return problems;
 }
 
-/** What is wrong with a payload, as messages that name a setting, never a body. */
+/**
+ * What is wrong with an email's subject, as fixed reasons that never quote it
+ * (USE-223). The sign-in service runs a subject as a template too, and inbox
+ * lists and lock screens show it, so a subject is held to the template's
+ * checks on actions, links and addresses. A mail app shows a subject as plain
+ * text, so the checks on tags, attributes and character references don't
+ * apply. It does decode an encoded word (RFC 2047) in a subject, which could
+ * spell out what the other checks look for, so a subject may hold none.
+ *
+ * @param {string} subject
+ * @returns {string[]}
+ */
+export function subjectProblems(subject) {
+  const problems = [];
+  // `{{ .Token }}` would put the code, and `{{ .ConfirmationURL }}` a working
+  // sign-in link, where anyone who sees the phone can read it.
+  if (subject.includes("{{")) {
+    problems.push('holds "{{", the start of a template action, and no subject may: it could put the code or a sign-in link where inbox lists and lock screens show it.');
+  }
+  // A mail app would show `=?utf-8?q?=68ttps=3A=2F=2F…?=` decoded, as a link.
+  if (subject.includes("=?")) {
+    problems.push('holds "=?", the start of an encoded word, which a mail app decodes, so it could spell out what the other checks look for.');
+  }
+  // As a mail app shows a subject, and as the checks read a template's words,
+  // so whatever they find in a template they find here too, and a name
+  // between angle brackets, which a subject shows, is not taken out as a tag.
+  const views = [shownPlain(subject), shownText(subject)];
+  problems.push(...markerProblems(subject, views));
+  if (views.some(addressIn)) problems.push(ADDRESS);
+  return problems;
+}
+
+/** What is wrong with a payload, as messages that name a setting, never a body or a subject. */
 export function payloadProblems(payload) {
   const problems = [];
   if (payload.mailer_otp_length !== CODE_LENGTH) {
@@ -413,6 +475,11 @@ export function payloadProblems(payload) {
     problems.push(`rate_limit_token_refresh must be at least ${TOKEN_REFRESH_PER_5_MINUTES} session refreshes per network address in 5 minutes (threat 253).`);
   }
   for (const [key, value] of Object.entries(payload)) {
+    if (key.startsWith("mailer_subjects_")) {
+      if (typeof value !== "string" || value.trim() === "") problems.push(`${key} is empty.`);
+      else for (const reason of subjectProblems(value)) problems.push(`${key} ${reason}`);
+      continue;
+    }
     if (!key.endsWith("_content")) continue;
     if (typeof value !== "string" || value.trim() === "") {
       problems.push(`${key} is empty.`);
@@ -565,16 +632,17 @@ async function call(ref, token, init = {}) {
 /**
  * The script. `stdin` and `platform` can be replaced so that tests reach the
  * clipboard path on any system; the clipboard itself is always pbpaste and
- * pbcopy, found on PATH.
+ * pbcopy, found on PATH. `root`, the folder that holds supabase/, can be too,
+ * so that a test can give it an email it must refuse.
  */
-export async function main(argv = process.argv.slice(2), { stdin = readStdin, platform = process.platform } = {}) {
+export async function main(argv = process.argv.slice(2), { stdin = readStdin, platform = process.platform, root = path.join(import.meta.dirname, "..") } = {}) {
   const ref = parseRef(argv[0]);
   if (!ref || argv.length !== 1) {
     console.error(USAGE);
     return 1;
   }
 
-  const payload = buildPayload(path.join(import.meta.dirname, ".."));
+  const payload = buildPayload(root);
   const problems = payloadProblems(payload);
   if (problems.length > 0) {
     for (const problem of problems) console.error(problem);
