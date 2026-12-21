@@ -282,13 +282,31 @@ type SwipeRowProps = {
 };
 
 /**
+ * The space a Delete takes with a mouse or trackpad, left empty at the end of
+ * a row that has none in a list whose rows do: an image still uploading, and
+ * home's import row. Every thumbnail then lines up, and an uploaded image's
+ * stays put when its row gains its Delete. Nothing in it is focused or read
+ * out. Outside such a list (the share screen) there is none.
+ */
+export function DeleteSpace() {
+  const rows = useContext(RowsContext);
+  return rows ? <span aria-hidden="true" data-delete-space="" className="hidden shrink-0 fine:block fine:size-[44px]" /> : null;
+}
+
+/**
  * One row of saved items. A row that is a link gets its Delete, after
  * everything else in it, when it is drawn in a list that deletes. Elsewhere
  * (the share screen) it is the row it always was.
  */
 export function SwipeRow({ item, link, className, children }: SwipeRowProps) {
   const rows = useContext(RowsContext);
-  if (!link) return <li className={className}>{children}</li>;
+  if (!link)
+    return (
+      <li className={className}>
+        {children}
+        <DeleteSpace />
+      </li>
+    );
   if (!rows) return <li className={`${className} ${ROW_LINK} ${ROW_PRESS}`}>{children}</li>;
   return (
     <LiveRow rows={rows} item={item} className={className}>
@@ -448,7 +466,11 @@ function LiveRow({ rows, item, className, children }: { rows: Rows; item: ListIt
         data-row-delete=""
         onClick={() => rows.ask(item)}
         className={[
-          "group/del z-2 shrink-0 outline-none",
+          // On a touch screen the ring is the red panel's, inside it, and the
+          // button draws none. Not `outline-none` on every device: it also
+          // sets the outline style that the mouse's ring below reads, and
+          // that ring never showed (USE-214, design review).
+          "group/del z-2 shrink-0 touch:outline-none",
           // A touch screen: over the row's end, the row's full height above
           // its hairline. Closed, it stays there for a screen reader or a
           // switch to find, but shows nothing and takes no tap.

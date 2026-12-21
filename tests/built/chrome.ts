@@ -344,6 +344,8 @@ export type ChromeTab = {
   run: (expression: string) => Promise<unknown>;
   /** Waits until `expression` holds in the page, whatever loads meanwhile. */
   waitFor: (expression: string, what: string) => Promise<void>;
+  /** Presses Tab as a keyboard does, so that what it reaches has keyboard focus (`:focus-visible`). */
+  pressTab: () => Promise<void>;
   /** The document's navigation timing entry, as the share page reads it, or null when it has none. */
   navigation: () => Promise<NavigationEntry | null>;
   /** Every request the tab's pages have sent since the tab was made, oldest first. */
@@ -623,6 +625,10 @@ export async function launchChrome(): Promise<Chrome> {
 
       async waitFor(expression, what) {
         await until(expression, LOAD_MS, what, pipe.events.length);
+      },
+
+      async pressTab() {
+        for (const type of ["rawKeyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9 });
       },
 
       async navigation() {

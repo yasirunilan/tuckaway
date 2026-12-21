@@ -3460,7 +3460,7 @@ An open row is swiped closed the same way, toward its end.
   - a search settling, home reading its list again, leaving home, or the page being hidden.
 - **Redraws keep it open,** such as the times updating twice a minute.
 - **Delete** opens the confirmation. The row stays open behind the scrim, so the owner sees which row the sheet is about, and closes when the sheet closes.
-- **The floating Save button is not shown while a row is open,** so it never covers the Delete. It comes back when the row closes. Both happen at once.
+- **The floating Save button is not shown while any part of a row's Delete shows:** while a row is being swiped or is open, and on a touch screen while a Delete has keyboard focus. So it never covers the Delete. It comes back when the row closes. Both happen at once.
 - **Android's Back** does what it does today. When home is shown again, no row is open.
 
 ### The Delete on a touch screen
@@ -3483,7 +3483,7 @@ For a device whose main pointer is fine and can hover (`(hover: hover) and (poin
 
 | Part | Spec |
 |---|---|
-| Place | The row's last part: 12px after the thumbnail, or after the text of a note, with the row's usual end padding after it. The space is kept on every row, shown or not, so nothing moves when it shows |
+| Place | The row's last part: 12px after the thumbnail, or after the text of a note, with the row's usual end padding after it. The space is kept on every row, shown or not, so nothing moves when it shows. A row with no Delete (an image still uploading, the import row) ends with the same 56px, left empty, so every thumbnail in the list lines up and an uploaded image's thumbnail stays put when its row turns pending |
 | Size | 44 by 44px, 6px radius, in px: it does not grow with the text size |
 | Shown | While the pointer is over the row, or while it has keyboard focus. Otherwise it is transparent, but still in the focus order and read by screen readers. It shows and goes at once |
 | Look | 20px trash icon in `muted`, no fill: 5.08 to 1 on the row's `sunken` hover fill in light, 5.53 in dark. With the pointer on it, and pressed, the icon is `danger`: 6.22 and 7.35 to 1 |
@@ -3495,7 +3495,7 @@ For a device whose main pointer is fine and can hover (`(hover: hover) and (poin
 - **Order.** Each row is its link, then its Delete. Tab goes from a row's link to its Delete, then to the next row's link.
 - **Keyboard on a touch screen.** While the Delete has keyboard focus the row is open, at once and without the slide, and the Delete shows its focus ring. When focus leaves it, the row closes. Enter or Space opens the confirmation.
 - **Keyboard with a mouse device.** The icon shows, with its ring, while it has focus.
-- **Name.** "Delete" followed by the row's title, made of text inside the button: the visible "Delete" (visually hidden on desktop, where only the icon shows) and the title visually hidden, as "Remove baking" is built on the edit sheet. For example "Delete Train times from the station board". For an item that can't be shown, "Delete This item can't be shown". Never an `aria-label`, a `title` or a description holding the title. The icon is hidden from screen readers.
+- **Name.** "Delete" followed by the row's title, made of text inside the button: one visually hidden piece of text holds "Delete" and the title, as "Remove baking" is built on the edit sheet, and the "Delete" shown on a touch screen is hidden from screen readers, so the word is read once. For example "Delete Train times from the station board". For an item that can't be shown, "Delete This item can't be shown". Never an `aria-label`, a `title` or a description holding the title. The icon is hidden from screen readers.
 - **TalkBack.** Sideways swipes are TalkBack's own gestures, so the row's swipe does nothing. Moving to the next item after a row's link and metadata reaches its Delete, read as "Delete Train times from the station board, button", and a double tap opens the confirmation. If Chrome gives the Delete the page's focus as TalkBack reaches it, the row opens as it does for a keyboard; if not, TalkBack's own outline marks the row's end. Either way the name says which item it deletes.
 - **Switch Access.** The Delete is scanned after its row, at the row's end. Selecting it opens the confirmation, which shows the item's title. Switch Access's own swipe also opens the row.
 - **Nothing is announced** when a row opens or closes.

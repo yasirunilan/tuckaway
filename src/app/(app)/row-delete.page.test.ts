@@ -558,24 +558,47 @@ describe("right to left", () => {
   });
 });
 
+/**
+ * Whether `row` ends with the space a Delete takes with a mouse or trackpad,
+ * left empty: shown on such a device alone, 44px after the row's 12px gap,
+ * and never focused or read out.
+ */
+function endsWithDeleteSpace(row: Element): boolean {
+  const last = row.lastElementChild;
+  if (!last?.hasAttribute("data-delete-space")) return false;
+  expect(last.getAttribute("aria-hidden")).toBe("true");
+  expect(last.childNodes).toHaveLength(0);
+  expect(last.className.split(" ")).toEqual(expect.arrayContaining(["hidden", "fine:block", "fine:size-[44px]", "shrink-0"]));
+  return true;
+}
+
 describe("rows with no Delete", () => {
-  it("has none on an image still uploading, nor outside a list that deletes", () => {
+  it("has none on an image still uploading, which keeps its space, nor outside a list that deletes", () => {
     const uploading: ListItem = { ...row(A.id, "A made-up picture", { kind: "image", note: null }), status: "uploading" };
     const list = createElement("main", null, createElement("ul", null, createElement(ItemRow, { item: uploading, now: NOW, timeZone: "UTC" })));
     render(createElement(RowDeletes, { owner: OWNER, backups: false, onAccountChanged() {} }, list));
     expect(screen.queryByRole("button")).toBeNull();
+    // So its thumbnail lines up with the others', and stays put when its row gains its Delete.
+    expect(endsWithDeleteSpace(document.querySelector("li")!)).toBe(true);
     cleanup();
-    // The share screen draws a row with no list around it.
+    // The share screen draws a row with no list around it: no Delete, and no space for one.
     render(createElement("ul", null, createElement(ItemRow, { item: B, now: NOW, timeZone: "UTC" })));
     expect(screen.queryByRole("button")).toBeNull();
     expect(screen.getByRole("link")).toBeDefined();
+    expect(document.querySelector("[data-delete-space]")).toBeNull();
+    cleanup();
+    render(createElement("ul", null, createElement(ItemRow, { item: uploading, now: NOW, timeZone: "UTC" })));
+    expect(document.querySelector("[data-delete-space]")).toBeNull();
   });
 
-  it("has none on home's import row, which is not an item", () => {
+  it("has none on home's import row, which is not an item, and keeps its space", () => {
     home([A], { importBacklog: { waiting: 3, total: 5 } as ComponentProps<typeof ItemList>["importBacklog"] });
     const rows = [...document.querySelectorAll("main li")];
     expect(rows).toHaveLength(2);
     expect(rows.map((element) => element.querySelectorAll("[data-row-delete]").length)).toEqual([0, 1]);
+    expect(endsWithDeleteSpace(rows[0])).toBe(true);
+    // A row with a Delete has no empty space too.
+    expect(rows[1].querySelector("[data-delete-space]")).toBeNull();
   });
 });
 
@@ -594,6 +617,11 @@ describe("with a mouse or trackpad", () => {
     const user = userEvent.setup();
     home([A, B]);
     expect(deleteOf(A).className).toContain("fine:opacity-0 fine:group-hover/row:opacity-100");
+    // Its keyboard ring: `outline-none` on every device hid it, by setting the
+    // outline style it reads. What Chrome draws is checked on the built app
+    // (tests/built/row-delete.test.ts).
+    expect(deleteOf(A).className).toContain("fine:focus-visible:outline-2 fine:focus-visible:outline-offset-2 fine:focus-visible:outline-accent");
+    expect(deleteOf(A).className.split(" ")).not.toContain("outline-none");
     await user.click(deleteOf(B));
     expect(screen.getByRole("alertdialog").textContent).toContain("Second made-up item");
     await user.keyboard("{Escape}");

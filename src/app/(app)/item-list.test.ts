@@ -76,8 +76,8 @@ const ATTRIBUTES = new Set([
   ...["id", "for", "placeholder", "maxLength", "enterKeyHint", "autoComplete", "autoCapitalize", "value", "aria-label", "aria-busy", "href"],
   // Marks where focus goes when a deleted row leaves nothing to focus (USE-45). Always empty.
   ...["data-return-focus", "tabindex"],
-  // Mark a row that has a Delete, the Delete, and an open row (USE-214). Always empty.
-  ...["data-swipe-row", "data-row-delete", "data-row-open"],
+  // Mark a row that has a Delete, the Delete, an open row, and a row's empty space for one (USE-214). Always empty.
+  ...["data-swipe-row", "data-row-delete", "data-row-open", "data-delete-space"],
   ...["width", "height", "viewBox", "fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "d", "x", "y", "rx", "cx", "cy", "r"],
 ]);
 

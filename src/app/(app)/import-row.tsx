@@ -8,6 +8,7 @@ import type { ImportBacklog } from "@/lib/import/backlog";
 import { relativeTime } from "@/lib/items/time";
 
 import { ReadingPaused, WaitingIcon } from "./budget-notice";
+import { DeleteSpace } from "./row-delete";
 
 // Home's import row (docs/DESIGN.md, "Home during an import", variant B):
 // imported images still waiting to be read, folded into one row that is
@@ -65,6 +66,8 @@ export function ImportRow({ backlog, paused = false, days = null, now, timeZone 
       <span className="flex size-[56px] shrink-0 items-center justify-center rounded-control bg-sunken text-muted">
         <ImagesIcon size={20} />
       </span>
+      {/* Not an item, so no Delete: its space, so the thumbnails line up (USE-214). */}
+      <DeleteSpace />
     </li>
   );
 }
