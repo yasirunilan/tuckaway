@@ -15,7 +15,7 @@ afterEach(() => {
 });
 
 describe("readContactEmail", () => {
-  it.each(["hello@usetuckaway.com", "help@example.com", "first.last+tuckaway@mail.example.co.uk", "Help@Example.COM", "admin@localhost"])("takes %s exactly as set", (address) => {
+  it.each(["hello@usetuckaway.com", "help@example.com", "first.last+tuckaway@mail.example.co.uk", "Help@Example.COM", "admin@localhost", "a_b-c@xn--bcher-kva.example"])("takes %s exactly as set", (address) => {
     expect(readContactEmail({ CONTACT_EMAIL: address })).toBe(address);
   });
 
@@ -46,6 +46,27 @@ describe("readContactEmail", () => {
     ["single quotes", "'hello@usetuckaway.com'"],
     ["a #", "hello#1@usetuckaway.com"],
     ["a %", "hello%40@usetuckaway.com"],
+    // QA of PR #191: each of these gave a broken or misleading link.
+    ["a dot at the start of the name", ".hello@usetuckaway.com"],
+    ["a dot at the end of the name", "hello.@usetuckaway.com"],
+    ["two dots in a row in the name", "hel..lo@usetuckaway.com"],
+    ["a dot at the start of the domain", "hello@.usetuckaway.com"],
+    ["a dot at the end of the domain", "hello@usetuckaway.com."],
+    ["two dots in a row in the domain", "hello@usetuckaway..com"],
+    ["a zero-width space (U+200B)", "hello\u200B@usetuckaway.com"],
+    ["a zero-width joiner (U+200D)", "hel\u200Dlo@usetuckaway.com"],
+    ["a word joiner (U+2060)", "hello@usetuckaway\u2060.com"],
+    ["a right-to-left override (U+202E)", "\u202Ehello@usetuckaway.com"],
+    ["a control character (U+0001)", "hello\u0001@usetuckaway.com"],
+    ["a next-line control character (U+0085)", "hello@usetuckaway.com\u0085"],
+    ["a :", "hello:there@usetuckaway.com"],
+    ["a /", "hello@usetuckaway.com/there"],
+    ["a \\", "hello\\there@usetuckaway.com"],
+    ["an & with only one @", "hello&there@usetuckaway.com"],
+    ["a letter outside ASCII before the @", "hellö@usetuckaway.com"],
+    ["a domain in other letters, not in its xn-- form", "hello@bücher.example"],
+    ["a _ after the @", "hello@use_tuckaway.com"],
+    ["a + after the @", "hello@use+tuckaway.com"],
   ])("counts %s as unset", (_name, value) => {
     expect(readContactEmail({ CONTACT_EMAIL: value })).toBeNull();
   });

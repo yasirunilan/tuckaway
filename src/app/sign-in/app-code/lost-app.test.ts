@@ -111,6 +111,19 @@ describe("a CONTACT_EMAIL that tries to add to the link", () => {
     expect(paragraphs(html)[1]).toBe(ASK("whoever runs this Tuckaway"));
   });
 
+  // QA of PR #191: an address that would show one thing and link to another.
+  it.each([
+    ["a right-to-left override", "\u202Emoc.elpmaxe@pleh"],
+    ["a zero-width space", "help@exa\u200Bmple.com"],
+    ["a dot at the end", "help@example.com."],
+    ["a path", "help@example.com/reply"],
+  ])("draws no link, and none of an address with %s", (_name, value) => {
+    const html = fromSetting(value);
+    expect(links(html)).toEqual([]);
+    expect(html).not.toMatch(/mailto|help@|pleh|\u202E|\u200B/);
+    expect(paragraphs(html)[1]).toBe(ASK("whoever runs this Tuckaway"));
+  });
+
   it("draws the one link, with the app's own subject and nothing else, for a plain address", () => {
     const html = fromSetting("help@example.com");
     expect(links(html)).toHaveLength(1);
