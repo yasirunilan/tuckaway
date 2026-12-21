@@ -371,7 +371,11 @@ describe("as the backup role", () => {
     let compared = false;
     await expect(
       sql.begin(async (tx) => {
-        const after = accountStates(await tx`select * from backup.accounts()`);
+        // Not prepared: the function's result type changes in this transaction,
+        // and Postgres refuses a prepared statement whose result type changed
+        // (0A000). The run reads the list once on a connection of its own.
+        const list = () => tx.unsafe("select * from backup.accounts()", [], { prepare: false });
+        const after = accountStates(await list());
         // The function as 20261220100000_backups.sql made it.
         await tx`drop function backup.accounts()`;
         await tx`
@@ -392,7 +396,7 @@ describe("as the backup role", () => {
               ) a
              order by a.departed desc, a.checked_at nulls first, a.user_id
           $$`;
-        const rows = await tx`select * from backup.accounts()`;
+        const rows = await list();
         expect(Object.keys(rows[0]).sort()).toEqual(["checked_at", "departed", "user_id"]);
         expect(accountStates(rows)).toEqual(after.map((account) => ({ ...account, deletedAt: null })));
         expect(after.length).toBeGreaterThan(1);
