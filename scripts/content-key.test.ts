@@ -542,11 +542,14 @@ describe("the README's upgrade notes for the content key, followed from main", (
     expect(readme.filter((line) => /\bmain`? (has no|lacks|does not have|doesn't have)\b[^.]*content-key:new/.test(line))).toEqual([]);
   });
 
-  it.each(Object.entries(NOTES))("runs, for %s, only scripts that main's package.json has, and never switches branch", (_note, heading) => {
+  // Applied, each note pushes from main as tests/upgrade-notes.test.ts holds it
+  // to (USE-160): onto origin/main for the push, then back to main, and to no
+  // other branch.
+  it.each(Object.entries(NOTES))("runs, for %s, only scripts that main's package.json has, and switches only to main and back", (_note, heading) => {
     const followed = follow(heading);
     expect(followed.runs.length).toBeGreaterThan(0);
     expect(followed.runs.filter(({ script }) => script !== null && !scripts.includes(script))).toEqual([]);
-    expect(followed.switches).toEqual([]);
+    expect(followed.switches).toEqual(["step 2: git switch --detach origin/main", "step 2: git switch main"]);
   });
 
   it("makes the key once and pushes the migration once, for USE-134", () => {
