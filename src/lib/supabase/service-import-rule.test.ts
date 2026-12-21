@@ -139,6 +139,8 @@ describe("the service-key client", () => {
     ["the sign-up module", "src/lib/auth/sign-up.ts", `import { createServiceClient } from "../supabase/service";\nexport const client = createServiceClient();`],
     // The image-read module (USE-133), named as a file by CLAUDE.md rule 2.
     ["the image-read module", "src/lib/storage/read-own-image.ts", `import { serviceStorageHeaders } from "@/lib/supabase/service";\nexport const headers = serviceStorageHeaders;`],
+    // The review sign-in module (USE-110), named as a file by CLAUDE.md rule 2.
+    ["the review sign-in module", "src/lib/auth/review-sign-in.ts", `import { createServiceClient } from "@/lib/supabase/service";\nexport const client = createServiceClient();`],
   ])("can be loaded from %s", async (_name, file, source) => {
     expect(await violations(file, source)).toEqual([]);
   });
@@ -172,6 +174,15 @@ describe("the service-key client", () => {
     ["a look-alike of the image-read module", "src/lib/storage/read-own-image.evil.ts"],
     ["a test beside the image-read module", "src/lib/storage/read-own-image.test.ts"],
     ["the image-read module in a directory of another case", "src/lib/Storage/read-own-image.ts"],
+    // The review sign-in module is allowed as a file. Its neighbours are not:
+    // the code check holds no key, and the sign-in server functions reach the
+    // key only through the module.
+    ["the review code check", "src/lib/auth/review-code.ts"],
+    ["the review settings", "src/lib/auth/review-settings.ts"],
+    ["the review account's flag", "src/lib/auth/review-account.ts"],
+    ["a test beside the review sign-in module", "src/lib/auth/review-sign-in.test.ts"],
+    ["a look-alike of the review sign-in module", "src/lib/auth/review-sign-in.tsx"],
+    ["the review sign-in module in another case", "src/lib/auth/Review-sign-in.ts"],
     ["the image route's handler", "src/lib/items/image-handler.ts"],
     ["the image route's wiring", "src/lib/items/deps.ts"],
     ["the image route", "src/app/api/items/[id]/image/route.ts"],
@@ -196,6 +207,7 @@ describe("the service-key client", () => {
     ["the capture token context", "src/lib/capture/token-context.ts"],
     ["the sign-up module", "src/lib/auth/sign-up.ts"],
     ["the image-read module", "src/lib/storage/read-own-image.ts"],
+    ["the review sign-in module", "src/lib/auth/review-sign-in.ts"],
   ])("cannot be re-exported from %s", async (_name, file) => {
     expect(await violations(file, `export { createServiceClient } from "@/lib/supabase/service";`)).toEqual(["reexport"]);
   });
@@ -215,14 +227,14 @@ describe("the service-key client", () => {
     const results = await eslint.lintFiles(["src", "tests", "scripts"]);
     const found = results.flatMap((result) => result.messages.filter((message) => message.ruleId === RULE).map(() => result.filePath));
     expect(found).toEqual([]);
-    // Outside the worker, exactly the two token modules, the sign-up module
-    // and the image-read module load it. Another file would have to be added
-    // to the rule and to this list.
+    // Outside the worker, exactly the two token modules, the sign-up module,
+    // the image-read module and the review sign-in module load it. Another
+    // file would have to be added to the rule and to this list.
     const users = results
       .filter((result) => /supabase\/service["'`]/.test(result.source ?? readFileSync(result.filePath, "utf8")))
       .map((result) => path.relative(root, result.filePath).split(path.sep).join("/"))
       .filter((file) => !file.startsWith("src/lib/worker/") && !file.endsWith(".test.ts"));
-    expect(users.sort()).toEqual(["src/lib/auth/sign-up.ts", "src/lib/capture/token-context.ts", "src/lib/storage/read-own-image.ts", "src/lib/tokens/manage.ts"]);
+    expect(users.sort()).toEqual(["src/lib/auth/review-sign-in.ts", "src/lib/auth/sign-up.ts", "src/lib/capture/token-context.ts", "src/lib/storage/read-own-image.ts", "src/lib/tokens/manage.ts"]);
     // And the tree does include a legitimate use, so the check above looked at something.
     expect(results.some((result) => result.filePath.endsWith(path.join("src", "lib", "worker", "queue.ts")))).toBe(true);
     // Lints the whole tree, which takes longer than the default 5 seconds on

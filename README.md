@@ -502,8 +502,52 @@ Google lets a new personal developer account publish on Play only after a closed
 1. **First:** the closed-test release is published (Play Console shows the opt-in link only once the app's status is "Published"), `ANDROID_APP_PACKAGE` is set, and `20261219110000_play_test_notice.sql` is pushed (upgrade note "USE-174"). If the privacy policy is to gain a line about the group, publish it now.
 2. **The group.** A closed test admits only the people on its email lists or in its Google Groups, so people you don't know join through a Google Group. Make one in your Google account where anyone can join, only managers can see the members, there is no welcome message, and only you can post. On the closed track's Testers tab in Play Console, add the group's email address. As its manager you see each member's name, profile picture, email address, join date and email setting for the group, as the invitation and the privacy policy say.
 3. **The links.** On Vercel, Production, set `PLAY_TEST_GROUP_URL` to the group's address, `https://groups.google.com/g/<name>` with nothing after the name, and `PLAY_TEST_OPT_IN_URL` to the link testers join with on the web, from the Testers tab. Redeploy, and run health check 44.
-4. **Play's reviewer.** Before you apply for production access (USE-74), sign in once as the account you give Google's reviewers and press "No thanks", so they don't meet the notice in the Play app.
+4. **Play's reviewer.** The invitation never shows on the review account (USE-110), so there is nothing to close.
 5. **Turn it off** once the production release is live (USE-74): blank `PLAY_TEST_OPT_IN_URL`, redeploy, and delete the group. Accounts that closed it keep that record.
+
+### Google Play's review sign-in (USE-110)
+
+Google reviews every release of the Play app, and its reviewers need to sign in without an email code: Play asks for sign-in details that can be used again, at any time, and are never out of date. One account, the review account, can also sign in with a fixed 24-digit review code that only you and Google's reviewers have. Every other account signs in as before, and the review code typed with any other address gets today's answer, "Enter the 10-digit code from the email."
+
+It is off until you set the code. Anyone who has the code can see everything in the review account, so put only made-up items in it. In every other way it is an ordinary account, isolated from every other, with the same AI ceiling as every account. The database refuses it capture tokens, the authenticator app and its own deletion, and Settings shows a line in place of each. Home tells whoever signs in to it that the account is shared, and the Play-test invitation never shows on it.
+
+0. **First:** do the upgrade note "USE-110": the merge, then the push.
+1. **Pick the address.** It must reach you and be used for nothing else, such as an alias or a "+review" address on your own mail. Don't use the public contact address, or an address that doesn't exist.
+2. **Make the account.** On your own computer, run `pnpm owner:create <review address>`, as for your own account ("On a hosted Supabase project"). It takes one of the 30 places on the cap on accounts ("Opening and closing sign-ups"). To keep that place for someone else, raise the cap by one with the SQL Editor step under "Item limits for each account".
+3. **Fill it.** Sign in to it with the email code. Add 6 to 8 made-up items, such as your own notes, public pages or pictures you made, and let them be read. Sign out.
+4. **Mark it.** In the SQL Editor, run `select private.mark_review_account('<review address>');`. It answers the account's id. It refuses while another account is marked, and for an account with an authenticator app or a capture token that isn't revoked: remove those first.
+5. **Make the code.** On your own computer, run `pnpm review-code:new`. It prints the code once and keeps it nowhere: put it in your password manager at once. Never paste it into Linear, GitHub, a chat or an agent session.
+6. **Set it on Vercel.** For Production, set `REVIEW_ACCOUNT_EMAIL` to the review address, as a plain setting, and `REVIEW_ACCOUNT_CODE` to the code, as a Sensitive one. Redeploy. A code that isn't exactly 24 digits, or an address that isn't one, stops the deployment with a message that names the setting.
+7. **Check it** on your phone: health check 48.
+8. **Tell Google.** In Play Console, open App content, then "Sign-in details" (older screens call it "App access"). Choose "Start declaration", then "+ Add new instructions".
+   - The username is the review address. The password is the review code.
+   - Put the text below in "Any other instructions", the field for one-time passwords and multi-factor sign-in. It must be in English.
+   - In Test and release, Testing, Pre-launch report, Settings, leave "Test account credentials" at "Don't provide", and add no deep links or Robo script. The pre-launch report can't be turned off, and after each upload it may try the details above on several phones. Google says it can't type them into a web-based sign-in such as Tuckaway's.
+
+   > Tuckaway has no passwords: people sign in with a code sent by email. This one review account also accepts the fixed access code given as the password, so you don't need its mailbox. 1) Open the app, type the username (an email address) on the sign-in screen, and tap "Send code". If a security check appears, complete it. 2) On the next screen, type the password (24 digits) into the "10-digit code" box instead of an emailed code, and tap "Sign in". This is a shared review account with sample items only. So that it keeps working for every review, three features are turned off for it: capture tokens, the authenticator app and account deletion. Every other account has all three in Settings, where this account shows a line in place of each. How to delete any account is also explained on the deletion page linked from this app's Data safety section.
+
+**Before every "Send for review".** Sign in to the review account and check that its sample items are still there, and still made up. Add them back if a reviewer or Play's robot changed them, then sign out.
+
+**To change the code.** Google may reject an app whose sign-in details are out of date, so do these steps in one sitting, and not while a release is in review.
+1. Make a new one (step 5).
+2. Replace `REVIEW_ACCOUNT_CODE` on Vercel and redeploy.
+3. Update the password in Play Console: App content, "Sign-in details", "Manage", then "Save".
+4. If the old code may have been seen, also run `select private.end_review_sessions();` in the SQL Editor. It signs out everything signed in to the review account, with the old code or any other way.
+
+**To turn it off at once.** Run `select * from private.stop_account('<review address>');`. It ends the account's sessions and refuses every sign-in to it, the review code included ("Stopping an account"). To allow it again, run `select private.restart_account('<review address>');`, then sign in to it and turn "Don't analyze new items" back off in its Settings, because stopping turns it on. Google needs the sign-in whenever it reviews, so allow it again before you send a release for review.
+
+**To remove it.** Blank `REVIEW_ACCOUNT_CODE` and redeploy: the sign-in page is then exactly as it was without it. If you won't use the account again, also run `select private.unmark_review_account();`, and delete the account as any other ("Deleting an account"). Google needs the sign-in whenever it reviews, so set it again before you send a release for review.
+
+**If Google says it couldn't sign in.**
+1. Check the security check on "Send code" first: on a phone, in a private tab, type the review address and tap "Send code". If the check doesn't pass there, see "The security check (USE-103)".
+2. Look in Vercel's logs for `"event":"review_sign_in"` lines at the time of their try. `over_limit` means the review sign-ins were used up: the minute's 2, or the store of 30, which gets one back every 2 hours 24 minutes. To refill the store at once, run `update private.review_account set sign_ins = 0;` in the SQL Editor. `stopped` means the account is stopped (above). `not_review` means the address on Vercel isn't the marked account's: mark it again (step 4). `failed` or `busy` is the sign-in service: try again in a few minutes, and tell the team if it stays. No line at all means what was typed didn't match the settings.
+3. Check that the code on Vercel and the password in Play Console are the same.
+4. Save the details again: App content, "Sign-in details", "Manage", "Save".
+5. Send the release again from Publishing overview, with "Send for review".
+
+**If Google says some features can't be tried.** Capture tokens, the authenticator app and account deletion are turned off for the review account, and the instructions say why. If Google ever rejects the app for it, open sign-ups ("Opening and closing sign-ups"), check that a place is free, and add to the instructions: "You can also create your own account, with an email address you can read, to try all three. You can delete it in Settings." Keep that sentence only while sign-ups stay open and a place stays free.
+
+**What it uses.** Each review sign-in makes a one-time sign-in that Supabase records like a sign-in email, although none is sent, so it counts toward the month's 2,400 ("Sign-in emails"), and it uses one code check from the app's shared allowance (threat 146). Review sign-ins are limited to 2 a minute, from a store of 30 that refills by one every 2 hours 24 minutes (10 a day): at most 40 in a day and about 330 in a 30-day month. Each "Send code" before it sends a real code email to the review address, as for anyone. The code itself is only in your password manager, on Vercel and in Play Console: the app only compares it with what is typed, and never logs or shows it (threats 196 and 260 to 263).
 
 ## Importing screenshots
 
@@ -807,6 +851,8 @@ While a new key is set as `CONTENT_KEY_NEXT`, every new account's key is wrapped
 | `GOOGLE_SIGN_IN` | No | Production, optional | `on` shows "Continue with Google" and opens its two steps; anything else, or blank, leaves them off. Set it only after "Continue with Google (optional)" steps 1 to 7, then redeploy |
 | `ANDROID_APP_PACKAGE`, `ANDROID_APP_SHA256` | No: served publicly at `/.well-known/assetlinks.json` | Production, optional | Blank unless you build the Android app. Both or neither. See "Android app (Play Store)" |
 | `PLAY_TEST_OPT_IN_URL`, `PLAY_TEST_GROUP_URL` | No: shown to the people who see the invitation | Production, optional | Blank: nobody sees the invitation to the Android app's closed test. To turn it on, set both: the closed test's opt-in link from Play Console, exactly `https://play.google.com/apps/testing/` and your `ANDROID_APP_PACKAGE`, and the test's Google Group, exactly `https://groups.google.com/g/<name>`. With the first set, anything else in either turns the invitation off, and the log names the setting once. Push USE-174's migration first. Redeploy after a change. See "Inviting Android users to the closed test (USE-174)" |
+| `REVIEW_ACCOUNT_EMAIL` | No | Production only | The review account's address, which the database also marks. Read only while `REVIEW_ACCOUNT_CODE` is set. See "Google Play's review sign-in (USE-110)" |
+| `REVIEW_ACCOUNT_CODE` | **Yes** | Production only | 24 digits from `pnpm review-code:new`. Sensitive. Blank turns the review sign-in off. A code that isn't exactly 24 digits, or one set while `REVIEW_ACCOUNT_EMAIL` is blank or not one address, stops the build and the start with a message that names the setting, never its value. Redeploy after a change |
 | `REQUEST_LIMIT_SEARCH`, `REQUEST_LIMIT_EXPORT`, `REQUEST_LIMIT_ITEM`, `REQUEST_LIMIT_CAPTURE`, `REQUEST_LIMIT_IMAGE` | No | Production, optional | Each account's requests of one kind, written `<per minute>/<per day>`, such as `20/300`; for images, units of 256 KiB. A day above 400 is not counted beyond 400 in the egress estimate. Raising it needs a migration raising `private.capacity_image_units_per_day()` too. Blank uses the defaults in the table below. A value in any other form refuses those requests with a server error, and the log names the setting once, without its value. See "Request limits for each account" |
 | `CAPTURE_TOKEN_DAILY_CAP`, `EXPORT_WEEKLY_IMAGE_CAP`, `SEARCH_MIN_SIMILARITY`, `SEARCH_STRONG_SIMILARITY`, `SEARCH_DAILY_EMBED_CAP`, `SEARCH_EMBED_TIMEOUT_MS`, `WORKER_RUN_CONCURRENCY`, `WORKER_GLOBAL_CONCURRENCY`, `WORKER_PER_USER_CONCURRENCY` | No | Production, optional | Blank uses the defaults in `.env.example`. `SEARCH_DAILY_EMBED_CAP` is at most 1000, the most the database counts (USE-100). `SEARCH_STRONG_SIMILARITY` must be above `SEARCH_MIN_SIMILARITY`; both were measured for text-embedding-3-small and must be measured again when the embedding model changes. Keep `WORKER_PER_USER_CONCURRENCY` below `WORKER_GLOBAL_CONCURRENCY` once more than one account saves, so that one account cannot hold every slot. Do not raise `WORKER_GLOBAL_CONCURRENCY` on Hobby without measuring memory |
 
@@ -1177,7 +1223,7 @@ That lifts the ban only. Its tokens stay revoked, and "Don't analyze new items" 
 
 ### Deleting an account
 
-**From the app (USE-105).** Anyone signed in can delete their own account: Settings, "Delete account" at the end of the page. The page offers "Download everything" first, says what goes and when, emails a new code to the account's address, and deletes the account when that code is entered (with the authenticator app's code too, where the account has one). It is also at `https://<app>/delete-account`; a signed-out visitor signs in first and comes back to it. The code comes in the sign-in email, because Supabase has one template for emailed codes. No secret key is used: the deletion runs in the database with the person's own session.
+**From the app (USE-105).** Anyone signed in can delete their own account: Settings, "Delete account" at the end of the page. The page offers "Download everything" first, says what goes and when, emails a new code to the account's address, and deletes the account when that code is entered (with the authenticator app's code too, where the account has one). It is also at `https://<app>/delete-account`; a signed-out visitor signs in first and comes back to it. The code comes in the sign-in email, because Supabase has one template for emailed codes. No secret key is used: the deletion runs in the database with the person's own session. The shared review account (USE-110) is the one account that can't delete itself in the app: its Settings and delete page say so, and the database refuses it. You can still delete it from the SQL Editor as below, which removes its mark too.
 
 **On request by email.** For someone who can no longer sign in, act only on a request sent from the account's own address, and confirm it by a reply to that address (USE-118's rule). Then, in SQL Editor:
 
@@ -1694,7 +1740,7 @@ Do these after the first deployment and after any change to the settings. Use on
 
 <!-- Health check 43 is kept for work in progress elsewhere; this one is 44 so that the references to it hold. -->
 
-44. **The invitation to the Play test (USE-174).** After setting both links and redeploying. You need two accounts that haven't closed it, each with at least one item; `pnpm owner:create` makes a second, and it can be the account you give Play's reviewers.
+44. **The invitation to the Play test (USE-174).** After setting both links and redeploying. You need two accounts that haven't closed it, each with at least one item; `pnpm owner:create` makes a second. It can't be the review account while the review code is set (USE-110): the invitation never shows there.
     - On an Android phone, in a Chrome tab, signed in as the first: home shows the invitation under the search box, with the group link first and the Play link second. Typing in search hides it; clearing the box brings it back.
     - The group link opens your group in a new tab. Back in Tuckaway, a line under it says to go on to the next step. Reload: the invitation is still there.
     - The Play link opens Google's opt-in page for your package in a new tab. Back in Tuckaway, "No thanks" has gone and a line under the links says the invitation won't show again. Reload: gone. The same account in the app installed from Chrome, on another device, or after clearing the site's data and signing in again: still gone.
@@ -1730,7 +1776,15 @@ Do these after the first deployment and after any change to the settings. Use on
 
     If the picture doesn't show, or step 3 doesn't print `304`, redeploy the previous production deployment in Vercel and tell the team; the database can stay as it is. If `range_ignored` appears, tell the team: storage is then sending whole files whatever the app asks for, and threat 258's residual applies.
 
-<!-- Health checks 48 and 49 are kept for work in progress elsewhere; this one is 50 so that the references to it hold. -->
+48. **Google Play's review sign-in (USE-110, threats 196 and 260 to 263).** After setting both review settings and redeploying (step 6 of "Google Play's review sign-in (USE-110)"), on your phone, in a private tab:
+    1. Type the review address, tap "Send code", then type the review code in the "10-digit code" box and tap "Sign in". Home opens with the sample items and, under the search box, "This is a shared review account".
+    2. In Settings, "Create a token", "Turn on" for the authenticator app and "Delete account" each have a line in their place. Sign out.
+    3. Type your own address, tap "Send code", and type the review code. It must say "Enter the 10-digit code from the email." Close the tab.
+    4. In Vercel's logs there is a line `{"source":"auth","event":"review_sign_in","outcome":"signed_in"}` from step 1, with nothing else in it: no address and no code. Step 3 adds no such line.
+
+    If step 1 doesn't sign in, see "If Google says it couldn't sign in". If step 3 signs you in, or a log line holds the code or the address, blank `REVIEW_ACCOUNT_CODE`, redeploy and tell the team.
+
+<!-- Health check 49 is kept for work in progress elsewhere; this one is 50 so that the references to it hold. -->
 
 50. **A form on another website never saves without asking** (USE-212, threats 98, 194 and 270). You need an Android phone with the app installed and signed in, and a computer on the same Wi-Fi.
     1. On the computer, run `node scripts/share-check.mjs --app https://<app>`. It prints an address on your network. If the computer asks whether Node may accept incoming connections, allow it.
@@ -1764,6 +1818,30 @@ Newest first.
 ### USE-212: a form on another website can't save into Tuckaway without asking
 
 Nothing to set. After deploying, run health check 50 on an Android phone that has the app. A share from the share sheet still saves at once in the app on an Android phone. A share made while signed out now asks after signing in. An installed window on a computer now always asks.
+
+### USE-110: Google Play's reviewers can sign in to one review account, once you set its code
+
+The migration is `20261220120000_review_account.sql`. It adds `private.review_account`, the mark of the one review account, which no visitor, signed-in person or secret key can read or write, and the functions the review sign-in uses: `public.review_sign_in`, which only the secret key can call, `public.my_review_account`, which tells a signed-in person whether their own account is the review account, and four that only the SQL Editor can run (`private.mark_review_account`, `private.unmark_review_account`, `private.end_review_sessions` and `private.review_limits`). It adds two triggers that refuse the marked account an authenticator app and capture tokens. It replaces three functions, with the same arguments and grants: `public.delete_own_account` answers `review_account` for the marked account, `public.take_request` refuses the new kind `review`, and `private.count_request_units` accepts it. With no account marked, nothing changes for anyone. The app before it never calls the new functions, and this version calls them only while `REVIEW_ACCOUNT_CODE` is set, so both orders work. **Merge first, then push from `main`.** Set the review settings only after the push, as "Google Play's review sign-in (USE-110)" says.
+
+1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
+2. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. Run the first line, then the second:
+   ```sh
+   git fetch origin && git switch main && git pull --ff-only && pnpm install
+   pnpm exec supabase db push --remote
+   ```
+   It asks for the database password and lists the migrations to apply: `20261220120000_review_account.sql`. Then answer yes.
+   - If it lists any other migration, answer no. If that one belongs to another change that has merged and whose note you haven't done yet, do that note first, then start this one again; otherwise tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
+   - If it stops with anything else, tell the team.
+3. **Check it took,** in the SQL Editor:
+   ```sql
+   select count(*) from pg_proc where pronamespace = 'public'::regnamespace and proname in ('review_sign_in', 'my_review_account');
+   select count(*) from private.review_account;
+   ```
+   gives `2`, then `0`. Tell the team it is applied.
+
+- **What changes now.** Nothing anyone sees until you set `REVIEW_ACCOUNT_CODE`.
+- **Rolling the app back** in Vercel after the push: keep the migration. The older app never calls the new functions, and the review sign-in is then off whatever the settings say.
 
 ### USE-47: daily encrypted backups to Backblaze B2
 

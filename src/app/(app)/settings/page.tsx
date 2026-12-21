@@ -54,6 +54,7 @@ async function Settings({ policyLinks }: { policyLinks: PolicyLinks }) {
         serverNow={page.loadedAt}
         budget={page.budget}
         dataBudget={page.dataBudget}
+        reviewAccount={page.reviewAccount}
         policyLinks={policyLinks}
       />
     </>

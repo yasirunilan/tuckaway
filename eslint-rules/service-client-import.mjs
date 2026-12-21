@@ -3,7 +3,8 @@ import path from "node:path";
 // The service key bypasses the per-user access rules (CLAUDE.md, rule 2), and
 // `src/lib/supabase/service.ts` is the one module that reads it. This rule
 // lets only worker code, the two capture-token modules, the sign-up module,
-// the image-read module and the module's own test file load that module.
+// the image-read module, the review sign-in module and the module's own test
+// file load that module.
 //
 // It resolves every module specifier to a file path before comparing, so the
 // spelling does not matter: "@/lib/supabase/service", "./service",
@@ -55,7 +56,17 @@ const OWN_TEST = "src/lib/supabase/service.test.ts";
 // The image-read module (USE-133) downloads one stored file, at a path in the
 // signed-in person's own folder, named by an item their own session has just
 // read; CLAUDE.md rule 2 names it (the owner's wording, #144).
-const ALLOWED_FILES = new Set(["src/lib/tokens/manage.ts", "src/lib/capture/token-context.ts", "src/lib/auth/sign-up.ts", "src/lib/storage/read-own-image.ts"]);
+// The review sign-in module (USE-110) asks the sign-in service for a one-time
+// sign-in to the review account only, once the typed address and the review
+// code match the deployment's settings; CLAUDE.md rule 2 names it (the
+// owner's wording, #170).
+const ALLOWED_FILES = new Set([
+  "src/lib/tokens/manage.ts",
+  "src/lib/capture/token-context.ts",
+  "src/lib/auth/sign-up.ts",
+  "src/lib/storage/read-own-image.ts",
+  "src/lib/auth/review-sign-in.ts",
+]);
 
 export const toPosix = (value) => value.split(path.sep).join("/");
 
@@ -105,12 +116,12 @@ const rule = {
     type: "problem",
     docs: {
       description:
-        "Allow the service-key client to be loaded only from src/lib/worker/, the two capture-token modules, the sign-up module, the image-read module and the module's own test file.",
+        "Allow the service-key client to be loaded only from src/lib/worker/, the two capture-token modules, the sign-up module, the image-read module, the review sign-in module and the module's own test file.",
     },
     schema: [],
     messages: {
       restricted:
-        "The service-key client (src/lib/supabase/service) may be loaded only from src/lib/worker/, src/lib/tokens/manage.ts, src/lib/capture/token-context.ts, src/lib/auth/sign-up.ts, src/lib/storage/read-own-image.ts and src/lib/supabase/service.test.ts.",
+        "The service-key client (src/lib/supabase/service) may be loaded only from src/lib/worker/, src/lib/tokens/manage.ts, src/lib/capture/token-context.ts, src/lib/auth/sign-up.ts, src/lib/storage/read-own-image.ts, src/lib/auth/review-sign-in.ts and src/lib/supabase/service.test.ts.",
       reexport: "The service-key client must not be re-exported. Code that may use it imports it directly.",
       computed:
         "A computed module specifier, or require used other than by a plain call, is not allowed here: it could load the service-key client without this rule seeing it.",

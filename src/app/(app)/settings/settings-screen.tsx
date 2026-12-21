@@ -38,6 +38,7 @@ import { ImportSection, useUnfinishedImport } from "./import-section";
 import { LimitsLoading, LimitsSection } from "./limits-section";
 import { StaleNotice } from "../item-list";
 import { MetaPart } from "../item-row";
+import { ReviewAccountLine } from "../review-account-line";
 import { useSave } from "../save-provider";
 import { ErrorLine, SignedOut } from "./messages";
 import { NewItems, NewItemsHeading, SettingRowLoading } from "./new-items";
@@ -57,6 +58,13 @@ import { TokenSheet } from "./token-sheet";
 // A label is text the owner typed, so it is drawn only as a text node inside
 // `bdi`, never in an attribute. A plain token is drawn only by the sheet, and
 // only while the sheet is on its token step.
+
+/**
+ * In place of "Create a token" for the shared review account, which the
+ * database refuses any token (USE-110, docs/DESIGN.md "Review account"). The
+ * owner's approved words. The sheet's refusal is in ./token-sheet.tsx.
+ */
+export const REVIEW_TOKENS_LINE = "Capture tokens are turned off for this shared review account. With any other account, you can create them here.";
 
 /** The section label, as "Recent" is on home: its hairline runs to the screen's edges on a phone. */
 const SECTION_LABEL = "border-b border-border px-4 pb-2 text-caps font-medium tracking-[0.06em] text-muted uppercase md:px-0";
@@ -121,8 +129,12 @@ function SignOutButton() {
   );
 }
 
-/** The account row, then "Sign out everywhere" (USE-48) and "Delete account" (USE-105) under it, on lines of their own. */
-function Account({ email, everywhere }: { email: ReactNode; everywhere: ReactNode }) {
+/**
+ * The account row, then "Sign out everywhere" (USE-48) and "Delete account"
+ * (USE-105) under it, on lines of their own. The shared review account
+ * (USE-110) has a line in place of "Delete account".
+ */
+function Account({ email, everywhere, reviewAccount = false }: { email: ReactNode; everywhere: ReactNode; reviewAccount?: boolean }) {
   return (
     <section aria-labelledby="account-heading" className="mt-10">
       <h2 id="account-heading" className={SECTION_LABEL}>
@@ -134,7 +146,7 @@ function Account({ email, everywhere }: { email: ReactNode; everywhere: ReactNod
         <SignOutButton />
       </div>
       {everywhere}
-      <DeleteAccountBlock />
+      <DeleteAccountBlock reviewAccount={reviewAccount} />
     </section>
   );
 }
@@ -222,6 +234,8 @@ type SettingsScreenProps = {
   dataBudget?: DataBudget | null;
   /** The policy pages' addresses (USE-169), from the deployment's settings. Nothing about the account. */
   policyLinks?: PolicyLinks;
+  /** Whether this is the shared review account (USE-110): a line takes the place of each control the database refuses it. */
+  reviewAccount?: boolean;
   /** For tests: the state to start from. In the app it always starts from `initial`. */
   state?: TokenScreenState;
   /** For tests: the "New items" section's state to start from. */
@@ -264,6 +278,7 @@ function Settings({
   budget = null,
   dataBudget = null,
   policyLinks = NO_POLICY_LINKS,
+  reviewAccount = false,
   state,
   skipAiState,
   everywhereState,
@@ -368,7 +383,7 @@ function Settings({
       return;
     }
     if (changed(result.error)) return;
-    const errors: Record<string, CreateError> = { invalid_label: labelProblem(label) ?? "invalid", too_many_tokens: "too_many", signed_out: "signed_out" };
+    const errors: Record<string, CreateError> = { invalid_label: labelProblem(label) ?? "invalid", too_many_tokens: "too_many", signed_out: "signed_out", review_account: "review_account" };
     act({ type: "create_failed", request, error: errors[result.error] ?? "failed" });
   }
 
@@ -402,7 +417,10 @@ function Settings({
       <section aria-labelledby="tokens-heading">
         <Intro />
         <div className="px-4 md:px-0">
-          {limit ? (
+          {reviewAccount ? (
+            // The database refuses the review account a token (USE-110), so no sheet opens here.
+            <ReviewAccountLine text={REVIEW_TOKENS_LINE} className="mt-4" />
+          ) : limit ? (
             // Focus comes here when a sheet closes, in place of the button it replaced.
             <p id="token-limit" tabIndex={-1} className="mt-4 flex items-start gap-2 text-body-sm outline-none">
               <InfoIcon className="mt-1" />
@@ -415,7 +433,7 @@ function Settings({
             </Button>
           )}
         </div>
-        <TokenList screen={screen} serverNow={serverNow} timeZone={timeZone} act={act} onReload={() => void reload()} />
+        <TokenList screen={screen} serverNow={serverNow} timeZone={timeZone} act={act} onReload={() => void reload()} reviewAccount={reviewAccount} />
       </section>
 
       <SecondStep
@@ -430,6 +448,7 @@ function Settings({
         onAccountChanged={authenticatorAccountChanged}
         onSeeTokens={showTokens}
         phone={phone}
+        reviewAccount={reviewAccount}
       />
 
       <Account
@@ -453,6 +472,7 @@ function Settings({
             initial={everywhereState}
           />
         }
+        reviewAccount={reviewAccount}
       />
 
       <PolicyFooter links={policyLinks} />
@@ -481,9 +501,11 @@ type TokenListProps = {
   timeZone: string | undefined;
   act(action: TokenScreenAction): void;
   onReload(): void;
+  /** The shared review account (USE-110): its line says tokens are off, so no empty text asks it to create one. */
+  reviewAccount?: boolean;
 };
 
-function TokenList({ screen, serverNow, timeZone, act, onReload }: TokenListProps) {
+function TokenList({ screen, serverNow, timeZone, act, onReload, reviewAccount = false }: TokenListProps) {
   const { tokens, load } = screen;
   if (tokens === null) {
     return (
@@ -498,6 +520,7 @@ function TokenList({ screen, serverNow, timeZone, act, onReload }: TokenListProp
     );
   }
   if (tokens.length === 0) {
+    if (reviewAccount) return null;
     return <p className="mt-4 px-4 text-body-sm text-muted md:px-0">No tokens yet. Create one for each device, so you can revoke one without affecting the others.</p>;
   }
   return (
