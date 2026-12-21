@@ -36,7 +36,7 @@ const { requestCode } = await import("@/lib/auth/request-code");
 
 const VERSION = "2026-12-01";
 const OPEN: SignUpSettings = { open: true, termsUrl: "https://example.com/terms", privacyUrl: "https://example.com/privacy", termsVersion: VERSION };
-const SAME_ORIGIN = new Headers({ origin: "http://app.example.test", host: "app.example.test", "sec-fetch-site": "same-origin" });
+const SAME_ORIGIN = new Headers({ origin: "http://app.example.test", host: "app.example.test", "x-forwarded-proto": "http", "sec-fetch-site": "same-origin" });
 
 const made: string[] = [];
 let limits: { items_max: number; items_per_day: number; files_bytes_max: string; accounts_max: number };

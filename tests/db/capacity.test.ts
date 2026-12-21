@@ -853,7 +853,7 @@ describe("who can call what", () => {
 describe("the create-account step while the latch is set", () => {
   const VERSION = "2026-12-01";
   const OPEN: SignUpSettings = { open: true, termsUrl: "https://example.com/terms", privacyUrl: "https://example.com/privacy", termsVersion: VERSION };
-  const SAME_ORIGIN = new Headers({ origin: "http://app.example.test", host: "app.example.test", "sec-fetch-site": "same-origin" });
+  const SAME_ORIGIN = new Headers({ origin: "http://app.example.test", host: "app.example.test", "x-forwarded-proto": "http", "sec-fetch-site": "same-origin" });
   const address = (name: string) => `${name}-${randomUUID()}@example.com`;
 
   function signUp(email: string, calls: string[]) {
