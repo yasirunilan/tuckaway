@@ -13,7 +13,9 @@ import type { SearchItem } from "@/lib/search/types";
 
 import { AddControl } from "./add-control";
 import { ItemList } from "./item-list";
+import { HomeHeading } from "./item-row";
 import { SaveProvider, useSave } from "./save-provider";
+import { SettingsLink } from "./top-bar-actions";
 
 // Home left and shown again (USE-154). The router keeps a page that is left,
 // hidden in <Activity>, and Back shows it without asking the server for
@@ -21,8 +23,11 @@ import { SaveProvider, useSave } from "./save-provider";
 // drew for it. Either way home shows what is saved now, and the person's
 // place stays. What the router does is checked by hand, in headless Chrome.
 
+// A plain link keeps its address and attributes, and a press calls its
+// onNavigate, as a Link's does when the router is about to take it.
 vi.mock("next/link", () => ({
-  default: ({ href, children, className }: { href: unknown; children?: ReactNode; className?: string }) => createElement("a", { href: String(href), className }, children),
+  default: ({ href, children, className, onNavigate }: { href: unknown; children?: ReactNode; className?: string; onNavigate?: () => void }) =>
+    createElement("a", { href: String(href), className, onClick: (event: Event) => (event.preventDefault(), onNavigate?.()) }, children),
 }));
 
 const OWNER = "11111111-1111-4111-8111-111111111111";
@@ -491,6 +496,119 @@ describe("home shown again by Back", () => {
     expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Search everything you've saved" }).value).toBe("made-up");
     await user.click(screen.getByRole("button", { name: "Clear search" }));
     expect(titles()).toEqual(["Item 4", "Item 3", "Item 2", "Item 1"]);
+  });
+});
+
+// USE-188: where focus goes when home is shown again by a step through
+// history, and when home's answer then takes away the control that has it.
+// Focus never falls to the page itself.
+describe("focus on home shown again by Back", () => {
+  const image = item(2, { kind: "image", title: "Image" });
+  const start = { initial: { items: [item(3), image, item(1)], nextCursor: null } };
+  // The answer to a Back when the image has gone back to waiting: it folds into the import row (USE-161).
+  const reading = firstPage(pageOf([3, 1]), { importBacklog: { waiting: 1, total: 1, latest: image.createdAt } });
+
+  /** Home's page as the router holds it: the top bar's "Settings", the heading, the list and the sheet. */
+  function page(mode: "visible" | "hidden", props: Partial<ListProps> = start, strict = false) {
+    const header = createElement("header", null, createElement(SettingsLink, { className: "" }));
+    const main = createElement("main", null, createElement(HomeHeading), createElement(ItemList, { ...HOME, ...props }), createElement(AddControl));
+    const drawn = createElement(SaveProvider, null, createElement(Activity, { mode } as ActivityProps, header, main));
+    return strict ? createElement(StrictMode, null, drawn) : drawn;
+  }
+  /** Home left for `pathname` (by pressing its link there, when `by` names one), then shown again by a step back through history. */
+  async function awayAndBack(view: Drawn, pathname: string, by: { link?: string; props?: Partial<ListProps>; strict?: boolean } = {}) {
+    if (by.link) fireEvent.click(document.querySelector(`header a[href="${by.link}"], main a[href="${by.link}"]`)!);
+    window.history.replaceState(null, "", pathname);
+    view.rerender(page("hidden", by.props, by.strict));
+    await settle();
+    window.history.replaceState(null, "", "/");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    view.rerender(page("visible", by.props, by.strict));
+    await settle();
+  }
+  const rowLink = (row: ListItem) => [...document.querySelectorAll<HTMLElement>(`main li a[href="/items/${row.id}"]`)].find((link) => link.checkVisibility());
+  const heading = () => screen.getByRole("heading", { level: 1, name: "Saved items" });
+
+  afterEach(() => window.history.replaceState(null, "", "/"));
+
+  it("goes to Settings on the Back from it, and stays there as the answer folds the row opened before", async () => {
+    const network = server(reading, reading);
+    const view = render(page("visible"));
+    noteOpened(image.id);
+    await awayAndBack(view, `/items/${image.id}`);
+    // The Back from the item: its row, which this answer keeps.
+    expect(document.activeElement).toBe(rowLink(image));
+    await network.answer();
+    expect(titles()).toEqual(["Reading 1 imported image", "Item 3", "Image: Image", "Item 1"]);
+    await awayAndBack(view, "/settings", { link: "/settings" });
+    const settings = screen.getByRole("link", { name: "Settings" });
+    expect(document.activeElement).toBe(settings);
+    await network.answer();
+    expect(titles()).toEqual(["Reading 1 imported image", "Item 3", "Item 1"]);
+    expect(document.activeElement).toBe(settings);
+  });
+
+  it.each([
+    ["", false],
+    [" under StrictMode, where home asks twice", true],
+  ])("moves at once to the row that took its place when the answer folds the row that has focus%s", async (_how, strict) => {
+    const network = server(reading, reading, reading);
+    const view = render(page("visible", start, strict));
+    await awayAndBack(view, "/settings", { strict });
+    // The person has gone down the list to the image's row as the answer comes.
+    rowLink(image)!.focus();
+    const asked = network.asked.length;
+    for (let answered = 0; answered < asked; answered += 1) await network.answer();
+    expect(titles()).toEqual(["Reading 1 imported image", "Item 3", "Item 1"]);
+    expect(rowLink(image)).toBeUndefined();
+    expect(document.activeElement).toBe(rowLink(item(1)));
+  });
+
+  it("moves at once to the row above when the row that folds was the last", async () => {
+    const last = item(1, { kind: "image", title: "Image" });
+    const props = { initial: { items: [item(3), item(2), last], nextCursor: null } };
+    const network = server(firstPage(pageOf([3, 2]), { importBacklog: { waiting: 1, total: 1, latest: last.createdAt } }));
+    const view = render(page("visible", props));
+    await awayAndBack(view, "/settings", { props });
+    rowLink(last)!.focus();
+    await network.answer();
+    expect(document.activeElement).toBe(rowLink(item(2)));
+  });
+
+  it("moves at once to home's heading when the answer takes away a control that is not a row", async () => {
+    // The import is read meanwhile: its row goes.
+    const props = { initial: pageOf([3, 2, 1]), importBacklog: BACKLOG };
+    const network = server(firstPage(pageOf([3, 2, 1])));
+    const view = render(page("visible", props));
+    await awayAndBack(view, "/import", { link: "/import", props });
+    const importRow = screen.getByRole("link", { name: /^Reading 10 imported images/ });
+    expect(document.activeElement).toBe(importRow);
+    await network.answer();
+    expect(importRow.isConnected).toBe(false);
+    expect(document.activeElement).toBe(heading());
+  });
+
+  it("is left alone when the answer keeps the control that has it", async () => {
+    const network = server(firstPage(pageOf([4, 3, 2, 1])));
+    const view = render(page("visible", start));
+    await awayAndBack(view, "/settings", { link: "/settings" });
+    await network.answer();
+    expect(document.activeElement).toBe(screen.getByRole("link", { name: "Settings" }));
+  });
+
+  // Only home's answer moves it: "Show more" going with its last page
+  // leaves the browser's place, so the next Tab carries on from there.
+  it("is not moved to the heading when Show more goes with its last page", async () => {
+    const network = server(firstPage(pageOf([2, 1])));
+    const props = { initial: pageOf([4, 3], "after 3") };
+    render(page("visible", props));
+    const more = screen.getByRole("button", { name: "Show more" });
+    more.focus();
+    fireEvent.click(more);
+    await network.answer();
+    expect(titles()).toEqual(["Item 4", "Item 3", "Item 2", "Item 1"]);
+    expect(more.isConnected).toBe(false);
+    expect(document.activeElement).not.toBe(heading());
   });
 });
 

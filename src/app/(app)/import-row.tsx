@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ImagesIcon } from "@/components/icons";
 import { rowEstimate } from "@/lib/budget/notice";
 import type { ImportBacklog } from "@/lib/import/backlog";
+import { noteLeftBy } from "@/lib/items/opened";
 import { relativeTime } from "@/lib/items/time";
 
 import { ReadingPaused, WaitingIcon } from "./budget-notice";
@@ -44,7 +45,7 @@ export function ImportRow({ backlog, paused = false, days = null, now, timeZone 
       <div className="min-w-0 flex-1">
         <p className="font-sans text-body font-medium">
           {/* The whole row is the link, as item rows are. Its name is line 1; line 2 is read after it. */}
-          <Link href="/import" prefetch={false} className="outline-none after:absolute after:inset-0 after:z-1">
+          <Link href="/import" prefetch={false} onNavigate={() => noteLeftBy("/import")} className="outline-none after:absolute after:inset-0 after:z-1">
             Reading {n(backlog.waiting)} imported {backlog.waiting === 1 ? "image" : "images"}
           </Link>
         </p>

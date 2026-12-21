@@ -8,6 +8,7 @@ import {
   clearDeletedNotice,
   deletedFor,
   deletedNoticeFor,
+  isItemPath,
   itemPath,
   noteOpened,
   noticeShown,
@@ -53,43 +54,103 @@ export function useSeen<Row extends ListItem>(owner: string, rows: Row[], older?
   return withoutDeleted(withSeen(rows, seen, older), deleted);
 }
 
-/** Marks what takes the focus when a deleted row leaves nothing to focus: the empty state's heading or "No matches". */
+/** Marks what takes the focus when a row that is gone leaves no row to focus: the empty state's heading or "No matches". */
 export const RETURN_FOCUS_FALLBACK = "data-return-focus";
 
+/** Marks home's heading, "Saved items", which takes the focus in place of any other control that is gone (USE-188). */
+const HOME_HEADING = "data-home-heading";
+
+/** Home's heading. Hidden from view, and focused by script only, with no outline. */
+export function HomeHeading() {
+  return (
+    <h1 {...{ [HOME_HEADING]: "" }} tabIndex={-1} className="sr-only outline-none">
+      Saved items
+    </h1>
+  );
+}
+
+/** A kept page is hidden, not removed: only what can be seen takes the focus. */
+const shown = (element: Element) => (element as HTMLElement).checkVisibility?.() ?? true;
+
+/** The first element on screen that matches `selector`. */
+const onScreen = (selector: string) => [...document.querySelectorAll(selector)].find(shown);
+
+/** The link on home's screen to `href`: a row's for an item's address, and the top bar's or the page's for any other. */
+const linkTo = (href: string) => [...document.querySelectorAll(isItemPath(href) ? "main li a" : "header a, main a")].find((link) => link.getAttribute("href") === href && shown(link));
+
+/** Focus goes to `element`, if there is one, and the page does not move. */
+function focusOn(element: Element | undefined): boolean {
+  (element as HTMLElement | undefined)?.focus({ preventScroll: true });
+  return element !== undefined;
+}
+
 /**
- * Coming back from an item puts the focus on the row that was opened, in the
- * list or in search results alike. Runs when the rows are drawn and again
- * each time home is shown after being left. It waits a moment, because the
- * router shows home again from inside the very history event that says the
- * person came back.
- *
- * When the item was deleted its row is gone, and focus goes to the row that
- * took its place, else the row above, else the fallback. `rows` are the rows
- * as loaded, deleted ones included, so the place can still be found.
+ * The control that led to `href` is gone (USE-188). A row's place goes to the
+ * row that took it, else the row above, else the empty state's heading or
+ * "No matches"; any other control's to home's heading. `rows` are the rows as
+ * they were, the gone one included. Focus never stays on the page itself.
  */
-export function useReturnFocus(owner?: string, rows: readonly ListItem[] = []) {
-  const latest = useRef({ owner, rows });
-  useEffect(() => {
-    latest.current = { owner, rows };
+function focusInPlaceOf(href: string, rows: readonly { id: string }[]) {
+  if (isItemPath(href)) {
+    const drawn = new Set([...document.querySelectorAll("main li a")].filter(shown).map((link) => link.getAttribute("href")));
+    const gone = new Set(rows.filter((row) => !drawn.has(itemPath(row.id))).map((row) => row.id));
+    const next = replacementPath(rows, href, gone);
+    if (next && focusOn(linkTo(next))) return;
+    if (focusOn(onScreen(`main [${RETURN_FOCUS_FALLBACK}]`))) return;
+  }
+  focusOn(onScreen(`main [${HOME_HEADING}]`));
+}
+
+/**
+ * Focus on home, in the list or in search results alike (USE-188). `rows` are
+ * the rows as loaded, gone ones included, so a gone row's place can be found.
+ *
+ * A step back through history onto home puts the focus on the control that
+ * led away from it: the row that was opened, "Settings", the import row or a
+ * link in the guide. It runs when the rows are drawn and again each time home
+ * is shown after being left, and waits a moment, because the router shows
+ * home again from inside the very history event that says the person came
+ * back.
+ *
+ * And when home's answer, as it is shown again (USE-154), takes away the
+ * control that has focus, such as a row that folds into the import row, the
+ * focus moves at once, as it does when that control is gone on the way back,
+ * and never falls to the page itself. `answers` counts the answers taken.
+ * Nothing else that takes a control away moves the focus: after "Show more"
+ * goes with its last page, the next Tab carries on from where it was.
+ */
+export function useReturnFocus(rows: readonly ListItem[] = [], answers = 0) {
+  const drawn = useRef({ rows, answers });
+  // What has focus on home, outside the add sheet. Only home is on screen while this listens.
+  const focused = useRef<Element | null>(null);
+
+  useLayoutEffect(() => {
+    const before = drawn.current;
+    drawn.current = { rows, answers };
+    const lost = focused.current;
+    if (answers === before.answers || !lost || lost.isConnected) return;
+    focused.current = null;
+    // Focus has moved on already, as the person pressed something.
+    if (document.activeElement !== null && document.activeElement !== document.body) return;
+    focusInPlaceOf((lost instanceof HTMLAnchorElement && lost.getAttribute("href")) || "", before.rows);
   });
+
+  useLayoutEffect(() => {
+    const onFocus = (event: FocusEvent) => {
+      focused.current = event.target instanceof Element && !event.target.closest("dialog") ? event.target : null;
+    };
+    document.addEventListener("focusin", onFocus);
+    return () => {
+      document.removeEventListener("focusin", onFocus);
+      focused.current = null;
+    };
+  }, []);
+
   useEffect(() => {
     const timer = setTimeout(() => {
-      const path = takeReturnFocus();
-      if (!path) return;
-      // A kept page is hidden, not removed: only what can be seen is focused.
-      const shown = (element: Element) => (element as HTMLElement).checkVisibility?.() ?? true;
-      const focusRow = (href: string) => {
-        const link = [...document.querySelectorAll("main li a")].find((element) => element.getAttribute("href") === href && shown(element));
-        (link as HTMLElement | undefined)?.focus({ preventScroll: true });
-        return link !== undefined;
-      };
-      if (focusRow(path)) return;
-      const { owner: who, rows: before } = latest.current;
-      if (!who || !deletedFor(who).has(path.slice(path.lastIndexOf("/") + 1))) return;
-      const next = replacementPath(before, path, deletedFor(who));
-      if (next && focusRow(next)) return;
-      const fallback = [...document.querySelectorAll(`main [${RETURN_FOCUS_FALLBACK}]`)].find(shown);
-      (fallback as HTMLElement | undefined)?.focus({ preventScroll: true });
+      const href = takeReturnFocus();
+      if (!href || focusOn(linkTo(href))) return;
+      focusInPlaceOf(href, drawn.current.rows);
     }, 0);
     return () => clearTimeout(timer);
   }, []);

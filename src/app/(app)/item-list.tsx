@@ -292,7 +292,9 @@ function LoadedList({
   const [older, setOlder] = useState(() => seenBefore(new Map(), newToHome(owner, serverNow) ? seenFor(owner) : new Map(), initial.items));
   // Without the rows of items deleted in this visit.
   const items = useSeen(owner, loaded, older);
-  useReturnFocus(owner, loaded);
+  // The answers taken as home was shown again: focus that one of them takes away moves at once (USE-188).
+  const [answers, setAnswers] = useState(0);
+  useReturnFocus(loaded, answers);
   useClearDeletedOnLeave();
   // The invitation to the Play test (USE-174) keeps the links home was first
   // drawn with: home's data read again mid-visit does not take it away.
@@ -315,6 +317,7 @@ function LoadedList({
     setOlder((before) => seenBefore(before, seen, page.items));
     setHeld((before) => withFirstPage(before, owner, page, by, saved, opened));
     setAround((before) => aroundFrom(page, owner, before));
+    if (by === "back") setAnswers((count) => count + 1);
   }
   // With home drawn again by the server, as for a link to home.
   const [takenAt, setTakenAt] = useState(serverNow);
@@ -505,7 +508,7 @@ export function LoadError(props: LoadErrorProps) {
 function LoadErrorScreen({ owner, serverNow, search }: LoadErrorProps) {
   const saved = useAdded(owner);
   const added = useSeen(owner, saved);
-  useReturnFocus(owner, saved);
+  useReturnFocus(saved);
   useClearDeletedOnLeave();
   const { now, timeZone } = useClock(serverNow);
   return (
