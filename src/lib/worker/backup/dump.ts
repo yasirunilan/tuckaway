@@ -49,15 +49,60 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
 
 /**
- * Why reading the database failed, as a fixed code: `unknown_table` for a
- * public table on no list, `deadline` for a read cut off at the time it was
- * given, `db` for anything else. Postgres puts a failing row in its errors'
- * details, so its error is never kept or logged.
+ * The backup role's user name (USE-216): the role and the project's ref
+ * through Supabase's pooler, the role alone on a direct or local address.
+ * The pooler takes the project from the part after the last dot and the role
+ * from the rest, so the 21 December 2026 mistake,
+ * `postgres.tuckaway_backup.<ref>`, asked for a role named
+ * `postgres.tuckaway_backup`, and the Connect dialog's own
+ * `postgres.<ref>` would be the project's superuser. Whether the ref is
+ * this deployment's project is not checked.
+ */
+const BACKUP_USER = /^tuckaway_backup(?:\.[^.]+)?$/;
+
+/**
+ * The pooler's own refusals of a login (Supabase's pooler, Supavisor), which
+ * it sends as SQLSTATE XX000 with its error code at the start of the message:
+ * no role of that name in the project, a role with no password, no project
+ * with that ref, and no ref at all. Its other XX000 errors, such as not
+ * reaching the database, are not about the login.
+ */
+const POOLER_REFUSALS = ["(EAUTHQUERY) user not found in the database", "(EAUTHQUERY) unsupported or invalid secret format", "(ENOTFOUND) tenant/user ", "(ENOIDENTIFIER) "];
+
+/**
+ * Whether the database or the pooler refused the login: class 28 from either
+ * (28P01 for a wrong password, and from Postgres for a role with no password
+ * or a user it doesn't know too; 28000 for a role that may not log in), or
+ * one of the pooler's refusals above. Only these fixed codes and markers are
+ * compared: the message names the user, and is not kept.
+ */
+function refusedLogin(error: unknown): boolean {
+  if (!(error instanceof postgres.PostgresError)) return false;
+  if (typeof error.code === "string" && error.code.startsWith("28")) return true;
+  const message = String(error.message);
+  return POOLER_REFUSALS.some((marker) => message.startsWith(marker));
+}
+
+/**
+ * Why reading the database failed, as a fixed code: `auth` for a login the
+ * database or the pooler refused, `unknown_table` for a public table on no
+ * list, `deadline` for a read cut off at the time it was given, `db` for
+ * anything else. Postgres puts a failing row in its errors' details, and a
+ * refusal names the user, so a server's error is never kept or logged.
  */
 export class DumpError extends Error {
-  constructor(readonly code: "db" | "unknown_table" | "deadline") {
+  constructor(readonly code: "db" | "auth" | "unknown_table" | "deadline") {
     super(`backup database ${code}`);
     this.name = "DumpError";
+  }
+}
+
+/** One part of the address, decoded; null when its percent-encoding is broken. */
+function decoded(text: string): string | null {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return null;
   }
 }
 
@@ -74,6 +119,8 @@ export type DatabaseSetting =
  * computer's own database is reached without TLS, and only off Vercel.
  * Nothing in the address but the host, port, database, user and password is
  * used, so no query parameter can name a file to read or turn the check off.
+ * A user other than the backup role's is refused here, before anything
+ * reaches the database.
  */
 export function readDatabaseSetting(env: Record<string, string | undefined>, onVercel: boolean): DatabaseSetting {
   const text = (env[DATABASE_URL_SETTING] ?? "").trim();
@@ -87,10 +134,11 @@ export function readDatabaseSetting(env: Record<string, string | undefined>, onV
     return wrong;
   }
   if (url.protocol !== "postgres:" && url.protocol !== "postgresql:") return wrong;
-  const database = decodeURIComponent(url.pathname.replace(/^\//, ""));
-  const username = decodeURIComponent(url.username);
-  const password = decodeURIComponent(url.password);
-  if (url.hostname === "" || database === "" || database.includes("/") || username === "" || password === "") return wrong;
+  const database = decoded(url.pathname.replace(/^\//, ""));
+  const username = decoded(url.username);
+  const password = decoded(url.password);
+  if (url.hostname === "" || !database || database.includes("/") || !username || !password) return wrong;
+  if (!BACKUP_USER.test(username)) return wrong;
   const port = url.port === "" ? 5432 : Number(url.port);
   if (LOOPBACK.has(url.hostname) && onVercel) return wrong;
   const caText = (env[DATABASE_CA_SETTING] ?? "").trim();
@@ -246,7 +294,7 @@ export function openBackupDatabase(setting: Extract<DatabaseSetting, { status: "
     debug: false,
   });
 
-  /** `read`, in a read-only transaction whose statements stop at `withinMs`, and cut off there itself. Any failure is `db`, a cut-off `deadline`. */
+  /** `read`, in a read-only transaction whose statements stop at `withinMs`, and cut off there itself. A refused login is `auth`, a cut-off `deadline`, any other failure `db`. */
   async function bounded<T>(withinMs: number | undefined, read: () => Promise<T>): Promise<T> {
     if (withinMs !== undefined && withinMs <= 0) throw new DumpError("deadline");
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -267,6 +315,7 @@ export function openBackupDatabase(setting: Extract<DatabaseSetting, { status: "
     } catch (error) {
       if (cutOff) throw new DumpError("deadline");
       if (error instanceof DumpError) throw error;
+      if (refusedLogin(error)) throw new DumpError("auth");
       // The statement limit was the time left, and Postgres reached it first.
       if (withinMs !== undefined && withinMs < STATEMENT_LIMIT_MS && (error as { code?: unknown } | null)?.code === "57014") throw new DumpError("deadline");
       throw new DumpError("db");

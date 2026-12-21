@@ -3,7 +3,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 
-import { accountStates, ACCOUNT_TABLES, type CopyBlock, EXCLUDED_TABLES, ITEM_TABLES, openBackupDatabase, type BackupDatabase } from "@/lib/worker/backup/dump";
+import { accountStates, ACCOUNT_TABLES, type CopyBlock, DumpError, EXCLUDED_TABLES, ITEM_TABLES, openBackupDatabase, type BackupDatabase } from "@/lib/worker/backup/dump";
 import { payloadText } from "@/lib/worker/backup/objects";
 
 import { ACCOUNT_OBJECT_TABLES, brokenRule, ITEM_OBJECT_TABLES, loadRows, parsePayload } from "../../scripts/backup-restore.mjs";
@@ -242,6 +242,71 @@ describe("the backup role", () => {
     // And the restore tool's lists are the same tables, each with its account column.
     expect(Object.keys(ACCOUNT_OBJECT_TABLES)).toEqual(["auth.users", "auth.identities", "auth.mfa_factors", ...ACCOUNT_TABLES.map((table) => `public.${table}`)]);
     expect(Object.keys(ITEM_OBJECT_TABLES)).toEqual(Object.keys(ITEM_TABLES).map((table) => `public.${table}`));
+  });
+});
+
+// ---------------------------------------------------------------------------
+
+// USE-216: whatever this database refuses a login for, the run's first read
+// ends `auth`, a fixed code. The pooler's refusals are
+// src/lib/worker/backup/dump.test.ts, as the local pooler sent them: this
+// stack runs without one.
+describe("a login the database refuses", () => {
+  // Made up for this run. The role is left as the migration makes it.
+  const right = randomBytes(24).toString("hex");
+  const wrong = randomBytes(24).toString("hex");
+
+  /** The run's first read, the list of accounts, as `username` with `secret` against `name`: its fixed code, or null when it read. */
+  async function listAs(username: string, secret: string, name = database): Promise<string | null> {
+    const reader = openBackupDatabase({ status: "ok", host, port, database: name, username, password: secret, ca: null });
+    try {
+      await reader.accounts(30_000);
+      return null;
+    } catch (error) {
+      expect(error).toBeInstanceOf(DumpError);
+      // The code alone: nothing of the server's words, the user or the password.
+      expect({ ...(error as DumpError) }).toEqual({ code: (error as DumpError).code, name: "DumpError" });
+      return (error as DumpError).code;
+    } finally {
+      await reader.close();
+    }
+  }
+
+  afterAll(async () => {
+    await sql.unsafe(`alter role ${ROLE} nologin password null`);
+  });
+
+  it("is auth for the role as the migration makes it, with no login and no password", async () => {
+    const [role] = await sql`select rolcanlogin, rolpassword is null as no_password from pg_authid where rolname = ${ROLE}`;
+    expect({ ...role }).toEqual({ rolcanlogin: false, no_password: true });
+    expect(await listAs(ROLE, wrong)).toBe("auth");
+  });
+
+  it("is auth for the role with a login but no password yet", async () => {
+    await sql.unsafe(`alter role ${ROLE} login password null`);
+    expect(await listAs(ROLE, wrong)).toBe("auth");
+  });
+
+  it("is auth for a wrong password, and reads with the right one", async () => {
+    await sql.unsafe(`alter role ${ROLE} login password '${right}'`);
+    expect(await listAs(ROLE, wrong)).toBe("auth");
+    // The same address and role with its password: the refusal was the password's.
+    expect(await listAs(ROLE, right)).toBeNull();
+  });
+
+  it("is auth for a user name it doesn't know, with the role's own password", async () => {
+    expect(await listAs(`postgres.${ROLE}`, right)).toBe("auth");
+    expect(await listAs(`${ROLE}.madeupref`, right)).toBe("auth");
+  });
+
+  it("is auth for the right password when the role may not log in", async () => {
+    await sql.unsafe(`alter role ${ROLE} nologin password '${right}'`);
+    expect(await listAs(ROLE, right)).toBe("auth");
+  });
+
+  it("stays db for a database that doesn't exist, with the role's own login", async () => {
+    await sql.unsafe(`alter role ${ROLE} login password '${right}'`);
+    expect(await listAs(ROLE, right, "made_up_database")).toBe("db");
   });
 });
 
