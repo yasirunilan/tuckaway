@@ -1238,7 +1238,7 @@ select private.delete_account('someone@example.com');
 
 It answers `deleted`, or `not_found` for an unknown address and `ambiguous` for an address more than one account has; the last two change nothing. Only the database owner can run it. It is the same deletion as the app's, so it is safe while the account's items are being processed or its pictures viewed (threat 92). Deleting in the Supabase dashboard (Authentication > Users) or with the account-administration API still works, but it can meet a worker run, or a picture request or token capture of the same account, in a deadlock (Postgres aborts one side; try again), and it leaves the account's Google sign-ins in progress and its sign-in log entries behind, which hold the address. Prefer the function.
 
-**What goes, and when.** The account's items, tokens, settings, usage, sign-in and every other row go at once, in one transaction, and every device is signed out at its next request. Its log entries in Supabase's sign-in log (`auth.audit_log_entries`) go too. Its stored images stay in storage until the scheduled worker runs remove them (USE-89), 200 per run, once each is 24 hours old; they can't be opened from the moment of deletion, because the account's content key goes with the account. With backups set up (USE-47), the next backup run, within a day, hides the account's copies in the bucket, and B2 deletes them 30 days later: gone from every backup within 35 days. Until then, restoring a backup made before the deletion brings the account back. A sign-up whose code was never entered is removed by the scheduled run by itself, after an hour (USE-106; see "Opening and closing sign-ups"), with its log entries. If you restore a backup into a project whose worker schedule is running, restore the items with or before the images, or leave `CRON_SECRET` unset until the restore is finished: otherwise the sweep can take a restored image whose item is not back yet for a deleted account's and remove it once it is 24 hours old (threat 197).
+**What goes, and when.** The account's items, tokens, settings, usage, sign-in and every other row go at once, in one transaction, and every device is signed out at its next request. Its log entries in Supabase's sign-in log (`auth.audit_log_entries`) go too, with those of a sign-in or refresh on another device that the deletion waited for (USE-237). A sign-out, an authenticator app's removal or a Google sign-in sent from another device in the deletion's last milliseconds can still leave its one entry (threat 233). Its stored images stay in storage until the scheduled worker runs remove them (USE-89), 200 per run, once each is 24 hours old; they can't be opened from the moment of deletion, because the account's content key goes with the account. With backups set up (USE-47), the next backup run, within a day, hides the account's copies in the bucket, and B2 deletes them 30 days later: gone from every backup within 35 days. Until then, restoring a backup made before the deletion brings the account back. A sign-up whose code was never entered is removed by the scheduled run by itself, after an hour (USE-106; see "Opening and closing sign-ups"), with its log entries. If you restore a backup into a project whose worker schedule is running, restore the items with or before the images, or leave `CRON_SECRET` unset until the restore is finished: otherwise the sweep can take a restored image whose item is not back yet for a deleted account's and remove it once it is 24 hours old (threat 197).
 
 **The public page.** Google Play and the privacy policy link to a page that explains how to delete an account, including by email. Its text is in docs/DESIGN.md, "Delete your account (USE-105)", section 5; publish it at `usetuckaway.com/delete-account` beside the privacy policy and the terms (USE-99).
 
@@ -1839,6 +1839,28 @@ Do these after the first deployment and after any change to the settings. Use on
 Newest first.
 
 **Catching up an older copy.** If your copy is several versions behind, apply the notes oldest first, from the bottom of this section up. Some notes say to deploy first and others to push first, and a push from `main` lists every migration your project lacks at once, so read each note before you push.
+
+### USE-237: an account's deletion clears the sign-in log after the account, not before
+
+The migration is `20261222140000_delete_account_forgets_last.sql`. It replaces `private.delete_account_now`, the one account deletion behind Settings and `private.delete_account`, with the same argument, answer and owner's rights, and no grant, and moves one step: it clears the account's entries in the sign-in log and its Google sign-ins in progress right after it deletes the account, instead of before. It adds no table, column or grant, and nothing in the app changes, so both orders work. **Merge first, then push from `main`.** Until the push, a sign-in or refresh on another device at the moment an account is deleted can still leave log entries holding the address, as before.
+
+1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
+2. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. Run the first line, then the second:
+   ```sh
+   git fetch origin && git switch main && git pull --ff-only && pnpm install
+   pnpm exec supabase db push --remote
+   ```
+   It asks for the database password and lists the migrations to apply: `20261222140000_delete_account_forgets_last.sql`. Then answer yes.
+   - If it lists any other migration, answer no. If that one belongs to another change that has merged and whose note you haven't done yet, do that note first, then start this one again; otherwise tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
+   - If it stops with anything else, tell the team.
+3. **Check it took,** in the SQL Editor:
+   ```sql
+   select prosrc like '%USE-237%' as log_cleared_last, prosrc like '%USE-168%' as counts_first, prosecdef as owners_rights from pg_proc where oid = 'private.delete_account_now(uuid)'::regprocedure;
+   ```
+   gives `true`, `true` and `true`. Tell the team it is applied.
+
+- **What changes now.** Nothing anyone sees. A sign-in or refresh on another device at the moment an account is deleted no longer leaves log entries holding the address, and deleting an account no longer meets a Google sign-in's last step in a deadlock. A sign-out, an authenticator app's removal or a Google sign-in sent from another device in the deletion's last milliseconds can still leave its one entry, as before (threat 233).
 
 ### USE-207: a link whose page can't be read shows as saved, and Try again shows only when it could work
 

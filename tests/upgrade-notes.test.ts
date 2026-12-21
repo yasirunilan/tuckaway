@@ -495,6 +495,53 @@ describe("the README's upgrade note for USE-47", () => {
   });
 });
 
+// USE-237's migration changes nothing the app calls either, so it is merged
+// first and pushed from main, as USE-168's is: never from a branch. It sorts
+// just after USE-207's, whose note pushes it before that change merges, so a
+// push from main lists this one alone. A migration sorted between the two
+// would be listed too: the test fails then. The check names USE-168's marker
+// as well as its own, since the function keeps both.
+describe("the README's upgrade note for USE-237", () => {
+  const heading = "### USE-237: an account's deletion clears the sign-in log after the account, not before";
+  const migration = "20261222140000_delete_account_forgets_last.sql";
+  const before = "20261220130000_read_failure.sql";
+  const note = section(heading);
+  const text = note.join("\n");
+
+  it("names only its own migration, which this checkout holds just after USE-207's", () => {
+    const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])];
+    expect(named).toEqual([migration]);
+    expect(nextToEachOther(before, migration)).toEqual([before, migration]);
+  });
+
+  it("says the push lists its own migration, and to answer no to any other", () => {
+    expect(text).toContain(`lists the migrations to apply: \`${migration}\`. Then answer yes.`);
+    expect(text).toContain("If it lists any other migration, answer no.");
+  });
+
+  it("merges first, then pushes once from an up-to-date main, never from a branch", () => {
+    expect(text).toContain("**Merge first, then push from `main`.**");
+    const lines = shellBlocks(note).flat();
+    expect(lines).toEqual(["git fetch origin && git switch main && git pull --ff-only && pnpm install", "pnpm exec supabase db push --remote"]);
+    expect(text).not.toMatch(/origin\/use-\d+/);
+  });
+
+  it("tells the owner to run nothing the CLI suggests when the checkout lacks a migration the hosted project has", () => {
+    expect(text).toContain("Remote migration versions not found in local migrations directory");
+    expect(text).toContain("run none of the commands it suggests");
+    expect(text).toContain("supabase migration repair");
+  });
+
+  it("checks for the marker the migration puts in delete_account_now, and for USE-168's, which it keeps", () => {
+    const sql = readFileSync(path.join(root, "supabase", "migrations", migration), "utf8");
+    const body = sql.slice(sql.indexOf("as $$"), sql.lastIndexOf("$$;"));
+    expect(body).toContain("-- USE-237");
+    expect(body).toContain("-- USE-168");
+    expect(text).toContain("prosrc like '%USE-237%'");
+    expect(text).toContain("prosrc like '%USE-168%'");
+  });
+});
+
 describe("the README's upgrade notes, for an older copy", () => {
   it("open with how to catch up: oldest first, reading each note before pushing", () => {
     const intro = section("## Upgrade notes").join("\n").split("\n### ")[0];
