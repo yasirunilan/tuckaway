@@ -1,4 +1,5 @@
 import { PAGE_ACCOUNT_HEADER } from "@/lib/auth/page-account";
+import { readSessionBusy } from "@/lib/auth/session-busy";
 import { parseBudgetStatus } from "@/lib/budget/notice";
 import type { BudgetStatus } from "@/lib/budget/status";
 import type { ImportBacklog } from "@/lib/import/backlog";
@@ -58,6 +59,8 @@ export type MoreResult =
   | "account_changed"
   /** Turned away for the account's request limits (USE-116). */
   | { slowDown: SlowDown }
+  /** Tuckaway is busy (USE-162): nothing was read, and the same page can be asked for again. */
+  | "session_busy"
   /** It could not be loaded. */
   | null;
 
@@ -124,6 +127,7 @@ async function fetchPage(fetcher: Fetcher, address: string, owner: string): Prom
     }
     const slowDown = await readSlowDown(response, Date.now());
     if (slowDown) return { slowDown };
+    if (await readSessionBusy(response)) return "session_busy";
     if (response.status !== 200) return null;
     const body = (await response.json()) as { items?: unknown; nextCursor?: unknown; owner?: unknown; budget?: unknown; importBacklog?: unknown; dataBudget?: unknown } | null;
     if (!body) return null;

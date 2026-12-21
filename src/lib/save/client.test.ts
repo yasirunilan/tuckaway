@@ -319,6 +319,37 @@ describe("a save turned away for the account's request limits (USE-116)", () => 
   });
 });
 
+// USE-162: the proxy's answer when the session could not be refreshed. It is
+// told apart from a plain 503 (the server failed) and from slow_down.
+describe("a save while Tuckaway is busy", () => {
+  const busy = (wait = 60) => Response.json({ error: "session_busy", message: "m" }, { status: 503, headers: { "retry-after": String(wait), "cache-control": "private, no-store" } });
+
+  it("is busy, with its wait, and a failure the screens keep whole", async () => {
+    const result = await saveText(fakeFetch([busy(45)]).fetcher, { kind: "note", id: ID, note: "n" });
+    expect(result).toEqual({ outcome: "session_busy", retryAfter: 45 });
+    if (result.outcome === "session_busy") expect(failureOf(result)).toBe(result);
+  });
+
+  it("is never the server's failure, never signed out and never slow_down", async () => {
+    expect(await outcome(saveText(fakeFetch([new Response("Service Unavailable", { status: 503 })]).fetcher, { kind: "note", id: ID, note: "n" }))).toBe("server");
+    expect(await outcome(saveText(fakeFetch([json(503, { error: "server_error" })]).fetcher, { kind: "note", id: ID, note: "n" }))).toBe("server");
+    expect(await outcome(saveText(fakeFetch([busy()]).fetcher, { kind: "note", id: ID, note: "n" }))).toBe("session_busy");
+    expect(await outcome(saveText(fakeFetch([Response.json({ error: "slow_down", message: "m", retryAfter: 60 }, { status: 429 })]).fetcher, { kind: "note", id: ID, note: "n" }))).toBe("slow_down");
+  });
+
+  it("is busy at the upload, which is not confirmed", async () => {
+    const { fetcher, calls } = fakeFetch([busy(30)]);
+    expect(await saveImage(fetcher, image)).toEqual({ outcome: "session_busy", retryAfter: 30 });
+    expect(calls).toHaveLength(1);
+  });
+
+  it("is busy at the confirm after the upload", async () => {
+    const { fetcher, calls } = fakeFetch([uploaded(), busy()]);
+    expect(await saveImage(fetcher, image)).toEqual({ outcome: "session_busy", retryAfter: 60 });
+    expect(calls).toHaveLength(2);
+  });
+});
+
 // USE-166: an image saved to be read while the image allowance is reached.
 describe("the time an image waits until", () => {
   it("is read from a confirm's reply as an ISO time", async () => {

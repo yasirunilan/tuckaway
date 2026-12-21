@@ -1,0 +1,283 @@
+import { NextRequest } from "next/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { BUSY_PAGE_POLICY } from "@/lib/auth/busy-page";
+
+// "Tuckaway is busy" (USE-162), through the real sign-in library and
+// @supabase/ssr, with only the network replaced. The other proxy tests replace
+// the library, so they cannot show what this one does: when the sign-in
+// service turns a refresh away (threat 253) or gives no answer (threat 124),
+// the session's cookies are kept, and the proxy answers busy in the page's
+// place instead of sending anyone to sign in.
+
+const SUPABASE = "http://127.0.0.1:54321";
+process.env.NEXT_PUBLIC_SUPABASE_URL = SUPABASE;
+process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = ["sb", "publishable", "test"].join("_");
+const { proxy } = await import("./proxy");
+
+const SUB = "11111111-1111-4111-8111-111111111111";
+const USER = { id: SUB, aud: "authenticated", role: "authenticated", email: "busy@example.com", app_metadata: { provider: "email" }, user_metadata: {}, created_at: "2026-12-01T00:00:00Z" };
+// Tests run in the development mode: the session cookie has no prefix.
+const SESSION_COOKIE = "tuckaway-auth-token";
+
+const part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+/** A token of the library's shape, made up here: HS256, so the library checks it with `/user`, which answers below. */
+const token = (exp: number) => `${part({ alg: "HS256", typ: "JWT" })}.${part({ sub: SUB, exp, iat: exp - 3600, aud: "authenticated", role: "authenticated", session_id: "s-1" })}.${part("signature")}`;
+const session = (expiresAt: number, refresh = "made-up-refresh") => ({ access_token: token(expiresAt), token_type: "bearer", expires_in: 3600, expires_at: expiresAt, refresh_token: refresh, user: USER });
+const cookieOf = (value: unknown) => `${SESSION_COOKIE}=base64-${part(value)}`;
+const nowSeconds = () => Math.floor(Date.now() / 1000);
+/** A session whose access token ran out ten minutes ago: the proxy must refresh it. */
+const expired = () => cookieOf(session(nowSeconds() - 600));
+
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "x-supabase-api-version": "2024-01-01" } });
+const TOKEN_ANSWERS = {
+  limited: () => json(429, { code: "over_request_rate_limit", message: "Request rate limit reached" }),
+  gone: () => json(400, { code: "refresh_token_not_found", message: "Invalid Refresh Token: Refresh Token Not Found" }),
+  renewed: () => json(200, session(nowSeconds() + 3600, "renewed-refresh")),
+  down: () => json(503, { message: "upstream unavailable" }),
+};
+
+type Call = { method: string; url: URL };
+const net = {
+  calls: [] as Call[],
+  token: TOKEN_ANSWERS.limited as () => Response,
+  state: "live" as string,
+};
+
+beforeEach(() => {
+  net.calls = [];
+  net.token = TOKEN_ANSWERS.limited;
+  net.state = "live";
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+    const method = (init?.method ?? "GET").toUpperCase();
+    net.calls.push({ method, url });
+    if (url.origin !== SUPABASE) throw new Error(`unexpected call to ${url.origin}`);
+    if (url.pathname === "/auth/v1/token") return net.token();
+    if (url.pathname === "/auth/v1/user") return json(200, USER);
+    if (url.pathname === "/rest/v1/rpc/session_state") return json(200, net.state);
+    throw new Error(`unexpected call to ${url.pathname}`);
+  });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+function ask(path: string, options: { method?: string; cookie?: string; headers?: Record<string, string> } = {}) {
+  const headers = new Headers(options.headers);
+  if (options.cookie) headers.set("cookie", options.cookie);
+  return new NextRequest(`https://tuckaway.example${path}`, { method: options.method ?? "GET", headers });
+}
+
+const passed = (response: Response) => response.headers.get("x-middleware-next") === "1";
+const setCookies = (response: Response) => response.headers.getSetCookie();
+const passedCookies = (response: Response) => response.headers.get("x-middleware-request-cookie") ?? "";
+const calledFor = (pathname: string) => net.calls.filter((call) => call.url.pathname === pathname);
+
+/** What every busy answer carries, whatever its body. */
+function expectBusyHeaders(response: Response) {
+  expect(response.status).toBe(503);
+  expect(response.headers.get("retry-after")).toBe("60");
+  expect(response.headers.get("cache-control")).toBe("private, no-store");
+  // No session cookie written, none deleted, and no ended marker.
+  expect(setCookies(response)).toEqual([]);
+  expect(passed(response)).toBe(false);
+  // Busy is decided before the session probe.
+  expect(calledFor("/rest/v1/rpc/session_state")).toEqual([]);
+}
+
+describe("an expired session whose refresh the sign-in service turns away (429)", () => {
+  it("gets the busy page for a page, at its own address, with the cookies kept", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const response = await proxy(ask("/settings", { cookie: expired() }));
+    expectBusyHeaders(response);
+    expect(response.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    expect(response.headers.get("content-security-policy")).toBe(BUSY_PAGE_POLICY);
+    expect(response.headers.get("location")).toBeNull();
+    const body = await response.text();
+    expect(body).toContain("<h1>Tuckaway is busy</h1>");
+    expect(body).not.toContain("<script");
+    expect(body).not.toContain("Not saved yet");
+    // One refresh, refused; nothing asked after it.
+    expect(calledFor("/auth/v1/token")).toHaveLength(1);
+    expect(net.calls).toHaveLength(1);
+    // One line, naming the cause and the kind of address only.
+    expect(log.mock.calls).toEqual([[JSON.stringify({ source: "auth", event: "refresh_limited", kind: "page" })]]);
+  });
+
+  it("puts nothing from the request in the page", async () => {
+    for (const path of ["/share?id=<b>x</b>", "/items/%3Cb%3Ex%3C%2Fb%3E", "/settings?next=%22%3E%3Cscript%3E"]) {
+      const body = await (await proxy(ask(path, { cookie: expired() }))).text();
+      expect(body, path).not.toMatch(/<b>|%3C|script|x<\/b>/i);
+    }
+  });
+
+  it("adds the share lines at the share page only, whatever its query", async () => {
+    const share = await (await proxy(ask("/share?id=00000000-0000-4000-8000-000000000000", { cookie: expired() }))).text();
+    expect(share).toContain("Not saved yet");
+    expect(share).toContain("What was shared is kept on this device for up to 10 minutes. Wait a minute, then try again.");
+    const other = await (await proxy(ask("/shared", { cookie: expired() }))).text();
+    expect(other).not.toContain("Not saved yet");
+  });
+
+  it("answers HEAD with the same headers and no body", async () => {
+    const response = await proxy(ask("/", { method: "HEAD", cookie: expired() }));
+    expectBusyHeaders(response);
+    expect(response.headers.get("content-security-policy")).toBe(BUSY_PAGE_POLICY);
+    expect(await response.text()).toBe("");
+  });
+
+  it("gets the busy page at every sign-in page and both Google steps, never a code step", async () => {
+    for (const path of ["/sign-in", "/sign-in/create", "/sign-in/app-code", "/sign-in/google", "/sign-in/google/callback?code=x"]) {
+      const response = await proxy(ask(path, { cookie: expired() }));
+      expectBusyHeaders(response);
+      expect(await response.text(), path).toContain("<h1>Tuckaway is busy</h1>");
+    }
+  });
+
+  it("answers an endpoint with the busy 503 and this request's policy", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const response = await proxy(ask("/api/items", { cookie: expired() }));
+    expectBusyHeaders(response);
+    expect(await response.json()).toEqual({ error: "session_busy", message: expect.any(String) });
+    expect(response.headers.get("content-security-policy")).toMatch(/script-src [^;]*'nonce-/);
+    expect(log.mock.calls).toEqual([[JSON.stringify({ source: "auth", event: "refresh_limited", kind: "api" })]]);
+    // The session check too: the tab reads it as "unknown" and does nothing.
+    expectBusyHeaders(await proxy(ask("/api/session", { cookie: expired() })));
+  });
+
+  it("answers a server action called by script with plain text, and a form posted before scripts ran with the busy page", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const action = await proxy(ask("/settings", { method: "POST", cookie: expired(), headers: { "next-action": "0123abcd" } }));
+    expectBusyHeaders(action);
+    expect(action.headers.get("content-type")).toBe("text/plain");
+    expect(await action.text()).toBe("session_busy");
+
+    const form = await proxy(ask("/settings", { method: "POST", cookie: expired(), headers: { "content-type": "application/x-www-form-urlencoded" } }));
+    expectBusyHeaders(form);
+    expect(form.headers.get("content-security-policy")).toBe(BUSY_PAGE_POLICY);
+    expect(await form.text()).toContain("<h1>Tuckaway is busy</h1>");
+  });
+
+  it("passes a capture with a token on, without the session, and answers one without a token busy", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const cookie = `${expired()}; other=kept`;
+    for (const path of ["/api/capture", "/api/capture/upload"]) {
+      const withToken = await proxy(ask(path, { method: "POST", cookie, headers: { authorization: "Bearer tk_made_up_token_value" } }));
+      expect(passed(withToken), path).toBe(true);
+      expect(passedCookies(withToken)).toBe("other=kept");
+      expect(setCookies(withToken)).toEqual([]);
+
+      expectBusyHeaders(await proxy(ask(path, { method: "POST", cookie })));
+      expectBusyHeaders(await proxy(ask(path, { method: "POST", cookie, headers: { authorization: "Basic dXNlcjpwYXNz" } })));
+    }
+  });
+
+  it("passes the worker's, the backup's, the share target's and the picture cache's addresses on, without the session", async () => {
+    for (const [path, method] of [["/api/worker/run", "POST"], ["/api/backup/run", "POST"], ["/share-target", "POST"], ["/api/session/clear-cache", "POST"]]) {
+      const response = await proxy(ask(path, { method, cookie: `${expired()}; other=kept` }));
+      expect(passed(response), path).toBe(true);
+      expect(passedCookies(response), path).toBe("other=kept");
+      expect(setCookies(response), path).toEqual([]);
+    }
+  });
+
+  it("passes Sign out on with the session's cookies as they are", async () => {
+    const cookie = `${expired()}; other=kept`;
+    const response = await proxy(ask("/api/sign-out", { method: "POST", cookie }));
+    expect(passed(response)).toBe(true);
+    expect(passedCookies(response)).toBe(cookie);
+    expect(setCookies(response)).toEqual([]);
+  });
+
+  it("answers an address no route has as today", async () => {
+    const response = await proxy(ask("/api/%zz", { cookie: expired() }));
+    expect(response.status).toBe(404);
+    expect(setCookies(response)).toEqual([]);
+  });
+});
+
+describe("Sign out, for a session that has given only the email code", () => {
+  it("is passed on with its cookies, which every other public path loses", async () => {
+    net.state = "second_factor_required";
+    const live = cookieOf(session(nowSeconds() + 3600));
+    const signOut = await proxy(ask("/api/sign-out", { method: "POST", cookie: live }));
+    expect(passed(signOut)).toBe(true);
+    expect(passedCookies(signOut)).toBe(live);
+
+    const capture = await proxy(ask("/api/capture", { method: "POST", cookie: live }));
+    expect(passed(capture)).toBe(true);
+    expect(passedCookies(capture)).toBe("");
+  });
+});
+
+describe("the controls", () => {
+  it("clears a session whose refresh token is gone, with the ended marker, and sends it to sign-in, as before", async () => {
+    net.token = TOKEN_ANSWERS.gone;
+    const response = await proxy(ask("/settings", { cookie: expired() }));
+    expect(response.status).toBe(307);
+    expect(response.headers.get("location")).toBe("https://tuckaway.example/sign-in?next=%2Fsettings");
+    expect(setCookies(response).some((line) => line.startsWith(`${SESSION_COOKIE}=;`))).toBe(true);
+    expect(setCookies(response).some((line) => line.startsWith("tuckaway-session-ended=1"))).toBe(true);
+  });
+
+  it("keeps a renewed session, on the reply and on the request", async () => {
+    net.token = TOKEN_ANSWERS.renewed;
+    const response = await proxy(ask("/settings", { cookie: expired() }));
+    expect(passed(response)).toBe(true);
+    const written = setCookies(response).find((line) => line.startsWith(`${SESSION_COOKIE}=base64-`));
+    expect(written).toBeDefined();
+    const value = written!.split(";")[0].slice(SESSION_COOKIE.length + 1);
+    expect(passedCookies(response)).toBe(`${SESSION_COOKIE}=${value}`);
+    expect(JSON.parse(Buffer.from(value.slice("base64-".length), "base64url").toString()).refresh_token).toBe("renewed-refresh");
+  });
+
+  it("asks for no refresh while the access token works", async () => {
+    const response = await proxy(ask("/settings", { cookie: cookieOf(session(nowSeconds() + 3600)) }));
+    expect(passed(response)).toBe(true);
+    expect(calledFor("/auth/v1/token")).toEqual([]);
+  });
+
+  it("lets a session through when the refusal comes inside its token's last 90 seconds, which the library keeps", async () => {
+    const response = await proxy(ask("/settings", { cookie: cookieOf(session(nowSeconds() + 30)) }));
+    expect(calledFor("/auth/v1/token")).toHaveLength(1);
+    expect(passed(response)).toBe(true);
+    expect(setCookies(response)).toEqual([]);
+  });
+
+  it("sends a visitor with no session to sign in, asking nothing of the service", async () => {
+    const response = await proxy(ask("/settings"));
+    expect(response.status).toBe(307);
+    expect(net.calls).toEqual([]);
+  });
+});
+
+describe("the sign-in service down (threat 124)", () => {
+  it("gives busy, with the cookies kept, once the library's own retries are spent", async () => {
+    vi.useFakeTimers();
+    net.token = TOKEN_ANSWERS.down;
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const asked = proxy(ask("/settings", { cookie: expired() }));
+    await vi.runAllTimersAsync();
+    const response = await asked;
+    expectBusyHeaders(response);
+    expect(await response.text()).toContain("<h1>Tuckaway is busy</h1>");
+    // The library tried more than once: a 503 is one it retries.
+    expect(calledFor("/auth/v1/token").length).toBeGreaterThan(1);
+    expect(log.mock.calls).toEqual([[JSON.stringify({ source: "auth", event: "refresh_unavailable", kind: "page" })]]);
+  });
+
+  it("gives busy when the service cannot be reached at all", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.stubGlobal("fetch", async () => {
+      throw new TypeError("fetch failed");
+    });
+    const asked = proxy(ask("/api/items", { cookie: expired() }));
+    await vi.runAllTimersAsync();
+    expectBusyHeaders(await asked);
+  });
+});

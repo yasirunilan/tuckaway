@@ -13,8 +13,11 @@ export type ListState = {
   owner: string;
   loaded: ListItem[];
   nextCursor: string | null;
-  /** `SlowDown`: "Show more" was turned away for the account's request limits (USE-116). */
-  more: "idle" | "loading" | "failed" | "signed_out" | SlowDown;
+  /**
+   * `SlowDown`: "Show more" was turned away for the account's request limits (USE-116).
+   * `session_busy`: Tuckaway was busy (USE-162); "Try again" asks for the same page.
+   */
+  more: "idle" | "loading" | "failed" | "signed_out" | "session_busy" | SlowDown;
   /**
    * No imported image waited to be read when these rows were (USE-154). An
    * imported image joins the list once it is read, at the place of when it

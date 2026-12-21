@@ -85,7 +85,7 @@ function render(
 
 /**
  * React writes one script of its own beside a form whose action is a
- * function (here "Sign out"), to replay a submit made before the page has
+ * function (here the second step's "Sign in again"), to replay a submit made before the page has
  * loaded. It is React's fixed text and holds nothing of the page's; it is
  * taken out so that every other tag can be held to the list below.
  */
@@ -211,6 +211,7 @@ describe("the token section", () => {
     expect(html).toContain("Loading your tokens…");
     expect(html.match(/<li /g)).toHaveLength(2);
     expect(html).toContain('<button type="submit"');
+    expect(html).toContain('<form action="/api/sign-out" method="post"><button type="submit"');
     expect(html).toContain("Sign out</button></form>");
   });
 });
@@ -220,7 +221,8 @@ describe("the account section", () => {
     const html = render(initialTokenScreen([]));
     expect(html).toContain(">Account</h2>");
     expect(html).toContain("Signed in as <bdi class=\"wrap-anywhere\">owner@example.com</bdi>");
-    expect(html).toMatch(/<form[^>]*><button type="submit" class="[^"]*min-h-11[^"]*border-border-strong[^"]*">Sign out<\/button><\/form>/);
+    // USE-162: a plain post to the route, which works while Tuckaway is busy.
+    expect(html).toMatch(/<form action="\/api\/sign-out" method="post"><button type="submit" class="[^"]*min-h-11[^"]*border-border-strong[^"]*">Sign out<\/button><\/form>/);
   });
 
   it("works without an address", () => {

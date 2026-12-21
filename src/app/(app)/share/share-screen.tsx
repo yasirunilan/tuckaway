@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { Button, BUTTON_LINK, FOCUS } from "@/components/button";
 import { CheckCircleIcon, ClockIcon, ErrorIcon, EyeOffIcon, InfoIcon, PadlockIcon, PauseCircleIcon, ShareIcon, SpinnerIcon } from "@/components/icons";
+import { BUSY_SHARE_WAITING_STATUS, BUSY_SHARE_WAITING_TEXT } from "@/lib/auth/busy-words";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import type { ListItem } from "@/lib/items/summary";
 import { allowanceTime, shareLine } from "@/lib/limits/data-budget-words";
@@ -48,8 +49,12 @@ type Shared = {
 type Phase =
   | { name: "loading" }
   | { name: "check" }
-  /** `waiting`: turned away for a minute by the account's request limits, and saving again by itself after it (USE-116). */
-  | { name: "saving"; waiting?: boolean }
+  /**
+   * `waiting`: turned away for a minute by the account's request limits, and saving again by itself after it (USE-116).
+   * `busy`: Tuckaway is busy (USE-162), and it saves again by itself every minute while the screen is open. It stays
+   * set across those tries, so the wait is said once.
+   */
+  | { name: "saving"; waiting?: boolean; busy?: boolean }
   /** `imageWaitsUntil`: an image to be read while the image allowance is reached (USE-166), and when it will be. */
   | { name: "saved"; item: ListItem; skipAi: boolean | null; at: number; imageWaitsUntil: string | null }
   | { name: "discarded" }
@@ -77,11 +82,11 @@ export function ShareScreen({ owner, shareId, missed, skipAiByDefault }: ShareSc
   const prepared = useRef<PreparedImage | null>(null);
   const started = useRef(false);
 
-  async function save(entry: Shared) {
+  async function save(entry: Shared, busy = false) {
     const storage = browserCaches();
     if (!isShareId(shareId) || !storage || entry.what.kind === "refused") return;
     const what: Saveable = entry.what;
-    setPhase({ name: "saving" });
+    setPhase({ name: "saving", busy });
 
     // Told apart before anything is sent: the browser itself says it is offline.
     if (!navigator.onLine) {
@@ -128,6 +133,14 @@ export function ShareScreen({ owner, shareId, missed, skipAiByDefault }: ShareSc
       await deleteEntry(storage, shareId);
       setPhase({ name: "slowed", slowDown: result.slowDown });
       return;
+    }
+    if (result.outcome === "session_busy") {
+      // Tuckaway is busy (USE-162): it stays "Saving", keeps the share, and
+      // sends the same save again after each wait, with no limit on tries, as
+      // for a minute's slow-down. Busy never deletes the share.
+      setPhase({ name: "saving", busy: true });
+      await new Promise((resolve) => setTimeout(resolve, result.retryAfter * 1000));
+      return save(entry, true);
     }
     if (result.outcome === "unusable_image") {
       await deleteEntry(storage, shareId);
@@ -200,7 +213,7 @@ export function ShareScreen({ owner, shareId, missed, skipAiByDefault }: ShareSc
       <Body phase={phase} shared={shared} preview={preview} skipAiByDefault={skipAiByDefault} heading={heading} onSave={() => shared && void save(shared)} onDiscard={() => void discard()} signInAgain={signInAgain} />
       {/* Polite: "Saving…", then "Saved." or "Nothing was saved." once each. Never anything shared. */}
       <p role="status" className="sr-only">
-        {phase.name === "saving" ? (phase.waiting ? SHARE_WAITING_STATUS : "Saving…") : phase.name === "saved" ? "Saved." : phase.name === "discarded" ? "Nothing was saved." : ""}
+        {phase.name === "saving" ? (phase.busy ? BUSY_SHARE_WAITING_STATUS : phase.waiting ? SHARE_WAITING_STATUS : "Saving…") : phase.name === "saved" ? "Saved." : phase.name === "discarded" ? "Nothing was saved." : ""}
       </p>
       {/* Every "Not saved" is announced once: its heading and paragraph, both fixed words. */}
       <div role="alert" className="sr-only">
@@ -251,8 +264,9 @@ function Body({ phase, shared, preview, skipAiByDefault, heading, onSave, onDisc
         <>
           <Status icon={<><SpinnerIcon size={20} className="animate-spin motion-reduce:hidden" /><ClockIcon size={20} className="hidden motion-reduce:block" /></>}>Saving…</Status>
           {title("Saving to Tuckaway")}
-          {phase.waiting ? <Paragraph>{SHARE_WAITING_TEXT}</Paragraph> : null}
-          {shared?.what.kind === "image" ? <Paragraph>Made smaller and location removed before upload.</Paragraph> : null}
+          {phase.busy ? <Paragraph>{BUSY_SHARE_WAITING_TEXT}</Paragraph> : phase.waiting ? <Paragraph>{SHARE_WAITING_TEXT}</Paragraph> : null}
+          {/* While busy, the busy line takes this line's place. */}
+          {shared?.what.kind === "image" && !phase.busy ? <Paragraph>Made smaller and location removed before upload.</Paragraph> : null}
           {shared ? <SharedBlock shared={shared} preview={preview} /> : null}
         </>
       );

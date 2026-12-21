@@ -394,9 +394,11 @@ describe("the browser's cache of pictures (threats 208 and 244)", () => {
   it("does not ask on the replies to Sign out and Sign in again, which land signed out on sign-in", async () => {
     // Sessions of their own, so the owner's stays for the other tests.
     const leaving = await signIn(owner, { secure: true });
-    const out = await act("/settings", "signOut", "[]", `${cookieHeader(leaving.jar)}; ${MARKER}=1`);
-    expect(out.headers.get("x-action-redirect")).toMatch(/^\/sign-in;/);
-    expect(out.headers.get("clear-site-data")).toBeNull();
+    // Sign out is a plain form post to its route (USE-162).
+    const out = await send("/api/sign-out", { method: "POST", headers: asPageFor(`${cookieHeader(leaving.jar)}; ${MARKER}=1`) });
+    expect(out.status).toBe(303);
+    expect(one(out, "location")).toBe("/sign-in");
+    expect(out.headers.get("clear-site-data")).toBeUndefined();
 
     const again = await signIn(owner, { secure: true });
     const form = new FormData();

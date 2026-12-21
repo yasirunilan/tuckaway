@@ -302,6 +302,45 @@ describe("the import driver turned away for the account's request limits (USE-11
   });
 });
 
+// USE-162: the busy answer is waited out like a minute's slow-down, with its
+// own note, and uses up none of the file's tries.
+describe("the import driver while Tuckaway is busy", () => {
+  const busy: SaveResult = { outcome: "session_busy", retryAfter: 60 };
+
+  it("waits, says it is busy meanwhile, and sends the same file again without spending a try", async () => {
+    const store = createImportStore(batchOf(3));
+    const seen: boolean[] = [];
+    store.subscribe(() => seen.push(store.get().busy));
+    // Busy more times than a file has tries, then saved.
+    const tries = RETRY_WAITS_MS.length + 2;
+    const h = harness((save, attempt) => (save.id === "item-1" && attempt < tries ? busy : { outcome: "saved", skipAi: false }));
+    createDriver(store, chosen(3), h.deps).start();
+    await drain(h, store, 80);
+    expect(store.get().phase).toBe("finished");
+    expect(countsOf(store.get().entries)).toMatchObject({ saved: 3, failed: 0 });
+    expect(h.sleeps).toEqual(Array(tries).fill(60_000));
+    expect(h.saves.filter((save) => save.id === "item-1")).toHaveLength(tries + 1);
+    // Every send is the same file, with the same id.
+    expect(new Set(h.saves.filter((save) => save.id === "item-1").map((save) => save.blob))).toHaveProperty("size", 1);
+    // It said so, and stopped saying so once a save went through.
+    expect(seen).toContain(true);
+    expect(store.get().busy).toBe(false);
+    // Never the minute's note.
+    expect(store.get().waiting).toBe(0);
+  });
+
+  it("puts the file back to wait when the import was paused while busy", async () => {
+    const store = createImportStore(batchOf(1));
+    const h = harness(() => busy);
+    h.deps.sleep = async () => void store.dispatch({ type: "pause" });
+    createDriver(store, chosen(1), h.deps).start();
+    await drain(h, store, 10);
+    expect(store.get().phase).toBe("paused");
+    expect(store.get().entries[0]).toMatchObject({ state: "waiting", reason: null });
+    expect(store.get().busy).toBe(false);
+  });
+});
+
 // The upload gate (USE-149): the driver asks it as each upload starts, and
 // sends nothing it refuses, whichever path started the lane.
 describe("the import driver and the upload gate", () => {

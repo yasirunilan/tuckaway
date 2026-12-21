@@ -4,8 +4,9 @@ import { useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { Button, TEXT_LINK } from "@/components/button";
-import { ErrorIcon } from "@/components/icons";
+import { ClockIcon, ErrorIcon } from "@/components/icons";
 import type { PlayTestLinks } from "@/lib/android/play-test";
+import { BUSY_MORE_TEXT } from "@/lib/auth/busy-words";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { estimateDays, pausedNow } from "@/lib/budget/notice";
 import type { BudgetStatus } from "@/lib/budget/status";
@@ -360,7 +361,7 @@ function LoadedList({
     setHeld((current) => {
       // The list has started over meanwhile: this page does not follow it.
       if (current.nextCursor !== cursor) return current;
-      if (page === "signed_out") return setMore(current, owner, "signed_out");
+      if (page === "signed_out" || page === "session_busy") return setMore(current, owner, page);
       if (page && "slowDown" in page) return setMore(current, owner, page.slowDown);
       return page ? appendPage(current, owner, page) : setMore(current, owner, "failed");
     });
@@ -471,6 +472,13 @@ function RecentList({ list, items, importBacklog, importPaused, importDays, now,
                 {itemDataText(list.more)}
               </SlowDownLine>
             ) : null}
+            {list.more === "session_busy" ? (
+              // Tuckaway is busy (USE-162): a notice, never red, and the button stays where focus is.
+              <p className="flex items-start gap-2 text-label text-pending">
+                <ClockIcon className="mt-0.5" />
+                <span>Couldn&apos;t load more. {BUSY_MORE_TEXT}</span>
+              </p>
+            ) : null}
           </div>
           {/* Turned away for the day (USE-116): no button until it works again. */}
           {slowedForTheDay ? null : list.more === "signed_out" ? (
@@ -481,7 +489,7 @@ function RecentList({ list, items, importBacklog, importPaused, importDays, now,
           ) : (
             // A button, never loading on scroll: the page does not move on its own.
             <Button variant="outlined" onClick={onShowMore} disabled={list.more === "loading"}>
-              {list.more === "loading" ? "Loading…" : list.more === "failed" || typeof list.more === "object" ? "Try again" : "Show more"}
+              {list.more === "loading" ? "Loading…" : list.more === "failed" || list.more === "session_busy" || typeof list.more === "object" ? "Try again" : "Show more"}
             </Button>
           )}
         </div>

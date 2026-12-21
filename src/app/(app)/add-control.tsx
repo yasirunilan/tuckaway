@@ -3,9 +3,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 
 import { Button, FOCUS, TEXT_LINK } from "@/components/button";
-import { CloseIcon, ErrorIcon, InfoIcon, PauseCircleIcon, PlusIcon } from "@/components/icons";
+import { ClockIcon, CloseIcon, ErrorIcon, InfoIcon, PauseCircleIcon, PlusIcon } from "@/components/icons";
 import { Switch } from "@/components/switch";
 import { TextArea } from "@/components/text-field";
+import { BUSY_SHEET_TEXT } from "@/lib/auth/busy-words";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { clearDeletedNotice } from "@/lib/items/opened";
 import { toListItem } from "@/lib/items/summary";
@@ -297,8 +298,10 @@ function AddForm({ initial, setting, error, busy, onSubmit, onDraft, onClose }: 
   const { now } = usePauseClock(0);
   // Too many requests (USE-116): for a minute it is this slot's error, as any refusal for now; for the day, a wait with its time.
   const slowed = !imageError && error !== null && typeof error !== "string" && error.outcome === "slow_down" ? sheetSlowDownText(error.slowDown) : null;
+  // Tuckaway is busy (USE-162): a line of its own in the Notice style, never red. Save stays as it is and sends the same item.
+  const busyLine = !imageError && error !== null && typeof error !== "string" && error.outcome === "session_busy";
   const limit =
-    !imageError && error !== null && typeof error !== "string" && error.outcome !== "slow_down"
+    !imageError && error !== null && typeof error !== "string" && error.outcome !== "slow_down" && error.outcome !== "session_busy"
       ? sheetLimitText(error, now, {}, noted.hasText)
       : slowed?.icon === "pause"
         ? { icon: "pause" as const, text: slowed.text }
@@ -431,6 +434,16 @@ function AddForm({ initial, setting, error, busy, onSubmit, onDraft, onClose }: 
           <p className="flex items-start gap-2 text-label text-danger">
             <ErrorIcon className="mt-0.5" />
             <span>{shownError}</span>
+          </p>
+        ) : null}
+        {busyLine ? (
+          <p className="flex items-start gap-2 text-label text-pending">
+            <ClockIcon className="mt-0.5" />
+            {/* The draft lives only in this page's memory, so the words say so: "screen" on a phone, "tab" from 768px. */}
+            <span>
+              Couldn&apos;t save. <span className="md:hidden">{BUSY_SHEET_TEXT.screen}</span>
+              <span className="max-md:hidden">{BUSY_SHEET_TEXT.tab}</span>
+            </span>
           </p>
         ) : null}
         {limit ? (

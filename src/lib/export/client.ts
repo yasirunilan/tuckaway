@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { PAGE_ACCOUNT_HEADER } from "@/lib/auth/page-account";
+import { readSessionBusy, type SessionBusy } from "@/lib/auth/session-busy";
 import { SEALED_FILE_OVERHEAD } from "@/lib/capture/file-size";
 import { sessionVerdict, type SessionVerdict } from "@/lib/auth/session-watch";
 import { sniffImage, type Sniffed } from "@/lib/images/sniff";
@@ -26,8 +27,15 @@ export type Fetcher = (input: string, init: RequestInit) => Promise<Response>;
 /** Why a call did not give an answer. `network`: no answer at all, so the connection may be gone. */
 export type CallError = "signed_out" | "account_changed" | "too_large" | "server" | "network";
 
-/** `slow_down`: turned away for the account's request limits (USE-116), with how long to wait. */
-export type Result<T> = { ok: true; value: T } | { ok: false; error: CallError } | { ok: false; error: "slow_down"; slowDown: SlowDown };
+/**
+ * `slow_down`: turned away for the account's request limits (USE-116), with how long to wait.
+ * `session_busy`: Tuckaway is busy (USE-162); the same call can be sent again after `retryAfter` seconds.
+ */
+export type Result<T> =
+  | { ok: true; value: T }
+  | { ok: false; error: CallError }
+  | { ok: false; error: "slow_down"; slowDown: SlowDown }
+  | { ok: false; error: "session_busy"; retryAfter: number };
 
 const TIMEOUT_MS = 30_000;
 
@@ -90,6 +98,8 @@ async function call<T>(fetcher: Fetcher, path: string, init: RequestInit, owner:
   }
   const slowDown = await readSlowDown(response, Date.now());
   if (slowDown) return { ok: false, error: "slow_down", slowDown };
+  const busy = await readSessionBusy(response);
+  if (busy) return { ok: false, error: "session_busy", retryAfter: busy.retryAfter };
   if (response.status !== 200) return { ok: false, error: await errorOf(response) };
   try {
     const parsed = schema.safeParse(await response.json());
@@ -128,6 +138,8 @@ export async function fetchLinks(fetcher: Fetcher, owner: string, ids: readonly 
   }
   const slowDown = await readSlowDown(response, Date.now());
   if (slowDown) return { ok: false, error: "slow_down", slowDown };
+  const busy = await readSessionBusy(response);
+  if (busy) return { ok: false, error: "session_busy", retryAfter: busy.retryAfter };
   if (response.status === 429) {
     try {
       const parsed = limitReply.safeParse(await response.json());
@@ -168,9 +180,10 @@ export type Downloaded = { blob: Blob; crc: number; bytes: number; sniffed: Snif
  * same bytes (USE-58). `{ slowDown }`: turned away for the account's image
  * limit (USE-130), with how long to wait. `{ dataBudget }`: refused because
  * the account's image allowance is reached (USE-166), until `resetsAt`;
- * nothing was sent, and no try before then would be let in.
+ * nothing was sent, and no try before then would be let in. `{ sessionBusy }`:
+ * Tuckaway is busy (USE-162), with how long to wait.
  */
-export type DownloadFailure = "refused" | "failed" | "network" | "not_clean" | { slowDown: SlowDown } | { dataBudget: { resetsAt: string } };
+export type DownloadFailure = "refused" | "failed" | "network" | "not_clean" | { slowDown: SlowDown } | { dataBudget: { resetsAt: string } } | { sessionBusy: SessionBusy };
 
 // The image route's address, as `imageRoute` writes it. Nothing else is fetched.
 const IMAGE_ROUTE = /^\/api\/items\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/image$/;
@@ -207,6 +220,8 @@ export async function downloadImage(fetcher: Fetcher, link: string, stored: numb
   }
   const slowDown = await readSlowDown(response, Date.now());
   if (slowDown) return { slowDown };
+  const sessionBusy = await readSessionBusy(response);
+  if (sessionBusy) return { sessionBusy };
   if (response.status === 429) {
     try {
       const reached = parseDataBudgetReply(await response.clone().json());

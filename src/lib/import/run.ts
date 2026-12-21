@@ -114,6 +114,15 @@ export function createDriver(store: ImportStore, files: readonly (Blob | null)[]
         attempt -= 1;
         continue;
       }
+      if (result.outcome === "session_busy") {
+        // Tuckaway is busy (USE-162): wait and send the same file again, as
+        // for a minute's slow-down. Waiting uses up none of its tries.
+        store.dispatch({ type: "busy" });
+        await deps.sleep(result.retryAfter * 1000);
+        if (!running()) return end({ type: "requeue", index });
+        attempt -= 1;
+        continue;
+      }
       const reason: FailReason = result.outcome;
       const wait = RETRY_WAITS_MS[attempt];
       if (!canRetry(reason) || wait === undefined) return end({ type: "failed", index, reason });

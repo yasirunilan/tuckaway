@@ -50,7 +50,7 @@ vi.mock("@/lib/supabase/server", () => ({
 }));
 
 import * as actions from "./actions";
-import { signInAgain, signOut, signOutEverywhere, verifyAppCode, verifyCode } from "./actions";
+import { signInAgain, signOutEverywhere, verifyAppCode, verifyCode } from "./actions";
 import { CODE_FORMAT_MESSAGE, SIGN_IN_BUSY_MESSAGE, STOPPED_ACCOUNT_MESSAGE, WRONG_CODE_MESSAGE } from "./sign-in-state";
 import { NO_ROOM_AT_CODE_MESSAGE } from "./sign-up-state";
 
@@ -82,8 +82,8 @@ describe("the sign-in server functions", () => {
   // page uses it. Asking for a code from the server would put every visitor's
   // request on the server's one address with the sign-in service (threat 145).
   // deleteAccount (USE-105) checks a code; the page asks for it from the browser.
-  it("are exactly these six: none asks for a code", () => {
-    expect(Object.keys(actions).sort()).toEqual(["deleteAccount", "signInAgain", "signOut", "signOutEverywhere", "verifyAppCode", "verifyCode"]);
+  it("are exactly these five: none asks for a code", () => {
+    expect(Object.keys(actions).sort()).toEqual(["deleteAccount", "signInAgain", "signOutEverywhere", "verifyAppCode", "verifyCode"]);
   });
 });
 
@@ -590,21 +590,6 @@ describe("signInAgain", () => {
     expect(mocks.redirect).toHaveBeenCalledExactlyOnceWith("/sign-in?again=1");
     mocks.signOut.mockRejectedValue(new TypeError("fetch failed"));
     await expect(signInAgain(form({}))).rejects.toThrow("REDIRECT:/sign-in?again=1");
-  });
-});
-
-describe("signOut", () => {
-  it("checks the session, ends this browser's session only, and goes to sign-in", async () => {
-    mocks.signOut.mockResolvedValue({ error: null });
-    await expect(signOut()).rejects.toThrow("REDIRECT:/sign-in");
-    expect(mocks.requireUser).toHaveBeenCalledOnce();
-    expect(mocks.signOut).toHaveBeenCalledExactlyOnceWith({ scope: "local" });
-  });
-
-  it("does nothing for a visitor who is not signed in", async () => {
-    mocks.requireUser.mockRejectedValue(new Error("REDIRECT:/sign-in"));
-    await expect(signOut()).rejects.toThrow("REDIRECT:/sign-in");
-    expect(mocks.signOut).not.toHaveBeenCalled();
   });
 });
 

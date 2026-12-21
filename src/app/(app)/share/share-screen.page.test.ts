@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { Activity, createElement, type ActivityProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 
+import { BUSY_SHARE_WAITING_STATUS, BUSY_SHARE_WAITING_TEXT } from "@/lib/auth/busy-words";
 import { FakeCacheStorage } from "@/lib/share/fake-caches";
 import { fileKey, metaKey, SHARE_CACHE } from "@/lib/share/inbox";
 import type { ShareSaveResult } from "@/lib/share/save";
@@ -17,9 +18,15 @@ import { ShareScreen } from "./share-screen";
 // coming back, and that one is drawn: in the check, while saving and on the
 // saved row.
 
-const saving = vi.hoisted(() => ({ answers: [] as ((result: ShareSaveResult) => void)[] }));
+const saving = vi.hoisted(() => ({ answers: [] as ((result: ShareSaveResult) => void)[], ids: [] as string[] }));
 // What the page sends is tested in src/lib/share/save.test.ts; here each save waits for the test's answer.
-vi.mock("@/lib/share/save", () => ({ saveShare: () => new Promise<ShareSaveResult>((resolve) => saving.answers.push(resolve)) }));
+vi.mock("@/lib/share/save", () => ({
+  saveShare: ({ id }: { id: string }) =>
+    new Promise<ShareSaveResult>((resolve) => {
+      saving.ids.push(id);
+      saving.answers.push(resolve);
+    }),
+}));
 
 const OWNER = "11111111-1111-4111-8111-111111111111";
 const SHARE = "5b2c9d1e-3f4a-4b6c-8d7e-9f0a1b2c3d4e";
@@ -51,6 +58,7 @@ const live = () => made.filter((address) => !revoked.includes(address));
 beforeEach(async () => {
   vi.useFakeTimers({ now: NOW });
   saving.answers = [];
+  saving.ids = [];
   made = [];
   revoked = [];
   const create = URL.createObjectURL.bind(URL);
@@ -171,6 +179,45 @@ describe("the share page's saved image while the image allowance is reached", ()
   it("says nothing for an image stored as not analyzed, whatever the reply says", async () => {
     await saved({ outcome: "saved", skipAi: true, imageWaitsUntil: "2026-12-24T00:00:00.000Z" });
     expect(screen.queryByText(/image allowance/)).toBeNull();
+  });
+});
+
+// USE-162: a save that meets "Tuckaway is busy" stays Saving with its own
+// line, keeps the share, and sends the same save again after each wait.
+describe("the share page while Tuckaway is busy", () => {
+  const busy: ShareSaveResult = { outcome: "session_busy", retryAfter: 60 };
+  const status = () => document.querySelector("p[role=status]")?.textContent;
+
+  it("waits, says so once, keeps the share, and saves the same share again each minute until it goes through", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await drawn();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await until(() => saving.answers.length === 1);
+    await act(async () => saving.answers[0](busy));
+    await until(() => screen.queryByText(BUSY_SHARE_WAITING_TEXT) !== null);
+    expect(screen.getByRole("heading", { level: 1, name: "Saving to Tuckaway" })).toBeTruthy();
+    // The busy line takes the image line's place.
+    expect(screen.queryByText("Made smaller and location removed before upload.")).toBeNull();
+    expect(status()).toBe(BUSY_SHARE_WAITING_STATUS);
+    // The share is kept.
+    expect(await (await caches.open(SHARE_CACHE)).match(metaKey(SHARE))).toBeDefined();
+
+    // Nothing is sent until the wait is over, then the same share again.
+    await settle(50_000);
+    expect(saving.answers).toHaveLength(1);
+    await settle(10_000);
+    await until(() => saving.answers.length === 2);
+    await act(async () => saving.answers[1](busy));
+    await settle(60_000);
+    await until(() => saving.answers.length === 3);
+    expect(saving.ids).toEqual([SHARE, SHARE, SHARE]);
+    // Said once: the status has not changed between the tries.
+    expect(status()).toBe(BUSY_SHARE_WAITING_STATUS);
+    expect(await (await caches.open(SHARE_CACHE)).match(metaKey(SHARE))).toBeDefined();
+
+    await act(async () => saving.answers[2]({ outcome: "saved", skipAi: false }));
+    await until(() => screen.queryByRole("heading", { level: 1, name: "Saved to Tuckaway" }) !== null);
+    expect(screen.queryByText(BUSY_SHARE_WAITING_TEXT)).toBeNull();
   });
 });
 

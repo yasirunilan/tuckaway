@@ -540,6 +540,54 @@ describe("the export turned away for the account's request limits (USE-116)", ()
   });
 });
 
+// USE-162: the busy answer is waited out and the same request sent again, with
+// its own note, spending no try and never saying the minute's words.
+describe("the export while Tuckaway is busy", () => {
+  it("waits while building, says it is busy meanwhile, and sends the same request again", async () => {
+    const h = harness();
+    let refusals = RETRY_WAITS_MS.length + 1;
+    const notes: { busy: boolean; waiting: boolean }[] = [];
+    h.set.links = (ids) => (refusals-- > 0 ? { ok: false, error: "session_busy", retryAfter: 60 } : { ok: true, value: { links: ids.map((one) => ({ id: one, link: `https://storage.example/${one}` })) } });
+    h.run.subscribe(() => {
+      const now = h.run.get();
+      if (now.phase === "building") notes.push({ busy: now.busy === true, waiting: now.waiting === true });
+    });
+    h.run.count();
+    await until(h.run, "ready");
+    h.run.start(true);
+    const ready = await until(h.run, "part_ready");
+    // More waits than tries: none was spent.
+    expect(h.sleeps).toEqual(Array(RETRY_WAITS_MS.length + 1).fill(60_000));
+    expect(ready.phase === "part_ready" && ready.failedIds).toEqual([]);
+    expect(notes.some((note) => note.busy)).toBe(true);
+    expect(notes.some((note) => note.waiting)).toBe(false);
+    expect(notes.at(-1)?.busy).toBe(false);
+  });
+
+  it("waits on an image download, and fetches that image again", async () => {
+    const h = harness();
+    let refusals = 1;
+    const image: Downloaded = { blob: new Blob([PNG]), crc: crc32(PNG), bytes: PNG.length, sniffed: sniffImage(PNG) };
+    h.set.download = () => (refusals-- > 0 ? { sessionBusy: { retryAfter: 30 } } : image);
+    h.run.count();
+    await until(h.run, "ready");
+    h.run.start(true);
+    const ready = await until(h.run, "part_ready");
+    expect(h.sleeps).toEqual([30_000]);
+    expect(ready.phase === "part_ready" && ready.failedIds).toEqual([]);
+    expect(h.downloads).toHaveLength(3);
+  });
+
+  // USE-226 owns the count's words: busy there keeps today's.
+  it("keeps today's words when the count gets the busy answer", async () => {
+    const h = harness();
+    h.set.plan = () => ({ ok: false, error: "session_busy", retryAfter: 60 });
+    h.run.count();
+    expect(await until(h.run, "count_failed")).toEqual({ phase: "count_failed", reason: "server" });
+    expect(h.sleeps).toEqual([]);
+  });
+});
+
 describe("the export ended by the account's image allowance (USE-166)", () => {
   const RESETS = "2027-01-24T00:00:00.000Z";
   const image = (): Downloaded => ({ blob: new Blob([PNG]), crc: crc32(PNG), bytes: PNG.length, sniffed: sniffImage(PNG) });

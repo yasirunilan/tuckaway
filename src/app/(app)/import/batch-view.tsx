@@ -17,6 +17,7 @@ import type { UploadGate } from "@/lib/import/gate";
 import { browserRecordStore, findImport } from "@/lib/import/manifest";
 import { createDriver, createImportStore, type ImportStore } from "@/lib/import/run";
 import { createRecordWriter } from "@/lib/import/writer";
+import { BUSY_IMPORT_STATUS, BUSY_IMPORT_TEXT } from "@/lib/auth/busy-words";
 import { IMPORT_WAITING_STATUS, IMPORT_WAITING_TEXT } from "@/lib/limits/slow-down";
 import { importsDoneText, limitEnd, type LimitEnd } from "@/lib/limits/words";
 import { countsOf, failureLists, isUnfinished, quarterAnnouncement, type Batch, type Counts as BatchCounts, type Phase, type QuarterMemory } from "@/lib/import/state";
@@ -603,12 +604,19 @@ export function BatchView({ owner, started, gate, onImportMore, onOver, onGone, 
   // is paused already: nothing is said for that drawing (USE-149).
   const sending = () => store.get().phase === "running";
 
+  // Tuckaway is busy (USE-162): said once, and its note stays until the import moves again.
+  const busyWait = phase === "running" && batch.busy;
   // Waiting out a minute of too many requests (USE-116) is said once each time it starts.
-  const waiting = phase === "running" && batch.waiting > 0;
+  // Busy's words win: the minute's would give the wrong cause.
+  const waiting = phase === "running" && batch.waiting > 0 && !busyWait;
   useEffect(() => {
     if (waiting && sending()) announce(IMPORT_WAITING_STATUS);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [waiting]);
+  useEffect(() => {
+    if (busyWait && sending()) announce(BUSY_IMPORT_STATUS);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [busyWait]);
 
   // 25, 50 and 75% saved, at most one every 30 seconds.
   const quarters = useRef<QuarterMemory>({ quarter: 0, at: null });
@@ -782,6 +790,7 @@ export function BatchView({ owner, started, gate, onImportMore, onOver, onGone, 
           <div className="mt-4 flex flex-col gap-2">
             {/* Under the counts while it waits a minute by itself (USE-116). */}
             {waiting ? <Note icon={<ClockIcon />}>{IMPORT_WAITING_TEXT}</Note> : null}
+            {busyWait ? <Note icon={<ClockIcon />}>{BUSY_IMPORT_TEXT}</Note> : null}
             {phase === "running" ? (
               <>
                 <Note icon={<PhoneIcon />} className="md:hidden">

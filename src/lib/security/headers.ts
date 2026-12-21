@@ -168,6 +168,16 @@ export const IMAGE_REPLY_HEADERS: Readonly<Record<string, string>> = {
 };
 
 /**
+ * The busy page's policy (USE-162; src/lib/auth/busy-page.ts), in place of
+ * the app's: nothing loads, no script runs, the page's one style block is
+ * allowed by its hash and nothing else, and its one form posts to this site.
+ * `styleHash` is that block's SHA-256, base64; busy-page.test.ts checks it.
+ */
+export function busyPagePolicy(styleHash: string): string {
+  return `default-src 'none'; style-src 'sha256-${styleHash}'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`;
+}
+
+/**
  * HTTPS only, for two years, for the app's host and every name under it (the
  * owner's decision of 9 December 2026, USE-94). The app sends it itself
  * because Vercel's own header on a custom domain has no `includeSubDomains`.

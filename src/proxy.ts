@@ -1,8 +1,11 @@
 import { createServerClient, isChunkLike } from "@supabase/ssr";
+import { isAuthRetryableFetchError } from "@supabase/supabase-js";
 import { NextResponse, type NextRequest } from "next/server";
 
+import { busyPageResponse } from "@/lib/auth/busy-page";
 import { SESSION_ENDED_COOKIE, SESSION_ENDED_COOKIE_OPTIONS } from "@/lib/auth/ended-marker";
-import { APP_CODE_PATH, decideRoute, NOT_FOUND_BODY, NOT_FOUND_PATH, trailingSlashTarget, UNAUTHORIZED_BODY, type SessionKind } from "@/lib/auth/routes";
+import { APP_CODE_PATH, decideRoute, NOT_FOUND_BODY, NOT_FOUND_PATH, SIGN_OUT_PATH, trailingSlashTarget, UNAUTHORIZED_BODY, type SessionKind } from "@/lib/auth/routes";
+import { sessionBusyActionResponse, sessionBusyResponse } from "@/lib/auth/session-busy";
 import { sessionState } from "@/lib/auth/session-ended";
 import { SECURE_COOKIES } from "@/lib/security/cookie-mode";
 import { turnstileSiteKey } from "@/lib/auth/turnstile-key";
@@ -10,11 +13,29 @@ import { contentSecurityPolicy, CSP_HEADER, IMAGE_REPLY_HEADERS, storageOrigin }
 import { PICTURES_CACHED_COOKIE, PICTURES_CACHED_COOKIE_OPTIONS } from "@/lib/security/picture-cache";
 import { cookieOptions, isSessionCookie, legacySessionCookieName } from "@/lib/supabase/cookie-options";
 import { supabaseEnv } from "@/lib/supabase/env";
+import { watchRefresh } from "@/lib/supabase/refused-refresh";
+import { namesBearerScheme } from "@/lib/tokens/format";
 
 // The image route, GET /api/items/[id]/image, whatever the id (the route itself refuses one that is not an item).
 const IMAGE_ROUTE_PATH = /^\/api\/items\/[^/]+\/image$/;
 
 type CookieToSet = { name: string; value: string; options: Parameters<NextResponse["cookies"]["set"]>[2] };
+
+/** Why a session is busy, as the log names it: the refresh was turned away for the allowance, or got no answer. */
+type BusyCause = "refresh_limited" | "refresh_unavailable";
+
+/** A reply made outside the proxy, as one the proxy can add its headers and cookies to. */
+function asNext(reply: Response): NextResponse {
+  return new NextResponse(reply.body, { status: reply.status, headers: reply.headers });
+}
+
+/**
+ * One line for each busy answer (USE-162). It names the cause and the kind of
+ * address only: no network address, no id, no path, no cookie.
+ */
+function logBusy(cause: BusyCause, kind: "page" | "api" | "capture" | "action"): void {
+  console.log(JSON.stringify({ source: "auth", event: cause, kind }));
+}
 
 /**
  * A fresh nonce for one request: 18 bytes from the platform's secure random
@@ -26,7 +47,8 @@ function newNonce(): string {
 
 /**
  * Runs before every page and endpoint. It keeps the session fresh, turns
- * signed-out visitors away and sets the content security policy. It is the
+ * signed-out visitors away, answers "busy" while a session cannot be
+ * refreshed (USE-162) and sets the content security policy. It is the
  * first gate only: server actions, route handlers and data reads check the
  * session again with requireUser().
  */
@@ -45,12 +67,20 @@ export async function proxy(request: NextRequest) {
   request.headers.set(CSP_HEADER, policy);
   const refreshed: CookieToSet[] = [];
   const cacheHeaders: Record<string, string> = {};
+  // Notes a refresh the sign-in service turned away for its allowance.
+  const watch = watchRefresh(url);
 
   const supabase = createServerClient(url, publishableKey, {
     cookieOptions,
+    global: { fetch: watch.fetch },
     cookies: {
       getAll: () => request.cookies.getAll(),
       setAll(cookiesToSet, headers) {
+        // After a refused refresh the library removes the stored session. The
+        // refresh was refused, not the session: the cookies stay, on the
+        // browser and on the request, and the request is answered "busy"
+        // below (USE-162, threat 253).
+        if (watch.refused()) return;
         for (const cookie of cookiesToSet) {
           // The page rendered after this proxy must see the new session too,
           // or that there is none: a cleared cookie is taken off the request.
@@ -65,6 +95,7 @@ export async function proxy(request: NextRequest) {
 
   let signedIn = false;
   let ended = false;
+  let busy: BusyCause | null = null;
   try {
     // getClaims() checks the token's signature and refreshes an expired session.
     const { data, error } = await supabase.auth.getClaims();
@@ -72,12 +103,23 @@ export async function proxy(request: NextRequest) {
     // The refresh token is gone: the session was ended, here or elsewhere,
     // and this device is coming back after its access token ran out.
     ended = !signedIn && error?.code === "refresh_token_not_found";
+    // No usable session, and the service said nothing about it: it turned the
+    // refresh away for its allowance, or could not be reached or failed after
+    // the library's own retries. Neither ends the session (USE-162; threats
+    // 253 and 124). A refusal inside the token's last 90 seconds is not this:
+    // the library keeps that session, and it is signed in.
+    if (!signedIn && !ended) {
+      if (watch.refused()) busy = "refresh_limited";
+      else if (isAuthRetryableFetchError(error)) busy = "refresh_unavailable";
+    }
   } catch {
     // If the session cannot be checked, the visitor is treated as signed out.
     signedIn = false;
   }
 
-  let session: SessionKind = "none";
+  // Busy is decided here, before anything of the app runs: no session probe,
+  // no ended marker, and no session cookie written on the reply.
+  let session: SessionKind = busy ? "session_busy" : "none";
   if (signedIn) {
     const state = await sessionState(supabase);
     if (state === "ended") {
@@ -109,6 +151,8 @@ export async function proxy(request: NextRequest) {
   let response: NextResponse;
   // Whether the request is passed on to a page or handler, not answered here.
   let passed = false;
+  // The busy page carries its own policy, never this request's.
+  let ownPolicy = false;
   if (slashless !== null) {
     // The redirect Next.js would send itself (skipTrailingSlashRedirect is on
     // in next.config.ts), sent from here so that it carries the policy. Only
@@ -128,12 +172,31 @@ export async function proxy(request: NextRequest) {
     // page is still rendered from the address that was asked for, and fails
     // on it the same way.
     response = decision.api ? NextResponse.json(NOT_FOUND_BODY, { status: 404 }) : NextResponse.redirect(new URL(NOT_FOUND_PATH, request.url));
+  } else if (decision.action === "busy" && !(decision.kind === "capture" && namesBearerScheme(request.headers.get("authorization")))) {
+    // The session is kept, and nothing of the app runs (USE-162). A capture
+    // that names a token is passed on below instead: the token saves, and
+    // needs no session.
+    const kind = decision.kind === "page" && request.method !== "GET" && request.method !== "HEAD" && request.headers.has("next-action") ? "action" : decision.kind;
+    logBusy(busy ?? "refresh_limited", kind);
+    if (kind === "page") {
+      // A page load, or a form posted before the page's scripts ran.
+      response = asNext(busyPageResponse(request.nextUrl.pathname, request.method));
+      ownPolicy = true;
+    } else {
+      // A server action called by script gets plain text; Next.js's client
+      // throws on it. Every endpoint gets the busy 503.
+      response = asNext(kind === "action" ? sessionBusyActionResponse() : sessionBusyResponse());
+    }
   } else {
-    if (session === "email_code" && request.nextUrl.pathname !== APP_CODE_PATH) {
+    // Sign out keeps the cookies, whatever the session: it reads them itself
+    // and must be able to end a half-finished sign-in or a busy one.
+    const strip = request.nextUrl.pathname !== SIGN_OUT_PATH && ((session === "email_code" && request.nextUrl.pathname !== APP_CODE_PATH) || session === "session_busy");
+    if (strip) {
       // A public path (capture, upload) passed on for a session that has given
       // only the email code sees no session: its cookies are taken off the
       // request passed on, never off the browser, which still needs them for
       // the app-code step. A capture token on the same request still saves.
+      // While busy the same holds for the public paths that need no session.
       for (const { name } of request.cookies.getAll()) if (isSessionCookie(name)) request.cookies.delete(name);
     }
     response = NextResponse.next({ request });
@@ -142,9 +205,10 @@ export async function proxy(request: NextRequest) {
 
   // Every response carries the refreshed cookies, redirects included. A
   // refresh token works once, so dropping the new one would end the session.
+  // (While busy there are none: the writer dropped the library's removal.)
   for (const { name, value, options } of refreshed) response.cookies.set(name, value, options);
   for (const [name, value] of Object.entries(cacheHeaders)) response.headers.set(name, value);
-  if (SECURE_COOKIES) {
+  if (SECURE_COOKIES && session !== "session_busy") {
     // The session cookie of versions before USE-70, which the app no longer
     // reads, is deleted from the browser the first time it is seen, so a
     // working refresh token does not sit in it for up to 400 days that no
@@ -152,6 +216,7 @@ export async function proxy(request: NextRequest) {
     // "Upgrade notes"), and no ended marker is set, so import records stay.
     // Production only: on localhost cookies are shared across ports, and
     // another local app's cookie of that name is not this app's to delete.
+    // Not while busy: a busy reply writes no session cookie at all (USE-162).
     const legacy = legacySessionCookieName(url);
     for (const { name } of request.cookies.getAll()) {
       if (isChunkLike(name, legacy)) response.cookies.set(name, "", { path: "/", maxAge: 0, secure: true, httpOnly: true, sameSite: "lax" });
@@ -179,8 +244,9 @@ export async function proxy(request: NextRequest) {
   }
   // Replaces the fixed policy from next.config.ts on every reply that passes
   // through here, the proxy's own redirects and refusals included. The other
-  // security headers come from next.config.ts alone.
-  response.headers.set(CSP_HEADER, policy);
+  // security headers come from next.config.ts alone. The busy page keeps its
+  // own, which allows its one style block and nothing else (USE-162).
+  if (!ownPolicy) response.headers.set(CSP_HEADER, policy);
   // Every reply that passes through here carries this request's nonce, so
   // none of them is for a cache: not a reply made here (a redirect, a 401, a
   // 404), and not one Next.js writes without a header of its own, such as a

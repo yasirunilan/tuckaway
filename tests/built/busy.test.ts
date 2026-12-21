@@ -1,0 +1,231 @@
+import { request } from "node:http";
+
+import { stringFromBase64URL, stringToBase64URL } from "@supabase/ssr";
+import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
+
+import { BUSY_PAGE_POLICY } from "@/lib/auth/busy-page";
+import { sessionCookieOptions } from "@/lib/supabase/cookie-options";
+
+import { signIn, type Jar, type SessionUser } from "../db/app-session";
+import { createUserWithData, deleteUser } from "../db/helpers";
+import { launchChrome, type Chrome } from "./chrome";
+
+// "Tuckaway is busy" (USE-162) on the built app and the local sign-in
+// service. The service's allowance of session refreshes, 30 at once and one
+// more every 2 seconds per address, is used up with made-up refresh tokens
+// from this computer, which is the app server's address too, as QA's check
+// does by hand. A refresh can get through between that and the request when
+// the allowance refills, so each check uses it up just before and tries again
+// when the app was not busy. At the end the file waits for the allowance to
+// fill again, so the files after it are not turned away.
+
+const BASE = inject("builtApp");
+const local = inject("supabase");
+const SESSION = sessionCookieOptions(true).name!;
+const MARKER = "__Host-tuckaway-session-ended";
+/** The allowance fills again from empty in a minute. */
+const REFILL_MS = 62_000;
+
+type Reply = { status: number; headers: Map<string, string[]>; body: string };
+
+/** One request, no redirects followed, every header line kept. */
+function send(pathname: string, options: { method?: string; cookie?: string; headers?: Record<string, string> } = {}): Promise<Reply> {
+  return new Promise((resolve, reject) => {
+    const headers: Record<string, string> = { ...options.headers };
+    if (options.cookie) headers.cookie = options.cookie;
+    const base = new URL(BASE);
+    const req = request({ host: base.hostname, port: base.port, path: pathname, method: options.method ?? "GET", headers }, (res) => {
+      const lines = new Map<string, string[]>();
+      for (let i = 0; i < res.rawHeaders.length; i += 2) {
+        const name = res.rawHeaders[i].toLowerCase();
+        lines.set(name, [...(lines.get(name) ?? []), res.rawHeaders[i + 1]]);
+      }
+      const chunks: Buffer[] = [];
+      res.on("data", (chunk: Buffer) => chunks.push(chunk));
+      res.on("end", () => resolve({ status: res.statusCode ?? 0, headers: lines, body: Buffer.concat(chunks).toString("utf8") }));
+    });
+    req.on("error", reject);
+    req.end();
+  });
+}
+
+const header = (reply: Reply, name: string) => reply.headers.get(name) ?? [];
+const cookieLine = (jar: Jar) => [...jar].map(([name, value]) => `${name}=${value}`).join("; ");
+
+/** The jar after the reply's Set-Cookie lines, in their order, as a browser keeps them. */
+function applied(jar: Jar, reply: Reply): Jar {
+  const next = new Map(jar);
+  for (const line of header(reply, "set-cookie")) {
+    const [pair, ...attributes] = line.split(";");
+    const name = pair.slice(0, pair.indexOf("="));
+    const value = pair.slice(pair.indexOf("=") + 1);
+    const gone = value === "" || attributes.some((attribute) => /^\s*max-age=0\s*$/i.test(attribute));
+    if (gone) next.delete(name);
+    else next.set(name, value);
+  }
+  return next;
+}
+
+const sessionNames = (jar: Jar) => [...jar.keys()].filter((name) => name === SESSION || name.startsWith(`${SESSION}.`) || name.startsWith(`${SESSION}-`));
+
+/** The same session, marked as having run out ten minutes ago: the proxy must refresh it. */
+function expired(jar: Jar): Jar {
+  const value = jar.get(SESSION);
+  if (!value?.startsWith("base64-")) throw new Error("expected one unchunked session cookie");
+  const session = JSON.parse(stringFromBase64URL(value.slice("base64-".length)));
+  session.expires_at = Math.floor(Date.now() / 1000) - 600;
+  return new Map([...jar, [SESSION, `base64-${stringToBase64URL(JSON.stringify(session))}`]]);
+}
+
+/** The renewed session the reply wrote, if any, as an expired one again. */
+function renewedFrom(jar: Jar, reply: Reply): Jar {
+  const next = applied(jar, reply);
+  return next.has(SESSION) ? expired(next) : jar;
+}
+
+/** Uses up this address's allowance of refreshes at the local sign-in service, with made-up refresh tokens. */
+async function spendRefreshAllowance() {
+  for (let sent = 0; sent < 300; sent += 1) {
+    const reply = await fetch(`${local.url}/auth/v1/token?grant_type=refresh_token`, {
+      method: "POST",
+      headers: { apikey: local.anonKey, "content-type": "application/json" },
+      body: JSON.stringify({ refresh_token: `made-up-${sent}` }),
+    });
+    await reply.body?.cancel();
+    if (reply.status === 429) return;
+  }
+  throw new Error("the local sign-in service never turned a refresh away");
+}
+
+const PAGE = { "sec-fetch-site": "same-origin", "sec-fetch-mode": "navigate", "sec-fetch-dest": "document" };
+
+let busyUser: SessionUser;
+let jar: Jar;
+
+beforeAll(async () => {
+  busyUser = await signIn(await createUserWithData("built-busy"), { secure: true });
+  jar = expired(busyUser.jar);
+}, 60_000);
+
+afterAll(async () => {
+  await deleteUser(busyUser);
+  // The files after this one find the allowance full again.
+  await new Promise((resolve) => setTimeout(resolve, REFILL_MS));
+}, REFILL_MS + 30_000);
+
+describe("Sign out on a request the proxy also refreshes", () => {
+  it("ends with no session cookie: the route's deletions come after the proxy's renewed cookies, and the renewed session is ended", async () => {
+    const user = await signIn(await createUserWithData("built-busy-refreshed"), { secure: true });
+    try {
+      const before = expired(user.jar);
+      const reply = await send("/api/sign-out", { method: "POST", cookie: cookieLine(before), headers: { "sec-fetch-site": "same-origin", origin: BASE, host: new URL(BASE).host } });
+      expect(reply.status).toBe(303);
+      expect(header(reply, "location")).toEqual(["/sign-in"]);
+      const lines = header(reply, "set-cookie").filter((line) => line.startsWith(`${SESSION}=`));
+      // The proxy renewed the session on this request, and the route deleted it after.
+      const renewed = lines.find((line) => !/^[^=]+=;/.test(line));
+      expect(renewed, "the proxy did not renew the session on this request").toBeDefined();
+      expect(lines.at(-1)).toMatch(/^[^=]+=;.*Max-Age=0/i);
+      const after = applied(before, reply);
+      expect(sessionNames(after)).toEqual([]);
+      expect(after.get(MARKER)).toBe("out");
+      // The renewed session was the one ended: its refresh token no longer works.
+      const value = renewed!.slice(SESSION.length + 1, renewed!.indexOf(";"));
+      const refresh = JSON.parse(stringFromBase64URL(value.slice("base64-".length))).refresh_token as string;
+      const again = await fetch(`${local.url}/auth/v1/token?grant_type=refresh_token`, { method: "POST", headers: { apikey: local.anonKey, "content-type": "application/json" }, body: JSON.stringify({ refresh_token: refresh }) });
+      expect(again.status).toBe(400);
+    } finally {
+      await deleteUser(user);
+    }
+  });
+});
+
+describe("while the sign-in service turns refreshes away", () => {
+  /** Sends `path` while busy: uses the allowance up just before, and tries again with the renewed session when a refresh got through. */
+  async function whileBusy(path: string, options: { method?: string; headers?: Record<string, string> } = {}): Promise<Reply> {
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      await spendRefreshAllowance();
+      const reply = await send(path, { ...options, cookie: cookieLine(jar) });
+      if (reply.status === 503) return reply;
+      jar = renewedFrom(jar, reply);
+    }
+    throw new Error(`${path} was never answered busy`);
+  }
+
+  it("answers a page with the busy page at its address, under its own policy alone, keeping every cookie", async () => {
+    const reply = await whileBusy("/settings", { headers: PAGE });
+    expect(header(reply, "content-security-policy")).toEqual([BUSY_PAGE_POLICY]);
+    expect(header(reply, "retry-after")).toEqual(["60"]);
+    expect(header(reply, "cache-control")).toEqual(["private, no-store"]);
+    expect(header(reply, "set-cookie")).toEqual([]);
+    expect(header(reply, "location")).toEqual([]);
+    expect(reply.body).toContain("<h1>Tuckaway is busy</h1>");
+    expect(reply.body).not.toContain("<script");
+  });
+
+  it("answers the router's own requests for a page, a prefetch included, with the same page that no cache keeps", async () => {
+    for (const headers of [
+      { ...PAGE, "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", rsc: "1" },
+      { ...PAGE, "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", rsc: "1", "next-router-prefetch": "1" },
+    ]) {
+      const reply = await whileBusy("/settings", { headers });
+      expect(header(reply, "content-type")).toEqual(["text/html; charset=utf-8"]);
+      expect(header(reply, "cache-control")).toEqual(["private, no-store"]);
+      expect(header(reply, "set-cookie")).toEqual([]);
+      expect(reply.body).toContain("<h1>Tuckaway is busy</h1>");
+    }
+  });
+
+  it("answers an endpoint with the busy 503", async () => {
+    const reply = await whileBusy("/api/items", { headers: { "sec-fetch-site": "same-origin" } });
+    expect(JSON.parse(reply.body)).toMatchObject({ error: "session_busy" });
+    expect(header(reply, "retry-after")).toEqual(["60"]);
+    expect(header(reply, "set-cookie")).toEqual([]);
+  });
+
+  it("lets a link clicked in the app end in a full load of the busy page", async () => {
+    let chrome: Chrome | undefined;
+    const user = await signIn(await createUserWithData("built-busy-click"), { secure: true });
+    try {
+      chrome = await launchChrome();
+      const tab = await chrome.newTab();
+      let shown = "";
+      for (let attempt = 0; attempt < 3 && shown !== "Tuckaway is busy"; attempt += 1) {
+        // Home, signed in, with the app's router.
+        await tab.setCookies(BASE, user.jar);
+        await tab.open(`${BASE}/`);
+        // The session's hour is up as far as the proxy can tell, and the service is busy.
+        await tab.setCookies(BASE, expired(user.jar));
+        await spendRefreshAllowance();
+        await tab.run(`document.querySelector('a[href="/settings"]').click()`);
+        await tab.waitFor(`location.pathname === "/settings" && document.readyState === "complete" && document.querySelector("h1") !== null`, "The click did not reach Settings");
+        shown = String(await tab.run(`document.querySelector("h1").textContent`));
+        // A refresh got through: the browser holds the renewed session, which is used next time.
+        if (shown !== "Tuckaway is busy") {
+          const cookies = await tab.send<{ cookies: { name: string; value: string }[] }>("Network.getCookies", { urls: [BASE] });
+          user.jar = new Map(cookies.cookies.map((cookie) => [cookie.name, cookie.value]));
+        }
+      }
+      expect(shown).toBe("Tuckaway is busy");
+      // A new document at the link's address: the router gave way to a full load.
+      expect(await tab.navigation()).toMatchObject({ type: "navigate", name: `${BASE}/settings` });
+    } finally {
+      await chrome?.close();
+      await deleteUser(user);
+    }
+  }, 120_000);
+
+  it("signs out, landing on sign-in with no session cookie left, and sets the sign-out marker", async () => {
+    await spendRefreshAllowance();
+    const reply = await send("/api/sign-out", { method: "POST", cookie: cookieLine(jar), headers: { "sec-fetch-site": "same-origin", origin: BASE, host: new URL(BASE).host } });
+    expect(reply.status).toBe(303);
+    expect(header(reply, "location")).toEqual(["/sign-in"]);
+    const after = applied(jar, reply);
+    expect(sessionNames(after)).toEqual([]);
+    expect(after.get(MARKER)).toBe("out");
+    // What the browser loads next is the sign-in page, not the busy page.
+    const signIn = await send("/sign-in", { cookie: cookieLine(after), headers: PAGE });
+    expect(signIn.status).toBe(200);
+    expect(signIn.body).not.toContain("Tuckaway is busy");
+  });
+});

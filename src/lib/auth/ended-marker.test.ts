@@ -159,7 +159,7 @@ describe("takeSignInNotice", () => {
     const { replaced, doc } = page("?next=%2F&signed_out=everywhere", `${SESSION_ENDED_COOKIE}=1`);
     const { signInNoticeOnce, takeSignInNotice } = await import("./ended-marker");
     expect(signInNoticeOnce()).toBe("everywhere");
-    expect(takeSignInNotice()).toEqual({ notice: "everywhere", ended: true });
+    expect(takeSignInNotice()).toEqual({ notice: "everywhere", ended: true, signedOut: false });
     // Tests run in the development mode: no prefix, so no Secure, even on an https page.
     expect(doc.cookie).toBe(`${SESSION_ENDED_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax`);
     expect(replaced).toEqual(["/sign-in?next=%2F"]);
@@ -173,7 +173,7 @@ describe("takeSignInNotice", () => {
     const { replaced, doc } = page("?next=%2Fsettings&google=failed", `${SESSION_ENDED_COOKIE}=1`);
     const { signInNoticeOnce, takeSignInNotice } = await import("./ended-marker");
     expect(signInNoticeOnce()).toBe("failed");
-    expect(takeSignInNotice()).toEqual({ notice: "failed", ended: true });
+    expect(takeSignInNotice()).toEqual({ notice: "failed", ended: true, signedOut: false });
     expect(replaced).toEqual(["/sign-in?next=%2Fsettings"]);
     expect(doc.cookie).toBe(`${SESSION_ENDED_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax`);
     expect(signInNoticeOnce()).toBe("failed");
@@ -184,7 +184,7 @@ describe("takeSignInNotice", () => {
     const { doc } = page("", `${ACCOUNT_DELETED_COOKIE}=1`);
     const { signInNoticeOnce, takeSignInNotice } = await import("./ended-marker");
     expect(signInNoticeOnce()).toBe("deleted");
-    expect(takeSignInNotice()).toEqual({ notice: "deleted", ended: false });
+    expect(takeSignInNotice()).toEqual({ notice: "deleted", ended: false, signedOut: false });
     expect(doc.cookie).toBe(`${ACCOUNT_DELETED_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax`);
   });
 
@@ -198,13 +198,13 @@ describe("takeSignInNotice", () => {
   it("reports no ended marker when there is none", async () => {
     page("?google=cancelled", "");
     const { takeSignInNotice } = await import("./ended-marker");
-    expect(takeSignInNotice()).toEqual({ notice: "cancelled", ended: false });
+    expect(takeSignInNotice()).toEqual({ notice: "cancelled", ended: false, signedOut: false });
   });
 
   it("leaves the address alone when it has no marker", async () => {
     const { replaced } = page("?next=%2Fsettings", `${SESSION_ENDED_COOKIE}=1`);
     const { takeSignInNotice } = await import("./ended-marker");
-    expect(takeSignInNotice()).toEqual({ notice: "ended", ended: true });
+    expect(takeSignInNotice()).toEqual({ notice: "ended", ended: true, signedOut: false });
     expect(replaced).toEqual([]);
   });
 
@@ -222,5 +222,24 @@ describe("takeSignInNotice", () => {
     const { takeSignInNotice } = await markerIn("development");
     expect(takeSignInNotice().notice).toBe("ended");
     expect(doc.cookie).toBe("tuckaway-session-ended=; Path=/; Max-Age=0; SameSite=Lax");
+  });
+
+  // USE-162: the sign-out route's value of the same cookie. It asks for no
+  // line, is reported so the page clears the import records, and is removed.
+  it("takes the sign-out marker once, shows no line for it, and deletes it", async () => {
+    const { doc } = page("", `${SESSION_ENDED_COOKIE}=out`);
+    const { signInNoticeOnce, takeSignInNotice } = await import("./ended-marker");
+    expect(signInNoticeOnce()).toBeNull();
+    expect(takeSignInNotice()).toEqual({ notice: null, ended: false, signedOut: true });
+    expect(doc.cookie).toBe(`${SESSION_ENDED_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax`);
+  });
+
+  it("does not read any other value of the cookie as either marker", async () => {
+    const { doc } = page("", `${SESSION_ENDED_COOKIE}=outx; other=out`);
+    const { hasEndedMarker, hasSignOutMarker, takeSignInNotice } = await import("./ended-marker");
+    expect(hasEndedMarker(doc.cookie)).toBe(false);
+    expect(hasSignOutMarker(doc.cookie)).toBe(false);
+    expect(takeSignInNotice()).toEqual({ notice: null, ended: false, signedOut: false });
+    expect(doc.cookie).toBe(`${SESSION_ENDED_COOKIE}=outx; other=out`);
   });
 });

@@ -214,7 +214,9 @@ describe("decideRoute", () => {
   // Changed with USE-173: the background clear of the picture cache, called
   // by the sign-in pages signed out, which reads nothing.
   // Changed with USE-47: the backup trigger, which checks the worker's secret.
-  it("lists exactly the sign-in page, the create-account step, Google's start and return, the worker and backup triggers, the two capture endpoints, the share target's fallback and the picture-cache clear as public", () => {
+  // Changed with USE-162: Sign out, which reads the session itself and
+  // accepts only a post from the app's own page.
+  it("lists exactly the sign-in page, the create-account step, Google's start and return, the worker and backup triggers, the two capture endpoints, the share target's fallback, the picture-cache clear and Sign out as public", () => {
     expect(PUBLIC_PATHS).toEqual([
       "/sign-in",
       "/sign-in/create",
@@ -226,6 +228,7 @@ describe("decideRoute", () => {
       "/api/capture/upload",
       "/share-target",
       "/api/session/clear-cache",
+      "/api/sign-out",
     ]);
   });
 
@@ -383,6 +386,44 @@ describe("decideRoute for a session that has given only the email code", () => {
   it("sends an address that cannot be decoded to the app-code step, as a signed-out visitor is sent to sign-in", () => {
     expect(decideRoute("/%zz", "email_code")).toEqual({ action: "redirect", to: APP_CODE_PATH });
     expect(decideRoute("/api/%zz", "email_code")).toEqual({ action: "unauthorized" });
+  });
+});
+
+// USE-162: a session whose refresh was refused or got no answer is kept, and
+// the proxy answers "busy" in place of what was asked for. Nothing goes to
+// sign-in, whatever the address.
+describe("decideRoute while busy", () => {
+  it.each(["/", "/settings", "/items/1", "/share", "/import", "/export", "/anything/at/all", SIGN_IN_PATH, "/sign-in/create", APP_CODE_PATH, GOOGLE_START_PATH, GOOGLE_CALLBACK_PATH])(
+    "answers the page %s with the busy page",
+    (path) => {
+      expect(decideRoute(path, "session_busy")).toEqual({ action: "busy", kind: "page" });
+      expect(decideRoute(path, "session_busy", "?next=%2Fsettings")).toEqual({ action: "busy", kind: "page" });
+    },
+  );
+
+  it.each(["/api/items", "/api/search", "/api/session", "/api/items/1/image", "/api/export", "/api/imports", "/api/nothing", "/api"])("answers the endpoint %s with the busy 503", (path) => {
+    expect(decideRoute(path, "session_busy")).toEqual({ action: "busy", kind: "api" });
+  });
+
+  it("leaves the capture endpoints to the proxy, which passes a token on", () => {
+    expect(decideRoute("/api/capture", "session_busy")).toEqual({ action: "busy", kind: "capture" });
+    expect(decideRoute("/api/capture/upload", "session_busy")).toEqual({ action: "busy", kind: "capture" });
+  });
+
+  it.each(["/api/sign-out", "/api/worker/run", "/api/backup/run", "/share-target", "/api/session/clear-cache"])("passes %s on", (path) => {
+    expect(decideRoute(path, "session_busy")).toEqual({ action: "continue" });
+  });
+
+  it("matches the endpoints exactly, as the public list does", () => {
+    expect(decideRoute("/api/sign-out/", "session_busy")).toEqual({ action: "busy", kind: "api" });
+    expect(decideRoute("/api/sign-outx", "session_busy")).toEqual({ action: "busy", kind: "api" });
+    expect(decideRoute("/api/capturex", "session_busy")).toEqual({ action: "busy", kind: "api" });
+  });
+
+  it("answers an address no route can have as today", () => {
+    expect(decideRoute("/%zz", "session_busy")).toEqual({ action: "not_found", api: false });
+    expect(decideRoute("/api/%zz", "session_busy")).toEqual({ action: "not_found", api: true });
+    expect(decideRoute("/_not-found", "session_busy")).toEqual({ action: "not_found", api: false });
   });
 });
 
