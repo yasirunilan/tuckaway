@@ -3,7 +3,8 @@ import { connection } from "next/server";
 import { itemsDeps } from "@/lib/items/deps";
 import { handleList } from "@/lib/items/handlers";
 
-// One indexed read and one batch of signed links.
+// One indexed read. The image addresses are the image route's, made without
+// asking storage (USE-130).
 export const maxDuration = 15;
 
 export async function GET(request: Request): Promise<Response> {
