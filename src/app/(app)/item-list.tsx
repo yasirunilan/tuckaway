@@ -532,7 +532,8 @@ function LoadErrorBlock({ added, now, timeZone, searching }: { added: ListItem[]
           </ul>
         </section>
       ) : null}
-      <section className={added.length > 0 ? "px-6 pt-10 pb-24 md:px-0 md:pb-10" : "px-6 pt-[120px] md:px-0"} role="alert">
+      {/* The bottom space keeps the floating Save button off "Try again", with rows or without (USE-184). */}
+      <section className={added.length > 0 ? "px-6 pt-10 pb-24 md:px-0 md:pb-10" : "px-6 pt-[120px] pb-24 md:px-0 md:pb-0"} role="alert">
         <h2 className="font-serif text-heading font-medium">Couldn&apos;t load your items</h2>
         <p className="mt-3 text-body-sm text-muted">Check your connection and try again.</p>
         <Button variant="outlined" onClick={() => router.refresh()} className="mt-6">

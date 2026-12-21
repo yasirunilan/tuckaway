@@ -48,6 +48,30 @@ function saveButton(element: HTMLElement | null) {
   };
 }
 
+/**
+ * Set on the root while the floating Save button is drawn. Below 768px the
+ * page then keeps room for the button at the bottom, so a control that takes
+ * focus is scrolled clear of it (USE-184; see globals.css). Set by the
+ * button's ref: React lets go of it while the router keeps home hidden, and
+ * there is no button while the tab is out of date, so no room is kept then.
+ */
+const FLOATING_SAVE = "data-floating-save";
+// Counted, so that one button's clean-up never takes the room from another's.
+let floatingSaves = 0;
+
+function floatingSaveButton(element: HTMLElement | null) {
+  const forget = saveButton(element);
+  if (!element) return forget;
+  const root = element.ownerDocument.documentElement;
+  floatingSaves += 1;
+  root.setAttribute(FLOATING_SAVE, "");
+  return () => {
+    forget?.();
+    floatingSaves -= 1;
+    if (floatingSaves === 0) root.removeAttribute(FLOATING_SAVE);
+  };
+}
+
 /** The Save button on screen now: the floating one on a phone, the top bar's on desktop. */
 function shownSaveButton(): HTMLElement | undefined {
   return [...saveButtons].find((button) => button.isConnected && (button.checkVisibility?.() ?? true));
@@ -214,7 +238,7 @@ export function AddControl() {
       {sheet.stale ? null : (
         <button
           type="button"
-          ref={saveButton}
+          ref={floatingSaveButton}
           onClick={() => dispatch({ type: "open" })}
           className={`fixed right-4 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-10 inline-flex min-h-14 px-5 text-body md:hidden ${SAVE_BUTTON}`}
         >

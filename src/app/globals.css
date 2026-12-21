@@ -93,6 +93,16 @@
   }
 }
 
+/* While the floating Save button shows (USE-184), a control that takes focus
+   is scrolled clear of it: the button's 3.5rem, its 1rem from the bottom, the
+   safe area, and 1rem to spare. From 48rem the button is hidden. The root
+   attribute is set by the button itself (src/app/(app)/add-control.tsx). */
+@media (width < 48rem) {
+  html[data-floating-save] {
+    scroll-padding-bottom: calc(5.5rem + env(safe-area-inset-bottom));
+  }
+}
+
 body {
   background: var(--background);
   color: var(--foreground);
