@@ -1255,8 +1255,9 @@ People write to the contact address about their account: a lost authenticator ap
    select u.id, exists (select 1 from auth.mfa_factors f where f.user_id = u.id and f.status = 'verified') as has_authenticator
      from auth.users u where lower(u.email) = lower('someone@example.com');
    ```
-   - No row: say so in a new email to that address, never with Reply. A forged request's reply address would otherwise learn which addresses have no account (threat 37).
+   - No row: send email 1, in a new email to that address, never with Reply. A forged request's reply address would otherwise learn which addresses have no account (threat 37).
    - Two rows: stop, and tell the team.
+   - A lost authenticator app, and `has_authenticator` is false: there is nothing to remove. Send email 5 in a new email to that address, never with Reply, and do nothing else.
 3. **The confirming email.** Don't trust the request's "From" line: it can be forged. Write a **new** email to the account's address, not a reply, because a forged request can name another address for replies. Use email 2, with a fresh reference: three random words from your password manager's passphrase generator, for this request only. Send it from the contact address the privacy policy names, never from a personal address; the policy names only that mailbox's host (threat 241).
 4. **The answer.** Act only on an answer from that address, within 7 days, that keeps the reference. A forged answer can't know the reference. After a "stop", or both a "yes" and a "stop", do nothing more.
 5. **The wait,** for an account with an authenticator app (`has_authenticator` is true). Wait 3 days after the answer before acting, and honour a "stop" that comes before then (threat 272; awaiting the owner's answer, USE-118). A deletion still happens within the 7 days the policy promises.
@@ -1336,6 +1337,18 @@ While sign-ups are closed, step 3 reads: "3. Write to us from the new address, a
 > Turn the authenticator app on again in Settings, under Sign-in, and keep a copy of its setup key on a second device or in a password manager. If a capture token was on the lost phone, revoke it in Settings.
 >
 > If you didn't ask for this, reply at once.
+>
+> Tuckaway
+
+**Email 5. A lost authenticator app, on an account that has none.** Subject: "About the authenticator app on your Tuckaway account"
+
+> Hello,
+>
+> We received a request from this address to remove the authenticator app from your Tuckaway account. Your account doesn't use an authenticator app, so there's nothing to remove. A code from your email is all you need to sign in.
+>
+> To use one, turn the authenticator app on in Settings, under Sign-in.
+>
+> If you didn't send the request, you don't need to do anything. Nothing has changed.
 >
 > Tuckaway
 
