@@ -711,6 +711,43 @@ describe("addresses the framework would answer before any header is added", () =
   });
 });
 
+// A page from another site in the installed app's window could post a form
+// to /share-target there, and the share page would count the worker's 303 as
+// its own (USE-212, threat 98). So no redirect of the app's may take the
+// window to another site: not Next.js's own 308 for "//" and "\" (threat 77),
+// and not the proxy's sign-in redirects, whatever `next` says. The hostile
+// inputs are safeNextPath's (src/lib/auth/routes.test.ts). Google's sign-in,
+// the one way out, is checked in ./google.test.ts.
+describe("No redirect leaves the site (USE-212)", () => {
+  const HOSTILE_NEXT = ["//evil.example", "/\\evil.example", "/\\\\evil.example", "https://evil.example", "javascript:alert(1)", "/\t/evil.example", "/items\n/1", "/items\u0000"];
+  const ORIGIN = new URL(BASE).origin;
+  type Row = { address: string; signedIn: boolean; redirects: boolean };
+  const rows: Row[] = [
+    // Next.js answers these itself, before the proxy, whoever asks.
+    ...["//evil.example", "/\\evil.example", "//evil.example/x"].flatMap((address) => [false, true].map((signedIn) => ({ address, signedIn, redirects: true }))),
+    ...HOSTILE_NEXT.flatMap((next) =>
+      [false, true].flatMap((signedIn) => [
+        // Signed out, the sign-in page is drawn where it is; every other pair is sent on.
+        { address: `/sign-in?next=${encodeURIComponent(next)}`, signedIn, redirects: signedIn },
+        { address: `/sign-in/app-code?next=${encodeURIComponent(next)}`, signedIn, redirects: true },
+      ]),
+    ),
+  ];
+
+  it.each(rows.map((row) => [JSON.stringify(row.address), row.signedIn ? "signed in" : "signed out", row] as const))("%s, %s, stays on the app's origin", async (_address, _who, { address, signedIn, redirects }) => {
+    const reply = await send(address, { cookie: signedIn ? cookieHeader(owner.jar) : undefined });
+    const locations = reply.headers.get("location") ?? [];
+    if (!redirects) {
+      expect(reply.status).toBe(200);
+      expect(locations).toEqual([]);
+      return;
+    }
+    expect([303, 307, 308]).toContain(reply.status);
+    expect(locations).toHaveLength(1);
+    expect(new URL(locations[0], BASE).origin).toBe(ORIGIN);
+  });
+});
+
 describe("Next.js's prebuilt not-found and error pages", () => {
   // Built ahead of any request and marked for a shared cache, so they can
   // carry no nonce. Asked for directly they get the unknown-address answer.

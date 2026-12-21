@@ -173,3 +173,58 @@ describe("the share page's saved image while the image allowance is reached", ()
     expect(screen.queryByText(/image allowance/)).toBeNull();
   });
 });
+
+// USE-212 (threats 98 and 194, decision 187): the page saves without asking
+// only for a share made in the installed app on Android, whose page load
+// followed the worker's 303 to this share's address. A page the app opened
+// from a hand-off is a new page load, with no redirect, and asks.
+describe("saving without asking, by how the share page was reached", () => {
+  const ANDROID = "Mozilla/5.0 (Linux; Android 17; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36";
+  const MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36";
+
+  /** An installed app's window (`standalone`) on this device, whose page load followed `redirectCount` redirects to this share's address. */
+  function installedWindow(agent: string, redirectCount: number) {
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue(agent);
+    vi.spyOn(navigator, "maxTouchPoints", "get").mockReturnValue(agent === ANDROID ? 5 : 0);
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(display-mode: standalone)", media: query, addEventListener() {}, removeEventListener() {} }));
+    const entry = { type: "navigate", redirectCount, name: `${location.origin}/share?id=${SHARE}` };
+    vi.spyOn(window.performance, "getEntriesByType").mockImplementation((type: string) => (type === "navigation" ? [entry] : []) as unknown as PerformanceEntryList);
+  }
+
+  const heading = (name: string) => screen.queryByRole("heading", { level: 1, name });
+
+  it("asks in a standalone Android window when the page was a new page load, as after a hand-off, and sends nothing until Save", async () => {
+    installedWindow(ANDROID, 0);
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    render(page("visible"));
+    await until(() => heading("Save this to Tuckaway?") !== null);
+    // Well past anything a save would wait for: still nothing sent.
+    await settle(5_000);
+    expect(saving.answers).toHaveLength(0);
+    expect(heading("Save this to Tuckaway?")).not.toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await until(() => saving.answers.length === 1);
+    expect(heading("Saving to Tuckaway")).not.toBeNull();
+  });
+
+  it("saves at once in the same window when the page followed the share's redirect", async () => {
+    installedWindow(ANDROID, 1);
+    render(page("visible"));
+    await until(() => saving.answers.length === 1);
+    expect(heading("Saving to Tuckaway")).not.toBeNull();
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+
+    await act(async () => saving.answers[0]({ outcome: "saved", skipAi: false }));
+    await until(() => heading("Saved to Tuckaway") !== null);
+    expect(saving.answers).toHaveLength(1);
+  });
+
+  it("asks in a standalone window on a computer, even when the page followed the share's redirect", async () => {
+    installedWindow(MAC, 1);
+    render(page("visible"));
+    await until(() => heading("Save this to Tuckaway?") !== null);
+    await settle(5_000);
+    expect(saving.answers).toHaveLength(0);
+  });
+});
