@@ -65,6 +65,8 @@ async function share(worker: Worker, fields: Record<string, string | Blob | (str
   const id = to.searchParams.get("id")!;
   expect(id).toMatch(UUID);
   expect([...to.searchParams.keys()]).toEqual(["id"]);
+  // Exactly the address the share page compares its own load with (USE-212, src/lib/share/arrival.ts).
+  expect(reply!.headers.get("location")).toBe(`${ORIGIN}/share?id=${id}`);
   const cache = await worker.storage.open(SHARE_CACHE);
   const meta = await (await cache.match(`${INBOX_PREFIX}${id}/meta`))?.json();
   const file = await cache.match(`${INBOX_PREFIX}${id}/file`);

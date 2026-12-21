@@ -5,20 +5,25 @@ import path from "node:path";
 import type { Readable, Writable } from "node:stream";
 
 // The installed Google Chrome or Chromium, headless, driven over Chrome's own
-// debugging pipe (USE-167, decision 170), for the built app's page check
-// (./page-policy.test.ts). It loads a page, waits until the app's scripts have
-// run, and collects every content security policy violation: as the page
-// reports it (`securitypolicyviolation`) and as Chrome lists it under Issues.
-// No package stands between the tests and the browser: this makes the few
-// protocol calls that Playwright would make. It uses Node's own modules and
-// nothing from src/, so tests/chrome.test.ts checks the lookup and the
-// arguments without a browser.
+// debugging pipe (USE-167, decision 170), for two checks of the built app:
+// the page check (./page-policy.test.ts), and the share page's rule for a
+// form on another site (./share-gate.test.ts, USE-212). It loads a page,
+// waits until the app's scripts have run, and collects every content security
+// policy violation: as the page reports it (`securitypolicyviolation`) and as
+// Chrome lists it under Issues. For the share check it also opens a second
+// tab beside the first, makes a tab look like the installed app's window on
+// an Android phone, takes the service worker off the network, and records the
+// requests a page sends. No package stands between the tests and the browser:
+// this makes the few protocol calls that Playwright would make. It uses
+// Node's own modules and nothing from src/, so tests/chrome.test.ts checks the
+// lookup, the arguments and the app window's script without a browser.
 //
 // Chrome always gets a new, empty profile in a temporary folder, removed when
 // it closes: the default profile is the person's own, which may be signed in
 // to the live app. It is driven through the pipe alone, never a debugging
 // port, which any process on the computer could use. It is given only the
-// part of the environment it needs, and reaches no host but the app's.
+// part of the environment it needs, and reaches no host but the app's and the
+// share check's other site, both on this computer.
 
 export const NO_CHROME =
   'No Chrome for the page check. Install Google Chrome, or set CHROME_PATH to a Chrome or Chromium program (README, "Checks").';
@@ -44,8 +49,32 @@ const LISTENER = `addEventListener("securitypolicyviolation", (event) => {
 // Next.js's bootstrap has run (it sets window.next), and React has taken over
 // the page (it marks each element it hydrates, the body among them).
 const READY = `Boolean(window.next?.version) && Object.keys(document.body ?? {}).some((key) => key.startsWith("__reactFiber$"))`;
-// The only events read; the rest (requests, frames, the console) are dropped.
-const KEPT = new Set(["Page.lifecycleEvent", "Runtime.bindingCalled", "Audits.issueAdded", "Runtime.exceptionThrown"]);
+// The only events read; the rest (responses, frames, the console) are dropped.
+const KEPT = new Set(["Page.lifecycleEvent", "Runtime.bindingCalled", "Audits.issueAdded", "Runtime.exceptionThrown", "Network.requestWillBeSent"]);
+// How long a new tab, or the service worker's own target, may take to appear.
+const TARGET_MS = 10_000;
+
+/**
+ * A phone's Chrome, as the installed app's window on Android reports it. The
+ * app reads only that it says Android (`platformOf` in src/lib/share/install.ts).
+ */
+export const ANDROID_USER_AGENT = "Mozilla/5.0 (Linux; Android 17; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36";
+
+/**
+ * Added to every document of a tab that plays the installed app's window,
+ * before the page's own scripts run: `(display-mode: standalone)` matches, and
+ * every other query is the browser's own. Chrome 159 accepts `display-mode`
+ * in `Emulation.setEmulatedMedia` and ignores it, so `matchMedia` is wrapped.
+ */
+export const APP_WINDOW = `(() => {
+  const own = window.matchMedia.bind(window);
+  window.matchMedia = (query) => own(query === "(display-mode: standalone)" ? "all" : query);
+})();`;
+
+/** A request a page sent: its method and its full address. */
+export type SentRequest = { method: string; url: string };
+/** The fields of a document's navigation timing entry that the share page reads. */
+export type NavigationEntry = { type: string; redirectCount: number; name: string };
 
 // Removes the profile folder after a run that could not: vitest's watchdog
 // kills a test process with SIGKILL as soon as Ctrl-C ends the main one, so
@@ -130,10 +159,11 @@ export function chromeArguments(profileDir: string): string[] {
     "--password-store=basic",
     // Chrome calls Google for itself even with the flags above: the time, the
     // accounts signed in, Safe Browsing's key, and autofill's queries, which
-    // carry hashes of the app's forms. Every host name but the app's fails to
-    // resolve, so none of it leaves the computer; the app is on 127.0.0.1.
-    // A tab sent to any other host would still have Chrome look up google.com,
-    // outside this rule, for its error page: the pages here never leave 127.0.0.1.
+    // carry hashes of the app's forms. Every host name but this computer's
+    // own fails to resolve, so none of it leaves the computer; the app is on
+    // 127.0.0.1, and the share check's other site on localhost. A tab sent to
+    // any other host would still have Chrome look up google.com, outside this
+    // rule, for its error page: the pages here never leave this computer.
     "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost",
     "--disable-features=AutofillServerCommunication",
     "about:blank",
@@ -190,6 +220,8 @@ export function describeIssue(issue: PolicyIssue): string {
 }
 
 type Message = { id?: number; method?: string; sessionId?: string; params?: Record<string, unknown>; result?: unknown; error?: { message?: unknown } };
+/** What `Target.getTargets` says of a tab or a worker. */
+type TargetInfo = { targetId: string; type: string; browserContextId?: string };
 type Pending = { method: string; resolve: (result: unknown) => void; reject: (error: Error) => void; timer: NodeJS.Timeout };
 type Waiter = { match: (message: Message) => boolean; resolve: (message: Message) => void; reject: (error: Error) => void; timer: NodeJS.Timeout };
 
@@ -291,7 +323,10 @@ function connect(toChrome: Writable, fromChrome: Readable) {
   return { events, call, waitFor, end };
 }
 
-/** One tab in a browsing context of its own, with its own cookie jar. */
+/**
+ * One tab. `newTab` gives it a browsing context of its own, with its own
+ * cookie jar; `besideIt` and `opened` give tabs that share that context.
+ */
 export type ChromeTab = {
   /** Sets each cookie as the app sets its session cookie, for `base`, without showing any of them. */
   setCookies: (base: string, cookies: Iterable<readonly [string, string]>) => Promise<void>;
@@ -303,6 +338,31 @@ export type ChromeTab = {
   open: (url: string, options?: { until?: string }) => Promise<PageReport & { pathname: string }>;
   /** Hands the page's timer a string, which the page's policy must refuse, and returns whether it ran and what was reported. */
   refuseStringTimer: () => Promise<PageReport & { ran: boolean }>;
+  /** Loads `url`, which need not be the app's, and waits until `until` (an expression) holds. */
+  load: (url: string, until: string) => Promise<void>;
+  /** Evaluates `expression` in the page as if just after a tap, so that it may open a tab; returns its value, awaited. */
+  run: (expression: string) => Promise<unknown>;
+  /** Waits until `expression` holds in the page, whatever loads meanwhile. */
+  waitFor: (expression: string, what: string) => Promise<void>;
+  /** The document's navigation timing entry, as the share page reads it, or null when it has none. */
+  navigation: () => Promise<NavigationEntry | null>;
+  /** Every request the tab's pages have sent since the tab was made, oldest first. */
+  requests: () => SentRequest[];
+  /** From the next page load on: an Android phone's user agent, and the installed app's window (`APP_WINDOW`). */
+  actAsAndroidApp: () => Promise<void>;
+  /** A new tab in this tab's browsing context: the same cookies, storage and service worker, as a second tab is in one browser. */
+  besideIt: () => Promise<ChromeTab>;
+  /** Puts this tab in front, as the one a person is using. A page in a tab behind it is hidden, and the share page draws nothing while hidden. */
+  bringToFront: () => Promise<void>;
+  /** The tab that a page in this tab's browsing context opened, such as for a form with `target="_blank"`, once it appears. */
+  opened: () => Promise<ChromeTab>;
+  /**
+   * Takes the service worker of this tab's browsing context off the network,
+   * or puts it back: its own requests then fail as on a phone with no
+   * signal, while the pages' loads, which it answers, still reach it. Starts
+   * the worker first, from the page, which must be the app's.
+   */
+  setWorkerOffline: (offline: boolean) => Promise<void>;
 };
 
 export type Chrome = {
@@ -397,19 +457,60 @@ export async function launchChrome(): Promise<Chrome> {
   child.stderr?.resume();
   stderrTail = "";
 
+  // Every tab this run has attached to, so that a tab a page opens is told apart from them.
+  const attached = new Set<string>();
+
+  /** The targets Chrome has now: tabs, and service workers while they run. */
+  async function targets(): Promise<TargetInfo[]> {
+    const { targetInfos } = await pipe.call<{ targetInfos?: TargetInfo[] }>("Target.getTargets");
+    return targetInfos ?? [];
+  }
+
+  /** The first target that `match` finds, once Chrome has it. */
+  async function targetWhen(what: string, match: (target: TargetInfo) => boolean): Promise<TargetInfo> {
+    const deadline = Date.now() + TARGET_MS;
+    for (;;) {
+      const found = (await targets()).find(match);
+      if (found) return found;
+      if (Date.now() > deadline) throw new Error(`Chrome had no ${what} within ${TARGET_MS / 1000} seconds.`);
+      await sleep(POLL_MS);
+    }
+  }
+
   async function newTab(): Promise<ChromeTab> {
     const { browserContextId } = await pipe.call<{ browserContextId: string }>("Target.createBrowserContext");
+    return tabIn(browserContextId);
+  }
+
+  async function tabIn(browserContextId: string): Promise<ChromeTab> {
     const { targetId } = await pipe.call<{ targetId: string }>("Target.createTarget", { url: "about:blank", browserContextId });
+    return attach(targetId, browserContextId);
+  }
+
+  async function attach(targetId: string, browserContextId: string): Promise<ChromeTab> {
+    attached.add(targetId);
     const { sessionId } = await pipe.call<{ sessionId: string }>("Target.attachToTarget", { targetId, flatten: true });
+    const attachedAt = pipe.events.length;
     const send = <T>(method: string, params: Record<string, unknown> = {}) => pipe.call<T>(method, params, sessionId);
     for (const domain of ["Page", "Runtime", "Audits", "Network"]) await send(`${domain}.enable`);
     await send("Page.setLifecycleEventsEnabled", { enabled: true });
     await send("Runtime.addBinding", { name: BINDING });
     await send("Page.addScriptToEvaluateOnNewDocument", { source: LISTENER });
+    // The service worker's own session, while it is kept off the network: closing it would put the worker back on.
+    let worker: { targetId: string; sessionId: string } | null = null;
 
-    async function evaluate(expression: string): Promise<unknown> {
-      const reply = await send<{ result?: { value?: unknown }; exceptionDetails?: { text?: unknown } }>("Runtime.evaluate", { expression, returnByValue: true });
-      if (reply.exceptionDetails) throw new Error(`The page threw while Chrome evaluated ${expression}: ${text(reply.exceptionDetails.text)}`);
+    /** The expression's value, awaited when it is a promise. `userGesture`: as if just after a tap, which opening a tab needs. */
+    async function evaluate(expression: string, userGesture = false): Promise<unknown> {
+      const reply = await send<{ result?: { value?: unknown }; exceptionDetails?: { text?: unknown; exception?: { description?: unknown } } }>("Runtime.evaluate", {
+        expression,
+        returnByValue: true,
+        awaitPromise: true,
+        userGesture,
+      });
+      if (reply.exceptionDetails) {
+        const said = text(reply.exceptionDetails.exception?.description) || text(reply.exceptionDetails.text);
+        throw new Error(`The page threw while Chrome evaluated ${expression}: ${said.split("\n")[0]}`);
+      }
       return reply.result?.value;
     }
 
@@ -469,6 +570,23 @@ export async function launchChrome(): Promise<Chrome> {
       }
     }
 
+    /** Starts loading `url` and waits for its load event; returns where its events start and a matcher for them. */
+    async function navigate(url: string) {
+      const since = pipe.events.length;
+      const navigation = await send<{ frameId: string; loaderId?: string; errorText?: string }>("Page.navigate", { url });
+      if (navigation.errorText) throw new Error(`Chrome could not load ${url}: ${navigation.errorText}`);
+      if (!navigation.loaderId) throw new Error(`Chrome loaded ${url} without a new document.`);
+      // This navigation's own events: an earlier document's would end the wait too early.
+      const ofThisLoad = (name: string) => (message: Message) =>
+        message.sessionId === sessionId &&
+        message.method === "Page.lifecycleEvent" &&
+        message.params?.frameId === navigation.frameId &&
+        message.params?.loaderId === navigation.loaderId &&
+        message.params?.name === name;
+      await pipe.waitFor(`load event for ${url}`, ofThisLoad("load"), since, LOAD_MS);
+      return { since, ofThisLoad };
+    }
+
     return {
       async setCookies(base, cookies) {
         for (const [name, value] of cookies) {
@@ -478,18 +596,7 @@ export async function launchChrome(): Promise<Chrome> {
       },
 
       async open(url, options = {}) {
-        const since = pipe.events.length;
-        const navigation = await send<{ frameId: string; loaderId?: string; errorText?: string }>("Page.navigate", { url });
-        if (navigation.errorText) throw new Error(`Chrome could not load ${url}: ${navigation.errorText}`);
-        if (!navigation.loaderId) throw new Error(`Chrome loaded ${url} without a new document.`);
-        // This navigation's own events: an earlier document's would end the wait too early.
-        const ofThisLoad = (name: string) => (message: Message) =>
-          message.sessionId === sessionId &&
-          message.method === "Page.lifecycleEvent" &&
-          message.params?.frameId === navigation.frameId &&
-          message.params?.loaderId === navigation.loaderId &&
-          message.params?.name === name;
-        await pipe.waitFor(`load event for ${url}`, ofThisLoad("load"), since, LOAD_MS);
+        const { since, ofThisLoad } = await navigate(url);
         await until(READY, READY_MS, `${url} did not run Next.js's bootstrap and get hydrated by React`, since);
         if (options.until) await until(options.until, READY_MS, `${url} did not reach ${options.until}`, since);
         // Network idle is a bound on the wait, not a condition of the page.
@@ -505,6 +612,67 @@ export async function launchChrome(): Promise<Chrome> {
         await evaluate(`setTimeout("window.__policyControlRan = true", 0)`);
         await sleep(CONTROL_MS);
         return { ran: (await evaluate("window.__policyControlRan === true")) === true, ...reportsSince(since) };
+      },
+
+      async load(url, condition) {
+        const { since } = await navigate(url);
+        await until(condition, LOAD_MS, `${url} did not reach ${condition}`, since);
+      },
+
+      run: (expression) => evaluate(expression, true),
+
+      async waitFor(expression, what) {
+        await until(expression, LOAD_MS, what, pipe.events.length);
+      },
+
+      async navigation() {
+        const value = await evaluate(`(() => {
+          const entry = performance.getEntriesByType("navigation")[0];
+          return entry ? { type: entry.type, redirectCount: entry.redirectCount, name: entry.name } : null;
+        })()`);
+        if (typeof value !== "object" || value === null) return null;
+        const entry = record(value);
+        return { type: text(entry.type), redirectCount: count(entry.redirectCount), name: text(entry.name) };
+      },
+
+      requests() {
+        return pipe.events
+          .slice(attachedAt)
+          .filter((message) => message.sessionId === sessionId && message.method === "Network.requestWillBeSent")
+          .map((message) => {
+            const request = record(message.params?.request);
+            return { method: text(request.method), url: text(request.url) };
+          });
+      },
+
+      async actAsAndroidApp() {
+        await send("Emulation.setUserAgentOverride", { userAgent: ANDROID_USER_AGENT });
+        await send("Page.addScriptToEvaluateOnNewDocument", { source: APP_WINDOW });
+      },
+
+      besideIt: () => tabIn(browserContextId),
+
+      async bringToFront() {
+        await send("Page.bringToFront");
+      },
+
+      async opened() {
+        // The one tab in this context that the test did not make. Not told by its opener: a form or link with
+        // target="_blank" opens it without one.
+        const tab = await targetWhen("tab opened from this one", (target) => target.type === "page" && target.browserContextId === browserContextId && !attached.has(target.targetId));
+        return attach(tab.targetId, browserContextId);
+      },
+
+      async setWorkerOffline(offline) {
+        // A worker that has stopped has no target. A message from the page starts it; the app's worker ignores it.
+        await evaluate(`navigator.serviceWorker.getRegistrations().then((all) => { for (const one of all) one.active?.postMessage(null); return all.length; })`);
+        const running = await targetWhen("running service worker", (target) => target.type === "service_worker" && target.browserContextId === browserContextId);
+        if (worker?.targetId !== running.targetId) {
+          const { sessionId: workerSession } = await pipe.call<{ sessionId: string }>("Target.attachToTarget", { targetId: running.targetId, flatten: true });
+          await pipe.call("Network.enable", {}, workerSession);
+          worker = { targetId: running.targetId, sessionId: workerSession };
+        }
+        await pipe.call("Network.emulateNetworkConditions", { offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1 }, worker.sessionId);
       },
     };
   }

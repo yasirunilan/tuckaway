@@ -2212,9 +2212,9 @@ There is no Save button, no search box and no list. The page never moves on its 
 - **"Saved" only after the server confirmed** the item, and for an image only after the upload and the item both succeeded. Never before, never guessed. If the page is left before the answer, nothing on screen has said "Saved".
 - **Which "Not saved" shows** follows the add sheet's rules (Home, "Which error shows"), with offline told apart by the browser's own offline signal before the request is sent.
 - **"Try again"** repeats the same save with the same id, so it can never make two items. It shows only while the shared content is still held on the phone. If it is gone, the state shows without it and the paragraph ends "Share it again from the other app." instead of its last sentence.
-- **When the page saves without asking, and when it asks.** In the installed app, straight after a share, it saves at once: Saving, then Saved. Anywhere else it shows "Check before saving": in a browser tab, after a sign-in that took a while, after a reload. The rule itself is the architect's (USE-22, threat 94). The owner accepted this rule on 6 December 2026; confirming every share, which would make capture three taps, was the alternative.
+- **When the page saves without asking, and when it asks.** In the installed app on an Android phone, straight after a share from the share sheet, it saves at once: Saving, then Saved. Anywhere else it shows "Check before saving": in a browser tab, in an installed window on a computer, after a sign-in, after "Try again" on the worker's offline page, after a reload, and when another website opened the page. The rule is the architect's (USE-212, decision 187, threats 98 and 194). It replaces the rule of 6 December 2026 (USE-22). Asking before every share would make capture three taps.
 - **Check before saving.** "What you shared" shows a link as its host in `label` weight 500, `foreground`, with the full address below it in `meta` `muted`, wrapping anywhere, at most 6 lines; a note as its text; a picture as a preview on `sunken`, full width, at most 240px tall, never cropped. Below the block, 16px, the "before" privacy line (see below). "Save" goes to Saving. "Discard" deletes the held share and shows Discarded. Leaving the page without choosing saves nothing.
-- **Signed out on arrival.** The page is never drawn: the app sends the person to sign-in, which shows one more line (below). After signing in they come back to this page, which then saves or asks by the rule above. Nothing is saved to any account before that. What was shared is never put into an address; only the share's id travels through sign-in.
+- **Signed out on arrival.** The page is never drawn: the app sends the person to sign-in, which shows one more line (below). After signing in they come back to this page, which then asks first, by the rule above. Nothing is saved to any account before that. What was shared is never put into an address; only the share's id travels through sign-in.
 - **The worker's offline page.** When the phone is offline the page above cannot load at all, so the service worker answers with a page of its own. It is the "Not saved, offline" state, drawn without the app: same layout, the wordmark as plain text, no icons (the status line is the words "Not saved" alone, in `danger`, which is still words and not colour alone), no web fonts (Georgia for the heading, the system sans for the rest), the colour tokens in its one style block for both themes. Its one action is "Try again", a link styled as the primary button, which loads the same share again. No "Go to your items", because home cannot load offline either.
 - **Too large.** A file the phone cannot decode because of its size, or one still over 4 MB after shrinking (10 MB before USE-101; the number follows `MAX_FILE_BYTES`, the owner's decision 116 of 9 December 2026). Shared screenshots are far below either limit.
 - **Wrong type** includes GIF, HEIC, video, PDF and any other file. The manifest should offer Tuckaway only for links, text and the three image types, so this state is rare; it remains for apps that label files wrongly.
@@ -2263,7 +2263,7 @@ All paragraphs are in the States table, word for word.
 ### Phone, desktop, 320px and 200% text
 
 - **Phone.** As above. Buttons sit in the page flow, not pinned to the bottom, so the keyboard and the system bars never cover them.
-- **Desktop.** The page is only reached by a share on Android, but it must still work in a desktop browser: from 768px it sits in home's 640px centred column, its content flush with the column edges and the wordmark, as on the item and not-found pages. Buttons stay full width of the column.
+- **Desktop.** The page is reached mostly by a share on Android, but it must still work in a desktop browser: from 768px it sits in home's 640px centred column, its content flush with the column edges and the wordmark, as on the item and not-found pages. Buttons stay full width of the column.
 - **320px wide.** Nothing scrolls sideways. A 2,048-character address with no spaces wraps anywhere in "What you shared" and stops at 6 lines.
 - **200% text.** Status line, heading and paragraph wrap; the status icon stays 20px and aligns with the first line. Buttons grow taller with their labels. The row's thumbnail and preview stay 56px. The privacy line wraps under its icon's indent.
 - **Dark theme.** Tokens only; nothing special.
@@ -3568,11 +3568,22 @@ What is deleted
 - Your capture tokens, settings and sign-in. Every device is signed out.
 Everything goes at once, except images, which are removed from storage within about a day. [From version (B) on: Copies in backups are deleted as the backups expire, within 35 days.] Anything already sent to an AI provider to be read can't be called back.
 
+What is kept for a while
+These are deleted too, but not at once:
+- A record of each sign-in email we sent you, which holds no address and no content: 40 days after the email was sent.
+- Copies of the emails the app sent you: 30 days after each was sent.
+- Logs at the services that host Tuckaway: within a day.
+- Your network address in our bot check's dashboard: within a week.
+- Any copies in our database host's own daily backups: within about a week.
+- Emails between you and us: 12 months after the last message.
+- Your details in the Android test group, if you joined it: when you leave the group or ask us to remove you, or we delete it.
+See [How long we keep it] in the privacy policy.  → https://usetuckaway.com/privacy#how-long-we-keep-it
+
 If you can't sign in
 Email hello@usetuckaway.com from the address your account uses, and ask us to delete the account. We reply to that address to confirm, and delete the account within 7 days of your reply. We act only on requests that come from the account's own address.
 ```
 
-"Go to Delete account" is a plain link styled as that site's main button. The words match the privacy policy's "Delete your account" section. Where they differ on the day of publishing, change the policy to match the app.
+"Go to Delete account" is a plain link styled as that site's main button. The words match the privacy policy's "Delete your account" section. Where they differ on the day of publishing, change the policy to match the app. "What is kept for a while" sums up, for a deleted account, what the policy's "How long we keep it" and "Testing the Android app" say (USE-206). Change them together.
 
 **The backups line on the public page (USE-47).** Not published yet. It goes on the site with the privacy policy's version (B), as USE-47's later change to the site, on the day the first backup succeeds, and not before (README, "Backups (USE-47)"). Version (A), which says the backups are being set up, has been on the site since 18 December 2026 (USE-176, tuckaway-site#7), and covers the time until then: it already names Backblaze, the United States and the 30 and 35 days. Today the page says nothing about backups. Its words are view 1's line with `{N}` as 35. The owner approved them word for word on 20 December 2026, with the rest of (B) (question 159; USE-47, comments 266042b8 and 7abee168). (B) puts the line between the two sentences of the paragraph under "What is deleted", as the block above shows (266042b8, item 10).
 
