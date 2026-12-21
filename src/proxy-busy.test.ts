@@ -56,6 +56,7 @@ beforeEach(() => {
     if (url.pathname === "/auth/v1/token") return net.token();
     if (url.pathname === "/auth/v1/user") return json(200, USER);
     if (url.pathname === "/rest/v1/rpc/session_state") return json(200, net.state);
+    if (url.pathname === "/auth/v1/logout") return new Response(null, { status: 204 });
     throw new Error(`unexpected call to ${url.pathname}`);
   });
 });
@@ -248,6 +249,21 @@ describe("the controls", () => {
     expect(calledFor("/auth/v1/token")).toHaveLength(1);
     expect(passed(response)).toBe(true);
     expect(setCookies(response)).toEqual([]);
+  });
+
+  // The refusal holds nothing back once the request is signed in, so the
+  // proxy's own sign-out of a session the database says has ended still
+  // clears the cookies (arch194's review of #201).
+  it("clears a session the database says has ended, with the ended marker, when the refusal came inside its token's last 90 seconds", async () => {
+    net.state = "ended";
+    const response = await proxy(ask("/settings", { cookie: cookieOf(session(nowSeconds() + 30)) }));
+    expect(calledFor("/auth/v1/token")).toHaveLength(1);
+    expect(calledFor("/auth/v1/logout").map((call) => call.url.searchParams.get("scope"))).toEqual(["local"]);
+    expect(response.status).toBe(307);
+    expect(response.headers.get("location")).toBe("https://tuckaway.example/sign-in?next=%2Fsettings");
+    expect(setCookies(response).some((line) => line.startsWith(`${SESSION_COOKIE}=;`))).toBe(true);
+    expect(setCookies(response).some((line) => line.startsWith("tuckaway-session-ended=1"))).toBe(true);
+    expect(passedCookies(response)).not.toContain(SESSION_COOKIE);
   });
 
   it("sends a visitor with no session to sign in, asking nothing of the service", async () => {

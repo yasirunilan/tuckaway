@@ -14,17 +14,19 @@ export async function createClient() {
   // request, so the build does not need the settings below.
   const cookieStore = await cookies();
   const { url, publishableKey } = supabaseEnv();
-  const watch = watchRefresh(url);
+  const watch = watchRefresh(url, cookieStore);
   return createServerClient(url, publishableKey, {
     cookieOptions,
     global: { fetch: watch.fetch },
     cookies: {
       getAll: () => cookieStore.getAll(),
       setAll(cookiesToSet) {
-        // A refresh the sign-in service turned away for its allowance removes
-        // the stored session in the library; the session itself was not
-        // refused, so its cookies stay, as in the proxy (USE-162).
-        if (watch.refused()) return;
+        // A refresh the sign-in service turned away for its allowance, once
+        // the access token has run out, removes the stored session in the
+        // library; the session itself was not refused, so its cookies stay, as
+        // in the proxy (USE-162). Inside the token's last 90 seconds nothing is
+        // held back, so a sign-out in the same request still clears them.
+        if (watch.holding()) return;
         try {
           for (const { name, value, options } of cookiesToSet) cookieStore.set(name, value, options);
         } catch {

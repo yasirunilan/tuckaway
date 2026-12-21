@@ -68,7 +68,7 @@ export async function proxy(request: NextRequest) {
   const refreshed: CookieToSet[] = [];
   const cacheHeaders: Record<string, string> = {};
   // Notes a refresh the sign-in service turned away for its allowance.
-  const watch = watchRefresh(url);
+  const watch = watchRefresh(url, request.cookies);
 
   const supabase = createServerClient(url, publishableKey, {
     cookieOptions,
@@ -76,11 +76,13 @@ export async function proxy(request: NextRequest) {
     cookies: {
       getAll: () => request.cookies.getAll(),
       setAll(cookiesToSet, headers) {
-        // After a refused refresh the library removes the stored session. The
-        // refresh was refused, not the session: the cookies stay, on the
-        // browser and on the request, and the request is answered "busy"
-        // below (USE-162, threat 253).
-        if (watch.refused()) return;
+        // After a refused refresh, once the access token has run out, the
+        // library removes the stored session. The refresh was refused, not
+        // the session: the cookies stay, on the browser and on the request,
+        // and the request is answered "busy" below (USE-162, threat 253). A
+        // refusal inside the token's last 90 seconds holds nothing back, so
+        // the sign-out below for an ended session still clears the cookies.
+        if (watch.holding()) return;
         for (const cookie of cookiesToSet) {
           // The page rendered after this proxy must see the new session too,
           // or that there is none: a cleared cookie is taken off the request.

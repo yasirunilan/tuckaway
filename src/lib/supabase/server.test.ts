@@ -12,6 +12,7 @@ const store = vi.hoisted(() => ({ cookies: new Map<string, string>(), written: [
 vi.mock("next/headers", () => ({
   cookies: async () => ({
     getAll: () => [...store.cookies].map(([name, value]) => ({ name, value })),
+    get: (name: string) => (store.cookies.has(name) ? { name, value: store.cookies.get(name) as string } : undefined),
     set: (name: string, value: string) => store.written.push({ name, value }),
   }),
 }));
@@ -25,15 +26,26 @@ const token = (exp: number) => `${part({ alg: "HS256", typ: "JWT" })}.${part({ s
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "x-supabase-api-version": "2024-01-01" } });
 
 let tokenAnswer: () => Response;
+const logouts: string[] = [];
+
+/** The request's session, whose access token runs out `inSeconds` from now. */
+function storeSession(inSeconds: number) {
+  const expiresAt = Math.floor(Date.now() / 1000) + inSeconds;
+  store.cookies = new Map([["tuckaway-auth-token", `base64-${part({ access_token: token(expiresAt), token_type: "bearer", expires_in: 3600, expires_at: expiresAt, refresh_token: "made-up-refresh", user: USER })}`]]);
+}
 
 beforeEach(() => {
-  const expiresAt = Math.floor(Date.now() / 1000) - 600;
-  store.cookies = new Map([["tuckaway-auth-token", `base64-${part({ access_token: token(expiresAt), token_type: "bearer", expires_in: 3600, expires_at: expiresAt, refresh_token: "made-up-refresh", user: USER })}`]]);
+  storeSession(-600);
   store.written = [];
+  logouts.length = 0;
   vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
     const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
     if (url.pathname === "/auth/v1/token") return tokenAnswer();
     if (url.pathname === "/auth/v1/user") return json(200, USER);
+    if (url.pathname === "/auth/v1/logout") {
+      logouts.push(url.searchParams.get("scope") ?? "");
+      return new Response(null, { status: 204 });
+    }
     throw new Error(`unexpected call to ${url.pathname}`);
   });
   vi.spyOn(console, "error").mockImplementation(() => {});
@@ -51,6 +63,20 @@ describe("the server client", () => {
     const { error } = await supabase.auth.getClaims();
     expect(error?.code).toBe("over_request_rate_limit");
     expect(store.written).toEqual([]);
+  });
+
+  // A refusal inside the token's last 90 seconds leaves the session signed
+  // in, and holds nothing back: Sign in again, and the local steps of Sign
+  // out everywhere and Delete account, still clear this browser's cookies
+  // (arch194's review of #201).
+  it("lets a sign-out clear the cookies after a refusal inside the token's last 90 seconds", async () => {
+    tokenAnswer = () => json(429, { code: "over_request_rate_limit", message: "Request rate limit reached" });
+    storeSession(30);
+    const supabase = await createClient();
+    const { error } = await supabase.auth.signOut({ scope: "local" });
+    expect(error).toBeNull();
+    expect(logouts).toEqual(["local"]);
+    expect(store.written).toContainEqual({ name: "tuckaway-auth-token", value: "" });
   });
 
   // The control: without the watch, the same refusal would delete the cookie.

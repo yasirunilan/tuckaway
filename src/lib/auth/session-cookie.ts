@@ -7,7 +7,8 @@ import { cookieOptions } from "@/lib/supabase/cookie-options";
 // @supabase/ssr's own helpers (USE-162). It never goes through the auth
 // library, which refreshes a session whose access token has run out: a reader
 // that can refresh could use up the refresh allowance it is meant to work
-// around. Sign out reads the session this way, and the refresh guard will too.
+// around. Sign out and the refresh watch (src/lib/supabase/refused-refresh.ts)
+// read the session this way, and the refresh guard will too.
 
 /** What @supabase/ssr puts before a value it wrote as base64url. */
 const BASE64_PREFIX = "base64-";
