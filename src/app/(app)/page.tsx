@@ -61,6 +61,7 @@ async function SavedItems() {
           dataBudget={first.dataBudget}
           guide={guide}
           playTest={first.playTest}
+          reviewAccount={first.reviewAccount}
           serverNow={first.loadedAt}
         />
       ) : (

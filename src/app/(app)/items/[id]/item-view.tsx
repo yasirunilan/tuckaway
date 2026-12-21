@@ -158,10 +158,12 @@ type ItemScreenProps = {
   dataBudget?: DataBudget | null;
   /** When the page was read, for the notice's first render. */
   serverNow?: number;
+  /** Whether this deployment keeps backups (USE-47), for the delete confirmation. */
+  backups?: boolean;
 };
 
 /** One saved item, or the out-of-date notice in its place. */
-export function ItemScreen({ owner, initial, retryPaused = null, budget = null, dataBudget = null, serverNow = 0 }: ItemScreenProps) {
+export function ItemScreen({ owner, initial, retryPaused = null, budget = null, dataBudget = null, serverNow = 0, backups = false }: ItemScreenProps) {
   const { state, dispatch } = useSave();
   const router = useRouter();
   const [item, setItem] = useState(initial);
@@ -278,7 +280,7 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
         <UnreadableHeader ref={unreadableTitle} item={item} />
         {/* Where a status block would be. */}
         <p className="mt-5 text-body-sm text-muted">{UNREADABLE_PARAGRAPH[item.kind]}</p>
-        <DeleteItem item={item} owner={owner} onDeleted={leaveDeleted} onAccountChanged={onAccountChangedOnDelete} />
+        <DeleteItem item={item} owner={owner} onDeleted={leaveDeleted} onAccountChanged={onAccountChangedOnDelete} backups={backups} />
       </article>
     );
   }
@@ -374,7 +376,7 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
         </section>
       ) : null}
       {/* Last on the page, in every status. */}
-      <DeleteItem item={item} owner={owner} onDeleted={leaveDeleted} onAccountChanged={onAccountChangedOnDelete} />
+      <DeleteItem item={item} owner={owner} onDeleted={leaveDeleted} onAccountChanged={onAccountChangedOnDelete} backups={backups} />
     </article>
   );
 }

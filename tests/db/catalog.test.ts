@@ -310,6 +310,8 @@ describe("the rest of the schema", () => {
     { name: "delete_own_account", arguments: "", definer: true },
     { name: "import_backlog", arguments: "", definer: false },
     { name: "my_limits", arguments: "", definer: true },
+    // USE-110: whether the caller is the review account, for auth.uid() only (tests/db/review-account.test.ts).
+    { name: "my_review_account", arguments: "", definer: true },
     { name: "record_export_images", arguments: "p_count integer, p_cap integer", definer: true },
     { name: "record_search_embedding", arguments: "p_tokens integer", definer: true },
     { name: "retry_item", arguments: "p_item_id uuid", definer: true },
@@ -409,6 +411,10 @@ describe("the rest of the schema", () => {
     "ai_admit_job",
     "ai_budget_for_job",
     "ai_check_app",
+    // USE-47: the backup's record of what it stored, one account a call
+    // (tests/db/backup.test.ts).
+    "backup_objects_of",
+    "backup_record",
     "capture_id_deleted",
     "capture_token_limits",
     "capture_token_space",
@@ -423,6 +429,9 @@ describe("the rest of the schema", () => {
     "claim_jobs",
     "cleanup_account_key",
     "complete_enrich_job",
+    // USE-47: the backup's reads, for the egress estimate, one account a call
+    // (tests/db/backup.test.ts).
+    "count_backup_read",
     // USE-108: the worker's file reads, for the egress estimate, one account
     // a call (tests/db/capacity.test.ts).
     "count_file_read",
@@ -441,6 +450,9 @@ describe("the rest of the schema", () => {
     // USE-106: the sign-up module's address check, and the scheduled run's
     // removal of sign-ups nobody claimed (tests/db/sign-up.test.ts).
     "remove_unclaimed_sign_up",
+    // USE-110: the review sign-in module's check and count, for the marked
+    // account only (tests/db/review-account.test.ts).
+    "review_sign_in",
     "rewrap_account_key",
     "sign_up_address_taken",
     "token_account_key",
@@ -545,6 +557,7 @@ describe("the rest of the schema", () => {
   // USE-49: the app code must follow the email code within 15 minutes, an
   // account has one authenticator, and removing it through the sign-in
   // service needs a code from the last 5 minutes (tests/db/second-step.test.ts).
+  // USE-110: the review account can't have one (tests/db/review-account.test.ts).
   it("has exactly the reviewed triggers on the sign-in service's sessions and authenticators, each for the service only", async () => {
     const triggers = await sql`
       select t.tgrelid::regclass::text as "table", t.tgname as name, p.oid::regprocedure::text as function,
@@ -556,21 +569,42 @@ describe("the rest of the schema", () => {
     expect(triggers.map((row) => ({ table: row.table, name: row.name, function: row.function }))).toEqual([
       { table: "auth.mfa_factors", name: "one_authenticator", function: "private.one_authenticator()" },
       { table: "auth.mfa_factors", name: "removal_needs_code", function: "private.removal_needs_code()" },
+      { table: "auth.mfa_factors", name: "review_account_no_factor", function: "private.review_account_no_factor()" },
       { table: "auth.sessions", name: "second_step_in_time", function: "private.second_step_in_time()" },
     ]);
     const definitions = triggers.map((row) => row.definition as string);
     expect(definitions[0]).toMatch(/BEFORE UPDATE OF status ON auth\.mfa_factors FOR EACH ROW/);
     expect(definitions[1]).toMatch(/BEFORE DELETE ON auth\.mfa_factors FOR EACH ROW/);
-    expect(definitions[2]).toMatch(/BEFORE UPDATE OF aal ON auth\.sessions FOR EACH ROW/);
+    expect(definitions[2]).toMatch(/BEFORE INSERT OR UPDATE OF status ON auth\.mfa_factors FOR EACH ROW/);
+    expect(definitions[3]).toMatch(/BEFORE UPDATE OF aal ON auth\.sessions FOR EACH ROW/);
 
     const runners = await sql`
       select f.name, r.rolname, has_function_privilege(r.rolname, f.name::regprocedure, 'execute') as allowed
-      from unnest(array['private.second_step_in_time()', 'private.one_authenticator()', 'private.removal_needs_code()']) as f(name)
+      from unnest(array['private.second_step_in_time()', 'private.one_authenticator()', 'private.removal_needs_code()', 'private.review_account_no_factor()']) as f(name)
       cross join pg_roles r
       where r.rolname in ('anon', 'authenticated', 'service_role', 'supabase_auth_admin')
       order by 1, 2`;
     for (const row of runners) expect(row.allowed, `${row.name} ${row.rolname}`).toBe(row.rolname === "supabase_auth_admin");
-    expect(runners).toHaveLength(12);
+    expect(runners).toHaveLength(16);
+  });
+
+  // USE-110: the review account can't have a capture token, however one is
+  // added (tests/db/review-account.test.ts). Before insert, so it also stands
+  // in front of create_capture_token's own count.
+  it("has exactly the reviewed triggers on capture tokens", async () => {
+    const triggers = await sql`
+      select t.tgname as name, p.oid::regprocedure::text as function, pg_get_triggerdef(t.oid) as definition
+      from pg_trigger t join pg_proc p on p.oid = t.tgfoid
+      where t.tgrelid = 'public.capture_tokens'::regclass and not t.tgisinternal order by 1`;
+    expect(triggers.map((row) => ({ name: row.name, function: row.function }))).toEqual([
+      { name: "capture_tokens_before_update", function: "private.capture_tokens_before_update()" },
+      { name: "review_account_no_token", function: "private.review_account_no_token()" },
+    ]);
+    expect(triggers[1].definition).toMatch(/BEFORE INSERT ON public\.capture_tokens FOR EACH ROW/);
+    const runners = await sql`
+      select r.rolname, has_function_privilege(r.rolname, 'private.review_account_no_token()'::regprocedure, 'execute') as allowed
+      from pg_roles r where r.rolname in ('anon', 'authenticated', 'service_role', 'supabase_auth_admin') order by 1`;
+    expect(runners.map((row) => row.allowed)).toEqual([false, false, false, false]);
   });
 
   // USE-134: the three doors to an account's content key. They run with
@@ -677,7 +711,7 @@ describe("the rest of the schema", () => {
   it("pins the search path of every privileged function", async () => {
     const unpinned = await sql`
       select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-      where n.nspname in ('public', 'private', 'guard') and p.prosecdef
+      where n.nspname in ('public', 'private', 'guard', 'backup') and p.prosecdef
         and not exists (select 1 from unnest(coalesce(p.proconfig, '{}')) setting where setting like 'search_path=%')`;
     expect(unpinned.map((row) => row.proname)).toEqual([]);
   });

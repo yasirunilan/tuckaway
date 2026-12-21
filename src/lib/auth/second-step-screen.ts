@@ -37,7 +37,8 @@ export type Section =
 export type DoneLine = "turned_on" | "turned_off" | "cancelled";
 
 /** Why there is no setup key on 2b: no usable answer, a failure on the server, or the session is gone. */
-export type KeyProblem = "offline" | "server_error" | "signed_out";
+/** `review_account`: the shared review account, which can't have one (USE-110). */
+export type KeyProblem = "offline" | "server_error" | "signed_out" | "review_account";
 /** What the code field says: not 6 digits, a wrong code, or busy (a notice, not an error). */
 export type CodeField = "format" | "wrong" | "busy";
 /**

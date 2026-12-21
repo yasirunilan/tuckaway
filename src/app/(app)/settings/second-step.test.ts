@@ -9,7 +9,7 @@ import { initialTokenScreen } from "@/lib/tokens/screen";
 import type { TokenSummary } from "@/lib/tokens/types";
 
 import { SaveProvider } from "../save-provider";
-import { keyGroups } from "./second-step";
+import { keyGroups, REVIEW_AUTHENTICATOR_TEXT } from "./second-step";
 import { SettingsLoading, SettingsScreen } from "./settings-screen";
 
 // The "Sign-in" section and its sheet (USE-49), as the browser is first sent
@@ -257,6 +257,19 @@ describe("2b, add Tuckaway to your authenticator app", () => {
     const html = sheet(render(run(off, { type: "open_on", old: false }, { type: "key_start", request: 1 }, { type: "key_failed", request: 1, problem })));
     expect(text(html)).toContain(words);
     expect(text(html).includes("Try again")).toBe(tryAgain);
+  });
+
+  // USE-110: the shared review account, for a sheet opened before the line
+  // replaced Turn on. Information, not an error, and nothing to try again.
+  it("could not make the key (review_account): the reason only, as an alert, with no Try again", () => {
+    const html = sheet(render(run(off, { type: "open_on", old: false }, { type: "key_start", request: 1 }, { type: "key_failed", request: 1, problem: "review_account" })));
+    expect(REVIEW_AUTHENTICATOR_TEXT).toBe("Couldn't get a setup key: the authenticator app can't be turned on for this shared review account. Nothing changed.");
+    expect(html).toMatch(new RegExp(`<div role="alert" class="mt-4"><p class="flex items-start gap-2 text-label text-foreground"><svg[^>]*aria-hidden="true"[\\s\\S]*?</svg><span class="min-w-0 wrap-break-word">${REVIEW_AUTHENTICATOR_TEXT.replace(/'/g, "&#x27;")}</span></p></div>`));
+    expect(html).not.toContain("text-danger");
+    expect(text(html)).not.toContain("Try again");
+    expect(text(html)).not.toContain("Getting your setup key…");
+    expect(text(html)).not.toContain("Next");
+    expect(html).not.toContain("<img");
   });
 
   it("the copy results", () => {

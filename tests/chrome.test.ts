@@ -3,9 +3,11 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { platformOf } from "@/lib/share/install";
+
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { chromeArguments, chromeEnvironment, findChrome, NO_CHROME, reaperCommand, usualPlaces } from "./built/chrome";
+import { ANDROID_USER_AGENT, APP_WINDOW, chromeArguments, chromeEnvironment, findChrome, NO_CHROME, reaperCommand, usualPlaces } from "./built/chrome";
 
 // Which Chrome the page check runs, and how (USE-167). It never runs one
 // with the person's own profile or with a debugging port, and it fails rather
@@ -82,7 +84,7 @@ describe("Chrome's arguments", () => {
     expect(() => chromeArguments("profile")).toThrow("Chrome needs a new profile folder of its own, as an absolute path.");
   });
 
-  it("let no host name but the app's resolve, and turn autofill's queries off", () => {
+  it("let no host name but this computer's own resolve (the app's, and the share check's other site), and turn autofill's queries off", () => {
     expect(args.filter((arg) => arg.startsWith("--host-resolver-rules"))).toEqual(["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost"]);
     expect(args).toContain("--disable-features=AutofillServerCommunication");
   });
@@ -200,5 +202,39 @@ describe("the reaper", () => {
   it("has a command line that `pgrep -f tuckaway-chrome-` does not find, so that it finds Chrome alone", () => {
     const { file, args } = reaperCommand("/nowhere/temp/tuckaway-chrome-Ab3dE9", process.pid, "/nowhere/temp");
     expect([file, ...args].join(" ")).not.toContain("tuckaway-chrome-");
+  });
+});
+
+// The share check (USE-212, ./built/share-gate.test.ts) plays the installed
+// app's window on an Android phone: Chrome 159 ignores `display-mode` in
+// Emulation.setEmulatedMedia, so the window's script answers that one query.
+describe("the installed app's window on Android", () => {
+  /** Runs the window's script on a stand-in window, whose own matchMedia matches only "all". */
+  function appWindow() {
+    const asked: string[] = [];
+    const window: { matchMedia: (query: string) => { matches: boolean; media: string } } = {
+      matchMedia: (query) => {
+        asked.push(query);
+        return { matches: query === "all", media: query };
+      },
+    };
+    new Function("window", APP_WINDOW)(window);
+    return { window, asked };
+  }
+
+  it("matches the installed window's display mode", () => {
+    const { window } = appWindow();
+    expect(window.matchMedia("(display-mode: standalone)").matches).toBe(true);
+  });
+
+  it("leaves every other query to the browser", () => {
+    const { window, asked } = appWindow();
+    expect(window.matchMedia("(prefers-reduced-motion: reduce)")).toEqual({ matches: false, media: "(prefers-reduced-motion: reduce)" });
+    expect(window.matchMedia("(display-mode: browser)").matches).toBe(false);
+    expect(asked).toEqual(["(prefers-reduced-motion: reduce)", "(display-mode: browser)"]);
+  });
+
+  it("has a user agent the app reads as Android", () => {
+    expect(platformOf(ANDROID_USER_AGENT, 5)).toBe("android");
   });
 });

@@ -13,6 +13,8 @@ import {
   emailMeLabel,
   itemsLine,
   OFFLINE_TEXT,
+  REVIEW_ACCOUNT_LINE,
+  REVIEW_ACCOUNT_TEXT,
   runDeleteAccount,
   SEND_PROBLEM_TEXT,
   sendDeleteCode,
@@ -192,6 +194,8 @@ describe("Delete account", () => {
     ["app_wrong", { place: "app_code", kind: "error", text: APP_CODE_WRONG_TEXT, emailCodeUsed: true }],
     ["app_busy", { place: "app_code", kind: "notice", text: APP_CODE_BUSY_TEXT, emailCodeUsed: true }],
     ["signed_out", { place: "area", text: SIGNED_OUT_TEXT, signInAgain: true }],
+    // USE-110: the shared review account, told why, and with no other try offered.
+    ["review_account", { place: "area", text: REVIEW_ACCOUNT_TEXT, info: true }],
     ["failed", { place: "area", text: SERVER_ERROR_TEXT }],
   ] as const)("`%s` stays on the page, and nothing is cleared", async (error, shown) => {
     const { run, events } = deps(async () => ({ ok: false, error }));
@@ -235,10 +239,17 @@ describe("Delete account", () => {
   });
 
   it("every failure says the account wasn't deleted, or that it isn't known", () => {
-    for (const text of [WRONG_CODE_TEXT, BUSY_TEXT, SERVER_ERROR_TEXT, SIGNED_OUT_TEXT, OFFLINE_TEXT, APP_CODE_WRONG_TEXT, APP_CODE_BUSY_TEXT, SIGNED_IN_JUST_NOW_TEXT]) {
+    for (const text of [WRONG_CODE_TEXT, BUSY_TEXT, SERVER_ERROR_TEXT, SIGNED_OUT_TEXT, OFFLINE_TEXT, APP_CODE_WRONG_TEXT, APP_CODE_BUSY_TEXT, SIGNED_IN_JUST_NOW_TEXT, REVIEW_ACCOUNT_TEXT]) {
       expect(text).toMatch(/your account wasn't deleted\.|nothing was deleted\./i);
     }
     expect(UNKNOWN_TEXT).toContain("it isn't known whether your account was deleted");
+  });
+});
+
+describe("the review account's words (USE-110, approved by the owner on 20 December 2026)", () => {
+  it("are exactly these", () => {
+    expect(REVIEW_ACCOUNT_LINE).toBe("This shared review account can't be deleted. With any other account, you can delete it here.");
+    expect(REVIEW_ACCOUNT_TEXT).toBe("Couldn't delete your account: this shared review account can't be deleted. Nothing was deleted.");
   });
 });
 

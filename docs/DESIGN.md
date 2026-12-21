@@ -2209,9 +2209,9 @@ There is no Save button, no search box and no list. The page never moves on its 
 - **"Saved" only after the server confirmed** the item, and for an image only after the upload and the item both succeeded. Never before, never guessed. If the page is left before the answer, nothing on screen has said "Saved".
 - **Which "Not saved" shows** follows the add sheet's rules (Home, "Which error shows"), with offline told apart by the browser's own offline signal before the request is sent.
 - **"Try again"** repeats the same save with the same id, so it can never make two items. It shows only while the shared content is still held on the phone. If it is gone, the state shows without it and the paragraph ends "Share it again from the other app." instead of its last sentence.
-- **When the page saves without asking, and when it asks.** In the installed app, straight after a share, it saves at once: Saving, then Saved. Anywhere else it shows "Check before saving": in a browser tab, after a sign-in that took a while, after a reload. The rule itself is the architect's (USE-22, threat 94). The owner accepted this rule on 6 December 2026; confirming every share, which would make capture three taps, was the alternative.
+- **When the page saves without asking, and when it asks.** In the installed app on an Android phone, straight after a share from the share sheet, it saves at once: Saving, then Saved. Anywhere else it shows "Check before saving": in a browser tab, in an installed window on a computer, after a sign-in, after "Try again" on the worker's offline page, after a reload, and when another website opened the page. The rule is the architect's (USE-212, decision 187, threats 98 and 194). It replaces the rule of 6 December 2026 (USE-22). Asking before every share would make capture three taps.
 - **Check before saving.** "What you shared" shows a link as its host in `label` weight 500, `foreground`, with the full address below it in `meta` `muted`, wrapping anywhere, at most 6 lines; a note as its text; a picture as a preview on `sunken`, full width, at most 240px tall, never cropped. Below the block, 16px, the "before" privacy line (see below). "Save" goes to Saving. "Discard" deletes the held share and shows Discarded. Leaving the page without choosing saves nothing.
-- **Signed out on arrival.** The page is never drawn: the app sends the person to sign-in, which shows one more line (below). After signing in they come back to this page, which then saves or asks by the rule above. Nothing is saved to any account before that. What was shared is never put into an address; only the share's id travels through sign-in.
+- **Signed out on arrival.** The page is never drawn: the app sends the person to sign-in, which shows one more line (below). After signing in they come back to this page, which then asks first, by the rule above. Nothing is saved to any account before that. What was shared is never put into an address; only the share's id travels through sign-in.
 - **The worker's offline page.** When the phone is offline the page above cannot load at all, so the service worker answers with a page of its own. It is the "Not saved, offline" state, drawn without the app: same layout, the wordmark as plain text, no icons (the status line is the words "Not saved" alone, in `danger`, which is still words and not colour alone), no web fonts (Georgia for the heading, the system sans for the rest), the colour tokens in its one style block for both themes. Its one action is "Try again", a link styled as the primary button, which loads the same share again. No "Go to your items", because home cannot load offline either.
 - **Too large.** A file the phone cannot decode because of its size, or one still over 4 MB after shrinking (10 MB before USE-101; the number follows `MAX_FILE_BYTES`, the owner's decision 116 of 9 December 2026). Shared screenshots are far below either limit.
 - **Wrong type** includes GIF, HEIC, video, PDF and any other file. The manifest should offer Tuckaway only for links, text and the three image types, so this state is rare; it remains for apps that label files wrongly.
@@ -2260,7 +2260,7 @@ All paragraphs are in the States table, word for word.
 ### Phone, desktop, 320px and 200% text
 
 - **Phone.** As above. Buttons sit in the page flow, not pinned to the bottom, so the keyboard and the system bars never cover them.
-- **Desktop.** The page is only reached by a share on Android, but it must still work in a desktop browser: from 768px it sits in home's 640px centred column, its content flush with the column edges and the wordmark, as on the item and not-found pages. Buttons stay full width of the column.
+- **Desktop.** The page is reached mostly by a share on Android, but it must still work in a desktop browser: from 768px it sits in home's 640px centred column, its content flush with the column edges and the wordmark, as on the item and not-found pages. Buttons stay full width of the column.
 - **320px wide.** Nothing scrolls sideways. A 2,048-character address with no spaces wraps anywhere in "What you shared" and stops at 6 lines.
 - **200% text.** Status line, heading and paragraph wrap; the status icon stays 20px and aligns with the first line. Buttons grow taller with their labels. The row's thumbnail and preview stay 56px. The privacy line wraps under its icon's indent.
 - **Dark theme.** Tokens only; nothing special.
@@ -3373,7 +3373,7 @@ None of these says the item was deleted: the same answer is given for an id used
 ### Decisions (USE-45)
 
 - **The provider line** ("If it was sent to an AI provider to be read, that provider's copy isn't deleted.") is the designer's recommendation and stays, decided by the owner on 6 December 2026. It is true (threat 27) and belongs to "private by default, and visibly so", but it adds a line to every confirmation, and the right words depend on what the chosen provider keeps.
-- **Backups.** Scheduled backups are planned, not built (threat 26). When they exist, a deleted item stays in backups until they expire. The owner decided on 6 December 2026 that the confirmation mentions backups once they exist (USE-47); today it says nothing, because there are no backups.
+- **Backups.** The owner decided on 6 December 2026 that the confirmation mentions backups once they exist. Built in USE-47 (threats 26 and 144): while the deployment keeps backups, that is while `BACKUP_B2_BUCKET` and `BACKUP_AGE_RECIPIENT` are both set (`backupsKept()`, `src/lib/backups-kept.ts`, read by the item page on the server), each of the three paragraphs adds "Copies in backups are deleted within 35 days." before "This can't be undone." (`DELETE_BACKUPS_SENTENCE`, `src/app/(app)/items/[id]/delete-item.tsx`). A deployment with no backups says nothing about them, which is then true. **The words are approved.** They are the architect's plan's (USE-47, section 10). The designer's text for USE-47 (comment 266042b8) keeps them as they are, and the owner approved that text word for word on 20 December 2026 (question 159, comment 7abee168), with the privacy policy's version (B), which says the backups are running and replaces (A) on the day the first backup succeeds. (A), which says they are being set up, was approved on 18 December 2026 and published that day (USE-176, tuckaway-site#7).
 - **Deleted imported images and "Choose the same images".** They are skipped as already saved. The alternative, importing them again, would bring back what the owner just deleted. Designer's recommendation: skip; decided by the owner on 6 December 2026.
 - **Row delete (variant B)** is not taken. The owner may want it with a later selection mode.
 
@@ -3433,7 +3433,7 @@ After "Sign out everywhere", in the Account section, last on the page:
 | Element | Measurement and style | Text |
 | -- | -- | -- |
 | Heading, the `h1` | 24px below the top bar. `heading` | Delete your account |
-| Paragraph | 12px below. `body-sm`, `foreground` | This deletes your Tuckaway account and everything in it. It can't be undone, and nobody can bring it back. |
+| Paragraph | 12px below. `body-sm`, `foreground` | This deletes your Tuckaway account and everything in it. It can't be undone, and nobody can bring it back. While the deployment keeps backups (USE-47, A7): "This deletes your Tuckaway account and everything in it. It can't be undone." |
 | Section label | 32px below. `caps`, `muted`, hairline below. Not a heading | Keep a copy |
 | Export line | 16px below. `body-sm`, `muted` | Download everything you've saved first if you want to keep it. After your account is deleted, there is nothing to download. |
 | "Download everything" | 12px below. **Button, outlined**, 48px tall, with a 20px download icon. Full width on a phone, as wide as its label from 768px. A link to `/export`, as in Settings | Download everything |
@@ -3562,8 +3562,7 @@ You can delete your Tuckaway account and everything in it yourself, from the app
 What is deleted
 - Your items, with their images, notes, titles, tags and summaries.
 - Your capture tokens, settings and sign-in. Every device is signed out.
-Everything goes at once, except images, which are removed from storage within about a day. Anything already sent to an AI provider to be read can't be called back.
-[Only while backups are kept: Copies in backups are deleted as the backups expire, within {N} days.]
+Everything goes at once, except images, which are removed from storage within about a day. [From version (B) on: Copies in backups are deleted as the backups expire, within 35 days.] Anything already sent to an AI provider to be read can't be called back.
 
 What is kept for a while
 These are deleted too, but not at once:
@@ -3581,6 +3580,8 @@ Email hello@usetuckaway.com from the address your account uses, and ask us to de
 ```
 
 "Go to Delete account" is a plain link styled as that site's main button. The words match the privacy policy's "Delete your account" section. Where they differ on the day of publishing, change the policy to match the app. "What is kept for a while" sums up, for a deleted account, what the policy's "How long we keep it" and "Testing the Android app" say (USE-206). Change them together.
+
+**The backups line on the public page (USE-47).** Not published yet. It goes on the site with the privacy policy's version (B), as USE-47's later change to the site, on the day the first backup succeeds, and not before (README, "Backups (USE-47)"). Version (A), which says the backups are being set up, has been on the site since 18 December 2026 (USE-176, tuckaway-site#7), and covers the time until then: it already names Backblaze, the United States and the 30 and 35 days. Today the page says nothing about backups. Its words are view 1's line with `{N}` as 35. The owner approved them word for word on 20 December 2026, with the rest of (B) (question 159; USE-47, comments 266042b8 and 7abee168). (B) puts the line between the two sentences of the paragraph under "What is deleted", as the block above shows (266042b8, item 10).
 
 ### 6. Focus and announcements
 
@@ -3636,7 +3637,11 @@ Where the build follows the assumptions above in a form the design left open. Th
 
   After a wrong or busy app code the email code field is emptied, since that code can't be used again, and focus goes to the app code field. After a badly shaped app code, focus goes there too.
 * **A6: the marks.** The done line is a short-lived cookie set by the server function's reply. The unconfirmed line is the same cookie with another value, set by the page's own script after its session check; no address can set either.
-* **A7: backups.** The backups line is not shown: no deployment keeps backups yet (USE-47). When USE-47 turns backups on, the line returns on view 1 and on the public page.
+* **A7: backups (built in USE-47).** While the deployment keeps backups, that is while `BACKUP_B2_BUCKET` and `BACKUP_AGE_RECIPIENT` are both set (`backupsKept()`, `src/lib/backups-kept.ts`, read by the page on the server), view 1 changes in two places. With no backups, neither changes.
+  * **The opening paragraph** ends at "It can't be undone." and leaves out ", and nobody can bring it back": restoring a backup made before the deletion would bring the account back (threat 142). The loading view shows the same paragraph, from the same settings (`pageParagraph()`, `src/lib/account/delete-state.ts`).
+  * **The backups line** shows, last in the list: the clock icon and "Copies in backups are deleted as the backups expire, within 35 days." (`BACKUPS_LINE`), so `{N}` is 35 (decision 155).
+
+  **The words are approved.** They are the designer's text for USE-47 (comment 266042b8), which keeps the backups line as the architect's plan had it. The owner approved it word for word on 20 December 2026 (question 159, comment 7abee168), with the privacy policy's version (B), which says the backups are running, from the day the first backup succeeds. (A), which says they are being set up, was approved on 18 December 2026 and published that day (USE-176, tuckaway-site#7). On the public page the line comes with (B) (section 5).
 * **A8: other devices.** Other devices show USE-48's ended line ("You were signed out on this device."), not the plain page; its second line is still true and does no harm. The proxy cannot tell an ended session from a deleted account once the access token's hour has passed, and that marker is also what clears the device's import records (threat 106).
 * **Spacing.** The error area sits 12px above the primary or danger button, in both views; with the area empty, the button keeps its 24px.
 
@@ -6635,6 +6640,109 @@ The architect's plan and the product owner's scope update set these. The design 
 1. **The privacy policy (question A on USE-174, publishing).** Joining the group shows you each tester's Google name and email address. I recommended no change before the group step was known. I now agree with the architect and the product owner: add one line before you set the links. The notice says it once, at the moment of choice; the policy is where people look later. (USE-204, 19 Dec 2026: the member list also shows each member's profile picture, join date and email setting; step 1 and the privacy policy now name them.)
 2. **The group's settings (question B on USE-174).** Step 1 says joining shows *you* the person's Google name and email address. That stays the whole truth only while the group lets only its managers see its members. Recommended: yes to question B. (USE-204, 19 Dec 2026: the member list also shows each member's profile picture, join date and email setting; step 1 and the privacy policy now name them.)
 3. **No way back.** As the issue says, once the invitation is closed or followed there is no way back to it. Someone who wants the links later would have to ask you. Recommended as is.
+
+## Review account (USE-110)
+
+*Designer, 20 December 2026* (the comment cfc725d0 on USE-110, with the change in bdf3acc9), against main at `b45841b`. The owner approved the words on 20 December 2026 (comment fc012ae9), keeping the second sentence of each Settings line. No Stitch render: every place reuses a layout that is already built, as USE-166 and Limits did. Words in quotes and in the table are exact, with straight apostrophes.
+
+Google Play's reviewers sign in to one shared review account with a fixed code (docs/ARCHITECTURE.md, "The review account"). The database refuses that account capture tokens, the authenticator app and its own deletion. Its screens say so where each control was, and home says the account is shared.
+
+### Words
+
+| Where | Exact words |
+|---|---|
+| Home notice, line 1 | This is a shared review account |
+| Home notice, line 2 | Anyone who signs in to it can see what's saved here, so don't save anything private. Capture tokens, the authenticator app and account deletion are turned off for it. |
+| Settings, "Capture tokens", in place of "Create a token" | Capture tokens are turned off for this shared review account. With any other account, you can create them here. |
+| Settings, "Sign-in", in place of "Turn on" | The authenticator app can't be turned on for this shared review account. With any other account, you can turn it on here. |
+| Settings, "Account", in place of "Delete account" and its paragraph | This shared review account can't be deleted. With any other account, you can delete it here. |
+| `/delete-account`, in place of its form | The same words as the "Account" line above |
+| Refusal, only if a line wasn't drawn: the token sheet | Couldn't create the token: capture tokens are turned off for this shared review account. |
+| Refusal, only if a line wasn't drawn: the turn-on sheet | Couldn't get a setup key: the authenticator app can't be turned on for this shared review account. Nothing changed. |
+| Refusal, only if a line wasn't drawn: `/delete-account`, code view | Couldn't delete your account: this shared review account can't be deleted. Nothing was deleted. |
+
+### Decisions (USE-110)
+
+1. **The words don't name Google or Play.** The same account is meant for Apple's review later, and anyone who runs their own Tuckaway can use it for their own app store. Play Console's sign-in details already tell Google's reviewer why they are here.
+2. **One term, "shared review account".** Home introduces it and each line repeats it, so each line makes sense on its own, read aloud or reached by a link. "Shared" is also the reason the three features are off.
+3. **A line in place of each control, never a disabled control,** following the rule for paused controls and the "10 active tokens" line, which already stands in for "Create a token".
+4. **Home: the first notice under the search box,** above the image and AI notices. It never changes during a visit, so the notices that come and go sit below it and it never moves. It stays while a search is typed, and it also shows on the empty-library guide, where a first save starts.
+5. **The Play-test invitation never shows on the review account.** It asks people to join a Google Group, which would show the owner the reviewer's name and address, and it asks Google's reviewer to test the app they are reviewing.
+6. **`/delete-account` keeps its explanation and loses its form.** The reviewer still sees what deleting does for any account. The line sits right under the first paragraph, so it is read first and isn't mistaken for a sixth "What is deleted" line.
+
+### 1. Home notice
+
+* **Place:** first in home's notice slot, in this order: the search box; "Item deleted.", when it shows; **this notice**; the image allowance notice; the AI notice; "Recent".
+* **Layout:** USE-38's notice layout in its "Off" colours, as `PausedNotice` draws `off`: a 20px `InfoIcon` in `muted`, top-aligned with line 1 with no offset, as `PausedNotice` draws its icon, since the 20px icon matches `label`'s 19.6px line (the designer's comment said `mt-0.5`, which sets it 2px low; for the designer to confirm), with an 8px gap; line 1 in `label`, weight 500, `foreground`; line 2 4px below, in `meta`, `muted`. No box, fill, border, link, button or close control. Not `pending`, because nothing waits, and not `danger`, because nothing is wrong.
+* **Spacing:** 16px below the search box or "Item deleted." (`mt-4 px-4 md:px-3`). The next notice sits 16px below it. When it is the last notice, "Recent" sits 20px below it (`mb-5`).
+* **Empty-library guide:** 24px below the top bar, or 16px below "Item deleted.", with the guide's 24px side margins (`px-6 md:px-0`). "Save your first item" sits 24px below it, instead of 40px.
+* **When it shows:** only when the server's `my_review_account()` read says true. The server draws it, so it is in the page as first drawn and the list never jumps. It doesn't change during a visit; a change shows at home's next load.
+* **Not shown:** while home loads; on "Couldn't load your items" and "This tab is out of date"; when the read failed; while the review setting is blank, because the flag isn't read then.
+* **Home only:** not on Settings, which has its own lines, and not on the item page, import, export, share, `/guide` or sign-in.
+* **Play-test invitation:** in `src/lib/items/deps.ts`, `playTest` is null when the flag is true, and also when the flag couldn't be read while the review setting is set (architect's addendum acb0a7b6, part D).
+
+### 2. Settings
+
+All three lines use the "10 active tokens" line's style: a `p` with a 16px `InfoIcon` top-aligned with the first line (`mt-1`) and an 8px gap, in `body-sm`, `foreground`, with the margins of the control it replaces (16px on a phone, the column's edge from 768px). No id, no `tabindex`, and not a live region.
+
+| Section | What the line replaces | Where it goes |
+|---|---|---|
+| Capture tokens | "Create a token" (or the 10-token line), and the empty-list paragraph "No tokens yet. Create one…" | 16px below "Items saved with a token count…". The intro and that line stay. Revoked tokens, if any, are listed below, as today |
+| Sign-in | "Turn on" | 16px below the "off" paragraph. "Authenticator app", "Off" and the paragraph stay |
+| Account | The paragraph "Delete your account and everything in it…" and "Delete account" | 32px below "Sign out everywhere", last in the section. The policy links follow, as today |
+
+* **Loading:** as today. The flag arrives with the page, and the lines then take the place of the token stand-in and the delete block.
+* **Tokens couldn't be read:** the line still replaces the button, and the error and "Try again" show below it.
+* **Authenticator state couldn't be read:** the error and "Try again" show, as today; once read, "Off" shows with the line.
+* **The flag couldn't be read, or the review setting is blank:** the controls show as for any other account, and the database still refuses (section 4).
+
+### 3. `/delete-account`
+
+View 1 for the review account, top to bottom: the `h1` and its paragraph, unchanged; **the line**, 16px below the paragraph, in the Settings style; "Keep a copy", 32px below the line, with its line and "Download everything"; "What is deleted" and its lines, unchanged; the page's bottom space. Not drawn: the code line, the security check (not loaded), the error area, "Email me a code", "Cancel" and the status region. The top bar's "Back" is the way out. View 2 can't be reached.
+
+### 4. Refusals, only if a line wasn't drawn
+
+The server functions `createToken`, `startSecondStep` and `deleteAccount` answer `review_account` for a page drawn before the account was marked, or when the flag couldn't be read. The design's rule applies: a failure another try can't fix offers no try.
+
+* **Place:** the token sheet's error above "Create token"; the setup-key view, in place of the key, with no "Try again"; `/delete-account` view 2's error area.
+* **Style:** the 16px info icon with `label` text in `foreground`, as `item_limit` in the add sheet (Limits, section 0). Not the error icon or `danger`.
+* **Behaviour:** read once from that place's alert region, as its other failures are. Focus stays where it is.
+
+### 5. Screen readers and focus
+
+* **Home's reading order:** the search box; "Item deleted."; this notice, line 1 then line 2; the other notices; "Recent" and the rows; the Save button. The notice is two `p` elements in a `div`: not a heading, not a live region and never announced (USE-38's rule). Icons are `aria-hidden`; the words carry the meaning.
+* **Settings:** each line is read in its section's order, after the text before the control it replaces. Nothing is announced and nothing takes focus. The tab order loses "Create a token", "Turn on" and "Delete account".
+* **`/delete-account`:** focus on arrival goes where it does today. The line is read after the first paragraph.
+* **Never in the words, an attribute or an announcement:** the review code, how this account signs in, "Google" or "Play". Settings' "Signed in as" line is unchanged.
+
+### 6. Sizes and themes
+
+* **390px:** the home notice is about 5 lines, about 100px tall, and the first rows stay in the first screen. Each Settings line takes two or three lines.
+* **320px at 200% text:** everything wraps; icons keep their size and stay top-aligned with the first line; nothing scrolls sideways. The home notice is about 13 lines, accepted as for the USE-38 notice, because it carries the warning.
+* **Desktop:** the 640px column. The notice lines up with "Recent" (`md:px-3`).
+* **Themes:** tokens only. Line 1 and the Settings lines: `#EFE9E0` on `#1A1714`, 14.8 to 1; line 2 and the home icon: `#A99F92`, 6.9 to 1. Light theme: 16.0 and 5.6 to 1.
+* **No new control,** so no new touch target. Nothing rests on colour alone: each line has an icon and words.
+
+### 7. Unchanged on purpose
+
+Sign-in, "Sign out" and "Sign out everywhere" (its paragraph's "a new code from your email" is true for this account's mailbox); the "New items", "Save from other apps", Import, Export and Limits sections; the token list's revoked rows; the add sheet, the share page and the item page.
+
+### 8. Where the words go
+
+One constant per line, shared by the line and its refusal, next to each place's other words: `settings-screen.tsx` and `token-sheet.tsx` for the tokens line and its refusal; `second-step.tsx` for the authenticator's; `src/lib/account/delete-state.ts` for the deletion's, used by Settings' delete block and the delete page; `review-notice.tsx`, beside `PausedNotice` and `AllowanceNotice`, for the home notice.
+
+### 9. Do not approximate
+
+* The words, exactly.
+* A line in place of each control. Never a disabled control, and never a link on a line.
+* On the notice and the lines: no `danger`, no `pending`, no warning triangle, no box and no close control.
+* The notice is in the page as first drawn, first under the search box, and it stays during a search.
+* The Play-test invitation never shows on the review account.
+
+### 10. Later
+
+* **Apple's review.** On an iPhone, the empty-library guide's "Set up a capture token" button leads to the tokens line. To be designed with Apple's review.
+* **Trying the three features for real.** The Play instructions say why they are off and that every other account has them (README, "Google Play's review sign-in (USE-110)"). The fallback, if Google ever asks, is in the same place.
 
 ## Accessibility checks
 
