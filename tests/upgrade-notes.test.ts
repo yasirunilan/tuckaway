@@ -15,8 +15,10 @@ import { describe, expect, it } from "vitest";
 // USE-183's and USE-207's, and the older USE-145's, USE-130's and USE-116's,
 // which named their deleted branches until USE-160. Once the owner has
 // applied one and it is merged, its note says how to push from main instead,
-// for someone running their own copy, and the same rules still hold. Every
-// note here is applied and merged now, so each pushes from main.
+// for someone running their own copy, and the same rules still hold. So do
+// USE-47's, USE-110's and USE-189's, which were merged first and pushed from
+// main, and since USE-160 read the same way. Every note here is applied and
+// merged now, so each pushes from main.
 
 const root = process.cwd();
 const readme = readFileSync(path.join(root, "README.md"), "utf8").split("\n");
@@ -58,6 +60,16 @@ function shellBlocks(lines: string[]): string[][] {
   return blocks;
 }
 
+/** What a note said for the owner's push before it was applied, each false from main once it is. */
+const OWNER_ERA = [
+  "Merge first, then push",
+  "The team merges the pull request",
+  "should list exactly one migration",
+  "lists the migrations to apply:",
+  "answer no and tell the team",
+  "Tell the team it is applied",
+];
+
 const NOTES: { issue: string; heading: string; migration: string; applied: string; appliedWhat?: string; alsoListed?: string }[] = [
   {
     issue: "USE-207",
@@ -66,6 +78,24 @@ const NOTES: { issue: string; heading: string; migration: string; applied: strin
     applied: "21 Dec 2026",
     // Its push from its branch applied USE-47's and USE-110's migrations with its own.
     appliedWhat: "`20261220100000_backups.sql` (USE-47), `20261220120000_review_account.sql` (USE-110) and `20261220130000_read_failure.sql`",
+  },
+  {
+    issue: "USE-110",
+    heading: "### USE-110: Google Play's reviewers can sign in to one review account, once you set its code",
+    migration: "20261220120000_review_account.sql",
+    applied: "21 Dec 2026",
+  },
+  {
+    issue: "USE-47",
+    heading: "### USE-47: daily encrypted backups to Backblaze B2",
+    migration: "20261220100000_backups.sql",
+    applied: "21 Dec 2026",
+  },
+  {
+    issue: "USE-189",
+    heading: "### USE-189: an import leaves the day's last 10 new items for other saves",
+    migration: "20261219130000_import_cap.sql",
+    applied: "20 Dec 2026",
   },
   {
     issue: "USE-183",
@@ -194,6 +224,13 @@ describe.each(NOTES)("the README's upgrade note for $issue, applied and merged",
   it("lists the migrations the project lacks, its own among them, and sends any other to its own note first", () => {
     const other = alsoListed ? `any other than ${alsoListed}` : "any other";
     expect(text).toContain(`lists the migrations your project lacks, \`${migration}\` among them. If it lists ${other}, answer no, do what that migration's own note in this section asks before it is applied, then run both lines again and answer yes.`);
+  });
+
+  // What the owner was told before the push is false for anyone applying it
+  // from main today: a push from main lists every migration a project lacks,
+  // and there is nothing left to merge (USE-160).
+  it.each(OWNER_ERA)("no longer says %j", (phrase) => {
+    expect(text).not.toContain(phrase);
   });
 });
 
@@ -431,8 +468,10 @@ describe("the README's upgrade note for USE-174", () => {
 });
 
 // USE-189's migration changes what an import may save, and the app before it
-// would answer the new refusal as a server error, so it is merged first and
-// pushed from main, never from a branch.
+// would answer the new refusal as a server error, so the app goes first and
+// the push after. It was merged first and pushed from main; the owner applied
+// it on 20 Dec 2026, with USE-183's push, and since USE-160 its note says how
+// to push from main for someone running their own copy, as NOTES checks.
 describe("the README's upgrade note for USE-189", () => {
   const heading = "### USE-189: an import leaves the day's last 10 new items for other saves";
   const migration = IMPORT_CAP;
@@ -445,18 +484,16 @@ describe("the README's upgrade note for USE-189", () => {
     expect(nextToEachOther(PLAY_TEST_NOTICE, migration)).toEqual([PLAY_TEST_NOTICE, migration]);
   });
 
-  it("says USE-174's migration may be listed before its own, that both can go in one push, and sends the owner to USE-174's check", () => {
-    expect(text).toContain(
-      `lists the migrations to apply: \`${migration}\`, with USE-174's \`${PLAY_TEST_NOTICE}\` before it if USE-174's note below isn't done yet. Both can go in this one push. Then answer yes, and if USE-174's was in the list, do step 3 of its note too.`,
-    );
-    expect(text).not.toContain("should list exactly one migration");
+  it("sends the owner to USE-174's note first when its migration is listed", () => {
+    expect(text).toContain(`USE-174's \`${PLAY_TEST_NOTICE}\` in the list means its note below goes first.`);
   });
 
-  it("merges first, then pushes once from an up-to-date main, never from a branch", () => {
-    expect(text).toContain("**Merge first, then push from `main`.**");
-    const lines = shellBlocks(note).flat();
-    expect(lines).toEqual(["git fetch origin && git switch main && git pull --ff-only && pnpm install", "pnpm exec supabase db push --remote"]);
-    expect(text).not.toMatch(/origin\/use-\d+/);
+  // USE-174's note sends the owner to step 3 of this one after a push that took both.
+  it("deploys first, then pushes, and keeps its check as step 3, which USE-174's note names", () => {
+    expect(text).toContain("**Deploy this version first, then push.**");
+    const steps = note.filter((line) => /^\d+\. \*\*/.test(line)).map((line) => /^\d+\. \*\*[^*]+\*\*/.exec(line)?.[0]);
+    expect(steps).toEqual(["1. **Deploy this version.**", "2. **Apply it**", "3. **Check it took:**"]);
+    expect(section("### USE-174: Android users can be invited to the Play closed test, once you set its links").join("\n")).toContain("do step 3 of USE-189's note as well");
   });
 
   it("tells the owner to run nothing the CLI suggests when the checkout lacks a migration the hosted project has", () => {
@@ -478,15 +515,16 @@ describe("the README's upgrade note for USE-189", () => {
   });
 });
 
-// USE-47's migration changes nothing the app before it calls, so it is merged
-// first and pushed from main, as USE-168's is. Its file was renamed on 19 and
-// again on 20 December 2026 to go after the hosted project's newest: the note
-// must name the file this checkout holds, or the owner looks for one the push
-// never lists. USE-183's sorts just before it, and USE-183's push from its
-// branch took that one, with USE-189's, before USE-183 merged, so a push from
-// main listed this one alone, as USE-99's did after USE-166's. A migration sorted between the
-// two would be listed too: the test fails then, as it did when USE-189's and
-// USE-183's came between USE-174's and this one.
+// USE-47's migration changes nothing the app before it calls, so it was
+// merged first and pushed from main. Its file was renamed on 19 and again on
+// 20 December 2026 to go after the hosted project's newest: the note must name
+// the file this checkout holds, or someone looks for one the push never lists.
+// USE-183's sorts just before it; a migration sorted between the two would
+// change what a push lists, and the test fails then, as it did when USE-189's
+// and USE-183's came between USE-174's and this one. The owner applied it on
+// 21 Dec 2026, with USE-207's push. Since USE-160 its note says how to push
+// from main for someone running their own copy, as NOTES checks: from main a
+// push lists every migration a project lacks, so "exactly one" was false.
 describe("the README's upgrade note for USE-47", () => {
   const heading = "### USE-47: daily encrypted backups to Backblaze B2";
   const migration = "20261220100000_backups.sql";
@@ -500,16 +538,13 @@ describe("the README's upgrade note for USE-47", () => {
     expect(nextToEachOther(before, migration)).toEqual([before, migration]);
   });
 
-  it("says the push lists its own migration alone, and to answer no to any other", () => {
-    expect(text).toContain(`should list exactly one migration to apply, \`${migration}\`. Then answer yes.`);
-    expect(text).toContain("If it lists any other migration, answer no and tell the team.");
+  it("no longer says the push lists its own migration alone, or to answer no to any other", () => {
+    expect(text).not.toContain("should list exactly one migration");
+    expect(text).not.toContain("If it lists any other migration, answer no and tell the team.");
   });
 
-  it("merges first, then pushes once from an up-to-date main, never from a branch", () => {
-    expect(text).toContain("**Merge first, then push from `main`.**");
-    const lines = shellBlocks(note).flat();
-    expect(lines).toEqual(["git fetch origin && git switch main && git pull --ff-only && pnpm install", "pnpm exec supabase db push --remote"]);
-    expect(text).not.toMatch(/origin\/use-\d+/);
+  it("says both orders of deploy and push work", () => {
+    expect(text).toContain("so both orders work: deploy this version before or after the push.");
   });
 
   it("tells the owner to run nothing the CLI suggests when the checkout lacks a migration the hosted project has", () => {

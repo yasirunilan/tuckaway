@@ -5,7 +5,7 @@ import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { madeUpContentKey } from "./content-key.mjs";
+import { madeUpContentKey, makeContentKey } from "./content-key.mjs";
 
 // `pnpm check:live --local` (USE-153) takes each secret as the value alone or
 // as its whole line as stored, `NAME=value`. Run as the deployer runs it, in
@@ -16,6 +16,7 @@ import { madeUpContentKey } from "./content-key.mjs";
 // (eslint-rules/content-key-read.mjs).
 
 const KEY = ["CONTENT", "KEY"].join("_");
+const NEXT = `${KEY}_NEXT`;
 const SCRIPT = path.join(import.meta.dirname, "check-live.mjs");
 const CRON = "a-made-up-cron-secret-0123456789";
 
@@ -97,6 +98,43 @@ describe("pnpm check:live --local", () => {
     const run = checkLive({ [KEY]: `${KEY}=${built.key}\r\n` });
     expect(run.out).toContain(`  ${KEY}: FOUND`);
     expect(run.status).toBe(1);
+  });
+
+  // USE-160: a replacing key's file holds it as CONTENT_KEY=…, and given so as
+  // the next key it was searched for whole and never found.
+  it("finds the next key given as the line its key file holds it in, as its own line or alone, and fails", () => {
+    const next = makeContentKey("k2");
+    writeFileSync(path.join(folder, ".next", "static", "z.js"), `self.next = "${next.key}";\n`);
+    for (const [form, given] of [
+      ["the key file's line", `${KEY}=${next.key}`],
+      ["its own line", `${NEXT}=${next.key}`],
+      ["the value alone", next.key],
+    ]) {
+      const run = checkLive({ [NEXT]: given });
+      expect(run.out, form).toContain(`  ${NEXT}: FOUND`);
+      expect(run.status, form).toBe(1);
+    }
+  });
+
+  it("reads the next key's key-file line as its value, so another key given so is not found", () => {
+    const run = checkLive({ [NEXT]: `${KEY}=${makeContentKey("k2").key}` });
+    expect(run.out).toContain(`  ${NEXT}: not found`);
+    expect(run.out).toContain("Nothing secret was found.");
+    expect(run.status).toBe(0);
+  });
+
+  it.each([
+    ["the check value's line as the key", () => ({ [KEY]: `${KEY}_CHECK=${built.check}` }), KEY, `${KEY}_CHECK`],
+    ["the check value's line from a replacing key's file as the next key", () => ({ [NEXT]: `${KEY}_CHECK=${built.check}` }), NEXT, `${KEY}_CHECK`],
+    ["the next key's own line as the key", () => ({ [KEY]: `${NEXT}=${built.key}` }), KEY, NEXT],
+    ["another secret's line", () => ({ CRON_SECRET: `SUPABASE_SECRET_KEY=${CRON}` }), "CRON_SECRET", "SUPABASE_SECRET_KEY"],
+  ])("refuses %s, says whose line it is, and fails", (_name, settings, name, other) => {
+    const run = checkLive(settings());
+    expect(run.out).toContain(`  ${name}: NOT CHECKED (the line of ${other})`);
+    expect(run.printed).toContain(`${name} holds the line of ${other}, so it was not searched for.`);
+    expect(run.out).not.toContain("Nothing secret was found.");
+    expect(run.status).toBe(1);
+    for (const part of [built.key.slice(3, 11), built.check.slice(3, 11), CRON.slice(0, 12)]) expect(run.printed).not.toContain(part);
   });
 
   it("finds the backup's secrets too (USE-47), and prints none of them", () => {
