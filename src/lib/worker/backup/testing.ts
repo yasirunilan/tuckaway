@@ -5,7 +5,7 @@ import { Decrypter } from "age-encryption";
 
 import type { BackupObjectPut, BackupObjectRow, BackupQueue, FileRead } from "../queue";
 
-import type { AccountRead, AccountState, BackupDatabase, CopyBlock } from "./dump";
+import { accountStates, type AccountRead, type AccountState, type BackupDatabase, type CopyBlock } from "./dump";
 
 // For the backup's unit tests: a made-up deployment the run can back up,
 // with no database. `World` holds the accounts' rows and images, and the
@@ -14,7 +14,8 @@ import type { AccountRead, AccountState, BackupDatabase, CopyBlock } from "./dum
 // account per call.
 
 export type FakeItem = { text: string; image?: { path: string; version: string; bytes: Uint8Array } };
-export type FakeAccount = { text: string; items: Map<string, FakeItem> };
+/** `deletedAt`: when one of its items was last deleted with `World.deleteItem`, as its newest tombstone. */
+export type FakeAccount = { text: string; items: Map<string, FakeItem>; deletedAt: number | null };
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest();
 
@@ -28,15 +29,29 @@ export class World {
   constructor(public now: () => number) {}
 
   addAccount(userId: string, text = `account of ${userId}`): FakeAccount {
-    const account = { text, items: new Map<string, FakeItem>() };
+    const account = { text, items: new Map<string, FakeItem>(), deletedAt: null };
     this.users.set(userId, account);
     return account;
+  }
+
+  /** An item deleted as delete_item deletes it: gone, with a tombstone, which is in the account's own object. */
+  deleteItem(userId: string, itemId: string): void {
+    const account = this.users.get(userId)!;
+    account.items.delete(itemId);
+    account.deletedAt = this.now();
+    account.text = `${account.text}\ntombstone ${itemId}`;
   }
 }
 
 export class FakeDatabase implements BackupDatabase {
   readonly reads: string[] = [];
   failNext: Error | null = null;
+  /**
+   * The shape of backup.accounts(): "before" is the list before USE-178's
+   * migration, with no deleted_at, which the app reads from its deploy until
+   * the owner pushes the migration.
+   */
+  shape: "before" | "after" = "after";
   /** Called after the fingerprints are read, as if the account changed meanwhile. */
   during: ((userId: string) => void) | null = null;
   constructor(private readonly world: World) {}
@@ -45,10 +60,18 @@ export class FakeDatabase implements BackupDatabase {
     this.world.calls.push("accounts");
     if (this.failNext) throw this.failNext;
     const checked = (userId: string) => [...this.world.books.values()].find((row) => row.userId === userId && row.kind === "account")?.checkedAt ?? null;
-    const live = [...this.world.users.keys()].map((userId) => ({ userId, departed: false, checkedAt: checked(userId) }));
-    const departed = [...new Set([...this.world.books.values()].map((row) => row.userId))].filter((userId) => !this.world.users.has(userId)).map((userId) => ({ userId, departed: true, checkedAt: null }));
+    const date = (time: number | null) => (time === null ? null : new Date(time));
+    const live = [...this.world.users].map(([userId, account]) => ({ userId, checkedAt: checked(userId), deletedAt: account.deletedAt }));
     live.sort((a, b) => (a.checkedAt ?? -1) - (b.checkedAt ?? -1) || a.userId.localeCompare(b.userId));
-    return [...departed, ...live];
+    const departed = [...new Set([...this.world.books.values()].map((row) => row.userId))].filter((userId) => !this.world.users.has(userId));
+    // Rows as postgres.js gives them, of the shape the database has, read as dump.ts reads them.
+    const row = (userId: string, isDeparted: boolean, checkedAt: number | null, deletedAt: number | null) => ({
+      user_id: userId,
+      departed: isDeparted,
+      checked_at: date(checkedAt),
+      ...(this.shape === "after" ? { deleted_at: date(deletedAt) } : {}),
+    });
+    return accountStates([...departed.map((userId) => row(userId, true, null, null)), ...live.map((account) => row(account.userId, false, account.checkedAt, account.deletedAt))]);
   }
 
   async newestMigration(): Promise<string> {

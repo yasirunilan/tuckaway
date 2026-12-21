@@ -11,11 +11,16 @@
 //
 //   BACKUP_B2_KEY_ID=… BACKUP_B2_KEY=… BACKUP_B2_BUCKET=… SUPABASE_SECRET_KEY=… \
 //   pnpm backup:restore --age-key <file> --main-key <file> \
-//     --db <postgres address> [--db-ca <file>] --api <project address> [--at <stamp>]
+//     --db <postgres address> [--db-ca <file>] --api <project address> [--at <stamp>] \
+//     [--deletions-from <stamp>] [--check]
 //
 //   pnpm backup:restore --list
 //     Lists the snapshots in the bucket, oldest first, with every stored
 //     version of each, and checks and changes nothing.
+//
+// --deletions-from names the snapshot deletions are taken from, the newest
+// by default (step 2). --check runs every check through the rows' checks and
+// prints what a restore would load and leave out, and loads nothing.
 //
 // With --from-dir <folder> it reads the folder the restore drill's backup
 // wrote (BACKUP_FAKE_STORE_DIR) instead of the bucket.
@@ -31,40 +36,55 @@
 //      decrypted, unzipped and its proof checked with the main key it names
 //      before anything in it is read; the first proven version is used.
 //      Without --at, a newest snapshot with no proven version stops it
-//      (`newer_snapshots_failed`), naming the newest proven one. Then it
-//      checks the target: no accounts, no items, and the same newest
-//      migration as the snapshot.
-//   2. Fetches exactly the version of every account and item object the
+//      (`newer_snapshots_failed`), naming the newest proven one.
+//   2. Takes deletions from the newest snapshot, or the one --deletions-from
+//      names, no older than the one restored, opened and proven the same way
+//      (decision 196). A newest snapshot with no proven version stops it
+//      (`newer_snapshots_failed`) until --deletions-from names one. Only two
+//      sets are kept from it, the ids of its accounts and the (account, item)
+//      pairs of its item objects, never object names or hide markers: an
+//      account it doesn't name is left out whole, and an item it doesn't name
+//      under the same account is left out with its image, never fetched. When
+//      it is the snapshot restored, nothing is left out because of it. Then
+//      it checks the target: no accounts, no items, and the same newest
+//      migration as the snapshot restored.
+//   3. Fetches exactly the version of every account and item object the
 //      snapshot names (from B2, no more bytes than its size), checks its
 //      SHA-256, decrypts it and reads it as Postgres COPY blocks for the
 //      tables it may hold. One that can't be fetched, decrypted or read, or
 //      an item object whose item isn't the one named, leaves out its whole
 //      account, if it is the account's own, or else its item. A row that
 //      names another account stops it at once with `snapshot_rejected`.
-//   3. The main-key check: the key file's check value must open with its
+//   4. The main-key check: the key file's check value must open with its
 //      key, and every restored account key must unwrap with a main key
 //      given. Any failure stops here with `main_key_check_failed`, having
 //      loaded nothing.
-//   4. The rows' checks (decision 163): a sign-in row, identity or
+//   5. The rows' checks (decision 163): a sign-in row, identity or
 //      authenticator factor the database's own rules would refuse, or an
 //      account with items and no key, stops it with `snapshot_rejected`,
-//      having loaded nothing.
-//   5. Loads the rows in one transaction, with triggers off, leaving out any
-//      item any account's deletions list, and checks every foreign key of
-//      the tables it loaded before it commits. A row the target refuses, for
-//      a key, a constraint or a value its column's type can't hold, rolls it
-//      all back too (`snapshot_rejected`).
-//   6. In a second transaction: every capture token is revoked, running jobs
+//      having loaded nothing. With --check it stops here and reports.
+//   6. Loads the rows in one transaction, with triggers off, leaving out any
+//      item any account's deletions list, adds a tombstone, with the time of
+//      the snapshot deletions are taken from, for each item step 2 left out,
+//      and checks every foreign key of the tables it loaded before it
+//      commits. A row the target refuses, for a key, a constraint or a value
+//      its column's type can't hold, rolls it all back too
+//      (`snapshot_rejected`).
+//   7. In a second transaction: every capture token is revoked, running jobs
 //      and clean-ups go back to the queue.
-//   7. Uploads each item's stored image, still sealed, to the path its item
+//   8. Uploads each item's stored image, still sealed, to the path its item
 //      names, after the rows, so the orphan sweep cannot take it.
-//   8. Reports counts against the snapshot: "complete", or "incomplete" with
-//      every missing or bad object's opaque name, never "complete" then, and
-//      a warning naming any version of the snapshot's name that failed.
+//   9. Reports counts against the snapshot, with what step 2 left out:
+//      "complete", or "incomplete" with every missing or bad object's opaque
+//      name, never "complete" then, and a warning naming any version of
+//      either snapshot's name that failed. What step 2 left out is never
+//      fetched, so it is never missing.
 //
 // Exit codes: 0 complete, 2 incomplete, 1 refused or failed (nothing was
-// loaded unless the report says so). It prints counts, fixed codes and
-// opaque names only: no account, address, key or content.
+// loaded unless the report says so). With --check, 0 when every object
+// read, 2 when one is missing or bad, 1 on a refusal. It prints counts,
+// stamps, fixed codes and opaque names only: no account, item, address, key
+// or content.
 
 import { createDecipheriv, createHash, createHmac, createSecretKey, hkdfSync, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -80,7 +100,8 @@ import { z } from "zod";
 import { keyMatchesCheck } from "./content-key.mjs";
 
 export const USAGE = [
-  "Usage: pnpm backup:restore --age-key <file> --main-key <file> --db <postgres address> --api <project address> [--db-ca <file>] [--at <stamp>] [--from-dir <folder>]",
+  "Usage: pnpm backup:restore --age-key <file> --main-key <file> --db <postgres address> --api <project address> [--db-ca <file>] [--at <stamp>]",
+  "                           [--deletions-from <stamp>] [--check] [--from-dir <folder>]",
   "       pnpm backup:restore --list [--from-dir <folder>]",
   "The bucket's restore key comes from BACKUP_B2_KEY_ID, BACKUP_B2_KEY and BACKUP_B2_BUCKET, and the",
   "new project's secret key from SUPABASE_SECRET_KEY, set in the shell for this one command.",
@@ -141,24 +162,34 @@ export class Refused extends Error {
 // Arguments and keys
 // ---------------------------------------------------------------------------
 
+/** Why a --deletions-from older than the snapshot restored is refused. */
+const OLDER_DELETIONS =
+  "--deletions-from must name the snapshot restored or a newer one: an older one doesn't name what was saved after it. Name the snapshot restored to leave nothing out because of a later one.";
+
 export function parseArgs(argv) {
-  const options = { mainKeys: [], list: false };
-  const single = { "--age-key": "ageKey", "--db": "db", "--db-ca": "dbCa", "--api": "api", "--at": "at", "--from-dir": "fromDir" };
+  const options = { mainKeys: [], list: false, check: false };
+  const single = { "--age-key": "ageKey", "--db": "db", "--db-ca": "dbCa", "--api": "api", "--at": "at", "--deletions-from": "deletionsFrom", "--from-dir": "fromDir" };
+  const switches = { "--list": "list", "--check": "check" };
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i];
-    if (flag === "--list") {
-      options.list = true;
+    if (Object.hasOwn(switches, flag)) {
+      options[switches[flag]] = true;
       continue;
     }
     const value = argv[i + 1];
-    if ((flag === "--main-key" || flag in single) && (value === undefined || value.startsWith("--"))) throw new Refused("usage", USAGE);
+    if ((flag === "--main-key" || Object.hasOwn(single, flag)) && (value === undefined || value.startsWith("--"))) throw new Refused("usage", USAGE);
     if (flag === "--main-key") options.mainKeys.push(value);
-    else if (flag in single && options[single[flag]] === undefined) options[single[flag]] = value;
+    else if (Object.hasOwn(single, flag) && options[single[flag]] === undefined) options[single[flag]] = value;
     else throw new Refused("usage", USAGE);
     i++;
   }
   if (!options.list && (!options.ageKey || options.mainKeys.length === 0 || !options.db || !options.api)) throw new Refused("usage", USAGE);
   if (options.at !== undefined && !STAMP.test(options.at)) throw new Refused("usage", "--at takes a snapshot's stamp as --list shows it, such as 20261218T012000Z.");
+  if (options.deletionsFrom !== undefined && !STAMP.test(options.deletionsFrom)) {
+    throw new Refused("usage", "--deletions-from takes a snapshot's stamp as --list shows it, such as 20261218T012000Z.");
+  }
+  // Stamps sort as their times do.
+  if (options.at !== undefined && options.deletionsFrom !== undefined && options.deletionsFrom < options.at) throw new Refused("usage", OLDER_DELETIONS);
   return options;
 }
 
@@ -611,48 +642,118 @@ export async function checkSnapshotVersion({ reader, identities, mainKeys, entry
 const failedLine = ({ entry, version, reason }) => `  ${entry.name}, uploaded ${when(version.uploadedAt)}, version ${version.fileId}: ${reason}`;
 
 /**
+ * The first of `candidates` with a proven version (decision 162), and every
+ * failed version of those before it. Within a snapshot the versions are tried
+ * oldest first and the first proven one is used; for the first candidate the
+ * rest are checked too, and `failed` lists those that fail, for the warning,
+ * while a later candidate need only be shown proven. `index` is -1 when none
+ * is proven.
+ */
+async function firstProven({ candidates, reader, identities, mainKeys, limits }) {
+  const passedOver = [];
+  for (const [index, entry] of candidates.entries()) {
+    const failed = [];
+    let proven = null;
+    for (const version of entry.versions) {
+      if (proven && index > 0) break;
+      const result = await checkSnapshotVersion({ reader, identities, mainKeys, entry, version, limits });
+      if (result.snapshot) proven ??= result.snapshot;
+      else failed.push({ entry, version, reason: result.reason });
+    }
+    if (proven) return { index, stamp: entry.stamp, snapshot: proven, failed, passedOver };
+    passedOver.push(...failed);
+  }
+  return { index: -1, passedOver };
+}
+
+/** The newest snapshots had no proven version: each one's failed versions, then what to run instead. */
+const newerFailed = (passedOver, instead) =>
+  new Refused(
+    "newer_snapshots_failed",
+    [
+      "newer_snapshots_failed: no version of the newest snapshots passed its checks, so nothing was loaded:",
+      ...passedOver.map(failedLine),
+      instead,
+      'needs_main_key or not_decryptable: give the key it needs, and run this again. proof_fails, malformed or too_large: someone else uploaded it, so replace the writer key (README, "Replacing a backup key").',
+    ].join("\n"),
+  );
+
+/**
  * The snapshot to restore: the newest, or the one `at` names, and only a
- * version whose proof checks (decision 162). Within a snapshot the versions
- * are tried oldest first and the first proven one is used; the rest are
- * checked too, and `failed` lists those that fail, for the warning. Without
- * `at`, a newest snapshot with no proven version stops it
- * (`newer_snapshots_failed`), naming the newest proven one, so it never falls
- * back to older data by itself. No proven version at all: `snapshot_unverified`.
+ * version whose proof checks (decision 162). Without `at`, a newest snapshot
+ * with no proven version stops it (`newer_snapshots_failed`), naming the
+ * newest proven one with the flags that restore it, so it never falls back
+ * to older data by itself. No proven version at all: `snapshot_unverified`.
+ * Answers the listing too, for the snapshot deletions are taken from.
  */
 export async function openSnapshot({ reader, identities, mainKeys, at, limits = SNAPSHOT_LIMITS }) {
   const { snapshots } = await listSnapshots(reader);
   if (snapshots.length === 0) throw new Refused("no_snapshot", "There is no snapshot under runs/.");
   const candidates = at ? snapshots.filter((entry) => entry.stamp === at) : [...snapshots].reverse();
   if (candidates.length === 0) throw new Refused("no_snapshot", "There is no snapshot with that stamp. --list shows them.");
-  const passedOver = [];
-  for (const [index, entry] of candidates.entries()) {
-    const failed = [];
-    let proven = null;
-    for (const version of entry.versions) {
-      // An older snapshot need only be shown proven.
-      if (proven && index > 0) break;
-      const result = await checkSnapshotVersion({ reader, identities, mainKeys, entry, version, limits });
-      if (result.snapshot) proven ??= result.snapshot;
-      else failed.push({ entry, version, reason: result.reason });
-    }
-    if (proven && index === 0) return { stamp: entry.stamp, snapshot: proven, failed };
-    if (proven) {
-      throw new Refused(
-        "newer_snapshots_failed",
-        [
-          "newer_snapshots_failed: no version of the newest snapshots passed its checks, so nothing was loaded:",
-          ...passedOver.map(failedLine),
-          `The newest snapshot that passes is ${entry.stamp}. To restore it, losing what is newer, run this again with --at ${entry.stamp}.`,
-          'needs_main_key or not_decryptable: give the key it needs, and run this again. proof_fails, malformed or too_large: someone else uploaded it, so replace the writer key (README, "Replacing a backup key").',
-        ].join("\n"),
-      );
-    }
-    passedOver.push(...failed);
+  const found = await firstProven({ candidates, reader, identities, mainKeys, limits });
+  if (found.index === 0) return { stamp: found.stamp, snapshot: found.snapshot, failed: found.failed, snapshots };
+  if (found.index > 0) {
+    // Its deletions too, or the newer snapshots that failed would stop it again.
+    throw newerFailed(found.passedOver, `The newest snapshot that passes is ${found.stamp}. To restore it, losing what is newer, run this again with --at ${found.stamp} --deletions-from ${found.stamp}.`);
   }
   throw new Refused(
     "snapshot_unverified",
-    [`snapshot_unverified: no version of ${at ? `snapshot ${at}` : "any snapshot"} passed its checks, so nothing was loaded:`, ...passedOver.map(failedLine)].join("\n"),
+    [`snapshot_unverified: no version of ${at ? `snapshot ${at}` : "any snapshot"} passed its checks, so nothing was loaded:`, ...found.passedOver.map(failedLine)].join("\n"),
   );
+}
+
+/**
+ * What a snapshot names, by the ids in its JSON (decision 196): its accounts,
+ * and the (account, item) pair of each of its item objects. Never object
+ * names, which change with the age key, or hide markers, which the writer
+ * key can make.
+ */
+export function namedIn(snapshot) {
+  const accounts = new Set();
+  const items = new Set();
+  for (const entry of snapshot.accounts) {
+    accounts.add(entry.user);
+    for (const object of entry.objects) if (object.kind === "item") items.add(`${entry.user} ${object.item}`);
+  }
+  return { accounts, items };
+}
+
+/**
+ * The snapshot a restore takes deletions from (decision 196): the one `from`
+ * names (--deletions-from), else the newest, proven as the one restored is,
+ * and never older than it. When it is the snapshot restored, nothing more is
+ * downloaded. The newest with no proven version stops it
+ * (`newer_snapshots_failed`), naming each newer one and the newest that
+ * passes, to give as --deletions-from. Answers its stamp, its time, the
+ * versions of its name that failed, and what it names; its JSON is not kept,
+ * since two snapshots may each be 256 MiB of text.
+ */
+export async function openDeletions({ reader, identities, mainKeys, snapshots, restored, from, limits = SNAPSHOT_LIMITS }) {
+  if (from !== undefined && from < restored.stamp) throw new Refused("usage", OLDER_DELETIONS);
+  const stamp = from ?? snapshots.at(-1).stamp;
+  if (stamp === restored.stamp) return { stamp, createdAt: restored.snapshot.createdAt, failed: [], ...namedIn(restored.snapshot) };
+  let found;
+  if (from !== undefined) {
+    const candidates = snapshots.filter((entry) => entry.stamp === from);
+    if (candidates.length === 0) throw new Refused("no_snapshot", "There is no snapshot with the stamp --deletions-from names. --list shows them.");
+    found = await firstProven({ candidates, reader, identities, mainKeys, limits });
+    if (found.index !== 0) {
+      throw new Refused(
+        "snapshot_unverified",
+        [`snapshot_unverified: no version of snapshot ${from}, which --deletions-from names, passed its checks, so nothing was loaded:`, ...found.passedOver.map(failedLine)].join("\n"),
+      );
+    }
+  } else {
+    // Newest first, down to the one restored, which is proven.
+    const newer = snapshots.filter((entry) => entry.stamp > restored.stamp).reverse();
+    found = await firstProven({ candidates: newer, reader, identities, mainKeys, limits });
+    if (found.index !== 0) {
+      const passes = found.index > 0 ? found.stamp : restored.stamp;
+      throw newerFailed(found.passedOver, `The newest snapshot that passes is ${passes}. To restore ${restored.stamp} taking deletions from ${passes}, run this again with --deletions-from ${passes}.`);
+    }
+  }
+  return { stamp: found.stamp, createdAt: found.snapshot.createdAt, failed: found.failed, ...namedIn(found.snapshot) };
 }
 
 /** One object, exactly the version the snapshot names, checked against its hash, decrypted. Null when missing or bad. */
@@ -774,13 +875,20 @@ export function brokenRule(account) {
 }
 
 /**
- * Steps 2 to 4: every account's and item's rows fetched and read, the
+ * Steps 3 to 5: every account's and item's rows fetched and read, the
  * main-key check, and the rows' checks. Refuses with `main_key_check_failed`
- * or `snapshot_rejected` before anything is loaded.
+ * or `snapshot_rejected` before anything is loaded. `deletionsFrom` is what
+ * the snapshot deletions are taken from names, and when (openDeletions): an
+ * account it doesn't name is left out whole, and an item it doesn't name
+ * under the same account is left out and listed in its account's `gone`, for
+ * a tombstone (decision 196). Neither is fetched. Without it, nothing is left
+ * out because of a later snapshot.
  */
-export async function prepare({ reader, identities, snapshot, mainKeys }) {
+export async function prepare({ reader, identities, snapshot, mainKeys, deletionsFrom = null }) {
+  const named = deletionsFrom ?? namedIn(snapshot);
   const accounts = [];
   const bad = [];
+  let accountsGone = 0;
   // Null, left out and reported, when storage can't give the object back:
   // missing, not what the snapshot names, not decryptable or not readable.
   const readRows = async (entry, object, allowed, check) => {
@@ -806,6 +914,11 @@ export async function prepare({ reader, identities, snapshot, mainKeys }) {
   // is left out, as items_after_insert refuses it on a live project.
   const opened = [];
   for (const entry of snapshot.accounts) {
+    // Deleted after the snapshot: nothing of it is fetched.
+    if (!named.accounts.has(entry.user)) {
+      accountsGone += 1;
+      continue;
+    }
     const accountObject = entry.objects.find((object) => object.kind === "account");
     const blocks = accountObject ? await readRows(entry, accountObject, ACCOUNT_OBJECT_TABLES, () => true) : null;
     if (!blocks) {
@@ -819,10 +932,17 @@ export async function prepare({ reader, identities, snapshot, mainKeys }) {
 
   for (const { entry, accountObject, blocks } of opened) {
     const items = [];
+    const gone = [];
     let deleted = 0;
+    // Per item, never per file object: an item left out takes its image with it.
     for (const object of entry.objects.filter((candidate) => candidate.kind === "item")) {
       if (deletions.has(object.item)) {
         deleted += 1;
+        continue;
+      }
+      // Deleted after the snapshot: never fetched, and given a tombstone when loaded.
+      if (!named.items.has(`${entry.user} ${object.item}`)) {
+        gone.push(object.item);
         continue;
       }
       const itemBlocks = await readRows(entry, object, ITEM_OBJECT_TABLES, (found) => {
@@ -837,7 +957,7 @@ export async function prepare({ reader, identities, snapshot, mainKeys }) {
       const file = entry.objects.find((candidate) => candidate.kind === "file" && candidate.item === object.item) ?? null;
       items.push({ id: object.item, blocks: itemBlocks, file, filePath });
     }
-    accounts.push({ user: entry.user, name: accountObject.name, blocks, items, deleted });
+    accounts.push({ user: entry.user, name: accountObject.name, blocks, items, deleted, gone });
   }
 
   // The main-key check, second half: every restored account key unwraps.
@@ -856,7 +976,7 @@ export async function prepare({ reader, identities, snapshot, mainKeys }) {
     const broken = brokenRule(account);
     if (broken) throw new Refused("snapshot_rejected", `snapshot_rejected: ${broken.table}, rule "${broken.rule}", in object ${account.name}. Nothing was loaded.`);
   }
-  return { accounts, bad };
+  return { accounts, bad, accountsGone, goneAt: (deletionsFrom ?? snapshot).createdAt };
 }
 
 // ---------------------------------------------------------------------------
@@ -889,17 +1009,18 @@ export function openTarget(address, caText) {
   });
 }
 
-/** The target through postgres.js: step 1's checks, then steps 4 and 5. */
+/** The target through postgres.js: step 2's checks, its columns against the rows, then steps 6 and 7. */
 export function postgresTarget(address, caText) {
   const sql = openTarget(address, caText);
   return {
     check: (snapshot) => checkTarget(sql, snapshot),
+    fits: async (prepared, columns) => checkColumns(prepared, columns),
     load: (prepared, columns) => loadRows(sql, prepared, columns),
     end: () => sql.end({ timeout: 5 }),
   };
 }
 
-/** Step 1's checks on the target, and the columns it has. */
+/** Step 2's checks on the target, and the columns it has. */
 export async function checkTarget(sql, snapshot) {
   const [{ users }] = await sql`select count(*)::int as users from auth.users`;
   const [{ items }] = await sql`select count(*)::int as items from public.items`;
@@ -996,8 +1117,8 @@ export function loadRefusal(error, table) {
   return new Refused("snapshot_rejected", `snapshot_rejected: ${table}, ${broken}. The load was rolled back, so nothing was loaded.`);
 }
 
-/** Steps 5 and 6. */
-export async function loadRows(sql, prepared, columns) {
+/** Every column the rows name is one the target has, or `columns_differ` before anything is loaded. */
+export function checkColumns(prepared, columns) {
   for (const account of prepared.accounts) {
     for (const block of [...account.blocks, ...account.items.flatMap((item) => item.blocks)]) {
       const has = columns.get(block.table) ?? [];
@@ -1005,6 +1126,11 @@ export async function loadRows(sql, prepared, columns) {
       if (missing) throw new Refused("columns_differ", `The target's ${block.table} has no column ${missing}. Nothing was loaded.`);
     }
   }
+}
+
+/** Steps 6 and 7. */
+export async function loadRows(sql, prepared, columns) {
+  checkColumns(prepared, columns);
   await sql.begin(async (tx) => {
     // Triggers and foreign keys off, as pg_dump's data does: rows go in as
     // they were, in any order.
@@ -1019,6 +1145,19 @@ export async function loadRows(sql, prepared, columns) {
           throw loadRefusal(error, block.table) ?? error;
         }
         loaded.add(block.table);
+      }
+      // Deleted after the snapshot (decision 196): a tombstone each, at the
+      // time of the snapshot deletions were taken from, by which they were
+      // gone, so a replayed save can't bring them back (threat 115).
+      if (account.gone?.length > 0) {
+        try {
+          await tx`
+            insert into public.item_deletions (item_id, user_id, deleted_at)
+            select gone.item_id, ${account.user}::uuid, ${prepared.goneAt}::timestamptz from unnest(${account.gone}::uuid[]) as gone(item_id)`;
+        } catch (error) {
+          throw loadRefusal(error, "public.item_deletions") ?? error;
+        }
+        loaded.add("public.item_deletions");
       }
     }
     // Off for the load, so checked here, before it commits.
@@ -1088,6 +1227,31 @@ function checkApi(value) {
   }
   if (url.protocol !== "https:" && !(url.protocol === "http:" && LOOPBACK.has(url.hostname))) throw new Refused("usage", "--api must be https, or http on this computer.");
   return url.origin;
+}
+
+/** Versions of a snapshot's name that failed their checks, which a restore does not use. */
+const warning = (stamp, failed) =>
+  [
+    `Warning: other versions of snapshot ${stamp} did not pass their checks, and are not used:`,
+    ...failed.map(failedLine),
+    'Someone else may have uploaded them with the writer key: replace it (README, "Replacing a backup key").',
+  ].join("\n");
+
+const plural = (count, noun) => `${count} ${noun}${count === 1 ? "" : "s"}`;
+
+/**
+ * The counts line: what was loaded, or with --check would be, against the
+ * snapshot. `named` adds what the snapshot deletions were taken from left
+ * out, when it is another snapshot or --deletions-from was given.
+ */
+function countsLine(verb, prepared, snapshot, named) {
+  const sum = (count) => prepared.accounts.reduce((total, account) => total + count(account), 0);
+  const items = sum((account) => account.items.length);
+  const deleted = sum((account) => account.deleted);
+  const loaded = `${verb} ${prepared.accounts.length} of ${snapshot.counts.accounts} accounts and ${items} of ${snapshot.counts.items} items`;
+  if (!named) return `${loaded} (${deleted} left out as deleted).`;
+  const gone = sum((account) => account.gone.length);
+  return `${loaded} (${deleted} left out as deleted before the snapshot; ${plural(prepared.accountsGone, "account")} and ${plural(gone, "item")} left out as deleted after it).`;
 }
 
 async function askHidden(question) {
@@ -1166,27 +1330,29 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     const mainKeys = readMainKeys(options.mainKeys.map((file) => readFileSync(file, "utf8")));
     const identities = await readAgeIdentities(readFileSync(options.ageKey), askPassphrase);
 
-    const { stamp, snapshot, failed } = await openSnapshot({ reader, identities, mainKeys, at: options.at, limits });
+    const { stamp, snapshot, failed, snapshots } = await openSnapshot({ reader, identities, mainKeys, at: options.at, limits });
     log(`Snapshot ${stamp}, made ${snapshot.createdAt}, at migration ${snapshot.migration}, its proof checked: accounts ${snapshot.counts.accounts}, items ${snapshot.counts.items}, images ${snapshot.counts.files}.`);
-    if (failed.length > 0) {
-      log(
-        [
-          `Warning: other versions of snapshot ${stamp} did not pass their checks, and are not used:`,
-          ...failed.map(failedLine),
-          'Someone else may have uploaded them with the writer key: replace it (README, "Replacing a backup key").',
-        ].join("\n"),
-      );
-    }
+    if (failed.length > 0) log(warning(stamp, failed));
+    const deletionsFrom = await openDeletions({ reader, identities, mainKeys, snapshots, restored: { stamp, snapshot }, from: options.deletionsFrom, limits });
+    // Said whenever it can change what is loaded: from a later snapshot, or the one the owner named.
+    const named = deletionsFrom.stamp !== stamp || options.deletionsFrom !== undefined;
+    if (named) log(`Deletions taken from snapshot ${deletionsFrom.stamp}.`);
+    if (deletionsFrom.failed.length > 0) log(warning(deletionsFrom.stamp, deletionsFrom.failed));
     opened = target(options.db, options.dbCa ? readFileSync(options.dbCa, "utf8") : null);
     const columns = await opened.check(snapshot);
 
-    const prepared = await prepare({ reader, identities, snapshot, mainKeys });
+    const prepared = await prepare({ reader, identities, snapshot, mainKeys, deletionsFrom });
     log("Main-key check passed. Row checks passed.");
+    await opened.fits(prepared, columns);
+    if (options.check) {
+      log(countsLine("Would load", prepared, snapshot, named));
+      if (prepared.bad.length > 0) log(`Missing or bad objects (${prepared.bad.length}):\n${prepared.bad.join("\n")}`);
+      log("Check only: nothing was loaded, and the images were not checked.");
+      return prepared.bad.length > 0 ? 2 : 0;
+    }
     loading = true;
     const after = await opened.load(prepared, columns);
-    const items = prepared.accounts.reduce((sum, account) => sum + account.items.length, 0);
-    const deleted = prepared.accounts.reduce((sum, account) => sum + account.deleted, 0);
-    log(`Loaded ${prepared.accounts.length} of ${snapshot.counts.accounts} accounts and ${items} of ${snapshot.counts.items} items (${deleted} left out as deleted).`);
+    log(countsLine("Loaded", prepared, snapshot, named));
     log(`Capture tokens revoked: ${after.tokens}. Jobs put back in the queue: ${after.jobs}. Clean-ups put back: ${after.cleanups}.`);
 
     const images = await uploadImages({ reader, identities, prepared, upload: uploader(api, secretKey) });

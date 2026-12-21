@@ -495,6 +495,48 @@ describe("the README's upgrade note for USE-47", () => {
   });
 });
 
+// USE-178's migration changes what backup.accounts() answers, and the run
+// reads it with select *, so the app on main works with either version. It is
+// merged first and pushed from main, as USE-99's is: never from a branch.
+describe("the README's upgrade note for USE-178", () => {
+  const heading = "### USE-178: a restore keeps what was deleted before the last backup run";
+  const migration = "20261222100000_backup_due_after_deletion.sql";
+  const note = section(heading);
+  const text = note.join("\n");
+
+  it("names only its own migration, which this checkout holds", () => {
+    const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])];
+    expect(named).toEqual([migration]);
+    expect(readdirSync(path.join(root, "supabase", "migrations"))).toContain(migration);
+  });
+
+  it("says the push lists its own migration alone, and to answer no to any other", () => {
+    expect(text).toContain(`should list exactly one migration to apply, \`${migration}\`. Then answer yes.`);
+    expect(text).toContain("If it lists any other migration, answer no.");
+  });
+
+  it("merges first, then pushes once from an up-to-date main, never from a branch", () => {
+    expect(text).toContain("**Merge first, then push from `main`.**");
+    const lines = shellBlocks(note).flat();
+    expect(lines).toEqual(["git fetch origin && git switch main && git pull --ff-only && pnpm install", "pnpm exec supabase db push --remote"]);
+    expect(text).not.toMatch(/origin\/use-\d+/);
+  });
+
+  it("tells the owner to run nothing the CLI suggests when the checkout lacks a migration the hosted project has", () => {
+    expect(text).toContain("Remote migration versions not found in local migrations directory");
+    expect(text).toContain("run none of the commands it suggests");
+    expect(text).toContain("supabase migration repair");
+    expect(text).toContain("never add `--include-all`");
+  });
+
+  it("checks it took by the column the migration adds to backup.accounts()", () => {
+    const sql = readFileSync(path.join(root, "supabase", "migrations", migration), "utf8");
+    expect(sql).toContain("returns table (user_id uuid, departed boolean, checked_at timestamptz, deleted_at timestamptz)");
+    expect(text).toContain("select 'deleted_at' = any (proargnames) as applied from pg_proc where oid = 'backup.accounts()'::regprocedure;");
+    expect(text).toContain("gives `true`.");
+  });
+});
+
 describe("the README's upgrade notes, for an older copy", () => {
   it("open with how to catch up: oldest first, reading each note before pushing", () => {
     const intro = section("## Upgrade notes").join("\n").split("\n### ")[0];

@@ -3,7 +3,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 
-import { ACCOUNT_TABLES, type CopyBlock, EXCLUDED_TABLES, ITEM_TABLES, openBackupDatabase, type BackupDatabase } from "@/lib/worker/backup/dump";
+import { accountStates, ACCOUNT_TABLES, type CopyBlock, EXCLUDED_TABLES, ITEM_TABLES, openBackupDatabase, type BackupDatabase } from "@/lib/worker/backup/dump";
 import { payloadText } from "@/lib/worker/backup/objects";
 
 import { ACCOUNT_OBJECT_TABLES, brokenRule, ITEM_OBJECT_TABLES, loadRows, parsePayload } from "../../scripts/backup-restore.mjs";
@@ -276,10 +276,69 @@ describe("as the backup role", () => {
 
   it("lists every account, with when a run last finished it", async () => {
     const accounts = await reader!.accounts();
-    expect(accounts).toContainEqual({ userId: a!.id, departed: false, checkedAt: null });
-    expect(accounts).toContainEqual({ userId: b!.id, departed: false, checkedAt: null });
+    expect(accounts).toContainEqual({ userId: a!.id, departed: false, checkedAt: null, deletedAt: null });
+    expect(accounts).toContainEqual({ userId: b!.id, departed: false, checkedAt: null, deletedAt: null });
     const [{ users }] = await sql`select count(*)::int as users from auth.users`;
     expect(accounts.filter((account) => !account.departed)).toHaveLength(users);
+  });
+
+  it("lists, with each live account, when one of its own items was last deleted (USE-178, cross-account)", async () => {
+    const deletionOf = async (user: TestUser) => (await reader!.accounts()).find((account) => account.userId === user.id)!.deletedAt;
+    const ids = [randomUUID(), randomUUID(), randomUUID()];
+    try {
+      await sql`insert into public.item_deletions (item_id, user_id, deleted_at)
+                values (${ids[0]}, ${a!.id}, '2026-12-18 01:00:00+00'), (${ids[1]}, ${a!.id}, '2026-12-18 05:00:00+00')`;
+      expect(await deletionOf(a!)).toBe(Date.parse("2026-12-18T05:00:00Z"));
+      expect(await deletionOf(b!)).toBeNull();
+
+      // A later deletion of B's changes B's only.
+      await sql`insert into public.item_deletions (item_id, user_id, deleted_at) values (${ids[2]}, ${b!.id}, '2026-12-18 09:00:00+00')`;
+      expect(await deletionOf(a!)).toBe(Date.parse("2026-12-18T05:00:00Z"));
+      expect(await deletionOf(b!)).toBe(Date.parse("2026-12-18T09:00:00Z"));
+    } finally {
+      await sql`delete from public.item_deletions where item_id = any (${ids}::uuid[])`;
+    }
+    expect(await deletionOf(a!)).toBeNull();
+  });
+
+  it("reads the account list from before USE-178's migration too, as no deletion, so the run works until the owner pushes it", async () => {
+    const rollback = new Error("rollback");
+    let compared = false;
+    await expect(
+      sql.begin(async (tx) => {
+        const after = accountStates(await tx`select * from backup.accounts()`);
+        // The function as 20261220100000_backups.sql made it.
+        await tx`drop function backup.accounts()`;
+        await tx`
+          create function backup.accounts()
+          returns table (user_id uuid, departed boolean, checked_at timestamptz)
+          language sql stable security definer set search_path = ''
+          as $$
+            select a.user_id, a.departed, a.checked_at
+              from (
+                select u.id as user_id, false as departed, b.checked_at
+                  from auth.users u
+                  left join private.backup_objects b on b.user_id = u.id and b.kind = 'account'
+                union all
+                select o.user_id, true, null::timestamptz
+                  from private.backup_objects o
+                 where not exists (select 1 from auth.users u where u.id = o.user_id)
+                 group by o.user_id
+              ) a
+             order by a.departed desc, a.checked_at nulls first, a.user_id
+          $$`;
+        const rows = await tx`select * from backup.accounts()`;
+        expect(Object.keys(rows[0]).sort()).toEqual(["checked_at", "departed", "user_id"]);
+        expect(accountStates(rows)).toEqual(after.map((account) => ({ ...account, deletedAt: null })));
+        expect(after.length).toBeGreaterThan(1);
+        compared = true;
+        throw rollback;
+      }),
+    ).rejects.toBe(rollback);
+    expect(compared).toBe(true);
+    // Rolled back: the function has its four columns again.
+    const [{ result }] = await sql`select pg_get_function_result('backup.accounts()'::regprocedure) as result`;
+    expect(result).toBe("TABLE(user_id uuid, departed boolean, checked_at timestamp with time zone, deleted_at timestamp with time zone)");
   });
 
   it("reads one account's rows only, with no code or link that worked and only its verified authenticator", async () => {
@@ -423,7 +482,7 @@ describe("as the backup role", () => {
     expect(await record(gone.id, kept, [], true)).toBeNull();
     await deleteAccount(gone.id);
 
-    expect(await reader!.accounts()).toContainEqual({ userId: gone.id, departed: true, checkedAt: null });
+    expect(await reader!.accounts()).toContainEqual({ userId: gone.id, departed: true, checkedAt: null, deletedAt: null });
     // The record outlives the account, as it was.
     expect((await rowsOf(gone.id)).map((row) => row.name).sort()).toEqual(kept.map((row) => row.name).sort());
     // Nothing of it is read: the account is gone.
@@ -517,6 +576,63 @@ describe("as the backup role", () => {
     // Rolled back: the account is as it was.
     expect((await sql`select count(*)::int as n from public.capture_tokens where user_id = ${a!.id} and revoked_at is null`)[0].n).toBeGreaterThan(0);
     expect((await sql`select count(*)::int as n from auth.mfa_factors where user_id = ${a!.id}`)[0].n).toBe(2);
+  });
+
+  it("adds a tombstone for an item left out as deleted after the snapshot, so a save with its id is refused (USE-178, threat 115)", async () => {
+    const prepared = await prepare(a!);
+    const account = prepared.accounts[0];
+    const gone = a!.itemId;
+    const goneAt = "2026-12-18T07:20:00.000Z";
+    const kept = account.items.filter((item) => item.id !== gone);
+    expect(kept.length).toBe(account.items.length - 1);
+    // As the tool prepares it when the later snapshot no longer names the item.
+    const leftOut = { ...prepared, accounts: [{ ...account, items: kept, deleted: 0, gone: [gone] }], accountsGone: 0, goneAt };
+
+    const rollback = new Error("rollback");
+    let checked = false;
+    await expect(
+      sql.begin(async (tx) => {
+        const [{ row }] = await tx`select to_jsonb(i) as row from public.items i where i.id = ${gone}`;
+        await remove(tx, a!.id);
+        await loadRows(within(tx), leftOut, await columnsOf(tx));
+
+        expect((await tx`select user_id, deleted_at from public.item_deletions where item_id = ${gone}`).map((found) => ({ ...found }))).toEqual([{ user_id: a!.id, deleted_at: new Date(goneAt) }]);
+        expect((await tx`select id from public.items where user_id = ${a!.id} order by id`).map((found) => found.id)).toEqual(kept.map((item) => item.id).sort());
+
+        // The load's triggers were off for its transaction; on again, as after it commits, the item can't come back.
+        await tx`set local session_replication_role = origin`;
+        const columns = (await columnsOf(tx)).get("public.items")!.map((column) => `"${column}"`).join(", ");
+        const again = (inner: postgres.TransactionSql) => inner.unsafe(`insert into public.items (${columns}) select ${columns} from jsonb_populate_record(null::public.items, $1::jsonb)`, [row]);
+        await expect(tx.savepoint(again)).rejects.toMatchObject({ code: "23505", message: "this item id cannot be used" });
+        // A positive case: without the tombstone the same row goes in.
+        await tx`delete from public.item_deletions where item_id = ${gone}`;
+        await tx.savepoint(again);
+        expect((await tx`select count(*)::int as n from public.items where id = ${gone}`)[0].n).toBe(1);
+        checked = true;
+        throw rollback;
+      }),
+    ).rejects.toBe(rollback);
+    expect(checked).toBe(true);
+    expect((await sql`select count(*)::int as n from public.item_deletions where item_id = ${gone}`)[0].n).toBe(0);
+  });
+
+  it("rolls the whole load back, naming the key, when a tombstone it adds names no account it loaded (USE-178)", async () => {
+    const stray = { accounts: [{ user: randomUUID(), name: "o/made-up", blocks: [], items: [], deleted: 0, gone: [randomUUID()] }], bad: [], accountsGone: 0, goneAt: "2026-12-18T07:20:00.000Z" };
+
+    const rollback = new Error("rollback");
+    let checked = false;
+    await expect(
+      sql.begin(async (tx) => {
+        await expect(loadRows(within(tx), stray, await columnsOf(tx))).rejects.toMatchObject({
+          code: "snapshot_rejected",
+          message: "snapshot_rejected: public.item_deletions, foreign key item_deletions_user_id_fkey: a row points at no row. The load was rolled back, so nothing was loaded.",
+        });
+        expect((await tx`select count(*)::int as n from public.item_deletions where user_id = ${stray.accounts[0].user}`)[0].n).toBe(0);
+        checked = true;
+        throw rollback;
+      }),
+    ).rejects.toBe(rollback);
+    expect(checked).toBe(true);
   });
 
   it("rolls the whole load back, naming the key, when a row points at another account's item (decision 163)", async () => {

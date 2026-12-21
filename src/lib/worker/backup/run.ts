@@ -13,13 +13,16 @@ import { runsAlarms, type RunsAlarm } from "./runs-check";
 import { OBJECT_PREFIX, SNAPSHOT_PREFIX, StoreError, type BackupStore, type StoredVersion } from "./store";
 
 // One backup run (USE-47, decisions 151 to 157 and 162). The schedule calls
-// it every 6 hours; each account is backed up once a day, and the later runs
-// finish what a run left. The main key comes first: it proves each snapshot,
-// so without it no account is read (`config_error`, `content_key`).
+// it every 6 hours; each account is backed up once a day, and at the next run
+// after one of its items is deleted (USE-178, decision 196), and the later
+// runs finish what a run left. The main key comes first: it proves each
+// snapshot, so without it no account is read (`config_error`,
+// `content_key`).
 //
 //  1. Accounts that are gone (departed) first: each of their names is
 //     hidden, which starts B2's 30-day removal, and then forgotten.
-//  2. Live accounts last finished 20 hours ago or more, oldest first. For
+//  2. Live accounts last finished 20 hours ago or more, or with an item
+//     deleted since a little before that (accountDue), oldest first. For
 //     each, the database says which objects changed since they were stored
 //     (fingerprints), and only those are read, encrypted and uploaded as a
 //     new version of their name. A deleted item's names are hidden. Images
@@ -96,6 +99,13 @@ export type BackupLimits = {
   hardStopMs: number;
   /** An account is due again this long after a run finished it. */
   dueAfterMs: number;
+  /**
+   * An account is also due when one of its items was deleted after this long
+   * before a run last finished it: Vercel's 300 seconds, so a deletion made
+   * while a run was copying the account still counts, and at worst the
+   * account is copied once more (USE-178).
+   */
+  deletionOverlapMs: number;
   /** Image bytes one run may read. */
   fileBytesPerRun: number;
   /** Image copies wait at this share of the free egress, with the share for everything else added. */
@@ -126,6 +136,7 @@ export const BACKUP_LIMITS: BackupLimits = {
   snapshotUntilMs: 245_000,
   hardStopMs: 270_000,
   dueAfterMs: 20 * 60 * 60 * 1000,
+  deletionOverlapMs: 300_000,
   fileBytesPerRun: 300_000_000,
   egressStopPercent: 90,
   concurrency: 4,
@@ -186,6 +197,19 @@ async function eachLimited<T>(entries: readonly T[], limit: number, work: (entry
 
 /** The main key's settings, as a `config_error` names them. */
 const MAIN_KEY_SETTING = "content_key";
+
+/**
+ * Whether a live account is due: never finished, finished `dueAfterMs` ago or
+ * more, or with an item deleted after `deletionOverlapMs` before a run last
+ * finished it (USE-178), so the next snapshot no longer names that item. The
+ * two times of the last rule are both the database's. While the database
+ * still has the account list from before USE-178's migration, `deletedAt` is
+ * null and the rule is the one before it.
+ */
+export function accountDue(account: AccountState, now: number, limits: Pick<BackupLimits, "dueAfterMs" | "deletionOverlapMs">): boolean {
+  if (account.checkedAt === null || now - account.checkedAt >= limits.dueAfterMs) return true;
+  return account.deletedAt !== null && account.deletedAt > account.checkedAt - limits.deletionOverlapMs;
+}
 
 export async function runBackup(deps: BackupDeps, limits: BackupLimits = BACKUP_LIMITS): Promise<BackupResult> {
   const startedAt = deps.startedAt ?? deps.now();
@@ -498,7 +522,7 @@ export async function runBackup(deps: BackupDeps, limits: BackupLimits = BACKUP_
       const departed = accounts.filter((account) => account.departed);
       const live = accounts.filter((account) => !account.departed);
       const now = deps.now();
-      const due = live.filter((account) => account.checkedAt === null || now - account.checkedAt >= limits.dueAfterMs);
+      const due = live.filter((account) => accountDue(account, now, limits));
 
       // The newest snapshot: one is due when an account was finished after it.
       const snapshots = await store((within) => deps.store.list(SNAPSHOT_PREFIX, within));
