@@ -31,7 +31,7 @@ export type FailView = {
   /** "Try again": only for a failure another try can get past, and only while the share is still held. */
   retry: boolean;
   action: "home" | "sign_in" | "reload";
-  /** Whether the "What you shared" block is drawn. */
+  /** Whether the "What was shared" block is drawn. */
   showShared: boolean;
 };
 

@@ -682,7 +682,7 @@ At its own address, suggested `/sign-in/create`, inside the sign-in layout. It i
 | Element | Measurement and style | Text |
 | -- | -- | -- |
 | Heading, the `h1` | 40px below the tagline. `heading` | Create an account |
-| Share line, only when `next` is the share page | 8px below the heading. `body-sm`, `muted` | Create an account to save what you shared. Nothing is saved until you do. |
+| Share line, only when `next` is the share page | 8px below the heading. `body-sm`, `muted` | Create an account to see what was shared. Nothing is saved until you choose Save. |
 | Email field | 24px below the heading or the share line. The Text field, as on sign-in | Label "Email". Placeholder "name@example.com". Helper "We'll email you a 10-digit code. There is no password." |
 | Agreement | 20px below the field's helper (or its error). The **Checkbox** (section 3) | I'm 18 or over, I agree to the terms of use, and I've read the privacy policy. |
 | Checkbox error, when it shows | 8px below the checkbox row. The Text field's error line: 16px error icon, `label`, `danger` | To create an account, select this box. |
@@ -2178,7 +2178,7 @@ One page, phone first. It is a page of the signed-in app, so it uses the app's t
 | Heading | 8px below. `heading` (Newsreader 22px, 500), `foreground`. The page's `h1` |
 | Paragraph | 12px below, only in states that have one. `body-sm`, `muted` |
 | Item block (saved) | 24px below. Hairline, one item row, hairline. The row is home's item row, with no side padding |
-| "What you shared" block (the states that list it) | 24px below. Hairline, section label "What you shared" in `caps` `muted`, 8px, the content, hairline. A link or text: the plain text, `body-sm` `foreground`, wrapping anywhere, at most 6 lines then an ellipsis. An image: a 56px preview (the phone's own copy, never fetched) with "1 image" beside it, 12px gap |
+| "What was shared" block (the states that list it) | 24px below. Hairline, section label "What was shared" in `caps` `muted`, 8px, the content, hairline. A link or text: the plain text, `body-sm` `foreground`, wrapping anywhere, at most 6 lines then an ellipsis. An image: a 56px preview (the phone's own copy, never fetched) with "1 image" beside it, 12px gap |
 | Privacy line (saved) | 16px below the item block. 16px icon, 8px gap, `meta` `muted` |
 | Primary button | 24px below. Full width, only in states that offer one |
 | Outlined button | 12px below the primary, or 32px below the privacy line. Full width, 48px |
@@ -2190,21 +2190,21 @@ There is no Save button, no search box and no list. The page never moves on its 
 
 | State | Status line (icon, words, colour) | Heading | Paragraph | Block | Buttons |
 |---|---|---|---|---|---|
-| Saving | spinner, "Saving…", `foreground` | Saving to Tuckaway | Image only: "Made smaller and location removed before upload." | What you shared | None |
+| Saving | spinner, "Saving…", `foreground` | Saving to Tuckaway | Image only: "Made smaller and location removed before upload." | What was shared | None |
 | Saved | check-circle, "Saved", `foreground`. Stitch: Share - Saved, link | Saved to Tuckaway | None | The item row, with its status: pending ("Reading this page…") or ready with "Not analyzed" | Outlined "Go to your items" |
-| Not saved, offline | error, "Not saved", `danger`. Stitch: Share - Not saved, offline | This wasn't saved | Your phone is offline. Connect to the internet, then tap Try again. | What you shared | Primary "Try again", outlined "Go to your items" |
-| Not saved, no answer | error, "Not saved", `danger` | This wasn't saved | Tuckaway couldn't be reached. Check your connection and try again. | What you shared | Primary "Try again", outlined "Go to your items" |
-| Not saved, server error (5xx) | error, "Not saved", `danger` | This wasn't saved | Something went wrong on our side. Try again. | What you shared | Primary "Try again", outlined "Go to your items" |
-| Not saved, refused for now (409, or a 429 without a code that [Limits](#limits-use-100-use-101-use-102-use-116) covers) | error, "Not saved", `danger` | This wasn't saved | Tuckaway couldn't save it just now. Try again. | What you shared | Primary "Try again", outlined "Go to your items" |
-| Not saved, refused (other 4xx) | error, "Not saved", `danger` | This can't be saved | Tuckaway refused it, and trying again won't help. | What you shared | Outlined "Go to your items" only |
-| Too large, image | error, "Not saved", `danger` | This image is too large | Nothing was saved. Images can be up to 4 MB after they are made smaller, and this one can't be made small enough on this phone. | What you shared | Outlined "Go to your items" only |
-| Too long, text | error, "Not saved", `danger` | This is too long to save | Nothing was saved. A note can be up to 10,000 characters and a link up to 2,048. | What you shared (first 6 lines) | Outlined "Go to your items" only |
+| Not saved, offline | error, "Not saved", `danger`. Stitch: Share - Not saved, offline | This wasn't saved | Your phone is offline. Connect to the internet, then tap Try again. | What was shared | Primary "Try again", outlined "Go to your items" |
+| Not saved, no answer | error, "Not saved", `danger` | This wasn't saved | Tuckaway couldn't be reached. Check your connection and try again. | What was shared | Primary "Try again", outlined "Go to your items" |
+| Not saved, server error (5xx) | error, "Not saved", `danger` | This wasn't saved | Something went wrong on our side. Try again. | What was shared | Primary "Try again", outlined "Go to your items" |
+| Not saved, refused for now (409, or a 429 without a code that [Limits](#limits-use-100-use-101-use-102-use-116) covers) | error, "Not saved", `danger` | This wasn't saved | Tuckaway couldn't save it just now. Try again. | What was shared | Primary "Try again", outlined "Go to your items" |
+| Not saved, refused (other 4xx) | error, "Not saved", `danger` | This can't be saved | Tuckaway refused it, and trying again won't help. | What was shared | Outlined "Go to your items" only |
+| Too large, image | error, "Not saved", `danger` | This image is too large | Nothing was saved. Images can be up to 4 MB after they are made smaller, and this one can't be made small enough on this phone. | What was shared | Outlined "Go to your items" only |
+| Too long, text | error, "Not saved", `danger` | This is too long to save | Nothing was saved. A note can be up to 10,000 characters and a link up to 2,048. | What was shared (first 6 lines) | Outlined "Go to your items" only |
 | Wrong type | error, "Not saved", `danger` | This can't be saved | Tuckaway saves links, text and images in JPEG, PNG or WebP. What was shared is none of these, so nothing was saved. | None | Outlined "Go to your items" only |
 | Several images | error, "Not saved", `danger` | One image at a time | Nothing was saved. Share each image on its own. | "3 images" with the first preview | Outlined "Go to your items" only |
 | Nothing came through | error, "Not saved", `danger` | Nothing to save | The other app didn't send anything Tuckaway can save. Try sharing it again. | None | Outlined "Go to your items" only |
-| Check before saving | share icon, "Not saved yet", `foreground` | Save this to Tuckaway? | Check that this is what you meant to save. Nothing is saved until you choose Save. | What you shared, then the "before" privacy line | Primary "Save", outlined "Discard" |
+| Check before saving | share icon, "Not saved yet", `foreground` | Save this to Tuckaway? | Nothing is saved until you choose Save. If you didn't share this, choose Discard. | What was shared, then the "before" privacy line | Primary "Save", outlined "Discard" |
 | Discarded | None | Discarded | Nothing was saved. | None | Outlined "Go to your items" |
-| Signed out during the save | padlock, "Not saved", `foreground`. Stitch: Share - Signed out shows the layout; the words are these | This wasn't saved | You've been signed out. Sign in again, then check it before saving. | What you shared | Primary "Sign in again" |
+| Signed out during the save | padlock, "Not saved", `foreground`. Stitch: Share - Signed out shows the layout; the words are these | This wasn't saved | You've been signed out. Sign in again, then check it before saving. | What was shared | Primary "Sign in again" |
 | Signed in to another account meanwhile | error, "Not saved", `danger` | This wasn't saved | You're signed in to a different account now. Reload, then check it before saving. | None | Primary "Reload" |
 | The share has expired or was handled already | error, "Not saved", `danger` | Nothing to save | This share has expired or was already handled. If you still want it, share it again from the other app. | None | Outlined "Go to your items" |
 | Tuckaway wasn't ready (the share never reached the page) | error, "Not saved", `danger` | This wasn't saved | Tuckaway wasn't ready to receive it. Open Tuckaway once from your home screen, then share it again. | None | Outlined "Go to your items" |
@@ -2213,7 +2213,7 @@ There is no Save button, no search box and no list. The page never moves on its 
 - **Which "Not saved" shows** follows the add sheet's rules (Home, "Which error shows"), with offline told apart by the browser's own offline signal before the request is sent.
 - **"Try again"** repeats the same save with the same id, so it can never make two items. It shows only while the shared content is still held on the phone. If it is gone, the state shows without it and the paragraph ends "Share it again from the other app." instead of its last sentence.
 - **When the page saves without asking, and when it asks.** In the installed app on an Android phone, straight after a share from the share sheet, it saves at once: Saving, then Saved. Anywhere else it shows "Check before saving": in a browser tab, in an installed window on a computer, after a sign-in, after "Try again" on the worker's offline page, after a reload, and when another website opened the page. The rule is the architect's (USE-212, decision 187, threats 98 and 194). It replaces the rule of 6 December 2026 (USE-22). Asking before every share would make capture three taps.
-- **Check before saving.** "What you shared" shows a link as its host in `label` weight 500, `foreground`, with the full address below it in `meta` `muted`, wrapping anywhere, at most 6 lines; a note as its text; a picture as a preview on `sunken`, full width, at most 240px tall, never cropped. Below the block, 16px, the "before" privacy line (see below). "Save" goes to Saving. "Discard" deletes the held share and shows Discarded. Leaving the page without choosing saves nothing.
+- **Check before saving.** "What was shared" shows a link as its host in `label` weight 500, `foreground`, with the full address below it in `meta` `muted`, wrapping anywhere, at most 6 lines; a note as its text; a picture as a preview on `sunken`, full width, at most 240px tall, never cropped. Below the block, 16px, the "before" privacy line (see below). "Save" goes to Saving. "Discard" deletes the held share and shows Discarded. Leaving the page without choosing saves nothing. Every word on this screen is true whether or not the person shared anything: another website can open it with its own content, and the page can't tell that from a real share (threat 271, USE-213). Nothing on it, in the label above what was shared, or in the share line on the sign-in pages says the person shared something.
 - **Signed out on arrival.** The page is never drawn: the app sends the person to sign-in, which shows one more line (below). After signing in they come back to this page, which then asks first, by the rule above. Nothing is saved to any account before that. What was shared is never put into an address; only the share's id travels through sign-in.
 - **The worker's offline page.** When the phone is offline the page above cannot load at all, so the service worker answers with a page of its own. It is the "Not saved, offline" state, drawn without the app: same layout, the wordmark as plain text, no icons (the status line is the words "Not saved" alone, in `danger`, which is still words and not colour alone), no web fonts (Georgia for the heading, the system sans for the rest), the colour tokens in its one style block for both themes. Its one action is "Try again", a link styled as the primary button, which loads the same share again. No "Go to your items", because home cannot load offline either.
 - **Too large.** A file the phone cannot decode because of its size, or one still over 4 MB after shrinking (10 MB before USE-101; the number follows `MAX_FILE_BYTES`, the owner's decision 116 of 9 December 2026). Shared screenshots are far below either limit.
@@ -2240,11 +2240,11 @@ Before saving, in "Check before saving", the line is in the future: setting off,
 |---|---|
 | Browser tab title | Save · Tuckaway (never anything shared) |
 | Status words | Saving… / Saved / Not saved |
-| Headings | Saving to Tuckaway / Saved to Tuckaway / This wasn't saved / This can't be saved / This image is too large / This is too long to save / One image at a time / Nothing to save / Sign in to save this |
-| Block label | What you shared |
+| Headings | Saving to Tuckaway / Saved to Tuckaway / This wasn't saved / This can't be saved / This image is too large / This is too long to save / One image at a time / Nothing to save |
+| Block label | What was shared |
 | Image line | 1 image / 3 images |
 | Buttons | Try again / Go to your items / Save / Discard / Sign in again / Reload |
-| Sign-in page, when it was reached from a share | One more line, 8px below the heading "Sign in", `body-sm` `muted`: "Sign in to save what you shared. Nothing is saved until you do." |
+| Sign-in page, when it was reached from a share | One more line, 8px below the heading "Sign in", `body-sm` `muted`: "Sign in to see what was shared. Nothing is saved until you choose Save." |
 | Button while trying | The page returns to "Saving"; the button is gone while it saves |
 
 All paragraphs are in the States table, word for word.
@@ -2264,7 +2264,7 @@ All paragraphs are in the States table, word for word.
 
 - **Phone.** As above. Buttons sit in the page flow, not pinned to the bottom, so the keyboard and the system bars never cover them.
 - **Desktop.** The page is reached mostly by a share on Android, but it must still work in a desktop browser: from 768px it sits in home's 640px centred column, its content flush with the column edges and the wordmark, as on the item and not-found pages. Buttons stay full width of the column.
-- **320px wide.** Nothing scrolls sideways. A 2,048-character address with no spaces wraps anywhere in "What you shared" and stops at 6 lines.
+- **320px wide.** Nothing scrolls sideways. A 2,048-character address with no spaces wraps anywhere in "What was shared" and stops at 6 lines.
 - **200% text.** Status line, heading and paragraph wrap; the status icon stays 20px and aligns with the first line. Buttons grow taller with their labels. The row's thumbnail and preview stay 56px. The privacy line wraps under its icon's indent.
 - **Dark theme.** Tokens only; nothing special.
 
@@ -2348,7 +2348,7 @@ For either: the motif sits inside the centre 80% circle of the maskable icon (ra
 - **The privacy line under a saved item** follows the server's reply: "Not analyzed, as set in Settings" when the reply says the item is not analyzed, otherwise the info line with both sentences. Until USE-25 it read only the first sentence, because "To stop this for new items, use Settings." would have pointed at a switch that did not exist; USE-25 put it back.
 - **A picture that cannot be used** (QA round 1): one that is not really a JPEG, PNG or WebP gets "Wrong type"; one too large to decode, such as 30,000 by 30,000 pixels, or that the phone otherwise cannot redraw, gets "Too large".
 - **"Several images"** shows "2 images" (the count) with no preview: the worker keeps no file of a refused share.
-- **The worker's offline page** has no "What you shared" block.
+- **The worker's offline page** has no "What was shared" block.
 - **The rest of the icon set (USE-43).** From the same artwork, by `scripts/make-icons.mjs`, until USE-73: the monochrome icon (512 px, the page alone in `#FAF7F2` on transparent, `purpose: "monochrome"`), the 180 px Apple touch icon (the full square, `src/app/apple-icon.png`) and the favicon (the full square at 16, 32 and 48 px, `src/app/favicon.ico`), which replaces the old one in the browser tab.
 - **"Discarded"** has no status line; its heading sits 56px below the top bar.
 
@@ -4769,7 +4769,7 @@ The sign-in page's layout: one column with 24px side margins, starting 96px from
 | Element | Measurement and style | Text |
 |---|---|---|
 | Heading, the `h1` | `heading` | Check your authenticator app |
-| Share line, only when `next` is the share page | 8px below the heading. `body-sm`, `muted` | Sign in to save what you shared. Nothing is saved until you do. |
+| Share line, only when `next` is the share page | 8px below the heading. `body-sm`, `muted` | Sign in to see what was shared. Nothing is saved until you choose Save. |
 | Paragraph | 16px below the heading, or below the share line. `body-sm`, `foreground` | Open the authenticator app on your phone and enter the 6-digit code it shows for Tuckaway. Do it within 15 minutes of using the code from your email. |
 | Address line | 8px below. The address in `body-sm` `muted`, 12px, then the text button, underlined, as "Change" is on the code step | {address}, then "Use a different account" |
 | Field | 16px below | Label "6-digit code"; the [app code field](#the-app-code-field) |
@@ -5699,7 +5699,7 @@ The designer's spec is the comment "Design: words for the cap states" on USE-100
 | Where | Exact words | Icon, colour | Follows | Assistive tech |
 | -- | -- | -- | -- | -- |
 | Add sheet, error slot above Save | Couldn't save: you've reached the daily limit of 50 new items. You can save again from 01:00 tomorrow. | pause-circle `pending`, text `label` `foreground` | `limit`, `resetsAt` | Read through the sheet's alert region, once |
-| Share page, a new state | Status "Not saved". Heading **Today's saving limit is reached**. Paragraph: Nothing was saved. You can save 50 new items a day. Share it again from 01:00 tomorrow. Block: What you shared. Button: outlined "Go to your items" only | pause-circle `pending` | `limit`, `resetsAt` | Alert, once, with the heading and the paragraph. Focus goes to the `h1` (the share page's rule) |
+| Share page, a new state | Status "Not saved". Heading **Today's saving limit is reached**. Paragraph: Nothing was saved. You can save 50 new items a day. Share it again from 01:00 tomorrow. Block: What was shared. Button: outlined "Go to your items" only | pause-circle `pending` | `limit`, `resetsAt` | Alert, once, with the heading and the paragraph. Focus goes to the `h1` (the share page's rule) |
 | Token reply `message` | This account has reached its daily limit of new items. Try again after the time in resetsAt. | | | |
 | Import | Section 4 | | | |
 
@@ -5710,7 +5710,7 @@ The designer's spec is the comment "Design: words for the cap states" on USE-100
 | Where | Exact words | Icon, colour | Follows | Assistive tech |
 | -- | -- | -- | -- | -- |
 | Add sheet | Couldn't save: your library has reached its limit of 500 items. Delete items you don't need to make room. | info, text `foreground` | `limit` | Alert region, once |
-| Share page | Status "Not saved". Heading **Your library is full**. Paragraph: Nothing was saved. Tuckaway holds up to 500 items for each account. Delete items you don't need, then share it again. Block: What you shared. Button: outlined "Go to your items" only | info, `foreground` | `limit` | Alert, once. Focus goes to the `h1` |
+| Share page | Status "Not saved". Heading **Your library is full**. Paragraph: Nothing was saved. Tuckaway holds up to 500 items for each account. Delete items you don't need, then share it again. Block: What was shared. Button: outlined "Go to your items" only | info, `foreground` | `limit` | Alert, once. Focus goes to the `h1` |
 | Token reply | This account has reached its limit of items. Delete items in Tuckaway to save more. | | | |
 
 * "Reached" stays true for an account that is already over the limit (owner answer 9). It never says "full at 500" when the account holds 612.
@@ -5724,7 +5724,7 @@ The refusal means "this file would pass the limit", not "you are at 25 MB". So t
 | -- | -- | -- | -- | -- |
 | Add sheet, image with text in the field | Couldn't save this image: there isn't enough space left for images (25 MB). Delete images you don't need, or remove the image to save just the note. | info, `foreground` | `limitBytes`, whether the field has text | Alert region, once |
 | Add sheet, image with an empty field | Couldn't save this image: there isn't enough space left for images (25 MB). Delete images you don't need to make room. | the same | the same | the same |
-| Share page | Status "Not saved". Heading **No space for this image**. Paragraph: Nothing was saved. Images can use up to 25 MB, and there isn't enough left for this one. Delete images you don't need, then share it again. Links and text can still be shared. Block: What you shared. Button: outlined "Go to your items" only | info, `foreground` | `limitBytes` | Alert, once. Focus goes to the `h1` |
+| Share page | Status "Not saved". Heading **No space for this image**. Paragraph: Nothing was saved. Images can use up to 25 MB, and there isn't enough left for this one. Delete images you don't need, then share it again. Links and text can still be shared. Block: What was shared. Button: outlined "Go to your items" only | info, `foreground` | `limitBytes` | Alert, once. Focus goes to the `h1` |
 | Token reply | There isn't enough space left in this account for this image. Delete images in Tuckaway to make room. Links and notes can still be saved. | | | |
 | Confirm finds no file and `my_limits()` is full (plan section 3) | The same words as above for that place | | | |
 

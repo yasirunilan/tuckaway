@@ -228,3 +228,39 @@ describe("saving without asking, by how the share page was reached", () => {
     expect(saving.answers).toHaveLength(0);
   });
 });
+
+// The words of the screens that show what came in (USE-213). Another website
+// can open this page with its own content (threat 271), and the page can't
+// tell that from a real share, so none of them says the person shared it.
+describe("the share page's words, true whether or not the person shared anything", () => {
+  const heading = (name: string) => screen.queryByRole("heading", { level: 1, name });
+  const block = () => screen.queryByRole("region", { name: "What was shared" });
+
+  it("asks with words that tell someone who shared nothing to discard it", async () => {
+    await drawn();
+    expect(screen.getByText("Not saved yet")).toBeTruthy();
+    expect(screen.getByText("Nothing is saved until you choose Save. If you didn't share this, choose Discard.")).toBeTruthy();
+    expect(block()?.querySelector("img")?.getAttribute("src")).toBe(made[0]);
+    expect(screen.getByText("If you save it, it will be sent to an AI provider to describe it for search.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Save" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Discard" })).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/you shared|you meant/i);
+  });
+
+  it.each<[string, ShareSaveResult, string]>([
+    ["a save that failed", { outcome: "server" }, "This wasn't saved"],
+    ["a save refused by a limit", { outcome: "item_limit", limit: 500 }, "Your library is full"],
+  ])("labels the block the same while saving and after %s", async (_, result, ending) => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await drawn();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await until(() => saving.answers.length === 1);
+    expect(heading("Saving to Tuckaway")).not.toBeNull();
+    expect(block()).not.toBeNull();
+
+    await act(async () => saving.answers[0](result));
+    await until(() => heading(ending) !== null);
+    expect(block()).not.toBeNull();
+    expect(document.body.textContent).not.toMatch(/you shared/i);
+  });
+});
