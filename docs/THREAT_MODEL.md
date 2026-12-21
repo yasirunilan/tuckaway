@@ -301,7 +301,7 @@ The owner deletes one item from its item page, after one confirmation (USE-45). 
 
 ### Exporting
 
-The owner downloads everything as zip files built in their own browser (USE-46). Three session-only endpoints hand the browser a plan, the item records in pages and 60-second links to the owner's images, 20 at a time; the browser downloads each image from storage and writes the zips. Nothing of the export is kept on the server. No service key is used.
+The owner downloads everything as zip files built in their own browser (USE-46). Three session-only endpoints hand the browser a plan, the item records in pages and the addresses of the owner's images, 20 at a time. Each address is the item's own image route, `/api/items/<id>/image`, and nothing is signed (USE-130); the browser downloads each image through that route with the session and writes the zips. Nothing of the export is kept on the server. The export's own endpoints use no service key; the image route reads each picture with it, after the session has read the item (decision 144, threat 239).
 
 | # | Threat | Measure | State |
 |---|---|---|---|
