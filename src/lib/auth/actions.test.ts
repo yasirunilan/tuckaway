@@ -54,7 +54,8 @@ import { signInAgain, signOut, signOutEverywhere, verifyAppCode, verifyCode } fr
 import { CODE_FORMAT_MESSAGE, SIGN_IN_BUSY_MESSAGE, STOPPED_ACCOUNT_MESSAGE, WRONG_CODE_MESSAGE } from "./sign-in-state";
 import { NO_ROOM_AT_CODE_MESSAGE } from "./sign-up-state";
 
-const PAGE = { host: "tuckaway.example", origin: "https://tuckaway.example", "sec-fetch-site": "same-origin" };
+// As the deployed app receives a request from its own page: Vercel names the scheme (USE-182).
+const PAGE = { host: "tuckaway.example", "x-forwarded-proto": "https", origin: "https://tuckaway.example", "sec-fetch-site": "same-origin" };
 
 const EMAIL = "owner@example.test";
 const CODE = "1234567890";
