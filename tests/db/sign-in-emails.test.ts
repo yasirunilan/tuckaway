@@ -46,7 +46,7 @@ const offHostBotCheck = (token: string | undefined, hostname: string) =>
 
 const VERSION = "2026-12-01";
 const OPEN: SignUpSettings = { open: true, termsUrl: "https://example.com/terms", privacyUrl: "https://example.com/privacy", termsVersion: VERSION };
-const SAME_ORIGIN = new Headers({ origin: "http://app.example.test", host: "app.example.test", "sec-fetch-site": "same-origin" });
+const SAME_ORIGIN = new Headers({ origin: "http://app.example.test", host: "app.example.test", "x-forwarded-proto": "http", "sec-fetch-site": "same-origin" });
 
 const made: string[] = [];
 let share: EmailShare;
