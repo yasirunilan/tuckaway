@@ -73,7 +73,9 @@ const USAGE = "Usage: pnpm backup:drill <check|start|reset|stop> (README, health
 
 /**
  * @typedef {{ status: number | null, stdout: string, stderr: string, error?: Error & { code?: string } }} Ran
- * @typedef {(command: string, args: string[], options?: import("node:child_process").SpawnSyncOptions) => Ran} Run
+ * @typedef {{ [name: string]: string | undefined }} Env
+ * @typedef {{ cwd?: string, env?: Record<string, string>, stdio?: "inherit" | "pipe", timeout?: number }} RunOptions
+ * @typedef {(command: string, args: string[], options?: RunOptions) => Ran} Run
  * @typedef {{ containers: string[], volumes: string[], networks: string[], others: string[] }} Holds
  */
 
@@ -208,7 +210,7 @@ export function envFileProblems(read) {
 /**
  * The CLI's environment: `env` without any SUPABASE_* variable or NODE_ENV,
  * and the names left out.
- * @param {NodeJS.ProcessEnv} env
+ * @param {Env} env
  * @returns {{ env: Record<string, string>, removed: string[] }}
  */
 export function cliEnvironment(env) {
@@ -338,7 +340,7 @@ export function localTargetProblem({ db, api, local, config }) {
  * SUPABASE_* variable or NODE_ENV, its output shown as it comes. Returns
  * null when it succeeded, or why not.
  * @param {string[]} args
- * @param {{ env: NodeJS.ProcessEnv, run: Run, log: (line: string) => void }} options
+ * @param {{ env: Env, run: Run, log: (line: string) => void }} options
  * @returns {string | null}
  */
 function runCli(args, { env, run, log }) {
@@ -352,7 +354,7 @@ function runCli(args, { env, run, log }) {
 
 /**
  * @param {string[]} [argv]
- * @param {{ config?: () => string | null, envFile?: (file: string) => string | null, env?: NodeJS.ProcessEnv, run?: Run, log?: (line: string) => void, error?: (line: string) => void }} [options]
+ * @param {{ config?: () => string | null, envFile?: (file: string) => string | null, env?: Env, run?: Run, log?: (line: string) => void, error?: (line: string) => void }} [options]
  * @returns {number}
  */
 export function main(
