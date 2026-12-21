@@ -25,6 +25,7 @@ import { midSentence, relativeTime } from "@/lib/items/time";
 
 import { ImagesPaused } from "./allowance-notice";
 import { WaitingIcon } from "./budget-notice";
+import { focusShowsWholeRow } from "./whole-row";
 
 // One row of saved items, as the home list and the search results both draw
 // it, and the label above a group of rows.
@@ -341,13 +342,15 @@ export function ItemRow({ item, now, timeZone, reason }: ItemRowProps) {
   return (
     <li className={`relative flex min-h-16 items-center gap-3 border-b border-border px-4 py-3.5 md:px-3 ${href ? ROW_LINK : ""}`}>
       <div className="min-w-0 flex-1">
-        <p className={`line-clamp-2 font-serif text-title font-medium wrap-anywhere ${view.titleMuted ? "text-muted" : ""}`}>
+        <p className={`${href ? "" : "line-clamp-2 "}font-serif text-title font-medium wrap-anywhere ${view.titleMuted ? "text-muted" : ""}`}>
           {href ? (
             // The title is the link, and its hit area is stretched over the
             // whole row, above the thumbnail. Not prefetched: no item is read
             // and no picture link is signed until the row is pressed. The
-            // same in the home list and in search results.
-            <Link href={href} prefetch={false} onNavigate={() => noteOpened(item.id)} className="outline-none after:absolute after:inset-0 after:z-1">
+            // same in the home list and in search results. The link itself
+            // is cut at two lines, so that its box holds only the lines shown
+            // (whole-row.ts).
+            <Link ref={focusShowsWholeRow} href={href} prefetch={false} onNavigate={() => noteOpened(item.id)} className="line-clamp-2 outline-none after:absolute after:inset-0 after:z-1">
               {title}
             </Link>
           ) : (
@@ -434,7 +437,7 @@ function UnreadableRow({ item, now, timeZone }: Pick<ItemRowProps, "item" | "now
       <div className="min-w-0 flex-1">
         <p className="text-body-sm font-medium text-muted">
           {href ? (
-            <Link href={href} prefetch={false} onNavigate={() => noteOpened(item.id)} className="outline-none after:absolute after:inset-0 after:z-1">
+            <Link ref={focusShowsWholeRow} href={href} prefetch={false} onNavigate={() => noteOpened(item.id)} className="outline-none after:absolute after:inset-0 after:z-1">
               {title}
             </Link>
           ) : (
