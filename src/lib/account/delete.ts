@@ -130,7 +130,8 @@ async function deleteWith(session: CheckedSession, userId: string, appCode: stri
   // 5. The deletion, tried once more after a deadlock (threat 92).
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const { data, error } = await session.deleteOwnAccount();
-    if (!error) return data === "deleted" ? "deleted" : "failed";
+    // review_account: the shared review account (USE-110), which no one may delete from the app.
+    if (!error) return data === "deleted" || data === "review_account" ? data : "failed";
     if (!(typeof error.code === "string" && RETRYABLE.has(error.code))) return "failed";
   }
   return "failed";

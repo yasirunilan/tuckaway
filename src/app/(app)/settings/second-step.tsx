@@ -43,7 +43,8 @@ import { savedAt } from "@/lib/items/detail-view";
 import { explainFailure } from "@/lib/tokens/call";
 
 import { LostAuthenticatorApp } from "../../sign-in/app-code/lost-app";
-import { ErrorLine, SignedOut } from "./messages";
+import { ReviewAccountLine } from "../review-account-line";
+import { ErrorLine, InfoLine, SignedOut } from "./messages";
 import { copyText } from "./token-sheet";
 
 // The settings page's "Sign-in" section and its sheet (USE-49, docs/DESIGN.md
@@ -101,10 +102,17 @@ export function keyGroups(key: string): string {
   return (key.match(/.{1,4}/g) ?? []).join(" ");
 }
 
-const KEY_PROBLEMS: Record<Exclude<KeyProblem, "signed_out">, string> = {
+const KEY_PROBLEMS: Record<Exclude<KeyProblem, "signed_out" | "review_account">, string> = {
   offline: "Couldn't get a setup key. Nothing changed. Check your connection and try again.",
   server_error: "Couldn't get a setup key. Nothing changed. Something went wrong on our side. Try again.",
 };
+
+// The shared review account, which can't have an authenticator app (USE-110,
+// docs/DESIGN.md "Review account"): the line in place of "Turn on", and the
+// setup key view's answer if the sheet was opened anyway, which another try
+// can't change. The owner's approved words.
+export const REVIEW_AUTHENTICATOR_LINE = "The authenticator app can't be turned on for this shared review account. With any other account, you can turn it on here.";
+export const REVIEW_AUTHENTICATOR_TEXT = "Couldn't get a setup key: the authenticator app can't be turned on for this shared review account. Nothing changed.";
 
 const TURN_ON_PROBLEMS: Record<CodeProblem, string> = {
   signed_out: "You've been signed out, so the authenticator app is still off. Sign in again to continue.",
@@ -153,6 +161,8 @@ type SecondStepProps = {
   onSeeTokens(): void;
   /** For tests: whether this is a phone. In the app it is read from the device. */
   phone?: boolean;
+  /** The shared review account (USE-110), which the database refuses an authenticator app: a line in place of "Turn on". */
+  reviewAccount?: boolean;
 };
 
 /** While the page is read: the label, and a stand-in for the lines. No paragraph and no button. */
@@ -167,7 +177,7 @@ export function SecondStepLoading({ headingClassName }: { headingClassName: stri
   );
 }
 
-export function SecondStep({ owner, screen, act, signedInAt, activeTokens, importOnDevice, timeZone, headingClassName, onAccountChanged, onSeeTokens, phone }: SecondStepProps) {
+export function SecondStep({ owner, screen, act, signedInAt, activeTokens, importOnDevice, timeZone, headingClassName, onAccountChanged, onSeeTokens, phone, reviewAccount = false }: SecondStepProps) {
   const devicePhone = usePhone();
   const isPhone = phone ?? devicePhone;
   const dialog = useRef<HTMLDialogElement>(null);
@@ -274,7 +284,8 @@ export function SecondStep({ owner, screen, act, signedInAt, activeTokens, impor
     if (result.error === "account_changed") return changed("not_turned_on");
     if (result.error === "too_old") return act({ type: "too_old", request });
     if (result.error === "already_on") return void alreadyOn();
-    act({ type: "key_failed", request, problem: result.error === "signed_out" ? "signed_out" : result.error === "offline" ? "offline" : "server_error" });
+    const problem: KeyProblem = result.error === "signed_out" || result.error === "offline" || result.error === "review_account" ? result.error : "server_error";
+    act({ type: "key_failed", request, problem });
   }
 
   /** The close button on 2b or 2c: the setup is given up and its unverified authenticator removed. */
@@ -397,15 +408,20 @@ export function SecondStep({ owner, screen, act, signedInAt, activeTokens, impor
                 ? "Signing in needs the code from your email, then the 6-digit code from your authenticator app."
                 : "When it's on, signing in also asks for a 6-digit code from an authenticator app on your phone, after the code from your email, so your email alone isn't enough to get in."}
             </p>
-            <Button
-              id={FOCUS_IDS.opener}
-              variant="outlined"
-              onClick={() => (section.kind === "on" ? act({ type: "open_off" }) : act({ type: "open_on", old: signInTooOld(signedInAt, Date.now()) }))}
-              className="mt-4 w-auto!"
-            >
-              {section.kind === "on" ? "Turn off" : "Turn on"}
-              <span className="sr-only"> authenticator app</span>
-            </Button>
+            {reviewAccount && section.kind === "off" ? (
+              // The database refuses the review account a factor (USE-110), so setup never opens here.
+              <ReviewAccountLine text={REVIEW_AUTHENTICATOR_LINE} className="mt-4" />
+            ) : (
+              <Button
+                id={FOCUS_IDS.opener}
+                variant="outlined"
+                onClick={() => (section.kind === "on" ? act({ type: "open_off" }) : act({ type: "open_on", old: signInTooOld(signedInAt, Date.now()) }))}
+                className="mt-4 w-auto!"
+              >
+                {section.kind === "on" ? "Turn off" : "Turn on"}
+                <span className="sr-only"> authenticator app</span>
+              </Button>
+            )}
             {section.kind === "on" ? (
               <>
                 <p className="mt-4 text-meta text-muted">Moving to a new phone? Turn this off with a code from your old phone, then turn it on again with the new one.</p>
@@ -627,6 +643,11 @@ function KeyView({ sheet, phone, act, onTryAgain, onGiveUp }: KeyProps) {
       ) : null}
       {setup ? (
         <SetupKey sheet={sheet} setup={setup} leadWithLink={leadWithLink} act={act} />
+      ) : sheet.problem === "review_account" ? (
+        // Nothing to try again: only the reason, read once from the alert region.
+        <div role="alert" className="mt-4">
+          <InfoLine>{REVIEW_AUTHENTICATOR_TEXT}</InfoLine>
+        </div>
       ) : sheet.problem ? (
         <div className="mt-4">
           <div role="alert">

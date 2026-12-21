@@ -151,6 +151,17 @@ describe("runDeleteAccount", () => {
       expect(lines).toEqual(['{"source":"account","event":"delete","outcome":"failed"}']);
     });
 
+    // USE-110: the shared review account, which the database never deletes on
+    // its own request. Its own answer, so the page can say why (the
+    // architect's addendum, B), with the session step 3 made ended as after
+    // every failure from that step on.
+    it("review_account: says so, ends the new session, and leaves this browser signed in", async () => {
+      const { deps, events, lines } = setup({ answers: [{ data: "review_account", error: null }] });
+      expect(await runDeleteAccount(OWNER, CODE, undefined, deps)).toEqual({ ok: false, error: "review_account" });
+      expect(events).toEqual([`code ${EMAIL} ${CODE}`, "delete", "end"]);
+      expect(lines).toEqual(['{"source":"account","event":"delete","outcome":"review_account"}']);
+    });
+
     it.each(["40P01", "40001"])("tries once more after %s (threat 92)", async (code) => {
       const { deps, events } = setup({ answers: [{ data: null, error: { code } }, { data: "deleted", error: null }] });
       expect(await runDeleteAccount(OWNER, CODE, undefined, deps)).toEqual({ ok: true });

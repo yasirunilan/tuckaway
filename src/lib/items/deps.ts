@@ -3,6 +3,7 @@ import "server-only";
 import { headers } from "next/headers";
 
 import { isAndroidUserAgent, playTestLinks, type PlayTestLinks } from "@/lib/android/play-test";
+import { readReviewAccount } from "@/lib/auth/review-account";
 import { getUser, requireUser } from "@/lib/auth/session";
 import { cookieSessionEnded, signInIfEnded } from "@/lib/auth/session-live";
 import { readOwnBudgetStatus, type BudgetStatus } from "@/lib/budget/status";
@@ -57,9 +58,12 @@ export type FirstPage = {
   dataBudget: DataBudget | null;
   /**
    * The links of the invitation to the Play test (USE-174), or null when it
-   * is not drawn: off, not Android, closed, not readable, or no item yet.
+   * is not drawn: off, not Android, closed, not readable, no item yet, or the
+   * shared review account (USE-110).
    */
   playTest: PlayTestLinks | null;
+  /** Whether this is the shared review account (USE-110), for its notice. False while the review sign-in is off, and when it could not be read. */
+  reviewAccount: boolean;
   loadedAt: number;
 };
 
@@ -90,7 +94,7 @@ export async function loadFirstPage(): Promise<FirstPage> {
   const links = playTestLinks();
   const invite = links !== null && isAndroidUserAgent((await headers()).get("user-agent"));
   const backlog = readImportBacklog(supabase);
-  const [page, skipAi, importBacklog, budget, dataBudget, closed] = await Promise.all([
+  const [page, skipAi, importBacklog, budget, dataBudget, closed, reviewAccount] = await Promise.all([
     list(),
     readSkipAiByDefault(supabase, user.id),
     backlog,
@@ -99,15 +103,22 @@ export async function loadFirstPage(): Promise<FirstPage> {
     // Never throws: a failed read shows nothing about the allowance.
     readDataBudget(supabase),
     invite ? readPlayTestNoticeClosed(supabase, user.id) : null,
+    // Asked only while the review sign-in is on (USE-110). Never throws: an
+    // error hides the notice, as for the invitation.
+    readReviewAccount(supabase),
   ]);
   if (importBacklog === undefined) itemsDeps.log(JSON.stringify({ source: "items", event: "home", outcome: "import_backlog_unread" }));
   // A read that failed because the session ended goes to sign-in, not to the
   // error screen. The invitation's read is not asked: it only hides it.
   if (page === null || skipAi === null) await signInIfEnded();
   // Never on the empty-library guide (USE-107), so a first save does not
-  // bring it up partway through a visit.
-  const playTest = links !== null && closed === false && page !== null && page.items.length > 0 ? links : null;
-  return { owner: user.id, page, skipAi, importBacklog, budget, dataBudget, playTest, loadedAt: Date.now() };
+  // bring it up partway through a visit. Never on the shared review account
+  // (USE-110): it asks people to join a Google Group, which would show the
+  // owner the reviewer's name and address. False is the only clear no: null
+  // is a flag that couldn't be read while the review sign-in is on, and an
+  // invitation missed on one load shows again on the next.
+  const playTest = links !== null && closed === false && page !== null && page.items.length > 0 && reviewAccount === false ? links : null;
+  return { owner: user.id, page, skipAi, importBacklog, budget, dataBudget, playTest, reviewAccount: reviewAccount === true, loadedAt: Date.now() };
 }
 
 /** What the item endpoints run with in the app: the same wiring as the list, and a clock. */

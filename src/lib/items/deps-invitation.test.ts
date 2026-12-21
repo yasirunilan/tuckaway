@@ -24,11 +24,19 @@ const db = vi.hoisted(() => ({
   /** The first page's rows, or null when the list can't be read. */
   items: [] as unknown[] | null,
   userAgent: null as string | null,
+  /** USE-110: whether the review sign-in is on, and the database's answer to my_review_account. */
+  reviewOn: false,
+  review: { data: false, error: null } as { data: unknown; error: { code: string } | null },
+  rpcs: [] as string[],
 }));
 
 const asked = vi.hoisted(() => ({ headers: 0, signIn: vi.fn(async () => {}) }));
 
 const client = {
+  rpc: async (name: string) => {
+    db.rpcs.push(name);
+    return db.review;
+  },
   from(table: string) {
     let columns = "";
     const builder = {
@@ -56,6 +64,7 @@ vi.mock("next/headers", () => ({
 vi.mock("@/lib/auth/session", () => ({ requireUser: async () => ({ id: "11111111-1111-4111-8111-111111111111" }) }));
 vi.mock("@/lib/auth/session-live", () => ({ signInIfEnded: asked.signIn, cookieSessionEnded: async () => false }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: async () => client }));
+vi.mock("@/lib/auth/review-code", () => ({ reviewSignInOn: () => db.reviewOn }));
 vi.mock("@/lib/import/backlog", () => ({ readImportBacklog: async () => null }));
 vi.mock("@/lib/budget/status", () => ({ readOwnBudgetStatus: async () => null }));
 vi.mock("@/lib/limits/data-budget", () => ({ readDataBudget: async () => null }));
@@ -87,7 +96,7 @@ function turnOn() {
 const namedTheColumn = () => db.selects.filter((query) => query.includes("play_test_notice_closed"));
 
 beforeEach(() => {
-  Object.assign(db, { selects: [], row: { closed: false }, fault: null, items: [ITEM], userAgent: ANDROID_PHONE });
+  Object.assign(db, { selects: [], row: { closed: false }, fault: null, items: [ITEM], userAgent: ANDROID_PHONE, reviewOn: false, review: { data: false, error: null }, rpcs: [] });
   asked.headers = 0;
   asked.signIn.mockClear();
   log.mockClear();
@@ -179,5 +188,40 @@ describe("home's first page and the invitation to the Play test", () => {
     expect(error).not.toHaveBeenCalled();
     // Not sent to sign-in: only the list and the setting can do that.
     expect(asked.signIn).not.toHaveBeenCalled();
+  });
+});
+
+// USE-110: the invitation asks people to join a Google Group, which would
+// show the owner the reviewer's name and address, so the shared review
+// account never gets it (the designer's decision, and the architect's
+// addendum, D).
+describe("home's first page with the review sign-in on", () => {
+  beforeEach(() => {
+    turnOn();
+    db.reviewOn = true;
+  });
+
+  it("never draws the invitation on the shared review account, and draws its notice", async () => {
+    db.review = { data: true, error: null };
+    expect(await loadFirstPage()).toMatchObject({ playTest: null, reviewAccount: true, page: { items: [ITEM] } });
+    expect(db.rpcs).toEqual(["my_review_account"]);
+  });
+
+  it("draws it as before for any other account", async () => {
+    expect(await loadFirstPage()).toMatchObject({ playTest: { optIn: OPT_IN, group: GROUP }, reviewAccount: false });
+    expect(db.rpcs).toEqual(["my_review_account"]);
+  });
+
+  it("doesn't draw it, or the notice, when whether this is the review account couldn't be read", async () => {
+    db.review = { data: null, error: { code: "PGRST301" } };
+    expect(await loadFirstPage()).toMatchObject({ playTest: null, reviewAccount: false, page: { items: [ITEM] } });
+    expect(log.mock.calls).toEqual([['{"source":"auth","event":"review_account","outcome":"unread","code":"PGRST301"}']]);
+  });
+
+  it("asks nothing while the review sign-in is off, and draws it as before", async () => {
+    db.reviewOn = false;
+    db.review = { data: true, error: null };
+    expect(await loadFirstPage()).toMatchObject({ playTest: { optIn: OPT_IN, group: GROUP }, reviewAccount: false });
+    expect(db.rpcs).toEqual([]);
   });
 });

@@ -3,8 +3,9 @@ import userEvent from "@testing-library/user-event";
 import { createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { DeleteAccountResult } from "@/lib/account/delete-state";
+import { BACKUPS_LINE, pageParagraph, REVIEW_ACCOUNT_LINE, REVIEW_ACCOUNT_TEXT, type DeleteAccountResult } from "@/lib/account/delete-state";
 import { CHECK_WAITING_MESSAGE, DELETE_CHECK_UNAVAILABLE_MESSAGE, DELETE_CHECK_UNFINISHED_MESSAGE } from "@/lib/auth/check-answers";
+import { INITIAL_SAVE_STATE } from "@/lib/save/state";
 
 import { installFakeTurnstile } from "../../../../tests/fake-turnstile";
 import { SaveProvider } from "../save-provider";
@@ -357,6 +358,79 @@ describe("the code view", () => {
     await user.type(screen.getByLabelText("10-digit code"), CODE);
     await user.click(screen.getByRole("button", { name: "Delete account" }));
     await vi.waitFor(() => expect(area.textContent).not.toBe(""));
+  });
+});
+
+// USE-110: the shared review account, which the database refuses its own
+// deletion (docs/DESIGN.md "Review account", section 3).
+describe("the shared review account", () => {
+  it("keeps view 1's explanation, with the line 16px below the paragraph and nothing to press but the export", () => {
+    page({ reviewAccount: true });
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Delete your account");
+    const text = document.body.textContent ?? "";
+    const order = [pageParagraph(false), REVIEW_ACCOUNT_LINE, "Keep a copy", "Download everything", "What is deleted", "All 1,234 of your items", "within about a day", "can't be called back"];
+    let at = 0;
+    for (const part of order) {
+      const found = text.indexOf(part, at);
+      expect(found, part).toBeGreaterThanOrEqual(at);
+      at = found;
+    }
+    const line = screen.getByText(REVIEW_ACCOUNT_LINE).closest("p")!;
+    expect(line.className).toBe("flex items-start gap-2 text-body-sm mt-4");
+    expect(line.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
+    expect(screen.getAllByRole("listitem")).toHaveLength(5);
+    // The export, and the top bar's Back: no code line, check, buttons, error area or status.
+    expect(screen.getAllByRole("link").map((link) => link.textContent)).toEqual(["Back", "Download everything"]);
+    expect(screen.queryAllByRole("button")).toEqual([]);
+    expect(text).not.toContain("We'll email a code");
+    expect(document.querySelector('[role="alert"], [role="status"], [aria-live]')).toBeNull();
+    expect(line.getAttribute("tabindex")).toBeNull();
+  });
+
+  // USE-47's backups words follow the deployment's setting here too.
+  it("says what the backups keep only while backups are kept", () => {
+    const kept = page({ reviewAccount: true, backups: true });
+    expect(document.body.textContent).toContain(pageParagraph(true));
+    expect(screen.getAllByRole("listitem")).toHaveLength(6);
+    expect(screen.getAllByRole("listitem").at(-1)?.textContent).toBe(BACKUPS_LINE);
+    expect(screen.getByText(REVIEW_ACCOUNT_LINE)).toBeTruthy();
+    kept.unmount();
+    page({ reviewAccount: true });
+    expect(document.body.textContent).toContain(pageParagraph(false));
+    expect(screen.getAllByRole("listitem")).toHaveLength(5);
+    expect(document.body.textContent).not.toContain("backups");
+  });
+
+  it("loads no security check and asks the server nothing, even with a site key", () => {
+    const fake = installFakeTurnstile({ tokens: ["never-used"] });
+    try {
+      page({ reviewAccount: true, checkSiteKey: "1x00000000000000000000BB" });
+      expect(fake.renders).toBe(0);
+      expect(sent).toEqual([]);
+    } finally {
+      delete window.turnstile;
+    }
+  });
+
+  it("is the out-of-date notice when the tab is another account's now", () => {
+    render(createElement(SaveProvider, { initial: { ...INITIAL_SAVE_STATE, stale: true } }, createElement(DeleteAccountScreen, { owner: OWNER, email: EMAIL, items: 3, authenticator: false, reviewAccount: true })));
+    expect(screen.getByRole("heading", { name: "This tab is out of date" })).toBeTruthy();
+    expect(document.body.textContent).not.toContain(REVIEW_ACCOUNT_LINE);
+  });
+
+  it("says why, as information in the error area, when the account was marked after the page loaded", async () => {
+    mocks.deleteAccount.mockResolvedValue({ ok: false, error: "review_account" });
+    const user = await toCodeView();
+    await user.type(screen.getByLabelText("10-digit code"), CODE);
+    await user.click(screen.getByRole("button", { name: "Delete account" }));
+    const area = screen.getByRole("button", { name: "Delete account" }).parentElement!.previousElementSibling!;
+    await vi.waitFor(() => expect(area.textContent).toBe(REVIEW_ACCOUNT_TEXT));
+    const line = area.querySelector("p")!;
+    expect(line.className).toBe("flex items-start gap-2 text-label text-foreground");
+    expect(area.innerHTML).not.toContain("danger");
+    expect(within(area as HTMLElement).queryByRole("button")).toBeNull();
+    expect(replace).not.toHaveBeenCalled();
+    expect(mocks.markSignedOut).not.toHaveBeenCalled();
   });
 });
 

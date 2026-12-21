@@ -6635,6 +6635,109 @@ The architect's plan and the product owner's scope update set these. The design 
 2. **The group's settings (question B on USE-174).** Step 1 says joining shows *you* the person's Google name and email address. That stays the whole truth only while the group lets only its managers see its members. Recommended: yes to question B. (USE-204, 19 Dec 2026: the member list also shows each member's profile picture, join date and email setting; step 1 and the privacy policy now name them.)
 3. **No way back.** As the issue says, once the invitation is closed or followed there is no way back to it. Someone who wants the links later would have to ask you. Recommended as is.
 
+## Review account (USE-110)
+
+*Designer, 20 December 2026* (the comment cfc725d0 on USE-110, with the change in bdf3acc9), against main at `b45841b`. The owner approved the words on 20 December 2026 (comment fc012ae9), keeping the second sentence of each Settings line. No Stitch render: every place reuses a layout that is already built, as USE-166 and Limits did. Words in quotes and in the table are exact, with straight apostrophes.
+
+Google Play's reviewers sign in to one shared review account with a fixed code (docs/ARCHITECTURE.md, "The review account"). The database refuses that account capture tokens, the authenticator app and its own deletion. Its screens say so where each control was, and home says the account is shared.
+
+### Words
+
+| Where | Exact words |
+|---|---|
+| Home notice, line 1 | This is a shared review account |
+| Home notice, line 2 | Anyone who signs in to it can see what's saved here, so don't save anything private. Capture tokens, the authenticator app and account deletion are turned off for it. |
+| Settings, "Capture tokens", in place of "Create a token" | Capture tokens are turned off for this shared review account. With any other account, you can create them here. |
+| Settings, "Sign-in", in place of "Turn on" | The authenticator app can't be turned on for this shared review account. With any other account, you can turn it on here. |
+| Settings, "Account", in place of "Delete account" and its paragraph | This shared review account can't be deleted. With any other account, you can delete it here. |
+| `/delete-account`, in place of its form | The same words as the "Account" line above |
+| Refusal, only if a line wasn't drawn: the token sheet | Couldn't create the token: capture tokens are turned off for this shared review account. |
+| Refusal, only if a line wasn't drawn: the turn-on sheet | Couldn't get a setup key: the authenticator app can't be turned on for this shared review account. Nothing changed. |
+| Refusal, only if a line wasn't drawn: `/delete-account`, code view | Couldn't delete your account: this shared review account can't be deleted. Nothing was deleted. |
+
+### Decisions (USE-110)
+
+1. **The words don't name Google or Play.** The same account is meant for Apple's review later, and anyone who runs their own Tuckaway can use it for their own app store. Play Console's sign-in details already tell Google's reviewer why they are here.
+2. **One term, "shared review account".** Home introduces it and each line repeats it, so each line makes sense on its own, read aloud or reached by a link. "Shared" is also the reason the three features are off.
+3. **A line in place of each control, never a disabled control,** following the rule for paused controls and the "10 active tokens" line, which already stands in for "Create a token".
+4. **Home: the first notice under the search box,** above the image and AI notices. It never changes during a visit, so the notices that come and go sit below it and it never moves. It stays while a search is typed, and it also shows on the empty-library guide, where a first save starts.
+5. **The Play-test invitation never shows on the review account.** It asks people to join a Google Group, which would show the owner the reviewer's name and address, and it asks Google's reviewer to test the app they are reviewing.
+6. **`/delete-account` keeps its explanation and loses its form.** The reviewer still sees what deleting does for any account. The line sits right under the first paragraph, so it is read first and isn't mistaken for a sixth "What is deleted" line.
+
+### 1. Home notice
+
+* **Place:** first in home's notice slot, in this order: the search box; "Item deleted.", when it shows; **this notice**; the image allowance notice; the AI notice; "Recent".
+* **Layout:** USE-38's notice layout in its "Off" colours, as `PausedNotice` draws `off`: a 20px `InfoIcon` in `muted`, top-aligned with line 1 with no offset, as `PausedNotice` draws its icon, since the 20px icon matches `label`'s 19.6px line (the designer's comment said `mt-0.5`, which sets it 2px low; for the designer to confirm), with an 8px gap; line 1 in `label`, weight 500, `foreground`; line 2 4px below, in `meta`, `muted`. No box, fill, border, link, button or close control. Not `pending`, because nothing waits, and not `danger`, because nothing is wrong.
+* **Spacing:** 16px below the search box or "Item deleted." (`mt-4 px-4 md:px-3`). The next notice sits 16px below it. When it is the last notice, "Recent" sits 20px below it (`mb-5`).
+* **Empty-library guide:** 24px below the top bar, or 16px below "Item deleted.", with the guide's 24px side margins (`px-6 md:px-0`). "Save your first item" sits 24px below it, instead of 40px.
+* **When it shows:** only when the server's `my_review_account()` read says true. The server draws it, so it is in the page as first drawn and the list never jumps. It doesn't change during a visit; a change shows at home's next load.
+* **Not shown:** while home loads; on "Couldn't load your items" and "This tab is out of date"; when the read failed; while the review setting is blank, because the flag isn't read then.
+* **Home only:** not on Settings, which has its own lines, and not on the item page, import, export, share, `/guide` or sign-in.
+* **Play-test invitation:** in `src/lib/items/deps.ts`, `playTest` is null when the flag is true, and also when the flag couldn't be read while the review setting is set (architect's addendum acb0a7b6, part D).
+
+### 2. Settings
+
+All three lines use the "10 active tokens" line's style: a `p` with a 16px `InfoIcon` top-aligned with the first line (`mt-1`) and an 8px gap, in `body-sm`, `foreground`, with the margins of the control it replaces (16px on a phone, the column's edge from 768px). No id, no `tabindex`, and not a live region.
+
+| Section | What the line replaces | Where it goes |
+|---|---|---|
+| Capture tokens | "Create a token" (or the 10-token line), and the empty-list paragraph "No tokens yet. Create one…" | 16px below "Items saved with a token count…". The intro and that line stay. Revoked tokens, if any, are listed below, as today |
+| Sign-in | "Turn on" | 16px below the "off" paragraph. "Authenticator app", "Off" and the paragraph stay |
+| Account | The paragraph "Delete your account and everything in it…" and "Delete account" | 32px below "Sign out everywhere", last in the section. The policy links follow, as today |
+
+* **Loading:** as today. The flag arrives with the page, and the lines then take the place of the token stand-in and the delete block.
+* **Tokens couldn't be read:** the line still replaces the button, and the error and "Try again" show below it.
+* **Authenticator state couldn't be read:** the error and "Try again" show, as today; once read, "Off" shows with the line.
+* **The flag couldn't be read, or the review setting is blank:** the controls show as for any other account, and the database still refuses (section 4).
+
+### 3. `/delete-account`
+
+View 1 for the review account, top to bottom: the `h1` and its paragraph, unchanged; **the line**, 16px below the paragraph, in the Settings style; "Keep a copy", 32px below the line, with its line and "Download everything"; "What is deleted" and its lines, unchanged; the page's bottom space. Not drawn: the code line, the security check (not loaded), the error area, "Email me a code", "Cancel" and the status region. The top bar's "Back" is the way out. View 2 can't be reached.
+
+### 4. Refusals, only if a line wasn't drawn
+
+The server functions `createToken`, `startSecondStep` and `deleteAccount` answer `review_account` for a page drawn before the account was marked, or when the flag couldn't be read. The design's rule applies: a failure another try can't fix offers no try.
+
+* **Place:** the token sheet's error above "Create token"; the setup-key view, in place of the key, with no "Try again"; `/delete-account` view 2's error area.
+* **Style:** the 16px info icon with `label` text in `foreground`, as `item_limit` in the add sheet (Limits, section 0). Not the error icon or `danger`.
+* **Behaviour:** read once from that place's alert region, as its other failures are. Focus stays where it is.
+
+### 5. Screen readers and focus
+
+* **Home's reading order:** the search box; "Item deleted."; this notice, line 1 then line 2; the other notices; "Recent" and the rows; the Save button. The notice is two `p` elements in a `div`: not a heading, not a live region and never announced (USE-38's rule). Icons are `aria-hidden`; the words carry the meaning.
+* **Settings:** each line is read in its section's order, after the text before the control it replaces. Nothing is announced and nothing takes focus. The tab order loses "Create a token", "Turn on" and "Delete account".
+* **`/delete-account`:** focus on arrival goes where it does today. The line is read after the first paragraph.
+* **Never in the words, an attribute or an announcement:** the review code, how this account signs in, "Google" or "Play". Settings' "Signed in as" line is unchanged.
+
+### 6. Sizes and themes
+
+* **390px:** the home notice is about 5 lines, about 100px tall, and the first rows stay in the first screen. Each Settings line takes two or three lines.
+* **320px at 200% text:** everything wraps; icons keep their size and stay top-aligned with the first line; nothing scrolls sideways. The home notice is about 13 lines, accepted as for the USE-38 notice, because it carries the warning.
+* **Desktop:** the 640px column. The notice lines up with "Recent" (`md:px-3`).
+* **Themes:** tokens only. Line 1 and the Settings lines: `#EFE9E0` on `#1A1714`, 14.8 to 1; line 2 and the home icon: `#A99F92`, 6.9 to 1. Light theme: 16.0 and 5.6 to 1.
+* **No new control,** so no new touch target. Nothing rests on colour alone: each line has an icon and words.
+
+### 7. Unchanged on purpose
+
+Sign-in, "Sign out" and "Sign out everywhere" (its paragraph's "a new code from your email" is true for this account's mailbox); the "New items", "Save from other apps", Import, Export and Limits sections; the token list's revoked rows; the add sheet, the share page and the item page.
+
+### 8. Where the words go
+
+One constant per line, shared by the line and its refusal, next to each place's other words: `settings-screen.tsx` and `token-sheet.tsx` for the tokens line and its refusal; `second-step.tsx` for the authenticator's; `src/lib/account/delete-state.ts` for the deletion's, used by Settings' delete block and the delete page; `review-notice.tsx`, beside `PausedNotice` and `AllowanceNotice`, for the home notice.
+
+### 9. Do not approximate
+
+* The words, exactly.
+* A line in place of each control. Never a disabled control, and never a link on a line.
+* On the notice and the lines: no `danger`, no `pending`, no warning triangle, no box and no close control.
+* The notice is in the page as first drawn, first under the search box, and it stays during a search.
+* The Play-test invitation never shows on the review account.
+
+### 10. Later
+
+* **Apple's review.** On an iPhone, the empty-library guide's "Set up a capture token" button leads to the tokens line. To be designed with Apple's review.
+* **Trying the three features for real.** The Play instructions say why they are off and that every other account has them (README, "Google Play's review sign-in (USE-110)"). The fallback, if Google ever asks, is in the same place.
+
 ## A link whose page can't be read (USE-207)
 
 *Designer, 20 December 2026* (the comments "Design: words and states" and "Addendum: import page count" on USE-207), against main at `b45841b`. Built in USE-207. No Stitch: every state reuses a built layout, and the change is words, one icon and colour tokens. The designer checked wrapping at 320px with 200% text, and the dark theme, in a throwaway mock built from this file's tokens; it is not in the repository.

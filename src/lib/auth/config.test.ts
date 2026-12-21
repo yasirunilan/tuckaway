@@ -455,12 +455,15 @@ describe("the app's source", () => {
     expect(offenders).toEqual([]);
   });
 
-  it("does not use the secret key in sign-in code, but for the sign-up module", () => {
+  it("does not use the secret key in sign-in code, but for the sign-up and review sign-in modules", () => {
     // The worker's client is the one file here that may read the key. A lint
-    // rule lets only the worker, the token modules and the sign-up module
-    // import it; this test keeps the rest of sign-in away too. The sign-up
-    // module (USE-106) is named in CLAUDE.md rule 2: it creates and confirms
-    // the account for the one address a visitor typed.
+    // rule lets only the worker, the token modules, the sign-up module, the
+    // image-read module and the review sign-in module import it; this test
+    // keeps the rest of sign-in away too. Both modules here are named in
+    // CLAUDE.md rule 2: the sign-up module (USE-106) creates and confirms the
+    // account for the one address a visitor typed, and the review sign-in
+    // module (USE-110) asks for a one-time sign-in to the one marked review
+    // account.
     const workerClient = /src\/lib\/supabase\/service\.ts$/;
     const signIn = files.filter(
       (file) => /src\/(lib\/(auth|supabase)|app)\/|src\/proxy\.ts$/.test(file) && !workerClient.test(file),
@@ -469,6 +472,9 @@ describe("the app's source", () => {
     const users = signIn.filter((file) =>
       /SUPABASE_SECRET_KEY|service_role|supabase\/service|\.\/service["']/.test(readFileSync(file, "utf8")),
     );
-    expect(users.map((file) => relative(root, file))).toEqual([join("src", "lib", "auth", "sign-up.ts")]);
+    expect(users.map((file) => relative(root, file)).sort()).toEqual([
+      join("src", "lib", "auth", "review-sign-in.ts"),
+      join("src", "lib", "auth", "sign-up.ts"),
+    ]);
   });
 });
