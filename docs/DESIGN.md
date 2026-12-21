@@ -561,7 +561,7 @@ Source for the button: Google's "Sign in with Google Branding Guidelines", https
 - **The email code stays the main way in.** "Send code" keeps the only filled `accent` button. The Google button is below it, after an "or" line, as wide as its content and in Google's neutral colours. Google's page asks that its button be "at least as prominently as other third party sign-in options". There are no other third-party options, so it can sit below the app's own sign-in.
 - **The label is "Continue with Google".** It is one of the three labels Google's page allows, and it is true both for a first Google sign-in, which links Google to the account, and for later ones. "Sign up with Google" would be false, because no account is created.
 - **Google's look inside the button, the app's look around it.** The fill, border, label colour, font and the G follow Google's page. The height, the focus ring and the spacing follow this file.
-- **Three notices, not four.** The app can't tell an address that isn't Gmail or Workspace from any other failure: Supabase turns the database's refusal into a general error, and the app never reads the error's text. So "failed" explains the rule too.
+- **No separate notice for an address that isn't Gmail or Workspace.** The app can't tell such an address from any other failure: Supabase turns the database's refusal into a general error, and the app never reads the error's text. So "failed" explains the rule too.
 
 ### Where it goes
 
