@@ -1,4 +1,6 @@
-import { afterEach, describe, expect, it } from "vitest";
+import type { Server } from "node:http";
+
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { answerFor, pictureSize, startDescribeStandIn } from "./describe-stand-in.mjs";
 import { ITEMS } from "./items.mjs";
@@ -7,6 +9,18 @@ import { ITEMS } from "./items.mjs";
 // listing's screenshots are made (USE-215). It must answer only the listing's
 // made-up items, only on 127.0.0.1, and in the shape the app's
 // openai-compatible client reads.
+
+// Keeps each server the stand-in makes, to see the address it is bound to.
+const made = vi.hoisted(() => [] as Server[]);
+vi.mock("node:http", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:http")>();
+  const createServer = (...args: unknown[]) => {
+    const server = (actual.createServer as (...values: unknown[]) => Server)(...args);
+    made.push(server);
+    return server;
+  };
+  return { ...actual, createServer };
+});
 
 type ListingItem = { letter: string; kind: string; note?: string; url?: string; description?: Record<string, unknown> };
 const item = (letter: string) => ITEMS.find((candidate) => candidate.letter === letter) as ListingItem;
@@ -104,6 +118,12 @@ describe("startDescribeStandIn", () => {
   it("listens on 127.0.0.1 only", () => {
     expect(() => startDescribeStandIn("http://0.0.0.0:0/v1")).toThrow(/127\.0\.0\.1 only/);
     expect(() => startDescribeStandIn("https://127.0.0.1:0/v1")).toThrow(/127\.0\.0\.1 only/);
+  });
+
+  it("is bound to 127.0.0.1, not to every address of the computer", async () => {
+    const standIn = await startDescribeStandIn("http://127.0.0.1:0/v1");
+    stop = standIn.close;
+    expect(made.at(-1)?.address()).toMatchObject({ address: "127.0.0.1", family: "IPv4" });
   });
 
   it("answers a describe request as a chat completion, and refuses anything else", async () => {
