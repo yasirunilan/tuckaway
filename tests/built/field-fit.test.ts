@@ -123,7 +123,7 @@ const PAGES = [
 
 describe("the email error at 320px (USE-164)", () => {
   describe.each(PAGES)("on %s", (_page, url) => {
-    it.each(THEMES)("at 200%% text, in %s: wraps inside the column, and the address breaks only after its @ or before a dot", async (theme) => {
+    it.each(THEMES)("at twice the text size, in %s: wraps inside the column, and the address breaks only after its @ or before a dot", async (theme) => {
       const layout = await emailError(await phone(theme), url(), 200);
       expect([layout.dark, layout.rootFont]).toEqual([theme === "dark", "32px"]);
       expect(layout.text).toBe(INVALID_EMAIL_MESSAGE);
@@ -158,7 +158,8 @@ const PLACEHOLDER_LAYOUT = `(() => {
     placeholderFont: placeholder.fontSize,
     typedFont: field.fontSize,
     width: context.measureText(box.placeholder).width,
-    room: box.clientWidth - parseFloat(field.paddingLeft) - parseFloat(field.paddingRight),
+    // From the border box: Chrome gives an input's clientWidth without its padding.
+    room: box.getBoundingClientRect().width - parseFloat(field.borderLeftWidth) - parseFloat(field.borderRightWidth) - parseFloat(field.paddingLeft) - parseFloat(field.paddingRight),
     textOverflow: field.textOverflow,
     scrollWidth: document.documentElement.scrollWidth,
   };
@@ -173,14 +174,14 @@ describe("home's search placeholder at 320px (USE-185)", () => {
     return (await tab.run(PLACEHOLDER_LAYOUT)) as PlaceholderLayout;
   }
 
-  it.each(THEMES)("at 100%% text, in %s: shows whole, a size below the typed text", async (theme) => {
+  it.each(THEMES)("at the default text size, in %s: shows whole, a size below the typed text", async (theme) => {
     const layout = await placeholderAt(theme, 100);
     expect([layout.dark, layout.placeholderFont, layout.typedFont]).toEqual([theme === "dark", "15px", "16px"]);
     expect(layout.width).toBeLessThanOrEqual(layout.room);
     expect(layout.scrollWidth).toBeLessThanOrEqual(320);
   });
 
-  it.each(THEMES)("at 200%% text, in %s: ends in an ellipsis, and nothing scrolls sideways", async (theme) => {
+  it.each(THEMES)("at twice the text size, in %s: ends in an ellipsis, and nothing scrolls sideways", async (theme) => {
     const layout = await placeholderAt(theme, 200);
     expect([layout.dark, layout.placeholderFont, layout.typedFont]).toEqual([theme === "dark", "30px", "32px"]);
     // Too wide for the box, so the ellipsis is what shows its end.
