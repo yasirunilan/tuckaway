@@ -116,6 +116,8 @@ pnpm owner:create you@example.com
 
 The script needs `NEXT_PUBLIC_SUPABASE_URL` and `SUPABASE_SECRET_KEY`. It prints which project it is about to change and the new account's id, never the key. It creates one account with no password and does nothing else. Running it again for the same address changes nothing.
 
+To make an account for someone else, see "Making an account for someone else" under "Deploying on free plans".
+
 ### Locally
 
 1. The script reads `.env.local`, so after `pnpm db:start` and filling that file in, run `pnpm owner:create you@example.com`.
@@ -145,7 +147,7 @@ Set these in the Supabase dashboard, under Authentication, to match `supabase/co
 | Send SMS hook (Hooks) | On, type Postgres, function `private.refuse_sms`. The function comes from the migrations; apply them first. It refuses every text message, so a phone number is never attached to an account |
 | "Magic Link" email template | Script. Subject "Your Tuckaway sign-in code" and the body from `supabase/templates/magic_link.html`, which says the code expires 10 minutes after it was sent and, directly under the code, not to give it to anyone (USE-165). It prints the code digit by digit, `{{ slice .Token 0 1 }}` to `{{ slice .Token 9 10 }}` joined by `&zwnj;`, in exactly the markup the script checks, so mail apps don't make it a phone link (USE-170), and holds no link. The default template contains only a link, and sign-in does not work with it |
 | "Confirm signup" email template | Script. Subject and body from `supabase/templates/confirmation.html`. No code and no link. Tuckaway never asks for this email, but anyone can ask the sign-in service to send it again while an account is being created |
-| "Invite user" email template | Script. Subject and body from `supabase/templates/invite.html`. No code and no link. The owner-creation script makes the account through an invitation without sending this email; the dashboard's "invite" button would send it |
+| "Invite user" email template | Script. Subject and body from `supabase/templates/invite.html`. No code and no link. `pnpm owner:create` and the create-account step make each account through an invitation without sending this email; the dashboard's "invite" button would send it |
 | Phone provider | Off, with "Confirm phone" on (it is called "Enable phone confirmations" in some versions). Otherwise someone signed in could attach a phone number to the account without any notice |
 | "Reset Password" email template | Script. Subject "Your Tuckaway sign-in code" and the body from `supabase/templates/recovery.html`. It carries the sign-in code and the warning under it exactly as the "Magic Link" template does, the code digit by digit in the markup the script checks (USE-170, USE-165), and no link: a reset makes the same code as a sign-in request, so a stranger's reset request then puts a working code in your inbox instead of only starting the wait (threat 36). The default template holds a link |
 | "Change Email Address" email template | Script. Subject and body from `supabase/templates/email_change.html`. No code and no link |
@@ -638,7 +640,7 @@ Do the steps in this order. Each one says what you should see. If you see someth
 7. **Prepare the keys.** Open Project Settings > API Keys.
    - Copy the publishable key (`sb_publishable_...`). It is not secret.
    - Create a new secret key and name it after the deployment, for example "vercel". Copy it once into Vercel in step B2 and nowhere else. Its own key can be revoked without touching anything else.
-8. **Create your account,** as described under "On a hosted Supabase project" above: `pnpm owner:create` with the project URL and a secret key set in the shell for that one command. Check that the project address it prints is your hosted project. Make every account this way, one at a time. The Supabase dashboard's "Create new user" is refused by the password lock (threat 12), and its "Send invitation" leaves an account whose code requests are refused, so that person can never sign in; delete such an account and run the script instead (checked on a local stack, 9 December 2026, USE-98).
+8. **Create your account,** as described under "On a hosted Supabase project" above: `pnpm owner:create` with the project URL and a secret key set in the shell for that one command. Check that the project address it prints is your hosted project. Make every account that isn't a sign-up this way, one at a time: see "Making an account for someone else". The Supabase dashboard's "Create new user" is refused by the password lock (threat 12), and its "Send invitation" leaves an account whose code requests are refused, so that person can never sign in; delete such an account and run the script instead (checked on a local stack, 9 December 2026, USE-98).
 
 ### B. The Vercel project
 
@@ -986,9 +988,11 @@ If several people are sent to the sign-in page at about the same time, without t
 
 ### If you lose your authenticator app
 
-There are no backup codes. If you kept the setup key on a second device or in a password manager, use the code from there. If not, whoever runs this Tuckaway removes the authenticator app from your account in the Supabase dashboard:
+For someone else's account, check the request first ("Requests about an account"), and wait as it says.
 
-1. Open SQL Editor and find the account's id. Use your own address:
+There are no backup codes. If you kept the setup key on a second device or in a password manager, use the code from there. If not, whoever runs this Tuckaway removes the authenticator app from your account in the Supabase dashboard, with steps 1 and 2. Steps 3 to 5 are for whoever holds the account.
+
+1. Open SQL Editor and find the account's id. Use the account's address:
    ```sql
    select id from auth.users where email = 'you@example.com';
    ```
@@ -1113,6 +1117,39 @@ A number of 0, below 0 or null counts as reached, so a mistake closes new sign-u
 
 **What the step says to everyone.** After "Send code" every address gets the same code step, whether it was new or already had an account. An address with a confirmed account gets its usual sign-in code and signs in to its own account, its authenticator app included. One invited from the Supabase dashboard and never confirmed gets no code, here or on sign-in, because Supabase sends no code to an unconfirmed account while its own sign-ups are off; the screen looks the same. Each answer waits until 2 seconds after the request, so a new address and one with an account take the same time (threat 37). Only "Sign-ups are closed", "Sign-ups are full for now" and a request that never got through differ, and those are the same for every address.
 
+### Making an account for someone else
+
+Once sign-ups are open, people make their own account on the sign-in page. That step records that they ticked "I'm 18 or over, I agree to the terms of use, and I've read the privacy policy.", and which terms they agreed to; `pnpm owner:create` records neither. Use the script only for:
+
+- your own account (step A8);
+- the review account ("Google Play's review sign-in (USE-110)");
+- someone you know and invite before sign-ups open;
+- someone moving to a new address while sign-ups are closed (email 3 under "Requests about an account").
+
+The Play closed test doesn't need it: testers use the account they already have (USE-112).
+
+1. **Check for a place.** In the SQL Editor:
+   ```sql
+   select private.counted_accounts() as counted, accounts_max from private.account_limits();
+   ```
+   The script isn't held back by the cap on accounts, and the account takes a place at once ("Opening and closing sign-ups"). To keep the places for sign-ups, first raise the cap by one with the SQL Editor step under "Item limits for each account".
+2. **Make it** on your own computer, with the hosted project's values in the shell for that one command, as in step A8:
+   ```sh
+   NEXT_PUBLIC_SUPABASE_URL=https://<project>.supabase.co SUPABASE_SECRET_KEY=<secret key> pnpm owner:create someone@example.com
+   ```
+   Check the project address it prints. It also prints the new account's id. Running it again for the same address changes nothing.
+3. **Tell them yourself,** from the contact address the privacy policy names: the app's address, and that they sign in with a code sent to their address, with no password. Also tell them they must be 18 or over, that using Tuckaway means agreeing to the terms of use, and give them the links to the terms and the privacy policy. Tuckaway sends them nothing until they ask for a code.
+
+**Never the Supabase dashboard.** Its "Create new user" is refused by the password lock (threat 12). Its "Send invitation" makes an account that can never sign in, because its code requests are refused. To repair one, run this in the SQL Editor, and when it answers `deleted`, make the account with the script:
+
+```sql
+select private.delete_account('someone@example.com');
+```
+
+**Never paste their address** into Linear, GitHub, a chat or an agent session.
+
+**Leaving.** They delete the account themselves in Settings, "Delete account", or ask by email ("Requests about an account"). Nothing is removed when a test ends.
+
 ### Free-plan limits, and sign-ups that close by themselves
 
 Tuckaway runs on free plans with tight caps, and scales only if people use it (the owner's decision of 9 December 2026). Going over some free limits pauses the whole app for everyone, you included. Since USE-108 the app measures the three Supabase limits it can measure, closes sign-ups by itself well before any of them runs out, and warns you. The rest you check on each provider's usage page. Moving to a paid plan is always your decision: the signals below are prompts, and nothing here starts spending by itself.
@@ -1206,6 +1243,102 @@ select count(*) filter (where x.used >= x.budget) as at_allowance,
 
 An honest heavy user needs about 225 MB a cycle and a typical one 50 to 100 MB (the architect's numbers, USE-166), so a count above 0 is unusual use. To look at one account, stop it (see "Stopping an account").
 
+### Requests about an account
+
+People write to the contact address about their account: a lost authenticator app, deleting an account they can't sign in to, a new address, a stopped account, or someone else getting in. The privacy policy and the deletion page promise how these are handled, and this section says how: the owner's rule of 9 December 2026 (USE-98, question 26; threats 199 and 272). Copy nothing from these emails anywhere else: never paste a requester's address or words into Linear, GitHub, a chat or an agent session.
+
+**The check, before you change anything:**
+
+1. **The sender.** Act only on a request sent from the account's own address. From any other address, send email 1 and do nothing else, whatever the request, unless it asks for a new address (below). Email 1 says nothing about whether an account exists (threat 37).
+2. **Look the account up** in the SQL Editor, with the address the request came from:
+   ```sql
+   select u.id, exists (select 1 from auth.mfa_factors f where f.user_id = u.id and f.status = 'verified') as has_authenticator
+     from auth.users u where lower(u.email) = lower('someone@example.com');
+   ```
+   - No row: say so in a new email to that address, never with Reply. A forged request's reply address would otherwise learn which addresses have no account (threat 37).
+   - Two rows: stop, and tell the team.
+3. **The confirming email.** Don't trust the request's "From" line: it can be forged. Write a **new** email to the account's address, not a reply, because a forged request can name another address for replies. Use email 2, with a fresh reference: three random words from your password manager's passphrase generator, for this request only. Send it from the contact address the privacy policy names, never from a personal address; the policy names only that mailbox's host (threat 241).
+4. **The answer.** Act only on an answer from that address, within 7 days, that keeps the reference. A forged answer can't know the reference. After a "stop", or both a "yes" and a "stop", do nothing more.
+5. **The wait,** for an account with an authenticator app (`has_authenticator` is true). Wait 3 days after the answer before acting, and honour a "stop" that comes before then (threat 272; awaiting the owner's answer, USE-118). A deletion still happens within the 7 days the policy promises.
+6. **Act,** as below for the request, then send email 4.
+7. **Keep the emails** no longer than the privacy policy says: 12 months after the last message.
+
+**What to do for each request:**
+
+- **A lost authenticator app.** Steps 1 and 2 of "If you lose your authenticator app", with the account's address. Removing it this way sends no notice email, so email 4b is the notice.
+- **Deleting an account they can't sign in to.** Run `select private.delete_account('someone@example.com');` with the account's address ("Deleting an account"), then send email 4a. It can't be undone: a backup restores a whole project, never one account. If they can still sign in, point them to Settings, "Delete account", which asks for the authenticator app's code too.
+- **A new address.** Never change an account's address, on request or otherwise. Send email 3 to whichever address asked. It needs no check, because it changes nothing and says nothing about whether an account exists.
+- **A stopped account.** You decide, as for any stop ("Stopping an account"). Check the request before running `restart_account`.
+- **Someone else got in.** If they can still sign in, they change their email's password, use "Sign out everywhere" in Settings, revoke the capture tokens they don't know, and turn the authenticator app on. If they can't, run `select * from private.stop_account('someone@example.com');` with the account's address after the check, and restart the account ("Stopping an account") when they say their email is safe again.
+
+**The emails.** Send them word for word from the contact address, with the parts in braces filled in. Another deployment uses its own links.
+
+**Email 1. A request from any other address.** Subject: "Your request about a Tuckaway account"
+
+> Hello,
+>
+> We act on requests about a Tuckaway account only when they come from that account's own email address. Please send your request again from that address.
+>
+> If you can no longer read that address, we can't change or delete the account: that address is how we know a request comes from whoever holds it.
+>
+> Tuckaway
+
+**Email 2. The confirming email, sent new to the account's address.** Subject: "Please confirm your request about your Tuckaway account"
+
+> Hello,
+>
+> We received a request from this address to {delete your Tuckaway account and everything in it | remove the authenticator app from your Tuckaway account}.
+>
+> If you sent it, reply to this email and keep the reference below in your reply. We'll act within 7 days of your reply.{ Because your account uses an authenticator app, we'll wait 3 days after your reply first.}
+>
+> If you didn't send it, reply "stop", and nothing will change.
+>
+> We never ask for a sign-in code. Don't send us one.
+>
+> Reference: {three random words}
+>
+> Tuckaway
+
+Of the first braces, keep the request that was made. The sentence in the second braces goes in only when `has_authenticator` is true.
+
+**Email 3. A new address.** Subject: "Changing the address of your Tuckaway account"
+
+> Hello,
+>
+> We can't change the email address of a Tuckaway account. To use another address:
+>
+> 1. Sign in with your current address, and download everything you saved: Settings, "Download everything".
+> 2. Delete the account: Settings, "Delete account".
+> 3. Create an account with the new address: on the sign-in page, "New to Tuckaway? Create an account".
+>
+> Your items can't be moved into the new account. The download is your own copy of them.
+>
+> If you can no longer read your current address, we can't change or delete the account: that address is how we know a request comes from whoever holds it.
+>
+> Tuckaway
+
+While sign-ups are closed, step 3 reads: "3. Write to us from the new address, and we'll make the new account."
+
+**Email 4a. Done: deleted.** Subject: "Your Tuckaway account is deleted"
+
+> Hello,
+>
+> We deleted your Tuckaway account and everything in it, as you asked. Some records are kept for a while after an account is deleted, as the privacy policy says under "How long we keep it": usetuckaway.com/privacy#how-long-we-keep-it
+>
+> Tuckaway
+
+**Email 4b. Done: authenticator app removed.** Subject: "The authenticator app is removed from your Tuckaway account"
+
+> Hello,
+>
+> We removed the authenticator app from your Tuckaway account, as you asked, and signed out all your devices. A code from your email is now enough to sign in.
+>
+> Turn the authenticator app on again in Settings, under Sign-in, and keep a copy of its setup key on a second device or in a password manager. If a capture token was on the lost phone, revoke it in Settings.
+>
+> If you didn't ask for this, reply at once.
+>
+> Tuckaway
+
 ### Stopping an account
 
 To stop an abusive account at once, open SQL Editor in the Supabase dashboard and run, with the account's address:
@@ -1215,6 +1348,8 @@ select * from private.stop_account('someone@example.com');
 ```
 
 In one step it bans the account from signing in, ends every session it has, revokes its capture tokens and turns on its "Don't analyze new items", which also stops its items still waiting to be read, so no more AI is spent for it. It answers with how many sessions it ended and tokens it revoked. Nothing is deleted. Its next request is refused by the session check alone: the proxy finds its session gone and signs the browser out, and the database refuses the session before anything else runs. Signing in again shows "This account can't sign in. If you think this is a mistake, ask whoever runs this Tuckaway." A ban lasts 100 years, the sign-in service's own form; it is not "infinity", which the sign-in service cannot read and which would break its account list.
+
+A request about a stopped account, the "ask whoever runs this Tuckaway" of that message, goes through "Requests about an account" before you act on it.
 
 To let the account sign in again:
 
@@ -1228,7 +1363,7 @@ That lifts the ban only. Its tokens stay revoked, and "Don't analyze new items" 
 
 **From the app (USE-105).** Anyone signed in can delete their own account: Settings, "Delete account" at the end of the page. The page offers "Download everything" first, says what goes and when, emails a new code to the account's address, and deletes the account when that code is entered (with the authenticator app's code too, where the account has one). It is also at `https://<app>/delete-account`; a signed-out visitor signs in first and comes back to it. The code comes in the sign-in email, because Supabase has one template for emailed codes. No secret key is used: the deletion runs in the database with the person's own session. The shared review account (USE-110) is the one account that can't delete itself in the app: its Settings and delete page say so, and the database refuses it. You can still delete it from the SQL Editor as below, which removes its mark too.
 
-**On request by email.** For someone who can no longer sign in, act only on a request sent from the account's own address, and confirm it by a reply to that address (USE-118's rule). Then, in SQL Editor:
+**On request by email.** For someone who can no longer sign in, act only on a request sent from the account's own address, and only after the check in "Requests about an account", which confirms it with that address. Then, in SQL Editor:
 
 ```sql
 select private.delete_account('someone@example.com');
