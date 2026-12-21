@@ -639,7 +639,7 @@ When the flow returns to `/sign-in?google=…`, one line shows above the "Sign i
 
 ### Open points
 
-- **For the architect, not blocking.** The "failed" and "no account" notices differ. Someone whose Google account uses a non-Gmail address they no longer own sees "failed" when that address has a Tuckaway account, and "no account" when it hasn't. That tells them an account exists. The "failed" words are general, so the signal is weak. Showing the "failed" words for `no_account` too would close it, at the cost of a less specific message for the common case. This is awaiting the architect's view on threat 37.
+- **Decided: "failed" and "no account" stay apart** (the architect, 22 December 2026; USE-128, decision 198). Someone whose Google account uses a non-Gmail address they no longer hold can tell from them whether that address has an account. The sign-in service's own code request already tells anyone that about any address (threat 37), and "no account" is what sends someone new to create an account by email. The notices above are unchanged.
 - **Stage 2** (sign-up with Google, USE-106) will need its own design: the terms box before the button, and USE-106's "sign-ups are closed" words. Not designed here. USE-106 designed sign-up by email only. A Google button on the create-account step is still not designed.
 
 ## Create an account (USE-106)
