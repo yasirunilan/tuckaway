@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 
 import { readPolicyLinks } from "@/lib/auth/sign-up-settings";
+import { backupsKept } from "@/lib/backups-kept";
 import { loadFirstPage } from "@/lib/items/deps";
 import { searchSendsQueries } from "@/lib/search/meaning";
 
@@ -62,10 +63,12 @@ async function SavedItems() {
           guide={guide}
           playTest={first.playTest}
           reviewAccount={first.reviewAccount}
+          // For the confirmation a row's Delete opens, as the item page has it (USE-214).
+          backups={backupsKept()}
           serverNow={first.loadedAt}
         />
       ) : (
-        <LoadError key={first.owner} owner={first.owner} serverNow={first.loadedAt} />
+        <LoadError key={first.owner} owner={first.owner} serverNow={first.loadedAt} backups={backupsKept()} />
       )}
       {/* After the list, which claims the shared state for this account first. */}
       <SkipAiSetting owner={first.owner} value={first.skipAi} />

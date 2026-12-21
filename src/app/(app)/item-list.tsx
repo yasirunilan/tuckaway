@@ -27,6 +27,7 @@ import { DeletedLine, ItemRow, RETURN_FOCUS_FALLBACK, SectionLabel, useClearDele
 import { ListSkeleton } from "./list-skeleton";
 import { PlayTestInvitation } from "./play-test-invitation";
 import { ReviewNotice } from "./review-notice";
+import { RowDeletes, useCloseRows } from "./row-delete";
 import { useSave } from "./save-provider";
 import { SearchArea } from "./search";
 import { SlowDownLine } from "./slow-down-line";
@@ -161,6 +162,8 @@ type ItemListProps = {
   playTest?: PlayTestLinks | null;
   /** Whether this is the shared review account (USE-110): its notice comes first, on the list and on the guide. */
   reviewAccount?: boolean;
+  /** Whether this deployment keeps backups (USE-47), for the confirmation a row's Delete opens (USE-214). */
+  backups?: boolean;
   /** For tests: the search to start from. In the app a search always starts empty. */
   search?: SearchState;
 };
@@ -171,8 +174,22 @@ type ItemListProps = {
  * moment the notice goes up.
  */
 export function ItemList(props: ItemListProps) {
-  const { state } = useSave();
-  return state.stale ? <StaleNotice /> : <LoadedList {...props} />;
+  const { state, dispatch } = useSave();
+  // A row's delete found the session is another account's: the notice says nothing was deleted.
+  const [notDeleted, setNotDeleted] = useState(false);
+  if (state.stale) return <StaleNotice notDeleted={notDeleted} />;
+  return (
+    <RowDeletes
+      owner={props.owner}
+      backups={props.backups === true}
+      onAccountChanged={() => {
+        setNotDeleted(true);
+        dispatch({ type: "account_changed" });
+      }}
+    >
+      <LoadedList {...props} />
+    </RowDeletes>
+  );
 }
 
 /**
@@ -312,10 +329,18 @@ function LoadedList({
    * `opened`, the item the person comes back from, stays (USE-161).
    */
   function takeFirstPage(page: LoadedPage, by: "back" | "link", saved: readonly ListItem[] = added, seen = seenFor(owner), opened: string | null = null) {
+    setReadAgain((count) => count + 1);
     setOlder((before) => seenBefore(before, seen, page.items));
     setHeld((before) => withFirstPage(before, owner, page, by, saved, opened));
     setAround((before) => aroundFrom(page, owner, before));
   }
+  // Home reading its list again closes an open row at once (USE-214). Not
+  // while drawing, which a link to home does: the rows are closed after.
+  const [readAgain, setReadAgain] = useState(0);
+  const closeRows = useCloseRows();
+  useEffect(() => {
+    if (readAgain > 0) closeRows();
+  }, [readAgain, closeRows]);
   // With home drawn again by the server, as for a link to home.
   const [takenAt, setTakenAt] = useState(serverNow);
   if (serverNow > takenAt) {
@@ -490,7 +515,7 @@ function RecentList({ list, items, importBacklog, importPaused, importDays, now,
   );
 }
 
-type LoadErrorProps = { owner: string; serverNow: number; search?: SearchState };
+type LoadErrorProps = { owner: string; serverNow: number; search?: SearchState; backups?: boolean };
 
 /**
  * Shown in place of the list when the first page could not be read. Saving
@@ -498,8 +523,22 @@ type LoadErrorProps = { owner: string; serverNow: number; search?: SearchState }
  * that, the sheet would close and nothing on screen would say it worked.
  */
 export function LoadError(props: LoadErrorProps) {
-  const { state } = useSave();
-  return state.stale ? <StaleNotice /> : <LoadErrorScreen {...props} />;
+  const { state, dispatch } = useSave();
+  const [notDeleted, setNotDeleted] = useState(false);
+  if (state.stale) return <StaleNotice notDeleted={notDeleted} />;
+  return (
+    // The rows saved in this visit have their Delete too (USE-214).
+    <RowDeletes
+      owner={props.owner}
+      backups={props.backups === true}
+      onAccountChanged={() => {
+        setNotDeleted(true);
+        dispatch({ type: "account_changed" });
+      }}
+    >
+      <LoadErrorScreen {...props} />
+    </RowDeletes>
+  );
 }
 
 function LoadErrorScreen({ owner, serverNow, search }: LoadErrorProps) {

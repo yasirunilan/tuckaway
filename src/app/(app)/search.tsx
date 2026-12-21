@@ -32,7 +32,7 @@ import { clearDeletedNotice } from "@/lib/items/opened";
 import type { SearchItem } from "@/lib/search/types";
 
 import { DeletedLine, ItemRow, RETURN_FOCUS_FALLBACK, SectionLabel, useReturnFocus, useSeen } from "./item-row";
-
+import { useCloseRows } from "./row-delete";
 import { useSave } from "./save-provider";
 
 const BOX_ID = "search-box";
@@ -180,6 +180,10 @@ export function SearchArea({ owner, now, timeZone, children, initial, notice, in
   const search = useSearch(owner, initial);
   const { state, clear } = search;
   const box = useRef<HTMLInputElement>(null);
+
+  // A search settling, or the list coming back, closes an open row at once (USE-214).
+  const closeRows = useCloseRows();
+  useEffect(() => closeRows(), [state.view, closeRows]);
 
   // Every way of clearing ends the same: the list is back, the page is at
   // the top and the box has the focus.

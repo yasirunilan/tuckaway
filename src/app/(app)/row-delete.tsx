@@ -1,0 +1,496 @@
+"use client";
+
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from "react";
+
+import { TrashIcon } from "@/components/icons";
+import { deletedFor, itemPath, noteDeleted, replacementPath } from "@/lib/items/opened";
+import { NAME_HAS_TITLE, rowTitle, sheetItemOf, type SheetItem } from "@/lib/items/row-delete";
+import { endTouch, moveTouch, revealOf, SETTLE_MS, startTouch, type Direction, type Point, type RowTouch } from "@/lib/items/row-swipe";
+import type { ListItem } from "@/lib/items/summary";
+
+import { DeleteSheet } from "./items/[id]/delete-item";
+
+// The Delete on every row of home and of search results that is a link to
+// its item (USE-214, docs/DESIGN.md "Delete from a row"). On a touch screen a
+// swipe toward the row's start, or keyboard focus, brings it in over the
+// row's end; with a mouse it shows while the pointer is over the row, or by
+// keyboard focus. It only opens the item page's one confirmation: nothing is
+// deleted from a row, and no full swipe does anything more.
+//
+// Nothing saved goes into an attribute or an announcement. The Delete's name
+// is "Delete" and the row's title as text inside it, as "Remove baking" is.
+
+/** Marks what takes the focus when a deleted row leaves nothing to focus: the empty state's heading or "No matches". */
+export const RETURN_FOCUS_FALLBACK = "data-return-focus";
+
+/** A mouse or trackpad: no swipe, and the Delete is an icon that shows under the pointer. Everything else is a touch screen. */
+const FINE_POINTER = "(hover: hover) and (pointer: fine)";
+/** The click a browser sends for a tap comes straight after the finger lifts. */
+const CLICK_AFTER_LIFT_MS = 500;
+/** The Delete's narrowest, in px, until it is measured. */
+const DELETE_MIN_PX = 88;
+
+/** What every row's own handlers read at the moment of a touch, without waiting for a render. */
+type Live = {
+  /** The open row, also while its confirmation is open. */
+  open: string | null;
+  /** When the page last scrolled, as event time. */
+  scrolledAt: number;
+  /** The touch and pen pointers down now. */
+  fingers: Set<number>;
+  /** Whether the confirmation is open. */
+  sheet: boolean;
+  /** Ends the swipe in progress, if any, and closes its row. */
+  abort: (() => void) | null;
+};
+
+type Rows = {
+  open: string | null;
+  /** The row whose last opening or closing slides into place. Anything else moves at once. */
+  sliding: string | null;
+  /** `slide`: the row that slides there, or null for at once. */
+  setOpen(id: string | null, slide: string | null): void;
+  ask(row: ListItem): void;
+  /** A row's swipe in progress: how to end it, for a second finger or a list that changed. */
+  track(abort: () => void): void;
+  /** Closes the open row at once, and ends a swipe in progress. */
+  close(): void;
+  live: { current: Readonly<Live> };
+};
+
+const RowsContext = createContext<Rows | null>(null);
+
+const NO_ROWS = () => {};
+
+/** Closes the open row at once, and ends a swipe in progress: for a list read again, or a search that settled. The same function for as long as the list is drawn. */
+export function useCloseRows(): () => void {
+  return useContext(RowsContext)?.close ?? NO_ROWS;
+}
+
+/** Whether an element can be seen: a page the router keeps is hidden, not removed. */
+const shown = (element: Element) => (element as HTMLElement).checkVisibility?.() ?? true;
+
+/** The links of the rows on screen, in order. */
+function rowLinks(): HTMLAnchorElement[] {
+  return [...document.querySelectorAll<HTMLAnchorElement>("main li a[href^='/items/']")].filter(shown);
+}
+
+function focusSearchBox() {
+  [...document.querySelectorAll<HTMLInputElement>("main [role='search'] input")].find(shown)?.focus({ preventScroll: true });
+}
+
+/** The row Delete of `id` on screen, if its row is still there. */
+function rowDeleteOf(id: string): HTMLButtonElement | null {
+  const path = itemPath(id);
+  const link = rowLinks().find((element) => element.getAttribute("href") === path);
+  return link?.closest("li")?.querySelector<HTMLButtonElement>("[data-row-delete]") ?? null;
+}
+
+/**
+ * Where focus goes once the row of `id` is deleted, worked out while it is
+ * still on screen: the row that takes its place, else the row above, else the
+ * empty state's heading or "No matches". The search box when the row had
+ * already left the screen (a search settled behind the sheet).
+ */
+function focusAfterDelete(owner: string, id: string): () => void {
+  const path = itemPath(id);
+  const paths = rowLinks().map((link) => link.getAttribute("href") ?? "");
+  if (!path || !paths.includes(path)) return focusSearchBox;
+  const next = replacementPath(
+    paths.map((href) => ({ id: href.slice(href.lastIndexOf("/") + 1) })),
+    path,
+    new Set([...deletedFor(owner), id]),
+  );
+  return () => {
+    const link = next ? rowLinks().find((element) => element.getAttribute("href") === next) : undefined;
+    if (link) return link.focus({ preventScroll: true });
+    const fallback = [...document.querySelectorAll<HTMLElement>(`main [${RETURN_FOCUS_FALLBACK}]`)].find(shown);
+    if (fallback) return fallback.focus({ preventScroll: true });
+    focusSearchBox();
+  };
+}
+
+type RowDeletesProps = {
+  /** Whose rows these are, from the server. */
+  owner: string;
+  /** Whether this deployment keeps backups (USE-47), for the confirmation. */
+  backups: boolean;
+  /** The session is another account's now. Nothing was deleted. */
+  onAccountChanged(): void;
+  children?: ReactNode;
+};
+
+/**
+ * Holds which row is open, one at a time, and the confirmation a row's
+ * Delete opens. Around home's list, its search results, and the rows saved in
+ * this visit when the list could not load.
+ */
+export function RowDeletes({ owner, backups, onAccountChanged, children }: RowDeletesProps) {
+  const [opened, setOpened] = useState<{ id: string | null; sliding: string | null }>({ id: null, sliding: null });
+  const [sheet, setSheet] = useState<{ item: SheetItem; open: boolean } | null>(null);
+  const live = useRef<Live>({ open: null, scrolledAt: -Infinity, fingers: new Set(), sheet: false, abort: null });
+  // Set when the sheet closes because its item was deleted: focus then goes elsewhere.
+  const deleted = useRef(false);
+
+  const setOpen = useCallback((id: string | null, slide: string | null) => {
+    if (live.current.open === id) return;
+    live.current.open = id;
+    setOpened({ id, sliding: slide });
+  }, []);
+
+  // A row slides only as it settles after a touch. After that, keyboard
+  // focus opens and closes it at once.
+  useEffect(() => {
+    if (opened.sliding === null) return;
+    const timer = setTimeout(() => setOpened((now) => ({ ...now, sliding: null })), SETTLE_MS + 50);
+    return () => clearTimeout(timer);
+  }, [opened]);
+
+  useEffect(() => {
+    const state = live.current;
+    const onScroll = (event: Event) => {
+      state.scrolledAt = event.timeStamp;
+      // The row behind the confirmation stays open until the sheet closes.
+      if (state.open !== null && !state.sheet) setOpen(null, state.open);
+    };
+    const onDown = (event: globalThis.PointerEvent) => {
+      if (event.pointerType !== "mouse") {
+        state.fingers.add(event.pointerId);
+        // A second finger ends a swipe, and its row closes.
+        if (state.fingers.size > 1) state.abort?.();
+      }
+      if (state.open === null || state.sheet) return;
+      // A touch on a row is the row's own to handle: there a tap only closes the open row.
+      if (event.target instanceof Element && event.target.closest("[data-swipe-row]")) return;
+      // Anything else closes it, and still does what it does.
+      setOpen(null, state.open);
+    };
+    const onUp = (event: globalThis.PointerEvent) => {
+      state.fingers.delete(event.pointerId);
+    };
+    const onHidden = () => {
+      if (document.visibilityState === "hidden" && !state.sheet) setOpen(null, null);
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    document.addEventListener("pointerdown", onDown, true);
+    document.addEventListener("pointerup", onUp, true);
+    document.addEventListener("pointercancel", onUp, true);
+    document.addEventListener("visibilitychange", onHidden);
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      document.removeEventListener("pointerdown", onDown, true);
+      document.removeEventListener("pointerup", onUp, true);
+      document.removeEventListener("pointercancel", onUp, true);
+      document.removeEventListener("visibilitychange", onHidden);
+    };
+  }, [setOpen]);
+
+  // Leaving home (the router keeps it, hidden) closes the row and the sheet.
+  useLayoutEffect(() => {
+    const state = live.current;
+    return () => {
+      state.open = null;
+      state.sheet = false;
+      setOpened({ id: null, sliding: null });
+      setSheet(null);
+    };
+  }, []);
+
+  const ask = useCallback(
+    (row: ListItem) => {
+      // Fixed as it opens, from what the row knows now.
+      const item = sheetItemOf(row);
+      if (!item) return;
+      live.current.sheet = true;
+      deleted.current = false;
+      // The row stays open behind the scrim, so the owner sees which row the sheet is about.
+      setOpen(row.id, null);
+      setSheet({ item, open: true });
+    },
+    [setOpen],
+  );
+
+  const track = useCallback((abort: () => void) => {
+    live.current.abort = abort;
+  }, []);
+
+  const close = useCallback(() => {
+    live.current.abort?.();
+    setOpen(null, null);
+  }, [setOpen]);
+
+  const rows = useMemo(() => ({ open: opened.id, sliding: opened.sliding, setOpen, ask, track, close, live }), [opened, setOpen, ask, track, close]);
+
+  function closeSheet() {
+    live.current.sheet = false;
+    setSheet((now) => (now ? { ...now, open: false } : now));
+  }
+
+  return (
+    <RowsContext value={rows}>
+      {children}
+      {sheet ? (
+        <DeleteSheet
+          item={sheet.item}
+          owner={owner}
+          backups={backups}
+          open={sheet.open}
+          onCancel={closeSheet}
+          onDeleted={() => {
+            const id = sheet.item.id;
+            const focus = focusAfterDelete(owner, id);
+            deleted.current = true;
+            // The row goes at once, and home says "Item deleted." under the search box, read out once.
+            noteDeleted(owner, id, "announce");
+            closeSheet();
+            setOpen(null, null);
+            // Once the row is gone and its neighbours have moved up.
+            setTimeout(focus, 0);
+          }}
+          onAccountChanged={() => {
+            live.current.sheet = false;
+            onAccountChanged();
+          }}
+          onClosed={() => {
+            if (deleted.current) return;
+            // Closed without deleting: the row closes, and focus goes back to
+            // its Delete, which shows the row open again for a keyboard.
+            const id = sheet.item.id;
+            setOpen(null, id);
+            const button = rowDeleteOf(id);
+            if (button) button.focus();
+            else focusSearchBox();
+          }}
+        />
+      ) : null}
+    </RowsContext>
+  );
+}
+
+/** Filled on hover and outlined just inside its own edges when its link has keyboard focus. */
+const ROW_LINK = "hover:bg-sunken has-[a:focus-visible]:outline-2 has-[a:focus-visible]:-outline-offset-2 has-[a:focus-visible]:outline-accent";
+/** Filled while pressed, except while it is swiped or open. */
+const ROW_PRESS = "active:bg-sunken";
+
+type SwipeRowProps = {
+  item: ListItem;
+  /** Whether the row is a link to its item. An image still on its way is not. */
+  link: boolean;
+  /** The row's own layout. */
+  className: string;
+  children: ReactNode;
+};
+
+/**
+ * One row of saved items. A row that is a link gets its Delete, after
+ * everything else in it, when it is drawn in a list that deletes. Elsewhere
+ * (the share screen) it is the row it always was.
+ */
+export function SwipeRow({ item, link, className, children }: SwipeRowProps) {
+  const rows = useContext(RowsContext);
+  if (!link) return <li className={className}>{children}</li>;
+  if (!rows) return <li className={`${className} ${ROW_LINK} ${ROW_PRESS}`}>{children}</li>;
+  return (
+    <LiveRow rows={rows} item={item} className={className}>
+      {children}
+    </LiveRow>
+  );
+}
+
+type Tracked = {
+  pointer: number;
+  touch: RowTouch;
+  direction: Direction;
+  /** The Delete's full width, in px. */
+  full: number;
+  /** A row was open as the touch started. */
+  anyOpen: boolean;
+  /** The touch started on this row's Delete while it showed. */
+  onShownDelete: boolean;
+};
+
+function LiveRow({ rows, item, className, children }: { rows: Rows; item: ListItem; className: string; children: ReactNode }) {
+  const row = useRef<HTMLLIElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const tracked = useRef<Tracked | null>(null);
+  // Until then, a click from a touch does not reach the row's link.
+  const holdClicksUntil = useRef(-Infinity);
+  // The part of the Delete that moves, and whether a finger moves it now and
+  // any of it shows.
+  const panel = useRef<HTMLSpanElement>(null);
+  const [moving, setMoving] = useState(false);
+  const [shown, setShown] = useState(false);
+  const open = rows.open === item.id;
+  const sliding = rows.sliding === item.id;
+  const title = rowTitle(item);
+
+  const point = (event: { clientX: number; clientY: number; timeStamp: number }): Point => ({ x: event.clientX, y: event.clientY, t: event.timeStamp });
+
+  /**
+   * While a finger moves it, the Delete's leading edge follows the finger;
+   * null hands it back to its classes. Set through the CSSOM: the content
+   * security policy refuses style attributes in the markup
+   * (src/lib/security/headers.ts).
+   */
+  function follow(reveal: number | null, direction: Direction = "ltr") {
+    const style = panel.current?.style;
+    if (!style) return;
+    if (reveal === null) {
+      style.removeProperty("translate");
+      style.removeProperty("transition");
+      return;
+    }
+    style.setProperty("translate", direction === "rtl" ? `calc(-100% + ${reveal}px) 0` : `calc(100% - ${reveal}px) 0`);
+    style.setProperty("transition", "none");
+  }
+
+  /** The touch is over: the row opens, closes, or (for a tap while a row was open) only closes the open row. */
+  function finish(outcome: "open" | "close" | null, at: number) {
+    const current = tracked.current;
+    tracked.current = null;
+    if (!current) return;
+    if (holdClicksUntil.current === Infinity) holdClicksUntil.current = at + CLICK_AFTER_LIFT_MS;
+    follow(null);
+    setMoving(false);
+    setShown(false);
+    if (outcome === "open") rows.setOpen(item.id, item.id);
+    else if (outcome === "close") rows.setOpen(null, item.id);
+    else if (current.anyOpen && !current.onShownDelete) rows.setOpen(null, rows.live.current.open);
+  }
+
+  function abort() {
+    const current = tracked.current;
+    finish(current?.touch.phase === "swiping" ? "close" : null, performance.now());
+  }
+
+  function onPointerDown(event: PointerEvent<HTMLLIElement>) {
+    const live = rows.live.current;
+    // A mouse never swipes, nor does anything where the main pointer is a mouse or trackpad.
+    if (event.pointerType === "mouse" || window.matchMedia(FINE_POINTER).matches) return;
+    // A second finger never starts a swipe. A touch whose finger is up is over.
+    if (live.fingers.size > 1 || (tracked.current && live.fingers.has(tracked.current.pointer))) return;
+    // Read now, not from the last render: another row's touch may have just closed this one.
+    const isOpen = live.open === item.id;
+    const onShownDelete = isOpen && button.current?.contains(event.target as Node) === true;
+    // While a row is open, a tap on a row only closes it, this one included, except on its Delete.
+    holdClicksUntil.current = live.open !== null && !onShownDelete ? Infinity : -Infinity;
+    tracked.current = {
+      pointer: event.pointerId,
+      touch: startTouch(point(event), { width: window.innerWidth, scrolledAt: live.scrolledAt, open: isOpen }),
+      direction: directionOf(row.current),
+      full: button.current?.offsetWidth || DELETE_MIN_PX,
+      anyOpen: live.open !== null,
+      onShownDelete,
+    };
+    rows.track(abort);
+  }
+
+  function onPointerMove(event: PointerEvent<HTMLLIElement>) {
+    const current = tracked.current;
+    if (!current || event.pointerId !== current.pointer) return;
+    const before = current.touch.phase;
+    current.touch = moveTouch(current.touch, point(event), current.direction);
+    if (current.touch.phase !== "swiping") return;
+    if (before !== "swiping") {
+      // It became a swipe: it never opens the item, and this row keeps the
+      // finger even when it strays off it.
+      holdClicksUntil.current = Infinity;
+      if (row.current?.setPointerCapture) row.current.setPointerCapture(event.pointerId);
+      // One row open at a time: another one closes at once.
+      if (rows.live.current.open !== null && rows.live.current.open !== item.id) rows.setOpen(null, null);
+      current.full = button.current?.offsetWidth || current.full;
+    }
+    const reveal = revealOf(current.touch, point(event), current.full, current.direction);
+    follow(reveal, current.direction);
+    setMoving(true);
+    setShown(reveal > 0);
+  }
+
+  function onPointerUp(event: PointerEvent<HTMLLIElement>) {
+    const current = tracked.current;
+    if (!current || event.pointerId !== current.pointer) return;
+    finish(endTouch(current.touch, point(event), current.full, current.direction), event.timeStamp);
+  }
+
+  function onPointerCancel(event: PointerEvent<HTMLLIElement>) {
+    const current = tracked.current;
+    if (!current || event.pointerId !== current.pointer) return;
+    // The system took the touch: a swipe ends, and the row closes.
+    finish(current.touch.phase === "swiping" ? "close" : null, event.timeStamp);
+  }
+
+  function onClickCapture(event: MouseEvent<HTMLLIElement>) {
+    // A click from the keyboard has no detail, and always goes through.
+    if (event.detail === 0 || event.timeStamp >= holdClicksUntil.current) return;
+    holdClicksUntil.current = -Infinity;
+    event.preventDefault();
+    event.stopPropagation();
+  }
+
+  return (
+    <li
+      ref={row}
+      data-swipe-row=""
+      // Read by the floating Save button, which is not shown while any part of a Delete is.
+      data-row-open={open || shown ? "" : undefined}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerCancel}
+      onClickCapture={onClickCapture}
+      // Up and down stay the page's scroll and pinching its zoom; sideways is the row's.
+      className={`group/row ${className} ${ROW_LINK} ${moving || open ? "" : ROW_PRESS} touch:touch-pan-y touch:touch-pinch-zoom`}
+    >
+      {children}
+      <button
+        ref={button}
+        type="button"
+        data-row-delete=""
+        onClick={() => rows.ask(item)}
+        className={[
+          "group/del z-2 shrink-0 outline-none",
+          // A touch screen: over the row's end, the row's full height above
+          // its hairline. Closed, it stays there for a screen reader or a
+          // switch to find, but shows nothing and takes no tap.
+          "touch:absolute touch:inset-y-0 touch:end-0 touch:min-w-[88px] touch:overflow-hidden",
+          open || moving ? "" : "touch:pointer-events-none touch:focus-visible:pointer-events-auto",
+          // A mouse or trackpad: the row's last part, in a space kept on
+          // every row, shown under the pointer or with keyboard focus.
+          "fine:relative fine:flex fine:size-[44px] fine:items-center fine:justify-center fine:rounded-control fine:text-muted fine:opacity-0 fine:group-hover/row:opacity-100 fine:hover:text-danger fine:focus-visible:opacity-100 fine:focus-visible:outline-2 fine:focus-visible:outline-offset-2 fine:focus-visible:outline-accent fine:active:text-danger",
+        ].join(" ")}
+      >
+        <span
+          ref={panel}
+          className={[
+            "flex items-center justify-center",
+            "touch:h-full touch:w-full touch:flex-col touch:gap-1 touch:bg-danger touch:px-4 touch:text-background touch:group-active/del:bg-[color-mix(in_srgb,var(--danger)_88%,var(--foreground))]",
+            open ? "touch:translate-x-0" : "touch:translate-x-full touch:rtl:-translate-x-full",
+            sliding ? "touch:transition-[translate] touch:duration-150 touch:ease-out motion-reduce:transition-none" : "",
+            // Keyboard focus opens the row at once, with a ring inside the
+            // red: the usual ring can't be seen on it.
+            "touch:group-focus-visible/del:translate-x-0 touch:group-focus-visible/del:transition-none touch:group-focus-visible/del:outline-2 touch:group-focus-visible/del:-outline-offset-4 touch:group-focus-visible/del:outline-background",
+          ].join(" ")}
+        >
+          <TrashIcon size={20} />
+          <span aria-hidden="true" className="text-label font-medium whitespace-nowrap fine:hidden">
+            Delete
+          </span>
+        </span>
+        <span className="sr-only">
+          Delete
+          {NAME_HAS_TITLE ? (
+            <>
+              {" "}
+              <bdi>{title}</bdi>
+            </>
+          ) : null}
+        </span>
+      </button>
+    </li>
+  );
+}
+
+/** The page's direction at the row: a row's start and end follow it, never a title's. */
+function directionOf(element: Element | null): Direction {
+  return element && getComputedStyle(element).direction === "rtl" ? "rtl" : "ltr";
+}

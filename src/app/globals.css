@@ -1,5 +1,9 @@
 @import "tailwindcss";
 
+/* A mouse or trackpad as the main pointer, and everything else, a touch screen (USE-214, "Delete from a row"). */
+@custom-variant fine (@media (hover: hover) and (pointer: fine));
+@custom-variant touch (@media not all and (hover: hover) and (pointer: fine));
+
 /* The Quiet Paper tokens. docs/DESIGN.md is the source; change it there first. */
 
 :root {

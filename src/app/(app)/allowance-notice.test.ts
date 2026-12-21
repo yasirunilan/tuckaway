@@ -63,7 +63,9 @@ function draw(items: ListItem[], dataBudget: DataBudget | null, extra: Record<st
 /** The placeholder of the row whose `<li>` holds `marker`. */
 function thumbWith(html: string, marker: string): string {
   const row = rowWith(html, marker);
-  return row.slice(row.indexOf("size-[56px]"));
+  // The thumbnail only: the row's Delete comes after it (USE-214).
+  const end = row.indexOf("<button");
+  return row.slice(row.indexOf("size-[56px]"), end === -1 ? undefined : end);
 }
 
 /** The markup of the row whose `<li>` holds `marker`. */

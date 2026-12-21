@@ -216,7 +216,8 @@ export function AddControl() {
           type="button"
           ref={saveButton}
           onClick={() => dispatch({ type: "open" })}
-          className={`fixed right-4 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-10 inline-flex min-h-14 px-5 text-body md:hidden ${SAVE_BUTTON}`}
+          // Not shown while a row's Delete is (USE-214), so it never covers it.
+          className={`fixed right-4 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-10 inline-flex min-h-14 px-5 text-body md:hidden [body:has([data-row-open])_&]:hidden touch:[body:has([data-row-delete]:focus-visible)_&]:hidden ${SAVE_BUTTON}`}
         >
           <PlusIcon size={20} />
           Save

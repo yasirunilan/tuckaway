@@ -76,6 +76,8 @@ const ATTRIBUTES = new Set([
   ...["id", "for", "placeholder", "maxLength", "enterKeyHint", "autoComplete", "autoCapitalize", "value", "aria-label", "aria-busy", "href"],
   // Marks where focus goes when a deleted row leaves nothing to focus (USE-45). Always empty.
   ...["data-return-focus", "tabindex"],
+  // Mark a row that has a Delete, the Delete, and an open row (USE-214). Always empty.
+  ...["data-swipe-row", "data-row-delete", "data-row-open"],
   ...["width", "height", "viewBox", "fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "d", "x", "y", "rx", "cx", "cy", "r"],
 ]);
 
@@ -248,7 +250,9 @@ describe("the home list, rendered", () => {
     expect(html).toContain(`<bdi>${reversed}</bdi>`);
     expect(html).toContain("<bdi>\u202Eeton</bdi>");
     // Every piece of saved text is inside one: nothing sits bare in the row.
-    expect(html.match(/<bdi/g)).toHaveLength(4);
+    // Three in each row: the title, the site or kind, and the title in the
+    // name of the row's Delete (USE-214).
+    expect(html.match(/<bdi/g)).toHaveLength(6);
     expectOnlyOwnMarkup(html);
   });
 

@@ -24,6 +24,9 @@ import { midSentence, relativeTime } from "@/lib/items/time";
 
 import { ImagesPaused } from "./allowance-notice";
 import { WaitingIcon } from "./budget-notice";
+import { RETURN_FOCUS_FALLBACK, SwipeRow } from "./row-delete";
+
+export { RETURN_FOCUS_FALLBACK };
 
 // One row of saved items, as the home list and the search results both draw
 // it, and the label above a group of rows.
@@ -52,9 +55,6 @@ export function useSeen<Row extends ListItem>(owner: string, rows: Row[], older?
   const deleted = useDeleted(owner);
   return withoutDeleted(withSeen(rows, seen, older), deleted);
 }
-
-/** Marks what takes the focus when a deleted row leaves nothing to focus: the empty state's heading or "No matches". */
-export const RETURN_FOCUS_FALLBACK = "data-return-focus";
 
 /**
  * Coming back from an item puts the focus on the row that was opened, in the
@@ -227,9 +227,10 @@ type ItemRowProps = {
   reason?: string | null;
 };
 
-// A row that is a link: filled on hover and press, and outlined just inside
-// its own edges when its link has keyboard focus.
-const ROW_LINK = "hover:bg-sunken active:bg-sunken has-[a:focus-visible]:outline-2 has-[a:focus-visible]:-outline-offset-2 has-[a:focus-visible]:outline-accent";
+// The row's own layout. A row that is a link is filled on hover and press,
+// outlined just inside its own edges when its link has keyboard focus, and
+// has its Delete after everything else in it (`SwipeRow`, USE-214).
+const ROW = "relative flex min-h-16 items-center gap-3 border-b border-border px-4 py-3.5 md:px-3";
 
 export function ItemRow({ item, now, timeZone, reason }: ItemRowProps) {
   const imagesPaused = useContext(ImagesPaused);
@@ -259,7 +260,7 @@ export function ItemRow({ item, now, timeZone, reason }: ItemRowProps) {
   // a class name, a style or an address. Saved text sits in <bdi>, so the
   // direction of its letters cannot reorder the text around it.
   return (
-    <li className={`relative flex min-h-16 items-center gap-3 border-b border-border px-4 py-3.5 md:px-3 ${href ? ROW_LINK : ""}`}>
+    <SwipeRow item={item} link={href !== null} className={ROW}>
       <div className="min-w-0 flex-1">
         <p className={`line-clamp-2 font-serif text-title font-medium wrap-anywhere ${view.titleMuted ? "text-muted" : ""}`}>
           {href ? (
@@ -323,7 +324,7 @@ export function ItemRow({ item, now, timeZone, reason }: ItemRowProps) {
         {reason ? <p className="mt-0.5 text-meta text-muted">{reason}</p> : null}
       </div>
       {item.kind === "note" ? null : <Thumbnail item={item} />}
-    </li>
+    </SwipeRow>
   );
 }
 
@@ -332,7 +333,8 @@ export function ItemRow({ item, now, timeZone, reason }: ItemRowProps) {
  * docs/DESIGN.md "This item can't be read (USE-136)"): the fixed words in
  * place of the title, then its kind and when it was saved. Fixed words only,
  * and nothing saved: no site, no picture, no status words, and in search
- * results no reason line. It stays a link to the item page, where Delete is.
+ * results no reason line. It stays a link to the item page, where "Delete
+ * item" is, and it has the Delete every row has (USE-214).
  *
  * The words are the app's, so they are in the app's sans and never in the
  * serif of saved titles, where they could pass for a title someone saved.
@@ -350,7 +352,7 @@ function UnreadableRow({ item, now, timeZone }: Pick<ItemRowProps, "item" | "now
     </>
   );
   return (
-    <li className={`relative flex min-h-16 items-center gap-3 border-b border-border px-4 py-3.5 md:px-3 ${href ? ROW_LINK : ""}`}>
+    <SwipeRow item={item} link={href !== null} className={ROW}>
       <div className="min-w-0 flex-1">
         <p className="text-body-sm font-medium text-muted">
           {href ? (
@@ -377,7 +379,7 @@ function UnreadableRow({ item, now, timeZone }: Pick<ItemRowProps, "item" | "now
       </div>
       {/* The kind's placeholder, never the picture. */}
       {item.kind === "note" ? null : <Thumbnail item={{ ...item, thumbUrl: null }} />}
-    </li>
+    </SwipeRow>
   );
 }
 

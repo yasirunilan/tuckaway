@@ -26,6 +26,8 @@ Designed overnight on 19 December 2026, while the owner was asleep; the owner ma
 
 Designed and built on 20 December 2026: an item whose reading failed looks saved, with no `danger` and no error icon; its page says why in fixed words and shows "Try again" only when another try could work; the import page counts such images as "Not read" (USE-207), see [A link whose page can't be read (USE-207)](#a-link-whose-page-cant-be-read-use-207).
 
+Designed on 21 December 2026: a swipe on a row on home or in search results reveals a red "Delete", which opens the item page's confirmation; keyboard, screen reader and switch users reach the same Delete right after each row's link, and a desktop shows it under the pointer (USE-214), see [Delete from a row (USE-214)](#delete-from-a-row-use-214).
+
 ## How to use this file
 
 - Designs are made in Google Stitch. Stitch output is a reference for layout and style only.
@@ -341,7 +343,7 @@ Field text is never smaller than 16px, so phones do not zoom the page on focus.
 - **Borders:** 1px. A field in error has a 2px `danger` border.
 - **Shadows:** none.
 - **Focus:** 2px `accent` outline with a 2px offset, on every interactive element, shown for keyboard focus. A focused text field instead changes its border to 2px `accent`. A focused text field that is in error keeps its 2px `danger` border and also shows the 2px `accent` outline with a 2px offset, so focus can still be seen.
-- **Motion:** the sheet slides up in 200ms; the pending spinner turns once a second. With "reduce motion" on, the sheet appears without sliding and the spinner is replaced by a still clock icon.
+- **Motion:** the sheet slides up in 200ms; the pending spinner turns once a second; a swiped row settles open or closed in 150ms (USE-214). With "reduce motion" on, the sheet appears without sliding, the spinner is replaced by a still clock icon, and a swiped row settles at once.
 - **Icons:** outline style, 16px beside metadata and 20px in buttons and placeholders, drawn in the colour of the text beside them. Icons ship with the app; none are loaded from another site.
 
 ### Components
@@ -356,7 +358,7 @@ When the wordmark and the action do not fit on one line, as on a 320px screen at
 
 **Button, text.** No border or fill, `label` size, weight 500, at least 44px tall. Colour `accent`, or `muted` for low-priority actions such as "Settings" and "Back" in the top bar. A text button that sits in a line of text, such as "Change" beside the address, is underlined, so it does not rely on colour to be seen as a link. A text button that stands alone is not underlined.
 
-**Save button.** The floating primary action on home. 56px tall, 20px side padding, plus icon and "Save", fixed 16px from the bottom and right edges, above the safe area.
+**Save button.** The floating primary action on home. 56px tall, 20px side padding, plus icon and "Save", fixed 16px from the bottom and right edges, above the safe area. It is not shown while a row is open (USE-214), so it never covers a row's Delete.
 
 **Text field.** Label above in `label`. Field at least 3.25rem tall, which is 52px at the default text size (a text area grows from 6rem, which is 96px), `surface` fill, 1px `border-strong` border, 16px side padding, `body` text. The height is set in rem so the field grows with the person's text size. The side padding is set in px and stays 16px at any text size (USE-75); while the field is focused or in error, its 2px border takes 1px of it, so the text is 17px from the field's left and right edges in every state and never moves sideways. This holds for the text area too, and for every field built as the Text field, such as the edit sheet's title and add fields. At 320px with 200% text, the sign-in column's field has 190px for text: a 6-digit code (173px) shows whole, and longer text, such as the 10-digit email code or an address, scrolls inside the field. Placeholder text in `muted`. Helper text 8px below in `meta`, colour `muted`. Error: 2px `danger` border and, 8px below, an error icon and message in `label` size, colour `danger`. The error replaces the helper text. Notice (USE-31): a message that is not a verdict on what was typed, such as the sign-in service being busy, goes in the same place with a 16px clock icon and text in `label` size, weight 400, colour `pending`. It leaves the border as it is and does not mark the field invalid. See [3. Code step, service busy](#3-code-step-service-busy).
 
@@ -366,7 +368,7 @@ When the wordmark and the action do not fit on one line, as on a 320px screen at
 
 **Item row.** Flat row, 16px side padding, 14px top and bottom padding, at least 64px tall, 1px `border` hairline between rows. Title on the first line in `title`, at most two lines, then an ellipsis. Metadata line below in `meta`: kind icon, then text parts separated by " · ". When the metadata line wraps, no line starts or ends with the " · " separator. A 56px thumbnail with 6px radius sits on the right, 12px from the text, when the item has one or is waiting for one. In search results a row can carry one more line under the metadata, the reason it matched, in `meta` and `muted`. See [Search](#search-use-20).
 
-Every row is a link to its item. The link is the title, and its hit area is stretched over the whole row, so the row itself is the target. The title is not underlined. Hover with a mouse and pressed: the row fills with `sunken`. Keyboard focus: the 2px `accent` outline drawn just inside the row's edges. There is no chevron. A screen reader hears the kind and the title as the link's name, then the metadata and the status. The row of an image that is still uploading is not a link. Text in a row cannot be selected by dragging: the row is one link, so a drag on it drags the link, and on a phone it scrolls. Nothing is added to change that either way. To copy a title, a note or an address, open the item: everything there can be selected, and "Copy link" copies the address. Search result rows behave the same. (Designer's decision, USE-32.)
+Every row is a link to its item. The link is the title, and its hit area is stretched over the whole row, so the row itself is the target. The title is not underlined. Hover with a mouse and pressed: the row fills with `sunken`. Keyboard focus: the 2px `accent` outline drawn just inside the row's edges. There is no chevron. A screen reader hears the kind and the title as the link's name, then the metadata and the status. The row of an image that is still uploading is not a link. Every row that is a link also has its Delete, right after the link and hidden until it is revealed: by a swipe toward the row's start or by keyboard focus on a touch screen, and by the pointer over the row or by keyboard focus with a mouse. See [Delete from a row (USE-214)](#delete-from-a-row-use-214). Text in a row cannot be selected by dragging: the row is one link, so a drag on it drags the link, and on a phone it scrolls, or reveals the row's Delete when it goes sideways toward the row's start. Nothing is added to change that either way. To copy a title, a note or an address, open the item: everything there can be selected, and "Copy link" copies the address. Search result rows behave the same. (Designer's decision, USE-32.)
 
 | Kind | Title | Metadata when ready | Right side |
 |---|---|---|---|
@@ -397,6 +399,8 @@ A pending or failed item with no title shows its raw link or note as the title. 
 **Skeleton row.** Same height as an item row. Two `sunken` bars (60% and 35% wide, 14px and 10px tall) and a `sunken` 56px square. No animation. On home's first load a skeleton block also stands in for the search box: 52px tall, full width, 6px radius, `sunken`.
 
 **Token row, Token box and Button, danger.** Specified under [Settings and capture tokens](#settings-and-capture-tokens-use-17). Button, danger is also the confirming button of [Delete an item](#delete-an-item-use-45), of [Sign out everywhere](#sign-out-everywhere-use-48) and of [Delete your account](#delete-your-account-use-105), on its code view; it still never appears on a page itself, only inside a confirmation.
+
+**Row Delete.** Specified under [Delete from a row (USE-214)](#delete-from-a-row-use-214). On a touch screen, a `danger` panel with a `background` trash icon and "Delete" that a swipe brings in over a row's end; with a mouse, a 44px trash icon button at the row's end. It is the one `danger` fill outside a confirmation: it shows only when the owner reveals it, and it opens a confirmation.
 
 **Checkbox.** Specified under [Create an account (USE-106)](#create-an-account-use-106), section 3.
 
@@ -1029,7 +1033,7 @@ The Save button opens a sheet. Focus goes to the text field.
 
 Home is built to this section. These are the places where the build differs from it or settles something it left open. Each needs the designer's review.
 
-- **Rows are links** to the item page since USE-21. A failed row has no button of its own.
+- **Rows are links** to the item page since USE-21. A failed row has no button of its own; the one other control on a row is the Delete every row has (USE-214).
 - **Pending and failed rows also show the time**, after the status: "Reading this page… · Just now". The row of an image that is still uploading shows no time.
 - **Thumbnails.** An image row shows the saved image itself, scaled down by the browser, over the placeholder. A link row always shows the placeholder, because link thumbnails are not built. An image that fails to load leaves the placeholder showing.
 - **What counts as a link.** The field holds a link when its text is one address that starts with `http://` or `https://` and nothing else. An address typed without that start, such as `example.com`, is saved as a note, and the helper text says so and how to make it a link. That helper shows only for text that looks like a host: no spaces, labels separated by dots, the last label two or more letters, then perhaps a port and a path. `hello.`, `e.g.`, `3.14` and `a.b` get the plain note helper.
@@ -2077,7 +2081,7 @@ The words are "match" and "matches" throughout, never "results" or "hits".
 - **The wordmark** on home, while a query is showing, does the same as "Clear search". On an item page it opens home with the search cleared, at the top; "Back" keeps the search.
 - **"Try again"** sends the same query and puts focus in the box, so focus is never left on a button that is about to go.
 - **"/"** on desktop puts focus in the box when focus is not in a field and no dialog is open. It is not advertised on screen.
-- Tab order: wordmark, Save (desktop), top bar action, search box, clear button, then the content below, then Save (phone). Each row is one stop: its link.
+- Tab order: wordmark, Save (desktop), top bar action, search box, clear button, then the content below, then Save (phone). Each row is two stops: its link, then its Delete (USE-214).
 - Saving while a query is showing does not change the results and does not clear the box. The new item is at the top of "Recent" when the search is cleared.
 
 ### Screen readers
@@ -2103,7 +2107,7 @@ The same text twice in a row is still announced. The error and signed-out blocks
 - At 320px wide nothing scrolls sideways. "Found in the text in the image and the link" wraps to two or three lines beside a thumbnail.
 - Dark theme uses the same tokens: the box is `surface` on `background` with a `border-strong` border; `muted` text on both is above 4.5 to 1. Not rendered.
 - Nothing in search is conveyed by colour alone: the reason is words, the error is a heading and words, signed out is an icon and words.
-- Nothing animates.
+- Nothing animates, except a swiped row settling open or closed (USE-214).
 
 ### Desktop
 
@@ -3227,9 +3231,9 @@ Built to this section. These are the places where the build settles something th
 
 ## Delete an item (USE-45)
 
-The owner deletes one saved item from its item page, after one confirmation. The item, its stored file, the owner's note, and everything made from it (summary, tags, read text, search data, any waiting job) go. There is no undo and no trash; both are out of scope in USE-45. The architect's plan for the mechanics is in USE-45; this section covers what the screens show and say, and names the places where it depends on that plan.
+The owner deletes one saved item from its item page, or from its row on home or in search results (USE-214, see [Delete from a row (USE-214)](#delete-from-a-row-use-214)), after one confirmation. The item, its stored file, the owner's note, and everything made from it (summary, tags, read text, search data, any waiting job) go. There is no undo and no trash; both are out of scope in USE-45. The architect's plan for the mechanics is in USE-45; this section covers what the screens show and say, and names the places where it depends on that plan.
 
-Stitch: Item - Link, ready, Delete at the end; Item - Delete confirm; Item - Delete failed; Item - Delete confirm, pending, dark; Home - After delete; Home - Row delete button (variant, not taken). All phone width. The other states are in the tables below, in words.
+Stitch: Item - Link, ready, Delete at the end; Item - Delete confirm; Item - Delete failed; Item - Delete confirm, pending, dark; Home - After delete; Home - Row delete button (variant, not taken). All phone width. The other states are in the tables below, in words. Deleting from a row (USE-214) has no Stitch render; the screenshots of its mock are on USE-214.
 
 ### Where Delete lives
 
@@ -3237,7 +3241,7 @@ Stitch: Item - Link, ready, Delete at the end; Item - Delete confirm; Item - Del
 |---|---|---|
 | A. End of the item page | One "Delete item" button, the last thing on the page, after a hairline. Stitch: Item - Link, ready, Delete at the end | **Taken** (designer's recommendation). The owner sees what they are deleting before they delete it. Failed and pending items are reached here anyway. It sits far from "Open link", "Try again" and "Check now", so a thumb going for those cannot land on it |
 | B. A button on every home and search row | A 44px trash icon on the right of each row. Stitch: Home - Row delete button (variant, not taken) | Not taken. A row is one link (USE-32); a second target in it breaks that, puts a destructive control next to the thing people tap most, adds a red icon to every row of a calm list, and at 320px or 200% text takes width from the title. It also takes the thumbnail's place |
-| C. Swipe a row | Swipe left to reveal Delete | Not taken. Hidden, easy to trigger while scrolling one-handed, and it needs a second way in for keyboards and screen readers anyway |
+| C. Swipe a row | Swipe a row toward its start (left) to reveal a red Delete over its end | **Taken in USE-214** by the owner's decision of 21 December 2026, after this section first turned it down as hidden, easy to trigger while scrolling one-handed, and needing a second way in for keyboards and screen readers. [Delete from a row (USE-214)](#delete-from-a-row-use-214) answers each: the swipe only reveals and the confirmation comes before any delete, a swipe starts only on a clearly sideways movement, and the same Delete follows each row's link for keyboards, screen readers and switches |
 | D. A "more" menu in the item page's top bar | A menu beside "Back" holding Delete | Not taken. A menu with one entry hides its only action, and the top bar's right side is "Back" on every page but home |
 
 Deleting several items at once is out of scope. If it comes, a selection mode on home is the place for it, not a control on every row.
@@ -3270,7 +3274,7 @@ Contents, top to bottom:
 | Element | Measurement and style |
 |---|---|
 | Header row | Heading on the left, close button on the right |
-| Item title | 12px below. `title` (Newsreader 17px, weight 500), `foreground`, at most two lines then an ellipsis. The same title as the page's `h1`, with the same fallbacks (the host for a link, "Note", "Image"). A text node only, with its own reading direction |
+| Item title | 12px below. `title` (Newsreader 17px, weight 500), `foreground`, at most two lines then an ellipsis. The same title as the page's `h1`, with the same fallbacks (the host for a link, "Note", "Image"). Opened from a row (USE-214), the row's own title instead, as the row shows it. A text node only, with its own reading direction |
 | Paragraph | 8px below. `body-sm`, `muted`. By kind, below |
 | Pending line | Only while the item is pending. 8px below. 16px clock icon (never spinning), `meta`, `muted` |
 | Provider line | Only for an item not marked "don't analyze". 8px below. 16px info icon, `meta`, `muted`. See [Decisions](#decisions-use-45) |
@@ -3313,6 +3317,7 @@ Contents, top to bottom:
 
 ### After deleting
 
+- **From a row** (USE-214), the page is not left: see [After deleting from a row](#after-deleting-from-a-row). The deleted line and the search count are as below.
 - **Leaving the item page.** When the owner came from home or from search in this visit, the page goes one step back in history, exactly as "Back" does, and home shows what it showed before, without the deleted row: the same loaded pages, query and scroll position, with nothing fetched again. When the page was opened directly (a new tab, a reload, a link), it replaces its own history entry with home, so the browser's Back does not land on the deleted address. In the first case the deleted address stays as a Forward step, and going Forward shows "Page not found", as the issue asks.
 - **The deleted line on home.** Stitch: Home - After delete. 12px below the search box; the section label keeps its own 16px top space below it: 16px check-circle icon, 8px gap, "Item deleted." in `label` weight 500, `foreground`. Not a toast: no box, no close button, and it does not fade. It goes when the owner types in the search box, saves, presses "Show more", or leaves home. On the empty state (the last item was deleted) it sits 24px below the top bar, above the guide's "Save your first item" (USE-107), with the empty state's 24px side margins.
 - **Search results.** The deleted row is removed from the results and the count line drops by one ("3 matches" becomes "2 matches") without searching again. If it was the only match, the "No matches" state shows. The deleted line sits under the search box as above.
@@ -3328,7 +3333,7 @@ Contents, top to bottom:
 | Failed, including "This can't be read, and trying again won't help." | Delete works the same. It is the way out for an item that can never be read |
 | Saved with "don't analyze" | Delete works the same; the provider line is not shown, because nothing was sent |
 | An image whose file is missing, or whose picture could not be shown | Delete works the same, with the same words. "The image file … deleted" is true either way |
-| An image still uploading | Its row is not a link and it has no item page yet, so it cannot be deleted until it is pending |
+| An image still uploading | Its row is not a link, has no Delete and has no item page yet, so it cannot be deleted until it is pending |
 | An imported image while its import is running on this device | Delete works the same from its item page. On the import page "Saved" still counts it, because it was saved. "Choose the same images" later skips it as already saved, since the device's record says so; the owner who wants it back saves it on its own. The Reading counts and "All 388 are read" count the import's items that still exist, since the server's check counts live items (architect's plan) |
 | Home's import row | Not an item, so it has no delete. Deleting a whole import is deleting many items at once, out of scope |
 | Offline | No offline state is designed yet. Pressing "Delete" offline gives the "check your connection" failure |
@@ -3348,11 +3353,12 @@ None of these says the item was deleted: the same answer is given for an id used
 ### Focus and announcements
 
 - **Opening.** Focus goes to "Cancel". The dialog is named by its heading and described by its paragraph, then the pending line and the provider line when shown. The item's title is not in the description.
-- **Closing without deleting.** Focus returns to "Delete item".
+- **Closing without deleting.** Focus returns to "Delete item", or to the row's Delete when the sheet was opened from a row (USE-214).
 - **Deleting.** Focus stays on the danger button, which reads "Deleting…" and is `aria-disabled`.
 - **Failure or signed out.** The message is announced from the alert region. Focus stays on the danger button, which reads "Delete" again. If the message pushes the button out of view (large text), the sheet scrolls so the button is in view.
 - **Deleted, back to home or search in this visit.** Focus goes to the row that took the deleted row's place; if it was the last row, to the row above; if none is left, to the empty state's heading or the "No matches" line (tabindex -1, no visible outline). "Item deleted." is announced once from a polite status region.
 - **Deleted, page opened directly.** Home loads fresh and focus goes to the deleted line (tabindex -1, no visible outline), which is read. It is not also announced, so it is heard once.
+- **Deleted from a row** (USE-214). The page stays. Focus and "Item deleted." are as for "Deleted, back to home or search in this visit" above.
 - **Never in an announcement or an attribute:** the item's title, its address, its note or anything else saved.
 
 ### Phone, desktop, 320px, 200% text and dark theme
@@ -3366,7 +3372,7 @@ None of these says the item was deleted: the same answer is given for an id used
 
 ### Do not approximate
 
-- Delete is on the item page only, last on the page. No delete on a row, by swipe or in a menu.
+- On the item page, "Delete item" is last on the page. On home and in search results, a row's Delete shows only when it is revealed: by a swipe, by keyboard focus, or on desktop by the pointer over the row (USE-214). Never in a menu, and never shown on every row at once.
 - One confirmation, focus starting on "Cancel". No undo, no toast, nothing that fades.
 - The paragraph says "This can't be undone." Every failure says "It is still saved."
 - The item's title in the sheet is a text node, not in the dialog's description, an attribute or an announcement.
@@ -3379,7 +3385,7 @@ None of these says the item was deleted: the same answer is given for an id used
 - **The provider line** ("If it was sent to an AI provider to be read, that provider's copy isn't deleted.") is the designer's recommendation and stays, decided by the owner on 6 December 2026. It is true (threat 27) and belongs to "private by default, and visibly so", but it adds a line to every confirmation, and the right words depend on what the chosen provider keeps.
 - **Backups.** The owner decided on 6 December 2026 that the confirmation mentions backups once they exist. Built in USE-47 (threats 26 and 144): while the deployment keeps backups, that is while `BACKUP_B2_BUCKET` and `BACKUP_AGE_RECIPIENT` are both set (`backupsKept()`, `src/lib/backups-kept.ts`, read by the item page on the server), each of the three paragraphs adds "Copies in backups are deleted within 35 days." before "This can't be undone." (`DELETE_BACKUPS_SENTENCE`, `src/app/(app)/items/[id]/delete-item.tsx`). A deployment with no backups says nothing about them, which is then true. **The words are approved.** They are the architect's plan's (USE-47, section 10). The designer's text for USE-47 (comment 266042b8) keeps them as they are, and the owner approved that text word for word on 20 December 2026 (question 159, comment 7abee168), with the privacy policy's version (B), which says the backups are running and replaces (A) on the day the first backup succeeds. (A), which says they are being set up, was approved on 18 December 2026 and published that day (USE-176, tuckaway-site#7).
 - **Deleted imported images and "Choose the same images".** They are skipped as already saved. The alternative, importing them again, would bring back what the owner just deleted. Designer's recommendation: skip; decided by the owner on 6 December 2026.
-- **Row delete (variant B)** is not taken. The owner may want it with a later selection mode.
+- **Row delete (variant B)** is not taken. The owner may want it with a later selection mode. **Swipe (variant C)** was taken by the owner on 21 December 2026, with a way in without swiping (USE-214).
 
 ### Built in USE-45
 
@@ -3394,6 +3400,195 @@ Built as specified above, with these notes for review:
 - **Forward to a deleted item** shows "Page not found": the item page the router kept is replaced by it when shown again.
 - **Checked in a browser** in QA and in design review (PR 44, head e2b5228): every status, every kind of sheet, every answer, and home after a delete from home, from search and opened directly, at 375px, 320px, 200% text and 1280px, in light and dark, by keyboard.
 - **Decided by the owner on 6 December 2026** as above: the provider line (built as recommended) and "Choose the same images" skipping deleted imported images (unchanged behaviour: the device's record says they were saved).
+
+## Delete from a row (USE-214)
+
+Designed on 21 December 2026 against main at `acbd7e5`, for the owner's decision of 21 December 2026: swiping a row on home or in search results reveals a red "Delete", which opens the item page's one confirmation; people who can't swipe get another way in; there is no undo and no trash, and the item page keeps "Delete item". No Stitch render: the screenshots on USE-214 are of a mock built from the row's own classes and the app's tokens. Copy in quotes and tables is exact. [Delete an item (USE-45)](#delete-an-item-use-45) still holds for the confirmation, its answers and its busy state; this section says what differs when the confirmation is opened from a row.
+
+### Decisions (USE-214)
+
+- **Every row that is a link to its item has one Delete,** right after the row's link in the reading and focus order: on home, under "Saved in this visit", in search results, and for an item that can't be shown. The row is still one link that opens the item (USE-32). The Delete is a button beside the link, never inside it.
+- **It shows only when revealed.** On a touch screen, by a swipe toward the row's start, or by keyboard focus. With a mouse or trackpad, while the pointer is over the row, or by keyboard focus. It is never shown on every row at once: variant B in [Where Delete lives](#where-delete-lives) stays not taken.
+- **On a touch screen the Delete comes in over the row's end.** The row's content and its link stay where they are, so the start of the title and the metadata, which say which item it is, stay readable. The thumbnail is covered.
+- **Nothing is deleted from the row.** The row's Delete opens the confirmation, which starts on "Cancel". There is no full swipe that deletes, no undo, no toast and no trash.
+
+The way in without swiping:
+
+| Variant | What it is | Verdict |
+|---|---|---|
+| A. A Delete after each row's link | The row's own Delete, hidden until revealed. Reached by Tab, by TalkBack's next item and by Switch Access's scan, and shown on desktop while the pointer is over the row | **Taken** (designer's recommendation). One control for every way in, in the place the swipe shows it, read right after the item it deletes. It costs one more Tab stop and one more TalkBack step per row |
+| B. A long-press menu | Press and hold a row for a menu holding Delete | Not taken. In Chrome and the installed app a long press on a link opens Chrome's own link menu, and replacing it would take that menu from every row. TalkBack's double tap and hold is not reliably passed to a page as a long press. A keyboard has no long press, and on desktop it would mean replacing the right-click menu and its "Open in new tab". Nothing shows that it is there |
+| C. A "more" button on every row | A second visible target on every row, opening a menu | Not taken. It is a control on every row all the time, which USE-45's variant B and USE-214 rule out |
+| D. The Delete key on a focused row | A key that opens the confirmation | Not taken. Sighted keyboard users can't see it exists, and it does nothing for TalkBack or switches |
+
+How the Delete is revealed on a touch screen:
+
+| Variant | Verdict |
+|---|---|
+| A. The Delete comes in over the row's end | **Taken.** The title's start stays readable and the link does not move |
+| B. The row slides toward its start and uncovers a Delete beneath it | Not taken. The start of the title, which says which item it is, slides off the screen |
+| C. A Delete at the row's start, revealed by a swipe toward the end | Not taken. The end is where the right thumb rests, and a swipe toward the start is the usual way to reveal a row's action. Android's Back is at both edges either way |
+
+### The swipe (touch screens)
+
+Everything that is not a mouse or trackpad (`(hover: hover) and (pointer: fine)`) counts as a touch screen, as the owner's Android phone is. The swipe answers a touch or a pen, never a mouse.
+
+| Moment | What happens |
+|---|---|
+| A touch starts within 24px of the screen's left or right edge | Never a row swipe. On a phone with gesture navigation it is Android's Back |
+| A touch starts within 150ms after the page last scrolled | It only stops the list. It never becomes a swipe |
+| The first 10px of movement | Decide the touch, once: a swipe when the movement so far is toward the row's start (left) and at least twice as far sideways as up or down. Anything else is a scroll or nothing, and the row does not move again during that touch |
+| Swiping | The Delete comes in from the row's end edge, its leading edge under the finger, over the row's end. It stops at its full width: no further travel and no full-swipe action. The row's pressed fill goes |
+| Let go with at least half of the Delete showing | The row opens: the Delete settles at its full width |
+| Let go with less than half showing | The row closes: the Delete slides back out. A row is never left half open |
+| A flick | Let go while moving at 0.5px per millisecond or faster, over the last 100ms: toward the start opens the row and toward the end closes it, however much shows |
+| Settling | 150ms, ease-out. With reduced motion, at once |
+| A second finger, or the system takes the touch | The swipe ends and the row closes |
+| A touch that became a swipe | Never opens the item, even if it ends where it started |
+| A tap (under 10px of movement) | Opens the item, as today |
+| A long press | Whatever it does on any link today. Not a way in |
+
+An open row is swiped closed the same way, toward its end.
+
+### An open row
+
+- **One at a time.** A swipe on another row closes the open one at once.
+- **What closes it,** with the 150ms slide (at once with reduced motion):
+  - a swipe toward the row's end, by the half-way and flick rules above;
+  - a tap anywhere except its Delete. A tap on a row, the open one included, only closes it. A tap on another control (the search box, "Show more", "Settings", the wordmark) closes it and also does what that control does;
+  - the page scrolling;
+  - a search settling, home reading its list again, leaving home, or the page being hidden.
+- **Redraws keep it open,** such as the times updating twice a minute.
+- **Delete** opens the confirmation. The row stays open behind the scrim, so the owner sees which row the sheet is about, and closes when the sheet closes.
+- **The floating Save button is not shown while a row is open,** so it never covers the Delete. It comes back when the row closes. Both happen at once.
+- **Android's Back** does what it does today. When home is shown again, no row is open.
+
+### The Delete on a touch screen
+
+| Part | Spec |
+|---|---|
+| Place | The row's end edge (right), the full height of the row above its hairline. Square corners, no shadow |
+| Width | Its label plus 16px (1rem) on each side, and at least 88px. The label never wraps. Measured: 88px at the default text size, 150px at 200% |
+| Content | 20px trash icon above "Delete", 4px apart, centred both ways |
+| Type | `label` (14px), weight 500 |
+| Colours | Fill `danger`. Icon and label `background`: 6.85 to 1 in light (`#FAF7F2` on `#A3271F`), 9.11 to 1 in dark (`#1A1714` on `#F2A69E`) |
+| Pressed | The fill is 88% `danger` mixed with 12% `foreground`, as **Button, danger** has it: the label is then 7.75 and 9.67 to 1 |
+| Keyboard focus | A 2px `background` outline, 4px inside its edges: 6.85 and 9.11 to 1 against the fill. The usual `accent` ring can't be seen on red (1.0 to 1) |
+| Closed | It stays at its place at the row's end, under the row's content, so a screen reader or a switch finds it there. It comes in over the content as the row opens |
+| Target | At least 88 by 64px |
+
+### The Delete with a mouse or trackpad
+
+For a device whose main pointer is fine and can hover (`(hover: hover) and (pointer: fine)`), as in a desktop browser.
+
+| Part | Spec |
+|---|---|
+| Place | The row's last part: 12px after the thumbnail, or after the text of a note, with the row's usual end padding after it. The space is kept on every row, shown or not, so nothing moves when it shows |
+| Size | 44 by 44px, 6px radius, in px: it does not grow with the text size |
+| Shown | While the pointer is over the row, or while it has keyboard focus. Otherwise it is transparent, but still in the focus order and read by screen readers. It shows and goes at once |
+| Look | 20px trash icon in `muted`, no fill: 5.08 to 1 on the row's `sunken` hover fill in light, 5.53 in dark. With the pointer on it, and pressed, the icon is `danger`: 6.22 and 7.35 to 1 |
+| Keyboard focus | The usual 2px `accent` outline with a 2px offset |
+| No swipe | A drag with a mouse drags the link, as today |
+
+### Keyboard, screen readers and switches
+
+- **Order.** Each row is its link, then its Delete. Tab goes from a row's link to its Delete, then to the next row's link.
+- **Keyboard on a touch screen.** While the Delete has keyboard focus the row is open, at once and without the slide, and the Delete shows its focus ring. When focus leaves it, the row closes. Enter or Space opens the confirmation.
+- **Keyboard with a mouse device.** The icon shows, with its ring, while it has focus.
+- **Name.** "Delete" followed by the row's title, made of text inside the button: the visible "Delete" (visually hidden on desktop, where only the icon shows) and the title visually hidden, as "Remove baking" is built on the edit sheet. For example "Delete Train times from the station board". For an item that can't be shown, "Delete This item can't be shown". Never an `aria-label`, a `title` or a description holding the title. The icon is hidden from screen readers.
+- **TalkBack.** Sideways swipes are TalkBack's own gestures, so the row's swipe does nothing. Moving to the next item after a row's link and metadata reaches its Delete, read as "Delete Train times from the station board, button", and a double tap opens the confirmation. If Chrome gives the Delete the page's focus as TalkBack reaches it, the row opens as it does for a keyboard; if not, TalkBack's own outline marks the row's end. Either way the name says which item it deletes.
+- **Switch Access.** The Delete is scanned after its row, at the row's end. Selecting it opens the confirmation, which shows the item's title. Switch Access's own swipe also opens the row.
+- **Nothing is announced** when a row opens or closes.
+- **Without swiping or assistive technology,** "Delete item" at the end of the item page is unchanged, one tap on the row away.
+
+### The confirmation from a row
+
+- **The item page's confirmation, unchanged:** the same heading, the paragraph by kind (with "Copies in backups are deleted within 35 days." while backups are kept), the pending line while the row is pending, the provider line unless the item was saved with "don't analyze", the buttons, the answers and the busy rules. Focus starts on "Cancel". From 768px it is the 480px dialog.
+- **Its title line is the row's own title,** as the row shows it, so it matches what was swiped. For a link or a note saved without a title, that is the address or the note's first words, where the item page's sheet shows the host or "Note". For an item that can't be shown, it is "This item can't be shown", as [This item can't be read (USE-136)](#this-item-cant-be-read-use-136) has it.
+- **Its lines are fixed when it opens,** from what the row knew then.
+- **Back** closes it as Escape does, where Chrome passes Back to an open sheet. Nothing is deleted either way.
+
+### Focus and announcements (USE-214)
+
+| Moment | Focus | Announced |
+|---|---|---|
+| The row's Delete is pressed | "Cancel" | The sheet's name and description, as on the item page |
+| Closed without deleting: "Cancel", "Close", Escape, a tap on the scrim, Back | The row's Delete. The row closes; with a keyboard it shows open again, because its Delete has keyboard focus | Nothing |
+| Deleted | The link of the row now in its place; if it was the last row, the row above; if none is left, the empty state's heading or the "No matches" heading (tabindex -1, no visible outline) | "Item deleted." once, from the polite status region, also when the line already shows from an earlier delete |
+| A failure, or signed out | Stays on the sheet's "Delete", as on the item page | The message, from the sheet's alert region |
+| Tab out of date | Home's out-of-date notice, with "This item wasn't deleted." | As today |
+| The row left the screen while the sheet was open (a search settled behind it) | The search box | After a delete, "Item deleted." |
+
+Never in an announcement or an attribute: the item's title, its address, its note or anything else saved.
+
+### After deleting from a row
+
+- The sheet closes and the row is gone at once: no navigation, no reload, no scroll and no animation. The rows below move up into its place. The list keeps its loaded pages, its query and its scroll position, and nothing is fetched again.
+- **Home:** "Item deleted." shows 12px below the search box and goes by the rules in [After deleting](#after-deleting). With the last item gone, the guide's empty state shows with the line above it.
+- **Search results:** the count drops by one ("3 matches" becomes "2 matches") without searching again; with no match left, "No matches" shows. The same line shows under the search box.
+- **History** is not changed. Back goes where it went before.
+- The import row is not refreshed and other tabs are not told, as after any delete.
+
+### Rows with no Delete
+
+| Row | Why |
+|---|---|
+| An image still uploading | Not a link and not saved yet. Its row gains the Delete when it turns pending |
+| Home's import row, which folds the pending imported images into one row | Not an item. Deleting a whole import is deleting many items at once, which is out of scope |
+| The skeleton while home loads, notices, the guide's rows, "Show more" and section labels | Not items |
+
+Every other row has it: ready, pending, failed, not analyzed, an image whose picture is on hold, an item that can't be shown, a row saved in this visit, and the row home keeps on the Back from an item (USE-161).
+
+### Lists that load or move
+
+| Situation | What happens |
+|---|---|
+| Home is loading | No rows to swipe |
+| A row is being swiped or is open when home reads its list again or a search settles | The swipe ends and the row closes, at once. Nothing is deleted |
+| "Searching…" with the last results still on screen | Those rows can be swiped and deleted: each is a real item. If the results change behind an open confirmation, it stays open, and focus then goes as the table above says |
+| "Show more" is loading | The rows above can be swiped. New rows arrive below and move nothing |
+| The list is still moving after a flick | A touch only stops it (the 150ms rule) |
+
+### Right to left
+
+- The app's pages are left to right (`lang="en"`). The rules are written in start and end: the Delete sits at the row's end (right) and the swipe goes toward its start (left). A right-to-left page would mirror both.
+- A title in a right-to-left script, such as Arabic or Hebrew, changes nothing: the swipe and the Delete follow the page, never the title, and the title keeps its own direction in its `<bdi>`. Its first words sit at the right end of its text, so on a narrow screen the open Delete can cover them; the confirmation shows the title.
+- The 24px edge rule holds at both edges.
+
+### Reduced motion
+
+- The Delete still follows the finger while it moves: that is the owner's own movement, like scrolling.
+- When the finger lifts, the row opens or closes at once, without the 150ms slide.
+- In every mode, keyboard focus opens and closes a row at once, and the desktop icon, the floating Save button and a deleted row show and go at once. The sheet appears without sliding, as today.
+
+### Phone, desktop, 320px, 200% text and dark theme
+
+- **412px:** the open Delete is 88px wide and 324px of the row stays uncovered: the start of the title and the metadata.
+- **320px:** the same 88px, with 232px uncovered. Nothing scrolls sideways.
+- **320px with 200% text:** the Delete grows with its label to 150px and the label stays whole; the icon stays 20px; 170px of the row stays uncovered. The row is as tall as its text, and the Delete as tall as the row. Nothing scrolls sideways. The confirmation is as in USE-45.
+- **Desktop:** the 640px column, with the 44px icon in its kept space. No swipe.
+- **Dark theme:** tokens only. The Delete is `#F2A69E` with a `#1A1714` icon and label, and a `#1A1714` focus ring inside it.
+- **Not by colour alone:** the Delete has the word and the trash icon; the desktop icon is a trash shape with its name.
+
+### Do not approximate (USE-214)
+
+- A swipe only reveals. The row's Delete only opens the confirmation, which starts on "Cancel". No full-swipe delete, no undo, no toast, nothing that fades.
+- The touch rules: the 24px edges, the 150ms after a scroll, the first 10px at least twice as sideways as up or down and toward the start, no row movement in a touch that became a scroll, half way or a flick when the finger lifts, never left half open, one row open at a time.
+- While a row is open, a tap on any row only closes it.
+- The Delete comes in over the row's end. The row's content and its link do not move.
+- The floating Save button is hidden while a row is open.
+- The Delete's icon and label are `background` on `danger`, with a `background` focus ring inside it.
+- Its name is "Delete" and the row's title, as text inside the button. No `aria-label`, `title` or description with saved text, and nothing saved in an announcement.
+- An image still uploading, the import row, the skeleton and notices have no Delete.
+- On desktop the Delete shows only for the row under the pointer or with keyboard focus, in a space kept on every row.
+- After a delete from a row the page stays: no navigation, no reload, no scroll.
+
+### For the developer (USE-214)
+
+- `DeleteItem` (`src/app/(app)/items/[id]/delete-item.tsx`) draws "Delete item" and its sheet together. A row needs the sheet alone, opened by the row's Delete, with focus going back to it when the sheet closes without deleting. The words stay in that file.
+- From a row, the sheet needs the id, the kind, the status, whether the item was saved with "don't analyze", whether it can be shown, and the row's title. Rows carry `notAnalyzed` only for ready items today, while the server reads `skip_ai` for every row. Whether backups are kept comes from the server with home and search, as it does with the item page.
+- After a delete from a row, the rules for rows deleted in this visit apply as they are (`useSeen`, `deletedNoticeFor`), and "Item deleted." is the existing `DeletedLine`.
+- No server or stored-data change is expected. If one turns out to be needed, stop and ask the architect.
 
 ## Delete your account (USE-105)
 
@@ -5943,7 +6138,7 @@ There is no Stitch render: the spec is complete in words, from the tokens under 
 - **The words are "This item can't be shown".** In Tuckaway "read" is what the app does to a page, a picture or a note: "Reading this page…", "Page couldn't be read" ("Couldn't read this page" before USE-207). A failed item that can never be read already says "This can't be read, and trying again won't help. What you saved is still here.", which is the opposite of this state. "Can't" is the house word for a standing fact ("can't be exported", "can't be opened from here"); "Couldn't" is for an attempt that another try may fix.
 - **One look for every kind and status.** A pending, failed, not-analyzed, edited or token-added item in this state looks like any other. Status words, "Not analyzed", the token line and the edited line would each make the state vary, so none of them shows.
 - **The app's words, in the app's type.** On a row the words take the title's place in sans and `muted`, never in the serif of saved titles, so they can't pass for a title someone saved. On the item page they are the `h1`, serif like every heading.
-- **Still a row, still a page.** The item keeps its place on home and can appear in search results. Its row opens its page, which is the only place to delete it.
+- **Still a row, still a page.** The item keeps its place on home and can appear in search results. Its row opens its page, where "Delete item" is, and it has the Delete every row has (USE-214).
 - **Calm, not an error.** No `danger`, no error icon, no try button and no "Couldn't". The page has one action, "Delete item", and does not urge it: an item in this state may show again later (the architect's plan on USE-136, question 1).
 - **No picture either.** An image item in this state shows no picture or thumbnail, though its export still holds the file. Part 7 (USE-140) uses this same state for a picture that won't open.
 - **A picture that won't open (USE-140).** An image item turns into this state on its page when the image route answers that its picture's file won't open: the page draws the state as for a reply that turns the item (focus to the heading), and keeps it for the rest of the visit, whatever the item's later replies say. Until the page is opened, home and search can't know, and its row shows the kind's icon in place of the thumbnail, as for any picture that fails to load. No new screen; the export lists the picture as missing.
@@ -5960,7 +6155,7 @@ There is no Stitch render: the spec is complete in words, from the tokens under 
 |---|---|
 | A. The words in the title's place, then the kind and the time | **Taken.** The same words lead the row and the page |
 | B. The kind word as the title, and the words as a status in the metadata line | Not taken. A link titled "Link" reads as a saved title, and the status line holds states that change, such as "Page couldn't be read" (USE-207; "Couldn't read this page" before) |
-| C. Left out of home and search | Not taken. It would look deleted, and its page is the only place to delete it |
+| C. Left out of home and search | Not taken. It would look deleted, and with no row the owner could not find it to delete it |
 
 ### 1. The row, on home and in search results
 
@@ -6021,9 +6216,9 @@ Each item in this state is a record in `items.json` with `unreadable: true` (the
 
 - **Names.** The row's link: "Link: This item can't be shown" (or "Image: ", "Note: "), with the kind word visually hidden and the words visible, both text nodes; then the metadata, as on every row. The page's `h1` reads the same. Fixed words only.
 - **Focus.** On the page: wordmark, "Back", "Delete item". Back on home or in search, focus is on the row that was opened. Delete's focus rules are unchanged. A reply that turns the item into this state moves focus to the `h1` (section 2).
-- **A fixed state, not an error.** No `danger`, no error icon, no try button, and "can't", not "couldn't". The one action is "Delete item".
+- **A fixed state, not an error.** No `danger`, no error icon, no try button, and "can't", not "couldn't". The page's one action is "Delete item". The row has the Delete every row has (USE-214), whose red shows only when the owner reveals it.
 - **Contrast**, light then dark: the row's words, `muted` on `background`, 5.6 and 6.9 to 1, and on the `sunken` hover fill 5.1 and 5.5; the `h1`, `foreground`, 16.0 and 14.8; the paragraph, the metadata and the export line, `muted`, 5.6 and 6.9; "Delete item", `danger`, 6.9 and 9.1.
-- **Targets.** The row is at least 64px tall and all of it is the link. "Delete item" is 48px tall.
+- **Targets.** The row is at least 64px tall and all of it is the link, apart from its Delete (USE-214). "Delete item" is 48px tall.
 - **Not by colour alone.** The state is said in words.
 
 ### 5. Phone, desktop, 320px, 200% text and dark theme
@@ -6039,7 +6234,7 @@ Each item in this state is a record in `items.json` with `unreadable: true` (the
 - The same words on the row, the `h1` and the confirmation's title line, and nothing saved anywhere near them.
 - Only the kind and the date show. No title, site, picture, status words, "Not analyzed", token line, edited line, reason line, link, note, summary, tags or read text.
 - "Delete item" is the only control on the page, and no control is drawn disabled.
-- No `danger`, no error icon and no "Couldn't" on the row or the page.
+- No `danger`, no error icon and no "Couldn't" on the row or the page, apart from the row's Delete when the owner reveals it (USE-214).
 - The row stays in home's list and in search results, and opens its page.
 - Never a cause, in any word, name or announcement.
 - The export line counts these items apart from images left out, and says how `items.json` marks them.
@@ -6904,7 +7099,7 @@ The order is unchanged: Read, Waiting, Not read. The label doesn't change with t
 ### 8. Accessibility
 
 * **Contrast**, light then dark: the row's metadata, `muted`, 5.6 and 6.9 (5.1 and 5.5 on the `sunken` hover fill); the status line, `foreground`, 16.0 and 14.8; the paragraph, `muted`, 5.6 and 6.9; the limit line's `pending` icon, 6.7 and 9.3.
-* **Targets.** No new controls. "Try again" stays 48px tall. The row stays at least 64px tall, and all of it is the link.
+* **Targets.** No new controls. "Try again" stays 48px tall. The row stays at least 64px tall, and all of it is the link, apart from its Delete (USE-214).
 * **Not by colour alone.** The state is said in words with the info icon, and no longer uses colour at all.
 * **Focus.** As in section 5. Every control keeps the visible 2px `accent` ring.
 
@@ -6941,7 +7136,7 @@ Built to the sections above, with the words word for word. Where the build settl
 - Field and outlined button borders are at least 3 to 1 against the page.
 - Every control is at least 44px tall and wide. The smallest are the 44px text buttons and the close button. Text links inside a sentence, such as "Don't analyze new items" in the guide's AI note and "Settings" in a privacy line, are the one exception (WCAG 2.5.8 exempts inline links). Each is underlined, has the visible focus ring, and is the only control on its line.
 - At 200% text size: fields, buttons and rows grow taller and thumbnails keep their size. "Try again" drops below the text when the row is narrower than 320px. Buttons never clip their label, and a field never clips the height of its text.
-- Screen readers: each row reads kind, title, status, then time; a failed row reads its site, when it was saved, then its status, as a not-analyzed row does (USE-207). The countdown button announces only when it becomes available. Errors are announced when they appear.
+- Screen readers: each row reads kind, title, status, then time; a failed row reads its site, when it was saved, then its status, as a not-analyzed row does (USE-207). After each row comes its Delete (USE-214). The countdown button announces only when it becomes available. Errors are announced when they appear.
 - Deleting an account asks for a new code from the person's email, says what goes and when before it asks, offers the export first, and says in every failure that nothing was deleted (USE-105).
 - The disabled "Send a new code" label uses `muted`, not a lighter grey.
 - A field in error still shows focus: the `danger` border stays and the `accent` outline is added.
@@ -6981,6 +7176,7 @@ Built to the sections above, with the words word for word. Where the build settl
 - A pause that holds back one kind of work stops only that kind's spinner, and its notice shows only while that kind waits.
 - A message about what was typed says exactly what is wrong, with the number of characters or the one character at fault. It never lists allowed characters or ranges, and never shows or reads out a hidden character.
 - A control that removes one of several saved things, such as a tag, is named by its action and the thing, as text: "Remove baking". Never an `aria-label` holding saved text.
+- A swipe only reveals a control; it never acts. The control it reveals is also reached by keyboard, screen reader and switch, right after the thing it acts on, and is named by its action and the thing, as text: "Delete Train times from the station board" (USE-214).
 - Saved text is a form value only in a field the owner opened to edit it. Never a placeholder.
 - In a form with more than one part, Enter in a field that is not the last moves to the next field; it never saves the form.
 - Something the app found rather than the owner, such as the address a link led to, says when and how it was found and never claims to be checked. A button that leaves the app for it names the host it opens, in words on the button, whenever two such buttons share a page.
