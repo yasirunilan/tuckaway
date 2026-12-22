@@ -377,8 +377,9 @@ describe("a Reload offered because another account signed in", () => {
   const WORDS = "This tab is signed in to a different account now. Copy your text, then reload.";
   const field = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Link or note" });
   const alertWords = () => document.querySelector('dialog [role="alert"] p')?.textContent;
-  // The out-of-date notice, in place of the list or the page.
-  const notice = () => document.querySelector<HTMLElement>('main > section[role="alert"]')!;
+  // The out-of-date notice, in place of the list or the page. Found by its
+  // heading: since USE-248 it is an alert only while focus stays elsewhere.
+  const notice = () => screen.getByRole("heading", { name: "This tab is out of date" }).closest("section")!;
   const noticeReload = () => within(notice()).queryByRole("button", { name: "Reload" });
 
   /** Another page of the app, such as an item's, where a press finds that another account has signed in. */

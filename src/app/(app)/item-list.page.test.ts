@@ -25,6 +25,9 @@ import { HomeTopBar } from "./top-bar";
 vi.mock("next/link", () => ({
   default: ({ href, children, className }: { href: unknown; children?: ReactNode; className?: string }) => createElement("a", { href: String(href), className }, children),
 }));
+// Opening the sheet warms the save's function with a request of its own
+// (USE-172), which these tests leave out.
+vi.mock("@/lib/save/warm", () => ({ warmSave: () => {} }));
 // A chosen image is made smaller only when a test answers, as in
 // ./add-control.page.test.ts.
 const shrink = vi.hoisted(() => ({ waiting: [] as ((image: ShrunkImage | null) => void)[] }));
@@ -390,16 +393,23 @@ describe("the out-of-date notice on home", () => {
     expect(screen.getByRole("alert").textContent).toContain(PARAGRAPH);
   });
 
-  it("after the add sheet's Save: waits behind the sheet, with focus kept in the sheet and no alert", async () => {
+  // Since USE-172 the sheet closes at the tap for a note too, as for an image
+  // below, so the notice goes up with the sheet closed and the sheet comes
+  // back over it.
+  it("after the add sheet's Save: comes up with focus on its heading, then waits behind the sheet that comes back, with focus kept in the sheet and no alert", async () => {
     const network = server(ACCOUNT_CHANGED);
     const user = userEvent.setup();
     wholeHome();
-    const { dialog, save } = await saveNote(user);
-    const seen = await whenGone(rowLink(9), network.release, told);
-    expect(seen).toEqual({ focused: save, alert: null });
+    const { dialog } = await saveNote(user);
+    const floating = document.querySelector<HTMLButtonElement>("main > button")!;
+    expect(dialog.open).toBe(false);
+    expect(document.activeElement).toBe(floating);
+    const seen = await whenGone(floating, network.release, told);
+    expect(seen).toEqual({ focused: heading(), alert: null });
+    // The sheet comes back with the note in it, and says it in its own words.
     expect(dialog.open).toBe(true);
-    expect(document.activeElement).toBe(save);
-    // The sheet says it in its own words.
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    expect(within(dialog).getByRole<HTMLTextAreaElement>("textbox", { name: "Link or note" }).value).toBe("a made-up note");
     expect(within(dialog).getByRole("alert").textContent).toContain("This tab is signed in to a different account now. Copy your text, then reload.");
     expect(heading().closest("section")?.hasAttribute("role")).toBe(false);
   });
