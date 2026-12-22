@@ -30,10 +30,16 @@ const requests = new AsyncLocalStorage<{ jar: Jar; headers: Headers }>();
 
 /**
  * The headers of a call from one of the app's own pages: the browser names
- * the page's origin, and it is the app's own host. A test that wants another
- * request passes its own headers to `withJar`.
+ * the page's origin, and it is the app's own host and scheme. Next.js names
+ * the scheme itself, as `http` for `next dev` on this computer (USE-182). A
+ * test that wants another request passes its own headers to `withJar`.
  */
-export const PAGE_HEADERS: Readonly<Record<string, string>> = { host: "localhost:3000", origin: "http://localhost:3000", "sec-fetch-site": "same-origin" };
+export const PAGE_HEADERS: Readonly<Record<string, string>> = {
+  host: "localhost:3000",
+  "x-forwarded-proto": "http",
+  origin: "http://localhost:3000",
+  "sec-fetch-site": "same-origin",
+};
 
 /** Stands in for the `next/headers` module. */
 export const nextHeaders = {
