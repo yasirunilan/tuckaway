@@ -66,6 +66,12 @@ export const EXPECTED_TRIGGERS: readonly ExpectedTrigger[] = [
   {
     schema: "auth",
     table: "mfa_factors",
+    name: "removal_takes_account_first",
+    definition: "CREATE TRIGGER removal_takes_account_first BEFORE DELETE ON auth.mfa_factors FOR EACH ROW EXECUTE FUNCTION private.removal_takes_account_first()",
+  },
+  {
+    schema: "auth",
+    table: "mfa_factors",
     name: "review_account_no_factor",
     definition: "CREATE TRIGGER review_account_no_factor BEFORE INSERT OR UPDATE OF status ON auth.mfa_factors FOR EACH ROW EXECUTE FUNCTION private.review_account_no_factor()",
   },

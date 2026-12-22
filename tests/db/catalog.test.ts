@@ -696,6 +696,8 @@ describe("the rest of the schema", () => {
   // account has one authenticator, and removing it through the sign-in
   // service needs a code from the last 5 minutes (tests/db/second-step.test.ts).
   // USE-110: the review account can't have one (tests/db/review-account.test.ts).
+  // USE-228 and USE-236: confirming and removing an app take the account's
+  // row first (tests/db/delete-account.test.ts).
   it("has exactly the reviewed triggers on the sign-in service's sessions and authenticators, each for the service only", async () => {
     const triggers = await sql`
       select t.tgrelid::regclass::text as "table", t.tgname as name, p.oid::regprocedure::text as function,
@@ -708,6 +710,7 @@ describe("the rest of the schema", () => {
       { table: "auth.mfa_challenges", name: "confirm_takes_account_first", function: "private.confirm_takes_account_first()" },
       { table: "auth.mfa_factors", name: "one_authenticator", function: "private.one_authenticator()" },
       { table: "auth.mfa_factors", name: "removal_needs_code", function: "private.removal_needs_code()" },
+      { table: "auth.mfa_factors", name: "removal_takes_account_first", function: "private.removal_takes_account_first()" },
       { table: "auth.mfa_factors", name: "review_account_no_factor", function: "private.review_account_no_factor()" },
       { table: "auth.sessions", name: "second_step_in_time", function: "private.second_step_in_time()" },
     ]);
@@ -715,17 +718,18 @@ describe("the rest of the schema", () => {
     expect(definitions[0]).toMatch(/BEFORE UPDATE OF verified_at ON auth\.mfa_challenges FOR EACH ROW/);
     expect(definitions[1]).toMatch(/BEFORE UPDATE OF status ON auth\.mfa_factors FOR EACH ROW/);
     expect(definitions[2]).toMatch(/BEFORE DELETE ON auth\.mfa_factors FOR EACH ROW/);
-    expect(definitions[3]).toMatch(/BEFORE INSERT OR UPDATE OF status ON auth\.mfa_factors FOR EACH ROW/);
-    expect(definitions[4]).toMatch(/BEFORE UPDATE OF aal ON auth\.sessions FOR EACH ROW/);
+    expect(definitions[3]).toMatch(/BEFORE DELETE ON auth\.mfa_factors FOR EACH ROW/);
+    expect(definitions[4]).toMatch(/BEFORE INSERT OR UPDATE OF status ON auth\.mfa_factors FOR EACH ROW/);
+    expect(definitions[5]).toMatch(/BEFORE UPDATE OF aal ON auth\.sessions FOR EACH ROW/);
 
     const runners = await sql`
       select f.name, r.rolname, has_function_privilege(r.rolname, f.name::regprocedure, 'execute') as allowed
-      from unnest(array['private.second_step_in_time()', 'private.one_authenticator()', 'private.removal_needs_code()', 'private.review_account_no_factor()', 'private.confirm_takes_account_first()']) as f(name)
+      from unnest(array['private.second_step_in_time()', 'private.one_authenticator()', 'private.removal_needs_code()', 'private.review_account_no_factor()', 'private.confirm_takes_account_first()', 'private.removal_takes_account_first()']) as f(name)
       cross join pg_roles r
       where r.rolname in ('anon', 'authenticated', 'service_role', 'supabase_auth_admin')
       order by 1, 2`;
     for (const row of runners) expect(row.allowed, `${row.name} ${row.rolname}`).toBe(row.rolname === "supabase_auth_admin");
-    expect(runners).toHaveLength(20);
+    expect(runners).toHaveLength(24);
   });
 
   // USE-228 (decision 204): the confirmation's lock on the account never
@@ -736,6 +740,22 @@ describe("the rest of the schema", () => {
     const body = (row.body as string).replace(/--[^\n]*/g, "");
     expect(body).toMatch(/\bfrom\s+auth\.users\s+u\s+where\s+u\.id\s*=\s*v_user\s+for\s+key\s+share\s+nowait\s*;/);
     expect(body.match(/\bfor\s+(key\s+share|share|no\s+key\s+update|update)\b/g)).toEqual(["for key share"]);
+    expect(body).not.toMatch(/\b(insert|delete|raise)\b|\bupdate\s+(auth|public|private)\./);
+    expect({ definer: row.definer, config: row.config }).toEqual({ definer: false, config: ['search_path=""'] });
+  });
+
+  // USE-236 (decision 211): a removal's lock on the account never waits, or
+  // the removal would wait for a deletion while it holds the factor, which the
+  // deletion's cascade then waits for. Only a confirmed app's: every setup
+  // sweeps all accounts' old unconfirmed apps, and a lock there would let one
+  // account's deletion fail another's setup.
+  it("takes only a key share on the account at a confirmed app's removal, without waiting, with the caller's rights and its pinned search path", async () => {
+    const [row] = await sql`select prosrc as body, prosecdef as definer, proconfig::text[] as config from pg_proc where oid = 'private.removal_takes_account_first()'::regprocedure`;
+    const body = (row.body as string).replace(/--[^\n]*/g, "");
+    expect(body).toMatch(/\bif\s+old\.status::text\s*<>\s*'verified'\s+then\s+return\s+old\s*;\s*end\s+if\s*;/);
+    expect(body).toMatch(/\bfrom\s+auth\.users\s+u\s+where\s+u\.id\s*=\s*old\.user_id\s+for\s+key\s+share\s+nowait\s*;/);
+    expect(body.match(/\bfor\s+(key\s+share|share|no\s+key\s+update|update)\b/g)).toEqual(["for key share"]);
+    expect(body.match(/\bnowait\b/g)).toEqual(["nowait"]);
     expect(body).not.toMatch(/\b(insert|delete|raise)\b|\bupdate\s+(auth|public|private)\./);
     expect({ definer: row.definer, config: row.config }).toEqual({ definer: false, config: ['search_path=""'] });
   });
