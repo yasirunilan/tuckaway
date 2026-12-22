@@ -285,6 +285,51 @@ describe("the README's upgrade note for USE-99", () => {
   });
 });
 
+// USE-203's migration changes nothing the app calls either, so it is merged
+// first and pushed from main, as USE-99's is: never from a branch.
+describe("the README's upgrade note for USE-203", () => {
+  const heading = "### USE-203: old sign-in email records go at most 1,000 a run and 100 with each email, whatever plan the database picks";
+  const migration = "20261221200000_sign_in_emails_bounded.sql";
+  const note = section(heading);
+  const text = note.join("\n");
+
+  it("names only its own migration, which this checkout holds", () => {
+    const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])];
+    expect(named).toEqual([migration]);
+    expect(readdirSync(path.join(root, "supabase", "migrations"))).toContain(migration);
+  });
+
+  it("says the push lists its own migration alone, and to answer no to any other", () => {
+    expect(text).toContain(`should list exactly one migration to apply, \`${migration}\`. Then answer yes.`);
+    expect(text).toContain("If it lists any other migration, answer no and tell the team.");
+  });
+
+  it("merges first, then pushes once from an up-to-date main, never from a branch", () => {
+    expect(text).toContain("**Merge first, then push from `main`.**");
+    const lines = shellBlocks(note).flat();
+    expect(lines).toEqual(["git fetch origin && git switch main && git pull --ff-only && pnpm install", "pnpm exec supabase db push --remote"]);
+    expect(text).not.toMatch(/origin\/use-\d+/);
+  });
+
+  it("tells the owner to run nothing the CLI suggests when the checkout lacks a migration the hosted project has", () => {
+    expect(text).toContain("Remote migration versions not found in local migrations directory");
+    expect(text).toContain("run none of the commands it suggests");
+    expect(text).toContain("supabase migration repair");
+    expect(text).toContain("never add `--include-all`");
+  });
+
+  it("checks for the marker the migration puts in both functions it replaces", () => {
+    const sql = readFileSync(path.join(root, "supabase", "migrations", migration), "utf8");
+    const bodies = sql.split("as $$").slice(1).map((rest) => rest.slice(0, rest.indexOf("$$;")));
+    expect(bodies).toHaveLength(2);
+    for (const body of bodies) expect(body).toContain("USE-203");
+    expect(sql).toContain("create or replace function public.check_capacity(");
+    expect(sql).toContain("create or replace function private.count_sign_in_email()");
+    expect(text).toContain("prosrc like '%USE-203%'");
+    expect(text).toContain("gives `2`.");
+  });
+});
+
 // USE-168's and USE-174's migrations sort next to each other, and neither
 // needs the other first. Until both notes are done, a push from main lists
 // the two together, and whichever note the owner reads first, the oldest

@@ -77,17 +77,20 @@ The project's privacy policy, terms of use and public deletion page are static p
 You need pnpm, Docker, jq (`pnpm check` runs CI's Supabase CLI check, which uses jq) and, for `pnpm test:built`, Google Chrome or Chromium. pnpm itself runs on the Node.js in your shell, which must be 22.13 or later. With Corepack, which comes with Node.js 22 and 24 (`corepack enable` once), `pnpm` is always the version that `package.json` names in `packageManager`. Node.js 25 and later come without Corepack, so keep your shell on 22 or 24, and don't run `nvm use` in the checkout: `.nvmrc` says 26, for CI, and a shell switched to 26 has no `pnpm`. If your shell's Node.js is 25 or later, add Corepack to it once with `npm install -g corepack`, then run `corepack enable`. The repository brings everything else, and nothing is installed for the whole computer:
 
 - **Node.js 26.** `pnpm install` downloads the release that `pnpm-lock.yaml` pins (from `engines.runtime` in `package.json`) from nodejs.org into `node_modules`, and stops unless it matches the lockfile's sha256. Every `pnpm` script and `pnpm exec` command runs with it, whatever `node -v` says in your shell. Vercel's builds get it the same way, from nodejs.org and checked against the same sha256, unless the build cache of an earlier build already holds it.
-- **Supabase CLI 3.5,** the `supabase` devDependency. `pnpm db:start`, `pnpm db:reset`, `pnpm test:db` and the other scripts use it. Run it yourself as `pnpm exec supabase …`. A `supabase` installed some other way, such as with Homebrew, is not used and can stay at any version. A command with `--remote` goes to the linked hosted project. In a checkout with no link, it lists every project in your Supabase account and asks you to pick one instead, so run `pnpm exec supabase link` first (step A2 under "Deploying on free plans"), and check the project it names before you answer yes.
+- **Supabase CLI 3.7,** the `supabase` devDependency. `pnpm db:start`, `pnpm db:reset`, `pnpm test:db` and the other scripts use it. Run it yourself as `pnpm exec supabase …`. A `supabase` installed some other way, such as with Homebrew, is not used and can stay at any version. A command with `--remote` goes to the linked hosted project. In a checkout with no link, it lists every project in your Supabase account and asks you to pick one instead, so run `pnpm exec supabase link` first (step A2 under "Deploying on free plans"), and check the project it names before you answer yes.
 
 `npm` and `npx` work in the checkout too, on any Node.js. Once `pnpm install` has run, a package started with `npx` in the checkout runs on its Node.js 26, because npx puts `node_modules/.bin`, where pnpm links that Node.js, first on `PATH`. Run the repository's own tools with `pnpm exec …`, such as `pnpm exec tsc -v`.
+
+**Close the local stack to your network.** Supabase CLI 3.7 opens the local stack's ports, 54321 to 54324, on every network your computer is on. Anyone on the same Wi-Fi could then sign in to the local database as a superuser with the password every local stack shares, use Studio, which asks for no sign-in, and read your sign-in codes in the mail viewer. `pnpm db:start` starts the stack on a Docker network that publishes its ports only on 127.0.0.1. On Linux, with Docker Engine 28.0.0 or later (28.3.3 or later if firewalld runs), that closes them. Docker Desktop doesn't pass that address on: on macOS its own listener still answers on every network. There, set Docker Desktop's port binding behavior to "Localhost only" (Docker Desktop 4.52 or later), or block incoming connections to Docker in your firewall. After `pnpm db:start`, run `pnpm db:ports`. It lists the stack's ports and where each one answers. It exits with 1 while any of them answers beyond your computer, and with 2 when it can't tell, as on Windows. Until it passes, use the stack only on a network you trust.
 
 In a new checkout or worktree, from a new terminal:
 
 ```sh
-pnpm install                        # also downloads Node.js 26 and Supabase CLI 3.5 into node_modules
+pnpm install                        # also downloads Node.js 26 and Supabase CLI 3.7 into node_modules
 pnpm exec node -v                   # v26.x: the Node.js every pnpm script runs with
-pnpm exec supabase --version        # 3.5.0
+pnpm exec supabase --version        # 3.7.0
 pnpm db:start                       # starts a local database and applies the migrations
+pnpm db:ports                       # every port must answer only on this computer
 cp .env.example .env.local          # then fill it in, see below
 pnpm content-key:new --made-up --out .env.local   # a made-up content key for this computer
 pnpm owner:create you@example.com   # makes your account; see "Sign-in setup"
@@ -99,6 +102,8 @@ Fill in `.env.local` using the values that `pnpm db:start` prints: the project U
 Under `pnpm dev` the session cookie is `tuckaway-auth-token`, without `Secure`, so it works over `http`. A production build (`pnpm build && pnpm start`) names it `__Host-tuckaway-auth-token` and marks it `Secure`, even on `localhost`.
 
 The project URL is also written into the app's content security policy, as the one other origin pages may send requests to (the sign-in page's request for a code). Pages load no images from it: since USE-130 every saved picture comes through the app's own address. Like every `NEXT_PUBLIC_` setting it is fixed when the app is built: a copy built with one project URL and run with another cannot sign in or show its pictures. It must be `https`, or `http` on `localhost`, `127.0.0.1` or `[::1]`; any other value stops `pnpm build` and `pnpm start` with a message that names the setting.
+
+**A phone and the local app.** To open the local app on an Android phone, such as for screenshots, connect the phone by USB with USB debugging on, run `adb reverse tcp:3000 tcp:3000` and `adb reverse tcp:54321 tcp:54321`, and open http://127.0.0.1:3000 on the phone. The phone reaches your computer through the cable, so nothing needs to answer on your network.
 
 ## Sign-in setup
 
@@ -115,6 +120,8 @@ pnpm owner:create you@example.com
 ```
 
 The script needs `NEXT_PUBLIC_SUPABASE_URL` and `SUPABASE_SECRET_KEY`. It prints which project it is about to change and the new account's id, never the key. It creates one account with no password and does nothing else. Running it again for the same address changes nothing.
+
+To make an account for someone else, see "Making an account for someone else" under "Deploying on free plans".
 
 ### Locally
 
@@ -145,7 +152,7 @@ Set these in the Supabase dashboard, under Authentication, to match `supabase/co
 | Send SMS hook (Hooks) | On, type Postgres, function `private.refuse_sms`. The function comes from the migrations; apply them first. It refuses every text message, so a phone number is never attached to an account |
 | "Magic Link" email template | Script. Subject "Your Tuckaway sign-in code" and the body from `supabase/templates/magic_link.html`, which says the code expires 10 minutes after it was sent and, directly under the code, not to give it to anyone (USE-165). It prints the code digit by digit, `{{ slice .Token 0 1 }}` to `{{ slice .Token 9 10 }}` joined by `&zwnj;`, in exactly the markup the script checks, so mail apps don't make it a phone link (USE-170), and holds no link. The default template contains only a link, and sign-in does not work with it |
 | "Confirm signup" email template | Script. Subject and body from `supabase/templates/confirmation.html`. No code and no link. Tuckaway never asks for this email, but anyone can ask the sign-in service to send it again while an account is being created |
-| "Invite user" email template | Script. Subject and body from `supabase/templates/invite.html`. No code and no link. The owner-creation script makes the account through an invitation without sending this email; the dashboard's "invite" button would send it |
+| "Invite user" email template | Script. Subject and body from `supabase/templates/invite.html`. No code and no link. `pnpm owner:create` and the create-account step make each account through an invitation without sending this email; the dashboard's "invite" button would send it |
 | Phone provider | Off, with "Confirm phone" on (it is called "Enable phone confirmations" in some versions). Otherwise someone signed in could attach a phone number to the account without any notice |
 | "Reset Password" email template | Script. Subject "Your Tuckaway sign-in code" and the body from `supabase/templates/recovery.html`. It carries the sign-in code and the warning under it exactly as the "Magic Link" template does, the code digit by digit in the markup the script checks (USE-170, USE-165), and no link: a reset makes the same code as a sign-in request, so a stranger's reset request then puts a working code in your inbox instead of only starting the wait (threat 36). The default template holds a link |
 | "Change Email Address" email template | Script. Subject and body from `supabase/templates/email_change.html`. No code and no link |
@@ -173,7 +180,7 @@ pnpm hosted:auth <project ref>
 read -rs TOKEN; printf %s "$TOKEN" | pnpm hosted:auth <project ref>; unset TOKEN
 ```
 
-The ref is in the project's address, `https://<project ref>.supabase.co`. The token reaches the script on its standard input or from the clipboard, never on a command line that other programs on the computer can list, and it is never printed. The script sends only a personal access token, which starts with `sbp_`: anything else, such as the Resend key from step A4 still on the clipboard, is refused, unsent and unprinted, and the clipboard is cleared all the same. Before it sends anything, the script checks the templates: the sign-in and reset emails must hold the code's markup, ten one-digit slices of the code joined by `&zwnj;`, exactly once and no other template action, no other email may hold a template action at all, and no email may carry a link, matched in any case (USE-170). A template the sign-in service could not parse would be replaced by its default, which holds a link, so the check is exact (threat 243). It also checks the code settings against the threat model: a 10-digit code, an expiry of exactly 600 seconds (the sweep of sign-ups nobody claimed and the create-account step's words count on 10 minutes), an interval of at least 60 seconds and no longer than the expiry, 1 to 100 emails an hour, and at least 150 session refreshes per address in 5 minutes (threat 253). It prints:
+The ref is in the project's address, `https://<project ref>.supabase.co`. The token reaches the script on its standard input or from the clipboard, never on a command line that other programs on the computer can list, and it is never printed. The script sends only a personal access token, which starts with `sbp_`: anything else, such as the Resend key from step A4 still on the clipboard, is refused, unsent and unprinted, and the clipboard is cleared all the same. Before it sends anything, the script checks the templates. None may be empty. The sign-in and reset emails must hold the code's markup, ten one-digit slices of the code joined by `&zwnj;`, exactly once and no other template action; no other email may hold a template action or name the code (`.Token`) at all; and no email may carry a link, matched in any case (USE-170). A template the sign-in service could not parse would be replaced by its default, which holds a link, so the check is exact (threat 243). Since USE-171 every template must also be made only of the markup today's templates use: the tags `<p>`, `</p>`, `<strong>` and `</strong>`, and the code's paragraph with its one style, each written exactly as there. No tag or attribute's quote may be left open, because the sign-in service can't render such a template and would send no email. No character reference but the code's `&zwnj;` is allowed. No text may look like a web address or domain name, such as `evil.example.com` or `203.0.113.7`, which a mail app may make a link: a dot between a letter, digit or mark and a letter, with no space, counts, and so do four numbers joined by dots. "1.5" and "sent. A new code" pass; "e.g." doesn't, so the emails' words avoid it. This check reads the text as a mail app shows it: with bold, `&zwnj;` and the other invisible characters taken out, and compatibility forms, such as full-width letters and dots, made plain. The link check reads that text too, so `ht&zwnj;tps://` is refused, and it also refuses `://`, whatever the scheme. The invisible characters are Unicode's format characters, such as a zero-width space, and the others Unicode lets an app leave unseen, such as variation selectors and the combining grapheme joiner; an invisible letter still counts as a letter. Since USE-223 the subjects are checked too, because the sign-in service runs a subject as a template as well, and inbox lists and lock screens show it. No subject may hold `{{`, the start of a template action, so `{{ .Token }}` can't put the code there, nor `{{ .ConfirmationURL }}` a working sign-in link. The link and address checks read a subject as written, as a mail app shows it and as they read a template, so whatever they refuse in a template they refuse in a subject; a subject shows `<evil.example>` as it is, so that is refused too. No subject may hold `=?`, the start of an encoded word, which a mail app decodes, so it could spell out a link. A mail app shows a subject as plain text, so the tag, attribute and character-reference checks don't apply to it. Each refusal names the template or subject and the reason, never its text, and nothing is sent. It also checks the code settings against the threat model: a 10-digit code, an expiry of exactly 600 seconds (the sweep of sign-ups nobody claimed and the create-account step's words count on 10 minutes), an interval of at least 60 seconds and no longer than the expiry, 1 to 100 emails an hour, 1 to 30 code requests per address in 5 minutes (threat 230), and at least 150 session refreshes per address in 5 minutes (threat 253). It prints:
 
 - `PATCH status: 200`. On any other status it prints the error message from the reply and stops. The reply to a successful call is the whole sign-in configuration, the SMTP password included, so it is never printed.
 - While Supabase is still applying the change, "Waiting for Supabase to apply the change: …". Supabase answers the PATCH before the new values read back, so the script reads them again every 5 seconds until everything it sent reads back, and says "The change read back after … s." If they have not read back after 60 seconds, it says "Gave up waiting after 60 s." and shows the values that differ. A wrong redirect URL is not waited for: the script does not send it.
@@ -614,7 +621,7 @@ You need:
 - a Vercel account on the Hobby plan. Hobby is for personal, non-commercial use only;
 - a Supabase account with one project on the Free plan;
 - a domain of your own, where you can add DNS records, and an account with a mail provider, such as Resend's free plan (see "Sign-in emails");
-- on your computer: pnpm, on Node.js 22.13 or later, with this repository checked out and `pnpm install` run in it. That brings Node.js 26 and Supabase CLI 3.5 into the checkout (see "Running locally"); Docker is not needed for these steps.
+- on your computer: pnpm, on Node.js 22.13 or later, with this repository checked out and `pnpm install` run in it. That brings Node.js 26 and Supabase CLI 3.7 into the checkout (see "Running locally"); Docker is not needed for these steps.
 
 Do the steps in this order. Each one says what you should see. If you see something else, stop there.
 
@@ -640,7 +647,7 @@ Do the steps in this order. Each one says what you should see. If you see someth
 7. **Prepare the keys.** Open Project Settings > API Keys.
    - Copy the publishable key (`sb_publishable_...`). It is not secret.
    - Create a new secret key and name it after the deployment, for example "vercel". Copy it once into Vercel in step B2 and nowhere else. Its own key can be revoked without touching anything else.
-8. **Create your account,** as described under "On a hosted Supabase project" above: `pnpm owner:create` with the project URL and a secret key set in the shell for that one command. Check that the project address it prints is your hosted project. Make every account this way, one at a time. The Supabase dashboard's "Create new user" is refused by the password lock (threat 12), and its "Send invitation" leaves an account whose code requests are refused, so that person can never sign in; delete such an account and run the script instead (checked on a local stack, 9 December 2026, USE-98).
+8. **Create your account,** as described under "On a hosted Supabase project" above: `pnpm owner:create` with the project URL and a secret key set in the shell for that one command. Check that the project address it prints is your hosted project. Make every account that isn't a sign-up this way, one at a time: see "Making an account for someone else". The Supabase dashboard's "Create new user" is refused by the password lock (threat 12), and its "Send invitation" leaves an account whose code requests are refused, so that person can never sign in; delete such an account and run the script instead (checked on a local stack, 9 December 2026, USE-98).
 
 ### B. The Vercel project
 
@@ -877,7 +884,9 @@ Leave these settings blank on Vercel, or set them to the values above. A value s
 
 `WORKER_URL` is for `pnpm worker:run` on your own computer and does not go on Vercel.
 
-A preview deployment (every branch other than `main`) gets none of the secrets, and no security check: once Supabase's CAPTCHA is on, a preview cannot send email codes (the owner accepted this on 17 December 2026; QA tests on local stacks). It still talks to the same hosted database with the signed-in visitor's own session, but its worker refuses to run and saving with a capture token fails. Since USE-134 saving from a preview's own pages fails too, with a server error: `CONTENT_KEY` is set for Production only, so a preview makes no account key and saves nothing (the owner's decision of 10 December 2026). It can't read an encrypted item either, so since USE-137 its pages show "This item can't be shown" for every item saved since, and search fails. Since USE-133 it shows no pictures either: the image route reads them with the secret key (the owner's decision of 17 December 2026). That is on purpose.
+Only `main` deploys (USE-127): `vercel.json` turns off Vercel's deployments for every other branch, so pushing a branch or opening a pull request makes no preview. A preview made another way, by hand or before USE-127, gets none of the secrets, and no security check: once Supabase's CAPTCHA is on, a preview cannot send email codes (the owner accepted this on 17 December 2026; QA tests on local stacks). It still talks to the same hosted database with the signed-in visitor's own session, but its worker refuses to run and saving with a capture token fails. Since USE-134 saving from a preview's own pages fails too, with a server error: `CONTENT_KEY` is set for Production only, so a preview makes no account key and saves nothing (the owner's decision of 10 December 2026). It can't read an encrypted item either, so since USE-137 its pages show "This item can't be shown" for every item saved since, and search fails. Since USE-133 it shows no pictures either: the image route reads them with the secret key (the owner's decision of 17 December 2026). That is on purpose.
+
+**Turning previews back on.** Remove the `git` entry from `vercel.json`, or add a rule set to `true` for the branches you want, such as `"preview/**": true` (`*` stops at a `/`, `**` doesn't), and change `tests/vercel-config.test.ts` to match. Each push to such a branch then makes one deployment. Vercel's Hobby plan allows 100 deployments a day for the whole account, production's and your other projects' included. Past that, Vercel refuses every new deployment, production's too, marks the commit "Deployment rate limited" on GitHub, and doesn't try again: the live app keeps its code until `main` deploys again. A pull request pushed several times uses several, and so does each of Dependabot's. Previews still get none of the secrets.
 
 ### Your own address (optional)
 
@@ -988,9 +997,11 @@ If several people are sent to the sign-in page at about the same time, without t
 
 ### If you lose your authenticator app
 
-There are no backup codes. If you kept the setup key on a second device or in a password manager, use the code from there. If not, whoever runs this Tuckaway removes the authenticator app from your account in the Supabase dashboard:
+For someone else's account, check the request first ("Requests about an account"), and wait as it says.
 
-1. Open SQL Editor and find the account's id. Use your own address:
+There are no backup codes. If you kept the setup key on a second device or in a password manager, use the code from there. If not, whoever runs this Tuckaway removes the authenticator app from your account in the Supabase dashboard, with steps 1 and 2. Steps 3 to 5 are for whoever holds the account.
+
+1. Open SQL Editor and find the account's id. Use the account's address:
    ```sql
    select id from auth.users where email = 'you@example.com';
    ```
@@ -1115,6 +1126,39 @@ A number of 0, below 0 or null counts as reached, so a mistake closes new sign-u
 
 **What the step says to everyone.** After "Send code" every address gets the same code step, whether it was new or already had an account. An address with a confirmed account gets its usual sign-in code and signs in to its own account, its authenticator app included. One invited from the Supabase dashboard and never confirmed gets no code, here or on sign-in, because Supabase sends no code to an unconfirmed account while its own sign-ups are off; the screen looks the same. Each answer waits until 2 seconds after the request, so a new address and one with an account take the same time (threat 37). Only "Sign-ups are closed", "Sign-ups are full for now" and a request that never got through differ, and those are the same for every address.
 
+### Making an account for someone else
+
+Once sign-ups are open, people make their own account on the sign-in page. That step records that they ticked "I'm 18 or over, I agree to the terms of use, and I've read the privacy policy.", and which terms they agreed to; `pnpm owner:create` records neither. Use the script only for:
+
+- your own account (step A8);
+- the review account ("Google Play's review sign-in (USE-110)");
+- someone you know and invite before sign-ups open;
+- someone moving to a new address while sign-ups are closed, only when the move was asked from their old account's own address and that account is gone ("A new address" under "Requests about an account").
+
+The Play closed test doesn't need it: testers use the account they already have (USE-112).
+
+1. **Check for a place.** In the SQL Editor:
+   ```sql
+   select private.counted_accounts() as counted, accounts_max from private.account_limits();
+   ```
+   The script isn't held back by the cap on accounts, and the account takes a place at once ("Opening and closing sign-ups"). To keep the places for sign-ups, first raise the cap by one with the SQL Editor step under "Item limits for each account".
+2. **Make it** on your own computer, with the hosted project's values in the shell for that one command, as in step A8:
+   ```sh
+   NEXT_PUBLIC_SUPABASE_URL=https://<project>.supabase.co SUPABASE_SECRET_KEY=<secret key> pnpm owner:create someone@example.com
+   ```
+   Check the project address it prints. It also prints the new account's id. Running it again for the same address changes nothing.
+3. **Tell them yourself,** from the contact address the privacy policy names: the app's address, and that they sign in with a code sent to their address, with no password. Also tell them they must be 18 or over, that using Tuckaway means agreeing to the terms of use, and give them the links to the terms and the privacy policy. Tuckaway sends them nothing until they ask for a code.
+
+**Never the Supabase dashboard.** Its "Create new user" is refused by the password lock (threat 12). Its "Send invitation" makes an account that can never sign in, because its code requests are refused. To repair one, run this in the SQL Editor, and when it answers `deleted`, make the account with the script:
+
+```sql
+select private.delete_account('someone@example.com');
+```
+
+**Never paste their address or emails** into Linear, GitHub, a chat or an agent session.
+
+**Leaving.** They delete the account themselves in Settings, "Delete account", or ask by email ("Requests about an account"). Nothing is removed when a test ends.
+
 ### Free-plan limits, and sign-ups that close by themselves
 
 Tuckaway runs on free plans with tight caps, and scales only if people use it (the owner's decision of 9 December 2026). Going over some free limits pauses the whole app for everyone, you included. Since USE-108 the app measures the three Supabase limits it can measure, closes sign-ups by itself well before any of them runs out, and warns you. The rest you check on each provider's usage page. Moving to a paid plan is always your decision: the signals below are prompts, and nothing here starts spending by itself.
@@ -1129,6 +1173,7 @@ Tuckaway runs on free plans with tight caps, and scales only if people use it (t
 | Supabase monthly active users, 50,000 | The same restriction | 30 accounts | Far away: none |
 | Supabase: a free project with no activity for 7 days | The project is paused until you restore it | The scheduled run calls the database 96 times a day | None: see "What can pause the deployment" |
 | Vercel Hobby: active CPU 4 hours, provisioned memory 360 GB-hours, function invocations 1 million, fast origin transfer 10 GB, fast data transfer 100 GB, a month | Vercel can pause the whole Hobby team: every deployment answers `503 DEPLOYMENT_PAUSED`, usually for 30 days, and it doesn't resume by itself (threat 94) | Each account's request limits (USE-116), the worker's caps, the 15-minute schedule. **Not measured by the app**: check the Usage page (below) | Active CPU, memory or invocations over half the allowance by the 15th of a month |
+| Vercel Hobby: 100 deployments a day, for the whole account (read 22 December 2026) | Vercel refuses every new deployment, production's included, and doesn't try again: a merge to `main` doesn't reach the live app until `main` deploys again (threat 287) | Only `main` deploys (USE-127): one deployment a merge | None, while only `main` deploys |
 | Vercel Schedules (Beta): at most every 15 minutes, 5,000 runs a month | Past 5,000 runs, scheduled runs are skipped until the next period (threat 96) | The worker every 15 minutes and the backup four times a day (USE-47): about 3,100 runs a month | Never, unless a schedule is changed |
 | Resend Free: 100 emails a day, 3,000 a month | Sign-in emails stop: nobody can get a code until the next day or month | At most 20 sign-in emails an hour for the whole app (decision 115); new accounts' share: 10 in any hour, 50 a UTC day, and none once the month reaches 2,400 (USE-104) | More than 60 sign-in emails a day on 3 days in a week, or more than 1,500 by the 15th of a month |
 | Healthchecks.io Hobbyist: 20 checks, free | Not a limit the app reaches: it uses one check, and the backup another (USE-47) | One ping a run | None |
@@ -1208,6 +1253,115 @@ select count(*) filter (where x.used >= x.budget) as at_allowance,
 
 An honest heavy user needs about 225 MB a cycle and a typical one 50 to 100 MB (the architect's numbers, USE-166), so a count above 0 is unusual use. To look at one account, stop it (see "Stopping an account").
 
+### Requests about an account
+
+People write to the contact address about their account: a lost authenticator app, deleting an account they can't sign in to, a new address, a stopped account, or someone else getting in. The privacy policy and the deletion page promise how these are handled, and this section says how: the owner's rule of 9 December 2026 (USE-98, question 26; threats 199 and 272). Copy nothing from these emails anywhere else: never paste a requester's address or words into Linear, GitHub, a chat or an agent session.
+
+**The check, before you change anything:**
+
+1. **The sender.** Act only on a request sent from the account's own address. From any other address, send email 1 and do nothing else, whatever the request. Email 1 says nothing about whether an account exists (threat 37). The one exception is the end of a move while sign-ups are closed, and only as "A new address" below says.
+2. **Look the account up** in the SQL Editor, with the address the request came from:
+   ```sql
+   select u.id, exists (select 1 from auth.mfa_factors f where f.user_id = u.id and f.status = 'verified') as has_authenticator
+     from auth.users u where lower(u.email) = lower('someone@example.com');
+   ```
+   - No row: send email 1, in a new email to that address, never with Reply. A forged request's reply address would otherwise learn which addresses have no account (threat 37).
+   - Two rows: stop, and tell the team.
+   - A lost authenticator app, and `has_authenticator` is false: there is nothing to remove. Send email 5 in a new email to that address, never with Reply, and do nothing else.
+3. **The confirming email.** Don't trust the request's "From" line: it can be forged. Write a **new** email to the account's address, not a reply, because a forged request can name another address for replies. Use email 2, with a fresh reference: three random words from your password manager's passphrase generator, for this request only. Send it from the contact address the privacy policy names, never from a personal address; the policy names only that mailbox's host (threat 241).
+4. **The answer.** Act only on an answer from that address, within 7 days, that keeps the reference. A forged answer can't know the reference. After a "stop", or both a "yes" and a "stop", do nothing more.
+5. **The wait,** for an account with an authenticator app (`has_authenticator` is true). Wait 3 days after the answer before acting, and honour a "stop" that comes before then (threat 272; the owner's decision of 22 December 2026, USE-118). A deletion still happens within the 7 days the policy promises.
+6. **Act,** as below for the request, then send email 4.
+7. **Keep the emails** no longer than the privacy policy says: 12 months after the last message.
+
+**What to do for each request:**
+
+- **A lost authenticator app.** Steps 1 and 2 of "If you lose your authenticator app", with the account's address. Removing it this way sends no notice email, so email 4b is the notice.
+- **Deleting an account they can't sign in to.** Run `select private.delete_account('someone@example.com');` with the account's address ("Deleting an account"), then send email 4a. It can't be undone: a backup restores a whole project, never one account. If they can still sign in, point them to Settings, "Delete account", which asks for the authenticator app's code too.
+- **A new address.** Never change an account's address, on request or otherwise. After steps 1 and 2, send email 3 in a new email to the account's address, never with Reply. It needs no confirming email, because it changes nothing. While sign-ups are closed, make the account for the new address ("Making an account for someone else") only when both hold: the move was asked from the old account's own address, as above, and that account is gone, so the lookup in step 2 with the old address returns no row. Otherwise a request from the new address gets email 1, as in step 1.
+- **A stopped account.** You decide, as for any stop ("Stopping an account"). Check the request before running `restart_account`.
+- **Someone else got in.** If they can still sign in, they change their email's password, use "Sign out everywhere" in Settings, revoke the capture tokens they don't know, and turn the authenticator app on. If they can't, run `select * from private.stop_account('someone@example.com');` with the account's address after the check, and restart the account ("Stopping an account") when they say their email is safe again.
+
+**The emails.** Send them word for word from the contact address, with the parts in braces filled in. Another deployment uses its own links.
+
+**Email 1. A request from any other address.** Subject: "Your request about a Tuckaway account"
+
+> Hello,
+>
+> We act on requests about a Tuckaway account only when they come from that account's own email address. Please send your request again from that address.
+>
+> If you can no longer read that address, we can't change or delete the account: that address is how we know a request comes from whoever holds it.
+>
+> Tuckaway
+
+**Email 2. The confirming email, sent new to the account's address.** Subject: "Please confirm your request about your Tuckaway account"
+
+> Hello,
+>
+> We received a request from this address to {delete your Tuckaway account and everything in it | remove the authenticator app from your Tuckaway account}.
+>
+> If you sent it, reply to this email and keep the reference below in your reply. We'll act within 7 days of your reply.{ Because your account uses an authenticator app, we'll wait 3 days after your reply first.}
+>
+> If you didn't send it, reply "stop", and nothing will change.
+>
+> We never ask for a sign-in code. Don't send us one.
+>
+> Reference: {three random words}
+>
+> Tuckaway
+
+Of the first braces, keep the request that was made. The sentence in the second braces goes in only when `has_authenticator` is true.
+
+**Email 3. A new address.** Subject: "Changing the address of your Tuckaway account"
+
+> Hello,
+>
+> We received a request from this address to change the email address of your Tuckaway account. We can't change an account's email address. To use another address:
+>
+> 1. Sign in with your current address, and download everything you saved: Settings, "Download everything".
+> 2. Delete the account: Settings, "Delete account".
+> 3. Create an account with the new address: on the sign-in page, "New to Tuckaway? Create an account".
+>
+> Your items can't be moved into the new account. The download is your own copy of them.
+>
+> If you didn't send the request, you don't need to do anything. Nothing has changed.
+>
+> Tuckaway
+
+While sign-ups are closed, step 3 reads: "3. Write to us from the new address, and we'll make the new account."
+
+**Email 4a. Done: deleted.** Subject: "Your Tuckaway account is deleted"
+
+> Hello,
+>
+> We deleted your Tuckaway account and everything in it, as you asked. Some records are kept for a while after an account is deleted, as the privacy policy says under "How long we keep it": usetuckaway.com/privacy#how-long-we-keep-it
+>
+> Tuckaway
+
+**Email 4b. Done: authenticator app removed.** Subject: "The authenticator app is removed from your Tuckaway account"
+
+> Hello,
+>
+> We removed the authenticator app from your Tuckaway account, as you asked, and signed out all your devices. A code from your email is now enough to sign in.
+>
+> Turn the authenticator app on again in Settings, under Sign-in, and keep a copy of its setup key on a second device or in a password manager. If a capture token was on the lost phone, revoke it in Settings.
+>
+> If you didn't ask for this, reply at once.
+>
+> Tuckaway
+
+**Email 5. A lost authenticator app, on an account that has none.** Subject: "About the authenticator app on your Tuckaway account"
+
+> Hello,
+>
+> We received a request from this address to remove the authenticator app from your Tuckaway account. Your account doesn't use an authenticator app, so there's nothing to remove. A code from your email is all you need to sign in.
+>
+> To use one, turn the authenticator app on in Settings, under Sign-in.
+>
+> If you didn't send the request, you don't need to do anything. Nothing has changed.
+>
+> Tuckaway
+
 ### Stopping an account
 
 To stop an abusive account at once, open SQL Editor in the Supabase dashboard and run, with the account's address:
@@ -1217,6 +1371,8 @@ select * from private.stop_account('someone@example.com');
 ```
 
 In one step it bans the account from signing in, ends every session it has, revokes its capture tokens and turns on its "Don't analyze new items", which also stops its items still waiting to be read, so no more AI is spent for it. It answers with how many sessions it ended and tokens it revoked. Nothing is deleted. Its next request is refused by the session check alone: the proxy finds its session gone and signs the browser out, and the database refuses the session before anything else runs. Signing in again shows "This account can't sign in. If you think this is a mistake, ask whoever runs this Tuckaway." A ban lasts 100 years, the sign-in service's own form; it is not "infinity", which the sign-in service cannot read and which would break its account list.
+
+A request about a stopped account, the "ask whoever runs this Tuckaway" of that message, goes through "Requests about an account" before you act on it.
 
 To let the account sign in again:
 
@@ -1230,7 +1386,7 @@ That lifts the ban only. Its tokens stay revoked, and "Don't analyze new items" 
 
 **From the app (USE-105).** Anyone signed in can delete their own account: Settings, "Delete account" at the end of the page. The page offers "Download everything" first, says what goes and when, emails a new code to the account's address, and deletes the account when that code is entered (with the authenticator app's code too, where the account has one). It is also at `https://<app>/delete-account`; a signed-out visitor signs in first and comes back to it. The code comes in the sign-in email, because Supabase has one template for emailed codes. No secret key is used: the deletion runs in the database with the person's own session. The shared review account (USE-110) is the one account that can't delete itself in the app: its Settings and delete page say so, and the database refuses it. You can still delete it from the SQL Editor as below, which removes its mark too.
 
-**On request by email.** For someone who can no longer sign in, act only on a request sent from the account's own address, and confirm it by a reply to that address (USE-118's rule). Then, in SQL Editor:
+**On request by email.** For someone who can no longer sign in, act only on a request sent from the account's own address, and only after the check in "Requests about an account", which confirms it with that address. Then, in SQL Editor:
 
 ```sql
 select private.delete_account('someone@example.com');
@@ -1363,7 +1519,7 @@ This checks neither the snapshot's proof nor the sign-in rows, and skips the mai
 
 A developer or QA runs this on made-up data before a change to the backup is merged, in a private local stack and with a made-up main key, never the live one. Nothing touches B2: a folder stands in for the bucket.
 
-1. A private local stack with its own `project_id` and ports, and `pnpm db:reset`.
+1. A private local stack with its own `project_id` and ports, started with `pnpm db:start`, and `pnpm db:reset`.
 2. `.env.local`: `pnpm content-key:new --made-up --out .env.local` sets the local stack's main key. Add the stack's URL and publishable key, `SUPABASE_SECRET_KEY` (the stack's service role key), `AI_DESCRIBE_PROVIDER=fake`, `AI_EMBED_PROVIDER=fake` and a `CRON_SECRET`. Then `BACKUP_AGE_RECIPIENT` from `age-keygen -o <a folder outside the repository>/drill-age-key.txt`, `BACKUP_FAKE_STORE_DIR` set to an empty folder outside the repository, given as an absolute path, and `BACKUP_DATABASE_URL=postgresql://tuckaway_backup:<a made-up password>@127.0.0.1:<the stack's database port>/postgres`, after `alter role tuckaway_backup login password '<the made-up password>';` in the stack's database.
 3. `pnpm dev`. Sign in with a made-up `example.com` address, save a few notes and a picture, let them be described, delete one, make a capture token, and note what the items, the picture, a word search and a search by meaning show.
 4. Back up: `curl -s -X POST -H "authorization: Bearer <the CRON_SECRET>" http://localhost:3000/api/backup/run` answers `"outcome":"ok"`.
@@ -1376,7 +1532,7 @@ A developer or QA runs this on made-up data before a change to the backup is mer
    ```
    It prints `Main-key check passed. Row checks passed.` and `Result: complete.`.
 7. Sign in again. The items, the picture, word search and search by meaning show what they showed before, and the content reads. The deleted item stays gone: saving it again under its id gets `409`. The old capture token gets `401`.
-8. `pnpm exec supabase stop --no-backup`, and delete the folder, the drill's age key and the second key file.
+8. `pnpm exec supabase stop --no-backup`, and delete the folder, the drill's age key and the second key file. Then `docker network rm supabase_network_<project_id>`.
 
 The developer ran this for USE-47 on 19 December 2026; the PR records what it showed. `BACKUP_FAKE_STORE_DIR` works only under `pnpm dev`, never in a build or on Vercel.
 
@@ -1741,7 +1897,20 @@ Do these after the first deployment and after any change to the settings. Use on
     ```
     The first prints a number; the second fails with `permission denied for schema auth`. If the login fails with a certificate error, stop and report it on USE-47: don't turn the check off.
 41. **The first backup** (decisions 151 and 153). After the deployment with the settings, wait for the next scheduled time (01:20, 07:20, 13:20 or 19:20 UTC), or run one: `curl -s -X POST -H "authorization: Bearer <cron secret>" https://<app>/api/backup/run`, which can take up to 5 minutes. It answers `"outcome":"ok"` and `"snapshot":true`, and Vercel's Logs show the same in a `backup_run` line; a second call at once answers `already_done`. The Schedules tab shows `backup`, and Healthchecks shows a ping on the `backup` check. In the B2 web console, Browse Files shows `runs/` with one snapshot and `o/` with the objects; open one file under `o/`: its details show Object Lock `governance` until about 30 days from now. That proves the bucket's default lock applies to the run's uploads, which send no lock of their own. On the day this passes, and not before, the site changes to the version that says backups are running (see the start of "Backups (USE-47)"). If the first backup fails, the site waits.
-42. **The restore drill, with the real backup** (decision 71, threat 142). Within a week of the first backup, and then every 3 months: on your computer, in a fresh checkout of the deployed commit with its own local stack (`pnpm db:start`, then `pnpm db:reset`), run step 3 of "Restoring from a backup" with the restore key, your age key and one of the main key's offline copies, with `--db postgresql://postgres:postgres@127.0.0.1:54322/postgres --api http://127.0.0.1:54321` and the local stack's service role key as `SUPABASE_SECRET_KEY`. It must print `Main-key check passed.` and `Result: complete.`, with the snapshot's counts. Record the date and the counts on USE-47, and alternate the main key's copy each time, so both are proven. Don't start the app on that stack with the live main key. Then `pnpm exec supabase stop --no-backup`, which deletes the local copy.
+42. **The restore drill, with the real backup** (decision 71, threats 142 and 286). Within a week of the first backup, and then every 3 months, on your computer, in a local stack of its own (USE-233).
+    1. Run it only when no coding agent is working on the computer and `docker ps` shows no other local stack: stop each one from its own checkout with `pnpm db:stop`, which keeps its data. Every checkout's `supabase/config.toml` names the same stack, `project_id` `tuckaway` with the API on 54321 and the database on 54322, and on this computer that is the stack the coding agents share. From a checkout that still names it, starting a stack would join that one, emptying it would wipe it, the restore would put every account where the agents' tests reach it, and stopping it without its data would delete it. Even in a stack of its own, every account is open to whatever runs on the computer until step 10 deletes it.
+    2. Make a fresh checkout of the deployed commit. Don't copy `.env.local`, any other `.env` file or a `bunfig.toml` into it: the CLI can take `SUPABASE_*` settings from those, so `pnpm backup:drill` refuses an `.env` file that sets a `SUPABASE_*` variable, and any `bunfig.toml`, and names the file.
+    3. In its `supabase/config.toml`, set `project_id = "restore-drill"`, change each port from 54320 to 54329 to the same number from 58320 to 58329, and change 8083 to 58083, as the made-up drill's step 1 does.
+    4. `pnpm install`.
+    5. `pnpm backup:drill check`. It must print `The drill's stack: project_id restore-drill, the API on 58321 and the database on 58322.` It stops, and says why, while the file still names the shared stack's `project_id` or one of its two ports, while an `.env` file sets a `SUPABASE_*` variable, or while anything of an earlier drill is left. It warns if another local stack is running: then go back to step 1.
+    6. `pnpm backup:drill start`, which starts the stack as `pnpm db:start` does, on a Docker network of its own that publishes its ports on 127.0.0.1. Then `pnpm db:ports` must pass, because the stack is about to hold every account.
+    7. `pnpm backup:drill reset`, which empties the drill's database and applies the migrations.
+    8. Run step 3 of "Restoring from a backup" with the restore key, your age key and one of the main key's offline copies, with `--db postgresql://postgres:postgres@127.0.0.1:58322/postgres --api http://127.0.0.1:58321` and the drill stack's service role key (`pnpm exec supabase status` shows it) as `SUPABASE_SECRET_KEY`. Before it reads a key, the tool refuses with `local_target_refused` a target on this computer that isn't this checkout's own stack, and the shared stack's ports on any host. It must print `Main-key check passed.` and `Result: complete.`, with the snapshot's counts. Don't start the app on that stack with the live main key.
+    9. Record the date and the counts on USE-47, and alternate the main key's copy each time, so both are proven.
+    10. `pnpm backup:drill stop`, even if a step failed. It deletes the drill's stack with its data, and its Docker network, then shows that nothing is left: it must end with `Nothing of the drill's stack is left`.
+    11. Start the stacks you stopped in step 1 again, each from its own checkout with `pnpm db:start`.
+
+    If the drill stops partway, run `pnpm backup:drill stop` before anything else.
 
 <!-- Health check 43 is kept for work in progress elsewhere; this one is 44 so that the references to it hold. -->
 
@@ -1839,6 +2008,32 @@ Do these after the first deployment and after any change to the settings. Use on
 Newest first.
 
 **Catching up an older copy.** If your copy is several versions behind, apply the notes oldest first, from the bottom of this section up. Some notes say to deploy first and others to push first, and a push from `main` lists every migration your project lacks at once, so read each note before you push.
+
+### USE-127: only `main` deploys, and branches make no previews
+
+Nothing to do if your Vercel project deploys production from `main`. From this version `vercel.json` turns off Vercel's deployments for every other branch: pushing a branch or opening a pull request makes no preview, which keeps the Hobby plan's 100 deployments a day for production. If your production branch has another name, change `main` to that name in `vercel.json` and in `tests/vercel-config.test.ts` as you bring this version in, or nothing will deploy. To keep previews, see "Turning previews back on" under "Settings on Vercel".
+
+### USE-203: old sign-in email records go at most 1,000 a run and 100 with each email, whatever plan the database picks
+
+The migration is `20261221200000_sign_in_emails_bounded.sql`. It replaces `check_capacity`, the scheduled run's capacity check, and `private.count_sign_in_email`, which counts each sign-in email, with the same arguments, answers and grants. It changes one statement in each, the one that removes the records in `private.sign_in_emails` older than 40 days. One plan the database could pick for that statement chose its rows again for every row of the table, so it removed every old record at once, past its limit, with work that grows with the square of their number. Now each statement chooses its rows once, so the limit holds whatever the plan. The same records go: those older than 40 days, the scheduled run's oldest first, skipping any row another transaction holds. It adds no table, column or grant, and nothing in the app changes, so both orders work. **Merge first, then push from `main`.** Until the push, records still go 40 days after their email, as before.
+
+1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
+2. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. Run the first line, then the second:
+   ```sh
+   git fetch origin && git switch main && git pull --ff-only && pnpm install
+   pnpm exec supabase db push --remote
+   ```
+   It asks for the database password and should list exactly one migration to apply, `20261221200000_sign_in_emails_bounded.sql`. Then answer yes.
+   - If it lists any other migration, answer no and tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
+   - If it stops with anything else, tell the team.
+3. **Check it took,** in the SQL Editor:
+   ```sql
+   select count(*) as bounded from pg_proc where prosrc like '%USE-203%' and oid in ('public.check_capacity(integer, bigint, bigint, bigint, integer)'::regprocedure, 'private.count_sign_in_email()'::regprocedure);
+   ```
+   gives `2`. Tell the team it is applied. Health check 34 still shows the old records going.
+
+- **What changes now.** Nothing anyone sees.
 
 ### USE-207: a link whose page can't be read shows as saved, and Try again shows only when it could work
 
