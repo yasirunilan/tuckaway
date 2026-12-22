@@ -13,7 +13,7 @@ import { FakeStore } from "./fake-store";
 import { SNAPSHOT_FORMAT, snapshotName, type Snapshot } from "./manifest";
 import { sendBackupPing } from "./notify";
 import { objectName, PAYLOAD_HEADER } from "./objects";
-import { BACKUP_LIMITS, EXPECTED_OUTCOMES, runBackup, type BackupDeps, type BackupOutcome } from "./run";
+import { accountDue, BACKUP_LIMITS, EXPECTED_OUTCOMES, runBackup, type BackupDeps, type BackupOutcome } from "./run";
 import { StoreError, type BackupStore } from "./store";
 import { FakeBooks, FakeDatabase, openObject, World } from "./testing";
 
@@ -609,6 +609,96 @@ describe("deletion by hiding (test 20)", () => {
     expect(names(B)).toHaveLength(2);
     // Gone from the next snapshot.
     expect((await latestSnapshot()).accounts.map((account) => account.user)).toEqual([B]);
+  });
+});
+
+describe("a copy after a deletion (USE-178, decision 196)", () => {
+  const MINUTE = 60_000;
+  const state = (checkedAt: number | null, deletedAt: number | null) => ({ userId: A, departed: false, checkedAt, deletedAt });
+
+  it("makes an account due when one of its items was deleted after five minutes before its last copy, and not before", () => {
+    const at = T0 + DAY;
+    expect(BACKUP_LIMITS.deletionOverlapMs).toBe(5 * MINUTE);
+    // Copied an hour ago, and an item deleted since.
+    expect(accountDue(state(at - HOUR, at - 30 * MINUTE), at, BACKUP_LIMITS)).toBe(true);
+    // Deleted while the run was copying it.
+    expect(accountDue(state(at - HOUR, at - HOUR - 2 * MINUTE), at, BACKUP_LIMITS)).toBe(true);
+    expect(accountDue(state(at - HOUR, at - HOUR - 5 * MINUTE), at, BACKUP_LIMITS)).toBe(false);
+    expect(accountDue(state(at - HOUR, at - 2 * HOUR), at, BACKUP_LIMITS)).toBe(false);
+    expect(accountDue(state(at - HOUR, null), at, BACKUP_LIMITS)).toBe(false);
+    // As before: never finished, or finished 20 hours ago.
+    expect(accountDue(state(null, null), at, BACKUP_LIMITS)).toBe(true);
+    expect(accountDue(state(at - 20 * HOUR, null), at, BACKUP_LIMITS)).toBe(true);
+  });
+
+  it("copies only that account at the next run, and the snapshot it writes no longer names the item (cross-account)", async () => {
+    await runBackup(deps());
+    const itemName = objectName(recipient, "item", A, A1);
+    const bNames = names(B).map((name) => [name, store.latest(name)!.fileId]);
+    now += 2 * HOUR;
+    world.deleteItem(A, A1);
+    database.reads.length = 0;
+
+    const result = await runBackup(deps());
+
+    expect(result).toMatchObject({ outcome: "ok", accounts: 1, departed: 0, left: 0, uploaded: 1, hidden: 1, snapshot: true });
+    // A alone is read: its tombstone changed its own object, and its item's name is hidden.
+    expect(database.reads).toEqual([A]);
+    expect(store.latest(itemName)?.action).toBe("hide");
+    for (const [name, fileId] of bNames) expect(store.latest(name)?.fileId).toBe(fileId);
+    const snapshot = await latestSnapshot();
+    expect(snapshot.createdAt).toBe(new Date(now).toISOString());
+    const items = Object.fromEntries(snapshot.accounts.map((account) => [account.user, account.objects.filter((object) => object.kind === "item").map((object) => object.item)]));
+    expect(items).toEqual({ [A]: [A2], [B]: [B1] });
+    expect(pings.at(-1)).toEqual({ kind: "success", outcome: "ok", triggers: "ok" });
+  });
+
+  it("copies an account whose item was deleted while a run copied it once more, and then no more", async () => {
+    await runBackup(deps());
+    // Two minutes before the run that finished it: the run may have read the item.
+    world.users.get(A)!.deletedAt = T0 - 2 * MINUTE;
+    now += HOUR;
+    database.reads.length = 0;
+
+    expect(await runBackup(deps())).toMatchObject({ outcome: "ok", accounts: 1, snapshot: true });
+    expect(database.reads).toEqual([A]);
+
+    now += HOUR;
+    database.reads.length = 0;
+    expect((await runBackup(deps())).outcome).toBe("already_done");
+    expect(database.reads).toEqual([]);
+  });
+
+  it("still answers already_done when nothing is due and no tombstone is newer than five minutes before its account's last copy", async () => {
+    await runBackup(deps());
+    world.users.get(A)!.deletedAt = T0 - 10 * MINUTE;
+    now += 6 * HOUR;
+    world.calls.length = 0;
+
+    expect((await runBackup(deps())).outcome).toBe("already_done");
+    // The account list, and the triggers it reads at every run (USE-246).
+    expect(world.calls).toEqual(["accounts", "triggers"]);
+  });
+
+  it("runs as before the owner pushes the migration: with the list's older shape, a deletion waits for the daily copy, with the same log line", async () => {
+    database.shape = "before";
+    await runBackup(deps());
+    now += 2 * HOUR;
+    world.deleteItem(A, A1);
+    world.calls.length = 0;
+    pings = [];
+
+    const result = await runBackup(deps());
+
+    expect(result.outcome).toBe("already_done");
+    expect(world.calls).toEqual(["accounts", "triggers"]);
+    expect(pings).toEqual([]);
+    expect(lines.at(-1)).toEqual({ event: "backup_run", outcome: "already_done", triggers: "ok", accounts: 0, departed: 0, left: 0, uploaded: 0, hidden: 0, strays: 0, repaired: 0, snapshot: false, ms: 0 });
+
+    // The daily copy takes it, as before.
+    now = T0 + 20 * HOUR;
+    expect(await runBackup(deps())).toMatchObject({ outcome: "ok", accounts: 2, hidden: 1, snapshot: true });
+    expect((await latestSnapshot()).accounts.find((account) => account.user === A)!.objects.some((object) => object.item === A1)).toBe(false);
   });
 });
 
