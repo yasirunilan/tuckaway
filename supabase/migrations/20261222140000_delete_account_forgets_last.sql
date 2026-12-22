@@ -1,11 +1,22 @@
 -- An account's deletion clears the sign-in log and Google sign-ins in
--- progress after the account, not before (USE-237, threat 233, decision 206).
+-- progress after the account, not before (USE-237, threat 233, decision 206),
+-- and a session's renewal takes the account's row first, without waiting, so
+-- the two never deadlock (threat 92).
 --
 --   * private.delete_account_now: as in
 --     20261219100000_delete_account_counts_first.sql, with the address read
 --     from the deleted row, and forget_sign_in_records moved to right after
 --     `delete from auth.users`. Its argument, answer, owner's rights and
 --     (absent) grants are unchanged, and so is the rest of its body.
+--   * private.refresh_takes_account_first: a trigger function on the sign-in
+--     service's auth.refresh_tokens. When a refresh token goes from not
+--     revoked to revoked, it takes a key-share lock on the account's
+--     auth.users row with `nowait`. Caller's rights, a pinned search path,
+--     and only the service's role may run it, as for USE-49's triggers.
+--   * The trigger refresh_takes_account_first, before an update of revoked
+--     on auth.refresh_tokens.
+--
+-- No table, column or policy changes, and no grant to the app's roles.
 --
 -- The deletion cleared auth.flow_state and auth.audit_log_entries, then
 -- deleted auth.users. A sign-in service transaction that it waited for
@@ -16,7 +27,10 @@
 -- deadlock with a Google sign-in's last step, which makes its session (a
 -- key-share lock on auth.users) and then deletes its flow-state row.
 --
--- Rollback: restore delete_account_now from
+-- Rollback:
+--   drop trigger refresh_takes_account_first on auth.refresh_tokens;
+--   drop function private.refresh_takes_account_first();
+-- then restore delete_account_now from
 -- 20261219100000_delete_account_counts_first.sql.
 
 -- ---------------------------------------------------------------------------
@@ -94,7 +108,9 @@
 -- during the deletion: verify_capture_token makes the account's capture row,
 -- whose key-share lock on auth.users (8) waits for, then waits for its
 -- token, which (1) holds; (0) cannot take a row that is not there yet. The
--- app's server function tries the deletion once more (threat 92).
+-- app's server function tries the deletion once more (threat 92). A
+-- session's renewal takes the account's row first, without waiting
+-- (refresh_takes_account_first, below), so it meets no deletion in a cycle.
 --
 -- What the deletion cannot clear (threat 233): a sign-in service request
 -- that read the account before the deletion committed and writes only
@@ -150,3 +166,102 @@ end;
 $$;
 
 revoke all on function private.delete_account_now(uuid) from public, anon, authenticated, service_role;
+
+-- ---------------------------------------------------------------------------
+-- refresh_takes_account_first: a session's renewal takes the account first
+--
+-- The sign-in service (v2.199.0, the version the local stack runs) renews a
+-- session that uses its older refresh tokens, as this project's do, in this
+-- order (internal/tokens/service.go, and models/):
+--
+--   1. Outside any transaction, an unlocked lookup of the token (213).
+--   2. In one transaction (280–281): the token, `for update skip locked`
+--      (models/user.go:846), then the session, `for update skip locked`
+--      (models/sessions.go:288). A row that is locked is skipped: the lookup
+--      finds nothing, the transaction rolls back, and the service tries again
+--      after 10–30 ms (282–290, 649) for up to 5 s, then answers 409 (667).
+--      Once the token is gone, step 1 answers refresh_token_not_found.
+--   3. An audit row (412), then the swap (417; models/refresh_token.go:67–84):
+--      another audit row (71), the old token's revoked (76), the new token
+--      (201), whose foreign keys name the session and the old token, both
+--      held already, and `update auth.users set last_sign_in_at, updated_at`
+--      (205), the first and only statement of the renewal that can wait.
+--   4. The session's refresh details (629), then commit.
+--
+-- A deletion of the account deletes auth.users, then its cascade deletes the
+-- account's sessions, and after them their refresh tokens. Without this
+-- trigger the two could wait for each other: the renewal held its session at
+-- step 3 while it waited for auth.users, which the deletion had deleted, and
+-- the deletion's cascade waited for that session. Postgres aborted one side
+-- (QA, 22 December 2026: 9 times in 200 races with this file's deletion).
+--
+-- The old token's revoke is the renewal's first write, so the lock is taken
+-- there. When this runs:
+--
+--   * The renewal is first. It holds the key share, so the deletion's
+--     `delete from auth.users` waits for it. From then on the renewal needs
+--     only rows it holds already, and the account's row, which it updates
+--     without waiting: it holds a lock on the row already, and the update
+--     changes no key, so no other key share blocks it. It commits; the
+--     deletion goes on, its cascade deletes the new token with the session,
+--     and forget_sign_in_records clears the renewal's log rows.
+--   * The deletion has deleted auth.users, but its cascade hasn't reached the
+--     renewal's session or token, which the renewal took at step 2. The lock
+--     can't be had, so the statement fails at once with 55P03; the service
+--     rolls back, which frees them, and the deletion goes on. The service
+--     answers 500, which the sign-in library takes as passing and tries
+--     again; by then the session is gone.
+--   * The deletion's cascade holds the session or the token already. Step 2
+--     skips them, and the service tries again until the deletion commits,
+--     then answers refresh_token_not_found. This never runs.
+--
+-- Why `nowait`: Postgres locks the token's row before it runs a
+-- before-update trigger for it, and the renewal holds its session already,
+-- so a lock that waited would wait for the deletion while holding both, and
+-- the deletion's cascade would then wait for them.
+--
+-- Only a lock that conflicts with a key share makes it fail at once: the
+-- row's deletion, a `for update` on it, or a change of its id or its phone.
+-- So: the account's own deletion, however it is made; mark_review_account on
+-- that same account (USE-110), where a review device renewing at that moment
+-- gets a 500 and tries again; and the service's lock for one session per
+-- account, which is off here. It takes only the account the token names,
+-- never another. The service also sets revoked when it revokes a reused
+-- token's family and when an authenticator app's confirmation renews its
+-- session (api/token.go:437), each for one account; and its clean-up
+-- (models/cleanup.go:54) revokes the tokens of several accounts in one
+-- statement, but only for sessions with a time limit, which this project
+-- doesn't set (timebox and inactivity_timeout, paid settings, are off in
+-- supabase/config.toml). If the clean-up ever met an account being deleted,
+-- its statement would fail at once and run again later.
+--
+-- The service's newer counter tokens write only the session and never
+-- auth.users, so they never wait for the account's row, and this never fires
+-- for them.
+--
+-- This rests on v2.199.0's order: a service that updated the account before
+-- the old token would bring the cycle back. tests/db/delete-account.test.ts
+-- races the real service's renewal against a deletion, so a local version
+-- with another order fails there.
+-- ---------------------------------------------------------------------------
+create function private.refresh_takes_account_first()
+returns trigger
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+begin
+  if coalesce(old.revoked, false) or not coalesce(new.revoked, false) then
+    return new;
+  end if;
+  perform 1 from auth.users u where u.id = new.user_id::uuid for key share nowait;
+  return new;
+end;
+$$;
+
+revoke all on function private.refresh_takes_account_first() from public, anon, authenticated, service_role;
+grant execute on function private.refresh_takes_account_first() to supabase_auth_admin;
+
+create trigger refresh_takes_account_first
+  before update of revoked on auth.refresh_tokens
+  for each row execute function private.refresh_takes_account_first();

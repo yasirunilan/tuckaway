@@ -1238,6 +1238,57 @@ async function openDeletion(id: string) {
   return { pid, answer: held.value, commit: held.commit };
 }
 
+/** A signed-in device's one live refresh token, as the sign-in service stores it: its row's id and its session. */
+type Token = { id: string; session: string };
+
+async function tokenOf(client: SupabaseClient): Promise<Token> {
+  const { session_id: session } = await claimsOf(client);
+  const rows = await sql`select id::text as id from auth.refresh_tokens where session_id = ${session} and not revoked`;
+  expect(rows).toHaveLength(1);
+  return { id: rows[0].id as string, session };
+}
+
+/** A renewal's step 2 (stand-in): its token, then its session, each `for update skip locked` (models/user.go:846, models/sessions.go:288). */
+async function takeToken(tx: postgres.TransactionSql, t: Token): Promise<string> {
+  const tokens = await tx`select 1 from auth.refresh_tokens where id = ${t.id} for update skip locked`;
+  const sessions = await tx`select 1 from auth.sessions where id = ${t.session} for update skip locked`;
+  return `tokens:${tokens.length} sessions:${sessions.length}`;
+}
+
+/** Its step 3 up to the old token's revoke (stand-in): two log rows (tokens/service.go:412, models/refresh_token.go:71), then the revoke (76), where refresh_takes_account_first takes the account's row. */
+async function revokeToken(tx: postgres.TransactionSql, a: LogAccount, t: Token): Promise<void> {
+  await serviceLog(tx, a, "token_refreshed", "token");
+  await serviceLog(tx, a, "token_revoked", "token");
+  await tx`update auth.refresh_tokens set revoked = true, updated_at = now() where id = ${t.id}`;
+}
+
+/** The rest of it (stand-in): the new token, with the old one as its parent (models/refresh_token.go:201), the account's row (205), then the session (tokens/service.go:629). */
+async function swapToken(tx: postgres.TransactionSql, a: LogAccount, t: Token): Promise<void> {
+  await tx`insert into auth.refresh_tokens (instance_id, token, user_id, revoked, created_at, updated_at, parent, session_id)
+           select instance_id, ${randomUUID()}, user_id, false, now(), now(), token, session_id from auth.refresh_tokens where id = ${t.id}`;
+  await tx`update auth.users set last_sign_in_at = now(), updated_at = now() where id = ${a.id}`;
+  await tx`update auth.sessions set updated_at = now() where id = ${t.session}`;
+}
+
+/**
+ * A device as `device` makes one, which also counts the sign-in service's
+ * answers to its renewals: the status, and the error code of a refusal.
+ * The sign-in library tries a renewal again after a 500 (auth-js,
+ * src/lib/fetch.ts), so its own answer never shows one. A successful
+ * answer's body, which holds the session, is never read.
+ */
+function countingDevice(served: Record<string, number>) {
+  const counting: typeof fetch = async (input, init) => {
+    const res = await fetch(input, init);
+    if (String(input instanceof Request ? input.url : input).includes("grant_type=refresh_token")) {
+      const refused = res.ok ? undefined : ((await res.clone().json().catch(() => ({}))) as { error_code?: string });
+      tally(served, refused ? `${res.status}:${refused.error_code ?? "none"}` : String(res.status));
+    }
+    return res;
+  };
+  return createClient(local.url, local.anonKey, { auth: { persistSession: false, autoRefreshToken: false }, global: { fetch: counting } });
+}
+
 describe("the sign-in log and Google sign-ins in progress, cleared after the account (USE-237, threat 233)", () => {
   const made: LogAccount[] = [];
   const flows: string[] = [];
@@ -1477,6 +1528,113 @@ describe("the sign-in log and Google sign-ins in progress, cleared after the acc
     expect(await auditActionsOf(a.id, a.email)).toEqual(["logout"]);
   }, 60_000);
 
+  // A session's renewal (stand-in) against the deletion, at each point of
+  // its order (refresh_takes_account_first). R2's control adds one deadlock
+  // to every run.
+  it("R1. a renewal (stand-in) that revokes its old token before the deletion starts: the deletion waits for it, it commits, the deletion ends `deleted`, and no token, session or log row names the account", async () => {
+    const a = await logAccount();
+    const t = await tokenOf(await signInWithCode(a.email));
+    const renewed = await standIn(a, {
+      first: async (tx) => {
+        const taken = await takeToken(tx, t);
+        await revokeToken(tx, a, t);
+        return taken;
+      },
+      held: "tokens:1 sessions:1",
+      then: async (tx) => {
+        await swapToken(tx, a, t);
+        return "committed";
+      },
+    });
+    expect(renewed).toEqual(["committed", "deleted"]);
+    expect(await leftOf(a.id)).toEqual({});
+    expect(await auditActionsOf(a.id, a.email)).toEqual([]);
+  }, 60_000);
+
+  it("R2. a renewal (stand-in) that holds its token and session when the deletion's cascade reaches them: its revoke is refused at once with 55P03, the deletion ends `deleted`, and no row names the account", async () => {
+    const a = await logAccount();
+    const t = await tokenOf(await signInWithCode(a.email));
+    const renewed = await standIn(a, {
+      first: (tx) => takeToken(tx, t),
+      held: "tokens:1 sessions:1",
+      then: async (tx) => {
+        await revokeToken(tx, a, t);
+        await swapToken(tx, a, t);
+        return "committed";
+      },
+    });
+    expect(renewed).toEqual(["error:55P03", "deleted"]);
+    expect(await leftOf(a.id)).toEqual({});
+    expect(await auditActionsOf(a.id, a.email)).toEqual([]);
+  }, 60_000);
+
+  // As the service would renew without the trigger's lock: it goes on to the
+  // account's row, which the deletion has deleted, while the deletion's
+  // cascade waits for its session. This shows R2 reaches the cycle.
+  it("R2 without the revoke: the renewal (stand-in) waits for the account's row while the deletion's cascade waits for its session, and Postgres aborts one side", async () => {
+    const a = await logAccount();
+    const t = await tokenOf(await signInWithCode(a.email));
+    const [renewed, deleted] = await standIn(a, {
+      first: (tx) => takeToken(tx, t),
+      held: "tokens:1 sessions:1",
+      then: async (tx) => {
+        await tx`update auth.users set last_sign_in_at = now(), updated_at = now() where id = ${a.id}`;
+        return "committed";
+      },
+    });
+    // Either side may be the one aborted: the one whose deadlock check finds the cycle.
+    if (deleted === "error:40P01") {
+      expect(renewed).toBe("committed");
+    } else {
+      expect(renewed).toBe("error:40P01");
+      expect(deleted).toBe("deleted");
+    }
+  }, 60_000);
+
+  it("R3. a renewal (stand-in) after the deletion's cascade: its lookups, which skip locked rows, find neither its token nor its session, and the deletion ends `deleted`", async () => {
+    const a = await logAccount();
+    const t = await tokenOf(await signInWithCode(a.email));
+    const open = await openDeletion(a.id);
+    try {
+      expect(open.answer).toBe("deleted");
+      const looked = outcome(
+        other.begin(async (tx) => {
+          await tx`set local lock_timeout = '5s'`;
+          return takeToken(tx, t);
+        }),
+      );
+      expect(await looked).toBe("tokens:0 sessions:0");
+      expect(await open.commit()).toBe("deleted");
+    } finally {
+      await open.commit();
+    }
+    expect(await leftOf(a.id)).toEqual({});
+  }, 60_000);
+
+  it("R4. a renewal while another account's row is held `for update`, as that account's deletion holds it: the stand-in's renewal commits at once, and so does one through the real service", async () => {
+    const a = await logAccount();
+    const b = await logAccount();
+    const t = await tokenOf(await signInWithCode(a.email));
+    const renewing = await signInWithCode(a.email);
+    const hold = await holdOpen(third, async (tx) => `held:${(await tx`select 1 from auth.users where id = ${b.id} for update`).length}`);
+    try {
+      expect(hold.value).toBe("held:1");
+      const renewed = outcome(
+        other.begin(async (tx) => {
+          await tx`set local lock_timeout = '5s'`;
+          const taken = await takeToken(tx, t);
+          await revokeToken(tx, a, t);
+          await swapToken(tx, a, t);
+          return `${taken} committed`;
+        }),
+      );
+      expect(await renewed).toBe("tokens:1 sessions:1 committed");
+      expect(await answered(renewing.auth.refreshSession())).toBe("session");
+    } finally {
+      expect(await hold.commit()).toBe("held:1");
+    }
+  }, 60_000);
+
   it("a code check and the account's deletion at the same moment, 25 times: always `deleted`, and no row names the account", async () => {
     const seen: Record<string, number> = {};
     for (let round = 0; round < ROUNDS; round += 1) {
@@ -1494,17 +1652,24 @@ describe("the sign-in log and Google sign-ins in progress, cleared after the acc
 
   it("a refresh and the account's deletion at the same moment, 25 times: always `deleted`, and no row names the account", async () => {
     const seen: Record<string, number> = {};
+    const served: Record<string, number> = {};
     for (let round = 0; round < ROUNDS; round += 1) {
       const a = await logAccount();
-      const client = await signInWithCode(a.email);
+      const client = countingDevice(served);
+      const signedIn = await answered(client.auth.verifyOtp({ email: a.email, token: await codeFor(a.email), type: "email" }));
+      expect(signedIn).toBe("session");
       const [refreshed, deleted] = await Promise.all([answered(client.auth.refreshSession()), deletion(a.id)]);
       expect(deleted).toBe("deleted");
       tally(seen, refreshed);
       expect(await leftOf(a.id)).toEqual({});
       expect(await auditActionsOf(a.id, a.email)).toEqual([]);
     }
-    // A refresh that came first has its session; one that came later finds no session, and fails.
-    expect(Object.keys(seen).filter((key) => key !== "session" && !key.startsWith("error:"))).toEqual([]);
+    console.info(`[race] refresh + deletion: ${JSON.stringify({ answered: seen, served })}`);
+    // A renewal that came first has its session. One that came after the
+    // deletion took the account was refused at once with a 500, which the
+    // library tried again; one that came later found no token.
+    expect(Object.keys(seen).filter((key) => !/^(session|error:400:refresh_token_not_found|error:500:.*)$/.test(key))).toEqual([]);
+    expect(Object.keys(served).filter((key) => !/^(200|400:refresh_token_not_found|500:.*)$/.test(key))).toEqual([]);
   }, 120_000);
 
   it("clears the sign-in records once, right after the account, and keeps every marker, its owner's rights and its pinned search path", async () => {

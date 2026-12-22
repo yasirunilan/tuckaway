@@ -583,6 +583,43 @@ describe("the rest of the schema", () => {
     ]);
   });
 
+  // USE-237 (decision 206): a session's renewal takes the account's row
+  // first, without waiting, or it would wait for a deletion while it holds
+  // its session, which the deletion's cascade then waits for
+  // (tests/db/delete-account.test.ts).
+  it("has exactly the reviewed trigger on the sign-in service's refresh tokens, for the service only, taking a key share on the account without waiting", async () => {
+    const triggers = await sql`
+      select t.tgname as name, t.tgenabled::text as enabled, p.oid::regprocedure::text as function, pg_get_triggerdef(t.oid) as definition
+      from pg_trigger t join pg_proc p on p.oid = t.tgfoid
+      where t.tgrelid = 'auth.refresh_tokens'::regclass and not t.tgisinternal order by 1`;
+    expect(triggers.map((row) => ({ ...row }))).toEqual([
+      {
+        name: "refresh_takes_account_first",
+        enabled: "O",
+        function: "private.refresh_takes_account_first()",
+        definition:
+          "CREATE TRIGGER refresh_takes_account_first BEFORE UPDATE OF revoked ON auth.refresh_tokens FOR EACH ROW EXECUTE FUNCTION private.refresh_takes_account_first()",
+      },
+    ]);
+
+    const [row] = await sql`select prosrc as body, prosecdef as definer, proconfig::text[] as config from pg_proc where oid = 'private.refresh_takes_account_first()'::regprocedure`;
+    expect({ definer: row.definer, config: row.config }).toEqual({ definer: false, config: ['search_path=""'] });
+    const body = (row.body as string).replace(/--[^\n]*/g, "");
+    expect(body).toMatch(/\bif\s+coalesce\(old\.revoked,\s*false\)\s+or\s+not\s+coalesce\(new\.revoked,\s*false\)\s+then\s+return\s+new;\s+end\s+if;/);
+    expect(body).toMatch(/\bfrom\s+auth\.users\s+u\s+where\s+u\.id\s*=\s*new\.user_id::uuid\s+for\s+key\s+share\s+nowait\s*;/);
+    expect(body.match(/\bfor\s+(key\s+share|share|no\s+key\s+update|update)\b/g)).toEqual(["for key share"]);
+
+    const runners = await sql`
+      select r.rolname as role, has_function_privilege(r.rolname, 'private.refresh_takes_account_first()', 'execute') as allowed
+      from pg_roles r where r.rolname in ('anon', 'authenticated', 'service_role', 'supabase_auth_admin') order by 1`;
+    expect(runners.map((runner) => ({ ...runner }))).toEqual([
+      { role: "anon", allowed: false },
+      { role: "authenticated", allowed: false },
+      { role: "service_role", allowed: false },
+      { role: "supabase_auth_admin", allowed: true },
+    ]);
+  });
+
   // USE-49: the app code must follow the email code within 15 minutes, an
   // account has one authenticator, and removing it through the sign-in
   // service needs a code from the last 5 minutes (tests/db/second-step.test.ts).
