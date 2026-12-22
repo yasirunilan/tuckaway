@@ -20,6 +20,10 @@
 # 1,048,575-byte limits and past the last position, 16,383, and version 1's
 # line was already on main. Until USE-138 a line's texts could only change with
 # the version. "search" is USE-138's: the terms search keeps for an item.
+# "case-pairs" is USE-159's: pairs of spellings that lower-case alike, either
+# side of a limit, which a memo of tokens keyed by their lower case would cut
+# alike.
 1 e8696b75dc55c71db3410eea8dc8406e4e22190ae2f517699fd43c58523957ae
 2 e4d174ecfca6500d381d3456ef18720f63cb30017b063866c433272dad614d0f
 2 38ed3b9ad90b8cc48be00e9018b59669d9ca26a0af46c7e5b6a308d242eda3a5 search
+2 5b9ac706b434b076818b1576c73e297d34cdac4c83cc5d1cfc1aa222818c3c1b case-pairs
