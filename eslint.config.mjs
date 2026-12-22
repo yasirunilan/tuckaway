@@ -5,10 +5,11 @@ import nextVitals from "eslint-config-next/core-web-vitals";
 import nextTs from "eslint-config-next/typescript";
 
 import contentKeyRead from "./eslint-rules/content-key-read.mjs";
+import reviewCodeRead from "./eslint-rules/review-code-read.mjs";
 import serviceClientImport from "./eslint-rules/service-client-import.mjs";
 
 // The project's own rules, as one plugin.
-const tuckaway = { rules: { ...serviceClientImport.rules, "content-key-read": contentKeyRead } };
+const tuckaway = { rules: { ...serviceClientImport.rules, "content-key-read": contentKeyRead, "review-code-read": reviewCodeRead } };
 
 // Modules that can open a connection to an arbitrary address.
 const NETWORK_MODULES = ["http", "https", "http2", "net", "tls", "dns", "dgram"];
@@ -154,6 +155,16 @@ const eslintConfig = defineConfig([
     rules: { "react/no-danger": "error" },
   },
   {
+    // The app's own code never makes code from a string (USE-167): the page
+    // policy refuses `eval`, `new Function` and string timers in the browser,
+    // and nothing on the server needs them. The built page check
+    // (tests/built/page-policy.test.ts) sees page loads only; these rules see
+    // every path of the app's own code, including what runs on a press. They
+    // see neither a dependency's code nor a call through another name.
+    files: ["src/**", "public/sw.js"],
+    rules: { "no-eval": "error", "no-implied-eval": "error", "no-new-func": "error" },
+  },
+  {
     // The share target's service worker: a plain script in the worker's own
     // global scope, with no imports. Its own globals are listed so that an
     // undeclared name (a typo) is an error. The browser globals that
@@ -223,6 +234,10 @@ const eslintConfig = defineConfig([
       // earlier one for the same rule, which would drop the network rules
       // above. See eslint-rules/content-key-read.mjs for what it covers.
       "tuckaway/content-key-read": "error",
+      // The review code is read in src/lib/auth/review-settings.ts alone, and
+      // only the code check and next.config.ts load that module (USE-110,
+      // threat 260). See eslint-rules/review-code-read.mjs.
+      "tuckaway/review-code-read": "error",
     },
   },
 ]);

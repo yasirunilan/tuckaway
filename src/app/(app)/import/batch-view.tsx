@@ -18,7 +18,7 @@ import { browserRecordStore, findImport } from "@/lib/import/manifest";
 import { createDriver, createImportStore, type ImportStore } from "@/lib/import/run";
 import { createRecordWriter } from "@/lib/import/writer";
 import { IMPORT_WAITING_STATUS, IMPORT_WAITING_TEXT } from "@/lib/limits/slow-down";
-import { limitEnd, type LimitEnd } from "@/lib/limits/words";
+import { importsDoneText, limitEnd, type LimitEnd } from "@/lib/limits/words";
 import { countsOf, failureLists, isUnfinished, quarterAnnouncement, type Batch, type Counts as BatchCounts, type Phase, type QuarterMemory } from "@/lib/import/state";
 import { saveImage } from "@/lib/save/client";
 import { prepareImage } from "@/lib/save/prepare";
@@ -48,8 +48,17 @@ const BUSY = "aria-disabled:bg-disabled aria-disabled:text-muted";
 const n = (value: number) => value.toLocaleString("en-GB");
 const images = (count: number) => `${n(count)} ${count === 1 ? "image" : "images"}`;
 const screenshots = (count: number) => `${n(count)} ${count === 1 ? "screenshot" : "screenshots"}`;
-/** Once none of the import's images wait. "All 1 are read" would not be English (USE-82). */
-const allReadText = (count: number) => (count === 1 ? "The 1 image is read." : `All ${n(count)} are read.`);
+/**
+ * Once none of the import's images wait. "All 1 are read" would not be
+ * English (USE-82). An image that couldn't be read is saved, so it is never
+ * counted as read: with any, the line says reading is done, where they are,
+ * and that each one's page says why (USE-207).
+ */
+export const allReadText = (read: number, notRead: number) => {
+  if (notRead === 1) return "Reading is done. The 1 image not read is saved in your list; open it to see why.";
+  if (notRead > 1) return `Reading is done. The ${n(notRead)} not read are saved in your list; open one to see why.`;
+  return read === 1 ? "The 1 image is read." : `All ${n(read)} are read.`;
+};
 /**
  * Under the Reading counts while any wait. It follows Waiting, not Saved:
  * "them" and "the rest" are the images still waiting (USE-83).
@@ -677,7 +686,7 @@ export function BatchView({ owner, started, gate, onImportMore, onOver, onGone, 
           if (done && result.counts.pending === 0) {
             if (!allRead.current && result.counts.ready + result.counts.failed > 0) {
               allRead.current = true;
-              announce(allReadText(result.counts.ready + result.counts.failed));
+              announce(allReadText(result.counts.ready, result.counts.failed));
             }
             return;
           }
@@ -738,6 +747,8 @@ export function BatchView({ owner, started, gate, onImportMore, onOver, onGone, 
   const lists = failureLists(batch.entries);
   // The end state when one of the account's limits stopped the import (USE-102).
   const end = limitEndOf(batch, clock.now);
+  // Every image saved, and they were all imports had left today (USE-189): nothing more fits today.
+  const doneToday = doneTodayOf(batch, counts, clock.now);
   // The note before starting stays while uploading, and goes for the rest of
   // the visit once the Reading block takes over, "Try 9 again" included.
   const [noteDone, setNoteDone] = useState(false);
@@ -750,7 +761,13 @@ export function BatchView({ owner, started, gate, onImportMore, onOver, onGone, 
       <Heading headingRef={heading} afterStatus>
         {end?.heading ?? headingOf(phase, counts)}
       </Heading>
-      {end ? <p className="mt-3 text-body-sm text-muted">{end.paragraph}</p> : <Paragraph phase={phase} counts={counts} />}
+      {end ? (
+        <p className="mt-3 text-body-sm text-muted">{end.paragraph}</p>
+      ) : doneToday ? (
+        <p className="mt-3 text-body-sm text-muted">{doneToday}</p>
+      ) : (
+        <Paragraph phase={phase} counts={counts} />
+      )}
 
       {phase === "account_changed" ? null : (
         <>
@@ -842,9 +859,12 @@ export function BatchView({ owner, started, gate, onImportMore, onOver, onGone, 
             >
               Go to your items
             </Link>
-            <Button variant="outlined" onClick={() => finish("more")} className={BUTTON_WIDTH}>
-              Import more
-            </Button>
+            {/* Not when imports are done for today: whatever is chosen next wouldn't fit (USE-189). */}
+            {doneToday ? null : (
+              <Button variant="outlined" onClick={() => finish("more")} className={BUTTON_WIDTH}>
+                Import more
+              </Button>
+            )}
           </>
         ) : null}
         {phase === "finished" && counts.failed > 0 ? (
@@ -929,7 +949,17 @@ function Spinner() {
 /** The end state of an import a limit stopped, or null for any other. Exported for tests. */
 export function limitEndOf(batch: Batch, now: number): LimitEnd | null {
   if (batch.phase !== "limited" || !batch.limit) return null;
-  return limitEnd(batch.limit, countsOf(batch.entries), now);
+  return limitEnd(batch.limit, countsOf(batch.entries), now, {}, batch.day);
+}
+
+/**
+ * Finished's paragraph when every image was saved and they were exactly
+ * what imports had left today (docs/DESIGN.md, "Limits", section 4,
+ * USE-189), or null when Finished reads as before. Exported for tests.
+ */
+export function doneTodayOf(batch: Batch, counts: BatchCounts, now: number): string | null {
+  if (batch.phase !== "finished" || counts.failed > 0 || counts.saved === 0) return null;
+  return importsDoneText(batch.day, now);
 }
 
 function Status({ phase, saved, end }: { phase: Phase; saved: number; end: LimitEnd | null }) {
@@ -1069,7 +1099,7 @@ export function Reading({
 }) {
   if (saved === 0) return null;
   // The page cannot tell images read before the change from those it
-  // stopped, so there are no Read, Waiting or Couldn't read counts (USE-54).
+  // stopped, so there are no Read, Waiting or Not read counts (USE-54).
   if (stopped && !skipAi) {
     return (
       <div className="mt-4">
@@ -1094,7 +1124,8 @@ export function Reading({
         counts={[
           { label: "Read", value: reading?.ready ?? 0 },
           { label: "Waiting", value: waiting, icon: <ClockIcon className="text-pending" /> },
-          { label: "Couldn't read", value: reading?.failed ?? 0, danger: (reading?.failed ?? 0) > 0, icon: (reading?.failed ?? 0) > 0 ? <ErrorIcon /> : undefined },
+          // Saved, so never red: the label names the count, as Read and Waiting do (USE-207).
+          { label: "Not read", value: reading?.failed ?? 0, icon: (reading?.failed ?? 0) > 0 ? <InfoIcon className="text-muted" /> : undefined },
         ]}
       />
       {waiting > 0 && allowance ? (
@@ -1106,7 +1137,7 @@ export function Reading({
       ) : (
         <>
           <p className="mt-3 text-meta text-muted">
-            {waiting > 0 ? leaveOpenText(waiting) : allReadText((reading?.ready ?? 0) + (reading?.failed ?? 0))}
+            {waiting > 0 ? leaveOpenText(waiting) : allReadText(reading?.ready ?? 0, reading?.failed ?? 0)}
           </p>
           {/* Updated quietly by each check, never announced (USE-56). */}
           {waiting > 0 && days !== null && days >= 1 ? <p className="mt-1 text-meta text-muted">{readingEstimate(days, waiting)}</p> : null}

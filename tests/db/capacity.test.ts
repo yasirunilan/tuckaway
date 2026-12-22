@@ -184,6 +184,29 @@ async function signedIn(name: string) {
   made.push(id);
   return { id, client: await signInWithCode(email) };
 }
+/**
+ * Count a small copy of `user`'s that storage records at `bytes`, as the
+ * image route counts it (take_small_image_file, USE-115). The item and
+ * storage's record are planted as the owner and removed again after the
+ * count, so only the count stays.
+ */
+async function countSmall(user: { id: string; client: TestUser["client"] }, bytes: number) {
+  const itemId = randomUUID();
+  const name = `${user.id}/${itemId}.small.webp`;
+  await sql`insert into public.items (id, user_id, kind, status, file_path, small_file_path, skip_ai) values (${itemId}, ${user.id}, 'image', 'ready', ${`${user.id}/${itemId}.png`}, ${name}, true)`;
+  await sql`insert into storage.objects (bucket_id, name, metadata) values ('items', ${name}, ${sql.json({ size: bytes, mimetype: "application/octet-stream" })})`;
+  try {
+    const { data, error } = await user.client.rpc("take_small_image_file", { p_item_id: itemId, p_if_none_match: null });
+    expect(error).toBeNull();
+    expect((Array.isArray(data) ? data[0] : data)?.outcome).toBe("allowed");
+  } finally {
+    await sql.begin(async (tx) => {
+      await tx`select set_config('storage.allow_delete_query', 'true', true)`;
+      await tx`delete from storage.objects where bucket_id = 'items' and name = ${name}`;
+    });
+    await sql`delete from public.items where id = ${itemId}`;
+  }
+}
 /** A sealed image of a's of about `size` bytes, in a's folder, stored with a's own session. */
 async function storeImage(user: TestUser, size: number): Promise<{ path: string; bytes: number }> {
   const itemId = randomUUID();
@@ -384,7 +407,7 @@ describe("the egress estimate", () => {
     const e = await signedIn("capacity-small");
     const before = await egressNow();
     expect(before).toBe(await expectedEgress());
-    for (const bytes of [30_028, 61_468]) expect((await e.client.rpc("count_small_image_sent", { p_bytes: bytes })).error).toBeNull();
+    for (const bytes of [30_028, 61_468]) await countSmall(e, bytes);
     const served = await egressNow();
     expect(served).toBe(before + (30_028 + 61_468) * 1.25);
     expect(served).toBe(await expectedEgress());
@@ -400,7 +423,7 @@ describe("the egress estimate", () => {
 
   it("does not carry a deleted account's small copies' bytes from an earlier cycle (USE-115)", async () => {
     const f = await signedIn("capacity-small-old");
-    expect((await f.client.rpc("count_small_image_sent", { p_bytes: 5000 })).error).toBeNull();
+    await countSmall(f, 5000);
     await sql`update private.request_counts set month_start = month_start - 40, month_sent_start = month_sent_start - 40 where user_id = ${f.id} and kind = 'image'`;
     const before = await counted();
     await deleteAccount(f.id);
@@ -895,7 +918,7 @@ describe("who can call what", () => {
 describe("the create-account step while the latch is set", () => {
   const VERSION = "2026-12-01";
   const OPEN: SignUpSettings = { open: true, termsUrl: "https://example.com/terms", privacyUrl: "https://example.com/privacy", termsVersion: VERSION };
-  const SAME_ORIGIN = new Headers({ origin: "http://app.example.test", host: "app.example.test", "sec-fetch-site": "same-origin" });
+  const SAME_ORIGIN = new Headers({ origin: "http://app.example.test", host: "app.example.test", "x-forwarded-proto": "http", "sec-fetch-site": "same-origin" });
   const address = (name: string) => `${name}-${randomUUID()}@example.com`;
 
   function signUp(email: string, calls: string[]) {

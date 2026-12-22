@@ -2,8 +2,8 @@
 // decisions 164 to 166, threat 250). Imports nothing, so the browser that
 // draws the copy, the endpoint that stores it and the image route that sends
 // it all hold the same numbers. The database holds them too:
-// attach_small_image and count_small_image_sent take 30 to 61,469 bytes
-// (supabase/migrations/20261219120000_small_images.sql).
+// attach_small_image and take_small_image_file take 30 to 61,469 bytes
+// (supabase/migrations/20261223000000_small_images.sql).
 
 /** The longest side of a small copy, in pixels. 56 CSS pixels on a 3x screen need 168; 400 keeps a long screenshot sharp in the square crop. */
 export const SMALL_IMAGE_MAX_SIDE = 400;

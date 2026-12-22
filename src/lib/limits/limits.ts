@@ -1,8 +1,11 @@
 import { z } from "zod";
 
+import { clockTime, dayAndMonth } from "./browser-clock";
+
 // The account's limits: how many items it may hold and how many new items it
-// may add in a UTC day (USE-102), and the space its images may use (USE-101).
-// The numbers live in the database (`private.account_limits()`), which
+// may add in a UTC day (USE-102), the space its images may use (USE-101), and
+// the part of the day an import may use (USE-189). The numbers live in the
+// database (`private.account_limits()` and `private.import_cap()`), which
 // enforces them for every way of saving and every upload; the app only reads
 // them to say where an account stands. Nothing here decides whether a save is
 // allowed. Words are in ./words.ts.
@@ -17,6 +20,11 @@ export type MyLimits = {
   itemsMax: number;
   itemsToday: number;
   itemsPerDay: number;
+  /**
+   * The count of today's new items, however saved, at which an import's saves
+   * stop (USE-189): 40 of 50. Null where a database without USE-189 answers.
+   */
+  importCap: number | null;
   filesBytes: number | null;
   filesBytesMax: number | null;
   /** The next UTC midnight, as an ISO time: when today's count starts again. */
@@ -32,6 +40,8 @@ const row = z.object({
   items_max: count,
   items_today: count,
   items_per_day: count,
+  // Absent before USE-189's migration: the page then works as it did before.
+  import_cap: count.nullish(),
   files_bytes: bigCount.nullable(),
   files_bytes_max: bigCount.nullable(),
   resets_at: z.string().refine((value) => Number.isFinite(Date.parse(value))),
@@ -47,6 +57,7 @@ export function parseMyLimits(value: unknown): MyLimits | null {
     itemsMax: data.items_max,
     itemsToday: data.items_today,
     itemsPerDay: data.items_per_day,
+    importCap: data.import_cap ?? null,
     filesBytes: data.files_bytes,
     filesBytesMax: data.files_bytes_max,
     resetsAt: new Date(Date.parse(data.resets_at)).toISOString(),
@@ -62,12 +73,15 @@ export function nextUtcMidnight(now: number): Date {
 /**
  * A save refused by a limit, as the capture endpoints answer it (429).
  * `limit` is the number that was passed, or null when the reply did not
- * carry one; `resetsAt` is when saving opens again (daily limit only).
- * `storage_full`: the image would take the account past its space for
- * images (USE-101); `limitBytes` is that space, in bytes.
+ * carry one; `resetsAt` is when saving opens again (the daily limit and the
+ * import cap). `storage_full`: the image would take the account past its
+ * space for images (USE-101); `limitBytes` is that space, in bytes.
+ * `import_cap`: an imported image's save, once today's new items reached the
+ * part of the day imports may use (USE-189); `limit` is that cap.
  */
 export type LimitRefusal =
   | { outcome: "daily_limit"; limit: number | null; resetsAt: string }
+  | { outcome: "import_cap"; limit: number | null; resetsAt: string }
   | { outcome: "item_limit"; limit: number | null }
   | { outcome: "storage_full"; limitBytes: number | null };
 
@@ -77,7 +91,7 @@ export type LimitRefusal =
  */
 export type ImportStop = LimitRefusal | { outcome: "slow_down"; resetsAt: string };
 
-const LIMIT_OUTCOMES: ReadonlySet<string> = new Set<LimitRefusal["outcome"]>(["daily_limit", "item_limit", "storage_full"]);
+const LIMIT_OUTCOMES: ReadonlySet<string> = new Set<LimitRefusal["outcome"]>(["daily_limit", "import_cap", "item_limit", "storage_full"]);
 
 /** Whether a save's result is one of the account's limits. None of them is ever retried by itself. */
 export function isLimitRefusal<T extends { outcome: string }>(result: T): result is Extract<T, LimitRefusal> {
@@ -88,24 +102,25 @@ const wholeNumber = (value: unknown) => (typeof value === "number" && Number.isS
 
 /**
  * The refusal in a capture reply's body, or null when the body is not one.
- * A daily refusal without a usable time gets the next UTC midnight, which is
- * when it always opens again.
+ * A daily refusal, or an import's at the cap, without a usable time gets the
+ * next UTC midnight, which is when it always opens again.
  */
 export function parseLimitRefusal(body: unknown, now: number): LimitRefusal | null {
   const { error, limit, limitBytes, resetsAt } = (body ?? {}) as { error?: unknown; limit?: unknown; limitBytes?: unknown; resetsAt?: unknown };
   const number = wholeNumber(limit);
   if (error === "storage_full") return { outcome: "storage_full", limitBytes: wholeNumber(limitBytes) };
   if (error === "item_limit") return { outcome: "item_limit", limit: number };
-  if (error !== "daily_limit") return null;
+  if (error !== "daily_limit" && error !== "import_cap") return null;
   const at = typeof resetsAt === "string" ? Date.parse(resetsAt) : NaN;
-  return { outcome: "daily_limit", limit: number, resetsAt: (Number.isFinite(at) ? new Date(at) : nextUtcMidnight(now)).toISOString() };
+  return { outcome: error, limit: number, resetsAt: (Number.isFinite(at) ? new Date(at) : nextUtcMidnight(now)).toISOString() };
 }
 
 /**
  * Which limit holds an import back. `items`: the library's total. `daily`:
- * today's new items. `space`: the space for images (USE-101).
+ * today's new items. `import_cap`: the part of today's new items imports may
+ * use (USE-189). `space`: the space for images (USE-101).
  */
-export type Binding = "items" | "daily" | "space";
+export type Binding = "items" | "daily" | "import_cap" | "space";
 
 export type Fit = {
   /** How many of the chosen images can be saved now. */
@@ -115,20 +130,36 @@ export type Fit = {
 };
 
 /**
+ * The cap at which an import's saves stop (USE-189), or null when nothing of
+ * the day is kept from imports: a database without USE-189 sends no cap, and
+ * a cap at or over the day's limit keeps nothing. With null, an import works
+ * as it did before: it may use the whole day.
+ */
+export function importCapOf(limits: MyLimits): number | null {
+  return limits.importCap !== null && limits.importCap < limits.itemsPerDay ? limits.importCap : null;
+}
+
+/**
  * How many of `wanted` images fit now (docs/DESIGN.md, "Limits", section 4):
- * the smaller of the items left and the saves left today, each at least 0,
- * and 0 when the space for images is full. When both give the same number
- * the item limit is named, because waiting a day does not help.
+ * the smallest of the items left and what imports may still take today (the
+ * cap less today's new items, or with no cap the saves left today), each at
+ * least 0, and 0 when the space for images is full. The limit named is
+ * checked in the designer's order: the space, the items (when they give the
+ * same number as the day, because waiting a day does not help), the day when
+ * it is full, then the cap.
  */
 export function importFit(limits: MyLimits, wanted: number): Fit {
   const itemsLeft = Math.max(0, limits.itemsMax - limits.items);
   const todayLeft = Math.max(0, limits.itemsPerDay - limits.itemsToday);
+  const cap = importCapOf(limits);
+  const capLeft = cap === null ? todayLeft : Math.max(0, cap - limits.itemsToday);
   const spaceFull = limits.filesBytes !== null && limits.filesBytesMax !== null && limits.filesBytes >= limits.filesBytesMax;
-  const fits = Math.min(wanted, itemsLeft, todayLeft, spaceFull ? 0 : wanted);
+  const fits = spaceFull ? 0 : Math.min(wanted, itemsLeft, capLeft);
   if (fits >= wanted) return { fits: wanted, binding: null };
-  if (itemsLeft <= todayLeft && itemsLeft === fits) return { fits, binding: "items" };
-  if (todayLeft === fits) return { fits, binding: "daily" };
-  return { fits, binding: "space" };
+  if (spaceFull) return { fits, binding: "space" };
+  if (itemsLeft <= capLeft) return { fits, binding: "items" };
+  if (cap === null || todayLeft === 0) return { fits, binding: "daily" };
+  return { fits, binding: "import_cap" };
 }
 
 /**
@@ -138,8 +169,52 @@ export function importFit(limits: MyLimits, wanted: number): Fit {
  */
 export function planStop(limits: MyLimits, binding: Binding | null): LimitRefusal | null {
   if (binding === "daily") return { outcome: "daily_limit", limit: limits.itemsPerDay, resetsAt: limits.resetsAt };
+  if (binding === "import_cap") return { outcome: "import_cap", limit: importCapOf(limits), resetsAt: limits.resetsAt };
   if (binding === "items") return { outcome: "item_limit", limit: limits.itemsMax };
   return null;
+}
+
+/**
+ * Today's room for imports as an import planned with it when it started
+ * (USE-189), for the words at its end, which never read the limits again
+ * (docs/DESIGN.md, "Limits", section 4). Only the page that started the
+ * import has it; the device's record does not keep it.
+ */
+export type ImportDay = {
+  /** The day's limit of new items, and the cap at which an import's saves stop. */
+  perDay: number;
+  cap: number;
+  /**
+   * Whether the library could still hold the day's last `perDay - cap` items
+   * after this import, so that the words may say they are kept.
+   */
+  keptFits: boolean;
+  /**
+   * Whether the images to import were exactly what imports had left today,
+   * with more of the day left after them and room left in the library, and
+   * all fit: then an import that saves them all says imports are done for
+   * today and open again tomorrow. Not when they also fill the library: then
+   * nothing more can be imported tomorrow either.
+   */
+  fillsCap: boolean;
+  /** The next UTC midnight when the import started: when imports open again. */
+  resetsAt: string;
+};
+
+/** `ImportDay` for an import of `wanted` images that `importFit` gave `fit`, or null when nothing of the day is kept from imports. */
+export function importDay(limits: MyLimits, fit: Fit, wanted: number): ImportDay | null {
+  const cap = importCapOf(limits);
+  if (cap === null) return null;
+  const itemsLeft = Math.max(0, limits.itemsMax - limits.items);
+  const capLeft = Math.max(0, cap - limits.itemsToday);
+  const todayLeft = Math.max(0, limits.itemsPerDay - limits.itemsToday);
+  return {
+    perDay: limits.itemsPerDay,
+    cap,
+    keptFits: itemsLeft - fit.fits >= limits.itemsPerDay - cap,
+    fillsCap: fit.binding === null && wanted > 0 && wanted === capLeft && capLeft < todayLeft && itemsLeft > wanted,
+    resetsAt: limits.resetsAt,
+  };
 }
 
 /**
@@ -190,8 +265,7 @@ function dayIn(instant: number, timeZone: string | undefined): string {
 export function localTime(at: string, now: number, options: { timeZone?: string; locale?: string } = {}): string {
   const instant = Date.parse(at);
   if (!Number.isFinite(instant)) return "tomorrow";
-  const time = new Intl.DateTimeFormat(options.locale, { hour: "numeric", minute: "2-digit", timeZone: options.timeZone }).format(instant);
-  return `${time} ${dayIn(instant, options.timeZone) === dayIn(now, options.timeZone) ? "today" : "tomorrow"}`;
+  return `${clockTime(instant, options)} ${dayIn(instant, options.timeZone) === dayIn(now, options.timeZone) ? "today" : "tomorrow"}`;
 }
 
 /**
@@ -211,9 +285,7 @@ export function localDateTime(at: string, now: number, options: { timeZone?: str
   // Calendar days apart, worked out on the date alone so a change of clocks cannot shift it.
   const apart = Math.round((Date.parse(`${day}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000);
   if (apart === 0 || apart === 1) return localTime(at, now, options);
-  const time = new Intl.DateTimeFormat(options.locale, { hour: "numeric", minute: "2-digit", timeZone: options.timeZone }).format(instant);
-  const date = new Intl.DateTimeFormat(options.locale, { day: "numeric", month: "long", timeZone: options.timeZone }).format(instant);
-  return `${time} on ${date}`;
+  return `${clockTime(instant, options)} on ${dayAndMonth(instant, options)}`;
 }
 
 /** Seconds from `now` until `at`, rounded up, at least 1: the `Retry-After` of a daily refusal. */

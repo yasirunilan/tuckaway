@@ -220,7 +220,7 @@ export function CreateAccountForm({
         className="mt-10"
       >
         <h1 className="font-serif text-heading font-medium">Create an account</h1>
-        {fromShare ? <p className="mt-2 text-body-sm text-muted">Create an account to save what you shared. Nothing is saved until you do.</p> : null}
+        {fromShare ? <p className="mt-2 text-body-sm text-muted">Create an account to see what was shared. Nothing is saved until you choose Save.</p> : null}
         <input type="hidden" name="terms" value={termsVersion} />
         <div className="mt-6">
           <TextField

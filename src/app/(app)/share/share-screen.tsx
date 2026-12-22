@@ -12,8 +12,10 @@ import { SHARE_WAITING_STATUS, SHARE_WAITING_TEXT, shareSlowDownView, type SlowD
 import { shareLimitView } from "@/lib/limits/words";
 import { safeHttpUrl } from "@/lib/items/url";
 import { shrinkImage } from "@/lib/save/shrink";
+import { arrivedByRedirect, navigationEntries } from "@/lib/share/arrival";
 import { mayAutoSave } from "@/lib/share/auto-save";
 import { browserCaches, deleteEntry, isHeld, isShareId, markOpened, pruneInbox, readEntry } from "@/lib/share/inbox";
+import { platformOf } from "@/lib/share/install";
 import { interpretShare, sharedText, type Interpretation } from "@/lib/share/interpret";
 import { prepareImage, type PreparedImage } from "@/lib/save/prepare";
 import { saveShare, type Saveable } from "@/lib/share/save";
@@ -162,7 +164,15 @@ export function ShareScreen({ owner, shareId, missed, skipAiByDefault }: ShareSc
         await deleteEntry(storage, shareId);
         return setPhase({ name: "failed", cause: causeOfRefusal(what.reason), held: false });
       }
-      const auto = mayAutoSave({ standalone: window.matchMedia("(display-mode: standalone)").matches, receivedAt: meta.receivedAt, openedAt: meta.openedAt, now });
+      const auto = mayAutoSave({
+        android: platformOf(navigator.userAgent, navigator.maxTouchPoints) === "android",
+        standalone: window.matchMedia("(display-mode: standalone)").matches,
+        // How this document was loaded: a page the app opened from a hand-off is a new load (USE-212).
+        arrivedByRedirect: arrivedByRedirect(navigationEntries(window.performance), shareId, location.origin),
+        receivedAt: meta.receivedAt,
+        openedAt: meta.openedAt,
+        now,
+      });
       // Any later look at this share (a reload, coming back to it) asks first.
       await markOpened(storage, meta, now);
       if (auto) await save(held);
@@ -267,7 +277,7 @@ function Body({ phase, shared, preview, skipAiByDefault, heading, onSave, onDisc
         <>
           <Status icon={<ShareIcon size={20} />}>Not saved yet</Status>
           {title("Save this to Tuckaway?")}
-          <Paragraph>Check that this is what you meant to save. Nothing is saved until you choose Save.</Paragraph>
+          <Paragraph>Nothing is saved until you choose Save. If you didn&apos;t share this, choose Discard.</Paragraph>
           {shared ? <SharedBlock shared={shared} preview={preview} checking /> : null}
           <PrivacyBefore skipAiByDefault={skipAiByDefault} />
           <Button variant="primary" className="mt-6" onClick={onSave}>
@@ -359,7 +369,7 @@ function Paragraph({ children }: { children: string }) {
 }
 
 /**
- * "What you shared": the plain text, or the phone's own preview of the
+ * "What was shared": the plain text, or the phone's own preview of the
  * picture. `preview` is the file's address while the page is shown; it is
  * made before the page is painted, so the picture is never drawn without one.
  */
@@ -411,7 +421,7 @@ function SharedBlock({ shared, preview, checking = false }: { shared: Shared; pr
   return (
     <section aria-labelledby="shared-label" className="mt-6 border-y border-border py-3">
       <h2 id="shared-label" className="mb-2 text-caps font-medium tracking-[0.06em] text-muted uppercase">
-        What you shared
+        What was shared
       </h2>
       {content}
     </section>

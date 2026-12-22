@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { Activity, createElement, type ActivityProps, type ComponentProps, type ReactNode } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { Activity, createElement, StrictMode, type ActivityProps, type ComponentProps, type ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { BudgetStatus } from "@/lib/budget/status";
 import type { ImportBacklog } from "@/lib/import/backlog";
@@ -294,6 +294,20 @@ describe("home shown again by Back", () => {
     expect(titles()[0]).toBe("Corrected");
   });
 
+  // USE-161: the correction's reply lands first, and home's answer, read
+  // before the correction was saved, after it.
+  it("lays over what the item page sees while the answer is on its way", async () => {
+    const network = server(firstPage(pageOf([3, 2, 1])));
+    const view = render(home("visible"));
+    await act(async () => noteSeen(OWNER, item(3).id, { status: "ready", title: "Item 3", titleFrom: "note", site: null, notAnalyzed: false, unreadable: false }));
+    await leave(view);
+    await back(view);
+    await act(async () => noteSeen(OWNER, item(3).id, { status: "ready", title: "Corrected", titleFrom: "title", site: null, notAnalyzed: false, unreadable: false }));
+    expect(titles()[0]).toBe("Corrected");
+    await network.answer();
+    expect(titles()[0]).toBe("Corrected");
+  });
+
   // Review, fix round 3: after "Analyze this" or "Try again" on an imported
   // image, the server counts it in the import row and leaves its row out.
   it("keeps the row that was opened, with focus on it, when the answer leaves it out", async () => {
@@ -316,6 +330,135 @@ describe("home shown again by Back", () => {
     expect(document.activeElement).toBe(row);
     // As the item page saw it last: waiting to be read again.
     expect(row?.closest("li")?.textContent).toMatch(/Reading/);
+  });
+
+  // USE-161: only the answer to the Back from the item keeps its row. A later
+  // Back, as from settings, shows home as the server reads it.
+  describe("the row that was opened, after the Back from it", () => {
+    const image = item(2, { kind: "image", title: "Image" });
+    const start = { initial: { items: [item(3), image, item(1)], nextCursor: null } };
+    const reading = firstPage(pageOf([3, 1]), { importBacklog: { waiting: 1, total: 1, latest: image.createdAt } });
+    const kept = ["Reading 1 imported image", "Item 3", "Image: Image", "Item 1"];
+    const folded = ["Reading 1 imported image", "Item 3", "Item 1"];
+
+    /** The address becomes `pathname`: through history, as Back and Forward go, or by a link. */
+    function go(pathname: string, throughHistory = true) {
+      window.history.replaceState(null, "", pathname);
+      if (throughHistory) window.dispatchEvent(new PopStateEvent("popstate"));
+    }
+    /** Home left for the image, by its row, and shown again by Back. */
+    async function backFromItem(view: Drawn) {
+      noteOpened(image.id);
+      go(`/items/${image.id}`, false);
+      await leave(view, start);
+      go("/");
+      await back(view, start);
+    }
+    /** Home left for another page, such as settings, and shown again by Back. */
+    async function backFromElsewhere(view: Drawn, props: Partial<ListProps> = start) {
+      go("/settings", false);
+      await leave(view, props);
+      go("/");
+      await back(view, props);
+    }
+
+    afterEach(() => window.history.replaceState(null, "", "/"));
+
+    it("lets it go on the next Back, with the same answer", async () => {
+      const network = server(reading, reading);
+      const view = render(home("visible", start));
+      await backFromItem(view);
+      await network.answer();
+      expect(titles()).toEqual(kept);
+      await backFromElsewhere(view);
+      await network.answer();
+      expect(titles()).toEqual(folded);
+    });
+
+    it("keeps it again on the Back from the item after going forward to it", async () => {
+      const network = server(reading, reading, reading);
+      const view = render(home("visible", start));
+      await backFromItem(view);
+      await network.answer();
+      await leave(view, start);
+      go(`/items/${image.id}`);
+      go("/");
+      await back(view, start);
+      await network.answer();
+      expect(titles()).toEqual(kept);
+      await backFromElsewhere(view);
+      await network.answer();
+      expect(titles()).toEqual(folded);
+    });
+
+    it("lets go of one deleted in another tab after the Back from it", async () => {
+      const network = server(firstPage(start.initial), firstPage(pageOf([3, 1])));
+      const view = render(home("visible", start));
+      await backFromItem(view);
+      await network.answer();
+      expect(titles()).toEqual(["Item 3", "Image: Image", "Item 1"]);
+      await backFromElsewhere(view);
+      await network.answer();
+      expect(titles()).toEqual(["Item 3", "Item 1"]);
+    });
+
+    it("lets it go on a Back after a link to home", async () => {
+      // The wordmark on the item page: home as the server drew it, the image still in it.
+      const link = { ...start, serverNow: LOADED_AT + 60_000 };
+      const network = server(reading);
+      const view = render(home("visible", start));
+      noteOpened(image.id);
+      go(`/items/${image.id}`, false);
+      await leave(view, start);
+      go("/", false);
+      await back(view, link);
+      expect(network.asked).toHaveLength(0);
+      expect(titles()).toEqual(["Item 3", "Image: Image", "Item 1"]);
+      await backFromElsewhere(view, link);
+      await network.answer();
+      expect(titles()).toEqual(folded);
+    });
+
+    it("lets it go on a Back after one whose answer came once home was left", async () => {
+      const network = server(reading, reading);
+      const view = render(home("visible", start));
+      await backFromItem(view);
+      go("/settings", false);
+      await leave(view, start);
+      await network.answer();
+      go("/");
+      await back(view, start);
+      await network.answer();
+      expect(titles()).toEqual(folded);
+    });
+
+    it("keeps it on the Back from the item under StrictMode too, where home asks twice", async () => {
+      const strict = (mode: "visible" | "hidden") => createElement(StrictMode, null, home(mode, start));
+      const network = server(reading, reading, reading, reading, reading);
+      const view = render(strict("visible"));
+      noteOpened(image.id);
+      go(`/items/${image.id}`, false);
+      view.rerender(strict("hidden"));
+      await settle();
+      go("/");
+      view.rerender(strict("visible"));
+      await settle();
+      // Once as home was first drawn, and twice now.
+      expect(network.asked).toHaveLength(3);
+      await network.answer();
+      await network.answer();
+      await network.answer();
+      expect(titles()).toEqual(kept);
+      go("/settings", false);
+      view.rerender(strict("hidden"));
+      await settle();
+      go("/");
+      view.rerender(strict("visible"));
+      await settle();
+      await network.answer();
+      await network.answer();
+      expect(titles()).toEqual(folded);
+    });
   });
 
   it("keeps the open add sheet and what is typed in it", async () => {

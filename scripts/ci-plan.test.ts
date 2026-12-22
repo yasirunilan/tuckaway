@@ -689,8 +689,26 @@ describe("the workflow", () => {
     expect(jobs.get("secrets")).toMatch(/\n {6}- name: Scan the full history with gitleaks\n {8}if: \$\{\{ !cancelled\(\) \}\}\n/);
     // Every step that depends on the database tests skips only on an exact 'false'.
     const conditions = [...(jobs.get("checks") ?? "").matchAll(/^ {8}if: (.*)$/gm)].map(([, condition]) => condition);
-    expect(conditions).toHaveLength(8);
+    expect(conditions).toHaveLength(9);
     for (const condition of conditions) expect(condition).toBe("needs.secrets.outputs.database != 'false'");
+  });
+
+  // USE-202: with `latest`, a new gitleaks release could fail main with no
+  // change in the repository, so the scan runs one release, pinned by its
+  // digest, with the flags that make a finding fail the job.
+  it("scans with one exact gitleaks release, pinned by its digest", () => {
+    expect(jobs.get("secrets")).toMatch(
+      /\n {10}docker run --rm -v "\$PWD:\/repo" ghcr\.io\/gitleaks\/gitleaks:v\d+\.\d+\.\d+@sha256:[0-9a-f]{64} \\\n {12}git \/repo --redact --no-banner --exit-code 1\n/,
+    );
+  });
+
+  // A line without its commit ignores the finding in every commit, a new real
+  // secret at the same place included. So each line names one finding in full.
+  it("ignores only whole fingerprints, one finding each", () => {
+    const lines = read(".gitleaksignore").split("\n").filter((line) => line !== "" && !line.startsWith("#"));
+    expect(lines.length).toBeGreaterThan(0);
+    for (const line of lines) expect(line).toMatch(/^[0-9a-f]{40}:[^:\s]+:[a-z0-9-]+:\d+$/);
+    expect(new Set(lines).size).toBe(lines.length);
   });
 
   it("stops a slow plan before it can hold up the secret scan", () => {

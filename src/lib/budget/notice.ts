@@ -1,3 +1,5 @@
+import { clockTime } from "@/lib/limits/browser-clock";
+
 import { IMPORT_SHARE } from "./args";
 import { daysLeft, PACE_MAX, type ImportPace } from "./pace";
 import type { BudgetStatus } from "./status";
@@ -109,9 +111,8 @@ function dayIn(instant: number, timeZone: string | undefined): string {
 export function untilText(resumesAt: string, now: number, options: { timeZone?: string; locale?: string } = {}): string {
   const instant = Date.parse(resumesAt);
   if (!Number.isFinite(instant)) return "";
-  const time = new Intl.DateTimeFormat(options.locale, { hour: "numeric", minute: "2-digit", timeZone: options.timeZone }).format(instant);
   const day = dayIn(instant, options.timeZone) === dayIn(now, options.timeZone) ? "today" : "tomorrow";
-  return ` until ${time} ${day} at the latest`;
+  return ` until ${clockTime(instant, options)} ${day} at the latest`;
 }
 
 export type NoticeText = { icon: "pause" | "off"; line1: string; line2: string };

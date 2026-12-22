@@ -2,12 +2,11 @@ import { accountChanged } from "@/lib/auth/page-account";
 import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
 import { signedOutIfEnded } from "@/lib/auth/session-ended";
 import { openFile, openSmallFile, SealedValueError } from "@/lib/crypto";
-import { SMALL_IMAGE_STORED_MAX_BYTES } from "@/lib/images/small-size";
 import { sniffImage } from "@/lib/images/sniff";
-import { imageUnits, refusedRequest, type CountSmallImageSent, type TakeImageRequest } from "@/lib/limits/requests";
+import { refusalResponse, refusedRequest, type TakeImageFile, type TakeImageRequest, type TakeSmallImageFile } from "@/lib/limits/requests";
 import { IMAGE_REPLY_HEADERS } from "@/lib/security/headers";
 import { isOwnImagePath, smallImageExtensionOf } from "@/lib/storage-path";
-import type { OwnImage } from "@/lib/storage/read-own-image";
+import { checkedEtag, type OwnImage } from "@/lib/storage/read-own-image";
 import { namesBearerScheme } from "@/lib/tokens/format";
 
 import { loadItemRef } from "./detail";
@@ -31,13 +30,17 @@ import { unreadableLine } from "./unreadable";
 //      then read with the same client, so row-level security decides whether
 //      it exists for them; and only a path that item records, in the
 //      caller's own folder, is read;
-//   2. a 304 returns with no further count: it sends no file, so it costs
-//      nothing against the allowance (the owner's decision of 17 December
-//      2026, USE-166);
-//   3. a file is counted against the allowance before a byte of it is
-//      taken: `takeImage({ rate: units - 1, sent: units })`, made even when
-//      the rate part is 0. Its sent units are counted even when the rate
-//      refuses it, because the file has started to leave storage.
+//   2. the file is counted before storage is asked for it (`takeImageFile`,
+//      USE-183, decision 173), from the size and ETag storage itself recorded
+//      for the item's file. A revalidation of the stored file is answered
+//      304 there, with nothing more counted and storage not asked: it sends
+//      no file, so it costs nothing against the allowance (the owner's
+//      decision of 17 December 2026, USE-166). Otherwise the rest of the
+//      file's rate units and all of its units as sent are counted, and a
+//      refusal for the rate or at the allowance reads nothing;
+//   3. storage is asked for no more than the bytes counted, and only a whole
+//      file of at most that size is taken (threat 258). A read that fails
+//      after its count stays counted (threat 259).
 //
 // Since USE-140 the file is sealed with the account's own key, bound to the
 // item (decision 134). It is read whole, opened, and only then looked at: a
@@ -56,19 +59,20 @@ import { unreadableLine } from "./unreadable";
 //
 // A picture is cached privately by the browser for a day, then revalidated
 // with its ETag: a 304 carries no bytes, so a library view does not download
-// every thumbnail again.
+// every thumbnail again, and the database answers it, so storage is not asked.
 //
 // `?size=small` (USE-115, decisions 165 and 166, threats 250 and 251): the
 // item's small copy, the only picture the home list and search ask for. The
 // same order, with three differences:
 //   * only the one name derived for the item that the item records as its
-//     small copy is read (`smallImageExtensionOf`); an item with none
-//     answers 404 `not_found` and nothing is read. Never the original
-//     instead: the list then shows its placeholder;
-//   * a stored small copy over SMALL_IMAGE_STORED_MAX_BYTES is never sent
-//     nor counted, and one within it is counted by its stored length
-//     (`count_small_image_sent`), before a byte of it is taken, in place of
-//     the second `takeImage`;
+//     small copy is counted and read (`smallImageExtensionOf`); an item with
+//     none answers 404 `not_found`, and nothing more is counted or read.
+//     Never the original instead: the list then shows its placeholder;
+//   * its count is `takeSmallImageFile` (`take_small_image_file`), from the
+//     size and ETag storage recorded for that name: no more rate units, as a
+//     small copy is at most 61,469 bytes, one unit, which the first count
+//     took, and its stored length, not 256 KiB, in the allowance and the
+//     estimate. A revalidation is answered 304 there too;
 //   * it is opened for its own field, `storage.items.small`, so an original's
 //     sealed bytes, another item's or another account's copy won't open.
 // Any other parameter is refused. Next.js tidies the address before this
@@ -77,17 +81,21 @@ import { unreadableLine } from "./unreadable";
 // tests/built/small-image.test.ts).
 
 export type ImageDeps = Pick<ItemsDeps, "authenticate" | "log" | "sessionEnded"> & {
-  /** Count image units with the caller's own client (`take_image_units`). */
+  /** Count image units with the caller's own client (`take_image_units`): the request's first count. */
   takeImage: TakeImageRequest;
-  /** Count a small copy sent by its stored length, with the caller's own client (`count_small_image_sent`, USE-115). */
-  countSmallSent: CountSmallImageSent;
+  /** Count the item's file with the caller's own client, before it is read (`take_image_file`, USE-183). */
+  takeImageFile: TakeImageFile;
+  /** Count the item's small copy the same way, by its stored length (`take_small_image_file`, USE-115). */
+  takeSmallImageFile: TakeSmallImageFile;
   /**
-   * Read one of the caller's own files (with the service key in the app).
-   * Called only after `takeImage` has let the request in and the caller's
-   * own item, read with their session, has given `path`, which has passed
-   * `isOwnImagePath`, or for `?size=small` is the item's own small copy.
+   * Read one of the caller's own files (with the service key in the app), at
+   * most `bytes` of it. Called only after `takeImage` has let the request in,
+   * the caller's own item, read with their session, has given `path`, which
+   * has passed `isOwnImagePath`, or for `?size=small` is the item's own small
+   * copy, and `takeImageFile` or `takeSmallImageFile` has counted those
+   * `bytes` for it.
    */
-  readImage(who: Who, path: string, ifNoneMatch: string | null): Promise<OwnImage>;
+  readImage(who: Who, path: string, bytes: number): Promise<OwnImage>;
   /**
    * The caller's own account key, read with their session and never made
    * (`readKeyOnce`), or why there is none. Asked only once a file has come
@@ -97,8 +105,6 @@ export type ImageDeps = Pick<ItemsDeps, "authenticate" | "log" | "sessionEnded">
   now(): number;
 };
 
-/** The largest file served: the bucket's own limit, 40 image units. */
-export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 /** The one parameter accepted: the small copy's (USE-115). */
 export const SMALL_QUERY = "?size=small";
 /** How long the browser keeps a picture before it asks again. A picture's file never changes but for the worker's clean copy, which changes its ETag. */
@@ -224,27 +230,37 @@ async function serve(request: Request, id: unknown, deps: ImageDeps): Promise<Re
       path = item.file_path;
     }
 
-    const read = await deps.readImage(who, path, request.headers.get("if-none-match"));
-    if (read === "missing" || read === "refused") return refused(404, "not_found", read === "missing" ? "file_missing" : "path_refused", found);
-    if (read === "failed") return refused(500, "server_error", "read_failed", found);
-
-    const cacheHeaders: Record<string, string> = { ...IMAGE_HEADERS, ...(read.etag ? { etag: read.etag } : {}) };
-    if (read.status === 304) return new Response(null, { status: 304, headers: cacheHeaders });
-
-    body = read.body.getReader();
-    if (read.length > (small ? SMALL_IMAGE_STORED_MAX_BYTES : MAX_IMAGE_BYTES)) return refused(500, "server_error", "too_large", found);
-    // A small copy counts its stored length in the allowance and the
-    // estimate, and the one rate unit the first count took (decision 166).
-    // A larger file counts one more rate unit for each 256 KiB it has
-    // started, so the limit caps bytes as well as requests, and all of its
-    // units count against the allowance. Always asked, even for one unit.
-    const units = imageUnits(read.length);
-    const more = small ? await deps.countSmallSent(who.supabase, read.length) : await deps.takeImage(who.supabase, { rate: units - 1, sent: units });
-    const stopped = refusedRequest(more);
-    if (stopped) {
-      log({ itemId: item.id, kind: item.kind, outcome: more.outcome });
-      return stopped;
+    // The file's count, before storage is asked for it (USE-183): a larger
+    // file counts one more rate unit for each 256 KiB it has started, so the
+    // limit caps bytes as well as requests, and all of its units count
+    // against the allowance. A small copy counts its stored length in the
+    // allowance and the estimate, and the one rate unit the first count took
+    // (decision 166). Only one checked ETag is passed on.
+    const copy = checkedEtag(request.headers.get("if-none-match"));
+    const file = small ? await deps.takeSmallImageFile(who.supabase, item.id, copy) : await deps.takeImageFile(who.supabase, item.id, copy);
+    if (file.outcome === "not_modified") {
+      // The tag a 200 carries, the stored file's, not the form the browser
+      // sent (RFC 9110, 15.4.5); checked as storage's reply tag is.
+      const stored = checkedEtag(file.etag);
+      return new Response(null, { status: 304, headers: { ...IMAGE_HEADERS, ...(stored ? { etag: stored } : {}) } });
     }
+    if (file.outcome === "missing") return refused(404, "not_found", "file_missing", found);
+    if (file.outcome === "unusable") return refused(500, "server_error", "too_large", found);
+    if (file.outcome !== "allowed") {
+      log({ itemId: item.id, kind: item.kind, outcome: file.outcome });
+      return refusalResponse(file);
+    }
+
+    const read = await deps.readImage(who, path, file.bytes);
+    if (read === "missing" || read === "refused") return refused(404, "not_found", read === "missing" ? "file_missing" : "path_refused", found);
+    // Codes only: these say how storage answered, not which picture.
+    if (read === "changed") return refused(500, "server_error", "file_changed");
+    if (read === "failed") return refused(500, "server_error", "read_failed", found);
+    body = read.body.getReader();
+    // Never more than was counted (threat 258), whatever the read said.
+    if (read.length > file.bytes) return refused(500, "server_error", "file_changed");
+    if (read.rangeIgnored) log({ outcome: "range_ignored" });
+    const cacheHeaders: Record<string, string> = { ...IMAGE_HEADERS, ...(read.etag ? { etag: read.etag } : {}) };
 
     // The whole file before anything is sent: it is checked only at its end.
     const sealed = await readWhole(body, read.length);

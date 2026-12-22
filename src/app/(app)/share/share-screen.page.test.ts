@@ -7,6 +7,8 @@ import { FakeCacheStorage } from "@/lib/share/fake-caches";
 import { fileKey, metaKey, SHARE_CACHE } from "@/lib/share/inbox";
 import type { ShareSaveResult } from "@/lib/share/save";
 
+import { defaultLocale } from "../../../../tests/default-locale";
+
 import { ShareScreen } from "./share-screen";
 
 // The share page's preview on a page that is left and shown again (USE-149),
@@ -141,6 +143,9 @@ describe("the share page's preview, left and shown again", () => {
 // USE-166: an image saved while the account's image allowance is reached
 // (docs/DESIGN.md, "Image allowance (USE-166)", section 7).
 describe("the share page's saved image while the image allowance is reached", () => {
+  // The time comes with the save's reply, in the browser's own clock style: a browser in en-GB.
+  defaultLocale("en-GB");
+
   const LINE = /^Your image allowance for this month is reached, so this image is read after .+ on 24 December\.$/;
   const saved = async (result: ShareSaveResult) => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
@@ -171,5 +176,96 @@ describe("the share page's saved image while the image allowance is reached", ()
   it("says nothing for an image stored as not analyzed, whatever the reply says", async () => {
     await saved({ outcome: "saved", skipAi: true, imageWaitsUntil: "2026-12-24T00:00:00.000Z" });
     expect(screen.queryByText(/image allowance/)).toBeNull();
+  });
+});
+
+// USE-212 (threats 98 and 194, decision 187): the page saves without asking
+// only for a share made in the installed app on Android, whose page load
+// followed the worker's 303 to this share's address. A page the app opened
+// from a hand-off is a new page load, with no redirect, and asks.
+describe("saving without asking, by how the share page was reached", () => {
+  const ANDROID = "Mozilla/5.0 (Linux; Android 17; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36";
+  const MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36";
+
+  /** An installed app's window (`standalone`) on this device, whose page load followed `redirectCount` redirects to this share's address. */
+  function installedWindow(agent: string, redirectCount: number) {
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue(agent);
+    vi.spyOn(navigator, "maxTouchPoints", "get").mockReturnValue(agent === ANDROID ? 5 : 0);
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(display-mode: standalone)", media: query, addEventListener() {}, removeEventListener() {} }));
+    const entry = { type: "navigate", redirectCount, name: `${location.origin}/share?id=${SHARE}` };
+    vi.spyOn(window.performance, "getEntriesByType").mockImplementation((type: string) => (type === "navigation" ? [entry] : []) as unknown as PerformanceEntryList);
+  }
+
+  const heading = (name: string) => screen.queryByRole("heading", { level: 1, name });
+
+  it("asks in a standalone Android window when the page was a new page load, as after a hand-off, and sends nothing until Save", async () => {
+    installedWindow(ANDROID, 0);
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    render(page("visible"));
+    await until(() => heading("Save this to Tuckaway?") !== null);
+    // Well past anything a save would wait for: still nothing sent.
+    await settle(5_000);
+    expect(saving.answers).toHaveLength(0);
+    expect(heading("Save this to Tuckaway?")).not.toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await until(() => saving.answers.length === 1);
+    expect(heading("Saving to Tuckaway")).not.toBeNull();
+  });
+
+  it("saves at once in the same window when the page followed the share's redirect", async () => {
+    installedWindow(ANDROID, 1);
+    render(page("visible"));
+    await until(() => saving.answers.length === 1);
+    expect(heading("Saving to Tuckaway")).not.toBeNull();
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+
+    await act(async () => saving.answers[0]({ outcome: "saved", skipAi: false }));
+    await until(() => heading("Saved to Tuckaway") !== null);
+    expect(saving.answers).toHaveLength(1);
+  });
+
+  it("asks in a standalone window on a computer, even when the page followed the share's redirect", async () => {
+    installedWindow(MAC, 1);
+    render(page("visible"));
+    await until(() => heading("Save this to Tuckaway?") !== null);
+    await settle(5_000);
+    expect(saving.answers).toHaveLength(0);
+  });
+});
+
+// The words of the screens that show what came in (USE-213). Another website
+// can open this page with its own content (threat 271), and the page can't
+// tell that from a real share, so none of them says the person shared it.
+describe("the share page's words, true whether or not the person shared anything", () => {
+  const heading = (name: string) => screen.queryByRole("heading", { level: 1, name });
+  const block = () => screen.queryByRole("region", { name: "What was shared" });
+
+  it("asks with words that tell someone who shared nothing to discard it", async () => {
+    await drawn();
+    expect(screen.getByText("Not saved yet")).toBeTruthy();
+    expect(screen.getByText("Nothing is saved until you choose Save. If you didn't share this, choose Discard.")).toBeTruthy();
+    expect(block()?.querySelector("img")?.getAttribute("src")).toBe(made[0]);
+    expect(screen.getByText("If you save it, it will be sent to an AI provider to describe it for search.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Save" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Discard" })).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/you shared|you meant/i);
+  });
+
+  it.each<[string, ShareSaveResult, string]>([
+    ["a save that failed", { outcome: "server" }, "This wasn't saved"],
+    ["a save refused by a limit", { outcome: "item_limit", limit: 500 }, "Your library is full"],
+  ])("labels the block the same while saving and after %s", async (_, result, ending) => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await drawn();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await until(() => saving.answers.length === 1);
+    expect(heading("Saving to Tuckaway")).not.toBeNull();
+    expect(block()).not.toBeNull();
+
+    await act(async () => saving.answers[0](result));
+    await until(() => heading(ending) !== null);
+    expect(block()).not.toBeNull();
+    expect(document.body.textContent).not.toMatch(/you shared/i);
   });
 });

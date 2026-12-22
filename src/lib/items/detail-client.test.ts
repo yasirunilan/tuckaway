@@ -12,6 +12,7 @@ const sent = (change: Record<string, unknown> = {}) => ({
   id: ID,
   kind: "link",
   status: "ready",
+  readFailure: null,
   createdAt: "2026-11-12T14:05:09.000000Z",
   skipAi: false,
   title: "T",
@@ -129,6 +130,27 @@ describe("toDetail", () => {
 
   it("refuses what is not an object", () => {
     for (const value of [null, undefined, "x", 7, []]) expect(toDetail(value)).toBeNull();
+  });
+
+  // USE-207: why a failed item couldn't be read.
+  it.each(["refused", "gone", "unsupported", "not_allowed", "missing", "unreachable"])("keeps the value %s", (value) => {
+    expect(toDetail(sent({ status: "failed", readFailure: value }))?.readFailure).toBe(value);
+    expect(toDetail(sent({ status: "failed", readFailure: value, unreadable: true }))?.readFailure).toBe(value);
+  });
+
+  // Lenient on purpose: with push-first deploys a later value must not stop
+  // the page. It shows the general words and Try again, and the database decides.
+  it.each([
+    ["none at all, from a server before USE-207", undefined],
+    ["a value this page does not know", "made_up_value"],
+    ["a code", "http_refused"],
+    ["a number", 403],
+    ["an object", { value: "refused" }],
+  ])("reads %s as none, and never refuses the reply for it", (_what, value) => {
+    const item = toDetail(sent({ status: "failed", readFailure: value }));
+    expect(item).not.toBeNull();
+    expect(item?.readFailure).toBeNull();
+    expect(item?.status).toBe("failed");
   });
 
   it.each([

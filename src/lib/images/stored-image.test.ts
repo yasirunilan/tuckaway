@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { leastCpuMs, SIXTEENFOLD_LIMIT } from "../../../../tests/cpu-time";
 import { checkImage, cleanStoredImage, IMAGE_LIMITS, verifyStoredCopy, type StoredImageClean } from "./image-bytes";
 import {
   CAMERA_LATITUDE,
@@ -467,22 +468,27 @@ describe("a 10 MB file built to make the walk expensive (threat 49)", () => {
   const emptyIdat = pngChunk("IDAT");
   const pngStart = PNG_SAMPLE.subarray(0, PNG_SAMPLE.length - 12);
 
-  const FILES: [name: string, make: () => Uint8Array, expected: string][] = [
+  /** `count` scaled from a file of MAX bytes to one of `size`. */
+  const share = (count: number, size: number) => Math.round((count * size) / MAX);
+
+  // Each file is built to `size` bytes, MAX here: an accepted one is also
+  // built to a sixteenth of that, and timed against it.
+  const FILES: [name: string, make: (size: number) => Uint8Array, expected: string][] = [
     // The four QA measured before the copy was written into one buffer.
-    ["JPEG of 2.1 million minimal scans", () => join(jpegBody, fill([0xff, 0xda, 0, 2, 0x55], MAX - JPEG_SAMPLE.length), end), "not_an_image"],
-    ["JPEG of 2.6 million four-byte segments", () => join(jpegBody, fill([0xff, 0xf0, 0, 2], MAX - JPEG_SAMPLE.length), end), "not_an_image"],
-    ["JPEG of 2.6 million four-byte segments before its picture", () => join(JPEG_SAMPLE.subarray(0, 2), fill([0xff, 0xf0, 0, 2], MAX - JPEG_SAMPLE.length), JPEG_SAMPLE.subarray(2)), "not_an_image"],
-    ["WebP of 1.3 million empty transparency chunks", () => webpFile(webpExtendedHeader(0x10, 16, 8), fill(emptyAlpha, MAX - 100), WEBP_SAMPLE.subarray(12)), "not_an_image"],
+    ["JPEG of 2.1 million minimal scans", (size) => join(jpegBody, fill([0xff, 0xda, 0, 2, 0x55], size - JPEG_SAMPLE.length), end), "not_an_image"],
+    ["JPEG of 2.6 million four-byte segments", (size) => join(jpegBody, fill([0xff, 0xf0, 0, 2], size - JPEG_SAMPLE.length), end), "not_an_image"],
+    ["JPEG of 2.6 million four-byte segments before its picture", (size) => join(JPEG_SAMPLE.subarray(0, 2), fill([0xff, 0xf0, 0, 2], size - JPEG_SAMPLE.length), JPEG_SAMPLE.subarray(2)), "not_an_image"],
+    ["WebP of 1.3 million empty transparency chunks", (size) => webpFile(webpExtendedHeader(0x10, 16, 8), fill(emptyAlpha, size - 100), WEBP_SAMPLE.subarray(12)), "not_an_image"],
     // Accepted: the clean copy is built and checked.
-    ["PNG, accepted: one pixel chunk of 10 MB", () => join(pngStart, pngChunk("IDAT", new Uint8Array(MAX - 1000)), pngChunk("IEND")), "ok"],
-    ["PNG, accepted: 30 thousand empty pixel chunks each between two text chunks", () => join(pngStart, fill(join(emptyIdat, pngChunk("tEXt", "k\0v")), 30_000 * 27), pngChunk("IDAT", new Uint8Array(9 * 1024 * 1024)), pngChunk("IEND")), "ok"],
-    ["JPEG, accepted: one scan of 10 MB", () => join(jpegBody, scan, new Uint8Array(MAX - 1000), end), "ok"],
+    ["PNG, accepted: one pixel chunk of 10 MB", (size) => join(pngStart, pngChunk("IDAT", new Uint8Array(size - 1000)), pngChunk("IEND")), "ok"],
+    ["PNG, accepted: 30 thousand empty pixel chunks each between two text chunks", (size) => join(pngStart, fill(join(emptyIdat, pngChunk("tEXt", "k\0v")), share(30_000, size) * 27), pngChunk("IDAT", new Uint8Array(share(9 * 1024 * 1024, size))), pngChunk("IEND")), "ok"],
+    ["JPEG, accepted: one scan of 10 MB", (size) => join(jpegBody, scan, new Uint8Array(size - 1000), end), "ok"],
     // Scans made only of what the walk must stop at and step over: the
     // architect's and QA's most expensive valid files.
-    ["JPEG, accepted: a scan of 10 MB of stuffed FF 00 bytes", () => join(jpegBody, scan, fill([0xff, 0x00], MAX - 1000), end), "ok"],
-    ["JPEG, accepted: a scan of 10 MB of FF fill bytes", () => join(jpegBody, scan, new Uint8Array(MAX - 1000).fill(0xff), end), "ok"],
-    ["JPEG, accepted: a scan of 10 MB of restart markers", () => join(jpegBody, scan, fill(restarts, MAX - 1000), end), "ok"],
-    ["WebP, accepted: 20 thousand frames, each with a chunk to leave out", () => makeAnimatedWebp({ frames: 20_000, inFrame: [webpChunk("EXIF", "x".repeat(400))] }), "ok"],
+    ["JPEG, accepted: a scan of 10 MB of stuffed FF 00 bytes", (size) => join(jpegBody, scan, fill([0xff, 0x00], size - 1000), end), "ok"],
+    ["JPEG, accepted: a scan of 10 MB of FF fill bytes", (size) => join(jpegBody, scan, new Uint8Array(size - 1000).fill(0xff), end), "ok"],
+    ["JPEG, accepted: a scan of 10 MB of restart markers", (size) => join(jpegBody, scan, fill(restarts, size - 1000), end), "ok"],
+    ["WebP, accepted: 20 thousand frames, each with a chunk to leave out", (size) => makeAnimatedWebp({ frames: share(20_000, size), inFrame: [webpChunk("EXIF", "x".repeat(400))] }), "ok"],
   ];
 
   const used = () => {
@@ -490,8 +496,12 @@ describe("a 10 MB file built to make the walk expensive (threat 49)", () => {
     return memory.heapUsed + memory.arrayBuffers;
   };
 
+  // Walks of a 10 MB file, again and again for each measurement, which a
+  // busy machine stretches past the usual five seconds (USE-158). The checks
+  // below bound the walk; the test's own limit is wall-clock time, so it is
+  // set well beyond them.
   it.each(FILES)("%s: bounded memory and time", (_name, make, expected) => {
-    const file = make();
+    const file = make(MAX);
     expect(file.length).toBeGreaterThan(8 * 1024 * 1024);
     const before = used();
     const result = cleanStoredImage(file);
@@ -501,18 +511,29 @@ describe("a 10 MB file built to make the walk expensive (threat 49)", () => {
     // one, the copy and the second walk's copy, which the check drops.
     expect(grown).toBeLessThan((expected === "ok" ? 3 : 2) * file.length);
     if (result.status === "ok") expect(result.data.length).toBeLessThanOrEqual(file.length + 1);
-    // The best of three runs, so that a cold start or a garbage collection
-    // is not counted as the walk's cost; a slower walk is slower in all three.
-    let ms = Infinity;
-    for (let run = 0; run < 3; run++) {
-      const started = performance.now();
-      cleanStoredImage(file);
-      ms = Math.min(ms, performance.now() - started);
+
+    // Time is this thread's CPU time, the least of the measurements after a
+    // walk to warm up: a busy machine made the wall clock fail good walks
+    // (USE-158). Measured on 19 December 2026: refused at most 8 ms; accepted
+    // 6 to 346 ms on an idle machine and up to 701 ms on an efficiency core
+    // under load, the most for the scan of fill bytes; a whole file 15 to 17
+    // times its sixteenth.
+    if (expected !== "ok") {
+      // Given up at the limit on parts or sooner, whatever the file's size.
+      const [ms] = leastCpuMs([() => cleanStoredImage(file)], 3);
+      expect(ms).toBeLessThan(50);
+      return;
     }
-    // Measured on 7 December 2026 (threat 49): refused 0 to 2 ms; accepted
-    // 6 to 35 ms, and up to 211 ms for a scan of fill bytes.
-    expect(ms).toBeLessThan(expected === "ok" ? 1000 : 50);
-  });
+    // Walked to the end, at a cost that grows in step with the file: against
+    // a sixteenth of it built the same way, timed in the same run, so a busy
+    // machine slows both alike. A walk that grows with the square of the
+    // size would take 256 times as long.
+    const part = make(MAX / 16);
+    expect(cleanStoredImage(part).status).toBe("ok");
+    const [whole, sixteenth] = leastCpuMs([() => cleanStoredImage(file), () => cleanStoredImage(part)], 2);
+    expect(whole / sixteenth).toBeLessThan(SIXTEENFOLD_LIMIT);
+    expect(whole).toBeLessThan(2000);
+  }, 60_000);
 
   it("refuses at the limit on parts, as the model's walk does", () => {
     const padded = (count: number) => cleanStoredImage(join(jpegBody, fill([0xff, 0xdd, 0, 4, 0, 0], count * 6), end)).status;

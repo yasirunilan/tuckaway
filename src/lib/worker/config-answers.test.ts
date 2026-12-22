@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import { cpuTimed } from "../../../tests/cpu-time";
+
 import { createAiAdapter, type AiAdapter, type DescribeInput } from "@/lib/ai/adapter";
 import type { BudgetVerdict } from "@/lib/ai/budget";
 import { FAR_CEILINGS } from "@/lib/ai/budget-testing";
@@ -288,6 +290,12 @@ async function run(memory: Memory, ai: AiAdapter, options: Partial<WorkerOptions
   return { result, lines, written };
 }
 
+/** How many milliseconds late a timer of `ms`, set now, fires. */
+function lateness(ms: number): Promise<number> {
+  const set = Date.now();
+  return new Promise((resolve) => setTimeout(() => resolve(Math.max(0, Date.now() - set - ms)), ms));
+}
+
 const probeLines = (lines: LogFields[]) => lines.filter((line) => line.event === "config_probe").map(({ input, outcome }) => ({ input, outcome }));
 const countedIds = (lines: LogFields[]) => lines.filter((line) => line.event === "job_finished" && line.counted === true).map((line) => line.jobId);
 const settingLines = (lines: LogFields[]) => lines.filter((line) => line.event === "ai_settings_wrong");
@@ -512,15 +520,29 @@ describe("what a probe can answer", () => {
     const { ai } = scripted((what) => (what === "probe:text" ? "hang" : "model"));
     // The probe's time ends a tenth of a shorter job's time before its deadline.
     const jobTimeoutMs = 400;
+    const probeEnds = jobTimeoutMs - jobTimeoutMs / 10;
+    // A busy machine runs timers late, the probe's among them (USE-158). A
+    // timer of our own, set before the run and due just before the probe's
+    // deadline, is late by as much as the machine makes it, and that is
+    // allowed for. It fires before the probe is stopped, so it does not
+    // allow for a job that holds the thread after that; and the thread's
+    // CPU time, which a busy machine does not add to, is bounded too, for a
+    // job that holds it before.
+    const late = lateness(probeEnds - 5);
     const started = Date.now();
-    const { result, lines } = await run(memory, ai, { jobTimeoutMs });
+    const [{ result, lines }, cpuMs] = await cpuTimed(() => run(memory, ai, { jobTimeoutMs }));
+    const took = Date.now() - started;
+    const slack = await late;
 
-    expect(Date.now() - started).toBeLessThan(jobTimeoutMs + 200);
+    expect(took).toBeLessThan(jobTimeoutMs + 200 + slack);
     expect(result).toMatchObject({ status: "ai_config", released: 1, retried: 0 });
     expect(lines.find((line) => line.event === "job_finished")).toMatchObject({ outcome: "released", errorCode: "ai_config" });
     const probe = lines.find((line) => line.event === "config_probe")!;
     expect(probe).toMatchObject({ input: "text", outcome: "unknown" });
-    expect(probe.ms).toBeLessThanOrEqual(jobTimeoutMs - jobTimeoutMs / 10 + 20);
+    expect(probe.ms).toBeLessThanOrEqual(probeEnds + 20 + slack);
+    // Measured 4 to 6 ms of CPU time; a job that holds the thread longer than
+    // 100 ms fails, whenever it does.
+    expect(cpuMs).toBeLessThan(100);
     expect(memory.rows.every(untouched)).toBe(true);
   });
 

@@ -72,12 +72,23 @@ describe("rowView", () => {
   });
 
   it.each([
-    ["link", "Reading this page…", "Couldn't read this page"],
-    ["image", "Reading this image…", "Couldn't read this image"],
-    ["note", "Reading this note…", "Couldn't read this note"],
+    ["link", "Reading this page…", "Page couldn't be read"],
+    ["image", "Reading this image…", "Image couldn't be read"],
+    ["note", "Reading this note…", "Note couldn't be read"],
   ] as const)("words the pending and failed status of a %s", (kind, reading, failed) => {
     expect(rowView({ kind, status: "pending", site: null })).toMatchObject({ status: { tone: "pending", text: reading }, titleMuted: true });
-    expect(rowView({ kind, status: "failed", site: null })).toMatchObject({ status: { tone: "danger", text: failed }, titleMuted: false });
+    // USE-207: a failed item is saved, so it is calm, and starts with the thing.
+    expect(rowView({ kind, status: "failed", site: null })).toMatchObject({ status: { tone: "calm", text: failed }, titleMuted: false });
+  });
+
+  it("keeps a failed link's site, as a ready row does (USE-207)", () => {
+    expect(rowView({ kind: "link", status: "failed", site: "example.com" })).toEqual({
+      kindLabel: "Link",
+      status: { tone: "calm", text: "Page couldn't be read" },
+      source: "example.com",
+      titleMuted: false,
+    });
+    expect(rowView({ kind: "image", status: "failed", site: null }).source).toBe("Image");
   });
 
   it("shows an image on its way as uploading", () => {

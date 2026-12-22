@@ -10,6 +10,7 @@ import type { SearchItem } from "@/lib/search/types";
 
 import { AddControl } from "./add-control";
 import { ItemList, LoadError } from "./item-list";
+import { REVIEW_NOTICE } from "./review-notice";
 import { SaveProvider } from "./save-provider";
 
 // There is no router outside the app. The error screen only asks it to load
@@ -113,7 +114,9 @@ describe("the home list, rendered", () => {
     expect(html).toContain("1 hour ago");
     expect(html).toContain("Not analyzed");
     expect(html).toContain("Reading this page…");
-    expect(html).toContain("Couldn&#x27;t read this image");
+    // A failed item reads as saved, with a quiet note (USE-207).
+    expect(html).toContain("Image couldn&#x27;t be read");
+    expect(html).toContain("Saved <time");
     expect(html).toContain("Recent");
     expectOnlyOwnMarkup(html);
   });
@@ -589,5 +592,95 @@ describe("after the item page deleted an item (USE-45)", () => {
     const html = render([row(GONE)]);
     expect(html).not.toContain("Row bbbb");
     expect(html).toMatch(/<p tabindex="-1"[^>]*><svg[^>]*>.*?<\/svg><span>Item deleted\.<\/span><\/p>/);
+  });
+});
+
+// USE-110: the shared review account's notice, first on home, on the list
+// and on the guide (docs/DESIGN.md "Review account", section 1), in the
+// layout of the AI's paused notice in its "off" colours.
+describe("the review account's notice", () => {
+  const renderFor = (items: ListItem[], reviewAccount?: boolean, extra: Record<string, unknown> = {}) =>
+    renderToStaticMarkup(createElement(SaveProvider, { initial: INITIAL_SAVE_STATE }, createElement(ItemList, { owner: ALICE, initial: { items, nextCursor: null }, serverNow: NOW, reviewAccount, ...extra })));
+  const LINE1 = `<p class="text-label font-medium text-foreground">${REVIEW_NOTICE.line1}</p>`;
+  const LINE2 = `<p class="mt-1 text-meta text-muted">${REVIEW_NOTICE.line2.replace(/'/g, "&#x27;")}</p>`;
+  const notice = (classes: string) => `<div class="flex items-start gap-2 ${classes}"><svg width="20" height="20"`;
+  const items = [toListItem(source({ title: "A sample item" }))];
+  const reached = { usedBytes: 302_000_000, budgetBytes: 300_000_000, resetsAt: "2026-12-09T00:00:00.000Z", reached: true };
+  const aiPaused = { spentUsd: 0.3, ceilingUsd: 0.3, paused: "user", resumesAt: "2026-12-06T00:00:00.000Z" };
+
+  afterEach(() => resetOpened());
+
+  it("uses the owner's approved words, which never name Google or Play", () => {
+    expect(REVIEW_NOTICE).toEqual({
+      line1: "This is a shared review account",
+      line2: "Anyone who signs in to it can see what's saved here, so don't save anything private. Capture tokens, the authenticator app and account deletion are turned off for it.",
+    });
+    expect(`${REVIEW_NOTICE.line1} ${REVIEW_NOTICE.line2}`).not.toMatch(/google|play/i);
+  });
+
+  it("is under the search box and before Recent on a list, once: two lines with the info icon in muted, 16px below the box and 20px above Recent", () => {
+    const html = renderFor(items, true);
+    expect(html.split(LINE1)).toHaveLength(2);
+    expect(html).toContain(`${LINE1}${LINE2}`);
+    const at = html.indexOf(notice("mt-4 mb-5 px-4 md:px-3"));
+    expect(at).toBeGreaterThan(html.indexOf('role="search"'));
+    expect(at).toBeLessThan(html.indexOf(LINE1));
+    expect(html.indexOf(LINE1)).toBeLessThan(html.indexOf(">Recent<"));
+    // The info icon, in muted, not the pending colour or a warning.
+    expect(html.slice(at, html.indexOf(LINE1))).toMatch(/^<div class="[^"]*"><svg [^>]*aria-hidden="true"[^>]*class="shrink-0 text-muted">/);
+  });
+
+  it("is not a live region, takes no focus and has nothing to press", () => {
+    const html = renderFor(items, true);
+    const at = html.indexOf(notice("mt-4 mb-5 px-4 md:px-3"));
+    const drawn = html.slice(at, html.indexOf(LINE2) + LINE2.length);
+    expect(drawn).not.toMatch(/role=|aria-live|tabindex|<button|<a /);
+  });
+
+  it("comes before the image allowance's and the AI's notices, which follow 16px below it", () => {
+    // Something waiting, so the AI's own pause has something to explain.
+    const html = renderFor([toListItem(source({ title: "A sample item", status: "pending" }))], true, { dataBudget: reached, budget: aiPaused });
+    const review = html.indexOf(notice("mt-4 px-4 md:px-3"));
+    expect(review).toBeGreaterThan(html.indexOf('role="search"'));
+    expect(review).toBeLessThan(html.indexOf("Images are paused</p>"));
+    expect(html.indexOf("Images are paused</p>")).toBeLessThan(html.indexOf("Reading is paused</p>"));
+    expect(html.indexOf("Reading is paused</p>")).toBeLessThan(html.indexOf(">Recent<"));
+    // Only the last of them, the AI's, keeps the 20px above Recent.
+    const classes = (line: string) => [...html.slice(0, html.indexOf(line)).matchAll(/<div class="flex items-start gap-2 ([^"]*)"><svg/g)].at(-1)?.[1];
+    expect([LINE1, "Images are paused</p>", "Reading is paused</p>"].map(classes)).toEqual(["mt-4 px-4 md:px-3", "mt-4 px-4 md:px-3", "mt-4 mb-5 px-4 md:px-3"]);
+  });
+
+  it("stays while a search is typed and its results are shown", () => {
+    const actions: SearchAction[] = [
+      { type: "type", text: "sample" },
+      { type: "start", query: "sample" },
+      { type: "settle", query: "sample", outcome: { items: [], more: false } },
+    ];
+    const search = actions.reduce(searchReducer, startSearch(ALICE));
+    const html = renderFor(items, true, { search });
+    expect(html).toContain('value="sample"');
+    expect(html.indexOf(LINE1)).toBeGreaterThan(html.indexOf('role="search"'));
+  });
+
+  it("is first on the guide, 24px below the top bar, and Save your first item 24px below it", () => {
+    const html = renderFor([], true);
+    expect(html.split(LINE1)).toHaveLength(2);
+    expect(html.indexOf(notice("px-6 md:px-0 pt-6"))).toBe(html.indexOf("<div"));
+    expect(html.indexOf(LINE1)).toBeLessThan(html.indexOf("Save your first item"));
+    expect(html).toContain('<section class="px-6 pb-24 md:px-0 md:pb-10 pt-6">');
+  });
+
+  it("sits 16px below Item deleted. on the guide after the last item was deleted", () => {
+    const GONE = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    noteDeleted(ALICE, GONE, "announce");
+    const html = renderFor([toListItem(source({ id: GONE }))], true);
+    expect(html.indexOf("Item deleted.")).toBeLessThan(html.indexOf(notice("px-6 md:px-0 pt-4")));
+    expect(html.indexOf(LINE1)).toBeLessThan(html.indexOf("Save your first item"));
+    expect(html).toContain('<section class="px-6 pb-24 md:px-0 md:pb-10 pt-6">');
+  });
+
+  it("is not drawn for any other account", () => {
+    for (const html of [renderFor(items), renderFor(items, false), renderFor([], false)]) expect(html).not.toContain(REVIEW_NOTICE.line1);
+    expect(renderFor([])).toContain('<section class="px-6 pb-24 md:px-0 md:pb-10 pt-10">');
   });
 });

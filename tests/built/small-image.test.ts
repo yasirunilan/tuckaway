@@ -222,7 +222,7 @@ describe("GET /api/items/[id]/image?size=small, as Next.js hands the address ove
     const id = await picture(owner);
     expect((await sendSmall(id, WEBP_SAMPLE, asPage(owner))).status).toBe(201);
     const stored = (await storedAt(smallName(owner, id)))!.length;
-    // The small copies' own count, which only count_small_image_sent writes.
+    // The small copies' own count, which only take_small_image_file writes.
     // The whole allowance would also take the worker's reads of the picture
     // saved through the app above, which can land at any moment.
     const sentBytes = async () =>
@@ -249,5 +249,33 @@ describe("GET /api/items/[id]/image?size=small, as Next.js hands the address ove
       expect(reply.status, query).toBe(400);
       expect(json(reply).error, query).toBe("unknown_parameter");
     }
+  });
+
+  // Decision 173 for small copies (arch110's addendum on USE-115): the copy
+  // is counted from storage's own record before storage is asked, and a
+  // revalidation with its ETag is answered from that record, at no cost.
+  it("counts exactly the copy's stored length for its first request, and answers a revalidation with its ETag 304 without growing month_sent_bytes", async () => {
+    const id = await picture(owner);
+    expect((await sendSmall(id, WEBP_SAMPLE, asPage(owner))).status).toBe(201);
+    const stored = (await storedAt(smallName(owner, id)))!.length;
+    const sentBytes = async () =>
+      Number((await sql`select coalesce(month_sent_bytes, 0)::text as n from private.request_counts where user_id = ${owner.id} and kind = 'image'`)[0]?.n ?? 0);
+    const ask = (headers: Record<string, string> = {}) =>
+      send(`/api/items/${id}/image?size=small`, { headers: { cookie: cookieHeader(owner.jar), "sec-fetch-site": "same-origin", "sec-fetch-dest": "image", ...headers } });
+
+    const before = await sentBytes();
+    const first = await ask();
+    expect(first.status).toBe(200);
+    expect(first.body.equals(Buffer.from(WEBP_SAMPLE))).toBe(true);
+    expect(await sentBytes()).toBe(before + stored);
+    const etag = first.headers.etag;
+    expect(typeof etag === "string" && /^"[^"]+"$/.test(etag)).toBe(true);
+    for (const tag of [String(etag), `W/${String(etag)}`]) {
+      const again = await ask({ "if-none-match": tag });
+      expect(again.status, tag).toBe(304);
+      expect(again.body.byteLength, tag).toBe(0);
+      expect(again.headers.etag, tag).toBe(etag);
+    }
+    expect(await sentBytes()).toBe(before + stored);
   });
 });

@@ -12,7 +12,9 @@ import { madeUpContentKey } from "../../scripts/content-key.mjs";
 //
 // What the server writes to stderr is shown as before and also kept in a
 // file, so a test can find an error that Next.js only logs while the page
-// still renders. The file is removed when the server is stopped.
+// still renders. A file that asks for it also gets the server's stdout in the
+// same file, unshown: the app's console.log lines go there. The file is
+// removed when the server is stopped.
 
 const ROOT = process.cwd();
 
@@ -55,8 +57,10 @@ async function waitFor(url: string, child: ChildProcess) {
  * keys in a developer's .env.local, which `pnpm dev` uses, never reach a
  * built test: Next reads .env.local only for a setting the process lacks.
  * A test that wants the check sets them in `env`.
+ *
+ * `stdout: true` also keeps the server's stdout in the log file.
  */
-export async function startBuiltApp(env: Record<string, string> = {}): Promise<BuiltApp> {
+export async function startBuiltApp(env: Record<string, string> = {}, options: { stdout?: boolean } = {}): Promise<BuiltApp> {
   const port = await freePort();
   const logDir = mkdtempSync(path.join(tmpdir(), "tuckaway-built-"));
   const log = path.join(logDir, "server.log");
@@ -66,12 +70,13 @@ export async function startBuiltApp(env: Record<string, string> = {}): Promise<B
     cwd: ROOT,
     // No next main key (USE-142) unless `env` sets one, whatever .env.local holds.
     env: { ...process.env, CONTENT_KEY: made.key, CONTENT_KEY_CHECK: made.check, CONTENT_KEY_NEXT: "", CONTENT_KEY_NEXT_CHECK: "", ...NO_SECURITY_CHECK, ...env, NODE_ENV: "production" },
-    stdio: ["ignore", "ignore", "pipe"],
+    stdio: ["ignore", options.stdout ? "pipe" : "ignore", "pipe"],
   });
   child.stderr?.on("data", (chunk: Buffer) => {
     process.stderr.write(chunk);
     appendFileSync(log, chunk);
   });
+  child.stdout?.on("data", (chunk: Buffer) => appendFileSync(log, chunk));
   const stop = () => {
     child.kill();
     rmSync(logDir, { recursive: true, force: true });

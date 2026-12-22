@@ -2,6 +2,7 @@ import type { NextConfig } from "next";
 
 // By relative path: the "@/" alias is not available to this file.
 import { androidApp } from "./src/lib/android/asset-links";
+import { reviewSettings } from "./src/lib/auth/review-settings";
 import { fixedSecurityHeaders, storageOrigin } from "./src/lib/security/headers";
 
 // Read here, when the app is built and when it starts, so a storage setting
@@ -14,6 +15,12 @@ const STORAGE_ORIGIN = storageOrigin(process.env.NEXT_PUBLIC_SUPABASE_URL);
 // one set without the other, stops the build and the start. Both blank is
 // allowed: that address then answers 404.
 androidApp(process.env);
+
+// And for the review sign-in's two settings (USE-110): with the code set, an
+// address that isn't one, or a code that isn't 24 digits, stops the build and
+// the start. The code blank is allowed: the review sign-in is then off. Only
+// checked here; the value is read for each sign-in, on the server.
+reviewSettings(process.env);
 
 const nextConfig: NextConfig = {
   /* config options here */

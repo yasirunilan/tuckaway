@@ -289,7 +289,7 @@ describe("the README's upgrade note for USE-99", () => {
 // as USE-166's was: the rules every such note keeps, and the branch's own.
 describe("the README's upgrade note for USE-115, the push before the merge", () => {
   const heading = "### USE-115: the home list shows small copies of pictures";
-  const migration = "20261219120000_small_images.sql";
+  const migration = "20261223000000_small_images.sql";
   const note = section(heading);
   const text = note.join("\n");
 
@@ -327,9 +327,22 @@ describe("the README's upgrade note for USE-115, the push before the merge", () 
     expect(text).toContain("never merge first");
   });
 
-  it("checks the four new functions by name", () => {
-    expect(text).toContain("('attach_small_image', 'capacity_served', 'count_small_image_sent', 'image_sent_room')");
+  it("checks the four new functions by name, the image route's count among them", () => {
+    expect(text).toContain("('attach_small_image', 'capacity_served', 'image_sent_room', 'take_small_image_file')");
     expect(text).toContain("gives the four names.");
+    expect(text).not.toContain("count_small_image_sent");
+  });
+
+  it("is pushed only once USE-203's migration is on the hosted project, so that the push lists it alone", () => {
+    expect(text).toContain("Push it only once USE-203's migration is on the hosted project (its note below), so that the push lists this one alone.");
+    const migrations = readdirSync(path.join(root, "supabase", "migrations")).filter((file) => file.endsWith(".sql")).sort();
+    expect(migrations.at(-1)).toBe(migration);
+    expect(migrations.at(-2)).toBe("20261221200000_sign_in_emails_bounded.sql");
+  });
+
+  it("names the functions the app on main uses that it changes, check_capacity as USE-203 left it and the backup's wait among them", () => {
+    expect(text).toContain("adds four functions, and changes nine the app on `main` uses");
+    expect(text).toContain("- `check_capacity` (as USE-203 left it), `count_backup_read`, `private.data_budget_used` and `private.capacity_keep_departed`,");
   });
 
   it("says what rolling the app back does to deleting a picture with a small copy (QA on PR #161)", () => {
@@ -344,11 +357,11 @@ describe("the README's upgrade note for USE-115, the push before the merge", () 
   });
 });
 
-// USE-168's migration changes nothing the app calls either, so it is merged
+// USE-203's migration changes nothing the app calls either, so it is merged
 // first and pushed from main, as USE-99's is: never from a branch.
-describe("the README's upgrade note for USE-168", () => {
-  const heading = "### USE-168: deleting an account no longer meets a picture request or a token capture in a deadlock";
-  const migration = "20261219100000_delete_account_counts_first.sql";
+describe("the README's upgrade note for USE-203", () => {
+  const heading = "### USE-203: old sign-in email records go at most 1,000 a run and 100 with each email, whatever plan the database picks";
+  const migration = "20261221200000_sign_in_emails_bounded.sql";
   const note = section(heading);
   const text = note.join("\n");
 
@@ -356,6 +369,74 @@ describe("the README's upgrade note for USE-168", () => {
     const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])];
     expect(named).toEqual([migration]);
     expect(readdirSync(path.join(root, "supabase", "migrations"))).toContain(migration);
+  });
+
+  it("says the push lists its own migration alone, and to answer no to any other", () => {
+    expect(text).toContain(`should list exactly one migration to apply, \`${migration}\`. Then answer yes.`);
+    expect(text).toContain("If it lists any other migration, answer no and tell the team.");
+  });
+
+  it("merges first, then pushes once from an up-to-date main, never from a branch", () => {
+    expect(text).toContain("**Merge first, then push from `main`.**");
+    const lines = shellBlocks(note).flat();
+    expect(lines).toEqual(["git fetch origin && git switch main && git pull --ff-only && pnpm install", "pnpm exec supabase db push --remote"]);
+    expect(text).not.toMatch(/origin\/use-\d+/);
+  });
+
+  it("tells the owner to run nothing the CLI suggests when the checkout lacks a migration the hosted project has", () => {
+    expect(text).toContain("Remote migration versions not found in local migrations directory");
+    expect(text).toContain("run none of the commands it suggests");
+    expect(text).toContain("supabase migration repair");
+    expect(text).toContain("never add `--include-all`");
+  });
+
+  it("checks for the marker the migration puts in both functions it replaces", () => {
+    const sql = readFileSync(path.join(root, "supabase", "migrations", migration), "utf8");
+    const bodies = sql.split("as $$").slice(1).map((rest) => rest.slice(0, rest.indexOf("$$;")));
+    expect(bodies).toHaveLength(2);
+    for (const body of bodies) expect(body).toContain("USE-203");
+    expect(sql).toContain("create or replace function public.check_capacity(");
+    expect(sql).toContain("create or replace function private.count_sign_in_email()");
+    expect(text).toContain("prosrc like '%USE-203%'");
+    expect(text).toContain("gives `2`.");
+  });
+});
+
+// USE-168's and USE-174's migrations sort next to each other, and neither
+// needs the other first. Until both notes are done, a push from main lists
+// the two together, and whichever note the owner reads first, the oldest
+// as the section asks or the newest, must say that both can go. USE-174's
+// and USE-189's are the same: USE-189's merged while USE-174's push could
+// still be waiting.
+const COUNTS_FIRST = "20261219100000_delete_account_counts_first.sql";
+const PLAY_TEST_NOTICE = "20261219110000_play_test_notice.sql";
+const IMPORT_CAP = "20261219130000_import_cap.sql";
+
+/** This checkout's migrations from `first` to `second`, in a push's order: only those two when nothing sorts between them. */
+function nextToEachOther(first: string, second: string): string[] {
+  const migrations = readdirSync(path.join(root, "supabase", "migrations")).filter((file) => file.endsWith(".sql")).sort();
+  return migrations.includes(first) ? migrations.slice(migrations.indexOf(first), migrations.indexOf(second) + 1) : [];
+}
+
+// USE-168's migration changes nothing the app calls either, so it is merged
+// first and pushed from main, as USE-99's is: never from a branch.
+describe("the README's upgrade note for USE-168", () => {
+  const heading = "### USE-168: deleting an account no longer meets a picture request or a token capture in a deadlock";
+  const migration = COUNTS_FIRST;
+  const note = section(heading);
+  const text = note.join("\n");
+
+  it("names its own migration, and USE-174's, the next, which this checkout holds too", () => {
+    const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])];
+    expect(named).toEqual([migration, PLAY_TEST_NOTICE]);
+    expect(nextToEachOther(migration, PLAY_TEST_NOTICE)).toEqual([migration, PLAY_TEST_NOTICE]);
+  });
+
+  it("says USE-174's migration may be listed after its own, that both can go in one push, and sends the owner to USE-174's check", () => {
+    expect(text).toContain(
+      `lists the migrations to apply: \`${migration}\`, with USE-174's \`${PLAY_TEST_NOTICE}\` after it if USE-174's note above isn't done yet. Both can go in this one push. Then answer yes, and if USE-174's was in the list, do step 3 of its note too.`,
+    );
+    expect(text).not.toContain("should list exactly one migration");
   });
 
   it("merges first, then pushes once from an up-to-date main, never from a branch", () => {
@@ -376,6 +457,158 @@ describe("the README's upgrade note for USE-168", () => {
     const body = sql.slice(sql.indexOf("as $$"), sql.lastIndexOf("$$;"));
     expect(body).toContain("USE-168");
     expect(text).toContain("prosrc like '%USE-168%'");
+  });
+});
+
+// USE-174's migration adds a column the app before it never names, so it
+// is merged first and pushed from main as well, never from a branch.
+describe("the README's upgrade note for USE-174", () => {
+  const heading = "### USE-174: Android users can be invited to the Play closed test, once you set its links";
+  const migration = PLAY_TEST_NOTICE;
+  const note = section(heading);
+  const text = note.join("\n");
+
+  it("names its own migration, USE-168's, the one before, and USE-189's, the next, which this checkout holds too", () => {
+    const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])];
+    expect(named).toEqual([migration, COUNTS_FIRST, IMPORT_CAP]);
+    expect(nextToEachOther(COUNTS_FIRST, migration)).toEqual([COUNTS_FIRST, migration]);
+    expect(nextToEachOther(migration, IMPORT_CAP)).toEqual([migration, IMPORT_CAP]);
+  });
+
+  it("says USE-168's migration may be listed before its own, that both can go in one push, and sends the owner to USE-168's check", () => {
+    expect(text).toContain(
+      `lists the migrations to apply: \`${migration}\`, with USE-168's \`${COUNTS_FIRST}\` before it if USE-168's note below isn't done yet. Both can go in this one push. Then answer yes, and if USE-168's was in the list, do step 3 of its note too.`,
+    );
+    expect(text).not.toContain("should list exactly one migration");
+  });
+
+  it("says USE-189's migration may be listed after its own, in the same push, and sends the owner to USE-189's check", () => {
+    expect(text).toContain(
+      `If USE-189's note above isn't done yet, its \`${IMPORT_CAP}\` is listed after this one: it can go in the same push too, and then do step 3 of USE-189's note as well.`,
+    );
+  });
+
+  it("merges first, then pushes once from an up-to-date main, never from a branch", () => {
+    expect(text).toContain("**Merge first, then push from `main`.**");
+    const lines = shellBlocks(note).flat();
+    expect(lines).toEqual(["git fetch origin && git switch main && git pull --ff-only && pnpm install", "pnpm exec supabase db push --remote"]);
+    expect(text).not.toMatch(/origin\/use-\d+/);
+  });
+
+  it("tells the owner to run nothing the CLI suggests when the checkout lacks a migration the hosted project has", () => {
+    expect(text).toContain("Remote migration versions not found in local migrations directory");
+    expect(text).toContain("run none of the commands it suggests");
+    expect(text).toContain("supabase migration repair");
+  });
+
+  it("checks the three grants the migration gives on its one column", () => {
+    const sql = readFileSync(path.join(root, "supabase", "migrations", migration), "utf8");
+    expect(sql).toMatch(/grant select \(play_test_notice_closed\), insert \(play_test_notice_closed\), update \(play_test_notice_closed\)\s+on public\.user_settings to authenticated;/);
+    expect(text).toContain("column_name = 'play_test_notice_closed' and grantee = 'authenticated'");
+    expect(text).toContain("gives `INSERT`, `SELECT` and `UPDATE`");
+  });
+});
+
+// USE-189's migration changes what an import may save, and the app before it
+// would answer the new refusal as a server error, so it is merged first and
+// pushed from main, never from a branch.
+describe("the README's upgrade note for USE-189", () => {
+  const heading = "### USE-189: an import leaves the day's last 10 new items for other saves";
+  const migration = IMPORT_CAP;
+  const note = section(heading);
+  const text = note.join("\n");
+
+  it("names its own migration, and USE-174's, the one before, which this checkout holds too", () => {
+    const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])];
+    expect(named).toEqual([migration, PLAY_TEST_NOTICE]);
+    expect(nextToEachOther(PLAY_TEST_NOTICE, migration)).toEqual([PLAY_TEST_NOTICE, migration]);
+  });
+
+  it("says USE-174's migration may be listed before its own, that both can go in one push, and sends the owner to USE-174's check", () => {
+    expect(text).toContain(
+      `lists the migrations to apply: \`${migration}\`, with USE-174's \`${PLAY_TEST_NOTICE}\` before it if USE-174's note below isn't done yet. Both can go in this one push. Then answer yes, and if USE-174's was in the list, do step 3 of its note too.`,
+    );
+    expect(text).not.toContain("should list exactly one migration");
+  });
+
+  it("merges first, then pushes once from an up-to-date main, never from a branch", () => {
+    expect(text).toContain("**Merge first, then push from `main`.**");
+    const lines = shellBlocks(note).flat();
+    expect(lines).toEqual(["git fetch origin && git switch main && git pull --ff-only && pnpm install", "pnpm exec supabase db push --remote"]);
+    expect(text).not.toMatch(/origin\/use-\d+/);
+  });
+
+  it("tells the owner to run nothing the CLI suggests when the checkout lacks a migration the hosted project has", () => {
+    expect(text).toContain("Remote migration versions not found in local migrations directory");
+    expect(text).toContain("run none of the commands it suggests");
+    expect(text).toContain("supabase migration repair");
+  });
+
+  it("checks it took with health check 46, whose queries read what the migration adds", () => {
+    const sql = readFileSync(path.join(root, "supabase", "migrations", migration), "utf8");
+    expect(sql).toContain("create function private.import_cap(p_items_per_day integer)");
+    expect(sql).toContain("using errcode = 'TI005'");
+    expect(text).toContain("run the two queries of health check 46");
+    const checks = readme.slice(readme.indexOf("### After deploying: health checks"), readme.indexOf("## Upgrade notes")).join("\n");
+    const check = checks.slice(checks.indexOf("\n46. "));
+    expect(check).toMatch(/^\n46\. \*\*An import leaves the day's last 10 for other saves\*\* \(USE-189/);
+    expect(check).toContain("select private.import_cap(l.items_per_day) as import_cap, l.items_per_day from private.account_limits() l;");
+    expect(check).toContain("select prosrc like '%TI005%' as cap_checked from pg_proc where oid = 'private.items_after_insert()'::regprocedure;");
+  });
+});
+
+// USE-47's migration changes nothing the app before it calls, so it is merged
+// first and pushed from main, as USE-168's is. Its file was renamed on 19 and
+// again on 20 December 2026 to go after the hosted project's newest: the note
+// must name the file this checkout holds, or the owner looks for one the push
+// never lists. USE-183's sorts just before it, and USE-183's note pushes that
+// one, with USE-189's, before USE-183 merges, so a push from main lists this
+// one alone, as USE-99's did after USE-166's. A migration sorted between the
+// two would be listed too: the test fails then, as it did when USE-189's and
+// USE-183's came between USE-174's and this one.
+describe("the README's upgrade note for USE-47", () => {
+  const heading = "### USE-47: daily encrypted backups to Backblaze B2";
+  const migration = "20261220100000_backups.sql";
+  const before = "20261219140000_count_images_before_reading.sql";
+  const note = section(heading);
+  const text = note.join("\n");
+
+  it("names only its own migration, which this checkout holds just after USE-183's", () => {
+    const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])];
+    expect(named).toEqual([migration]);
+    expect(nextToEachOther(before, migration)).toEqual([before, migration]);
+  });
+
+  it("says the push lists its own migration alone, and to answer no to any other", () => {
+    expect(text).toContain(`should list exactly one migration to apply, \`${migration}\`. Then answer yes.`);
+    expect(text).toContain("If it lists any other migration, answer no and tell the team.");
+  });
+
+  it("merges first, then pushes once from an up-to-date main, never from a branch", () => {
+    expect(text).toContain("**Merge first, then push from `main`.**");
+    const lines = shellBlocks(note).flat();
+    expect(lines).toEqual(["git fetch origin && git switch main && git pull --ff-only && pnpm install", "pnpm exec supabase db push --remote"]);
+    expect(text).not.toMatch(/origin\/use-\d+/);
+  });
+
+  it("tells the owner to run nothing the CLI suggests when the checkout lacks a migration the hosted project has", () => {
+    expect(text).toContain("Remote migration versions not found in local migrations directory");
+    expect(text).toContain("run none of the commands it suggests");
+    expect(text).toContain("supabase migration repair");
+  });
+
+  it("tells the owner to stop when the CLI would put the migration before the last one applied", () => {
+    expect(text).toContain("says a migration would be inserted before the last one applied");
+    expect(text).toContain("never add `--include-all`");
+  });
+
+  it("names the migration's own stop in its own words, and counts the functions it makes", () => {
+    const sql = readFileSync(path.join(root, "supabase", "migrations", migration), "utf8");
+    expect(text).toContain("`tuckaway_backup is a superuser or a replication role`");
+    expect(sql).toContain("raise exception 'tuckaway_backup is a superuser or a replication role: ");
+    const made = sql.match(/^create function backup\.\w+\(/gm) ?? [];
+    expect(made.length).toBeGreaterThan(0);
+    expect(text).toContain(`gives \`false\` and \`${made.length}\`.`);
   });
 });
 

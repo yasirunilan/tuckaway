@@ -1,0 +1,689 @@
+import { spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import path from "node:path";
+import type { Readable, Writable } from "node:stream";
+
+// The installed Google Chrome or Chromium, headless, driven over Chrome's own
+// debugging pipe (USE-167, decision 170), for two checks of the built app:
+// the page check (./page-policy.test.ts), and the share page's rule for a
+// form on another site (./share-gate.test.ts, USE-212). It loads a page,
+// waits until the app's scripts have run, and collects every content security
+// policy violation: as the page reports it (`securitypolicyviolation`) and as
+// Chrome lists it under Issues. For the share check it also opens a second
+// tab beside the first, makes a tab look like the installed app's window on
+// an Android phone, takes the service worker off the network, and records the
+// requests a page sends. No package stands between the tests and the browser:
+// this makes the few protocol calls that Playwright would make. It uses
+// Node's own modules and nothing from src/, so tests/chrome.test.ts checks the
+// lookup, the arguments and the app window's script without a browser.
+//
+// Chrome always gets a new, empty profile in a temporary folder, removed when
+// it closes: the default profile is the person's own, which may be signed in
+// to the live app. It is driven through the pipe alone, never a debugging
+// port, which any process on the computer could use. It is given only the
+// part of the environment it needs, and reaches no host but the app's and the
+// share check's other site, both on this computer.
+
+export const NO_CHROME =
+  'No Chrome for the page check. Install Google Chrome, or set CHROME_PATH to a Chrome or Chromium program (README, "Checks").';
+
+// Upper bounds, not measurements: a busy machine (USE-158) only waits longer.
+const CALL_MS = 15_000;
+const LOAD_MS = 20_000;
+const READY_MS = 15_000;
+const IDLE_MS = 10_000;
+const SETTLE_MS = 500;
+const CONTROL_MS = 300;
+const CLOSE_MS = 5_000;
+const POLL_MS = 100;
+// Chrome writes harmless noise to stderr. Only the end is kept, and only until it has started.
+const STDERR_KEPT = 2048;
+
+const BINDING = "__policyReport";
+// Added to every document before its own scripts run. A capturing listener on
+// window hears a violation whatever element or document it was sent to.
+const LISTENER = `addEventListener("securitypolicyviolation", (event) => {
+  globalThis.${BINDING}(JSON.stringify({ effectiveDirective: event.effectiveDirective, blockedURI: event.blockedURI, sourceFile: event.sourceFile, lineNumber: event.lineNumber, columnNumber: event.columnNumber }));
+}, true);`;
+// Next.js's bootstrap has run (it sets window.next), and React has taken over
+// the page (it marks each element it hydrates, the body among them).
+const READY = `Boolean(window.next?.version) && Object.keys(document.body ?? {}).some((key) => key.startsWith("__reactFiber$"))`;
+// The only events read; the rest (responses, frames, the console) are dropped.
+const KEPT = new Set(["Page.lifecycleEvent", "Runtime.bindingCalled", "Audits.issueAdded", "Runtime.exceptionThrown", "Network.requestWillBeSent"]);
+// How long a new tab, or the service worker's own target, may take to appear.
+const TARGET_MS = 10_000;
+
+/**
+ * A phone's Chrome, as the installed app's window on Android reports it. The
+ * app reads only that it says Android (`platformOf` in src/lib/share/install.ts).
+ */
+export const ANDROID_USER_AGENT = "Mozilla/5.0 (Linux; Android 17; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36";
+
+/**
+ * Added to every document of a tab that plays the installed app's window,
+ * before the page's own scripts run: `(display-mode: standalone)` matches, and
+ * every other query is the browser's own. Chrome 159 accepts `display-mode`
+ * in `Emulation.setEmulatedMedia` and ignores it, so `matchMedia` is wrapped.
+ */
+export const APP_WINDOW = `(() => {
+  const own = window.matchMedia.bind(window);
+  window.matchMedia = (query) => own(query === "(display-mode: standalone)" ? "all" : query);
+})();`;
+
+/** A request a page sent: its method and its full address. */
+export type SentRequest = { method: string; url: string };
+/** The fields of a document's navigation timing entry that the share page reads. */
+export type NavigationEntry = { type: string; redirectCount: number; name: string };
+
+// Removes the profile folder after a run that could not: vitest's watchdog
+// kills a test process with SIGKILL as soon as Ctrl-C ends the main one, so
+// nothing in the test process is sure to run then. Chrome exits by itself
+// once its pipe closes. This waits, in its own process group, for the test
+// process ($1) to go, then for Chrome and its helpers (each named with the
+// folder), kills any still there after 5 seconds, and removes the folder. It
+// stops as soon as the folder is gone, as after close(). It is given the
+// folder in its environment, not its arguments, so `pgrep -f tuckaway-chrome-`
+// finds Chrome alone. Before anything else it refuses, with status 2, any
+// folder but a new one of mkdtemp's straight under the temporary folder: an
+// empty or wider value would have `pkill -f` and `rm -rf` reach far more.
+// "chrome" is quoted in that check only so that this text, which is on the
+// reaper's command line, holds no `tuckaway-chrome-` for pgrep to find.
+const REAPER = `
+case "$TEMP_FOLDER" in /?*) ;; *) exit 2 ;; esac
+case "$PROFILE_FOLDER" in "$TEMP_FOLDER"/tuckaway-"chrome"-[[:alnum:]][[:alnum:]][[:alnum:]][[:alnum:]][[:alnum:]][[:alnum:]]) ;; *) exit 2 ;; esac
+while kill -0 "$1" 2>/dev/null; do [ -d "$PROFILE_FOLDER" ] || exit 0; sleep 1; done
+for _ in 1 2 3 4 5; do pgrep -f "$PROFILE_FOLDER" >/dev/null || break; sleep 1; done
+pkill -KILL -f "$PROFILE_FOLDER"
+sleep 1
+rm -rf "$PROFILE_FOLDER"`;
+
+const MAC_CHROME = "Google Chrome.app/Contents/MacOS/Google Chrome";
+
+/** Where Chrome is usually installed, in the order they are tried. */
+export function usualPlaces(platform: NodeJS.Platform, home: string): string[] {
+  if (platform === "darwin") return [path.join("/Applications", MAC_CHROME), path.join(home, "Applications", MAC_CHROME), "/Applications/Chromium.app/Contents/MacOS/Chromium"];
+  if (platform === "linux") return ["/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/chromium", "/usr/bin/chromium-browser"];
+  return [];
+}
+
+function isFile(file: string): boolean {
+  try {
+    return statSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The Chrome to run: CHROME_PATH when it is set, otherwise the first of the
+ * usual places that holds one. Throws, never skips, when there is none.
+ */
+export function findChrome(
+  env: Record<string, string | undefined> = process.env,
+  exists: (file: string) => boolean = isFile,
+  platform: NodeJS.Platform = process.platform,
+  home: string = homedir(),
+): string {
+  const chosen = env.CHROME_PATH;
+  if (chosen !== undefined && chosen.trim() !== "") {
+    if (!exists(chosen)) throw new Error(`CHROME_PATH is set to ${chosen}, which is not a file. Set it to a Chrome or Chromium program, or unset it to look in the usual places.`);
+    return chosen;
+  }
+  const found = usualPlaces(platform, home).find((place) => exists(place));
+  if (!found) throw new Error(NO_CHROME);
+  return found;
+}
+
+/**
+ * Chrome's arguments: headless, the debugging pipe and no port, and the new
+ * profile folder given, never another. --use-mock-keychain stops macOS from
+ * holding an unattended run at a Keychain prompt.
+ */
+export function chromeArguments(profileDir: string): string[] {
+  if (!path.isAbsolute(profileDir)) throw new Error("Chrome needs a new profile folder of its own, as an absolute path.");
+  return [
+    "--headless",
+    "--remote-debugging-pipe",
+    `--user-data-dir=${profileDir}`,
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--disable-extensions",
+    "--disable-background-networking",
+    "--disable-component-update",
+    "--disable-sync",
+    "--disable-default-apps",
+    "--disable-gpu",
+    "--mute-audio",
+    "--use-mock-keychain",
+    "--password-store=basic",
+    // Chrome calls Google for itself even with the flags above: the time, the
+    // accounts signed in, Safe Browsing's key, and autofill's queries, which
+    // carry hashes of the app's forms. Every host name but this computer's
+    // own fails to resolve, so none of it leaves the computer; the app is on
+    // 127.0.0.1, and the share check's other site on localhost. A tab sent to
+    // any other host would still have Chrome look up google.com, outside this
+    // rule, for its error page: the pages here never leave this computer.
+    "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost",
+    "--disable-features=AutofillServerCommunication",
+    "about:blank",
+  ];
+}
+
+// All that Chrome needs of the test process's environment: PATH, for Linux's
+// google-chrome, which is a shell script, and TMPDIR and the locale, so that
+// it runs as it otherwise would. The run's made-up content keys, and anything
+// else the person's shell exports, never reach the browser.
+const PASSED_ON = /^(PATH|TMPDIR|LANG|LC_[A-Z]+)$/;
+
+/**
+ * Chrome's whole environment: what it needs from `env`, and `home` as its
+ * HOME, a folder inside its profile, so that what Chrome keeps in a home
+ * (Linux's certificate store, for one) goes with the profile and never lands
+ * in the person's own.
+ */
+export function chromeEnvironment(home: string, env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  if (!path.isAbsolute(home)) throw new Error("Chrome needs a home folder of its own, as an absolute path.");
+  const passed = Object.entries(env).filter(([name, value]) => PASSED_ON.test(name) && value !== undefined);
+  // NODE_ENV only because the project's types require it of every environment.
+  return { ...Object.fromEntries(passed), HOME: home, NODE_ENV: env.NODE_ENV };
+}
+
+/** How the reaper is started for `profile`: the shell, its arguments, and its whole environment. */
+export function reaperCommand(profile: string, watched: number, temp: string, env: NodeJS.ProcessEnv = process.env) {
+  return {
+    file: "/bin/sh",
+    args: ["-c", REAPER, "tuckaway-reaper", String(watched)],
+    // Only what the shell needs, so none of the run's keys reach it; NODE_ENV because the project's types require it.
+    env: { PATH: env.PATH, NODE_ENV: env.NODE_ENV, PROFILE_FOLDER: profile, TEMP_FOLDER: temp },
+  };
+}
+
+/** A violation as the page reported it, in its `securitypolicyviolation` event. Lines and columns count from 1. */
+export type PolicyEvent = { effectiveDirective: string; blockedURI: string; sourceFile: string; lineNumber: number; columnNumber: number };
+/** A violation as Chrome listed it under Issues, with its line and column counted from 1, as in the event. */
+export type PolicyIssue = { type: string; directive: string; blockedURL: string; sourceFile: string; lineNumber: number; columnNumber: number };
+/** What a page reported since a navigation or a control began. `exceptions` are its uncaught errors, given as context. */
+export type PageReport = { events: PolicyEvent[]; issues: PolicyIssue[]; exceptions: string[] };
+
+const where = (file: string, line: number, column: number) => (file ? `${file}:${line}:${column}` : "no file");
+
+/** One line for a failure message, such as `script-src refused eval at http://127.0.0.1:…/chunks/x.js:1:4407`. */
+export function describeEvent(event: PolicyEvent): string {
+  return `${event.effectiveDirective} refused ${event.blockedURI || "something unnamed"} at ${where(event.sourceFile, event.lineNumber, event.columnNumber)}`;
+}
+
+/** One line for a failure message, such as `kEvalViolation (script-src) at http://127.0.0.1:…/chunks/x.js:1:4407`. */
+export function describeIssue(issue: PolicyIssue): string {
+  const blocked = issue.blockedURL ? ` for ${issue.blockedURL}` : "";
+  return `${issue.type} (${issue.directive})${blocked} at ${where(issue.sourceFile, issue.lineNumber, issue.columnNumber)}`;
+}
+
+type Message = { id?: number; method?: string; sessionId?: string; params?: Record<string, unknown>; result?: unknown; error?: { message?: unknown } };
+/** What `Target.getTargets` says of a tab or a worker. */
+type TargetInfo = { targetId: string; type: string; browserContextId?: string };
+type Pending = { method: string; resolve: (result: unknown) => void; reject: (error: Error) => void; timer: NodeJS.Timeout };
+type Waiter = { match: (message: Message) => boolean; resolve: (message: Message) => void; reject: (error: Error) => void; timer: NodeJS.Timeout };
+
+const text = (value: unknown) => (typeof value === "string" ? value : "");
+const count = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : 0);
+const record = (value: unknown): Record<string, unknown> => (typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {});
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** The protocol over the pipe: one JSON text a message, each ended by a NUL byte. */
+function connect(toChrome: Writable, fromChrome: Readable) {
+  const events: Message[] = [];
+  const calls = new Map<number, Pending>();
+  const waiters = new Set<Waiter>();
+  let nextId = 1;
+  let ended: Error | null = null;
+
+  function receive(message: Message) {
+    if (message.id !== undefined) {
+      const pending = calls.get(message.id);
+      if (!pending) return;
+      calls.delete(message.id);
+      clearTimeout(pending.timer);
+      // Chrome's own words only: a call's parameters, a cookie among them, are never repeated.
+      if (message.error) pending.reject(new Error(`Chrome refused ${pending.method}: ${text(message.error.message) || "no reason given"}`));
+      else pending.resolve(message.result ?? {});
+      return;
+    }
+    if (!message.method || !KEPT.has(message.method)) return;
+    events.push(message);
+    for (const waiter of [...waiters]) {
+      if (!waiter.match(message)) continue;
+      waiters.delete(waiter);
+      clearTimeout(waiter.timer);
+      waiter.resolve(message);
+    }
+  }
+
+  let held = Buffer.alloc(0);
+  fromChrome.on("data", (chunk: Buffer) => {
+    held = Buffer.concat([held, chunk]);
+    for (let end = held.indexOf(0); end !== -1; end = held.indexOf(0)) {
+      const message = held.subarray(0, end).toString("utf8");
+      held = held.subarray(end + 1);
+      receive(JSON.parse(message) as Message);
+    }
+  });
+
+  /** Every call waiting, and every wait, fails with `error`, and so does every later one. */
+  function end(error: Error) {
+    ended ??= error;
+    for (const pending of calls.values()) {
+      clearTimeout(pending.timer);
+      pending.reject(ended);
+    }
+    calls.clear();
+    for (const waiter of waiters) {
+      clearTimeout(waiter.timer);
+      waiter.reject(ended);
+    }
+    waiters.clear();
+  }
+  fromChrome.on("error", (error) => end(new Error(`Chrome's pipe failed: ${error.message}`)));
+  fromChrome.on("end", () => end(new Error("Chrome closed its pipe.")));
+  // Writing after Chrome has gone fails here; the calls waiting fail through `end`.
+  toChrome.on("error", (error) => end(new Error(`Chrome's pipe failed: ${error.message}`)));
+
+  function call<T>(method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<T> {
+    if (ended) return Promise.reject(ended);
+    const id = nextId++;
+    return new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        calls.delete(id);
+        reject(new Error(`Chrome did not answer ${method} within ${CALL_MS / 1000} seconds.`));
+      }, CALL_MS);
+      calls.set(id, { method, resolve: resolve as (result: unknown) => void, reject, timer });
+      toChrome.write(`${JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) })}\0`);
+    });
+  }
+
+  /** The first event from `since` on that matches, whether it has come already or comes within `ms`. */
+  function waitFor(what: string, match: (message: Message) => boolean, since: number, ms: number): Promise<Message> {
+    const seen = events.slice(since).find(match);
+    if (seen) return Promise.resolve(seen);
+    if (ended) return Promise.reject(ended);
+    return new Promise<Message>((resolve, reject) => {
+      const waiter: Waiter = {
+        match,
+        resolve,
+        reject,
+        timer: setTimeout(() => {
+          waiters.delete(waiter);
+          reject(new Error(`Chrome gave no ${what} within ${ms / 1000} seconds.`));
+        }, ms),
+      };
+      waiters.add(waiter);
+    });
+  }
+
+  return { events, call, waitFor, end };
+}
+
+/**
+ * One tab. `newTab` gives it a browsing context of its own, with its own
+ * cookie jar; `besideIt` and `opened` give tabs that share that context.
+ */
+export type ChromeTab = {
+  /** Sets each cookie as the app sets its session cookie, for `base`, without showing any of them. */
+  setCookies: (base: string, cookies: Iterable<readonly [string, string]>) => Promise<void>;
+  /**
+   * Loads `url` and returns what the page reported, once Next.js's bootstrap
+   * has run, React has taken over the page, `until` (an expression) holds
+   * when given, and the page's requests have settled.
+   */
+  open: (url: string, options?: { until?: string }) => Promise<PageReport & { pathname: string }>;
+  /** Hands the page's timer a string, which the page's policy must refuse, and returns whether it ran and what was reported. */
+  refuseStringTimer: () => Promise<PageReport & { ran: boolean }>;
+  /** Loads `url`, which need not be the app's, and waits until `until` (an expression) holds. */
+  load: (url: string, until: string) => Promise<void>;
+  /** Evaluates `expression` in the page as if just after a tap, so that it may open a tab; returns its value, awaited. */
+  run: (expression: string) => Promise<unknown>;
+  /** Waits until `expression` holds in the page, whatever loads meanwhile. */
+  waitFor: (expression: string, what: string) => Promise<void>;
+  /** The document's navigation timing entry, as the share page reads it, or null when it has none. */
+  navigation: () => Promise<NavigationEntry | null>;
+  /** Every request the tab's pages have sent since the tab was made, oldest first. */
+  requests: () => SentRequest[];
+  /** From the next page load on: an Android phone's user agent, and the installed app's window (`APP_WINDOW`). */
+  actAsAndroidApp: () => Promise<void>;
+  /** A new tab in this tab's browsing context: the same cookies, storage and service worker, as a second tab is in one browser. */
+  besideIt: () => Promise<ChromeTab>;
+  /** Puts this tab in front, as the one a person is using. A page in a tab behind it is hidden, and the share page draws nothing while hidden. */
+  bringToFront: () => Promise<void>;
+  /** The tab that a page in this tab's browsing context opened, such as for a form with `target="_blank"`, once it appears. */
+  opened: () => Promise<ChromeTab>;
+  /**
+   * Takes the service worker of this tab's browsing context off the network,
+   * or puts it back: its own requests then fail as on a phone with no
+   * signal, while the pages' loads, which it answers, still reach it. Starts
+   * the worker first, from the page, which must be the app's.
+   */
+  setWorkerOffline: (offline: boolean) => Promise<void>;
+  /**
+   * Sends one DevTools protocol command to this tab, for what the methods
+   * above don't cover. The Play listing's screenshots use it for the phone's
+   * screen size and the pictures themselves (scripts/play-listing/, USE-215).
+   */
+  send: <T>(method: string, params?: Record<string, unknown>) => Promise<T>;
+};
+
+export type Chrome = {
+  /** Chrome's product and version, such as `Chrome/159.0.8154.112`. */
+  version: string;
+  newTab: () => Promise<ChromeTab>;
+  /** Closes Chrome, kills it if it has not gone within 5 seconds, and removes its profile folder. */
+  close: () => Promise<void>;
+};
+
+/** Starts Chrome headless with a new empty profile, and waits until it answers. */
+export async function launchChrome(): Promise<Chrome> {
+  const program = findChrome();
+  // Resolved, so the profile's path begins with exactly what the reaper is told is the temporary folder.
+  const temp = path.resolve(tmpdir());
+  const profile = mkdtempSync(path.join(temp, "tuckaway-chrome-"));
+  const home = path.join(profile, "home");
+  mkdirSync(home);
+  const child = spawn(program, chromeArguments(profile), { env: chromeEnvironment(home), stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"] });
+  let stderrTail = "";
+  const keepStderr = (chunk: Buffer) => {
+    stderrTail = (stderrTail + chunk.toString("utf8")).slice(-STDERR_KEPT);
+  };
+  child.stderr?.on("data", keepStderr);
+
+  const pipe = connect(child.stdio[3] as Writable, child.stdio[4] as Readable);
+  const exited = new Promise<void>((resolve) => {
+    child.once("exit", (code, signal) => {
+      pipe.end(new Error(`Chrome exited (${signal ?? `code ${code}`}).`));
+      resolve();
+    });
+    // A program that cannot be started may never send "exit".
+    child.once("error", (error) => {
+      pipe.end(new Error(`Chrome could not be started from ${program}: ${error.message}`));
+      resolve();
+    });
+  });
+  const running = () => child.exitCode === null && child.signalCode === null && child.pid !== undefined;
+  const exitedWithin = async (ms: number) => {
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<boolean>((resolve) => (timer = setTimeout(() => resolve(false), ms)));
+    const done = await Promise.race([exited.then(() => true), late]);
+    clearTimeout(timer);
+    return done;
+  };
+  const removeProfile = () => rmSync(profile, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  const watch = reaperCommand(profile, process.pid, temp);
+  const reaper = spawn(watch.file, watch.args, { detached: true, stdio: "ignore", env: watch.env });
+  // Without it, close() still removes the folder after a run that ends normally.
+  reaper.once("error", () => {});
+  reaper.unref();
+
+  // A run that ends without close() leaves no Chrome holding memory. What
+  // this cannot remove, the reaper above does.
+  const killNow = () => {
+    if (running()) child.kill("SIGKILL");
+    try {
+      removeProfile();
+    } catch {
+      // The process is ending; nothing can be reported now.
+    }
+  };
+  process.on("exit", killNow);
+
+  let closing: Promise<void> | undefined;
+  const close = () => {
+    closing ??= (async () => {
+      if (running()) {
+        // Chrome may exit before it answers.
+        pipe.call("Browser.close").catch(() => {});
+        if (!(await exitedWithin(CLOSE_MS))) {
+          child.kill("SIGKILL");
+          await exitedWithin(CLOSE_MS);
+        }
+      }
+      process.off("exit", killNow);
+      removeProfile();
+    })();
+    return closing;
+  };
+
+  let version: string;
+  try {
+    version = text((await pipe.call<{ product?: unknown }>("Browser.getVersion")).product);
+  } catch (error) {
+    await close();
+    const said = stderrTail.trim() ? `\nThe end of what Chrome wrote to stderr:\n${stderrTail}` : "";
+    throw new Error(`Chrome did not start from ${program}: ${(error as Error).message}${said}`);
+  }
+  // Started: stderr is read from here on only so that Chrome never waits on a full pipe.
+  child.stderr?.off("data", keepStderr);
+  child.stderr?.resume();
+  stderrTail = "";
+
+  // Every tab this run has attached to, so that a tab a page opens is told apart from them.
+  const attached = new Set<string>();
+
+  /** The targets Chrome has now: tabs, and service workers while they run. */
+  async function targets(): Promise<TargetInfo[]> {
+    const { targetInfos } = await pipe.call<{ targetInfos?: TargetInfo[] }>("Target.getTargets");
+    return targetInfos ?? [];
+  }
+
+  /** The first target that `match` finds, once Chrome has it. */
+  async function targetWhen(what: string, match: (target: TargetInfo) => boolean): Promise<TargetInfo> {
+    const deadline = Date.now() + TARGET_MS;
+    for (;;) {
+      const found = (await targets()).find(match);
+      if (found) return found;
+      if (Date.now() > deadline) throw new Error(`Chrome had no ${what} within ${TARGET_MS / 1000} seconds.`);
+      await sleep(POLL_MS);
+    }
+  }
+
+  async function newTab(): Promise<ChromeTab> {
+    const { browserContextId } = await pipe.call<{ browserContextId: string }>("Target.createBrowserContext");
+    return tabIn(browserContextId);
+  }
+
+  async function tabIn(browserContextId: string): Promise<ChromeTab> {
+    const { targetId } = await pipe.call<{ targetId: string }>("Target.createTarget", { url: "about:blank", browserContextId });
+    return attach(targetId, browserContextId);
+  }
+
+  async function attach(targetId: string, browserContextId: string): Promise<ChromeTab> {
+    attached.add(targetId);
+    const { sessionId } = await pipe.call<{ sessionId: string }>("Target.attachToTarget", { targetId, flatten: true });
+    const attachedAt = pipe.events.length;
+    const send = <T>(method: string, params: Record<string, unknown> = {}) => pipe.call<T>(method, params, sessionId);
+    for (const domain of ["Page", "Runtime", "Audits", "Network"]) await send(`${domain}.enable`);
+    await send("Page.setLifecycleEventsEnabled", { enabled: true });
+    await send("Runtime.addBinding", { name: BINDING });
+    await send("Page.addScriptToEvaluateOnNewDocument", { source: LISTENER });
+    // The service worker's own session, while it is kept off the network: closing it would put the worker back on.
+    let worker: { targetId: string; sessionId: string } | null = null;
+
+    /** The expression's value, awaited when it is a promise. `userGesture`: as if just after a tap, which opening a tab needs. */
+    async function evaluate(expression: string, userGesture = false): Promise<unknown> {
+      const reply = await send<{ result?: { value?: unknown }; exceptionDetails?: { text?: unknown; exception?: { description?: unknown } } }>("Runtime.evaluate", {
+        expression,
+        returnByValue: true,
+        awaitPromise: true,
+        userGesture,
+      });
+      if (reply.exceptionDetails) {
+        const said = text(reply.exceptionDetails.exception?.description) || text(reply.exceptionDetails.text);
+        throw new Error(`The page threw while Chrome evaluated ${expression}: ${said.split("\n")[0]}`);
+      }
+      return reply.result?.value;
+    }
+
+    function reportsSince(since: number): PageReport {
+      const mine = pipe.events.slice(since).filter((message) => message.sessionId === sessionId);
+      const events = mine
+        .filter((message) => message.method === "Runtime.bindingCalled" && message.params?.name === BINDING)
+        .map((message): PolicyEvent => {
+          // What the page sent is data: anything but the expected object is still a report, never dropped.
+          let sent: Record<string, unknown>;
+          try {
+            sent = record(JSON.parse(text(message.params?.payload)));
+          } catch {
+            sent = { effectiveDirective: "an unreadable report" };
+          }
+          return { effectiveDirective: text(sent.effectiveDirective), blockedURI: text(sent.blockedURI), sourceFile: text(sent.sourceFile), lineNumber: count(sent.lineNumber), columnNumber: count(sent.columnNumber) };
+        });
+      const issues = mine
+        .map((message) => record(message.method === "Audits.issueAdded" ? message.params?.issue : undefined))
+        .filter((issue) => issue.code === "ContentSecurityPolicyIssue")
+        .map((issue): PolicyIssue => {
+          const details = record(record(issue.details).contentSecurityPolicyIssueDetails);
+          const source = record(details.sourceCodeLocation);
+          const file = text(source.url);
+          // Chrome counts these from 0; the event counts from 1.
+          return {
+            type: text(details.contentSecurityPolicyViolationType),
+            directive: text(details.violatedDirective),
+            blockedURL: text(details.blockedURL),
+            sourceFile: file,
+            lineNumber: file ? count(source.lineNumber) + 1 : 0,
+            columnNumber: file ? count(source.columnNumber) + 1 : 0,
+          };
+        });
+      const exceptions = mine
+        .filter((message) => message.method === "Runtime.exceptionThrown")
+        .map((message) => {
+          const details = record(message.params?.exceptionDetails);
+          const said = text(record(details.exception).description) || text(details.text);
+          return said.split("\n")[0].slice(0, 200);
+        });
+      return { events, issues, exceptions };
+    }
+
+    /** Polls `expression` until it is true, for up to `ms`. */
+    async function until(expression: string, ms: number, what: string, since: number) {
+      const deadline = Date.now() + ms;
+      for (;;) {
+        // Evaluating can fail while a document is replaced; the deadline decides.
+        if ((await evaluate(expression).catch(() => false)) === true) return;
+        if (Date.now() > deadline) {
+          const reports = reportsSince(since);
+          const said = [...reports.events.map(describeEvent), ...reports.issues.map(describeIssue), ...reports.exceptions].join("\n  ");
+          throw new Error(`${what} within ${ms / 1000} seconds.${said ? `\nWhat the page reported:\n  ${said}` : ""}`);
+        }
+        await sleep(POLL_MS);
+      }
+    }
+
+    /** Starts loading `url` and waits for its load event; returns where its events start and a matcher for them. */
+    async function navigate(url: string) {
+      const since = pipe.events.length;
+      const navigation = await send<{ frameId: string; loaderId?: string; errorText?: string }>("Page.navigate", { url });
+      if (navigation.errorText) throw new Error(`Chrome could not load ${url}: ${navigation.errorText}`);
+      if (!navigation.loaderId) throw new Error(`Chrome loaded ${url} without a new document.`);
+      // This navigation's own events: an earlier document's would end the wait too early.
+      const ofThisLoad = (name: string) => (message: Message) =>
+        message.sessionId === sessionId &&
+        message.method === "Page.lifecycleEvent" &&
+        message.params?.frameId === navigation.frameId &&
+        message.params?.loaderId === navigation.loaderId &&
+        message.params?.name === name;
+      await pipe.waitFor(`load event for ${url}`, ofThisLoad("load"), since, LOAD_MS);
+      return { since, ofThisLoad };
+    }
+
+    return {
+      send,
+
+      async setCookies(base, cookies) {
+        for (const [name, value] of cookies) {
+          const reply = await send<{ success?: boolean }>("Network.setCookie", { name, value, url: `${base}/`, path: "/", secure: true, httpOnly: true, sameSite: "Lax" });
+          if (reply.success === false) throw new Error(`Chrome refused the cookie named ${name}.`);
+        }
+      },
+
+      async open(url, options = {}) {
+        const { since, ofThisLoad } = await navigate(url);
+        await until(READY, READY_MS, `${url} did not run Next.js's bootstrap and get hydrated by React`, since);
+        if (options.until) await until(options.until, READY_MS, `${url} did not reach ${options.until}`, since);
+        // Network idle is a bound on the wait, not a condition of the page.
+        await pipe.waitFor(`network idle for ${url}`, ofThisLoad("networkIdle"), since, IDLE_MS).catch(() => {});
+        await sleep(SETTLE_MS);
+        return { pathname: text(await evaluate("location.pathname")), ...reportsSince(since) };
+      },
+
+      async refuseStringTimer() {
+        const since = pipe.events.length;
+        // Code that Chrome runs for the test is not held to the page's policy;
+        // the string it hands to the page's timer is.
+        await evaluate(`setTimeout("window.__policyControlRan = true", 0)`);
+        await sleep(CONTROL_MS);
+        return { ran: (await evaluate("window.__policyControlRan === true")) === true, ...reportsSince(since) };
+      },
+
+      async load(url, condition) {
+        const { since } = await navigate(url);
+        await until(condition, LOAD_MS, `${url} did not reach ${condition}`, since);
+      },
+
+      run: (expression) => evaluate(expression, true),
+
+      async waitFor(expression, what) {
+        await until(expression, LOAD_MS, what, pipe.events.length);
+      },
+
+      async navigation() {
+        const value = await evaluate(`(() => {
+          const entry = performance.getEntriesByType("navigation")[0];
+          return entry ? { type: entry.type, redirectCount: entry.redirectCount, name: entry.name } : null;
+        })()`);
+        if (typeof value !== "object" || value === null) return null;
+        const entry = record(value);
+        return { type: text(entry.type), redirectCount: count(entry.redirectCount), name: text(entry.name) };
+      },
+
+      requests() {
+        return pipe.events
+          .slice(attachedAt)
+          .filter((message) => message.sessionId === sessionId && message.method === "Network.requestWillBeSent")
+          .map((message) => {
+            const request = record(message.params?.request);
+            return { method: text(request.method), url: text(request.url) };
+          });
+      },
+
+      async actAsAndroidApp() {
+        await send("Emulation.setUserAgentOverride", { userAgent: ANDROID_USER_AGENT });
+        await send("Page.addScriptToEvaluateOnNewDocument", { source: APP_WINDOW });
+      },
+
+      besideIt: () => tabIn(browserContextId),
+
+      async bringToFront() {
+        await send("Page.bringToFront");
+      },
+
+      async opened() {
+        // The one tab in this context that the test did not make. Not told by its opener: a form or link with
+        // target="_blank" opens it without one.
+        const tab = await targetWhen("tab opened from this one", (target) => target.type === "page" && target.browserContextId === browserContextId && !attached.has(target.targetId));
+        return attach(tab.targetId, browserContextId);
+      },
+
+      async setWorkerOffline(offline) {
+        // A worker that has stopped has no target. A message from the page starts it; the app's worker ignores it.
+        await evaluate(`navigator.serviceWorker.getRegistrations().then((all) => { for (const one of all) one.active?.postMessage(null); return all.length; })`);
+        const running = await targetWhen("running service worker", (target) => target.type === "service_worker" && target.browserContextId === browserContextId);
+        if (worker?.targetId !== running.targetId) {
+          const { sessionId: workerSession } = await pipe.call<{ sessionId: string }>("Target.attachToTarget", { targetId: running.targetId, flatten: true });
+          await pipe.call("Network.enable", {}, workerSession);
+          worker = { targetId: running.targetId, sessionId: workerSession };
+        }
+        await pipe.call("Network.emulateNetworkConditions", { offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1 }, worker.sessionId);
+      },
+    };
+  }
+
+  return { version, newTab, close };
+}

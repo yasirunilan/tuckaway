@@ -32,7 +32,12 @@ const RETRYABLE = new Set(["40P01", "40001"]);
 
 type Claims = Record<string, unknown> & { sub: string; session_id: string; amr: unknown };
 
+// Accounts given a made-up backup record. Their rows outlive the accounts by
+// design, so they are forgotten here, as the next backup run would.
+const recorded = new Set<string>();
+
 afterAll(async () => {
+  if (recorded.size > 0) await sql`delete from private.backup_objects where user_id = any (${[...recorded]}::uuid[])`;
   await Promise.all([sql.end(), other.end(), third.end()]);
 });
 
@@ -66,14 +71,24 @@ async function deleteWithRetry(conn: postgres.Sql, claims: Claims): Promise<stri
 }
 
 /**
- * The one table whose rows of an account are kept after its deletion, by the
- * owner's decision of 16 December 2026 (USE-104, decision 138): one row per
- * sign-in email sent, with the account's id, a time, a kind and whether it
- * had signed in, no address and no content, kept 40 days so that deleting
- * accounts gives nothing back to new accounts' share of the emails. Checked
- * on its own below, so it is still known to hold rows and to keep them.
+ * The two tables whose rows of an account are kept after its deletion, each
+ * checked on its own below, so it is still known to hold rows and to keep them:
+ *
+ * - private.sign_in_emails, by the owner's decision of 16 December 2026
+ *   (USE-104, decision 138): one row per sign-in email sent, with the
+ *   account's id, a time, a kind and whether it had signed in, no address
+ *   and no content, kept 40 days so that deleting accounts gives nothing back
+ *   to new accounts' share of the emails.
+ * - private.backup_objects (USE-47, decision 156, threat 248): the backup's
+ *   record of the account's objects in the bucket, names, hashes, sizes and
+ *   times, no content. It has no foreign key to the account on purpose: the
+ *   next backup run, within a day, hides those names in the bucket, which
+ *   starts B2's 30-day removal, and only then forgets the rows
+ *   (tests/db/backup.test.ts).
  */
-const KEPT_AFTER_DELETION = "private.sign_in_emails";
+const SIGN_IN_EMAILS = "private.sign_in_emails";
+const BACKUP_OBJECTS = "private.backup_objects";
+const KEPT_AFTER_DELETION = [SIGN_IN_EMAILS, BACKUP_OBJECTS];
 
 /** Every table in auth, public and private with a `user_id` column, from the catalog, so a new one is covered: all but KEPT_AFTER_DELETION. */
 async function userTables(): Promise<string[]> {
@@ -86,14 +101,34 @@ async function userTables(): Promise<string[]> {
        and n.nspname in ('auth', 'public', 'private')
      order by 1`;
   const names = rows.map((row) => row.name as string);
-  if (!names.includes(KEPT_AFTER_DELETION)) throw new Error(`${KEPT_AFTER_DELETION} is gone: take it out of this file`);
-  return names.filter((name) => name !== KEPT_AFTER_DELETION);
+  for (const kept of KEPT_AFTER_DELETION) if (!names.includes(kept)) throw new Error(`${kept} is gone: take it out of this file`);
+  return names.filter((name) => !KEPT_AFTER_DELETION.includes(name));
 }
 
 /** The account's sign-in email rows (USE-104), which its deletion keeps. */
 async function sentEmailsOf(id: string): Promise<number> {
-  const [row] = await sql.unsafe(`select count(*)::int as n from ${KEPT_AFTER_DELETION} t where t.user_id = $1`, [id]);
+  const [row] = await sql.unsafe(`select count(*)::int as n from ${SIGN_IN_EMAILS} t where t.user_id = $1`, [id]);
   return row.n as number;
+}
+
+/** The account's rows in the backup's record (USE-47), which its deletion keeps until the next run. */
+async function backupRowsOf(id: string): Promise<unknown[]> {
+  const [row] = await sql.unsafe(`select coalesce(jsonb_agg(to_jsonb(t) order by t.name), '[]'::jsonb) as rows from ${BACKUP_OBJECTS} t where t.user_id = $1`, [id]);
+  return row.rows as unknown[];
+}
+
+/** A made-up record of the account's object in the backup, as a run writes it through the service role. */
+async function recordBackup(id: string): Promise<void> {
+  const hex = () => createHash("sha256").update(randomUUID()).digest("hex");
+  const name = `o/${createHash("sha256").update(randomUUID()).digest("hex").slice(0, 52).replace(/[0189]/g, "a")}`;
+  const { error } = await admin.rpc("backup_record", {
+    p_user_id: id,
+    p_put: [{ kind: "account", item_id: null, name, fingerprint: hex(), content_sha256: hex(), version_id: `4_z${randomUUID()}`, size: "1234" }],
+    p_forget: [],
+    p_checked: true,
+  });
+  if (error) throw new Error(`backup_record: ${error.code}`);
+  recorded.add(id);
 }
 
 /** Every row of one account, in every such table, and its auth.users row. */
@@ -137,7 +172,8 @@ async function fullAccount(name: string): Promise<Full> {
   const [{ email }] = await sql`select email from auth.users where id = ${user.id}`;
   await sql`insert into public.items (user_id, kind, user_note_sealed, skip_ai) values (${user.id}, 'note', ${SEALED}, false)`;
   await sql`insert into public.usage (user_id, day, captures) values (${user.id}, (now() at time zone 'utc')::date - 1, 3) on conflict do nothing`;
-  await sql`insert into public.user_settings (user_id, skip_ai_by_default) values (${user.id}, false) on conflict (user_id) do nothing`;
+  // The Play test invitation closed (USE-174): the record goes with the row.
+  await sql`insert into public.user_settings (user_id, skip_ai_by_default, play_test_notice_closed) values (${user.id}, false, true) on conflict (user_id) do nothing`;
   await sql`insert into public.imports (user_id, skip_ai) values (${user.id}, false)`;
   await sql`insert into public.item_deletions (user_id, item_id) values (${user.id}, ${randomUUID()})`;
   await sql`insert into public.queue_served (user_id, last_served_at) values (${user.id}, now()) on conflict (user_id) do nothing`;
@@ -149,6 +185,7 @@ async function fullAccount(name: string): Promise<Full> {
   if (taken.error) throw new Error(`take_request: ${taken.error.message}`);
   const tokenHash = createHash("sha256").update(randomUUID()).digest("hex");
   await sql`insert into public.capture_tokens (user_id, token_hash, label) values (${user.id}, ${tokenHash}, 'delete test')`;
+  await recordBackup(user.id);
   await parkQueuedJobs(user);
   return { ...user, email, tokenHash };
 }
@@ -172,6 +209,10 @@ describe("deleting an account leaves every other account as it was", () => {
 
   async function deletesAlone(deleter: Full, keeper: Full) {
     const kept = await rowsOf(keeper.id);
+    const keptBackup = await backupRowsOf(keeper.id);
+    const deleterBackup = await backupRowsOf(deleter.id);
+    expect(keptBackup.length).toBeGreaterThan(0);
+    expect(deleterBackup.length).toBeGreaterThan(0);
     const keptAudit = await auditEntriesOf(keeper.id, keeper.email);
     const keptFile = await admin.storage.from("items").download(keeper.filePath);
     if (keptFile.error) throw new Error("download");
@@ -179,6 +220,8 @@ describe("deleting an account leaves every other account as it was", () => {
     const before = await leftOf(deleter.id);
     for (const table of await userTables()) {
       if (["auth.mfa_factors", "auth.mfa_recovery_code_sets", "auth.oauth_authorizations", "auth.oauth_consents", "auth.one_time_tokens", "auth.scim_users", "auth.webauthn_challenges", "auth.webauthn_credentials"].includes(table)) continue;
+      // The review account (USE-110) can't delete itself, so no account here is it. Its deletion by the owner takes the mark with it (tests/db/review-account.test.ts).
+      if (table === "private.review_account") continue;
       expect(before[table], table).toBeGreaterThan(0);
       expect((kept[table] as unknown[]).length, table).toBeGreaterThan(0);
     }
@@ -195,6 +238,9 @@ describe("deleting an account leaves every other account as it was", () => {
     expect(await auditEntriesOf(deleter.id, deleter.email)).toBe(0);
     // The sign-in emails' count is kept, the code just used included (decision 138).
     expect(await sentEmailsOf(deleter.id)).toBeGreaterThan(0);
+    // The backup's record is kept as it was, for the next run to hide its names (decision 156).
+    expect(await backupRowsOf(deleter.id)).toEqual(deleterBackup);
+    expect(await backupRowsOf(keeper.id)).toEqual(keptBackup);
     expect(await rowsOf(keeper.id)).toEqual(kept);
     expect(await auditEntriesOf(keeper.id, keeper.email)).toBe(keptAudit);
     const after = await admin.storage.from("items").download(keeper.filePath);
@@ -740,12 +786,23 @@ const imageUnits = (units: number, sent: number) => async (tx: postgres.Transact
   return `allowed:${row.allowed}`;
 };
 
+/** The racer's picture of 1 MiB as storage records it, planted by counted(): 4 image units. */
+const RACER_FILE = { size: 1_048_576, eTag: '"5d41402abc4b2a76b9719d911017c592"', mimetype: "application/octet-stream" };
+
+/** The image route's file count since USE-183 (take_image_file), for the racer's picture: 3 more rate units, then 4 sent. */
+const imageFile = async (tx: postgres.TransactionSql, r: Counted) => {
+  const [row] = await tx`select outcome from public.take_image_file(${r.imageItemId}::uuid, null, ${NO_LIMIT}, ${NO_LIMIT})`;
+  return row.outcome === "allowed" ? "allowed:true" : `outcome:${row.outcome}`;
+};
+
 /** Each call split between its two writes, where a deletion can come in. */
 const COUNTS_CALLS: CountsCall[] = [
   // The steps of QA's deadlock.mjs: the route's first call, then its second for a file of up to 256 KiB.
   { name: "take_image_units (1, 0) then (0, 1)", asAccount: true, first: imageUnits(1, 0), second: imageUnits(0, 1) },
   // The route's second call for a file over 256 KiB.
   { name: "take_image_units (1, 0) then (1, 2)", asAccount: true, first: imageUnits(1, 0), second: imageUnits(1, 2) },
+  // The route's two calls since USE-183: its first count, then the file's own count, for a file over 256 KiB.
+  { name: "take_image_units (1, 0) then take_image_file (a file over 256 KiB)", asAccount: true, first: imageUnits(1, 0), second: imageFile },
   {
     name: "take_image_units (1, 0) then take_image_request (1)",
     asAccount: true,
@@ -881,6 +938,11 @@ describe("a deletion and the account's request counts (USE-168, threat 92)", () 
   afterAll(async () => {
     // A control round whose deletion was the side aborted leaves its account.
     for (const id of made) await deleteAccount(id);
+    // An account's deletion leaves its files to the sweep: the planted records go here.
+    await sql.begin(async (tx) => {
+      await tx`select set_config('storage.allow_delete_query', 'true', true)`;
+      await tx`delete from storage.objects where bucket_id = 'items' and split_part(name, '/', 1) = any(${made})`;
+    });
   });
 
   /**
@@ -890,11 +952,14 @@ describe("a deletion and the account's request counts (USE-168, threat 92)", () 
    * nothing; and the race's token capture would make the account's capture
    * row, the one cycle through these rows that threat 92 leaves (an account's
    * first counted capture), so the race could fail by chance. Its token has
-   * never been used, so a capture writes it.
+   * never been used, so a capture writes it. Its picture has storage's record
+   * of a 1 MiB file, with no file behind it, so the file's count lets it in
+   * (USE-183).
    */
   async function counted(): Promise<Counted> {
     const r = await racer();
     made.push(r.id);
+    await sql`insert into storage.objects (bucket_id, name, metadata) values ('items', ${`${r.id}/${r.imageItemId}.png`}, ${sql.json(RACER_FILE)})`;
     await sql.begin(async (tx) => {
       await tx`select set_config('request.jwt.claims', ${JSON.stringify(r.claims)}, true)`;
       await tx`set local role authenticated`;
@@ -942,18 +1007,20 @@ describe("a deletion and the account's request counts (USE-168, threat 92)", () 
 
   it("a deletion, three picture counts and a token capture of the account at the same moment, 25 times: always `deleted`, and never a deadlock", async () => {
     const seen: Record<string, number> = {};
+    // Two of the route's file counts since USE-183, and the second call of the app before it.
+    const calls: ((tx: postgres.TransactionSql, r: Counted) => Promise<string>)[] = [imageFile, imageUnits(1, 2), imageFile];
     for (let round = 0; round < ROUNDS; round += 1) {
       const r = await counted();
       const pictures = async () => {
         const answers: string[] = [];
-        for (let i = 0; i < 3; i += 1) {
+        for (const call of calls) {
           answers.push(
             await outcome(
               other.begin(async (tx) => {
                 await tx`set local lock_timeout = '20s'`;
                 await tx`select set_config('request.jwt.claims', ${JSON.stringify(r.claims)}, true)`;
                 await tx`set local role authenticated`;
-                return imageUnits(1, 2)(tx);
+                return call(tx, r);
               }),
             ),
           );
@@ -981,8 +1048,8 @@ describe("a deletion and the account's request counts (USE-168, threat 92)", () 
       for (const answer of [...counts, capture]) tally(seen, answer);
       expect(await leftOf(r.id)).toEqual({});
     }
-    // A call that came after the deletion fails its foreign key or finds no token; none deadlocks.
-    expect(Object.keys(seen).filter((key) => !/^(allowed:true|found|none|error:23503)$/.test(key))).toEqual([]);
+    // A call that came after the deletion fails its foreign key, or finds no token or no picture; none deadlocks.
+    expect(Object.keys(seen).filter((key) => !/^(allowed:true|found|none|outcome:missing|error:23503)$/.test(key))).toEqual([]);
   }, 120_000);
 
   it("keeps its owner's rights and its pinned search path", async () => {
@@ -1005,11 +1072,33 @@ describe("a deletion and the account's request counts (USE-168, threat 92)", () 
       "private.count_request",
       "private.count_request_units",
       "public.count_file_read",
-      "public.count_small_image_sent",
+      // USE-110: its count first, after reads that lock nothing, then the store on the mark's row (below).
+      "public.review_sign_in",
+      "public.take_image_file",
       "public.take_image_request",
       "public.take_image_units",
       "public.take_request",
+      // USE-115: its reads lock nothing; its first lock is the account's image row, made if there is none.
+      "public.take_small_image_file",
       "public.verify_capture_token",
     ]);
+  });
+
+  // USE-110: the review sign-in's first lock is the account's request_counts
+  // row, taken by its count after reads that lock nothing. Its one other lock
+  // and write is the store, on the mark's row, which a deletion takes only
+  // with the account, after the counts (tests/db/review-account.test.ts races
+  // the two).
+  it("lets review_sign_in write its count first, then the store on the mark's row, and nothing else", async () => {
+    const [row] = await sql`select prosrc as body from pg_proc where oid = 'public.review_sign_in(text)'::regprocedure`;
+    const body = (row.body as string).replace(/--[^\n]*/g, "");
+    expect(body.match(/\bprivate\.count_request\s*\(/g)).toHaveLength(1);
+    expect(body.match(/\bfor\s+(update|no\s+key\s+update|share|key\s+share)\b/gi)).toEqual(["for update"]);
+    expect(body.match(/\b(insert\s+into|update|delete\s+from|merge\s+into)\s+[a-z_.]+/gi)).toEqual(["update private.review_account"]);
+    const count = body.search(/\bprivate\.count_request\s*\(/);
+    const lock = body.search(/\bfrom\s+private\.review_account\s+r\s+where\s+r\.user_id\s*=\s*v_user\s+for\s+update\b/i);
+    expect(lock).toBeGreaterThan(count);
+    expect(body.search(/\bupdate\s+private\.review_account\b/)).toBeGreaterThan(lock);
+    expect(body).not.toMatch(/\bprivate\.(count_request_units|count_image_sent)\b/);
   });
 });

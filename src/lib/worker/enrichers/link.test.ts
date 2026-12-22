@@ -247,12 +247,12 @@ describe("the link enricher, a page that cannot be fetched", () => {
     ["https://site.test:8443/", "port_not_allowed", false],
     ["https://user:pass@site.test/", "credentials_not_allowed", false],
     ["ftp://site.test/file", "scheme_not_allowed", false],
-    ["https://site.test/gone", "http_status", false],
-    ["https://site.test/forbidden", "http_status", false],
+    ["https://site.test/gone", "http_not_found", false],
+    ["https://site.test/forbidden", "http_refused", false],
     ["https://site.test/file.pdf", "unsupported_content_type", false],
     ["https://site.test/badcert", "tls_failed", false],
-    ["https://site.test/broken", "http_status", true],
-    ["https://site.test/busy", "http_status", true],
+    ["https://site.test/broken", "http_unavailable", true],
+    ["https://site.test/busy", "http_unavailable", true],
     ["https://site.test/reset", "connection_failed", true],
     ["https://nowhere.test/", "dns_failed", true],
   ])("%s fails as %s (retry: %s)", async (url, code, retryable) => {
@@ -264,6 +264,20 @@ describe("the link enricher, a page that cannot be fetched", () => {
     expect(Object.keys(error)).toEqual(expect.not.arrayContaining(["cause", "url"]));
   });
 
+  // The fetcher keeps the status for its own tests; the enricher passes on
+  // only the fixed reason and the flag (USE-207, threat 30).
+  it.each([
+    ["https://site.test/gone", "404"],
+    ["https://site.test/forbidden", "403"],
+    ["https://site.test/broken", "500"],
+    ["https://site.test/busy", "429"],
+  ])("passes no status number on for %s", async (url, status) => {
+    const web = createFakeWeb(PAGES, { dns: DNS });
+    const error = await failure(createLinkEnricher(web.fetchPage)(link(url), live()));
+    expect(Object.keys(error)).not.toContain("httpStatus");
+    expect(JSON.stringify({ ...error, message: error.message })).not.toContain(status);
+  });
+
   it.each(["http://127.0.0.1/admin", "http://169.254.169.254/latest/meta-data/", "https://rebind.test/"])(
     "sends no request at all to the refused address %s",
     async (url) => {
@@ -273,11 +287,11 @@ describe("the link enricher, a page that cannot be fetched", () => {
     },
   );
 
-  it("reports the fetcher's own deadline as a timeout that is worth another try", async () => {
+  it("reports the fetcher's own deadline as page_timeout, worth another try, apart from the job's own timeout", async () => {
     const web = createFakeWeb({ "https://slow.test/": { hang: true } }, { limits: { totalTimeoutMs: 40 } });
     const started = Date.now();
     const error = await failure(createLinkEnricher(web.fetchPage)(link("https://slow.test/"), live()));
-    expect({ code: error.code, retryable: error.retryable }).toEqual({ code: "timeout", retryable: true });
+    expect({ code: error.code, retryable: error.retryable }).toEqual({ code: "page_timeout", retryable: true });
     expect(Date.now() - started).toBeLessThan(2000);
   });
 
@@ -444,6 +458,23 @@ describe("a link job through the worker", () => {
     const { queue, completed, failures } = oneLinkJob("http://10.0.0.1/");
     expect(await run(queue, ai, web.fetchPage)).toMatchObject({ claimed: 1, failed: 1, retried: 0 });
     expect(failures).toEqual([{ code: "blocked_address", retryable: false, aiInputTokens: 0, aiOutputTokens: 0, embeddingTokens: 0 }]);
+    expect(completed).toEqual([]);
+    expect(described).toBe(0);
+  });
+
+  // USE-207: a site that said no fails at its first attempt; a busy one goes
+  // back to the queue. Neither reaches the model, and neither carries a number.
+  it.each([
+    [403, "http_refused", { failed: 1, retried: 0 }, false],
+    [503, "http_unavailable", { failed: 0, retried: 1 }, true],
+  ] as const)("records status %i as %s at the first attempt", async (status, code, counts, retryable) => {
+    const web = createFakeWeb({ "https://site.test/": { status } });
+    let described = 0;
+    const ai: AiAdapter = { describe: async () => (described++, { status: "invalid", model: "m", inputTokens: 0, outputTokens: 0 }), embed: async () => null };
+    const { queue, completed, failures } = oneLinkJob("https://site.test/");
+    expect(await run(queue, ai, web.fetchPage)).toMatchObject({ claimed: 1, ...counts });
+    expect(failures).toEqual([{ code, retryable, aiInputTokens: 0, aiOutputTokens: 0, embeddingTokens: 0 }]);
+    expect(JSON.stringify(failures)).not.toContain(String(status));
     expect(completed).toEqual([]);
     expect(described).toBe(0);
   });

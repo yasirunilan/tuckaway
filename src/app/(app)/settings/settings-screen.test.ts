@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { SecondStepStatus } from "@/lib/auth/second-step-state";
 import type { PolicyLinks } from "@/lib/auth/sign-up-settings";
+import { REVIEW_ACCOUNT_LINE } from "@/lib/account/delete-state";
 import type { MyLimits } from "@/lib/limits/limits";
 import { INITIAL_SAVE_STATE } from "@/lib/save/state";
 import { initialSkipAiSection, skipAiReducer, type SkipAiAction, type SkipAiSection } from "@/lib/settings/screen";
@@ -11,7 +12,9 @@ import { initialTokenScreen, tokenScreenReducer, type Sheet, type TokenScreenAct
 import type { TokenSummary } from "@/lib/tokens/types";
 
 import { SaveProvider } from "../save-provider";
-import { SettingsLoading, SettingsScreen } from "./settings-screen";
+import { REVIEW_AUTHENTICATOR_LINE } from "./second-step";
+import { REVIEW_TOKENS_LINE, SettingsLoading, SettingsScreen } from "./settings-screen";
+import { REVIEW_TOKENS_TEXT } from "./token-sheet";
 
 // The settings page as the browser is first sent it, in every state of the
 // design. Each state is a value (src/lib/tokens/screen.ts), so it is drawn
@@ -39,7 +42,7 @@ const NEVER = token(2, { label: "iPad", createdAt: "2026-11-28T09:00:00Z" });
 const REVOKED = token(3, { label: "Old phone", createdAt: "2026-11-01T09:00:00Z", lastUsedAt: "2026-11-30T09:00:00Z", revokedAt: "2026-12-01T09:00:00Z" });
 
 // What `my_limits()` says for an account part of the way to both limits (USE-102).
-const LIMITS: MyLimits = { items: 312, itemsMax: 500, itemsToday: 12, itemsPerDay: 50, filesBytes: null, filesBytesMax: null, resetsAt: "2026-12-06T00:00:00.000Z" };
+const LIMITS: MyLimits = { items: 312, itemsMax: 500, itemsToday: 12, itemsPerDay: 50, importCap: 40, filesBytes: null, filesBytesMax: null, resetsAt: "2026-12-06T00:00:00.000Z" };
 
 type Everywhere = { open: boolean; busy?: boolean; problem?: "offline" | "server_error" | "signed_out" };
 
@@ -55,6 +58,7 @@ function render(
     secondStep?: SecondStepStatus | null;
     limits?: MyLimits | null;
     policyLinks?: PolicyLinks;
+    reviewAccount?: boolean;
   } = {},
 ): string {
   const shared = { ...INITIAL_SAVE_STATE, stale: options.stale ?? false };
@@ -74,6 +78,7 @@ function render(
     everywhereState: options.everywhere,
     importOnDevice: options.importOnDevice,
     policyLinks: options.policyLinks,
+    reviewAccount: options.reviewAccount,
   };
   return withoutFormScript(renderToStaticMarkup(createElement(SaveProvider, { initial: shared }, createElement(SettingsScreen, props))));
 }
@@ -261,6 +266,17 @@ describe("the create sheet", () => {
     expect(html).toContain(`<div role="alert" class="mb-3 empty:hidden"><p class="flex items-start gap-2 text-label text-danger">`);
     expect(html).toContain(text);
     expect(html).not.toContain('aria-invalid="true"');
+  });
+
+  // USE-110: for a sheet opened anyway on the shared review account. Drawn as
+  // information, with no other try offered, as the add sheet's item limit is.
+  it("review_account: the reason above the button, as an alert, and never as an error", () => {
+    const html = render(withSheet([], sheet({ label: "phone", error: "review_account" })));
+    expect(html).toMatch(new RegExp(`<div role="alert" class="mb-3 empty:hidden"><p class="flex items-start gap-2 text-label text-foreground"><svg[^>]*aria-hidden="true"[\\s\\S]*?</svg><span class="min-w-0 wrap-break-word">${escaped(REVIEW_TOKENS_TEXT)}</span></p></div>`));
+    const sheetHtml = html.slice(html.indexOf('<dialog aria-labelledby="token-sheet-heading"'));
+    expect(sheetHtml).not.toContain("text-danger");
+    expect(sheetHtml).not.toMatch(/try again/i);
+    expect(sheetHtml).toContain(">Create token</button>");
   });
 
   it("signed out: the message and Sign in again above the button", () => {
@@ -613,6 +629,83 @@ describe("delete account", () => {
 
   it("is gone with everything else when the tab is out of date", () => {
     expect(render(initialTokenScreen([USED]), { stale: true })).not.toContain("/delete-account");
+  });
+});
+
+// USE-110: the shared review account sees a line, drawn as the token limit
+// line is, in place of each control the database refuses it (docs/DESIGN.md
+// "Review account", section 2): no id, no focus and not a live region.
+describe("the shared review account", () => {
+  const review = (state = initialTokenScreen([])) => render(state, { reviewAccount: true });
+  const literal = (text: string) => escaped(text).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const line = (text: string, classes = '[^"]*') => new RegExp(`<p class="flex items-start gap-2 text-body-sm ${classes}"><svg[^>]*aria-hidden="true"[\\s\\S]*?</svg><span>${literal(text)}</span></p>`);
+  const at = (html: string, text: string) => html.indexOf(escaped(text));
+
+  it("has the tokens line 16px below the intro, in place of Create a token, and no empty text asking it to create one", () => {
+    const html = review();
+    expect(html).toMatch(line(REVIEW_TOKENS_LINE, "mt-4"));
+    expect(at(html, REVIEW_TOKENS_LINE)).toBeGreaterThan(html.indexOf("Items saved with a token count"));
+    expect(html).not.toContain("Create a token");
+    expect(html).not.toContain("No tokens yet.");
+    expect(html).not.toContain('id="token-limit"');
+  });
+
+  it("has the line in place of the limit line too, and still lists the tokens it has below it", () => {
+    const ten = Array.from({ length: 10 }, (_, n) => token(n + 10));
+    const html = review(initialTokenScreen([...ten, REVOKED]));
+    expect(html).toMatch(line(REVIEW_TOKENS_LINE, "mt-4"));
+    expect(html).not.toContain('id="token-limit"');
+    expect(html.indexOf("device 10")).toBeGreaterThan(at(html, REVIEW_TOKENS_LINE));
+    expect(html).toContain("Old phone");
+  });
+
+  it("keeps the line in place of the button when the tokens couldn't be read, with the error and Try again below it", () => {
+    const html = review(initialTokenScreen(null));
+    expect(html).toMatch(line(REVIEW_TOKENS_LINE, "mt-4"));
+    expect(html.indexOf("Couldn&#x27;t load your tokens.")).toBeGreaterThan(at(html, REVIEW_TOKENS_LINE));
+    expect(html).not.toContain("Create a token");
+  });
+
+  it("has the authenticator line 16px below the off paragraph, in place of Turn on", () => {
+    const html = review();
+    expect(html).toMatch(line(REVIEW_AUTHENTICATOR_LINE, "mt-4"));
+    expect(at(html, REVIEW_AUTHENTICATOR_LINE)).toBeGreaterThan(html.indexOf("When it&#x27;s on, signing in also asks"));
+    expect(html).not.toContain("Turn on<span");
+    expect(html).not.toContain('id="second-step-opener"');
+  });
+
+  it("has the delete line 32px below Sign out everywhere, last on the page, in place of the paragraph and the link", () => {
+    const html = review();
+    expect(html).toMatch(line(REVIEW_ACCOUNT_LINE, "mt-8 px-4 md:px-0"));
+    expect(at(html, REVIEW_ACCOUNT_LINE)).toBeGreaterThan(html.lastIndexOf("Sign out everywhere"));
+    expect(html).not.toContain("/delete-account");
+    expect(html).not.toContain("Delete your account and everything in it.");
+  });
+
+  it("uses the owner's approved words, never names Google or Play, and never says them aloud", () => {
+    expect(REVIEW_TOKENS_LINE).toBe("Capture tokens are turned off for this shared review account. With any other account, you can create them here.");
+    expect(REVIEW_AUTHENTICATOR_LINE).toBe("The authenticator app can't be turned on for this shared review account. With any other account, you can turn it on here.");
+    expect(REVIEW_ACCOUNT_LINE).toBe("This shared review account can't be deleted. With any other account, you can delete it here.");
+    expect(REVIEW_TOKENS_TEXT).toBe("Couldn't create the token: capture tokens are turned off for this shared review account.");
+    for (const text of [REVIEW_TOKENS_LINE, REVIEW_AUTHENTICATOR_LINE, REVIEW_ACCOUNT_LINE, REVIEW_TOKENS_TEXT]) expect(text).not.toMatch(/google|play/i);
+    const html = review();
+    expect(spoken(html)).not.toContain("review account");
+    // Nothing takes focus or is announced.
+    expect(html).not.toMatch(/<p[^>]*(tabindex|role|aria-live)[^>]*>(?:<svg[\s\S]*?<\/svg>)?<span>[^<]*shared review account/);
+  });
+
+  it("keeps sign-in's other controls: Sign out and Sign out everywhere", () => {
+    const html = review();
+    expect(html).toContain("Sign out everywhere");
+    expect(html).toMatch(/>Sign out<\/button>/);
+  });
+
+  it("is not drawn for any other account: every control is there", () => {
+    const html = render(initialTokenScreen([]));
+    for (const text of [REVIEW_TOKENS_LINE, REVIEW_AUTHENTICATOR_LINE, REVIEW_ACCOUNT_LINE]) expect(html).not.toContain(escaped(text));
+    expect(html).toContain("Create a token</button>");
+    expect(html).toContain('id="second-step-opener"');
+    expect(html).toContain('href="/delete-account"');
   });
 });
 

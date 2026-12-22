@@ -16,9 +16,10 @@
 --   * image_sent_room: the bytes left under that ceiling
 --   * count_image_sent: an original's units count within that room
 --   * capacity_served: every account's share of the egress estimate
---   * data_budget_used, check_capacity, capacity_keep_departed and its
---     trigger: count those bytes too
---   * count_small_image_sent: the image route's count of one small copy sent
+--   * data_budget_used, check_capacity, count_backup_read,
+--     capacity_keep_departed and its trigger: count those bytes too
+--   * take_small_image_file: the image route's count of one small copy, from
+--     storage's own record of it, before it is read
 --
 -- The browser makes the small copy, at most 400 pixels on its longest side
 -- and 60 KiB (decision 164); POST /api/items/<id>/small-image checks it,
@@ -31,7 +32,10 @@
 -- length, not 256 KiB, in the account's allowance and the egress estimate
 -- (decision 166), within the account's ceiling for the UTC day, which it
 -- shares in bytes with the originals' units, so calling its count straight
--- never stops an original being counted (decision 166's addendum).
+-- never stops an original being counted (decision 166's addendum). It is
+-- counted before storage is asked for it, from storage's own record of it,
+-- as an original is since USE-183 (decision 173): a revalidation is answered
+-- there at no cost, and the read asks for no more than the bytes counted.
 --
 -- Rule 1: no new table. small_file_path is a column of items, which already
 -- has its non-null user_id and row-level security; the new columns of
@@ -650,7 +654,7 @@ $$;
 revoke all on function private.data_budget_used(uuid, date) from public, anon, authenticated, service_role;
 
 -- ---------------------------------------------------------------------------
--- check_capacity: as in 20261218100000_sign_in_emails_sweep.sql, with the
+-- check_capacity: as in 20261221200000_sign_in_emails_bounded.sql, with the
 -- image route's share made by capacity_served, so the small copies' real
 -- bytes are in the egress estimate
 -- ---------------------------------------------------------------------------
@@ -684,15 +688,16 @@ begin
     raise exception 'check_capacity: invalid arguments' using errcode = '22023';
   end if;
 
-  -- USE-99: sign-in email records older than 40 days.
+  -- USE-99: sign-in email records older than 40 days. USE-203: the rows
+  -- are chosen once, in an array, so no plan can choose more than 1,000.
   begin
     delete from private.sign_in_emails
-     where ctid in (select e.ctid
-                      from private.sign_in_emails e
-                     where e.sent_at < pg_catalog.now() - interval '40 days'
-                     order by e.sent_at
-                     limit 1000
-                       for update skip locked);
+     where ctid = any (array(select e.ctid
+                               from private.sign_in_emails e
+                              where e.sent_at < pg_catalog.now() - interval '40 days'
+                              order by e.sent_at
+                              limit 1000
+                                for update skip locked));
   exception when others then
     null;
   end;
@@ -746,6 +751,46 @@ $$;
 -- create or replace keeps the grants; stated again so this file alone shows them.
 revoke all on function public.check_capacity(integer, bigint, bigint, bigint, integer) from public, anon, authenticated, service_role;
 grant execute on function public.check_capacity(integer, bigint, bigint, bigint, integer) to service_role;
+
+-- ---------------------------------------------------------------------------
+-- count_backup_read: as in 20261220100000_backups.sql, with the image
+-- route's share made by capacity_served, as check_capacity's is, so the
+-- backup job's wait at 90% of the free egress (threat 143) sees the small
+-- copies' real bytes too
+-- ---------------------------------------------------------------------------
+create or replace function public.count_backup_read(p_user_id uuid, p_bytes bigint)
+returns bigint
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_cycle   date;
+  v_served  numeric;
+  v_counted numeric;
+begin
+  if p_user_id is null then
+    raise exception 'count_backup_read needs an account' using errcode = '42501';
+  end if;
+  if p_bytes is null or p_bytes < 0 or p_bytes > 10000000000 then
+    raise exception 'bytes must be from 0 to 10000000000' using errcode = '22023';
+  end if;
+
+  perform private.capacity_add_counted(p_bytes, null);
+
+  v_cycle := private.capacity_count_start((pg_catalog.now() at time zone 'utc')::date);
+  if v_cycle is null then
+    raise exception 'count_backup_read: no capacity row' using errcode = 'P0002';
+  end if;
+  -- USE-115: the units of originals sent, and the small copies' real bytes.
+  v_served := private.capacity_served(v_cycle);
+  select case when c.counted_cycle_start >= v_cycle then c.counted_cycle_bytes else 0 end::numeric into v_counted
+    from private.capacity c where c.id;
+  return least(v_served + coalesce(v_counted, 0), 9000000000000000000)::bigint;
+end
+$$;
+revoke all on function public.count_backup_read(uuid, bigint) from public, anon, authenticated, service_role;
+grant execute on function public.count_backup_read(uuid, bigint) to service_role;
 
 -- ---------------------------------------------------------------------------
 -- capacity_keep_departed: as in 20261216170000_capacity.sql, and a deleted
@@ -855,27 +900,61 @@ $$;
 revoke all on function private.count_image_sent(uuid, integer) from public, anon, authenticated, service_role;
 
 -- ---------------------------------------------------------------------------
--- count_small_image_sent: count one small copy the image route sent
+-- take_small_image_file: count one of the caller's own small copies before
+-- it is read
 --
--- For auth.uid() only. `p_bytes` is the small copy's stored, sealed length,
--- 30 to 61,469; the route counts it after its first count let the request
--- in and before it takes a byte of the file. It adds to month_sent_bytes as
--- many of those bytes as fit under the account's ceiling for the UTC day,
--- which it shares with count_image_sent in bytes (image_sent_room), and
--- nothing once the day's 104,857,600 are used. So each byte of the ceiling
--- it uses is a byte counted, and a signed-in person who calls it straight
--- can never stop a picture being counted: QA found that taking one of the
--- day's 400 sent units for each call let 400 calls of 30 bytes do so
--- (PR #161). What such a person can add is what take_image_units already
--- lets them. The rate was counted by the route's first count. It never
--- refuses: the file has already been read.
+-- As take_image_file (20261219140000_count_images_before_reading.sql,
+-- USE-183, decision 173) does for an original, for the item's small copy:
+-- for auth.uid() only, and only the one name derived for the caller's own
+-- image item that the item records as its small copy, from storage's own
+-- record of that file, before storage is asked for it. `outcome` is one of:
+--   missing       no such image item of the caller's, it records no small
+--                 copy under its one derived name, or storage holds no file
+--                 there; nothing counted
+--   unusable      storage records a size outside 30 to 61,469 bytes, the
+--                 lengths attach_small_image accepts; nothing counted
+--   not_modified  `p_if_none_match` names the stored copy's ETag: nothing
+--                 counted, and storage need not be asked; `etag` is the
+--                 stored one
+--   data_budget   the account is at its image allowance, with
+--                 `budget_resets_at` and `retry_after_seconds`; nothing sent
+--   allowed       the copy's stored length counted as sent; `file_bytes` and
+--                 `etag` are storage's record of it, and the read may ask for
+--                 no more than `file_bytes`
+-- There are no limits to pass and no slow_down: a small copy is one unit of
+-- 256 KiB at most, which the route's first count (take_image_units(1, 0))
+-- took already (decision 166).
 --
--- Its first lock is the account's image row, made if there is none (decision
--- 171): never the capacity row, so a picture request never waits for
--- check_capacity.
+-- The count is the copy's stored length, never a number the caller gives,
+-- added to month_sent_bytes as far as it fits under the account's ceiling
+-- for the UTC day, which it shares with count_image_sent in bytes
+-- (image_sent_room), and nothing once the day's 104,857,600 are used. So
+-- each byte of the ceiling it uses is a byte counted, and a signed-in person
+-- who calls it straight can never stop a picture being counted: QA found
+-- that taking one of the day's 400 sent units for each small copy let 400
+-- calls of 30 bytes do so (PR #161). What such a person can add is what
+-- take_image_units already lets them (decision 166's addendum).
+--
+-- The ETags are compared as take_image_file compares them, without a W/ and
+-- without quotes, and only after the ownership checks, so a tag tells
+-- nothing about another account's copy.
+--
+-- Lock order (decision 171, threat 92): the reads of public.items and
+-- storage.objects are plain reads. The first and only row lock is the
+-- account's own image row of private.request_counts, made if there is none;
+-- the allowance is read and the copy counted under it. It never writes the
+-- shared capacity row, so a picture request never waits for check_capacity.
 -- ---------------------------------------------------------------------------
-create function public.count_small_image_sent(p_bytes integer)
-returns void
+create function public.take_small_image_file(
+  p_item_id       uuid,
+  p_if_none_match text,
+  out outcome             text,
+  out retry_after_seconds integer,
+  out budget_resets_at    timestamptz,
+  out file_bytes          integer,
+  out etag                text
+)
+returns record
 language plpgsql
 security definer
 set search_path = ''
@@ -884,19 +963,59 @@ declare
   v_user     uuid := auth.uid();
   v_today    date := (pg_catalog.now() at time zone 'utc')::date;
   v_cycle    date;
+  v_path     text;
+  v_bytes    bigint;
+  v_tag      text;
+  v_asked    text;
+  v_reached  timestamptz;
   v_sent_day date;
   v_sent     integer;
   v_small    integer;
   v_counted  integer;
 begin
   if v_user is null then
-    raise exception 'count_small_image_sent needs a signed-in account' using errcode = '42501';
+    raise exception 'take_small_image_file needs a signed-in account' using errcode = '42501';
   end if;
-  if p_bytes is null or p_bytes < 30 or p_bytes > 61469 then
-    raise exception 'bytes must be from 30 to 61469' using errcode = '22023';
-  end if;
-  v_cycle := coalesce(private.capacity_count_start(v_today), private.capacity_cycle_start(v_today, 1::smallint));
 
+  -- 1. The caller's own picture, the one name derived for its small copy, and
+  --    storage's own record of that file. Plain reads, before the row lock
+  --    below: no lock on either table. The original's name is never read.
+  select i.small_file_path into v_path
+    from public.items i
+   where i.id = p_item_id and i.user_id = v_user and i.kind = 'image' and i.file_path is not null;
+  if v_path is null
+     or v_path not in (v_user::text || '/' || p_item_id::text || '.small.jpg',
+                       v_user::text || '/' || p_item_id::text || '.small.webp') then
+    outcome := 'missing';
+    return;
+  end if;
+  select private.object_bytes(o.metadata), o.metadata ->> 'eTag' into v_bytes, v_tag
+    from storage.objects o
+   where o.bucket_id = 'items' and o.name = v_path;
+  if not found then
+    outcome := 'missing';
+    return;
+  end if;
+  if v_bytes is null or v_bytes < 30 or v_bytes > 61469 then
+    outcome := 'unusable';
+    return;
+  end if;
+
+  -- 2. The browser's copy is this file: nothing is counted, and storage is
+  --    not asked.
+  if v_tag is not null and p_if_none_match is not null and pg_catalog.char_length(p_if_none_match) <= 256 then
+    v_asked := pg_catalog.btrim(pg_catalog.regexp_replace(p_if_none_match, '^W/', ''), '"');
+    if v_asked <> '' and v_asked = pg_catalog.btrim(pg_catalog.regexp_replace(v_tag, '^W/', ''), '"') then
+      outcome := 'not_modified';
+      etag := v_tag;
+      return;
+    end if;
+  end if;
+
+  -- 3. The account's own row first, made if there is none (decision 171);
+  --    everything below runs under it, so the allowance is read and the copy
+  --    counted one at a time.
+  v_cycle := coalesce(private.capacity_count_start(v_today), private.capacity_cycle_start(v_today, 1::smallint));
   insert into private.request_counts (user_id, kind, minute_start, minute_count, day, day_count, month_start, month_units, month_read_bytes)
   values (v_user, 'image', pg_catalog.now(), 0, v_today, 0, v_cycle, 0, 0)
   on conflict (user_id, kind) do nothing;
@@ -906,23 +1025,38 @@ begin
    where r.user_id = v_user and r.kind = 'image'
      for update;
   if not found then
+    outcome := 'missing';
     return;
   end if;
 
-  v_counted := least(p_bytes::bigint, private.image_sent_room(v_sent_day, v_sent, v_small))::integer;
-  if v_counted = 0 then
+  -- 4. The allowance, read under the row's lock: refused with nothing read.
+  v_reached := private.data_budget_reached(v_user);
+  if v_reached is not null then
+    outcome := 'data_budget';
+    budget_resets_at := v_reached;
+    retry_after_seconds := greatest(1, pg_catalog.ceil(extract(epoch from (v_reached - pg_catalog.now())))::integer);
     return;
   end if;
 
-  update private.request_counts c set
-    sent_day             = v_today,
-    sent_day_units       = case when c.sent_day = v_today then c.sent_day_units else 0 end,
-    sent_day_small_bytes = (case when c.sent_day = v_today then c.sent_day_small_bytes else 0 end) + v_counted,
-    month_sent_start     = greatest(coalesce(c.month_sent_start, v_cycle), v_cycle),
-    month_sent_bytes     = case when c.month_sent_start is null or c.month_sent_start < v_cycle then v_counted
-                                else least(c.month_sent_bytes::numeric + v_counted, 9000000000000000)::bigint end
-   where c.user_id = v_user and c.kind = 'image';
-end
+  -- 5. The copy's stored length as sent, before the read: as much of it as
+  --    fits under the day's ceiling.
+  v_counted := least(v_bytes, private.image_sent_room(v_sent_day, v_sent, v_small))::integer;
+  if v_counted > 0 then
+    update private.request_counts c set
+      sent_day             = v_today,
+      sent_day_units       = case when c.sent_day = v_today then c.sent_day_units else 0 end,
+      sent_day_small_bytes = (case when c.sent_day = v_today then c.sent_day_small_bytes else 0 end) + v_counted,
+      month_sent_start     = greatest(coalesce(c.month_sent_start, v_cycle), v_cycle),
+      month_sent_bytes     = case when c.month_sent_start is null or c.month_sent_start < v_cycle then v_counted
+                                  else least(c.month_sent_bytes::numeric + v_counted, 9000000000000000)::bigint end
+     where c.user_id = v_user and c.kind = 'image';
+  end if;
+
+  outcome := 'allowed';
+  retry_after_seconds := 0;
+  file_bytes := v_bytes::integer;
+  etag := v_tag;
+end;
 $$;
-revoke all on function public.count_small_image_sent(integer) from public, anon, authenticated, service_role;
-grant execute on function public.count_small_image_sent(integer) to authenticated;
+revoke all on function public.take_small_image_file(uuid, text) from public, anon, authenticated, service_role;
+grant execute on function public.take_small_image_file(uuid, text) to authenticated;

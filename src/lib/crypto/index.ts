@@ -37,6 +37,7 @@ export {
   type SealedHex,
   type TextField,
 } from "./content";
+export { proveBackupSnapshot } from "./backup-proof";
 export { EnvelopeError } from "./envelope";
 export { AccountKeyError, ContentKeyError, type AccountKeyCode, type ContentKeyCode } from "./errors";
 export { CONTENT_FIELDS, type ContentField, type SearchField } from "./fields";

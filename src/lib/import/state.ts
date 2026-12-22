@@ -3,7 +3,7 @@
 // again. Pure functions only; the driver (run.ts) does the work and the
 // screen draws what is here. Wording is in docs/DESIGN.md, "Screenshot import".
 
-import type { ImportStop, LimitRefusal } from "@/lib/limits/limits";
+import type { ImportDay, ImportStop, LimitRefusal } from "@/lib/limits/limits";
 
 /** Why a file could not be imported. `rejected` is a refusal that the same request would get again. */
 export type FailReason = "unsupported_type" | "too_large" | "failed" | "server" | "refused" | "rejected";
@@ -82,6 +82,14 @@ export type Batch = {
   waiting: number;
   /** The limit that holds the `held` files back, named when the files sent before them are done. */
   plannedStop: LimitRefusal | null;
+  /**
+   * Today's room for imports as the page planned with it when this visit
+   * started (USE-189), for the words at the end: the cap's numbers, and
+   * whether the import was planned to use exactly what imports had left.
+   * Null when the page had no limits to plan with, or nothing of the day is
+   * kept from imports. The device's record does not keep it.
+   */
+  day: ImportDay | null;
 };
 
 /**
@@ -103,7 +111,15 @@ export type BatchAction =
 /** After this many files in a row lose their connection, the import pauses instead of failing the rest. */
 export const CONNECTION_STREAK = 3;
 
-export function newBatch(importId: string, skipAi: boolean, createdAt: number, entries: Entry[], analysisStopped = false, plan: Plan | null = null): Batch {
+export function newBatch(
+  importId: string,
+  skipAi: boolean,
+  createdAt: number,
+  entries: Entry[],
+  analysisStopped = false,
+  plan: Plan | null = null,
+  day: ImportDay | null = null,
+): Batch {
   let room = plan?.room ?? Infinity;
   // The first files to send, in the import's order, take the room; the rest wait for another day.
   const planned = entries.map((entry) => {
@@ -114,7 +130,20 @@ export function newBatch(importId: string, skipAi: boolean, createdAt: number, e
     }
     return { ...entry, state: "held" as const };
   });
-  return { importId, skipAi, analysisStopped: analysisStopped && !skipAi, createdAt, entries: planned, phase: "running", streak: [], nextFailedOrder: 0, limit: null, waiting: 0, plannedStop: plan?.stop ?? null };
+  return {
+    importId,
+    skipAi,
+    analysisStopped: analysisStopped && !skipAi,
+    createdAt,
+    entries: planned,
+    phase: "running",
+    streak: [],
+    nextFailedOrder: 0,
+    limit: null,
+    waiting: 0,
+    plannedStop: plan?.stop ?? null,
+    day,
+  };
 }
 
 const inFlight = (entry: Entry) => entry.state === "preparing" || entry.state === "uploading";

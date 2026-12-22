@@ -111,6 +111,14 @@ describe("every table, including ones added in future", () => {
       select has_column_privilege('authenticated', 'public.items', 'skip_ai', 'UPDATE') as update,
              has_column_privilege('authenticated', 'public.items', 'skip_ai', 'INSERT') as insert`;
     expect({ ...mark }).toEqual({ update: false, insert: true });
+    // Why an item couldn't be read is written by fail_job and cleared by
+    // retry_item, never by the owner (USE-207, threat 268). They read it.
+    const [failure] = await sql`
+      select has_column_privilege('authenticated', 'public.items', 'read_failure', 'UPDATE') as update,
+             has_column_privilege('authenticated', 'public.items', 'read_failure', 'INSERT') as insert,
+             has_column_privilege('authenticated', 'public.items', 'read_failure', 'SELECT') as select,
+             has_column_privilege('anon', 'public.items', 'read_failure', 'SELECT') as anon`;
+    expect({ ...failure }).toEqual({ update: false, insert: false, select: true, anon: false });
   });
 
   // USE-136, decision 125; USE-143. The column grants pinned above say who
@@ -156,18 +164,38 @@ describe("every table, including ones added in future", () => {
 
   // small_file_path (USE-115) is a name the database makes from the item's own
   // ids, like file_path: never content, and its check holds it to that.
-  it("has no text, text list or tsvector column on items, item_content or item_embeddings but kind, status, file_path, small_file_path and model (USE-143)", async () => {
+  // items.read_failure (USE-207) is not content: like status, it is one of a
+  // few fixed words chosen by Tuckaway's code, and holds nothing the person
+  // saved and nothing a site sent (rule 8). The next test holds it to them.
+  it("has no text, text list or tsvector column on items, item_content or item_embeddings but kind, status, read_failure, file_path, small_file_path and model (USE-143, USE-207)", async () => {
     const columns = await sql`
       select table_name || '.' || column_name as name from information_schema.columns
        where table_schema = 'public' and table_name in ('items', 'item_content', 'item_embeddings')
          and (data_type in ('text', 'character varying', 'character', 'tsvector', 'json', 'jsonb') or (data_type = 'ARRAY' and udt_name not in ('_int4')))
        order by 1`;
-    expect(columns.map((row) => row.name)).toEqual(["item_content.model", "item_embeddings.model", "items.file_path", "items.kind", "items.small_file_path", "items.status"]);
+    expect(columns.map((row) => row.name)).toEqual(["item_content.model", "item_embeddings.model", "items.file_path", "items.kind", "items.read_failure", "items.small_file_path", "items.status"]);
     // The positive side: the sealed columns are there to be found by the same read.
     const [{ count }] = await sql`
       select count(*)::int as count from information_schema.columns
        where table_schema = 'public' and table_name in ('items', 'item_content') and data_type = 'bytea'`;
     expect(count).toBe(11);
+  });
+
+  it("holds why an item couldn't be read to six fixed words, on a failed item only, with no default (USE-207, threat 268)", async () => {
+    const [column] = await sql`
+      select data_type, is_nullable, column_default from information_schema.columns
+       where table_schema = 'public' and table_name = 'items' and column_name = 'read_failure'`;
+    expect({ ...column }).toEqual({ data_type: "text", is_nullable: "YES", column_default: null });
+    const checks = await sql`
+      select conname, pg_get_constraintdef(oid) as definition from pg_constraint
+       where conrelid = 'public.items'::regclass and contype = 'c' and pg_get_constraintdef(oid) like '%read_failure%' order by 1`;
+    expect(checks.map((row) => ({ ...row }))).toEqual([
+      {
+        conname: "items_read_failure_known",
+        definition: "CHECK ((read_failure = ANY (ARRAY['refused'::text, 'gone'::text, 'unsupported'::text, 'not_allowed'::text, 'missing'::text, 'unreachable'::text])))",
+      },
+      { conname: "items_read_failure_only_failed", definition: "CHECK (((read_failure IS NULL) OR (status = 'failed'::text)))" },
+    ]);
   });
 
   it("moves item_content's updated_at on a new description, the model included, and on nothing the owner changes (decision 126, USE-143)", async () => {
@@ -352,8 +380,6 @@ describe("the rest of the schema", () => {
     { name: "attach_small_image", arguments: "p_item_id uuid, p_extension text", definer: true },
     { name: "check_import", arguments: "p_import_id uuid", definer: true },
     { name: "correct_item", arguments: "p_item_id uuid, p_owner_title_sealed bytea, p_owner_tags_added_sealed bytea, p_owner_tags_removed_sealed bytea, p_head_words integer[], p_words_version smallint, p_expected_updated_at timestamp with time zone, p_expected_owner_changed_at timestamp with time zone", definer: true },
-    // USE-115: the image route's count of a small copy sent, by its bytes, for auth.uid() only (tests/db/small-images.test.ts, tests/db/data-budget.test.ts).
-    { name: "count_small_image_sent", arguments: "p_bytes integer", definer: true },
     // USE-134: the account's own content key, made once, for auth.uid() only (tests/db/account-keys.test.ts).
     { name: "create_account_key", arguments: "p_kek_id text, p_wrapped bytea", definer: true },
     // USE-166: the caller's own image allowance, for auth.uid() only (tests/db/data-budget.test.ts).
@@ -363,22 +389,31 @@ describe("the rest of the schema", () => {
     { name: "delete_own_account", arguments: "", definer: true },
     { name: "import_backlog", arguments: "", definer: false },
     { name: "my_limits", arguments: "", definer: true },
+    // USE-110: whether the caller is the review account, for auth.uid() only (tests/db/review-account.test.ts).
+    { name: "my_review_account", arguments: "", definer: true },
     { name: "record_export_images", arguments: "p_count integer, p_cap integer", definer: true },
     { name: "record_search_embedding", arguments: "p_tokens integer", definer: true },
     { name: "retry_item", arguments: "p_item_id uuid", definer: true },
     // USE-138: search by word fingerprints, the caller's own rows only (tests/db/search-fingerprints.test.ts).
+    // USE-211: it runs only SQL written in advance ("the functions that receive the search words", below).
     { name: "search_sealed_items", arguments: "p_title integer[], p_about integer[], p_text integer[], p_note integer[], p_link integer[], p_embedding double precision[], p_embedding_model text, p_min_similarity double precision, p_strong_similarity double precision, p_limit integer", definer: false },
     { name: "session_state", arguments: "", definer: false },
+    // USE-183: the image route's count of one of the caller's own files, before storage is asked for it, for auth.uid() only (tests/db/image-file-count.test.ts).
+    { name: "take_image_file", arguments: "p_item_id uuid, p_if_none_match text, p_per_minute integer, p_per_day integer, OUT outcome text, OUT retry_after_seconds integer, OUT budget_resets_at timestamp with time zone, OUT file_bytes integer, OUT etag text", definer: true },
     // USE-130: the image route's count, in units, for auth.uid() only (tests/db/image-route.test.ts).
     { name: "take_image_request", arguments: "p_units integer, p_per_minute integer, p_per_day integer, OUT allowed boolean, OUT retry_after_seconds integer", definer: true },
     // USE-166: the image route's count since then, rate and sent units, for auth.uid() only (tests/db/data-budget.test.ts).
     { name: "take_image_units", arguments: "p_units integer, p_sent_units integer, p_per_minute integer, p_per_day integer, OUT allowed boolean, OUT retry_after_seconds integer, OUT budget_resets_at timestamp with time zone", definer: true },
     { name: "take_request", arguments: "p_kind text, p_per_minute integer, p_per_day integer, OUT allowed boolean, OUT retry_after_seconds integer", definer: true },
+    // USE-115: the image route's count of the caller's own small copy, by its stored length, before storage is asked for it, for auth.uid() only (tests/db/small-image-count.test.ts, tests/db/data-budget.test.ts).
+    { name: "take_small_image_file", arguments: "p_item_id uuid, p_if_none_match text, OUT outcome text, OUT retry_after_seconds integer, OUT budget_resets_at timestamp with time zone, OUT file_bytes integer, OUT etag text", definer: true },
   ];
   // The uuid parameters a user may pass: an item id and an import id, each
   // checked against auth.uid() inside its function (tests/db/retry.test.ts,
   // tests/db/imports.test.ts, tests/db/delete.test.ts, tests/db/correct.test.ts,
-  // tests/db/analyze.test.ts, tests/db/small-images.test.ts). Never a user.
+  // tests/db/analyze.test.ts, tests/db/image-file-count.test.ts,
+  // tests/db/small-images.test.ts, tests/db/small-image-count.test.ts).
+  // Never a user.
   const UUID_PARAMETERS: Record<string, string[]> = {
     retry_item: ["p_item_id"],
     analyze_item: ["p_item_id"],
@@ -386,6 +421,8 @@ describe("the rest of the schema", () => {
     check_import: ["p_import_id"],
     delete_item: ["p_item_id"],
     correct_item: ["p_item_id"],
+    take_image_file: ["p_item_id"],
+    take_small_image_file: ["p_item_id"],
   };
 
   it("exposes exactly the reviewed functions to signed-in users", async () => {
@@ -408,6 +445,19 @@ describe("the rest of the schema", () => {
       }
       expect(source, proname).toMatch(/\b(tags|owner_title|user_note)_sealed\b/);
     }
+  });
+
+  // USE-203 (20261221200000) made check_capacity choose the old sign-in
+  // email rows once, in an array, so no plan removes more than 1,000 a run.
+  // USE-115 replaces check_capacity again, for its egress sum alone, from
+  // that copy: a replacement made from an older copy would quietly undo the
+  // fix, and fails here (arch110, USE-115).
+  it("keeps USE-203's one choice of old sign-in email rows in check_capacity", async () => {
+    const [row] = await sql`select regexp_replace(prosrc, '--[^\n]*', '', 'g') as source from pg_proc where oid = 'public.check_capacity(integer, bigint, bigint, bigint, integer)'::regprocedure`;
+    expect(row.source).toContain("= any (array(");
+    expect(row.source).not.toMatch(/\bctid\s+in\s*\(/);
+    // And the egress sum is USE-115's, with the small copies' real bytes.
+    expect(row.source).toContain("private.capacity_served(v_cycle)");
   });
 
   // USE-106: sign_up_state, the one function a signed-out visitor may call.
@@ -460,6 +510,10 @@ describe("the rest of the schema", () => {
     "ai_admit_job",
     "ai_budget_for_job",
     "ai_check_app",
+    // USE-47: the backup's record of what it stored, one account a call
+    // (tests/db/backup.test.ts).
+    "backup_objects_of",
+    "backup_record",
     "capture_id_deleted",
     "capture_token_limits",
     "capture_token_space",
@@ -474,6 +528,9 @@ describe("the rest of the schema", () => {
     "claim_jobs",
     "cleanup_account_key",
     "complete_enrich_job",
+    // USE-47: the backup's reads, for the egress estimate, one account a call
+    // (tests/db/backup.test.ts).
+    "count_backup_read",
     // USE-108: the worker's file reads, for the egress estimate, one account
     // a call (tests/db/capacity.test.ts).
     "count_file_read",
@@ -492,6 +549,9 @@ describe("the rest of the schema", () => {
     // USE-106: the sign-up module's address check, and the scheduled run's
     // removal of sign-ups nobody claimed (tests/db/sign-up.test.ts).
     "remove_unclaimed_sign_up",
+    // USE-110: the review sign-in module's check and count, for the marked
+    // account only (tests/db/review-account.test.ts).
+    "review_sign_in",
     "rewrap_account_key",
     "sign_up_address_taken",
     "token_account_key",
@@ -596,6 +656,7 @@ describe("the rest of the schema", () => {
   // USE-49: the app code must follow the email code within 15 minutes, an
   // account has one authenticator, and removing it through the sign-in
   // service needs a code from the last 5 minutes (tests/db/second-step.test.ts).
+  // USE-110: the review account can't have one (tests/db/review-account.test.ts).
   it("has exactly the reviewed triggers on the sign-in service's sessions and authenticators, each for the service only", async () => {
     const triggers = await sql`
       select t.tgrelid::regclass::text as "table", t.tgname as name, p.oid::regprocedure::text as function,
@@ -607,21 +668,42 @@ describe("the rest of the schema", () => {
     expect(triggers.map((row) => ({ table: row.table, name: row.name, function: row.function }))).toEqual([
       { table: "auth.mfa_factors", name: "one_authenticator", function: "private.one_authenticator()" },
       { table: "auth.mfa_factors", name: "removal_needs_code", function: "private.removal_needs_code()" },
+      { table: "auth.mfa_factors", name: "review_account_no_factor", function: "private.review_account_no_factor()" },
       { table: "auth.sessions", name: "second_step_in_time", function: "private.second_step_in_time()" },
     ]);
     const definitions = triggers.map((row) => row.definition as string);
     expect(definitions[0]).toMatch(/BEFORE UPDATE OF status ON auth\.mfa_factors FOR EACH ROW/);
     expect(definitions[1]).toMatch(/BEFORE DELETE ON auth\.mfa_factors FOR EACH ROW/);
-    expect(definitions[2]).toMatch(/BEFORE UPDATE OF aal ON auth\.sessions FOR EACH ROW/);
+    expect(definitions[2]).toMatch(/BEFORE INSERT OR UPDATE OF status ON auth\.mfa_factors FOR EACH ROW/);
+    expect(definitions[3]).toMatch(/BEFORE UPDATE OF aal ON auth\.sessions FOR EACH ROW/);
 
     const runners = await sql`
       select f.name, r.rolname, has_function_privilege(r.rolname, f.name::regprocedure, 'execute') as allowed
-      from unnest(array['private.second_step_in_time()', 'private.one_authenticator()', 'private.removal_needs_code()']) as f(name)
+      from unnest(array['private.second_step_in_time()', 'private.one_authenticator()', 'private.removal_needs_code()', 'private.review_account_no_factor()']) as f(name)
       cross join pg_roles r
       where r.rolname in ('anon', 'authenticated', 'service_role', 'supabase_auth_admin')
       order by 1, 2`;
     for (const row of runners) expect(row.allowed, `${row.name} ${row.rolname}`).toBe(row.rolname === "supabase_auth_admin");
-    expect(runners).toHaveLength(12);
+    expect(runners).toHaveLength(16);
+  });
+
+  // USE-110: the review account can't have a capture token, however one is
+  // added (tests/db/review-account.test.ts). Before insert, so it also stands
+  // in front of create_capture_token's own count.
+  it("has exactly the reviewed triggers on capture tokens", async () => {
+    const triggers = await sql`
+      select t.tgname as name, p.oid::regprocedure::text as function, pg_get_triggerdef(t.oid) as definition
+      from pg_trigger t join pg_proc p on p.oid = t.tgfoid
+      where t.tgrelid = 'public.capture_tokens'::regclass and not t.tgisinternal order by 1`;
+    expect(triggers.map((row) => ({ name: row.name, function: row.function }))).toEqual([
+      { name: "capture_tokens_before_update", function: "private.capture_tokens_before_update()" },
+      { name: "review_account_no_token", function: "private.review_account_no_token()" },
+    ]);
+    expect(triggers[1].definition).toMatch(/BEFORE INSERT ON public\.capture_tokens FOR EACH ROW/);
+    const runners = await sql`
+      select r.rolname, has_function_privilege(r.rolname, 'private.review_account_no_token()'::regprocedure, 'execute') as allowed
+      from pg_roles r where r.rolname in ('anon', 'authenticated', 'service_role', 'supabase_auth_admin') order by 1`;
+    expect(runners.map((row) => row.allowed)).toEqual([false, false, false, false]);
   });
 
   // USE-134: the three doors to an account's content key. They run with
@@ -717,6 +799,34 @@ describe("the rest of the schema", () => {
     ]);
   });
 
+  // USE-207: the one sorting of a stored code into why an item couldn't be
+  // read. fail_job runs with its caller's rights, so the service role runs it
+  // too; nobody else does (tests/db/read-failure.test.ts sorts every code).
+  it("lets only the service role sort a failure code, with the caller's rights and a pinned search path", async () => {
+    const functions = await sql`
+      select p.oid::regprocedure::text as name, pg_get_function_result(p.oid) as result, p.prosecdef as definer, p.provolatile as volatility,
+             p.proconfig as config,
+             has_function_privilege('public', p.oid, 'execute') as everyone,
+             has_function_privilege('anon', p.oid, 'execute') as anon,
+             has_function_privilege('authenticated', p.oid, 'execute') as authenticated,
+             has_function_privilege('service_role', p.oid, 'execute') as service_role
+        from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+       where n.nspname = 'private' and p.proname = 'read_failure'`;
+    expect(functions.map((row) => ({ ...row }))).toEqual([
+      {
+        name: "private.read_failure(text,integer,integer)",
+        result: "text",
+        definer: false,
+        volatility: "i",
+        config: ['search_path=""'],
+        everyone: false,
+        anon: false,
+        authenticated: false,
+        service_role: true,
+      },
+    ]);
+  });
+
   it("keeps embed-only jobs to one open per account, and to the background lane (USE-51)", async () => {
     const indexes = await sql`select indexname, indexdef from pg_indexes where schemaname = 'public' and tablename = 'jobs' and indexname in ('jobs_one_open_reindex_per_user_idx', 'jobs_item_kind_created_idx') order by 1`;
     expect(indexes.map((row) => row.indexname)).toEqual(["jobs_item_kind_created_idx", "jobs_one_open_reindex_per_user_idx"]);
@@ -728,7 +838,7 @@ describe("the rest of the schema", () => {
   it("pins the search path of every privileged function", async () => {
     const unpinned = await sql`
       select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-      where n.nspname in ('public', 'private', 'guard') and p.prosecdef
+      where n.nspname in ('public', 'private', 'guard', 'backup') and p.prosecdef
         and not exists (select 1 from unnest(coalesce(p.proconfig, '{}')) setting where setting like 'search_path=%')`;
     expect(unpinned.map((row) => row.proname)).toEqual([]);
   });
@@ -857,5 +967,326 @@ describe("the session check (USE-48)", () => {
       where n.nspname = 'guard'
         and exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) acl where acl.grantee = 0 and acl.privilege_type = 'EXECUTE')`;
     expect(open.map((row) => row.proname)).toEqual([]);
+  });
+});
+
+// USE-211 (decision 183, threat 66). Play's Data safety form says that what
+// is typed in the search box is processed ephemerally (README, "Why search
+// words are processed ephemerally"). In the database that rests on the
+// query's word fingerprints and vector meeting only SQL written in advance,
+// as values. The database logs a failed statement with its SQL and its
+// error's message, so SQL or a message built from them while a search runs
+// could carry them into the log. The bodies are read from the catalog, so a
+// later migration's version is the one read. The scans for words read them
+// as stored, comments and strings included: taking those out with a pattern
+// is what a string such as '--' fooled (QA, round 1). The scan for calls
+// reads them as Postgres does, with a lexer. A comment can fail these
+// tests, never pass one. What they reach is read from the catalog too.
+//
+// The bar: these tests catch a plausible change, made in the open by
+// someone who might miss what it means for privacy. They don't try to
+// defeat a migration written to get around them, since whoever can write
+// one can also edit this file. So Postgres's own objects (made with the
+// database, so with an oid below 16384) and extensions' objects are taken
+// as made, and a migration that redefines one of those, like one that
+// changes what the database logs, is for review to catch.
+describe("the functions that receive the search words (USE-211)", () => {
+  // Each is held to every test below. A function of the app's that one of
+  // them starts calling fails "name nothing outside Postgres's own schema"
+  // until it is listed here, and so held to the same. One entry per line.
+  const SEARCH_WORD_FUNCTIONS = [
+    // The only one: a search sends its words to the database nowhere else (src/lib/search/search.ts).
+    "public.search_sealed_items",
+  ];
+
+  // What they name outside Postgres's own schema, besides each other: the
+  // tables they read, pgvector's type, intarray's and pgvector's operators,
+  // and Supabase's auth.uid(), which takes no argument. A new name fails
+  // until it is checked and added here, or, for a function of the app's, to
+  // SEARCH_WORD_FUNCTIONS.
+  const REACHED = ["auth.uid", "extensions.&", "extensions.<=>", "extensions.vector", "public.item_content", "public.item_embeddings", "public.items"];
+
+  // The functions of Postgres's own that they call. A new one fails until it
+  // is checked and added here: some keep or send what they are given
+  // (lo_from_bytea, setval, pg_notify), and some run the checks of a type
+  // named at run time (pg_input_is_valid, domain_in), and a check can call a
+  // function of the app's (QA, round 2).
+  const CALLED = ["abs", "array_ndims", "array_position", "array_remove", "bool_or", "cardinality", "count", "generate_series", "sum", "unnest"];
+
+  /** Every version of each listed function, with its body as stored. */
+  async function listed() {
+    const rows = await sql`
+      select n.nspname || '.' || p.proname as name, coalesce(p.proconfig, '{}')::text[] as config, p.provolatile as volatility, p.prosrc as body
+        from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+       where n.nspname || '.' || p.proname = any(${SEARCH_WORD_FUNCTIONS}::text[])
+       order by 1`;
+    // Every listed function is there to be read, so no test passes on nothing.
+    expect([...new Set(rows.map((row) => row.name))]).toEqual([...SEARCH_WORD_FUNCTIONS].sort());
+    return rows.map((row) => ({ name: row.name as string, config: row.config as string[], volatility: row.volatility as string, body: row.body as string }));
+  }
+
+  // EXECUTE, and Postgres's own functions that run a query given as text:
+  // query_to_xml and the other *_to_xml functions, ts_stat and ts_rewrite.
+  const BUILT_AT_RUN_TIME = /\b(execute|\w*_to_xml\w*|ts_stat|ts_rewrite)\b/i;
+
+  it("run no SQL built at run time", async () => {
+    for (const statement of ["RETURN QUERY EXECUTE format('select %L', p_title)", "perform pg_catalog.length('--'); execute 'select 1'", "perform pg_catalog.table_to_xml('public.items'::regclass, true, false, '')"]) {
+      expect(statement).toMatch(BUILT_AT_RUN_TIME);
+    }
+    const functions = await listed();
+    expect(functions.filter(({ body }) => BUILT_AT_RUN_TIME.test(body)).map(({ name }) => name)).toEqual([]);
+    // The body read is the one that runs a search.
+    expect(functions.find(({ name }) => name === "public.search_sealed_items")?.body).toMatch(/\breturn query\b[\s\S]*\bfrom public\.items i\b/);
+  });
+
+  it("keep an empty search path, so a name without a schema reaches only Postgres's own", async () => {
+    for (const { name, config, volatility, body } of await listed()) {
+      expect(config, name).toContain('search_path=""');
+      // Postgres refuses SET and RESET in a function that isn't volatile, and
+      // set_config() changes the path without them (QA, round 1).
+      expect(["i", "s"], name).toContain(volatility);
+      expect(body, name).not.toMatch(/\b(set_config|search_path)\b/i);
+    }
+  });
+
+  // A name after a schema's: a table, function or type, quoted or not, or an operator.
+  const NAME = String.raw`"(?:[^"]|"")+"|[a-z_][\w$]*|[-+*/<>=~!@#%^&|\x60?]+`;
+
+  /** What a body names in each of these schemas, as Postgres reads it, and each place it names one other than plainly, as `schema.name`. */
+  function reach(body: string, schemas: string[]) {
+    const named: string[] = [];
+    const unclear: string[] = [];
+    for (const schema of schemas) {
+      const escaped = schema.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      for (const found of body.matchAll(new RegExp(String.raw`(?<![\w$])"?${escaped}(?![\w$])`, "gi"))) {
+        const reference = new RegExp(String.raw`("?)(${escaped})\1\s*\.\s*(${NAME})`, "iy");
+        reference.lastIndex = found.index;
+        const parts = reference.exec(body);
+        if (!parts) {
+          unclear.push(body.slice(found.index, found.index + 40));
+          continue;
+        }
+        const name = parts[3].startsWith('"') ? parts[3].slice(1, -1).replaceAll('""', '"') : /^\w/.test(parts[3]) ? parts[3].toLowerCase() : parts[3];
+        named.push(`${parts[1] ? parts[2] : parts[2].toLowerCase()}.${name}`);
+      }
+    }
+    return { named, unclear };
+  }
+
+  it("name nothing outside Postgres's own schema but what they reach today and each other", async () => {
+    // A reference is found however it is written, and one that a comment splits is unclear.
+    expect(reach('perform private.helper(p_title); select "private"."helper"(p_title); v := PRIVATE . Helper\n(p_title);', ["private"])).toEqual({
+      named: ["private.helper", "private.helper", "private.helper"],
+      unclear: [],
+    });
+    expect(reach("perform private/**/.helper(p_title);", ["private"])).toEqual({ named: [], unclear: ["private/**/.helper(p_title);"] });
+    // pg_temp names the session's own temporary schema.
+    const schemas = [...(await sql`select nspname from pg_namespace where nspname <> 'pg_catalog'`).map((row) => row.nspname as string), "pg_temp"];
+    const named = new Set<string>();
+    for (const { name, body } of await listed()) {
+      // A name written with Unicode escapes would hide which schema it is in.
+      expect(body, name).not.toMatch(/u&"/i);
+      const found = reach(body, schemas);
+      expect(found.unclear, name).toEqual([]);
+      for (const reference of found.named) if (!SEARCH_WORD_FUNCTIONS.includes(reference)) named.add(reference);
+    }
+    // Exactly today's: nothing new, and the scan finds what a search reaches.
+    expect([...named].sort()).toEqual(REACHED);
+  });
+
+  it("reach no function, operator, cast or type of the app's but auth.uid(), named or not", async () => {
+    // The app's is what was made after Postgres's own and isn't an
+    // extension's. A domain's check can call any function, and each of these
+    // reaches one without naming it:
+    // - a name, an operator or a type written without a schema reaches
+    //   Postgres's own schema;
+    // - an operator such as extensions.& can be given another pair of types
+    //   (QA, round 2);
+    // - a cast is used without being named;
+    // - a value turned into one of the tables' rows takes each column's type;
+    // - an argument or a returned row takes the function's own types.
+    // A table's row type belongs to its table, so it is read through its
+    // columns.
+    const found = await sql`
+      with object as (
+        select 'pg_proc'::regclass as catalog, p.oid, p.pronamespace as schema, p.proname::text as name from pg_proc p
+        union all select 'pg_operator'::regclass, o.oid, o.oprnamespace, o.oprname::text from pg_operator o
+        union all select 'pg_type'::regclass, t.oid, t.typnamespace, t.typname::text from pg_type t where t.typrelid = 0
+        union all select 'pg_cast'::regclass, c.oid, null, null from pg_cast c
+        union all
+        select 'pg_type'::regclass, b.oid, null, null
+          from pg_attribute a
+          join pg_class r on r.oid = a.attrelid join pg_namespace n on n.oid = r.relnamespace
+          join pg_type t on t.oid = a.atttypid
+          cross join lateral (select case when t.typelem <> 0 and t.typlen = -1 then t.typelem else t.oid end as oid) b
+         where n.nspname || '.' || r.relname = any(${REACHED}::text[]) and a.attnum > 0 and not a.attisdropped
+        union all
+        select 'pg_type'::regclass, b.oid, null, null
+          from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+          cross join lateral unnest(coalesce(p.proallargtypes, p.proargtypes::oid[]) || p.prorettype) s(type)
+          join pg_type t on t.oid = s.type
+          cross join lateral (select case when t.typelem <> 0 and t.typlen = -1 then t.typelem else t.oid end as oid) b
+         where n.nspname || '.' || p.proname = any(${SEARCH_WORD_FUNCTIONS}::text[])
+      )
+      select distinct i.type || ' ' || i.identity as object
+        from object x left join pg_namespace n on n.oid = x.schema
+        cross join lateral pg_identify_object(x.catalog, x.oid, 0) i
+       where (x.schema is null or n.nspname = 'pg_catalog' or n.nspname || '.' || x.name = any(${REACHED}::text[]))
+         and x.oid >= 16384
+         and not exists (select 1 from pg_depend d where d.classid = x.catalog and d.objid = x.oid and d.deptype = 'e')
+       order by 1`;
+    // auth.uid() takes no argument, so the search words can't reach it.
+    expect(found.map((row) => row.object)).toEqual(["function auth.uid()"]);
+  });
+
+  // The words of SQL's own syntax that they put before a parenthesis today,
+  // such as `coalesce(` and `exists (`. Each name before a parenthesis must
+  // be here or in CALLED, so a new one fails until it is checked and added.
+  // None is the name of a function in Postgres's own schema (checked below),
+  // so a word here calls nothing.
+  const SYNTAX = ["and", "any", "as", "coalesce", "exists", "filter", "from", "greatest", "lateral", "least", "operator", "select"];
+
+  type Token = { kind: "word" | "quoted" | "literal" | "other"; text: string };
+
+  /**
+   * A body's tokens as Postgres reads them, without whitespace and comments
+   * (block comments nest): words in lower case, quoted names as written,
+   * strings and numbers as bare literals, and any other single character.
+   * Postgres reads a backslash in a plain string as text, or as an escape
+   * when standard_conforming_strings is off; `backslash` picks which.
+   */
+  function tokens(body: string, backslash: boolean) {
+    const plain = backslash ? String.raw`'(?:[^'\\]|\\[\s\S]|'')*'` : String.raw`'(?:[^']|'')*'`;
+    const gap = /[ \t\n\r\f\v]+|--[^\n\r]*/y;
+    const literal = new RegExp(
+      String.raw`[eE]'(?:[^'\\]|\\[\s\S]|'')*'|[uU]&'(?:[^']|'')*'|[bBxX]'[^']*'|${plain}|(\$(?:[A-Za-z_\x80-\uffff][\w\x80-\uffff]*)?\$)[\s\S]*?\1|\$\d+|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?`,
+      "y",
+    );
+    const quoted = /"((?:[^"]|"")*)"/y;
+    const word = /[A-Za-z_\x80-\uffff][\w$\x80-\uffff]*/y;
+    const found: Token[] = [];
+    let at = 0;
+    const take = (pattern: RegExp) => {
+      pattern.lastIndex = at;
+      const match = pattern.exec(body);
+      if (match) at = pattern.lastIndex;
+      return match;
+    };
+    while (at < body.length) {
+      if (body.startsWith("/*", at)) {
+        for (let depth = 0; at < body.length; ) {
+          if (body.startsWith("/*", at)) {
+            depth++;
+            at += 2;
+          } else if (body.startsWith("*/", at)) {
+            at += 2;
+            if (--depth === 0) break;
+          } else at++;
+        }
+        continue;
+      }
+      let match;
+      if (take(gap)) continue;
+      if (take(literal)) found.push({ kind: "literal", text: "" });
+      else if ((match = take(quoted))) found.push({ kind: "quoted", text: match[1].replaceAll('""', '"') });
+      // Postgres folds only A to Z.
+      else if ((match = take(word))) found.push({ kind: "word", text: match[0].replace(/[A-Z]/g, (letter) => letter.toLowerCase()) });
+      else found.push({ kind: "other", text: body[at++] });
+    }
+    return found;
+  }
+
+  /**
+   * Each name a body puts before a parenthesis, read both ways, apart from
+   * other schemas' names, which reach() checks: a call to a function of
+   * Postgres's own schema (without a schema, since the search path is empty,
+   * or with pg_catalog's), or a word of SQL's syntax. A quoted name is kept
+   * in its quotes, since it is always a function's name, never syntax.
+   */
+  function calls(body: string) {
+    const names = new Set<string>();
+    for (const backslash of [false, true]) {
+      const list = tokens(body, backslash);
+      list.forEach((token, at) => {
+        const [schema, before, name] = [list[at - 3], list[at - 2], list[at - 1]];
+        if (token.kind !== "other" || token.text !== "(" || (name?.kind !== "word" && name?.kind !== "quoted")) return;
+        const text = name.kind === "quoted" ? `"${name.text}"` : name.text;
+        if (before?.kind === "other" && before.text === ".") {
+          if ((schema?.kind === "word" || schema?.kind === "quoted") && schema.text === "pg_catalog") names.add(text);
+        } else if (!(before?.kind === "word" && before.text === "as")) {
+          // After `as` a name is an alias with its columns, as in `as x(value)`.
+          names.add(text);
+        }
+      });
+    }
+    return [...names].sort();
+  }
+
+  it("call only today's functions of Postgres's own, with only today's words before a parenthesis", async () => {
+    // A call is found however it is written: across comments, nested ones
+    // too, and after strings that hold a comment's or a string's marks,
+    // with a backslash read either way.
+    const samples: [string, string[]][] = [
+      ["perform pg_catalog.lo_from_bytea(0, p_title::text::bytea);", ["lo_from_bytea"]],
+      ["perform lo_from_bytea /* ( */ (0, p_title::text::bytea);", ["lo_from_bytea"]],
+      [`perform pg_catalog /* a /* nested */ comment */ . "lo_from_bytea"(0, p_title::text::bytea);`, ['"lo_from_bytea"']],
+      ["perform pg_catalog.length('--'), setval('public.s', p_title[1]); -- '", ["length", "setval"]],
+      ["perform pg_catalog.length($q$ ' $q$), pg_notify('c', p_title::text);", ["length", "pg_notify"]],
+      [String.raw`perform pg_catalog.length(E'\''), pg_notify('c', p_title::text); -- '`, ["length", "pg_notify"]],
+      // The first is seen with standard_conforming_strings on, the second with it off.
+      [String.raw`perform pg_catalog.length('\'), pg_notify('c', p_title::text); -- '`, ["length", "pg_notify"]],
+      [String.raw`perform pg_catalog.length('\''), pg_notify('c', p_title::text); -- '`, ["length", "pg_notify"]],
+      ["-- a comment ends at a carriage return\rperform pg_notify('c', p_title::text);", ["pg_notify"]],
+      // Syntax words count, an alias's columns don't, and other schemas' names are reach()'s.
+      ["perform 1 from pg_catalog.unnest(a) as x(value) where exists (select 1) and coalesce(a, b) = any (c); perform private.helper(p_title), auth.uid();", ["any", "coalesce", "exists", "unnest"]],
+    ];
+    for (const [body, called] of samples) expect(calls(body), body).toEqual(called);
+    const functions = await listed();
+    for (const { name, body } of functions) {
+      // Never to be added to CALLED: each runs the checks of a type named at run time (QA, round 2).
+      expect(body, name).not.toMatch(/pg_input_(is_valid|error_info)/i);
+    }
+    // Exactly today's: the scan finds what a search calls, and anything new fails.
+    expect([...new Set(functions.flatMap(({ body }) => calls(body)))].sort()).toEqual([...CALLED, ...SYNTAX].sort());
+    const syntax = await sql`select proname from pg_proc where pronamespace = 'pg_catalog'::regnamespace and proname = any(${SYNTAX}::text[])`;
+    expect(syntax.map((row) => row.proname)).toEqual([]);
+    // Each is Postgres's own, and the test above finds no other function of that name there.
+    const own = await sql`
+      select distinct proname from pg_proc
+       where pronamespace = 'pg_catalog'::regnamespace and oid < 16384 and proname = any(${CALLED}::text[])
+       order by 1`;
+    expect(own.map((row) => row.proname)).toEqual(CALLED);
+  });
+
+  // Text written in advance: a message with no placeholder (`%%` prints a
+  // percent sign), a condition's name, or options that are each text.
+  const TEXT = String.raw`'(?:[^']|'')*'`;
+  const OPTION = String.raw`(?:message|detail|hint|errcode|column|constraint|datatype|table|schema)\s*:?=\s*${TEXT}`;
+  const OPTIONS = String.raw`using\s+${OPTION}(?:\s*,\s*${OPTION})*`;
+  const FIXED_RAISE = new RegExp(
+    String.raw`raise\s+(?:(?:debug|log|info|notice|warning|exception)\s+)?(?:'(?:[^'%]|''|%%)*'(?:\s+${OPTIONS})?|(?:sqlstate\s+'\w{5}'|[a-z_]\w*)(?:\s+${OPTIONS})?|${OPTIONS})\s*;`,
+    "iy",
+  );
+
+  /** Each raise in a body that can carry more than text written in advance, and each assert, whose message is raised too. */
+  function loose(body: string) {
+    return [...body.matchAll(/(?<![\w$])(raise|assert)(?![\w$])/gi)]
+      .filter((found) => {
+        if (found[1].toLowerCase() === "assert") return true;
+        FIXED_RAISE.lastIndex = found.index;
+        return !FIXED_RAISE.test(body);
+      })
+      .map((found) => body.slice(found.index, found.index + 60));
+  }
+
+  it("raise only text written in advance", async () => {
+    for (const statement of ["raise notice 'search %', p_title;", "raise exception using message = p_title::text;", "raise;", "raise 'a;b %', p_title;", "assert v_n < 12, p_title::text;"]) {
+      expect(loose(statement), statement).toEqual([statement]);
+    }
+    expect(loose("raise exception using errcode = '22023', message = 'a; fixed, 100%';")).toEqual([]);
+    const functions = await listed();
+    expect(functions.flatMap(({ name, body }) => loose(body).map((statement) => `${name}: ${statement}`))).toEqual([]);
+    // The scan finds the search's one raise, which is fixed text.
+    expect(functions.find(({ name }) => name === "public.search_sealed_items")?.body.match(/(?<![\w$])raise(?![\w$])/gi)).toHaveLength(1);
   });
 });

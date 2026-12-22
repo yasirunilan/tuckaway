@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { cpuMs } from "../../../../tests/cpu-time";
 import { checkImage, IMAGE_LIMITS } from "./image-bytes";
 import {
   exifSegment,
@@ -551,24 +552,29 @@ describe("a 10 MB file built to make the walk expensive", () => {
     return memory.heapUsed + memory.arrayBuffers;
   };
 
+  // Building a 10 MB file and walking it twice, which a busy machine
+  // stretches past the usual limit of five seconds (USE-158). The walk is
+  // bounded below in CPU time; the test's own limit is set well beyond it.
   it.each(FILES)("%s: bounded memory and time", (_name, make, expected) => {
     const file = make();
     expect(file.length).toBeGreaterThan(8 * 1024 * 1024);
     expect(file.length).toBeLessThanOrEqual(MAX + 64);
 
     const before = used();
-    const started = performance.now();
     const result = checkImage(file);
-    const ms = performance.now() - started;
     const grown = used() - before;
 
     expect(result.status).toBe(expected);
     // One buffer the size of the file, and small change. Before the fix these
     // files took 10 to 46 times their own size.
     expect(grown).toBeLessThan(2 * file.length);
-    expect(ms).toBeLessThan(2000);
+    // This thread's CPU time for a walk: a busy machine stretches the wall
+    // clock, not this (USE-158). Measured at most 159 ms on an efficiency
+    // core under load, 19 December 2026; a cost for each part that grows with
+    // the parts before it took over 2,000 ms on some files.
+    expect(cpuMs(() => checkImage(file))).toBeLessThan(1000);
     if (result.status === "ok") expect(result.data.length).toBeLessThanOrEqual(file.length + 64);
-  });
+  }, 60_000);
 
   it("refuses at the limit on parts, and accepts one part fewer", () => {
     const padded = (count: number) => statusOf(join(jpegBody, fill([0xff, 0xdd, 0, 4, 0, 0], count * 6), end));

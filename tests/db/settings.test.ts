@@ -160,23 +160,29 @@ describe("the setting itself", () => {
     expect((await withJar(a.jar, () => loadFirstPage())).skipAi).toEqual({ skipAiByDefault: false, updatedAt: null });
   });
 
-  it("grants signed-in users exactly: read user_id, the setting and updated_at; write the setting only", async () => {
+  it("grants signed-in users exactly: read user_id, the two settings and updated_at; write the two settings only", async () => {
     const columns = await sql`
       select privilege_type, column_name from information_schema.role_column_grants
        where table_schema = 'public' and table_name = 'user_settings' and grantee = 'authenticated'
        order by privilege_type, column_name`;
+    // play_test_notice_closed: the invitation to the Play test closed (USE-174).
     expect(columns.map((row) => `${row.privilege_type} ${row.column_name}`)).toEqual([
+      "INSERT play_test_notice_closed",
       "INSERT skip_ai_by_default",
+      "SELECT play_test_notice_closed",
       "SELECT skip_ai_by_default",
       "SELECT updated_at",
       "SELECT user_id",
+      "UPDATE play_test_notice_closed",
       "UPDATE skip_ai_by_default",
     ]);
     const tables = await sql`
       select grantee, privilege_type from information_schema.role_table_grants
        where table_schema = 'public' and table_name = 'user_settings' order by grantee, privilege_type`;
-    // No table-wide privilege for a signed-in user (so no DELETE), and read only for the service role.
-    expect(tables.map((row) => `${row.grantee} ${row.privilege_type}`).filter((line) => !line.startsWith("postgres "))).toEqual(["service_role SELECT"]);
+    // No table-wide privilege for a signed-in user (so no DELETE), and read
+    // only for the service role and for the backup role, which reads every
+    // public table one account at a time (USE-47, tests/db/backup.test.ts).
+    expect(tables.map((row) => `${row.grantee} ${row.privilege_type}`).filter((line) => !line.startsWith("postgres "))).toEqual(["service_role SELECT", "tuckaway_backup SELECT"]);
   });
 
   it("keeps capture_with_token for the service role only, and the insert trigger privileged with a pinned search path", async () => {

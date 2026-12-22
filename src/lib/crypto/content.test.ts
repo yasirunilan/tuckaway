@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { cpuMs } from "../../../tests/cpu-time";
 import { newWrappedCandidate, openAccountKey } from "./account-key";
 import { SEALED_FILE_OVERHEAD } from "@/lib/capture/file-size";
 
@@ -196,9 +197,10 @@ describe("sealedFromDatabase", () => {
 
   it("reads the largest value a column holds, 800,029 bytes, quickly", () => {
     const value = `\\x01${"ab".repeat(800_028)}`;
-    const started = performance.now();
     expect(sealedFromDatabase(value)).toHaveLength(800_029);
-    expect(performance.now() - started).toBeLessThan(500);
+    // This thread's CPU time, which a busy machine does not stretch as it
+    // does the wall clock (USE-158).
+    expect(cpuMs(() => sealedFromDatabase(value))).toBeLessThan(500);
   });
 });
 

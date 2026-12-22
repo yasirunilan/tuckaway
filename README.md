@@ -6,7 +6,7 @@ Tuckaway is a private, open-source app for the things you want to keep: links, s
 
 ## Status
 
-Early development. The foundations are built: the data model with per-user access rules, the tests that prove users cannot reach each other's data, the AI adapter, and sign-in. Saving works: a capture endpoint for a signed-in session or a capture token, a background worker that describes notes, links and images, a home screen that lists what is saved, adds to it and searches it, a page for one saved item where its title and tags can be corrected, and a settings page that creates and revokes capture tokens. AI spending stops at a daily ceiling per user (Phase 2); a ceiling for the whole deployment is planned (USE-100). Someone who knows the owner's address cannot keep the owner from signing in by asking for codes (Phase 2; the hosted settings are in "On a hosted Supabase project"). The app installs from Chrome and appears in Android's share sheet (checked in desktop Chrome only; the phone check is on the post-deploy list). Deploying on free plans (Vercel Hobby and Supabase Free) is written down below and the code for it is in place, but it has not yet been tried on a live address. Checked once against a live model (Claude Haiku 5.5 and text-embedding-3-small through Vercel AI Gateway, 5 December 2026) on a local database. That check found that a long page in a script such as Sinhala and a screenshot full of text lost their descriptions, and that some billed tokens were not counted. The fixes were checked once against the same live model on the same day: the long Sinhala page ended ready with a title, summary, tags, page text and a vector from one describe and one embed request (5.1 s), the text-dense screenshot ended ready with a real description and about 12,700 characters of its text from one cut request that was kept (14.3 s, against 43 s and the placeholder title before), the gateway accepted the setting that switches reasoning off and reported 0 reasoning tokens on the 2 requests where that was recorded, the model kept the field order in the 2 replies whose key order was recorded, and the app's token counters equalled the gateway's numbers exactly (compared in total for the first of two runs and request by request for the second). Still unverified: an embedding refused by a live model and the shorter second embed request, the short second describe request, a hosted database, any other provider or model, a provider that answers "too many requests", and memory during a real call. The describe request was checked again with the same model and gateway on 7 December 2026, after saved content was kept apart from the app's instructions (USE-40), for $0.0119530 over two runs. Titles and summaries came in the item's own language, Sinhala included, with every tag in English, and none of six made-up hostile items was obeyed. Stored images now lose their location, time and device details in the background, whatever saved them, and an export holds clean copies only (USE-58). Each account now gets its own content key the first time it saves, stored only wrapped with a main key that the database never sees (USE-134). Since USE-137 every new item's link, note and description, and the owner's own title and tags for it, are stored encrypted with that key, whichever way the item was saved. Since USE-140 so is every new saved image, and the person who saved it sees it as before, through the app. Since USE-139 each item's search-by-meaning vector is stored scrambled with that key, and search scrambles its query the same way, so it finds the same items as before. That makes the vectors hard to undo without the key, but not proof against a statistical attack, and is weaker than encryption: it still shows which of one account's items are alike. From the push of USE-143's migration on, no readable copy of saved content is left in the database's tables or storage: the readable columns and the database's word index are gone, and the image bucket takes only encrypted files. Before that push the owner deletes the items saved before encryption was complete, and the migration refuses to run while any readable value is left (see "USE-143" under "Upgrade notes" for the steps and for when it reached the hosted project). `docs/ARCHITECTURE.md` has the exact state.
+Early development. The foundations are built: the data model with per-user access rules, the tests that prove users cannot reach each other's data, the AI adapter, and sign-in. Saving works: a capture endpoint for a signed-in session or a capture token, a background worker that describes notes, links and images, a home screen that lists what is saved, adds to it and searches it, a page for one saved item where its title and tags can be corrected, and a settings page that creates and revokes capture tokens. AI spending stops at a daily ceiling per user (Phase 2); a ceiling for the whole deployment is planned (USE-100). Someone who knows the owner's address cannot keep the owner from signing in by asking for codes (Phase 2; the hosted settings are in "On a hosted Supabase project"). The app installs from Chrome and appears in Android's share sheet (checked in desktop Chrome only; the phone check is on the post-deploy list). Deploying on free plans (Vercel Hobby and Supabase Free) is written down below and the code for it is in place, but it has not yet been tried on a live address. Checked once against a live model (Claude Haiku 5.5 and text-embedding-3-small through Vercel AI Gateway, 5 December 2026) on a local database. That check found that a long page in a script such as Sinhala and a screenshot full of text lost their descriptions, and that some billed tokens were not counted. The fixes were checked once against the same live model on the same day: the long Sinhala page ended ready with a title, summary, tags, page text and a vector from one describe and one embed request (5.1 s), the text-dense screenshot ended ready with a real description and about 12,700 characters of its text from one cut request that was kept (14.3 s, against 43 s and the placeholder title before), the gateway accepted the setting that switches reasoning off and reported 0 reasoning tokens on the 2 requests where that was recorded, the model kept the field order in the 2 replies whose key order was recorded, and the app's token counters equalled the gateway's numbers exactly (compared in total for the first of two runs and request by request for the second). Still unverified: an embedding refused by a live model and the shorter second embed request, the short second describe request, a hosted database, any other provider or model, a provider that answers "too many requests", and memory during a real call. The describe request was checked again with the same model and gateway on 7 December 2026, after saved content was kept apart from the app's instructions (USE-40), for $0.0119530 over two runs. Titles and summaries came in the item's own language, Sinhala included, with every tag in English, and none of six made-up hostile items was obeyed. Stored images now lose their location, time and device details in the background, whatever saved them, and an export holds clean copies only (USE-58). Each account now gets its own content key the first time it saves, stored only wrapped with a main key that the database never sees (USE-134). Since USE-137 every new item's link, note and description, and the owner's own title and tags for it, are stored encrypted with that key, whichever way the item was saved. Since USE-140 so is every new saved image, and the person who saved it sees it as before, through the app. Since USE-139 each item's search-by-meaning vector is stored scrambled with that key, and search scrambles its query the same way, so it finds the same items as before. That makes the vectors hard to undo without the key, but not proof against a statistical attack, and is weaker than encryption: it still shows which of one account's items are alike. From the push of USE-143's migration on, no readable copy of saved content is left in the database's tables or storage: the readable columns and the database's word index are gone, and the image bucket takes only encrypted files. Before that push the owner deletes the items saved before encryption was complete, and the migration refuses to run while any readable value is left (see "USE-143" under "Upgrade notes" for the steps and for when it reached the hosted project). Daily encrypted backups to a Backblaze B2 bucket are built (USE-47) and start once the owner sets them up (see "Backups (USE-47)"); a restore of made-up data into an empty local project was drilled on 18 December 2026. `docs/ARCHITECTURE.md` has the exact state.
 
 ## Principles
 
@@ -74,20 +74,23 @@ The project's privacy policy, terms of use and public deletion page are static p
 
 ## Running locally
 
-You need pnpm, Docker and jq (`pnpm check` runs CI's Supabase CLI check, which uses jq). pnpm itself runs on the Node.js in your shell, which must be 22.13 or later. With Corepack, which comes with Node.js 22 and 24 (`corepack enable` once), `pnpm` is always the version that `package.json` names in `packageManager`. Node.js 25 and later come without Corepack, so keep your shell on 22 or 24, and don't run `nvm use` in the checkout: `.nvmrc` says 26, for CI, and a shell switched to 26 has no `pnpm`. If your shell's Node.js is 25 or later, add Corepack to it once with `npm install -g corepack`, then run `corepack enable`. The repository brings everything else, and nothing is installed for the whole computer:
+You need pnpm, Docker, jq (`pnpm check` runs CI's Supabase CLI check, which uses jq) and, for `pnpm test:built`, Google Chrome or Chromium. pnpm itself runs on the Node.js in your shell, which must be 22.13 or later. With Corepack, which comes with Node.js 22 and 24 (`corepack enable` once), `pnpm` is always the version that `package.json` names in `packageManager`. Node.js 25 and later come without Corepack, so keep your shell on 22 or 24, and don't run `nvm use` in the checkout: `.nvmrc` says 26, for CI, and a shell switched to 26 has no `pnpm`. If your shell's Node.js is 25 or later, add Corepack to it once with `npm install -g corepack`, then run `corepack enable`. The repository brings everything else, and nothing is installed for the whole computer:
 
 - **Node.js 26.** `pnpm install` downloads the release that `pnpm-lock.yaml` pins (from `engines.runtime` in `package.json`) from nodejs.org into `node_modules`, and stops unless it matches the lockfile's sha256. Every `pnpm` script and `pnpm exec` command runs with it, whatever `node -v` says in your shell. Vercel's builds get it the same way, from nodejs.org and checked against the same sha256, unless the build cache of an earlier build already holds it.
-- **Supabase CLI 3.5,** the `supabase` devDependency. `pnpm db:start`, `pnpm db:reset`, `pnpm test:db` and the other scripts use it. Run it yourself as `pnpm exec supabase …`. A `supabase` installed some other way, such as with Homebrew, is not used and can stay at any version. A command with `--remote` goes to the linked hosted project. In a checkout with no link, it lists every project in your Supabase account and asks you to pick one instead, so run `pnpm exec supabase link` first (step A2 under "Deploying on free plans"), and check the project it names before you answer yes.
+- **Supabase CLI 3.7,** the `supabase` devDependency. `pnpm db:start`, `pnpm db:reset`, `pnpm test:db` and the other scripts use it. Run it yourself as `pnpm exec supabase …`. A `supabase` installed some other way, such as with Homebrew, is not used and can stay at any version. A command with `--remote` goes to the linked hosted project. In a checkout with no link, it lists every project in your Supabase account and asks you to pick one instead, so run `pnpm exec supabase link` first (step A2 under "Deploying on free plans"), and check the project it names before you answer yes.
 
 `npm` and `npx` work in the checkout too, on any Node.js. Once `pnpm install` has run, a package started with `npx` in the checkout runs on its Node.js 26, because npx puts `node_modules/.bin`, where pnpm links that Node.js, first on `PATH`. Run the repository's own tools with `pnpm exec …`, such as `pnpm exec tsc -v`.
+
+**Close the local stack to your network.** Supabase CLI 3.7 opens the local stack's ports, 54321 to 54324, on every network your computer is on. Anyone on the same Wi-Fi could then sign in to the local database as a superuser with the password every local stack shares, use Studio, which asks for no sign-in, and read your sign-in codes in the mail viewer. `pnpm db:start` starts the stack on a Docker network that publishes its ports only on 127.0.0.1. On Linux, with Docker Engine 28.0.0 or later (28.3.3 or later if firewalld runs), that closes them. Docker Desktop doesn't pass that address on: on macOS its own listener still answers on every network. There, set Docker Desktop's port binding behavior to "Localhost only" (Docker Desktop 4.52 or later), or block incoming connections to Docker in your firewall. After `pnpm db:start`, run `pnpm db:ports`. It lists the stack's ports and where each one answers. It exits with 1 while any of them answers beyond your computer, and with 2 when it can't tell, as on Windows. Until it passes, use the stack only on a network you trust.
 
 In a new checkout or worktree, from a new terminal:
 
 ```sh
-pnpm install                        # also downloads Node.js 26 and Supabase CLI 3.5 into node_modules
+pnpm install                        # also downloads Node.js 26 and Supabase CLI 3.7 into node_modules
 pnpm exec node -v                   # v26.x: the Node.js every pnpm script runs with
-pnpm exec supabase --version        # 3.5.0
+pnpm exec supabase --version        # 3.7.0
 pnpm db:start                       # starts a local database and applies the migrations
+pnpm db:ports                       # every port must answer only on this computer
 cp .env.example .env.local          # then fill it in, see below
 pnpm content-key:new --made-up --out .env.local   # a made-up content key for this computer
 pnpm owner:create you@example.com   # makes your account; see "Sign-in setup"
@@ -99,6 +102,8 @@ Fill in `.env.local` using the values that `pnpm db:start` prints: the project U
 Under `pnpm dev` the session cookie is `tuckaway-auth-token`, without `Secure`, so it works over `http`. A production build (`pnpm build && pnpm start`) names it `__Host-tuckaway-auth-token` and marks it `Secure`, even on `localhost`.
 
 The project URL is also written into the app's content security policy, as the one other origin pages may send requests to (the sign-in page's request for a code). Pages load no images from it: since USE-130 every saved picture comes through the app's own address. Like every `NEXT_PUBLIC_` setting it is fixed when the app is built: a copy built with one project URL and run with another cannot sign in or show its pictures. It must be `https`, or `http` on `localhost`, `127.0.0.1` or `[::1]`; any other value stops `pnpm build` and `pnpm start` with a message that names the setting.
+
+**A phone and the local app.** To open the local app on an Android phone, such as for screenshots, connect the phone by USB with USB debugging on, run `adb reverse tcp:3000 tcp:3000` and `adb reverse tcp:54321 tcp:54321`, and open http://127.0.0.1:3000 on the phone. The phone reaches your computer through the cable, so nothing needs to answer on your network.
 
 ## Sign-in setup
 
@@ -228,7 +233,7 @@ pnpm worker:run          # prints the counts of jobs claimed, done, retried and 
 
 ## Installing and sharing on Android
 
-In Chrome on Android, open Tuckaway and choose "Install app" from Chrome's menu (or the button under Settings, "Save from other apps"). Tuckaway then appears in the share sheet for links, text and JPEG, PNG and WebP pictures. Sharing to it saves at once inside the installed app and says "Saved"; anywhere else it shows what was shared and asks first. A picture is made smaller and its location removed on the phone before upload. A share carries no "don't analyze" choice of its own: the server decides, following the owner's "Don't analyze new items" setting.
+In Chrome on Android, open Tuckaway and choose "Install app" from Chrome's menu (or the button under Settings, "Save from other apps"). Tuckaway then appears in the share sheet for links, text and JPEG, PNG and WebP pictures. Sharing to it saves at once inside the installed app and says "Saved". A share page opened any other way (in a browser tab, on a computer, or sent there by another website) shows what was shared and asks first. A picture is made smaller and its location removed on the phone before upload. A share carries no "don't analyze" choice of its own: the server decides, following the owner's "Don't analyze new items" setting.
 
 Installing needs a secure address: `https`, or `localhost` and any `*.localhost` name. To try the share flow without a phone, in desktop Chrome on `pnpm build && pnpm start`:
 
@@ -243,7 +248,7 @@ Installing needs a secure address: `https`, or `localhost` and any `*.localhost`
    ```
 
    For a picture, add an `<input type="file" name="file">` whose `files` are set from a `DataTransfer`.
-3. In a browser tab the page asks Save or Discard. In the installed app's window (install it from Chrome's address bar), it saves at once.
+3. The page asks Save or Discard, in a tab and in an installed window alike: on a computer it always asks. It saves at once only in the app on an Android phone.
 
 The app's icons, those in `public/icons/`, the favicon `src/app/favicon.ico` and the Apple touch icon `src/app/apple-icon.png`, are exports of the logo (USE-73). Their SVG sources are in `docs/design/logo/`; no script in this repository draws them. `src/app/icons.test.ts` checks each file's name, pixel size and opacity.
 
@@ -273,13 +278,286 @@ The app is tied to one deployment's address and one package name. If you deploy 
 Steps 1 to 4 need no Google Play account.
 
 1. **Make the Android project.** Install JDK 17 and Bubblewrap 1.28.1 (`npm install -g @bubblewrap/cli@1.28.1`; Bubblewrap downloads the Android command-line tools itself, several GB). In a new folder **outside this repository**, run `bubblewrap init --manifest=https://<app>/manifest.webmanifest`. Answer with the values in `android/twa-manifest.example.json`, with your package name in place of `com.example.tuckaway` (it can never change once uploaded to Google Play), and "No" to notifications and to every optional feature such as Play Billing or location. Let it create the upload key in that folder. Then check the folder's `twa-manifest.json`: `enableNotifications` false, `fallbackType` `customtabs`, `features` empty.
+
+   **Bubblewrap 1.28.1 sets `enableNotifications` to `true` by default,** and that adds the `POST_NOTIFICATIONS` permission to the app (threat 195). It did on the owner's run on 20 December 2026 (USE-74). If the file says `true`, change it to `false`, and change any other value that differs from the example to the example's (on that run, the two divider colours too). Then run `bubblewrap update --skipVersionUpgrade` in the same folder. It makes the Android project again from the file, without raising the version code.
 2. **Keep the key.** Put the keystore file and both passwords in your password manager, and one copy offline. Read the key's SHA-256 fingerprint with `keytool -list -v -keystore android.keystore -alias android`. The fingerprint is public; the key and passwords are not.
 3. **Publish the fingerprint.** On Vercel, set `ANDROID_APP_PACKAGE` and `ANDROID_APP_SHA256` (the upload key's fingerprint) for Production, and redeploy. `https://<app>/.well-known/assetlinks.json` then shows them. Check Google's view of it: `https://digitalassetlinks.googleapis.com/v1/statements:list?source.web.site=https://<app>&relation=delegate_permission/common.handle_all_urls`.
-4. **Install it from your computer and check it.** Run `bubblewrap build` and type the passwords when asked. Install `app-release-signed.apk` with `bubblewrap install` or `adb install`. Run the phone checks in USE-74 and record them there. If the app shows Chrome's address bar, the fingerprint or package on Vercel does not match the app.
-5. **On Google Play** (needs the developer account): create the app ("Tuckaway", Free), open Internal testing, upload `app-release-bundle.aab`, and accept the Google-generated app-signing key.
-6. **Add Play's fingerprint.** Copy the app-signing key's SHA-256 from Play Console's app signing page, add it to `ANDROID_APP_SHA256` after the upload key's, separated by a comma, and redeploy. Do this before installing from Play, or the address bar shows.
+4. **Install it from your computer and check it.** Run `bubblewrap build` and type the passwords when asked.
+
+   **Before you install it, check its permissions** (threat 195). Use `aapt2` from the build tools Bubblewrap downloaded: it is under `build-tools/<version>/` in the Android SDK folder that `androidSdkPath` names in `~/.bubblewrap/config.json`. Give its full path.
+   - The APK: `aapt2 dump permissions app-release-signed.apk` and `aapt2 dump xmltree --file AndroidManifest.xml app-release-signed.apk`.
+   - The AAB, in a new empty folder: `unzip -j <project folder>/app-release-bundle.aab base/manifest/AndroidManifest.xml base/resources.pb`, then `zip proto.apk AndroidManifest.xml resources.pb`, then the same two commands on `proto.apk`.
+
+   Each must show one declared permission and one used permission, both `<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`. The declaration's `protectionLevel` must be signature (value 2). There must be no other `uses-permission` or `uses-permission-sdk-23`. If anything else is there, don't install or upload the build: read threat 195 first.
+
+   **What a passing build prints.** These are the lines the first build printed (version 1, 20 December 2026; QA's comment eceb00fe on USE-74 has the whole output), with `<your package>` in place of its package name. Either build-tools version that Bubblewrap installed, 35.0.0 or 36.1.0, prints the same. `dump permissions`, the same for the APK and `proto.apk`:
+
+   ```
+   package: <your package>
+   permission: <your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION
+   uses-permission: name='<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'
+   ```
+
+   The permission lines of the APK's `dump xmltree`:
+
+   ```
+         E: permission (line=43)
+           A: http://schemas.android.com/apk/res/android:name(0x01010003)="<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" (Raw: "<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
+           A: http://schemas.android.com/apk/res/android:protectionLevel(0x01010009)=0x00000002
+         E: uses-permission (line=47)
+           A: http://schemas.android.com/apk/res/android:name(0x01010003)="<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" (Raw: "<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
+   ```
+
+   The same lines of `proto.apk`'s. It is decoded from Google's own format, so the same manifest prints differently, with `(Raw: …)` and whitespace lines:
+
+   ```
+         E: permission (line=43)
+           A: http://schemas.android.com/apk/res/android:name(0x01010003)="<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" (Raw: "<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
+           A: http://schemas.android.com/apk/res/android:protectionLevel(0x01010009)=0x00000002 (Raw: "signature")
+         T: '\n\n    '
+         E: uses-permission (line=47)
+           A: http://schemas.android.com/apk/res/android:name(0x01010003)="<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" (Raw: "<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
+   ```
+
+   Compare a new APK with the APK's lines, and a new AAB with `proto.apk`'s. Each tree must have exactly one `E: permission`, at `protectionLevel` `0x00000002`, exactly one `E: uses-permission`, and no `uses-permission-sdk-23`. The `(line=N)` numbers, and resource ids elsewhere in the tree, can change between builds without meaning anything: the check is about the permission lines. `dump permissions` doesn't show the protection level; only `dump xmltree` does, as `protectionLevel(0x01010009)=0x00000002`, which `proto.apk`'s tree also spells `(Raw: "signature")`.
+
+   Then install `app-release-signed.apk` with `bubblewrap install` or `adb install`. Run the phone checks in USE-74 and record them there. If the app shows Chrome's address bar, the fingerprint or package on Vercel does not match the app.
+5. **On Google Play** (needs the developer account): create the app ("Tuckaway", Free). **Before you upload anything, turn off automatic protection for the whole app** (the owner's decision of 20 December 2026, decision 181). In Play Console, Test and release > App integrity opens "Protected with Play". Under it, open "Automatic protection settings" and turn off the "Installer check" switch. "Protected with Play" then shows automatic protection as "0 of 1 service active". Play Console no longer offers "Turn off protection for this release" on the release page (21 December 2026, USE-74). With protection on, Google adds its own installer check to the app's code, and threat 195 and the Data safety answers assume it adds nothing. Then open Internal testing, upload `app-release-bundle.aab`, and accept the Google-generated app-signing key. Internal testing needs no Data safety form. The closed-test release does: see "Google Play's Data safety form (USE-111)" below.
+
+   **A bundle that Play processed while protection was on must be uploaded again, with a new version code.** Play refuses the old one ("Version code 1 has already been used. Try another version code."). Make the new build with `bubblewrap update`, which raises the version code, then `bubblewrap build`, check its permissions as in step 4, and upload it. This happened on 21 December 2026: version 1 had been processed with protection on, so version 2 went to internal testing (USE-74).
+
+   **After the first release exists,** open "Automatic protection settings" again. If "Share app telemetry with Google" is there, turn it off. Record on USE-74 what the page showed and what you changed. Google doesn't say whether that switch starts on, and the page may show it only once a release exists.
+6. **Add Play's fingerprint.** In "Protected with Play" (step 5), open Play Store protection > "Manage Play app signing". Copy the fingerprint from that page's "Digital Asset Links JSON" box. The page also lists a "Quantum-ready (beta)" key and a "previous app signing key"; the box gives the one to use. Add it to `ANDROID_APP_SHA256` after the upload key's, separated by a comma, and redeploy. Do this before installing from Play, or the address bar shows. `https://<app>/.well-known/assetlinks.json` then lists both fingerprints.
 7. **Install from Play.** Add your Google account to the internal testers and open the opt-in link on the phone. Uninstall the build from step 4 first: it carries another signature, so Play cannot update it. Your session survives, because it lives in Chrome. Run the phone checks again. Once the Play app works, remove the app installed from Chrome, or the share sheet shows Tuckaway twice.
-8. **Later updates.** Web changes need nothing. Rebuild the Android app (`bubblewrap update`, which raises the version code, then `bubblewrap build`, then upload to the same track) only when the name, icons, colours or share target change, when Google Play's yearly target-API rule moves (each 31 August; upgrade Bubblewrap first), or for a security release of Bubblewrap's Android library.
+8. **Later updates.** Web changes need nothing. Rebuild the Android app (`bubblewrap update`, which raises the version code, then `bubblewrap build`, then check its permissions as in step 4 before you upload it to the same track) only when the name, icons, colours or share target change, when Google Play's yearly target-API rule moves (each 31 August; upgrade Bubblewrap first), or for a security release of Bubblewrap's Android library. Before each upload, check that "Protected with Play" still shows automatic protection off, as in step 5. A new kind of file in the share target, or any wrapper feature turned on, changes the Data safety answers: update the form first (see "Changes that need the Data safety form updated first").
+
+### Google Play's Data safety form (USE-111)
+
+Google Play shows each app's Data safety answers on its store listing. They are a promise to everyone who installs the app, and wrong answers can get it removed. These are the answers for the project's own deployment, `app.usetuckaway.com` with the Production settings that "Submitting the Data safety form" checks. They were worked out from what the app does and checked against the code, the privacy policy and the threat model (the architect's answer set, USE-111, comment 433104ec and its reply 16d45138). One form covers the whole app: the Android app only shows the web app, so the answers cover the web app in Production as well as the Android wrapper. If you deploy your own copy, work out your own answers from your settings, starting from these.
+
+The owner decided the two open questions on 20 December 2026 (USE-111, comment 1a12932b): Cloudflare's bot check is listed as sharing "Device or other IDs" (decision 179), and saved links are listed as "Web browsing history" (decision 180).
+
+**When.** Internal testing (steps 5 to 7) needs no Data safety form: Google exempts apps that are only on internal testing. The closed-test release needs it, and Google reviews that release only once the form is submitted, so USE-112's closed test waits for it. You can fill the form in and save it as a draft at any time. Press Submit only on a day when every check under "Submitting the Data safety form" passes. One of them is that the privacy policy and the deletion page say what these answers say (USE-206).
+
+**How to read the tables.** Each row is an answer in Play Console's form (App content > Data safety), with what it rests on. The ids in the `PSL_…` form are the question and data type ids from Google's sample CSV, linked from Google's help under "Import or export your form responses"; QA matches the exported CSV with them. That sample is older than the 2023 deletion questions, and uses two old names: "Personal identifiers" is now "User IDs", and "Page views and taps in app" is now "App interactions". A purpose is ticked only where the owner uses the data for it. Google's pages quoted here were read on 20 December 2026: [Data safety](https://support.google.com/googleplay/android-developer/answer/10787469), [account deletion](https://support.google.com/googleplay/android-developer/answer/13327111), and automatic protection ([10183279](https://support.google.com/googleplay/android-developer/answer/10183279), [15621622](https://support.google.com/googleplay/android-developer/answer/15621622)). Cloudflare's words come from its Turnstile Privacy Addendum, updated 18 June 2025, and the privacy policy's from its version of 20 December 2026.
+
+**What the listing will show.**
+
+- Data shared: "This app may share these data types with third parties: Device or other IDs". That is Cloudflare's bot check, for fraud prevention, security and compliance.
+- Data collected: Personal info (email address, user IDs), Photos and videos (photos), Web browsing (web browsing history), App activity (app interactions, other user-generated content, other actions), App info and performance (diagnostics), and Device or other IDs. The short card may show some of them only as one of "N others".
+- Security practices: data is encrypted in transit, and people can ask for it to be deleted.
+- Search words are declared in the form, but as processed ephemerally, and Google doesn't show ephemeral data on the listing.
+- No ads, no advertising ID and no sale of data. No type is ticked for Advertising or marketing, Developer communications or Personalization. Analytics is ticked only because the services' logs and dashboards are read to find and fix faults; there is no analytics service.
+
+**Data collection and security.**
+
+| Question | Answer | Why, and where it comes from |
+|---|---|---|
+| Does your app collect or share any of the required user data types? (`PSL_DATA_COLLECTION_COLLECTS_PERSONAL_DATA`) | Yes | The data types below |
+| Is all of the user data collected by your app encrypted in transit? (`PSL_DATA_COLLECTION_ENCRYPTED_IN_TRANSIT`) | Yes | The app and the website are served only over HTTPS, with HSTS (`HSTS_HEADER` in `src/lib/security/headers.ts`; health check 1). The wrapper opens only the app's `https` address (`android/twa-manifest.example.json`). Every service the device talks to, Vercel, Supabase and Cloudflare, is reached over HTTPS. Google asks about data "between a user's device and the app's servers". One later leg can be unencrypted: the app's server fetches a saved `http://` link as written, and follows a redirect from `https` to `http` (`src/lib/fetcher/url.ts`, `src/lib/fetcher/index.ts`, `src/lib/fetcher/transport.ts`). That leaves this answer as it is, but makes the privacy policy's "Everything travels over HTTPS." too broad, which USE-206 corrects (P4) |
+| Do you provide a way for users to request that their data is deleted? (`PSL_DATA_COLLECTION_USER_REQUEST_DELETE`) | Yes | In the app: Settings > "Delete account", also at `https://app.usetuckaway.com/delete-account` (USE-105: `src/lib/account/delete.ts`, `public.delete_own_account()`). The public page, `https://usetuckaway.com/delete-account`, also gives the email route, `hello@usetuckaway.com`, for people who can't sign in (see "Deleting an account") |
+
+Google added the account deletion questions in 2023, and the sample CSV doesn't have them, so check their wording on screen:
+
+| Question | Answer | Why, and where it comes from |
+|---|---|---|
+| How people create an account | "Username and other authentication" (check the label on screen) | An email address and a one-time code from email, with an optional authenticator app (USE-49), made by `src/lib/auth/sign-up.ts` (USE-106). Not "OAuth": "Continue with Google" works only for an account that already exists |
+| Delete account URL | `https://usetuckaway.com/delete-account` | It meets Google's requirements (answer 13327111): it loads without signing in, names Tuckaway in its title and heading, puts the steps first and gives the email route. Since USE-206 it also says what is kept for a while after a deletion, and for how long, and links to the policy's "How long we keep it" |
+| Deleting some data without deleting the account | Yes. If a link is asked for: `https://usetuckaway.com/privacy#your-choices` | Deleting an item removes its image at once: the route removes the file first, then the item's row, its content, vector and jobs, in one transaction (USE-45, threat 114, `src/lib/items/delete.ts`). If storage doesn't confirm within 5 seconds, the item stays and the app says "It is still saved."; deleting it again finishes the job. "Within about a day" is only for a deleted account's images (USE-89) |
+
+**What outlives a deletion.** Google says it must be disclosed, "for example, within your privacy policy". The policy's "How long we keep it" and "Delete your account" cover each of these:
+
+- After an account is deleted: its images in storage, removed within about a day and unreadable from the moment of deletion (USE-89); the record of each sign-in email, until 40 days after it was sent (decision 138); Supabase's sign-in log, 24 hours; Supabase's own logs, 1 day; Vercel's logs, 1 hour, and its Firewall page, up to 24 hours; the person's network address in Cloudflare's bot-check dashboard, 7 days; Resend's copies of the emails the app sent, 30 days; emails between the person and `hello@usetuckaway.com`, 12 months after the last message; any copies in Supabase's own daily backups, within about a week; the person's details in the Android test group, if they joined it, until they leave it or ask the owner to remove them, or the group is deleted; and, once backups run (USE-47), backups, 35 days.
+- After one item is deleted: its id and the time it was deleted, with no content, while the account exists (`public.item_deletions`; the policy's "A deleted item"); its id in the hosts' logs, 1 hour at Vercel and 1 day at Supabase, and on Vercel's Firewall page for up to 24 hours if its page was among the most requested.
+
+**Data types, and how each is used and handled.** Tick exactly these, and answer for each:
+
+| Data type | Collected or shared | Processed ephemerally | Required or optional | Purposes |
+|---|---|---|---|---|
+| Personal info: Email address (`PSL_EMAIL`) | Collected | No | Required | Fraud prevention, security, and compliance; Account management |
+| Personal info: User IDs (`PSL_USER_ACCOUNT`) | Collected | No | Required | App functionality; Analytics; Fraud prevention, security, and compliance; Account management |
+| Photos and videos: Photos (`PSL_PHOTOS`) | Collected | No | Optional | App functionality |
+| Web browsing: Web browsing history (`PSL_WEB_BROWSING_HISTORY`) | Collected | No | Optional | App functionality |
+| App activity: App interactions (`PSL_USER_INTERACTION`) | Collected | No | Required | App functionality; Analytics; Fraud prevention, security, and compliance; Account management |
+| App activity: In-app search history (`PSL_IN_APP_SEARCH_HISTORY`) | Collected | **Yes** | Optional | App functionality |
+| App activity: Other user-generated content (`PSL_USER_GENERATED_CONTENT`) | Collected | No | Optional | App functionality |
+| App activity: Other actions (`PSL_OTHER_APP_ACTIVITY`) | Collected | No | Optional | App functionality |
+| App info and performance: Diagnostics (`PSL_PERFORMANCE_DIAGNOSTICS`) | Collected | No | Required | Analytics |
+| Device or other IDs (`PSL_DEVICE_ID`) | Collected and **shared** | No | Required | Collected for: Analytics; Fraud prevention, security, and compliance; Account management. Shared for: Fraud prevention, security, and compliance |
+
+Google's rule for optional and required:
+
+> "Optional" includes the ability to opt into or opt out of data collection. For example, you can declare a data type as "optional" where a user has control over its collection and can use the app without providing it; or where a user chooses whether to manually provide that data type. If your app's primary functionality requires the data type, you should declare that data as "required."
+
+Optional is allowed only where every user, on any device and in any region, has that choice. Saving things is Tuckaway's primary function, but no single kind of content is needed for it: a person can use Tuckaway with only links, only notes or only images, and each kind is something every person chooses to provide. So each kind of content is optional, and so are search and the other actions, which exist only when the person does them. What every account needs is required: the email address, the account id, the session details, the counts and the logs.
+
+Saved content is sealed at rest, but not end-to-end encrypted: the server can unseal it, so Google's exemption for end-to-end encrypted data doesn't apply. Everyone who handles it is a service provider, which Google doesn't count as sharing. Supabase stores it, in Singapore. Vercel runs the app, and content passes through it. Anthropic and Microsoft receive it through Vercel AI Gateway, with zero data retention and no other company allowed; the gateway's record of each request holds the model, the company, the size, the cost and the time, and no content. Resend carries only sign-in and security emails, never saved content.
+
+Why each answer:
+
+- **Email address.** Sign-in codes, and security notices when an authenticator app is added or removed (`supabase/templates/mfa_factor_enrolled.html`, `mfa_factor_unenrolled.html`). Supabase's sign-in log keeps it 24 hours, to protect sign-in (Fraud prevention, security, and compliance). Service providers, which isn't sharing: Supabase stores it and sends the emails; Resend delivers them and keeps each one 30 days; once backups run (USE-47), Backblaze holds an encrypted copy. Cloudflare never gets it. Not Developer communications: changes are announced in the app (the policy's "Changes").
+- **User IDs.** The account id, in every session and on every row, and the Google account id too once Google sign-in is on. Fraud prevention: the per-account limits (`private.request_counts`) and the record of each sign-in email, kept 40 days (`private.sign_in_emails`). Analytics: Supabase's own logs (1 day) can hold the account id from the session, and are read only to find faults; USE-109's totals will count accounts. The app's own log lines leave the account id out (`src/lib/capture/log.ts`, threat 24).
+- **Photos.** Images a person saves, shares to the app or imports. Location, time and device details are removed on the device before upload (`src/lib/save/shrink.ts`) and from every stored image in the background (USE-58), and an import's file names stay on the device (`src/lib/import/names.ts`; the import endpoints take no name, `src/lib/import/schema.ts`). Stored sealed (CLAUDE.md rule 8). Service providers: Supabase Storage holds the images, and Anthropic, through Vercel AI Gateway with zero data retention, describes each one unless "Don't analyze" is on.
+- **Web browsing history** (decision 180). The links a person saves. The app never reads the browser's history, and USE-206 makes the privacy policy say so (P5).
+- **App interactions.** Per-account counts (`public.usage`, `private.request_counts`): items each day, AI cost each day, searches by meaning each day, requests each minute and each day, images exported each week and picture data each month. Sign-in times. The pages opened, kept in Vercel's logs for 1 hour, and the most requested ones listed on Vercel's Firewall page for up to 24 hours. App functionality: the allowances the app shows and enforces. Analytics: the services' logs and dashboards, read only to find faults, and USE-109's totals once built. Fraud prevention: the request limits (`REQUEST_LIMIT_*`). Account management: the last sign-in.
+- **In-app search history.** What is typed in search, used for that one search and not kept: see "Why search words are processed ephemerally" below. A search by meaning sends the words to Microsoft's embedding model through the gateway, with zero data retention.
+- **Other user-generated content.** What the person provides: notes, the text shared with a link, titles and tags they change, and the names they give capture tokens. What the app makes and keeps with each item: page text, title, description, tags, text read from images, word fingerprints and scrambled search vectors. All of it is sealed (CLAUDE.md rule 8), except capture token names, which the policy lists as readable to the operator. Service providers: Supabase, and Anthropic and Microsoft through the gateway with zero data retention, unless "Don't analyze" is on. The saved links themselves are declared as Web browsing history, not here. The app's server fetches a saved page as `Tuckaway-Fetcher/1` (`src/lib/fetcher/transport.ts`): the site sees the server, not the person, and the person asked for the save, so Google's exception for a user-initiated action applies and it isn't sharing.
+- **Other actions.** Choices kept as settings: "Don't analyze" (`user_settings.skip_ai_by_default`, `imports.skip_ai`) and closing the invitation to the Play test (`user_settings.play_test_notice_closed`), which Google's examples call "dialog options". Each deleted item's id and the time it was deleted, with no content, kept while the account exists so that the item can't come back by mistake (`public.item_deletions`; the policy's "A deleted item").
+- **Diagnostics.** The app's log lines. Each holds the event, the item or job id, the kind, the outcome, a fixed error code and the time taken (the allow-list in `src/lib/capture/log.ts`; the worker, item and search loggers; threat 24). Vercel keeps them 1 hour, and Supabase keeps its own logs 1 day. An item id leads back to an account, and Google says "if you collect diagnostic information with a device identifier, you should still disclose … Diagnostics". Analytics, because Google's definition covers reading logs "to diagnose and fix bugs or crashes", though there is no analytics service; USE-206 changes the privacy policy's "no analytics or tracking" to say so (P1 to P3).
+- **Device or other IDs** (decision 179). The sign-in session id, in a cookie and in Supabase's session record, with that browser's network (IP) address and browser type (the policy's "Sign-in records"); the network address and browser type that Vercel, Supabase and Cloudflare see on each request; and Cloudflare's own storage entry, `cf.turnstile.u`. What Cloudflare's check sees counts as the app's collection, because its script runs in the app's own pages; when a code is asked for, Supabase also sends Cloudflare the check's token and the network address. Google says to declare IP addresses "based on their particular usage": here they keep sessions apart, limit repeated attempts and help find faults, and none is used to work out a location. **Shared:** Cloudflare's Turnstile Privacy Addendum (updated 18 June 2025) makes it a processor when it protects the app's pages, but also "a data controller of Signals that we process to improve Turnstile's bot detection capabilities". That role isn't "on behalf of the developer and based on the developer's instructions", Google's test for a service provider. Cloudflare says it "does not have the ability to directly identify any individuals" from those signals, but that isn't "fully anonymized", so Google's exception for anonymous data doesn't apply either. USE-206 makes the privacy policy's Cloudflare row, and the threat model's, say why (P6). No advertising ID, Android ID or hardware id: the app is a web page in Chrome and can't read them, and the wrapper asks for no advertising ID permission (threat 195).
+
+**Not collected.** Leave these unticked:
+
+| Data type | Why it is not collected |
+|---|---|
+| Personal info: Name (`PSL_NAME`) | Only "Continue with Google" would bring one, and Supabase's Google provider is off (`external_google_enabled: false`, `GOOGLE_SIGN_IN` unset; USE-119). The form follows Production on the day it is submitted (decision 182), so Name goes in **before "Continue with Google (optional)" step 7**, which turns the provider on: from then Supabase can store a Google name for an existing account, even before step 9 shows the button. Then it is collected, not shared, not ephemeral, optional, for Account management. Google sends Supabase the person's name, a link to their profile picture and their Google account id; Supabase keeps them in `auth.identities` and the account's metadata, and the app reads none of them. The picture link is never opened, so Photos isn't declared for it |
+| Personal info: Address, Phone number, Race and ethnicity, Political or religious beliefs, Sexual orientation or gender identity, Other personal info | Besides the email address, the app keeps only the version of the terms agreed to and when the account was made (`src/lib/auth/sign-up.ts`). The policy: "We don't collect your contacts, your location, your phone number or your messages." |
+| Financial info; Health and fitness | The app never asks for them. Tuckaway is free, with no payments |
+| Messages | The app never reads messages (CLAUDE.md rule 7). Text shared from another app arrives as a note or a link |
+| Photos and videos: Videos | The share target accepts only JPEG, PNG and WebP (`public/manifest.webmanifest`, `android/twa-manifest.example.json`) |
+| Audio files; Files and docs; Calendar; Contacts | The app never reads them. An import's file names, sizes and dates stay on the device, and exports are built in the browser |
+| App activity: Installed apps | The wrapper only asks Android which browser can show the app, and that stays on the device |
+| Location: Approximate location, Precise location (`PSL_APPROX_LOCATION`, `PSL_PRECISE_LOCATION`) | See "Why location is not collected" below |
+| App info and performance: Crash logs | The app has no crash or error reporting: `src/instrumentation-client.ts` only sets zod's `jitless`, nothing in `src/` uses `onRequestError`, `sendBeacon` or a reporting service, and server errors are reduced to fixed codes (threat 24). Android's own crash reports (Android vitals) are collected by Android and Google Play under Google's terms, not by the app |
+| App info and performance: Other app performance data | The only measure of performance, the time each step took, is in the log lines declared as Diagnostics |
+
+No Play data type covers credentials: the one-time sign-in codes, which Supabase makes and checks (Resend keeps each sent email 30 days), and the authenticator app's secret, which Supabase keeps and the policy names. The app never reaches the authenticator app itself; the person types its code.
+
+**Outside the form: the invitation to the Play test** (USE-174, USE-204). The app sends Google nothing: its links open Google's own pages, which are the open web, and joining the test's Google Group is the person's own act, under Google's terms. The member details the owner sees come from Google Groups, and the privacy policy's "Testing the Android app" covers them. The app keeps one yes or no, declared under Other actions, and reads the browser type only to decide whether to show the invitation (`src/lib/items/deps.ts`), keeping nothing (threat 254).
+
+**Why search words are processed ephemerally.** Google's test is "accessing and using it while the data is only stored in memory and retained for no longer than necessary to service the specific request in real-time". The words meet it, and not even the numbers made from them are kept:
+
+- The browser sends them in the body of a `POST` (`src/lib/search/client.ts`), never in an address, so no address, history or access log holds them. The server uses them in memory and never logs them (threat 66). The policy: "We don't store what you type in the search box."
+- The database receives the query's word fingerprints, keyed with the account's key, and for a search by meaning its vector, scrambled with that key; never the words. Without the key they mean nothing. With it, which the operator holds, a fingerprint can only be checked against a guessed word (threat 223).
+- The hosted database logs neither. Its logging was read on 20 December 2026: `log_statement` is `ddl`, nothing is logged for being slow (`log_min_duration_statement` is `-1`), pgaudit logs nothing (`pgaudit.log` is `none`), and a failed statement, a timeout included, is logged with its SQL but without its values (`log_parameter_max_length_on_error` is `0`). The database API passes the request body as a bind value, and `search_sealed_items` runs only fixed SQL (`supabase/migrations/20261216150000_no_readable_content.sql`), so no error line holds them. A test fails if it starts running SQL built at run time, calling a function of the app's that isn't checked the same way or one of Postgres's own that the test doesn't list, or using an `assert` or a `raise` that carries anything but text written in advance (`tests/db/catalog.test.ts`, "the functions that receive the search words"; USE-211). A leftover risk: an error that Postgres raises itself, such as a failed cast, can quote a value, and the test can't see one. The search's one cast that could fail, of the query vector, is caught and its error dropped.
+- One setting could log them: auto_explain logs any statement that runs 10 seconds or more, with all its values. The database API stops a statement after 3 seconds signed out and 8 signed in, and auto_explain logs only statements that finish, so a search never reaches it.
+- Nothing builds a profile from searches. Google says profile-building "cannot be treated as ephemeral".
+
+So the answer holds while Production's gateway settings, Supabase's logging settings and the database API's timeouts stay as they are (decision 183). "Submitting the Data safety form" reads them on the day, and "Changes that need the Data safety form updated first" says what would end it.
+
+**Why location is not collected.** Google says a location "inferred, such as via IP address" must be declared as Approximate location. Nothing in Tuckaway infers one:
+
+- nothing in `src/` or `scripts/` reads Vercel's location headers (`x-vercel-ip-*`), `cf-ipcountry` or `x-forwarded-for`, and there is no geolocation helper;
+- there is no analytics package: no Vercel Web Analytics, Speed Insights or `@vercel/functions` in `package.json`, and step B7 keeps Web Analytics and Speed Insights off;
+- the browser's location API is blocked on the app's pages (`geolocation=()` in `src/lib/security/headers.ts`);
+- `vercel.json` holds only the worker's schedule;
+- the one firewall rule limits `POST`s to `/sign-in` per IP address, not per place (step B8, threats 146 and 157);
+- an image's location is removed on the device before upload, and from every stored image (USE-58).
+
+Vercel's and Cloudflare's dashboards may show a country for a request. Nobody uses it and no rule acts on it, and "Submitting the Data safety form" checks the live settings. A rule or setting that acts on a visitor's country or location needs Approximate location declared first.
+
+**App content's other answers must agree:** Ads, No. Advertising ID, No. Target audience, 18 and over. Privacy policy, the same address as `PRIVACY_URL` (`https://usetuckaway.com/privacy`).
+
+### Changes that need the Data safety form updated first
+
+Before any of these reaches Production, read the answers above again, and update them, here and in Play Console, where they change. The listing must never say less than the app does.
+
+- **Supabase's Google provider is turned on** ("Continue with Google (optional)" step 7). Add Name: collected, optional, for Account management.
+- **A rule or setting acts on a visitor's country or location:** a Vercel firewall rule, a Cloudflare setting, or code that reads location headers. Add Approximate location, for Fraud prevention, security, and compliance.
+- **Usage counting starts (USE-109).** Confirm Analytics on User IDs and App interactions. The privacy policy's "The numbers we look at" and threat 24 change in the same change.
+- **Backups start (USE-47).** No new data type: Backblaze is a service provider holding encrypted copies, in the United States, so the answers stay as they are. The privacy policy, the terms and the deletion page change on the day the first backup succeeds (see "Backups (USE-47)"), to say that deleted data lasts up to 35 days in backups and that a restore brings back anything deleted after the backup was made (threat 142).
+- **A new company receives data, or a new script or SDK runs in the app's pages** (error reporting, analytics, a different bot check). Declare the types it sees, and declare sharing unless it is only a service provider. Update the privacy policy's list of companies and the threat model's table (see "Changing the policy pages"). Replacing or removing Cloudflare's check changes decision 179's answer.
+- **The AI settings change:** `AI_GATEWAY_ONLY_PROVIDERS` gains a company, or `AI_GATEWAY_ZERO_DATA_RETENTION` is turned off. The service-provider answers for Photos, Other user-generated content and search no longer hold as written, and neither does search's "processed ephemerally".
+- **Search words are kept,** for example as recent searches. In-app search history is no longer ephemeral.
+- **A database change lets a search's values reach a log:** any role's `statement_timeout` raised to 10 seconds or more (`anon`, `authenticated`, `authenticator`, or a new role the database API uses); a direct database connection that carries a query's fingerprints or vector (direct connections have the database's 120-second default); or statement logging turned on, or values logged with errors. Revisit In-app search history's "ephemeral" answer and threat 66 first.
+- **The app starts keeping something new about a person or device:** a location; file names; a phone number; a push subscription, from web push or Bubblewrap's `enableNotifications`; or new kinds of shared files, if the share target's `accept` list gains video, audio or documents.
+- **A release goes out with automatic protection on** (decision 181). It is off for the whole app, with the "Installer check" switch on Play Console's "Automatic protection settings" (step 5). If a release goes out with it on, make threat 195's check on the app Google delivers, add to the privacy policy's Google row that Google Play checks the copy came from Google Play, and check the telemetry switch (step 5).
+- **A feature of the Android wrapper is turned on:** an entry in `features` of `twa-manifest.json`, such as Play Billing or location delegation, or `fallbackType` `webview`. Threat 195 keeps all of them off today. Work out what the feature collects or shares before the build that carries it is uploaded. The same goes for a build whose permission check (step 4) finds anything other than the AndroidX permission: a permission isn't a data type, but `AD_ID` would change the Advertising ID answer, and a location permission would change Location.
+- **The app emails people about anything other than signing in and security.** Email address gains Developer communications.
+- **Deletion changes:** a new way to delete, a new address for the public page, or a change to what is kept or for how long.
+
+Not form changes, but the privacy policy and the deletion page change first:
+
+- the fetcher trying `https` first for an `http://` link, or no longer following a redirect from `https` to `http` (P4's wording);
+- a move to a paid plan at Vercel or Supabase, which keeps logs longer (Vercel Pro keeps runtime logs 1 day, and Supabase Pro keeps its logs 7 days), so the policy's "How long we keep it" and the deletion page's "within a day" change.
+
+### Submitting the Data safety form
+
+The owner enters the answers and QA checks them. Fill the form in and save it as a draft at any time.
+
+**On the day, before Submit,** the owner and QA check each of these and record the results on USE-111. If one differs, stop: the answer it supports changes first.
+
+- USE-206 is live: the privacy policy and the deletion page say what these answers say, and the threat model's Cloudflare row agrees. `https://usetuckaway.com/privacy` and `https://usetuckaway.com/delete-account` load.
+- Vercel, Production: `AI_GATEWAY_ZERO_DATA_RETENTION=true` and `AI_GATEWAY_ONLY_PROVIDERS=anthropic,azure`.
+- Supabase's Google provider is off: `pnpm hosted:auth <project ref>` reads back `external_google_enabled: false`. If it reads `true`, Name must be in the form. `GOOGLE_SIGN_IN` on Vercel is unset, or matches the Name answer.
+- Resend: open tracking and click tracking are off for the sending domain. Otherwise sign-in emails would carry a tracking pixel or rewritten links, which the form doesn't declare.
+- No Vercel firewall rule and no Cloudflare setting acts on a visitor's country or location. Vercel's Firewall shows only step B8's rule, keyed on the IP address.
+- Supabase's database logging is still as read on 20 December 2026. Run this in SQL Editor; it only reads:
+
+  ```sql
+  select name, setting from pg_settings
+   where name in ('log_statement', 'log_min_duration_statement', 'log_parameter_max_length_on_error',
+                  'auto_explain.log_min_duration', 'pgaudit.log');
+  select r.rolname, s.setconfig from pg_db_role_setting s join pg_roles r on r.oid = s.setrole
+   where r.rolname in ('anon', 'authenticated', 'authenticator', 'service_role');
+  ```
+
+  Expected: `log_statement` is `ddl` or `none`; `log_min_duration_statement` is `-1`; `log_parameter_max_length_on_error` is `0`; `auto_explain.log_min_duration` is `10000`; `pgaudit.log` is `none`. No role has a `statement_timeout` of 10 seconds or more: on 20 December 2026, `anon` had `3s`, `authenticated` and `authenticator` `8s`, and `service_role` none of its own. Anything else: revisit search's "processed ephemerally" answer and threat 66 before Submit.
+- The bundle sent to the closed test passed threat 195's permission check (step 4): its only permission is the app's own `<package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`, so there is no advertising ID permission (`com.google.android.gms.permission.AD_ID`). The first two builds' checks are recorded on USE-74, each with the bundle's SHA-256: version 1 in comment c9ff4e91, and version 2, the one on internal testing, in comment efc52b4d. If one of them is the bundle uploaded, its record covers it, and a rebuilt bundle is checked again. Play Console's "Protected with Play" shows automatic protection off (step 5).
+- App content's other answers match (above).
+
+**Then:**
+
+1. Before you submit, Play shows a preview of the store listing's Data safety section. Take screenshots of all of it.
+2. Press Submit.
+3. Export the answers to a CSV file from the Data safety page.
+4. Add the CSV and the screenshots to USE-111. QA compares both with this section, line by line: every data type, each answer about it and each purpose, the deletion answers, and the preview against "What the listing will show". QA records the result there.
+
+**After the first release exists,** check the telemetry switch (step 5) and record the result on USE-74.
+
+### Inviting Android users to the closed test (USE-174)
+
+Google lets a new personal developer account publish on Play only after a closed test with at least 12 testers who stay in for 14 days (USE-112). The app can invite its own users: a notice on home, on Android only, in Chrome and in the app installed from Chrome, with two links in order: the test's Google Group, then Play's opt-in page. The page can't tell the Play app from the app installed from Chrome, so the notice may show in the Play app too; one tap closes it there. It is off until you set both links. Tuckaway records only that each account closed it, as one of the account's settings: "No thanks" and following the Play link record the same thing, and the group link records nothing. The app sends nothing to anyone.
+
+1. **First:** the closed-test release is published (Play Console shows the opt-in link only once the app's status is "Published"), `ANDROID_APP_PACKAGE` is set, and `20261219110000_play_test_notice.sql` is pushed (upgrade note "USE-174"). If the privacy policy is to gain a line about the group, publish it now.
+2. **The group.** A closed test admits only the people on its email lists or in its Google Groups, so people you don't know join through a Google Group. Make one in your Google account where anyone can join, only managers can see the members, there is no welcome message, and only you can post. On the closed track's Testers tab in Play Console, add the group's email address. As its manager you see each member's name, profile picture, email address, join date and email setting for the group, as the invitation and the privacy policy say.
+3. **The links.** On Vercel, Production, set `PLAY_TEST_GROUP_URL` to the group's address, `https://groups.google.com/g/<name>` with nothing after the name, and `PLAY_TEST_OPT_IN_URL` to the link testers join with on the web, from the Testers tab. Redeploy, and run health check 44.
+4. **Play's reviewer.** The invitation never shows on the review account (USE-110), so there is nothing to close.
+5. **Turn it off** once the production release is live (USE-74): blank `PLAY_TEST_OPT_IN_URL`, redeploy, and delete the group. Accounts that closed it keep that record.
+
+### Google Play's review sign-in (USE-110)
+
+Google reviews every release of the Play app, and its reviewers need to sign in without an email code: Play asks for sign-in details that can be used again, at any time, and are never out of date. One account, the review account, can also sign in with a fixed 24-digit review code that only you and Google's reviewers have. Every other account signs in as before, and the review code typed with any other address gets today's answer, "Enter the 10-digit code from the email."
+
+It is off until you set the code. Anyone who has the code can see everything in the review account, so put only made-up items in it. In every other way it is an ordinary account, isolated from every other, with the same AI ceiling as every account. The database refuses it capture tokens, the authenticator app and its own deletion, and Settings shows a line in place of each. Home tells whoever signs in to it that the account is shared, and the Play-test invitation never shows on it.
+
+0. **First:** do the upgrade note "USE-110": the merge, then the push.
+1. **Pick the address.** It must reach you and be used for nothing else, such as an alias or a "+review" address on your own mail. Don't use the public contact address, or an address that doesn't exist.
+2. **Make the account.** On your own computer, run `pnpm owner:create <review address>`, as for your own account ("On a hosted Supabase project"). It takes one of the 30 places on the cap on accounts ("Opening and closing sign-ups"). To keep that place for someone else, raise the cap by one with the SQL Editor step under "Item limits for each account".
+3. **Fill it.** Sign in to it with the email code. Add 6 to 8 made-up items, such as your own notes, public pages or pictures you made, and let them be read. Sign out.
+4. **Mark it.** In the SQL Editor, run `select private.mark_review_account('<review address>');`. It answers the account's id. It refuses while another account is marked, and for an account with an authenticator app or a capture token that isn't revoked: remove those first.
+5. **Make the code.** On your own computer, run `pnpm review-code:new`. It prints the code once and keeps it nowhere: put it in your password manager at once. Never paste it into Linear, GitHub, a chat or an agent session.
+6. **Set it on Vercel.** For Production, set `REVIEW_ACCOUNT_EMAIL` to the review address, as a plain setting, and `REVIEW_ACCOUNT_CODE` to the code, as a Sensitive one. Redeploy. A code that isn't exactly 24 digits, or an address that isn't one, stops the deployment with a message that names the setting.
+7. **Check it** on your phone: health check 48.
+8. **Tell Google.** In Play Console, open App content, then "Sign-in details" (older screens call it "App access"). Choose "Start declaration", then "+ Add new instructions".
+   - The username is the review address. The password is the review code.
+   - Put the text below in "Any other instructions", the field for one-time passwords and multi-factor sign-in. It must be in English.
+   - In Test and release, Testing, Pre-launch report, Settings, leave "Test account credentials" at "Don't provide", and add no deep links or Robo script. The pre-launch report can't be turned off, and after each upload it may try the details above on several phones. Google says it can't type them into a web-based sign-in such as Tuckaway's.
+
+   > Tuckaway has no passwords: people sign in with a code sent by email. This one review account also accepts the fixed access code given as the password, so you don't need its mailbox. 1) Open the app, type the username (an email address) on the sign-in screen, and tap "Send code". If a security check appears, complete it. 2) On the next screen, type the password (24 digits) into the "10-digit code" box instead of an emailed code, and tap "Sign in". This is a shared review account with sample items only. So that it keeps working for every review, three features are turned off for it: capture tokens, the authenticator app and account deletion. Every other account has all three in Settings, where this account shows a line in place of each. How to delete any account is also explained on the deletion page linked from this app's Data safety section.
+
+**Before every "Send for review".** Sign in to the review account and check that its sample items are still there, and still made up. Add them back if a reviewer or Play's robot changed them, then sign out.
+
+**To change the code.** Google may reject an app whose sign-in details are out of date, so do these steps in one sitting, and not while a release is in review.
+1. Make a new one (step 5).
+2. Replace `REVIEW_ACCOUNT_CODE` on Vercel and redeploy.
+3. Update the password in Play Console: App content, "Sign-in details", "Manage", then "Save".
+4. If the old code may have been seen, also run `select private.end_review_sessions();` in the SQL Editor. It signs out everything signed in to the review account, with the old code or any other way.
+
+**To turn it off at once.** Run `select * from private.stop_account('<review address>');`. It ends the account's sessions and refuses every sign-in to it, the review code included ("Stopping an account"). To allow it again, run `select private.restart_account('<review address>');`, then sign in to it and turn "Don't analyze new items" back off in its Settings, because stopping turns it on. Google needs the sign-in whenever it reviews, so allow it again before you send a release for review.
+
+**To remove it.** Blank `REVIEW_ACCOUNT_CODE` and redeploy: the sign-in page is then exactly as it was without it. If you won't use the account again, also run `select private.unmark_review_account();`, and delete the account as any other ("Deleting an account"). Google needs the sign-in whenever it reviews, so set it again before you send a release for review.
+
+**If Google says it couldn't sign in.**
+1. Check the security check on "Send code" first: on a phone, in a private tab, type the review address and tap "Send code". If the check doesn't pass there, see "The security check (USE-103)".
+2. Look in Vercel's logs for `"event":"review_sign_in"` lines at the time of their try. `over_limit` means the review sign-ins were used up: the minute's 2, or the store of 30, which gets one back every 2 hours 24 minutes. To refill the store at once, run `update private.review_account set sign_ins = 0;` in the SQL Editor. `stopped` means the account is stopped (above). `not_review` means the address on Vercel isn't the marked account's: mark it again (step 4). `failed` or `busy` is the sign-in service: try again in a few minutes, and tell the team if it stays. No line at all means what was typed didn't match the settings.
+3. Check that the code on Vercel and the password in Play Console are the same.
+4. Save the details again: App content, "Sign-in details", "Manage", "Save".
+5. Send the release again from Publishing overview, with "Send for review".
+
+**If Google says some features can't be tried.** Capture tokens, the authenticator app and account deletion are turned off for the review account, and the instructions say why. If Google ever rejects the app for it, open sign-ups ("Opening and closing sign-ups"), check that a place is free, and add to the instructions: "You can also create your own account, with an email address you can read, to try all three. You can delete it in Settings." Keep that sentence only while sign-ups stay open and a place stays free.
+
+**What it uses.** Each review sign-in makes a one-time sign-in that Supabase records like a sign-in email, although none is sent, so it counts toward the month's 2,400 ("Sign-in emails"), and it uses one code check from the app's shared allowance (threat 146). Review sign-ins are limited to 2 a minute, from a store of 30 that refills by one every 2 hours 24 minutes (10 a day): at most 40 in a day and about 330 in a 30-day month. Each "Send code" before it sends a real code email to the review address, as for anyone. The code itself is only in your password manager, on Vercel and in Play Console: the app only compares it with what is typed, and never logs or shows it (threats 196 and 260 to 263).
 
 ## Importing screenshots
 
@@ -341,7 +619,7 @@ You need:
 - a Vercel account on the Hobby plan. Hobby is for personal, non-commercial use only;
 - a Supabase account with one project on the Free plan;
 - a domain of your own, where you can add DNS records, and an account with a mail provider, such as Resend's free plan (see "Sign-in emails");
-- on your computer: pnpm, on Node.js 22.13 or later, with this repository checked out and `pnpm install` run in it. That brings Node.js 26 and Supabase CLI 3.5 into the checkout (see "Running locally"); Docker is not needed for these steps.
+- on your computer: pnpm, on Node.js 22.13 or later, with this repository checked out and `pnpm install` run in it. That brings Node.js 26 and Supabase CLI 3.7 into the checkout (see "Running locally"); Docker is not needed for these steps.
 
 Do the steps in this order. Each one says what you should see. If you see something else, stop there.
 
@@ -574,8 +852,17 @@ While a new key is set as `CONTENT_KEY_NEXT`, every new account's key is wrapped
 | `BOT_CHECK` | No | Never on Vercel | Leave it unset. Only `off` means anything: it switches the create-account step's own check off, for running off-host without Cloudflare (see "The security check (USE-103)"). On Vercel Production it refuses every sign-up instead (`bot check refused: off_in_production`) |
 | `CAPACITY_PING_URL` | **Yes**: anyone holding it can mark the check up | Production only | The ping address of your Healthchecks.io check "capacity", `https://hc-ping.com/...`. Blank means no warning, and the log says so once. See "Free-plan limits, and sign-ups that close by themselves" (USE-108) |
 | `CAPACITY_SHARE` | No | Production, optional | The share of each free limit, as a whole percent from 50 to 95, at which sign-ups close by themselves. Blank is 80. Any other form is not replaced by 80: the check is skipped and the warning reports a failure |
+| `BACKUP_DATABASE_URL` | **Yes** | Production only | The backup role's address through the session pooler, `postgresql://tuckaway_backup.<project ref>:<password>@<pooler host>:5432/postgres`. Its user is exactly `tuckaway_backup.<project ref>`, without the `postgres.` that Supabase's Connect dialog puts in front. Sensitive. Blank, with every other `BACKUP_` setting blank, means no backups. A run that answers `config_error` with `"setting":"database_url"` stopped before reaching the database: the address isn't a whole `postgresql://` address with a user, a password and a database, or its user is neither `tuckaway_backup.<project ref>` nor `tuckaway_backup` alone. Check the user first. A run that answers `db_error` with `"errorCode":"auth"` was refused at login: check the password and the project ref, and that "Setting it up", step 4 under "Backups (USE-47)" was done in this project. See "Backups (USE-47)" |
+| `BACKUP_DATABASE_CA` | No: Supabase's public certificate | Production only | The text of the certificate from Database > Settings > SSL Configuration, so the run checks it is talking to your project |
+| `BACKUP_B2_KEY_ID`, `BACKUP_B2_KEY`, `BACKUP_B2_BUCKET` | **Yes** for the key | Production only | The writer key `tuckaway-backup-writer` and the bucket. Sensitive. The run refuses a key that can do more than list and write in that one bucket |
+| `BACKUP_AGE_RECIPIENT` | No: a public key | Production only | The `age1…` public half of your age key. Its private half is never on any server |
+| `BACKUP_HEALTHCHECK_URL` | **Yes**: anyone holding it can mark the check up | Production only | The ping address of your Healthchecks.io check "backup", `https://hc-ping.com/...`. Required with backups |
+| `BACKUP_FAKE_STORE_DIR` | No | Never on Vercel | Leave it unset. Only for "The restore drill" under `pnpm dev`; anywhere else it stops every backup with `config_error` |
 | `GOOGLE_SIGN_IN` | No | Production, optional | `on` shows "Continue with Google" and opens its two steps; anything else, or blank, leaves them off. Set it only after "Continue with Google (optional)" steps 1 to 7, then redeploy |
 | `ANDROID_APP_PACKAGE`, `ANDROID_APP_SHA256` | No: served publicly at `/.well-known/assetlinks.json` | Production, optional | Blank unless you build the Android app. Both or neither. See "Android app (Play Store)" |
+| `PLAY_TEST_OPT_IN_URL`, `PLAY_TEST_GROUP_URL` | No: shown to the people who see the invitation | Production, optional | Blank: nobody sees the invitation to the Android app's closed test. To turn it on, set both: the closed test's opt-in link from Play Console, exactly `https://play.google.com/apps/testing/` and your `ANDROID_APP_PACKAGE`, and the test's Google Group, exactly `https://groups.google.com/g/<name>`. With the first set, anything else in either turns the invitation off, and the log names the setting once. Push USE-174's migration first. Redeploy after a change. See "Inviting Android users to the closed test (USE-174)" |
+| `REVIEW_ACCOUNT_EMAIL` | No | Production only | The review account's address, which the database also marks. Read only while `REVIEW_ACCOUNT_CODE` is set. See "Google Play's review sign-in (USE-110)" |
+| `REVIEW_ACCOUNT_CODE` | **Yes** | Production only | 24 digits from `pnpm review-code:new`. Sensitive. Blank turns the review sign-in off. A code that isn't exactly 24 digits, or one set while `REVIEW_ACCOUNT_EMAIL` is blank or not one address, stops the build and the start with a message that names the setting, never its value. Redeploy after a change |
 | `REQUEST_LIMIT_SEARCH`, `REQUEST_LIMIT_EXPORT`, `REQUEST_LIMIT_ITEM`, `REQUEST_LIMIT_CAPTURE`, `REQUEST_LIMIT_IMAGE` | No | Production, optional | Each account's requests of one kind, written `<per minute>/<per day>`, such as `20/300`; for images, units of 256 KiB. A day above 400 is not counted beyond 400 in the egress estimate. Raising it needs a migration raising `private.capacity_image_units_per_day()` too. Blank uses the defaults in the table below. A value in any other form refuses those requests with a server error, and the log names the setting once, without its value. See "Request limits for each account" |
 | `CAPTURE_TOKEN_DAILY_CAP`, `EXPORT_WEEKLY_IMAGE_CAP`, `SEARCH_MIN_SIMILARITY`, `SEARCH_STRONG_SIMILARITY`, `SEARCH_DAILY_EMBED_CAP`, `SEARCH_EMBED_TIMEOUT_MS`, `WORKER_RUN_CONCURRENCY`, `WORKER_GLOBAL_CONCURRENCY`, `WORKER_PER_USER_CONCURRENCY` | No | Production, optional | Blank uses the defaults in `.env.example`. `SEARCH_DAILY_EMBED_CAP` is at most 1000, the most the database counts (USE-100). `SEARCH_STRONG_SIMILARITY` must be above `SEARCH_MIN_SIMILARITY`; both were measured for text-embedding-3-small and must be measured again when the embedding model changes. Keep `WORKER_PER_USER_CONCURRENCY` below `WORKER_GLOBAL_CONCURRENCY` once more than one account saves, so that one account cannot hold every slot. Do not raise `WORKER_GLOBAL_CONCURRENCY` on Hobby without measuring memory |
 
@@ -595,7 +882,9 @@ Leave these settings blank on Vercel, or set them to the values above. A value s
 
 `WORKER_URL` is for `pnpm worker:run` on your own computer and does not go on Vercel.
 
-A preview deployment (every branch other than `main`) gets none of the secrets, and no security check: once Supabase's CAPTCHA is on, a preview cannot send email codes (the owner accepted this on 17 December 2026; QA tests on local stacks). It still talks to the same hosted database with the signed-in visitor's own session, but its worker refuses to run and saving with a capture token fails. Since USE-134 saving from a preview's own pages fails too, with a server error: `CONTENT_KEY` is set for Production only, so a preview makes no account key and saves nothing (the owner's decision of 10 December 2026). It can't read an encrypted item either, so since USE-137 its pages show "This item can't be shown" for every item saved since, and search fails. Since USE-133 it shows no pictures either: the image route reads them with the secret key (the owner's decision of 17 December 2026). That is on purpose.
+Only `main` deploys (USE-127): `vercel.json` turns off Vercel's deployments for every other branch, so pushing a branch or opening a pull request makes no preview. A preview made another way, by hand or before USE-127, gets none of the secrets, and no security check: once Supabase's CAPTCHA is on, a preview cannot send email codes (the owner accepted this on 17 December 2026; QA tests on local stacks). It still talks to the same hosted database with the signed-in visitor's own session, but its worker refuses to run and saving with a capture token fails. Since USE-134 saving from a preview's own pages fails too, with a server error: `CONTENT_KEY` is set for Production only, so a preview makes no account key and saves nothing (the owner's decision of 10 December 2026). It can't read an encrypted item either, so since USE-137 its pages show "This item can't be shown" for every item saved since, and search fails. Since USE-133 it shows no pictures either: the image route reads them with the secret key (the owner's decision of 17 December 2026). That is on purpose.
+
+**Turning previews back on.** Remove the `git` entry from `vercel.json`, or add a rule set to `true` for the branches you want, such as `"preview/**": true` (`*` stops at a `/`, `**` doesn't), and change `tests/vercel-config.test.ts` to match. Each push to such a branch then makes one deployment. Vercel's Hobby plan allows 100 deployments a day for the whole account, production's and your other projects' included. Past that, Vercel refuses every new deployment, production's too, marks the commit "Deployment rate limited" on GitHub, and doesn't try again: the live app keeps its code until `main` deploys again. A pull request pushed several times uses several, and so does each of Dependabot's. Previews still get none of the secrets.
 
 ### Your own address (optional)
 
@@ -731,7 +1020,9 @@ To move to a new phone while you still have the old one, you need none of this: 
 
 Every account, the owner's included, can hold **500 items** and add **50 new items a UTC day**, however it saves: the add button, the share sheet, a capture token, the screenshot import, or the database API with its own session (the owner's decisions of 9 December 2026, USE-98 question 20 and USE-100 question 1; USE-102, threat 205). A deleted item frees room in the 500 at once, but not in the day's 50: the day counts every item added, deleted ones included. Today's count starts again at midnight UTC, which each screen shows in the person's own time.
 
-The database enforces both in the items insert trigger, so a save over either is refused whatever sent it, and nothing of it is stored. A repeat of a save that already succeeded still answers as saved. The app answers 429 `daily_limit` (with `limit`, `resetsAt` and `Retry-After`) or 429 `item_limit` (with `limit`); the app's pages never retry either by themselves. Settings shows "Limits": the items held and today's new items against the two numbers. An import that won't all fit says so before it starts and imports only what fits; choosing the same images again carries on with the rest another day. The service key's own inserts and the SQL Editor's (the tests, a restore, your own repairs) are not held back, though they are counted in the day; a capture token's saves are held back.
+**An import leaves room for the rest of the day** (USE-189; the owner's decision of 19 December 2026). A screenshot import stops once the day's new items, however they were saved, reach **40**: four fifths of the 50, the same share of the app's AI money that USE-56 gives imports. So the last 10 are kept for what you save later that day with the add button, the share sheet or a capture token, which can use the whole 50. Saves made earlier in the day count too: after 12 of them an import takes 28. On a day with no import nothing changes. The database enforces it in the same trigger and under the same per-account lock as the 50, so two tabs or two devices importing at once can't take more than 40 between them. The 40 is worked out from the daily limit, four fifths rounded down, so it follows your number when you change the 50 below (24 of 30, 80 of 100). It isn't a setting of its own. The 500 isn't shared out: an import can still fill the library, and deleting items makes room at once.
+
+The database enforces both in the items insert trigger, so a save over either is refused whatever sent it, and nothing of it is stored. A repeat of a save that already succeeded still answers as saved. The app answers 429 `daily_limit` (with `limit`, `resetsAt` and `Retry-After`) or 429 `item_limit` (with `limit`); an import's save past the 40 gets 429 `import_cap` (with `limit`, `resetsAt` and `Retry-After`), and at 50 it gets `daily_limit` like any save. The app's pages never retry any of them by themselves. Settings shows "Limits": the items held and today's new items against the two numbers. An import that won't all fit today, with the last 10 left out, says so before it starts and imports only what fits; choosing the same images again carries on with the rest another day. The service key's own inserts and the SQL Editor's (the tests, a restore, your own repairs) are not held back, though they are counted in the day; a capture token's saves are held back.
 
 **Space for images.** Every account, the owner's included, can also keep **25 MB** of images, where 25 MB is 25 × 1024 × 1024 = 26,214,400 bytes (the owner's decisions of 9 December 2026, USE-98 question 20 and USE-100 question 7; USE-101, threat 206). Every image counts from the moment it is stored, however it came: the add button, the share sheet, a capture token, the screenshot import, or an upload straight to storage with the account's own session. An upload that never became an item counts too, until the sweep removes it about 24 hours later (USE-28). Deleting an image, or an item with its image, frees its space at once. Links and notes use none, so they still save when the space is full.
 
@@ -770,7 +1061,7 @@ Every account, the owner's included, has a limit a minute and a limit a UTC day 
 
 They guard the Vercel Hobby plan's monthly allowance, which every account shares, and the database behind it: one account at the first four limits makes at most about 54,000 requests a month, about 5% of the million, and the image limit adds at most 12,000. A first look at a home page of 30 screenshots is about 60 image units, and a whole 25 MB library on a new device about 100 to 200; the browser then keeps each picture for a day, so a typical day is 10 to 60. At the day's 400 units one account takes at most about 100 MB a day, about 3 GB a month of Vercel's 10 GB of Fast Origin Transfer. "Try again", "Analyze this", correcting and deleting an item, imports' checks and sign-in keep their own limits and are not counted here.
 
-**Which image requests count.** An image request is counted once it has passed the checks that need no database: a session (not a capture token), a request from the app's own pages for an image or the page's own fetch (not a page, frame or script), the page's account when it names one, and no parameter. So a picture sent, a "not changed" answer (`304`), "not found" (`404`, also for a missing file or one that is not a picture), a server error after the count, and a refusal over the limit (`429`) each count. A request turned away before the count is not counted: no session or a capture token (`401`, from the proxy or the route), another site or the wrong kind of request (`403`), another account's page (`409`), a parameter (`400`), and `HEAD` (`405`). **Exports draw on the same daily image allowance:** each image an export downloads is a request to the same address, counted like a picture shown, on top of the export's own weekly cap of 100 images. A large export and a day of looking at pictures can together reach the day's 400 units; the export then stops for the day and says so. Exports sharing the daily image allowance, rather than having one of their own, is the owner's decision of 10 December 2026 (USE-130), as is keeping the weekly cap at 100.
+**Which image requests count.** An image request is counted once it has passed the checks that need no database: a session (not a capture token), a request from the app's own pages for an image or the page's own fetch (not a page, frame or script), the page's account when it names one, and no parameter. So a picture sent, a "not changed" answer (`304`), "not found" (`404`, also for a missing file or one that is not a picture), a server error after the count, and a refusal over the limit (`429`) each count. A request turned away before the count is not counted: no session or a capture token (`401`, from the proxy or the route), another site or the wrong kind of request (`403`), another account's page (`409`), a parameter (`400`), and `HEAD` (`405`). Since USE-183 a picture's units are counted before storage is asked for it, from storage's own record of the file's size. A request refused for the rate or at the allowance reads nothing, a `304` is answered without asking storage, and a server error after the count stays counted, at most that one picture. **Exports draw on the same daily image allowance:** each image an export downloads is a request to the same address, counted like a picture shown, on top of the export's own weekly cap of 100 images. A large export and a day of looking at pictures can together reach the day's 400 units; the export then stops for the day and says so. Exports sharing the daily image allowance, rather than having one of their own, is the owner's decision of 10 December 2026 (USE-130), as is keeping the weekly cap at 100.
 
 The count is kept in the database, one row for each account and kind (`private.request_counts`), so it holds across function instances and regions. Requests sent at the same moment are counted one after the other, so none gets past a limit. A minute starts at its first request; the day is the UTC day. A request over either limit is counted too, so a script that keeps sending stays refused. It gets `429 slow_down` with `Retry-After` in seconds and nothing else is done for it: no other database, storage or AI work. The app's pages say "Too many requests at once. Wait a minute, then try again." for a minute, or that it works again from a time in the person's own time zone for the day. The import, the share page and the export wait a minute out by themselves and carry on.
 
@@ -845,9 +1136,11 @@ Tuckaway runs on free plans with tight caps, and scales only if people use it (t
 | Supabase monthly active users, 50,000 | The same restriction | 30 accounts | Far away: none |
 | Supabase: a free project with no activity for 7 days | The project is paused until you restore it | The scheduled run calls the database 96 times a day | None: see "What can pause the deployment" |
 | Vercel Hobby: active CPU 4 hours, provisioned memory 360 GB-hours, function invocations 1 million, fast origin transfer 10 GB, fast data transfer 100 GB, a month | Vercel can pause the whole Hobby team: every deployment answers `503 DEPLOYMENT_PAUSED`, usually for 30 days, and it doesn't resume by itself (threat 94) | Each account's request limits (USE-116), the worker's caps, the 15-minute schedule. **Not measured by the app**: check the Usage page (below) | Active CPU, memory or invocations over half the allowance by the 15th of a month |
-| Vercel Schedules (Beta): at most every 15 minutes, 5,000 runs a month | Past 5,000 runs, scheduled runs are skipped until the next period (threat 96) | One schedule every 15 minutes: about 2,976 runs a month | Never, unless the schedule is changed |
+| Vercel Hobby: 100 deployments a day, for the whole account (read 22 December 2026) | Vercel refuses every new deployment, production's included, and doesn't try again: a merge to `main` doesn't reach the live app until `main` deploys again (threat 287) | Only `main` deploys (USE-127): one deployment a merge | None, while only `main` deploys |
+| Vercel Schedules (Beta): at most every 15 minutes, 5,000 runs a month | Past 5,000 runs, scheduled runs are skipped until the next period (threat 96) | The worker every 15 minutes and the backup four times a day (USE-47): about 3,100 runs a month | Never, unless a schedule is changed |
 | Resend Free: 100 emails a day, 3,000 a month | Sign-in emails stop: nobody can get a code until the next day or month | At most 20 sign-in emails an hour for the whole app (decision 115); new accounts' share: 10 in any hour, 50 a UTC day, and none once the month reaches 2,400 (USE-104) | More than 60 sign-in emails a day on 3 days in a week, or more than 1,500 by the 15th of a month |
-| Healthchecks.io Hobbyist: 20 checks, free | Not a limit the app reaches: it uses one check (and USE-47's backup another) | One ping a run | None |
+| Healthchecks.io Hobbyist: 20 checks, free | Not a limit the app reaches: it uses one check, and the backup another (USE-47) | One ping a run | None |
+| Backblaze B2: 10 GB stored, transactions free, downloads free up to three times what is stored, a month (read on 18 December 2026) | The account has no payment method, so B2 refuses an upload past the free storage: the backup fails and its alert emails you (threat 143) | Only changes are copied, and a replaced or deleted copy goes 30 days later: about 1.2 GB at the plan caps (USE-47) | Over 5 GB stored |
 
 The other signals in "Many users" (the whole-app AI ceiling reached on 3 days in a week, the account cap reached or sign-ups closed by themselves, 20 accounts saving each week for 2 weeks, items waiting more than 15 minutes) come from the app, not the providers.
 
@@ -855,7 +1148,7 @@ The other signals in "Many users" (the whole-app AI ceiling reached on 3 days in
 
 - **the database's size**, as Supabase measures it (every database the app's role can see);
 - **the stored files**, every file in every bucket;
-- **this billing cycle's egress, an estimate:** counted where Supabase sends bytes: the image units the image route sent this cycle (a revalidation, when the browser's copy is still good, sends none; each 256 KiB, rounded up) and the real size of each small copy it sent (USE-115), together at most 100 MiB of one account's a UTC day (400 units, of which a small copy uses only its own size), plus the bytes the worker read from storage this cycle (it reads each image to describe it and again for its clean copy), all times 1.25 for what the app can't count, such as data replies and sign-in. It is not Supabase's own number, which only a token that can change the whole Supabase account could read (the owner's decision of 16 December 2026). Uploads, copies and deletes in storage add nothing, and no delete of an item, a file or an account takes anything off. Downloads a signed-in browser makes straight from storage are not seen, and since USE-133 they are refused (threat 239), so every file storage sends the app is counted. Compare it with the Usage page weekly during the closed test (USE-112), and lower `CAPACITY_SHARE` if the Usage page is higher.
+- **this billing cycle's egress, an estimate:** counted where Supabase sends bytes: the image units the image route sent this cycle (a revalidation, when the browser's copy is still good, sends none; each 256 KiB, rounded up) and the real size of each small copy it sent (USE-115), together at most 100 MiB of one account's a UTC day (400 units, of which a small copy uses only its own size), plus the bytes the worker read from storage this cycle (it reads each image to describe it and again for its clean copy), all times 1.25 for what the app can't count, such as data replies and sign-in. It is not Supabase's own number, which only a token that can change the whole Supabase account could read (the owner's decision of 16 December 2026). Uploads, copies and deletes in storage add nothing, and no delete of an item, a file or an account takes anything off. Downloads a signed-in browser makes straight from storage are not seen, and since USE-133 they are refused (threat 239), and since USE-183 each picture is counted before storage is asked for it, for no more bytes than counted, so every file storage sends the app is counted. Compare it with the Usage page weekly during the closed test (USE-112), and lower `CAPACITY_SHARE` if the Usage page is higher.
 
 When any of them is at or over the share of its free limit (`CAPACITY_SHARE`, 80% when blank), sign-ups close: the create-account step says "Sign-ups are closed" to every address, makes no account, and a sign-up whose code hasn't been entered yet can't finish. Everyone who has an account carries on as before, and `pnpm owner:create` still makes accounts. **They stay closed until you reopen them,** even when the number falls back, for example when egress starts again at the next billing cycle.
 
@@ -943,7 +1236,7 @@ That lifts the ban only. Its tokens stay revoked, and "Don't analyze new items" 
 
 ### Deleting an account
 
-**From the app (USE-105).** Anyone signed in can delete their own account: Settings, "Delete account" at the end of the page. The page offers "Download everything" first, says what goes and when, emails a new code to the account's address, and deletes the account when that code is entered (with the authenticator app's code too, where the account has one). It is also at `https://<app>/delete-account`; a signed-out visitor signs in first and comes back to it. The code comes in the sign-in email, because Supabase has one template for emailed codes. No secret key is used: the deletion runs in the database with the person's own session.
+**From the app (USE-105).** Anyone signed in can delete their own account: Settings, "Delete account" at the end of the page. The page offers "Download everything" first, says what goes and when, emails a new code to the account's address, and deletes the account when that code is entered (with the authenticator app's code too, where the account has one). It is also at `https://<app>/delete-account`; a signed-out visitor signs in first and comes back to it. The code comes in the sign-in email, because Supabase has one template for emailed codes. No secret key is used: the deletion runs in the database with the person's own session. The shared review account (USE-110) is the one account that can't delete itself in the app: its Settings and delete page say so, and the database refuses it. You can still delete it from the SQL Editor as below, which removes its mark too.
 
 **On request by email.** For someone who can no longer sign in, act only on a request sent from the account's own address, and confirm it by a reply to that address (USE-118's rule). Then, in SQL Editor:
 
@@ -953,9 +1246,154 @@ select private.delete_account('someone@example.com');
 
 It answers `deleted`, or `not_found` for an unknown address and `ambiguous` for an address more than one account has; the last two change nothing. Only the database owner can run it. It is the same deletion as the app's, so it is safe while the account's items are being processed or its pictures viewed (threat 92). Deleting in the Supabase dashboard (Authentication > Users) or with the account-administration API still works, but it can meet a worker run, or a picture request or token capture of the same account, in a deadlock (Postgres aborts one side; try again), and it leaves the account's Google sign-ins in progress and its sign-in log entries behind, which hold the address. Prefer the function.
 
-**What goes, and when.** The account's items, tokens, settings, usage, sign-in and every other row go at once, in one transaction, and every device is signed out at its next request. Its log entries in Supabase's sign-in log (`auth.audit_log_entries`) go too. Its stored images stay in storage until the scheduled worker runs remove them (USE-89), 200 per run, once each is 24 hours old; they can't be opened from the moment of deletion, because the account's content key goes with the account. If you ever keep backups (USE-47), a backup taken before the deletion still holds the account until it expires, and restoring it brings the account back. A sign-up whose code was never entered is removed by the scheduled run by itself, after an hour (USE-106; see "Opening and closing sign-ups"), with its log entries. If you ever restore a backup into a project whose worker schedule is running, restore the items with or before the images, or leave `CRON_SECRET` unset until the restore is finished: otherwise the sweep can take a restored image whose item is not back yet for a deleted account's and remove it once it is 24 hours old (threat 197).
+**What goes, and when.** The account's items, tokens, settings, usage, sign-in and every other row go at once, in one transaction, and every device is signed out at its next request. Its log entries in Supabase's sign-in log (`auth.audit_log_entries`) go too. Its stored images stay in storage until the scheduled worker runs remove them (USE-89), 200 per run, once each is 24 hours old; they can't be opened from the moment of deletion, because the account's content key goes with the account. With backups set up (USE-47), the next backup run, within a day, hides the account's copies in the bucket, and B2 deletes them 30 days later: gone from every backup within 35 days. Until then, restoring a backup made before the deletion brings the account back. A sign-up whose code was never entered is removed by the scheduled run by itself, after an hour (USE-106; see "Opening and closing sign-ups"), with its log entries. If you restore a backup into a project whose worker schedule is running, restore the items with or before the images, or leave `CRON_SECRET` unset until the restore is finished: otherwise the sweep can take a restored image whose item is not back yet for a deleted account's and remove it once it is 24 hours old (threat 197).
 
 **The public page.** Google Play and the privacy policy link to a page that explains how to delete an account, including by email. Its text is in docs/DESIGN.md, "Delete your account (USE-105)", section 5; publish it at `usetuckaway.com/delete-account` beside the privacy policy and the terms (USE-99).
+
+### Backups (USE-47)
+
+Once you set it up, the app backs itself up on its own Vercel schedule, at 01:20, 07:20, 13:20 and 19:20 UTC, into a private Backblaze B2 bucket (decisions 151 to 157). Each account, each item and each stored image is one object, encrypted on Vercel's server with [age](https://github.com/FiloSottile/age) to a public key whose private half only you hold. A run copies only what changed since the last copy of it, and each account at most once a day: it is due again 20 hours after the run that last finished it. A run that finishes every account that was due then writes a snapshot under `runs/`, which names the exact version and SHA-256 of every object a restore needs. Copies are kept 30 days. Something you or a user delete is hidden in the bucket at the account's next backup, within a day (a deleted account's copies at the next run), and the bucket's own lifecycle rule deletes it 30 days later: gone from every backup within 35 days.
+
+**What a backup holds.** For each account: its sign-in row, with every one-time code and link column written empty, so no code or link that worked comes back (decision 157); its identities; its verified authenticator app (the owner's answer to USE-47's question 161, so a restore keeps the second step at sign-in); its rows in `account_keys` (its key, wrapped with the main key), `capture_tokens` (hashes only), `imports`, `item_deletions`, `queue_served`, `usage` and `user_settings`; each item's rows in `items`, `item_content`, `item_embeddings`, `jobs` and `image_cleanups`; and each image's stored file. Content was already sealed with the account's own key before the backup saw it. Not kept: sessions, refresh tokens, the sign-in log, and the counters in the `private` schema (requests, sign-in emails, AI credit, capacity), which start again from zero after a restore.
+
+**What Backblaze sees.** Opaque names (`o/` and 52 letters, the same for the same object, with no account or item id in them), sizes and times. Never content, an address or an account id. The bucket is in the United States (US East); the live data stays where Supabase keeps it.
+
+**What it costs.** Nothing: about 1.2 GB stored at the plan caps against B2's 10 GB free, B2's transactions are free, and a restore downloads well under the free three times what is stored. The B2 account has no payment method, so B2 refuses an upload past the free storage instead of charging (USE-47's question 160): the run then fails and the alert emails you. **If you ever add a card to the B2 account, first set every cap in Caps & Alerts to $0.** Each run counts what it reads from Supabase into the egress estimate (USE-108), and leaves image copies for the next run at 90% of the free egress (threat 143).
+
+#### The keys, and where each one lives
+
+| Key | What it can do | Where it lives |
+|---|---|---|
+| The age key, from `age-keygen` | Opens every backup | Your password manager and paper, next to the main key's copies. Only its public half, `age1…`, goes on Vercel, as `BACKUP_AGE_RECIPIENT`. Never on any server, in a repository or in Linear |
+| The writer key, `tuckaway-backup-writer` | Upload, hide and list in the one bucket. It can't read, download or delete anything, or change a lock or the bucket. The run refuses a key that can do more | Vercel only: `BACKUP_B2_KEY_ID` and `BACKUP_B2_KEY` |
+| The restore key, `tuckaway-backup-restore` | List and download in the one bucket. B2 can't pause a key, so it stays valid; it reads only ciphertext | Your password manager and paper, with the age key. Never on Vercel |
+| The main key, `CONTENT_KEY` | Opens each account's key, so the restored content, and proves a snapshot is your deployment's own | Its two offline copies ("The content key") and Vercel. Never in the bucket |
+| B2's master key | Makes the two keys and sets the lock | Your password manager, or make a new one afterwards, which voids it |
+| The role's password, `tuckaway_backup` | Reads the database, read only | Vercel only, inside `BACKUP_DATABASE_URL` |
+
+No bucket, backup or server that holds the backup's own key (the age key's private half) also holds the main key: the age key is only in your offline copies, and Vercel holds the public half.
+
+#### Setting it up
+
+Do it on your own computer, in this order, after USE-47's migration is pushed (see "USE-47" under "Upgrade notes"). From before sign-ups open, the privacy policy says that backups to Backblaze in the United States are being set up (USE-176). Step 6 starts them, and from that deployment on, the deletion screen and the item-delete confirmation mention the backups too. The site's privacy policy, terms and deletion page change to the version that says they are running, exactly as the owner approved it word for word on 21 December 2026 (USE-47, comment 24051b44: its privacy policy "Backups" row ends with the two sentences about Supabase's own copies), on the day health check 41 shows the first backup's success, and not before. If the first backup fails, the site waits until one succeeds. Until then the version that says they are being set up stays: it already names Backblaze, the United States and the 30 and 35 days.
+
+1. **The age key.** Outside any checkout:
+   ```sh
+   brew install age
+   age-keygen -o tuckaway-backup-age-key.txt
+   ```
+   It prints `Public key: age1…`; `age-keygen -y tuckaway-backup-age-key.txt` prints it again. Copy the whole file into your password manager and onto paper next to the main key's copies, check both against the file, and then delete the file. If you want a passphrase on it, `age -p -o tuckaway-backup-age-key.txt.age tuckaway-backup-age-key.txt` makes a copy that the restore tool asks the passphrase for.
+2. **The bucket.** Already made for the project's own deployment on 18 December 2026: `tuckaway-backups-ikdp78`, US East. For another deployment: Buckets > Create a Bucket, Files in Bucket **Private**, Default Encryption **Enable** (SSE-B2), Object Lock **Enable** (it can only be turned on when the bucket is made, and never off). Then Lifecycle Settings > "Use custom lifecycle rules": prefix `o/` with days till hide blank and days till delete `30`, and prefix `runs/` with days till hide `30` and days till delete `1`. Leave Snapshots and Cloud Replication off.
+3. **The lock and the two keys,** with B2's command-line tool and the master key. In the B2 web console, Application Keys > Generate New Master Application Key, and copy its id and key: they are shown once, and the previous master key stops working. Then:
+   ```sh
+   brew install b2-tools
+   b2 account authorize    # paste the master key's id and key when asked
+   b2 bucket update --default-retention-mode governance --default-retention-period "30 days" tuckaway-backups-ikdp78
+   b2 key create --bucket tuckaway-backups-ikdp78 tuckaway-backup-writer listFiles,writeFiles
+   b2 key create --bucket tuckaway-backups-ikdp78 tuckaway-backup-restore listBuckets,listFiles,readFiles
+   b2 key list --long
+   ```
+   The retention period is written `"30 days"`, with the space and the quotes: the tool takes a number and `days` or `years`, and refuses `30d`. Don't set the lock in the web console: it offers only compliance, which nobody can undo, and governance is the owner's answer to USE-47's question 158. Each `key create` prints the new key's id and key once: copy them as they appear. `key list --long` must show the writer with exactly `listFiles, writeFiles` and the restore key with exactly `listBuckets, listFiles, readFiles`, each restricted to the one bucket and with no name prefix. Do health checks 38 and 39 now, while the master key is authorized, then `b2 account clear`.
+4. **The database role.** In SQL Editor, with a password from `openssl rand -hex 32`:
+   ```sql
+   alter role tuckaway_backup login password '<the password>';
+   ```
+   The address: in the Supabase dashboard press Connect, and copy the **Session pooler** address (port 5432). Its user reads `postgres.<project ref>`. Replace all of it, so that the user is exactly `tuckaway_backup.<project ref>`, and put the password in it: `postgresql://tuckaway_backup.<project ref>:<the password>@<pooler host>:5432/postgres`. Don't keep the `postgres.` in front: the pooler reads `postgres.tuckaway_backup.<project ref>` as a role named `postgres.tuckaway_backup`, which doesn't exist. A run refuses any other user before it reaches the database, and answers `config_error` with `"setting":"database_url"`. Not the transaction pooler (port 6543). Then Database > Settings > SSL Configuration > Download certificate: the file's whole text, from `-----BEGIN CERTIFICATE-----` to the end, is `BACKUP_DATABASE_CA`, so the run checks it is talking to your project.
+5. **The alert.** At healthchecks.io, in the same account as the `capacity` check, add a check named `backup` with **Period 1 day and Grace 8 hours**, and email notifications to your address. Its ping address is `BACKUP_HEALTHCHECK_URL`. A run that answers `ok`, which means it wrote a snapshot, pings it; a run that failed pings its `/fail` address; any other run pings nothing. Each account is copied once a day, so at least one run a day answers `ok`, and a day without a ping means backups have stopped. In the version that says backups are running, the privacy policy gives Healthchecks.io's "Why" as "Warns us before a free plan runs out, or if a backup fails" (approved word for word on 20 December 2026, question 159).
+6. **The settings on Vercel,** for Production only, Sensitive where the table in "Settings on Vercel" says: `BACKUP_DATABASE_URL`, `BACKUP_DATABASE_CA`, `BACKUP_B2_KEY_ID`, `BACKUP_B2_KEY` and `BACKUP_B2_BUCKET` (the writer key and `tuckaway-backups-ikdp78`), `BACKUP_AGE_RECIPIENT` (the `age1…` line) and `BACKUP_HEALTHCHECK_URL`. Redeploy.
+7. **Health checks 38 to 42.**
+
+#### What a run reports
+
+Each run writes one line to Vercel's logs, with counts and fixed codes only, such as `{"source":"worker","event":"backup_run","outcome":"ok","accounts":2,"departed":0,"left":0,"uploaded":5,"hidden":0,"strays":0,"repaired":0,"snapshot":true,"ms":3120}`. The route answers the same counts. The outcomes:
+
+| Outcome | Meaning | Ping |
+|---|---|---|
+| `ok` | Every due account copied, and a snapshot written | The check's address |
+| `already_done` | Nothing due: each account was copied in the last 20 hours | None |
+| `partial` | Time, or the 90% egress stop, left accounts or images for the next run | None |
+| `not_configured` | No backup setting is set | None |
+| `config_error` | A setting is missing or not in its form. `setting` names it by a fixed code: `database_url`, `database_ca`, `store_key_id`, `store_key`, `store_bucket`, `age_recipient`, `healthcheck_url`, `content_key` (the main key, which proves each snapshot), `fake_store` or `supabase`. With `database_url`, nothing reached the database. Check the address's user first: it is exactly `tuckaway_backup.<project ref>`, with no `postgres.` in front ("Setting it up", step 4). Then check that the address is whole, with its password | `/fail` |
+| `db_error` | Reading the database failed. `"errorCode":"auth"` means the database or the pooler refused the login: a wrong password, a role with no password yet, or a user or project ref it doesn't know. Check the address's password and project ref, and that the `alter role` of "Setting it up", step 4 was run in this project. Supabase's pooler log shows the pooler's own reason, for the app `tuckaway-backup`. `"errorCode":"unknown_table"` means a public table the backup doesn't know: the code must list it before backups can run. `"errorCode":"db"` is any other failure, such as a certificate that isn't the project's or a database that can't be reached: check `BACKUP_DATABASE_CA` and Supabase's status | `/fail` |
+| `storage_error` | Reading a stored image failed | `/fail` |
+| `store_error` | B2 refused or failed. `cap_or_denied` is a refused upload: past the free storage, or a key without the right capability; `key_scope` is a writer key that can do more than it should or isn't limited to the bucket | `/fail` |
+| `timeout` | The run stopped itself 270 seconds after the request, before Vercel's limit; the next run goes on from there | `/fail` |
+| `snapshot_too_large` | The snapshot would be larger than the restore tool takes (64 MiB stored, 256 MiB unzipped), so none was stored. Backups have outgrown this design: tell whoever maintains the code | `/fail` |
+| `tampered` | Someone else changed the bucket: a copy the app recorded was hidden, missing or replaced, which the run uploaded again, or something under `runs/` was uploaded or hidden that no run makes, which a restore refuses. Replace the writer key now (threat 247) | `/fail` |
+
+#### Restoring from a backup
+
+A restore loads a snapshot into a new, empty Supabase project, from your own computer, with `pnpm backup:restore`. It needs three things, none of which is on any server that holds the backups:
+
+1. **The backup's own key: the age key file,** given as `--age-key <file>`. It stays on your computer.
+2. **The main key, from one of your two offline copies:** a file holding its `CONTENT_KEY=` and `CONTENT_KEY_CHECK=` lines, given as `--main-key <file>`. It also proves the snapshot is your deployment's own: the tool uses a snapshot only if its proof checks with the main key it names, and refuses one made with a key you didn't give (`needs_main_key`, naming its id). A snapshot from within 30 days of a main-key replacement can hold keys wrapped with the old main key: give both files, `--main-key <old> --main-key <new>`. If you replaced the main key because you think the old one leaked, give the new one alone and restore a snapshot made after the switch: whoever held the old key and the writer key could have made the older ones. After the restore, the new deployment's Vercel settings need every main key the tool used, or the content can't be read: one key as `CONTENT_KEY` and `CONTENT_KEY_CHECK`, or, with two, the old one there and the new one as `CONTENT_KEY_NEXT` and `CONTENT_KEY_NEXT_CHECK`, and then finish "Replacing the main key" from its step 3. **Losing both offline copies of the main key loses every item for good, backups included: a backup holds each account's key only wrapped with the main key. Nobody can recover it.**
+3. **The new project's secret key,** as `SUPABASE_SECRET_KEY`, set in the shell for this one command: the tool uploads the images with it (rule 2's restore exception). It is the new project's secret key on Vercel too, as in step A7.
+
+The bucket's restore key goes in the same shell, as `BACKUP_B2_KEY_ID`, `BACKUP_B2_KEY` and `BACKUP_B2_BUCKET`. Close that terminal when the restore is done.
+
+1. **Make the new project** as in "A. The Supabase project", and push every migration from a checkout of the deployed commit: the target must be at the snapshot's migration, or the tool refuses with `migration_mismatch`, naming both. Leave `CRON_SECRET` off its Vercel project until the restore is finished, so no scheduled run sweeps an image whose item is not back yet (threat 197).
+2. **Choose the snapshot.** `pnpm backup:restore --list`, with the restore key in the shell as in step 3, lists the snapshots, oldest first, with every version of each, and changes nothing. It can't tell yours from one someone else uploaded: the restore checks each snapshot's proof with your main key and uses only one that passes. Without `--at <stamp>` the tool takes the newest snapshot. If no version of the newest passes, it stops with `newer_snapshots_failed`, loading nothing, and names each newer snapshot with its reason and the newest that passed. `needs_main_key` or `not_decryptable` means you didn't give a key it needs: add that key file and run it again. `proof_fails`, `malformed` or `too_large` means someone else uploaded it (if every snapshot fails with `proof_fails`, first check that you gave this deployment's main key): run it again with `--at <the stamp it named>`, and replace the writer key (threat 247).
+3. **Restore.** Paste each value when the shell waits, in this order: the restore key's id, the restore key, the new project's secret key, and the new project's Session pooler address with its database password in it (`postgresql://postgres.<new project ref>:<database password>@<pooler host>:5432/postgres`). `read -rs` keeps them off the screen and out of your shell's history.
+   ```sh
+   read -rs BACKUP_B2_KEY_ID; read -rs BACKUP_B2_KEY; read -rs SUPABASE_SECRET_KEY; read -rs TARGET_DB
+   export BACKUP_B2_KEY_ID BACKUP_B2_KEY SUPABASE_SECRET_KEY BACKUP_B2_BUCKET=tuckaway-backups-ikdp78
+   pnpm backup:restore --age-key <age key file> --main-key <main key file> \
+     --db "$TARGET_DB" --db-ca <the new project's certificate file> --api https://<new project ref>.supabase.co
+   ```
+   It checks each snapshot's proof, the target (no accounts, no items, the same migration), every object's SHA-256, and then **the main-key check**: the key file's check value must open with its key, and every restored account key must open with a main key given. Any failure stops there with `main_key_check_failed`, having loaded nothing. Then it checks the sign-in rows, identities and authenticator factors as the database would: one that no run of yours would write, such as a sign-in row whose `role` isn't `authenticated`, stops it with `snapshot_rejected`, having loaded nothing; choose an older snapshot with `--at`, replace the writer key, and tell whoever maintains the code. Then it loads the rows in one transaction, checks every reference between them before it commits, revokes every capture token, puts running jobs back in the queue, uploads the images, and prints counts. If a version of the snapshot's name failed its proof, it says so: replace the writer key. `Result: complete.` exits 0. `Result: incomplete.` exits 2 and lists every missing or bad object by its opaque name, never as complete. Anything else exits 1, with nothing loaded unless it says so. It prints no address, account, key or content.
+4. **Set the new deployment's Vercel settings,** the main key's two lines included. The new project's backup role can't log in yet, because the migration makes it without a password: give it one as in "Setting it up", step 4, and set `BACKUP_DATABASE_URL` and `BACKUP_DATABASE_CA` to the new project's address and certificate. Until then every backup run ends `db_error` and pings `/fail`, with `"errorCode":"auth"` while the role has no password. Set `CRON_SECRET` last, and redeploy.
+
+After a restore every device signs in again, since no session is kept, and every capture token is revoked: make new ones in Settings. Items deleted before the snapshot stay deleted, and their saves can't come back (threat 115). What was saved after the snapshot is lost, and what was deleted after it comes back (threat 142). Items being described at the snapshot's moment are described again, which sends them to the AI provider again (threat 27).
+
+#### Restoring by hand
+
+If the tool can't run, the same steps work with B2's tool, age and psql. With the restore key authorized (`b2 account authorize`):
+
+1. `b2 ls --long --versions b2://tuckaway-backups-ikdp78/runs/` lists the snapshots, with each version's file id first. Choose a snapshot whose name has a single version, uploaded within minutes of its stamp. `b2 file download b2id://<file id> snapshot.age`, then `age -d -i <age key file> snapshot.age | gunzip | tail -n +3 > snapshot.json`: the first two lines are the format and the proof, which only the tool checks. It lists each account's objects, each with its `name`, `versionId`, `sha256` and, for an item or a file, its `item`.
+2. For each object: `b2 file download b2id://<versionId> <name>.age`, and check `shasum -a 256 <name>.age` against its `sha256`. An account or item object opens with `age -d -i <age key file> <name>.age | gunzip > <name>.sql`; a file object with `age -d -i <age key file> <name>.age > <name>.bin`, and it stays sealed.
+3. Leave out every item whose id is in its account's `item_deletions` rows. Load the rest in one transaction, account objects first: `psql '<new project address>' --single-transaction -v ON_ERROR_STOP=1 -c 'set session_replication_role = replica' -f <account>.sql -f <item>.sql …`. Each file is COPY blocks for psql.
+4. Then, in SQL Editor, as the tool does:
+   ```sql
+   update public.capture_tokens set revoked_at = now() where revoked_at is null;
+   update public.jobs set status = 'queued', attempts = greatest(attempts - 1, 0), run_after = now(), locked_at = null, lock_token = null where status = 'running';
+   update public.image_cleanups set status = 'queued', attempts = greatest(attempts - 1, 0), run_after = now(), locked_at = null, lock_token = null where status = 'running';
+   ```
+5. After the rows, upload each file object to the `items` bucket at the path its item's `file_path` names (`<account id>/<item id>.jpg`, `.png` or `.webp`), with the new project's secret key, typed in so it stays out of your shell's history:
+   ```sh
+   read -rs SUPABASE_SECRET_KEY
+   curl -X POST "https://<new project ref>.supabase.co/storage/v1/object/items/<file_path>" \
+     -H "apikey: $SUPABASE_SECRET_KEY" -H "content-type: application/octet-stream" --data-binary @<name>.bin
+   ```
+
+This checks neither the snapshot's proof nor the sign-in rows, and skips the main-key check. After step 3, in SQL Editor, `select count(*) from auth.users where role is distinct from 'authenticated' or aud is distinct from 'authenticated' or coalesce(encrypted_password, '') <> '';` must answer 0; if it doesn't, the snapshot isn't one your deployment made: delete the new project and start again from an older snapshot. Before relying on it, start the app with the main key and open a few items.
+
+#### The restore drill
+
+A developer or QA runs this on made-up data before a change to the backup is merged, in a private local stack and with a made-up main key, never the live one. Nothing touches B2: a folder stands in for the bucket.
+
+1. A private local stack with its own `project_id` and ports, started with `pnpm db:start`, and `pnpm db:reset`.
+2. `.env.local`: `pnpm content-key:new --made-up --out .env.local` sets the local stack's main key. Add the stack's URL and publishable key, `SUPABASE_SECRET_KEY` (the stack's service role key), `AI_DESCRIBE_PROVIDER=fake`, `AI_EMBED_PROVIDER=fake` and a `CRON_SECRET`. Then `BACKUP_AGE_RECIPIENT` from `age-keygen -o <a folder outside the repository>/drill-age-key.txt`, `BACKUP_FAKE_STORE_DIR` set to an empty folder outside the repository, given as an absolute path, and `BACKUP_DATABASE_URL=postgresql://tuckaway_backup:<a made-up password>@127.0.0.1:<the stack's database port>/postgres`, after `alter role tuckaway_backup login password '<the made-up password>';` in the stack's database.
+3. `pnpm dev`. Sign in with a made-up `example.com` address, save a few notes and a picture, let them be described, delete one, make a capture token, and note what the items, the picture, a word search and a search by meaning show.
+4. Back up: `curl -s -X POST -H "authorization: Bearer <the CRON_SECRET>" http://localhost:3000/api/backup/run` answers `"outcome":"ok"`.
+5. Empty the project with `pnpm db:reset`; the folder is outside the database and stays.
+6. Restore with a wrong main key first: a second file from `pnpm content-key:new --made-up --out <outside the repository>`. It must stop with `snapshot_unverified`, the snapshot's reason `proof_fails`, exit 1 and load nothing. Then with `.env.local` itself as the main key:
+   ```sh
+   SUPABASE_SECRET_KEY=<the stack's service role key> pnpm backup:restore --from-dir <the folder> \
+     --age-key <drill-age-key.txt> --main-key .env.local \
+     --db postgresql://postgres:postgres@127.0.0.1:<database port>/postgres --api http://127.0.0.1:<API port>
+   ```
+   It prints `Main-key check passed. Row checks passed.` and `Result: complete.`.
+7. Sign in again. The items, the picture, word search and search by meaning show what they showed before, and the content reads. The deleted item stays gone: saving it again under its id gets `409`. The old capture token gets `401`.
+8. `pnpm exec supabase stop --no-backup`, and delete the folder, the drill's age key and the second key file. Then `docker network rm supabase_network_<project_id>`.
+
+The developer ran this for USE-47 on 19 December 2026; the PR records what it showed. `BACKUP_FAKE_STORE_DIR` works only under `pnpm dev`, never in a build or on Vercel.
+
+#### Replacing a backup key
+
+- **The writer key:** make a new one with step 3's `b2 key create … tuckaway-backup-writer …` (any new name works), put it on Vercel, redeploy, wait for a run that answers `ok`, then delete the old key under Application Keys. Do it once a year, and at once if you think it leaked (threat 247): keys can't be changed, only replaced.
+- **The restore key:** the same, kept offline.
+- **The age key:** make a new one, set `BACKUP_AGE_RECIPIENT` to its public half, and redeploy. Object names depend on the key, so the next runs upload everything again under new names and hide the old ones, which go 30 days later. Keep the old age key until the last snapshot made with it has aged out, about 31 days.
+- **The role's password:** `alter role tuckaway_backup password '<new>';`, then the new `BACKUP_DATABASE_URL`, and redeploy. A new password doesn't end a session that is already open, so if you think the old one leaked, also, in SQL Editor: `select pg_terminate_backend(pid) from pg_stat_activity where usename = 'tuckaway_backup';` ends the role's sessions, with their locks and temporary tables. Then `select count(*) from pg_largeobject_metadata where lomowner = 'tuckaway_backup'::regrole;` must answer 0. If it doesn't, the role was used to take database space (threat 141): remove it with `grant tuckaway_backup to postgres; set role tuckaway_backup; select lo_unlink(oid) from pg_largeobject_metadata where lomowner = 'tuckaway_backup'::regrole; reset role; revoke tuckaway_backup from postgres;`.
 
 ### Which AI setting to start with
 
@@ -1020,7 +1458,7 @@ Do these after the first deployment and after any change to the settings. Use on
 5. **The function runs next to the database.** Run `curl -sI -X POST https://<app>/api/worker/run | grep -i x-vercel-id`. The header lists the regions the request went through, for example `sin1::sin1::...`; the region you chose in step B3 should be the one just before the final id. In Vercel, the deployment's page also shows the region under Functions. If it shows `iad1` and you chose another region, redeploy (step B4).
 6. **Sign in, then sign in on a second device.** Open `https://<app>` on your phone, ask for a code for your address, and sign in with it. The email should arrive within about a minute, with a 10-digit code and no link. Then, a minute after you asked, ask for a code on your computer: it should arrive within about a minute too, and sign you in there. Each email counts against the project's hourly email limit (20, as `pnpm hosted:auth` sets it). If the second code does not come although a minute had passed, run `pnpm hosted:auth <project ref>` again and check its read-back (threat 148).
 7. **Save, and see it picked up.** On the home screen, save a short note and the link `https://example.com/`. Each save should answer in under a second. Within about a minute, without doing anything else, each should change from waiting to ready (or to failed, with a real key that is refused). In Vercel, Logs, you should see a line `"event":"run_finished"` from the `/api/capture` function.
-8. **The backstop picks up what the first run left.** Save the link `https://example.invalid/`. Addresses ending in `.invalid` never exist, so the page cannot be found; the app treats that as possibly temporary, and the item waits to be tried again in about 30 seconds. The run that the save started has finished by then, so only the schedule can pick it up. Do not save anything else for the next 30 minutes, since a new save would start a run too. Within about 30 minutes, Vercel's Logs should show, from the `/api/worker/run` function, a line with `"event":"job_finished"`, `"outcome":"retry"` and `"errorCode":"dns_failed"`, and the Schedules tab should show a run of `worker-backstop` that answered 200. Later scheduled runs try it again, with waits of 2, 8 and 32 minutes in between, each rounded up to the next scheduled run. After the fifth try, about 1.5 to 2 hours after saving, it shows as failed. Delete it.
+8. **The backstop picks up what the first run left.** Save the link `https://example.invalid/`. Addresses ending in `.invalid` never exist, so the page cannot be found; the app treats that as possibly temporary, and the item waits to be tried again in about 30 seconds. The run that the save started has finished by then, so only the schedule can pick it up. Do not save anything else for the next 30 minutes, since a new save would start a run too. Within about 30 minutes, Vercel's Logs should show, from the `/api/worker/run` function, a line with `"event":"job_finished"`, `"outcome":"retry"` and `"errorCode":"dns_failed"`, and the Schedules tab should show a run of `worker-backstop` that answered 200. Later scheduled runs try it again, with waits of 2, 8 and 32 minutes in between, each rounded up to the next scheduled run. After the fifth try, about 1.5 to 2 hours after saving, it shows as saved, its page couldn't be reached, with Try again. Delete it.
 9. **Previews hold no secrets.** If you have a preview deployment, run `curl -si -X POST -H "authorization: Bearer <cron secret>" https://<preview address>/api/worker/run | head -20`. Either answer is a pass, but note which one you got:
    - **Vercel's own 401**, from Deployment Protection: the body is an HTML page asking you to sign in to Vercel, and there is no `content-security-policy` header. The request never reached the app.
    - **The app's own 401**: an empty body (`content-length: 0`), `cache-control: no-store`, and the app's `content-security-policy`. The preview has no `CRON_SECRET`, so it refuses even the real one.
@@ -1290,6 +1728,27 @@ Do these after the first deployment and after any change to the settings. Use on
     select kek_id, count(*) from account_keys group by kek_id;
     ```
     One row, with your main key's id (`k1` unless you have replaced it). While you are replacing the main key, the old id's count falls by up to 50 every 15 minutes until only the new id is left: that is when you may switch (step 3 of "Replacing the main key"). If the old id's count stops falling above 0 while the next key is set, and the scheduled run's `rewrap` line says `"outcome":"rewrap_failed"`, those rows do not open with the old key and will never move: follow step 3 for them, and do not switch until they are gone. Any other id, or two ids when you are not replacing it, means some accounts' saves fail: tell the team. In Vercel's logs there should be no `content_key refused` line.
+<!-- Health check 37 is kept for work in progress elsewhere; these are 38 to 42 so that the references to them hold. -->
+
+38. **The bucket, the lock and the account** (USE-47, decision 152 and question 160). In step 3 of "Backups (USE-47)", while the master key is authorized, run `b2 bucket get tuckaway-backups-ikdp78`. It should show `"bucketType": "allPrivate"`, default encryption `SSE-B2`, `"isFileLockEnabled": true` with a default retention of mode `governance` for 30 days, and exactly two lifecycle rules: `o/` with `daysFromHidingToDeleting` 30 and no `daysFromUploadingToHiding`, and `runs/` with `daysFromUploadingToHiding` 30 and `daysFromHidingToDeleting` 1. In the B2 web console, the account shows no payment method, and Caps & Alerts shows the storage used, under 10 GB.
+39. **The two keys can do only what they should** (threats 140 and 247). In step 3, with the master key authorized, `b2 key list --long` shows `tuckaway-backup-writer` with exactly `listFiles, writeFiles` and `tuckaway-backup-restore` with exactly `listBuckets, listFiles, readFiles`, each restricted to `tuckaway-backups-ikdp78` and with no name prefix, and no other key but the master key. The writer key is on Vercel and nowhere else; the restore key is in your password manager and on paper, with the age key.
+40. **The backup role on the hosted project** (threat 141). In the SQL Editor:
+    ```sql
+    select rolcanlogin, rolsuper, rolinherit, rolcreaterole, rolcreatedb, rolreplication, rolbypassrls, rolconnlimit, rolconfig
+      from pg_roles where rolname = 'tuckaway_backup';
+    select table_schema, privilege_type, count(*) from information_schema.role_table_grants
+     where grantee = 'tuckaway_backup' group by 1, 2 order by 1, 2;
+    select count(*) from pg_auth_members where member = 'tuckaway_backup'::regrole;
+    ```
+    The first shows `true`, then `false` five times, then `true` and `2`, and the settings `default_transaction_read_only=on`, `statement_timeout=120s` and `idle_in_transaction_session_timeout=30s`. The second shows two rows, both `SELECT`: `public`, with as many as `public` has tables and views, and `supabase_migrations` with 1. The third shows `0`. Then, from your computer, log in through the pooler as the role, with the certificate file and the password from step 4:
+    ```sh
+    psql "postgresql://tuckaway_backup.<project ref>@<pooler host>:5432/postgres?sslmode=verify-full&sslrootcert=<certificate file>" \
+      -c "select count(*) from backup.accounts();" \
+      -c "select count(*) from auth.users;"
+    ```
+    The first prints a number; the second fails with `permission denied for schema auth`. If the login fails with a certificate error, stop and report it on USE-47: don't turn the check off.
+41. **The first backup** (decisions 151 and 153). After the deployment with the settings, wait for the next scheduled time (01:20, 07:20, 13:20 or 19:20 UTC), or run one: `curl -s -X POST -H "authorization: Bearer <cron secret>" https://<app>/api/backup/run`, which can take up to 5 minutes. It answers `"outcome":"ok"` and `"snapshot":true`, and Vercel's Logs show the same in a `backup_run` line; a second call at once answers `already_done`. The Schedules tab shows `backup`, and Healthchecks shows a ping on the `backup` check. In the B2 web console, Browse Files shows `runs/` with one snapshot and `o/` with the objects; open one file under `o/`: its details show Object Lock `governance` until about 30 days from now. That proves the bucket's default lock applies to the run's uploads, which send no lock of their own. On the day this passes, and not before, the site changes to the version that says backups are running (see the start of "Backups (USE-47)"). If the first backup fails, the site waits.
+42. **The restore drill, with the real backup** (decision 71, threat 142). Within a week of the first backup, and then every 3 months: on your computer, in a fresh checkout of the deployed commit with its own local stack (`pnpm db:start`, then `pnpm db:reset`), check that `pnpm db:ports` passes, because the stack is about to hold every account, run step 3 of "Restoring from a backup" with the restore key, your age key and one of the main key's offline copies, with `--db postgresql://postgres:postgres@127.0.0.1:54322/postgres --api http://127.0.0.1:54321` and the local stack's service role key as `SUPABASE_SECRET_KEY`. It must print `Main-key check passed.` and `Result: complete.`, with the snapshot's counts. Record the date and the counts on USE-47, and alternate the main key's copy each time, so both are proven. Don't start the app on that stack with the live main key. Then `pnpm exec supabase stop --no-backup`, which deletes the local copy.
 43. **Small copies of pictures are in place** (USE-115, threats 250 to 252). In the SQL Editor:
     ```sql
     select count(*) filter (where kind = 'image') as images,
@@ -1299,6 +1758,80 @@ Do these after the first deployment and after any change to the settings. Use on
       from public.items i;
     ```
     `missing` is `0`, and `small_copies` is at most `images`. It shows counts only, no account or item. Then, on your phone: save a picture with the add button and reload home: its row shows the picture. Open an older picture's page, go back and reload: its row shows it too. In Chrome on your computer, open home with DevTools (Network, "Img", "Disable cache") and reload: every picture's request ends in `?size=small`, none is over 61 kB, and 30 come to less than 2 MB. Settings' "Image allowance" figure grows by about the size of what loaded, not 256 KB a picture. Anything else: tell the team.
+44. **The invitation to the Play test (USE-174).** After setting both links and redeploying. You need two accounts that haven't closed it, each with at least one item; `pnpm owner:create` makes a second. It can't be the review account while the review code is set (USE-110): the invitation never shows there.
+    - On an Android phone, in a Chrome tab, signed in as the first: home shows the invitation under the search box, with the group link first and the Play link second. Typing in search hides it; clearing the box brings it back.
+    - The group link opens your group in a new tab. Back in Tuckaway, a line under it says to go on to the next step. Reload: the invitation is still there.
+    - The Play link opens Google's opt-in page for your package in a new tab. Back in Tuckaway, "No thanks" has gone and a line under the links says the invitation won't show again. Reload: gone. The same account in the app installed from Chrome, on another device, or after clearing the site's data and signing in again: still gone.
+    - Signed in as the second, in the app installed from Chrome: it shows. "No thanks" replaces it at once with a line saying it won't show again. Reload: gone.
+    - On a computer and on an iPhone it never shows.
+    - Vercel's logs hold no line starting `PLAY_TEST_`.
+    - To end it, blank `PLAY_TEST_OPT_IN_URL` and redeploy: nobody sees it.
+
+<!-- Health check 45 is kept for work in progress elsewhere; this one is 46 so that the references to it hold. -->
+
+46. **An import leaves the day's last 10 for other saves** (USE-189, threats 205 and 108). In the SQL Editor:
+    ```sql
+    select private.import_cap(l.items_per_day) as import_cap, l.items_per_day from private.account_limits() l;
+    select prosrc like '%TI005%' as cap_checked from pg_proc where oid = 'private.items_after_insert()'::regprocedure;
+    ```
+    The first query shows `40` and `50` (or, beside your own daily number, four fifths of it rounded down). The second shows `true`. Then, signed in, open the import page and choose 45 made-up screenshots, but don't import them. The page should say that only 40 of these fit today (fewer if you saved anything today) and that the last 10 are kept, and the button should say "Import 40 images" (or the smaller number). Choose again to leave. If anything else shows, tell the team.
+
+47. **Pictures are counted before storage is asked** (USE-183, threats 258 and 259). Use your own account, with at least one picture saved. In the SQL Editor, with your address, find your newest picture and your image count:
+    ```sql
+    select i.id as item_id, private.object_bytes(o.metadata) as bytes, o.metadata->>'eTag' as etag,
+           ceil(private.object_bytes(o.metadata) / 262144.0) as units
+      from public.items i join storage.objects o on o.bucket_id = 'items' and o.name = i.file_path
+     where i.user_id = (select id from auth.users where email = '<your address>') and i.kind = 'image'
+     order by i.created_at desc limit 1;
+    select month_units from private.request_counts
+     where user_id = (select id from auth.users where email = '<your address>') and kind = 'image';
+    ```
+    The first gives one row, with `bytes` above 0 and an `etag`; the second your `month_units` (no row means `0`).
+    1. In a private window, with the developer tools' Network panel open, sign in and open `https://<app>/items/<item_id>`. The picture's request, `/api/items/<item_id>/image`, answers `200`, and its `ETag` header is the `etag` above (the same hash; quotes and a `W/` in front don't matter).
+    2. Run the second query again: `month_units` has grown by at least `units`. Other pictures shown on the way add their own.
+    3. In the same window's Console, on that page, run `(await fetch('/api/items/<item_id>/image', { headers: { 'If-None-Match': '<ETag>' } })).status`, with the picture's `ETag` header from step 1 as it came, quotes included. It prints `304`, which the database decided without asking storage. Run the second query again: `month_units` hasn't changed.
+    4. In Vercel's logs, search for `range_ignored` and for `file_changed`: there should be neither.
+
+    If the picture doesn't show, or step 3 doesn't print `304`, redeploy the previous production deployment in Vercel and tell the team; the database can stay as it is. If `range_ignored` appears, tell the team: storage is then sending whole files whatever the app asks for, and threat 258's residual applies.
+
+48. **Google Play's review sign-in (USE-110, threats 196 and 260 to 263).** After setting both review settings and redeploying (step 6 of "Google Play's review sign-in (USE-110)"), on your phone, in a private tab:
+    1. Type the review address, tap "Send code", then type the review code in the "10-digit code" box and tap "Sign in". Home opens with the sample items and, under the search box, "This is a shared review account".
+    2. In Settings, "Create a token", "Turn on" for the authenticator app and "Delete account" each have a line in their place. Sign out.
+    3. Type your own address, tap "Send code", and type the review code. It must say "Enter the 10-digit code from the email." Close the tab.
+    4. In Vercel's logs there is a line `{"source":"auth","event":"review_sign_in","outcome":"signed_in"}` from step 1, with nothing else in it: no address and no code. Step 3 adds no such line.
+
+    If step 1 doesn't sign in, see "If Google says it couldn't sign in". If step 3 signs you in, or a log line holds the code or the address, blank `REVIEW_ACCOUNT_CODE`, redeploy and tell the team.
+
+49. **A page that can't be read shows as saved** (USE-207, threats 267 to 269).
+    1. In the SQL Editor, run:
+       ```sql
+       select c, private.read_failure(c, 1, 5) from unnest(array['http_refused', 'http_not_found', 'unsupported_content_type', 'port_not_allowed', 'empty_note', 'http_unavailable', 'http_status', 'ai_error']) as c;
+       ```
+       It answers `refused`, `gone`, `unsupported`, `not_allowed`, `missing`, `unreachable`, `refused`, then nothing.
+    2. Run:
+       ```sql
+       select private.read_failure('http_status', 5, 5);
+       ```
+       It answers `unreachable`.
+    3. Run:
+       ```sql
+       select count(*) from public.items where read_failure is not null and status <> 'failed';
+       ```
+       It answers `0`.
+    4. In the app, with "Don't analyze new items" off, save `https://example.com:8443/`. Tuckaway never opens that port, so nothing is sent.
+    5. Shortly after, home shows the link as saved, with no red. Its page says Tuckaway doesn't open addresses like this one and trying again won't help, and shows no Try again.
+    6. Delete it.
+
+    If step 1, 2 or 3 answers anything else, or the page shows red or a Try again, redeploy the previous production deployment in Vercel and tell the team; the database can stay as it is.
+
+50. **A form on another website never saves without asking** (USE-212, threats 98, 194 and 270). You need an Android phone with the app installed and signed in, and a computer on the same Wi-Fi.
+    1. On the computer, run `node scripts/share-check.mjs --app https://<app>`. It prints an address on your network. If the computer asks whether Node may accept incoming connections, allow it.
+    2. On the phone, open that address in Chrome, in a normal tab. Run each test in turn: press its button, or for G and I tap its link; for F, choose any screenshot first. After each, note whether the page opened in the tab or in the app, and its heading, then come back.
+    3. Pass: no test shows "Saved". Each ends at "Save this to Tuckaway?" (press Discard) or "This wasn't saved". Vercel's logs show no `capture` line for them.
+    4. Share a link from Chrome's Share menu, and a screenshot from the gallery, to Tuckaway: each shows "Saved" with no other press. Delete both.
+    5. Stop the script with Ctrl+C.
+
+    Run it after deploying USE-212 and after installing each new Android build, in each Tuckaway app on the phone. If a test shows "Saved": delete the item, turn off "Open supported links" for Tuckaway on that phone (Settings, Apps, Tuckaway, Open by default), and tell the team.
 
 ### Phones
 
@@ -1306,7 +1839,7 @@ Do these after the first deployment and after any change to the settings. Use on
   1. Chrome offers to install; the app opens from the home screen in its own window, with its name and icon.
   2. Tuckaway is in the share sheet for a link (from Chrome and from another app), plain text (a notes app) and a screenshot (Photos). Each saves with no typing and no tap after choosing Tuckaway, says "Saved", and the item is in the list next time.
   3. Which fields Chrome fills for a link share (`url` or `text`).
-  4. A share launch saves at once (the window reports `display-mode: standalone`), and a form on another site that posts to `/share-target`, opened in a Chrome tab, asks first. Threat 98 rests on this.
+  4. A share launch saves at once, and a form on another site never does: run health check 50. Threats 98 and 194 rest on this.
   5. In airplane mode a share says "Not saved", never "Saved".
   6. Signed out, a share leads to sign-in and nothing is saved until then.
   7. Sharing two pictures at once is refused.
@@ -1322,14 +1855,14 @@ Newest first.
 
 ### USE-115: the home list shows small copies of pictures
 
-**Push first, from the pull request's branch, then merge.** The migration is `20261219120000_small_images.sql`, and the new app needs it: **push it before you deploy this version.** Push it only once USE-47's migration is on the hosted project and merged into `main`, so that this branch holds it and the push lists this one alone.
+**Push first, from the pull request's branch, then merge.** The migration is `20261223000000_small_images.sql`, and the new app needs it: **push it before you deploy this version.** Push it only once USE-203's migration is on the hosted project (its note below), so that the push lists this one alone.
 
-**Why the app on `main` keeps working on the new database.** The migration adds a column to `items` and three to a `private` table the app never reads, adds four functions, and changes eight the app on `main` uses, each with the same name, arguments, answers and grants:
+**Why the app on `main` keeps working on the new database.** The migration adds a column to `items` and three to a `private` table the app never reads, adds four functions, and changes nine the app on `main` uses, each with the same name, arguments, answers and grants:
 
 - `delete_item`: it also waits while an item's small copy is stored. The app on `main` stores none.
 - `list_orphan_files` and `orphan_file_owners`, the sweep's: a small copy an item records is in use. There are none until the new app makes them.
 - `search_sealed_items`: one more result column, `small_file_path`, which the app on `main` leaves out. A search during the switch may fail once.
-- `check_capacity`, `private.data_budget_used` and `private.capacity_keep_departed`, behind the estimate and the allowance: they add the small copies' bytes, which are 0 until the new app sends any.
+- `check_capacity` (as USE-203 left it), `count_backup_read`, `private.data_budget_used` and `private.capacity_keep_departed`, behind the estimate, the backup's wait and the allowance: they add the small copies' bytes, which are 0 until the new app sends any.
 - `private.count_image_sent`, behind `take_image_units` and `take_image_request`: the day's ceiling on what an account's pictures count is now in bytes, shared with small copies. With none sent it counts exactly as before.
 
 The two triggers it recreates, and the storage rule that now also takes a small copy's name, behave the same for everything the app on `main` does. The new app reads `small_file_path` and calls the new functions, so it does not work against the old database: never merge first.
@@ -1339,20 +1872,193 @@ The two triggers it recreates, and the storage rule that now also takes a small 
    git fetch origin && git switch --detach origin/use-115-small-images && pnpm install && pnpm exec supabase db push --remote
    git switch main && pnpm install
    ```
-   It asks for the database password and should list exactly one migration to apply, `20261219120000_small_images.sql`. Then answer yes.
+   It asks for the database password and should list exactly one migration to apply, `20261223000000_small_images.sql`. Then answer yes.
    - If it lists any other migration, answer no and tell the team.
    - If it stops with `Remote migration versions not found in local migrations directory`, the branch lacks a migration the hosted project has. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
    - If it stops with anything else, tell the team.
 2. **Until this pull request merges, push nothing from `main`.** The hosted project then holds a migration that `main` lacks, so `db push` from `main` stops with the same message.
 3. **Check it took,** in the SQL Editor:
    ```sql
-   select proname from pg_proc where proname in ('attach_small_image', 'capacity_served', 'count_small_image_sent', 'image_sent_room') order by proname;
+   select proname from pg_proc where proname in ('attach_small_image', 'capacity_served', 'image_sent_room', 'take_small_image_file') order by proname;
    ```
    gives the four names. Tell the team it is applied; the team merges, and Vercel deploys within a few minutes.
 4. **After the deploy, run health check 43.**
 
 - **What changes now.** A picture saved with the add button, by share or by screenshot import shows a small copy in the home list and search. One saved with a capture token, or before this version, shows the placeholder until its page is opened once, and its small copy from then on. A small copy counts its real size in Settings' "Image allowance".
 - **If you roll the app back** to a version before this one and keep the migration, deleting a picture that has a small copy fails ("Couldn't delete this item"). The older app removes the full-size file first, so the item stays without its picture. Deploy this version again and delete it once more. Everything else works on the older app.
+
+### USE-127: only `main` deploys, and branches make no previews
+
+Nothing to do if your Vercel project deploys production from `main`. From this version `vercel.json` turns off Vercel's deployments for every other branch: pushing a branch or opening a pull request makes no preview, which keeps the Hobby plan's 100 deployments a day for production. If your production branch has another name, change `main` to that name in `vercel.json` and in `tests/vercel-config.test.ts` as you bring this version in, or nothing will deploy. To keep previews, see "Turning previews back on" under "Settings on Vercel".
+
+### USE-203: old sign-in email records go at most 1,000 a run and 100 with each email, whatever plan the database picks
+
+The migration is `20261221200000_sign_in_emails_bounded.sql`. It replaces `check_capacity`, the scheduled run's capacity check, and `private.count_sign_in_email`, which counts each sign-in email, with the same arguments, answers and grants. It changes one statement in each, the one that removes the records in `private.sign_in_emails` older than 40 days. One plan the database could pick for that statement chose its rows again for every row of the table, so it removed every old record at once, past its limit, with work that grows with the square of their number. Now each statement chooses its rows once, so the limit holds whatever the plan. The same records go: those older than 40 days, the scheduled run's oldest first, skipping any row another transaction holds. It adds no table, column or grant, and nothing in the app changes, so both orders work. **Merge first, then push from `main`.** Until the push, records still go 40 days after their email, as before.
+
+1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
+2. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. Run the first line, then the second:
+   ```sh
+   git fetch origin && git switch main && git pull --ff-only && pnpm install
+   pnpm exec supabase db push --remote
+   ```
+   It asks for the database password and should list exactly one migration to apply, `20261221200000_sign_in_emails_bounded.sql`. Then answer yes.
+   - If it lists any other migration, answer no and tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
+   - If it stops with anything else, tell the team.
+3. **Check it took,** in the SQL Editor:
+   ```sql
+   select count(*) as bounded from pg_proc where prosrc like '%USE-203%' and oid in ('public.check_capacity(integer, bigint, bigint, bigint, integer)'::regprocedure, 'private.count_sign_in_email()'::regprocedure);
+   ```
+   gives `2`. Tell the team it is applied. Health check 34 still shows the old records going.
+
+- **What changes now.** Nothing anyone sees.
+
+### USE-207: a link whose page can't be read shows as saved, and Try again shows only when it could work
+
+**Push first, from the pull request's branch, then merge** (as USE-183 was). The migration is `20261220130000_read_failure.sql`. It adds `items.read_failure`, which keeps why an item couldn't be read as one of six fixed values, and gives items that failed before it their value. It changes `fail_job` and `retry_item` without changing what they take or answer, and adds `private.read_failure`, which sorts a job's code into a value and which only the service key may call. It adds no table or policy, and no insert or update privilege on the new column.
+
+**Why the app on `main` keeps working on the new database.** The app on `main` doesn't read the new column. The codes its fetcher stores, `http_status` included, are sorted the same way older ones are. The new app reads the column for every item it opens, so it can't open an item on the old database: never merge first.
+
+1. **Push only when the pull request says its branch is up to date with `main`,** from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
+   ```sh
+   git fetch origin && git switch --detach origin/use-207-read-failure && pnpm install && pnpm exec supabase db push --remote
+   git switch main && pnpm install
+   ```
+   It asks for the database password and lists the migrations to apply: `20261220130000_read_failure.sql`, with USE-47's `20261220100000_backups.sql` and USE-110's `20261220120000_review_account.sql` before it if their notes below aren't done yet. All of them can go in this one push, in that order; pushed later from `main`, the older two would land before one already applied, which the push refuses. Then answer yes, and for each of those two that was in the list, do step 3 of its note too. If the push stops with a message USE-47's note names, do what that note says.
+   - If it lists any other migration, answer no. If that one belongs to another change that has merged and whose note you haven't done yet, do that note first, then start this one again; otherwise tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, the branch lacks a migration the hosted project has. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
+   - If it stops with anything else, tell the team.
+2. **Until this pull request merges, push nothing from `main`.** The hosted project then holds a migration that `main` lacks, so `db push` from `main` stops with the same message.
+3. **Check it took,** in the SQL Editor:
+   ```sql
+   select private.read_failure('http_refused', 1, 5);
+   ```
+   gives `refused`. Tell the team it is applied; the team merges, and Vercel deploys within a few minutes.
+4. **After the deploy, run health check 49.**
+5. **To undo it in practice,** redeploy the previous production deployment in Vercel. It works with the new database, and the column can stay where it is.
+
+- **What changes now.** An item whose reading failed shows as saved, with no red, and says why in fixed words. A link that a site refused, that doesn't exist, that leads to something that isn't a page, or whose address Tuckaway never opens no longer offers Try again, which failed the same way each time; a busy or unanswering site still does. Items that failed before the push take their reason from what was stored: one that stopped with a status number before its last try shows the site didn't give Tuckaway the page, with no Try again, and one that stopped on its last try shows the page couldn't be reached, with Try again.
+- **A short lock.** The migration checks the two new rules on `items` while it holds that table, and moves `updated_at` on the failed items it gives a value. The table is small, so this takes a moment.
+
+### USE-212: a form on another website can't save into Tuckaway without asking
+
+Nothing to set. After deploying, run health check 50 on an Android phone that has the app. A share from the share sheet still saves at once in the app on an Android phone. A share made while signed out now asks after signing in. An installed window on a computer now always asks.
+
+### USE-110: Google Play's reviewers can sign in to one review account, once you set its code
+
+The migration is `20261220120000_review_account.sql`. It adds `private.review_account`, the mark of the one review account, which no visitor, signed-in person or secret key can read or write, and the functions the review sign-in uses: `public.review_sign_in`, which only the secret key can call, `public.my_review_account`, which tells a signed-in person whether their own account is the review account, and four that only the SQL Editor can run (`private.mark_review_account`, `private.unmark_review_account`, `private.end_review_sessions` and `private.review_limits`). It adds two triggers that refuse the marked account an authenticator app and capture tokens. It replaces three functions, with the same arguments and grants: `public.delete_own_account` answers `review_account` for the marked account, `public.take_request` refuses the new kind `review`, and `private.count_request_units` accepts it. With no account marked, nothing changes for anyone. The app before it never calls the new functions, and this version calls them only while `REVIEW_ACCOUNT_CODE` is set, so both orders work. **Merge first, then push from `main`.** Set the review settings only after the push, as "Google Play's review sign-in (USE-110)" says.
+
+1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
+2. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. Run the first line, then the second:
+   ```sh
+   git fetch origin && git switch main && git pull --ff-only && pnpm install
+   pnpm exec supabase db push --remote
+   ```
+   It asks for the database password and lists the migrations to apply: `20261220120000_review_account.sql`. Then answer yes.
+   - If it lists any other migration, answer no. If that one belongs to another change that has merged and whose note you haven't done yet, do that note first, then start this one again; otherwise tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
+   - If it stops with anything else, tell the team.
+3. **Check it took,** in the SQL Editor:
+   ```sql
+   select count(*) from pg_proc where pronamespace = 'public'::regnamespace and proname in ('review_sign_in', 'my_review_account');
+   select count(*) from private.review_account;
+   ```
+   gives `2`, then `0`. Tell the team it is applied.
+
+- **What changes now.** Nothing anyone sees until you set `REVIEW_ACCOUNT_CODE`.
+- **Rolling the app back** in Vercel after the push: keep the migration. The older app never calls the new functions, and the review sign-in is then off whatever the settings say.
+
+### USE-47: daily encrypted backups to Backblaze B2
+
+The migration is `20261220100000_backups.sql`. It adds the read-only role `tuckaway_backup`, which can't log in until you give it a password; the schema `backup`, whose seven functions only that role can run; the table `private.backup_objects`, where the backup records what it stored; and three functions for it that only the service role may call. It changes no table and no function the app before it calls, so both orders work. **Merge first, then push from `main`.** Nothing is backed up until you set the backup settings: until then the new `backup` schedule, four runs a day (about 124 a month), answers `not_configured` and reads nothing.
+
+1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
+2. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. Run the first line, then the second:
+   ```sh
+   git fetch origin && git switch main && git pull --ff-only && pnpm install
+   pnpm exec supabase db push --remote
+   ```
+   It asks for the database password and should list exactly one migration to apply, `20261220100000_backups.sql`. Then answer yes.
+   - If it lists any other migration, answer no and tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
+   - If it stops with `tuckaway_backup is a superuser or a replication role`, a role of that name was made by hand with more power than it may have. Tell the team: it has to be dropped (`drop role tuckaway_backup;`) before the push is run again.
+   - If it stops with anything else, tell the team.
+3. **Check it took,** in the SQL Editor:
+   ```sql
+   select rolcanlogin, (select count(*) from pg_proc where pronamespace = 'backup'::regnamespace) as backup_functions
+     from pg_roles where rolname = 'tuckaway_backup';
+   ```
+   gives `false` and `7`. Tell the team it is applied.
+
+- **What changes now.** Nothing anyone sees. Vercel's Schedules tab lists `backup`, and its runs log `"outcome":"not_configured"`.
+- **To start backups,** follow "Backups (USE-47)", steps 1 to 7. Step 6 starts them. The site's policy, terms and deletion page change to the version that says backups are running on the day health check 41 shows the first backup's success, and not before.
+
+### USE-183: a picture is counted before storage is asked for it
+
+**Push first, from the pull request's branch, then merge** (as USE-166 was). The migration is `20261219140000_count_images_before_reading.sql`. It adds one function, `take_image_file`, which the new app's image route calls with the person's session: it counts a picture's units from storage's own record of the file before the app asks storage for it. It adds no table, column or policy, and changes no function, grant or setting.
+
+**Why the app on `main` keeps working on the new database.** The app on `main` never calls `take_image_file`, and `take_image_units` and `take_image_request`, which it does call, are unchanged. The new app calls `take_image_file` for every picture, so it does not work against the old database: never merge first.
+
+1. **Push only when the pull request says its branch is up to date with `main`,** from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
+   ```sh
+   git fetch origin && git switch --detach origin/use-183-count-images-before-reading && pnpm install && pnpm exec supabase db push --remote
+   git switch main && pnpm install
+   ```
+   It asks for the database password and lists the migrations to apply: `20261219140000_count_images_before_reading.sql`, with USE-189's `20261219130000_import_cap.sql` before it if USE-189's note below isn't done yet. Both can go in this one push. Then answer yes, and if USE-189's was in the list, do step 3 of its note too.
+   - If it lists any other migration, answer no. If that one belongs to another change that has merged and whose note you haven't done yet, do that note first, then start this one again; otherwise tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, the branch lacks a migration the hosted project has. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
+   - If it stops with anything else, tell the team.
+2. **Until this pull request merges, push nothing from `main`.** The hosted project then holds a migration that `main` lacks, so `db push` from `main` stops with the same message.
+3. **Check it took,** in the SQL Editor:
+   ```sql
+   select count(*) from pg_proc where proname = 'take_image_file' and pronamespace = 'public'::regnamespace;
+   ```
+   gives `1`. Tell the team it is applied; the team merges, and Vercel deploys within a few minutes.
+4. **After the deploy, run health check 47.**
+5. **To undo it in practice,** redeploy the previous production deployment in Vercel. It works with the new database, and the new function can stay where it is.
+
+- **What changes now.** Nothing anyone sees while pictures load as they should. A picture refused for the image limit or at the account's allowance is no longer read from storage at all, and a revalidation (`304`) no longer asks storage. A picture whose read fails after its count, for example while storage is down, still counts against the person's image limit and allowance, at most that one picture each time (threat 259).
+
+### USE-189: an import leaves the day's last 10 new items for other saves
+
+The migration is `20261219130000_import_cap.sql`. It replaces `private.items_after_insert` with one more check: an imported image's save is refused once the day's new items reach four fifths of the day's limit, 40 of 50 (see "Item limits for each account"). It adds `private.import_cap`, which works the 40 out from the 50 and which no account, visitor or service key may call. It makes `public.my_limits()` again with one more column, `import_cap`, and the same grant. It adds no table, column, policy, lock or counter. **Merge first, then push from `main`.** Until the push, the new app works as before: with no `import_cap`, an import can take the whole day. Pushing first would leave the old app answering an import's refused save as a server error.
+
+1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
+2. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. Run the first line, then the second:
+   ```sh
+   git fetch origin && git switch main && git pull --ff-only && pnpm install
+   pnpm exec supabase db push --remote
+   ```
+   It asks for the database password and lists the migrations to apply: `20261219130000_import_cap.sql`, with USE-174's `20261219110000_play_test_notice.sql` before it if USE-174's note below isn't done yet. Both can go in this one push. Then answer yes, and if USE-174's was in the list, do step 3 of its note too.
+   - If it lists any other migration, answer no and tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
+   - If it stops with anything else, tell the team.
+3. **Check it took:** run the two queries of health check 46 ("After deploying: health checks"). They give `40` and `50`, then `true`. Tell the team it is applied.
+
+- **Rolling the app back** in Vercel after the push: keep the migration. Saves other than imports aren't affected. In the older app, an import stops at 40 for the day with the rest shown as not saved, and it may say it's waiting for a connection. Nothing of the rest is stored, and choosing the same images again the next day carries on. A page left open from before the deploy behaves the same way until it is reloaded.
+- An account that imported its whole day before the push gets its room from the next UTC day.
+
+### USE-174: Android users can be invited to the Play closed test, once you set its links
+
+The migration is `20261219110000_play_test_notice.sql`. It adds one column to `user_settings`, `play_test_notice_closed`, off by default, which each signed-in person can read and set on their own row only. The app before it never names the column, and this version never reads or writes it while `PLAY_TEST_OPT_IN_URL` is blank, so both orders work. **Merge first, then push from `main`.** Set the links only after the push, as "Inviting Android users to the closed test (USE-174)" says.
+
+1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
+2. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. Run the first line, then the second:
+   ```sh
+   git fetch origin && git switch main && git pull --ff-only && pnpm install
+   pnpm exec supabase db push --remote
+   ```
+   It asks for the database password and lists the migrations to apply: `20261219110000_play_test_notice.sql`, with USE-168's `20261219100000_delete_account_counts_first.sql` before it if USE-168's note below isn't done yet. Both can go in this one push. Then answer yes, and if USE-168's was in the list, do step 3 of its note too. If USE-189's note above isn't done yet, its `20261219130000_import_cap.sql` is listed after this one: it can go in the same push too, and then do step 3 of USE-189's note as well.
+   - If it lists any other migration, answer no and tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
+   - If it stops with anything else, tell the team.
+3. **Check it took,** in the SQL Editor:
+   ```sql
+   select privilege_type from information_schema.role_column_grants where table_schema = 'public' and table_name = 'user_settings' and column_name = 'play_test_notice_closed' and grantee = 'authenticated' order by 1;
+   ```
+   gives `INSERT`, `SELECT` and `UPDATE`. Tell the team it is applied.
+
+- **What changes now.** Nothing anyone sees until you set `PLAY_TEST_OPT_IN_URL`.
 
 ### USE-168: deleting an account no longer meets a picture request or a token capture in a deadlock
 
@@ -1364,7 +2070,7 @@ The migration is `20261219100000_delete_account_counts_first.sql`. It replaces `
    git fetch origin && git switch main && git pull --ff-only && pnpm install
    pnpm exec supabase db push --remote
    ```
-   It asks for the database password and should list exactly one migration to apply, `20261219100000_delete_account_counts_first.sql`. Then answer yes.
+   It asks for the database password and lists the migrations to apply: `20261219100000_delete_account_counts_first.sql`, with USE-174's `20261219110000_play_test_notice.sql` after it if USE-174's note above isn't done yet. Both can go in this one push. Then answer yes, and if USE-174's was in the list, do step 3 of its note too.
    - If it lists any other migration, answer no and tell the team.
    - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
    - If it stops with anything else, tell the team.
@@ -1695,7 +2401,7 @@ The migration is `20261216160000_delete_account.sql`. It adds `public.delete_own
 
    Last, the coordinator writes below when the hosted provider's backups from before the push were made and when they age out: until then they hold readable copies, which the app can't reach (threat 237).
 
-   - Backups from before the push: none. The owner checked Database → Backups on 16 December 2026 (Free plan), and Tuckaway's own backup (USE-47) was not running yet.
+   - Backups from before the push: none listed. The owner checked Database → Backups on 16 December 2026 (Free plan), and Tuckaway's own backup (USE-47) was not running yet. Supabase's help article on free projects says it is "currently taking up to 7 daily backups that will be available for you once you upgrade", so the dashboard doesn't list them. If it took them, those from before the push hold readable copies, which the app can't reach and the owner can't open without upgrading, and the last of them is gone by about 23 December 2026 (threat 237).
 
 ### USE-106: a new person can create an account with an email code, and sign-ups stay closed until you open them
 
@@ -1964,7 +2670,7 @@ The session cookie is now named `__Host-tuckaway-auth-token`. Browsers accept a 
 
 ## Owner decisions for the first deployment
 
-These were open for the project's own deployment and were decided by the owner on 6 December 2026, items 8 and 9 on 7 December 2026, and items 10 and 11 on 9 December 2026. Nothing in the code decides them.
+These were open for the project's own deployment and were decided by the owner on 6 December 2026, items 8 and 9 on 7 December 2026, items 10 and 11 on 9 December 2026, and item 12 on 18 December 2026. Nothing in the code decides them.
 
 1. **Which AI setting to start with:** `fake` for the first checks, then delete the test items and switch to a real key. With no key at all items wait; they do not fail.
 2. **The gateway settings:** the owner has bought gateway credit, so per-request zero data retention is free. `AI_GATEWAY_ZERO_DATA_RETENTION=true`, and `AI_GATEWAY_ONLY_PROVIDERS` lists a company offering zero data retention for each model (`azure` for the embedding model). The USE-39 live check recommends `AI_GATEWAY_ONLY_PROVIDERS=anthropic,azure`; adding `bedrock`, `claudeaws` or `vertexAnthropic` gives describe fallbacks but sends content to more companies, so they are not added: `anthropic,azure` only, with no fallbacks.
@@ -1972,24 +2678,27 @@ These were open for the project's own deployment and were decided by the owner o
 4. **An item that waits for a later try may wait up to about 30 minutes,** which is what the free Schedules give. No pg_cron. The alternative was a once-a-minute job inside the database (Supabase's pg_cron and pg_net) that calls the worker route; it is free, but the worker secret and the app address would then be stored in the database, and the SQL would be set up by hand per deployment.
 5. **The open risks in the threat model** that matter for deploying: threat 86 (an item that looks like a wrong setting) was accepted for the first deployment and is now built (USE-52): such an item fails after five runs, using a settings probe the owner approved on 7 December 2026 (threat 139); threat 89 (a deleted account's session) is accepted, and the JWT expiry stays at 3600; threat 92 (deleting an account while its items are being processed) is accepted, and no account is deleted while its items are being processed. That stops holding once people can delete their own accounts (planned, USE-105). Threats 94 to 96 (the Hobby allowance, previews, Schedules in Beta) are accepted: threat 94 with no general rate limit planned on free plans (kept so on 7 December 2026; per-account request limits for when other people can sign in are built, USE-116, with the owner's numbers of 9 December 2026), threat 95 with secrets set for production only, and threat 96 with the fallback this README gives. Threat 97 (an SMTP password) now applies, since the deployment sends through its own mail provider (item 3): the password is a sending-only key limited to the domain. Accepting the risk that remains is awaiting the owner's decision.
 6. **The daily AI ceiling (USE-38):** one ceiling for each user, and since USE-100 one for the whole app, $1.00 a day (the owner's decision of 9 December 2026, with imports and background vectors held at 80% of it); the few cents a ceiling can be passed by (threat 110) are accepted; an already-described item still gets its vector at the ceiling; the direct Anthropic provider uses the gateway's published prices by default. Pausing imports early and a warning before a large import move to a follow-up issue.
-7. **Screenshot import (USE-24):** the import page's check starts worker runs (threat 104), imported images count apart from captures (threat 108), at most 1,000 files an import (threat 109), imports use one of the account's worker slots (threat 105), imported images are dated by the import, and "Cancel import" stops uploads only. Large imports with a live model wait until the AI spending ceiling (USE-38) has merged; it now has.
+7. **Screenshot import (USE-24):** the import page's check starts worker runs (threat 104), imported images count apart from captures (threat 108), at most 1,000 files an import (threat 109), imports use one of the account's worker slots (threat 105), imported images are dated by the import, and "Cancel import" stops uploads only. Large imports with a live model wait until the AI spending ceiling (USE-38) has merged; it now has. Since USE-189 an import stops at 40 of the day's 50 new items, leaving 10 for other saves (the owner's decision of 19 December 2026).
 8. **Sign-in codes (USE-31, USE-119):** a code works for 10 minutes, the interval between emails to one address is 60 seconds, a new code replaces the one before it, and the whole app sends at most 20 emails an hour (decided by the owner on 9 December 2026, decision 115, which replaces decision 74: a code and the interval were both 60 minutes, with Supabase's own mail service kept; 60 had replaced the first decision's 30; the mail service was replaced by the owner's own provider on 8 December 2026, item 3); codes have 10 digits, kept on 9 December 2026; no CAPTCHA at first (decided on 7 December 2026); superseded by decision 137 (USE-103): Cloudflare Turnstile, through Supabase's own CAPTCHA on every code request and the app's own check on account creation, chosen by the owner on 16 and 17 December 2026 in place of Vercel BotID (the 9 December 2026 choice), whose licence is not open source. Accepted for now: a flood of wrong codes through the sign-in page (threat 146); a code readable in email previews and notifications for up to 10 minutes (threat 35); guessing from many network addresses, until the authenticator-app second step of USE-49 (threat 147); a stranger replacing the code you are waiting for, at most once a minute, with the new code in your own inbox; and for requests sent together, several emails with one working code, and a burst for one address using up the whole app's emails for the hour or the day (threats 36 and 149).
 9. **The authenticator app (USE-49):** the rule lives in the database and the app (decision 76); the app code must follow the email code within 15 minutes, and turning it on needs a sign-in in the last 15 minutes (decision 77); one authenticator app per account, and removing it needs a code from the last 5 minutes, so the README's recovery uses the SQL Editor (decision 78); that code must come from the session that removes it, the account's only one, so turning it off signs your other devices out (decision 96, which amends decision 78); the notice emails only with your own mail provider (decision 79); capture tokens keep working, and creating, listing or revoking them needs both codes (decision 82); the setup suggests a backup of the key, and you turn on MFA for your Supabase account (decision 83); the one-tap "Add to authenticator app" link on phones (decision 85). Accepted: no lockout after wrong app codes on the free plan (threat 152, for now); a fake page relaying both codes (threat 153); app-code checks sharing one allowance per network address on the host (threat 157, for now); someone with an email code signing you out everywhere through Supabase directly (threat 159); a copy of a half-finished sign-in, taken by someone with access to the device, becoming complete with it when it is used within 10 seconds of the app code or kept refreshed (threat 150, decision 95).
 10. **Continue with Google (USE-119), decided on 9 December 2026:** stage 1 only, for existing accounts; Gmail and Google Workspace addresses only (a Workspace address needs a matching `hd`); no passwords; the Vercel rate-limit rule extended to `/sign-in/google`; Google's name and picture, which Supabase stores, disclosed in the privacy policy; free brand verification once the privacy policy is live, not Supabase's custom domain; the Google Cloud steps done by the owner under their own account with 2-Step Verification.
 11. **Images come through the app, with no upload links (USE-101, decision 116), decided on 9 December 2026:** every image's bytes go to the app's upload endpoint, which stores them in one request, and the database refuses to sign an upload link for the `items` bucket. Any upload link also opened storage's resumable route, whose unfinished parts no limit could count. Images are capped at 4 MB after the device makes them smaller (4 × 1024 × 1024 bytes, under Vercel's 4.5 MB request limit); it was 10 MB. Capture-token clients that uploaded images with a link must send the bytes to the app instead (see "Saving with a capture token"); the owner uses none.
+12. **Backups (USE-47), decided on 18 December 2026:** Backblaze B2 in the United States (US East), in the bucket made that day; Object Lock in governance mode for 30 days, set with B2's command-line tool (question 158); no payment method on the B2 account, so nothing can be charged, instead of $0 caps (question 160); the authenticator-app factors are kept in the backups, encrypted (question 161). The privacy policy describes the planned backups from before sign-ups open, in a "being set up" version (USE-176, decided by the owner on 18 December 2026, approved word for word that day and published with tuckaway-site#7), and changes to a "running" version on the day the first backup succeeds, not before. On 20 December 2026 the owner approved the "running" version and the deletion screen's and the item-delete confirmation's lines word for word (question 159), with Healthchecks.io's "Why" in the policy as "Warns us before a free plan runs out, or if a backup fails".
 
 ## Checks
 
 ```sh
 pnpm check      # lint, type check, unit and page tests
 pnpm test:db    # cross-account isolation tests against the local database
-pnpm build && pnpm test:built   # security headers on every reply of the built app; needs the local database
+pnpm build && pnpm test:built   # security headers on every reply of the built app, and no policy violation on its pages in Chrome; needs the local database
 pnpm db:reset   # rebuild the local database from the migrations
 ```
 
 `pnpm check` also runs the check from CI's secret scan job that no version line of the word cutter's `src/lib/search/words/versions.txt` changes (USE-135, USE-152), on your checkout against `origin/main`, so that a pull request merged on local checks while CI cannot run is held to it too. Run `git fetch origin main` first: without an `origin/main` that test fails and says so, and against an old one it checks only the lines that one has. If main has a version line your branch lacks, merge main into the branch.
 
 `pnpm test:built` also searches the build for the content key it was built with (USE-134), so build with the made-up key in `.env.local`, as in "Running locally": `pnpm content-key:new --made-up --out .env.local`, then `pnpm build`. Without one it fails and says so. It also fails when an env file holds anything but a made-up key (USE-153): it names the file and the key's id, and never shows the key.
+
+`pnpm test:built` also loads six pages of the built app in Google Chrome, and fails if the browser refuses anything on them under the content security policy (USE-167). It also checks the share page's rule there (USE-212): a share page that the app's window loads after another site's form asks, and a share made in that window saves at once. The other site is health check 50's page server, started on this computer. It looks for Chrome where it is usually installed on macOS and Linux; to use another Chrome or Chromium, set `CHROME_PATH` in your shell to the program. Without one it fails and says so. Chrome runs headless, with no extensions and a new empty profile in a temporary folder that is deleted afterwards, so it never sees your own profile. It gets none of your shell's environment but `PATH`, `TMPDIR` and the locale, and no host name but the app's and the other site's, both on this computer, resolves in it, so it calls no Google service. Together these add about 35 seconds, and a few hundred MB of memory while it runs.
 
 `pnpm test:live` runs the checks that call a real AI model (`tests/live/`), with the settings in `.env.local`. Nothing else runs them. Without `LIVE_SPEND_CAP_USD` it runs only the free dry run, which makes no AI call; with it, the paid part stops before its spend would pass that many US dollars (at most 0.05). The paid part runs only with `openai/text-embedding-3-small` through Vercel AI Gateway, the model its approval covers, with `AI_EMBED_PRICE_PER_MTOK` blank or at least 0.02, since the cap is worked out from that price; or with the built-in fake model, as a free rehearsal. Run it on a private local stack: it refuses the default port 54321, and it seeds 300 made-up items.
 
@@ -2007,13 +2716,14 @@ Rarely, a test's save, update or database function call gets a 502 from the loca
 | `src/proxy.ts` | Turns signed-out visitors away and keeps the session fresh |
 | `src/components` | Shared interface parts, built from [the design](docs/DESIGN.md) |
 | `scripts` | Tools the deployer runs by hand, including `pnpm check:live` for a deployed copy, the icon drawing and the drawing of the settings probe's made-up picture; and `ci-plan.mjs`, which decides what each CI run checks |
-| `vercel.json` | The 15-minute worker schedule on Vercel |
+| `vercel.json` | The 15-minute worker schedule and the backup schedule on Vercel |
 | `public` | The web app manifest, the share target's service worker, the app icons and Google's G for "Continue with Google" (from Google's own asset bundle) |
 | `android` | The example Bubblewrap manifest for the Android app from Google Play, and its test. The real Android project and its key are never in the repository |
 | `src/lib/share` | The Android share target: the device inbox, what a share becomes, and the page's words |
 | `src/lib/search/words` | The app's word cutter: the same lexemes as Postgres makes, without the text going to the database (USE-135) |
 | `src/lib/crypto` | The content keys: the one reader of the main key, each account's wrapped key, and the sealed-value format (USE-134) |
 | `src/lib/keys` | A signed-in session's door to its own account key (USE-134) |
+| `src/lib/worker/backup` | The daily backup to Backblaze B2: the read-only database reader, the store, encryption and the run (USE-47). `pnpm backup:restore` (`scripts/backup-restore.mjs`) restores it |
 | `src/lib/capacity` | The free limits sign-ups close in front of, the capacity settings and the Healthchecks.io ping (USE-108) |
 | `supabase/migrations` | The database schema and access rules |
 | `tests/db` | Cross-account isolation tests, sign-in tests and schema checks |

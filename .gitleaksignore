@@ -1,0 +1,6 @@
+# Findings of CI's secret scan (gitleaks) that are not secrets, each checked
+# by hand. One line each: <commit>:<file>:<rule>:<line>. Add a line only for
+# a value that was never a real secret; a real one is replaced, not ignored.
+
+# USE-170, USE-165 (#151): the test's list of imported names, not a secret.
+47119dcf22e2cd4baf058da90d5593779a2446bd:scripts/hosted-auth.test.ts:generic-api-key:16

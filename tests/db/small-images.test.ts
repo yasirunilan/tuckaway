@@ -342,21 +342,36 @@ describe("a small copy copied over A's (threat 251)", () => {
 });
 
 describe("the count of a small copy sent (decision 166)", () => {
+  /** An image item of `user`'s that records a small copy storage holds `bytes` of: planted as the owner, the copy's record with no bytes behind it. */
+  async function counted(user: TestUser, bytes: number): Promise<string> {
+    const itemId = await picture(user);
+    await plantRow(smallName(user, itemId), bytes);
+    await sql`update public.items set small_file_path = ${smallName(user, itemId)} where id = ${itemId}`;
+    return itemId;
+  }
+  const take = async (user: { client: TestUser["client"] }, itemId: string) => {
+    const { data, error } = await user.client.rpc("take_small_image_file", { p_item_id: itemId, p_if_none_match: null });
+    return { outcome: (Array.isArray(data) ? data[0] : data)?.outcome as string | undefined, error };
+  };
+
   // QA's test (PR #161, finding 2): A has a row of its own first, so an
   // update that lost its user_id filter would add B's bytes to A's too.
   it("adds B's bytes to B's row only, while A has a row of its own", async () => {
-    expect((await a.client.rpc("count_small_image_sent", { p_bytes: 1000 })).error).toBeNull();
+    expect(await take(a, await counted(a, 1000))).toEqual({ outcome: "allowed", error: null });
     const aBefore = (await a.client.rpc("data_budget_for_me")).data[0].used_bytes;
-    expect((await b.client.rpc("count_small_image_sent", { p_bytes: 40_000 })).error).toBeNull();
+    expect(await take(b, await counted(b, 40_000))).toEqual({ outcome: "allowed", error: null });
     expect(await sentBytes(a)).toBe("1000");
     expect(await sentBytes(b)).toBe("40000");
     expect((await a.client.rpc("data_budget_for_me")).data[0].used_bytes).toBe(aBefore);
   });
 
   it("refuses a visitor and the service role, which have no account of their own", async () => {
-    expect((await anon.rpc("count_small_image_sent", { p_bytes: 1000 })).error).not.toBeNull();
-    expect((await admin.rpc("count_small_image_sent", { p_bytes: 1000 })).error).not.toBeNull();
-    expect((await a.client.rpc("count_small_image_sent", { p_bytes: 1000 })).error).toBeNull();
+    const itemId = await counted(a, 1000);
+    const args = { p_item_id: itemId, p_if_none_match: null };
+    expect((await anon.rpc("take_small_image_file", args)).error).not.toBeNull();
+    expect((await admin.rpc("take_small_image_file", args)).error).not.toBeNull();
+    expect(await sentBytes(a)).toBeNull();
+    expect(await take(a, itemId)).toEqual({ outcome: "allowed", error: null });
     expect(await sentBytes(a)).toBe("1000");
   });
 });

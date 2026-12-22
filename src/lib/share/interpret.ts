@@ -61,7 +61,7 @@ export function interpretShare(fields: ShareFields): Interpretation {
   return { kind: "note", note };
 }
 
-/** The plain text to show under "What you shared", for any interpretation that has some. */
+/** The plain text to show under "What was shared", for any interpretation that has some. */
 export function sharedText(fields: ShareFields, what: Interpretation): string {
   if (what.kind === "link") return what.url;
   if (what.kind === "note") return what.note;

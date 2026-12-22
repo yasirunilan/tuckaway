@@ -110,6 +110,7 @@ describe("toItemDetail", () => {
       id: ID,
       kind: "link",
       status: "ready",
+      readFailure: null,
       createdAt: "2026-11-12T14:05:09.500000Z",
       skipAi: false,
       title: "A title",
@@ -144,7 +145,22 @@ describe("toItemDetail", () => {
     expect(sent).not.toContain("file_path");
     expect(detail.text).toEqual({ start: "x".repeat(1200), more: true });
     expect(detail.image).toEqual({ url: `/api/items/${ID}/image`, small: false });
-    expect(Object.keys(detail).sort()).toEqual(["createdAt", "finalUrl", "id", "image", "kind", "note", "skipAi", "status", "summary", "tags", "tagsChanged", "text", "title", "titleChanged", "tokenLabel", "unreadable", "url"]);
+    expect(Object.keys(detail).sort()).toEqual(["createdAt", "finalUrl", "id", "image", "kind", "note", "readFailure", "skipAi", "status", "summary", "tags", "tagsChanged", "text", "title", "titleChanged", "tokenLabel", "unreadable", "url"]);
+  });
+
+  // USE-207: why a failed item couldn't be read, as one of the fixed values.
+  it.each(["refused", "gone", "unsupported", "not_allowed", "missing", "unreachable"] as const)("sends a failed item's value %s as it is", (value) => {
+    expect(toItemDetail(stored({ status: "failed", read_failure: value })).readFailure).toBe(value);
+  });
+
+  it.each([null, undefined, "", "Refused", "http_refused", "made_up_value"])("sends a stored value it does not know, %j, as none, so the page offers Try again and the database decides", (value) => {
+    expect(toItemDetail(stored({ status: "failed", read_failure: value })).readFailure).toBeNull();
+  });
+
+  it("sends only the value: no code, no number and nothing from the address", () => {
+    const sent = JSON.stringify(toItemDetail(stored({ status: "failed", read_failure: "refused", source_url: "https://403.example/404" })));
+    expect(sent).toContain('"readFailure":"refused"');
+    expect(sent.replace("https://403.example/404", "")).not.toMatch(/403|404|http_/);
   });
 
   it("sends the address a link led to only when it differs from the saved one (USE-57)", () => {
@@ -465,6 +481,7 @@ describe("an item with sealed content (USE-136)", () => {
       id: ID,
       kind: "image",
       status: "failed",
+      readFailure: null,
       createdAt: "2026-11-12T14:05:09.500000Z",
       skipAi: true,
       title: null,
@@ -481,6 +498,27 @@ describe("an item with sealed content (USE-136)", () => {
       unreadable: true,
     });
     expect(JSON.stringify(detail)).not.toContain("Phone");
+    // Not content (USE-207): it goes with the item, as its status does.
+    expect(unreadableItemDetail(sealedRow({ kind: "image", status: "failed", read_failure: "missing" })).readFailure).toBe("missing");
+    expect(unreadableItemDetail(sealedRow({ kind: "image", status: "failed", read_failure: "made_up_value" })).readFailure).toBeNull();
+  });
+
+  it("reads why a failed item couldn't be read with the item, and carries it through opening (USE-207)", async () => {
+    const { supabase, calls } = fakeSupabase({ rows: [storedRow({ status: "failed", read_failure: "gone" })] });
+    const row = await loadItem(supabase, USER, ID);
+    expect(calls.columns[0].split(/[\s,()]+/)).toContain("read_failure");
+    expect(row?.read_failure).toBe("gone");
+    const opened = (await openItem(row!, keyGives(), () => {})) as ReadableItem;
+    expect(toItemDetail(opened, USER).readFailure).toBe("gone");
+  });
+
+  it("reads a row with a value this app does not know, never turning the item away (USE-207)", async () => {
+    // A later migration may add a value before the app that knows it is deployed.
+    const { supabase } = fakeSupabase({ rows: [storedRow({ status: "failed", read_failure: "made_up_value" })] });
+    const row = await loadItem(supabase, USER, ID);
+    expect(row?.read_failure).toBe("made_up_value");
+    const opened = (await openItem(row!, keyGives(), () => {})) as ReadableItem;
+    expect(toItemDetail(opened, USER).readFailure).toBeNull();
   });
 
   it("gives a content row's two stamps as the exact text the database sent, and none without a row", () => {

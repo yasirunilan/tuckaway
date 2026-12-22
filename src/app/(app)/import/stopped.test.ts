@@ -38,12 +38,12 @@ describe("the stopped note", () => {
     expect(html(createElement(AnalyzeNote, { skipAi: false, interrupted: true, count: 2 }))).toContain("This import is analyzed");
   });
 
-  it("replaces the Reading section when finished or cancelled: no Read, Waiting or Couldn't read counts", () => {
+  it("replaces the Reading section when finished or cancelled: no Read, Waiting or Not read counts", () => {
     const stopped = html(createElement(Reading, { skipAi: false, stopped: true, saved: 98, reading, pause: null }));
     expect(stopped).toBe(`<div class="mt-4">${html(createElement(AnalyzeNote, { skipAi: false, stopped: true, count: 2 }))}</div>`);
-    for (const count of ["Read", "Waiting", "Couldn&#x27;t read", "Leave this screen open", "are read"]) expect(stopped).not.toContain(count);
+    for (const count of ["Read", "Waiting", "Not read", "Leave this screen open", "are read"]) expect(stopped).not.toContain(count);
     // Positive case: the same batch not stopped shows its counts.
-    expect(html(createElement(Reading, { skipAi: false, saved: 98, reading, pause: null }))).toContain("Couldn&#x27;t read");
+    expect(html(createElement(Reading, { skipAi: false, saved: 98, reading, pause: null }))).toContain("Not read");
   });
 });
 

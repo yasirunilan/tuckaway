@@ -7,6 +7,7 @@ import { effectiveTags } from "./corrections";
 import { isUuid, toCursorTime } from "./cursor";
 import { imageUrlOf } from "./image-url";
 import { BACKEND_TIMEOUT_MS, ItemsBackendError } from "./list";
+import { toReadFailure, type ReadFailure } from "./read-failure";
 import { isUnreadable, openFields, type ReadKey, type Unreadable } from "./sealed-read";
 import type { ItemKind } from "./summary";
 import { finalAddress } from "./url";
@@ -42,7 +43,7 @@ const contentSchema = z.object({
 // row is read through the caller's own session like the item, so row-level
 // security decides that it exists; the item can only name its owner's token.
 const COLUMNS =
-  "id, kind, status, source_url_sealed, final_url_sealed, user_note_sealed, skip_ai, created_at, file_path, small_file_path, " +
+  "id, kind, status, read_failure, source_url_sealed, final_url_sealed, user_note_sealed, skip_ai, created_at, file_path, small_file_path, " +
   "item_content(title_sealed, summary_sealed, tags_sealed, extracted_text_sealed, owner_title_sealed, owner_tags_added_sealed, owner_tags_removed_sealed, updated_at, owner_changed_at), " +
   "capture_tokens(label)";
 
@@ -54,6 +55,11 @@ const rowSchema = z.object({
   id: z.string().refine(isUuid),
   kind: z.enum(["link", "image", "note"]),
   status: z.enum(["pending", "ready", "failed"]),
+  // Why a failed item couldn't be read (USE-207). Any text is taken here and
+  // only a known value is sent (`toReadFailure`), so a value a later
+  // migration adds never stops the page. Absent only in rows made up by unit
+  // tests.
+  read_failure: z.string().nullish(),
   source_url_sealed: z.string().nullish(),
   // Where the link led when it was last read (USE-57).
   final_url_sealed: z.string().nullish(),
@@ -99,6 +105,8 @@ export type ReadableItem = {
   id: string;
   kind: ItemKind;
   status: "pending" | "ready" | "failed";
+  /** As stored, not yet checked (USE-207). Absent only in items made up by unit tests. */
+  read_failure?: string | null;
   source_url: string | null;
   /** Where the link led when it was last read (USE-57). Absent only in items made up by unit tests. */
   final_url?: string | null;
@@ -119,6 +127,13 @@ export type ItemDetail = {
   id: string;
   kind: ItemKind;
   status: "pending" | "ready" | "failed";
+  /**
+   * Why a failed item couldn't be read, as one of the fixed values, or null:
+   * not failed, or a reason the page shows the general words for (USE-207).
+   * Decides the words and whether Try again is offered; `retry_item` decides
+   * whether a try is queued.
+   */
+  readFailure: ReadFailure | null;
   /** In the one form `toCursorTime` writes: UTC with six digits of fraction. */
   createdAt: string;
   skipAi: boolean;
@@ -300,6 +315,7 @@ export async function openItem(row: StoredItem, key: ReadKey, writeLine: (line: 
     id: row.id,
     kind: row.kind,
     status: row.status,
+    read_failure: row.read_failure ?? null,
     source_url: opened.sourceUrl,
     final_url: opened.finalUrl,
     user_note: opened.note,
@@ -336,6 +352,7 @@ export function unreadableItemDetail(row: StoredItem): ItemDetail {
     id: row.id,
     kind: row.kind,
     status: row.status,
+    readFailure: toReadFailure(row.read_failure),
     createdAt: toCursorTime(row.created_at) ?? "",
     skipAi: row.skip_ai,
     title: null,
@@ -376,6 +393,7 @@ export function toItemDetail(row: ReadableItem, userId: string | null = null): I
     id: row.id,
     kind: row.kind,
     status: row.status,
+    readFailure: toReadFailure(row.read_failure),
     createdAt: toCursorTime(row.created_at) ?? "",
     skipAi: row.skip_ai,
     title: filled(owner?.owner_title) ?? filled(content?.title),

@@ -80,7 +80,7 @@ export async function captureItem(
   }
 
   const inserted = await ctx.insertItem(row);
-  if (inserted.outcome === "daily_limit" || inserted.outcome === "item_limit") return inserted;
+  if (inserted.outcome === "daily_limit" || inserted.outcome === "item_limit" || inserted.outcome === "import_cap") return inserted;
   if (!("skipAi" in inserted)) return { outcome: inserted.outcome };
   return { outcome: inserted.outcome, id, skipAi: inserted.skipAi };
 }

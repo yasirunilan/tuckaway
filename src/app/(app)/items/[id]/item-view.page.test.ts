@@ -1,6 +1,7 @@
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Activity, createElement, Fragment, StrictMode, type ActivityProps } from "react";
+import { flushSync } from "react-dom";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 
@@ -34,6 +35,7 @@ function detail(change: Partial<ItemDetail> = {}): ItemDetail {
     id: ID,
     kind: "note",
     status: "pending",
+    readFailure: null,
     createdAt: "2026-11-12T14:05:09.000000Z",
     skipAi: false,
     title: "A made-up note",
@@ -150,7 +152,91 @@ describe('"Check now" on a pending item', () => {
     await network.answer(reply({ owner: OWNER, item: detail({ status: "failed" }) }));
     expect(button.isConnected).toBe(false);
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Try again to read this note" }));
-    expect(status.textContent).toBe("Couldn't read this note");
+    expect(status.textContent).toBe("Note couldn't be read");
+  });
+
+  // USE-207, docs/DESIGN.md section 7: with no Try again, focus goes to the
+  // status line and paragraph, read once, and nothing is said.
+  it.each([
+    ["failed for good", { status: "failed", readFailure: "missing" }],
+    ["failed, marked don't analyze", { status: "failed", skipAi: true }],
+  ] as const)("%s: Check now is gone, focus is on the status line and paragraph, and nothing is said", async (_name, change) => {
+    const { network, button, status } = await pressCheckNow();
+    await network.answer(reply({ owner: OWNER, item: detail(change) }));
+    expect(button.isConnected).toBe(false);
+    expect(screen.queryByRole("button", { name: /Try again/ })).toBeNull();
+    const focused = document.activeElement as HTMLElement;
+    expect(focused.tagName).toBe("DIV");
+    expect(focused.getAttribute("tabindex")).toBe("-1");
+    expect(focused.textContent).toMatch(/^Note couldn't be readThe note is saved, but /);
+    expect(status.textContent).toBe("");
+  });
+
+  it("failed with a value the page doesn't know: read as none, so focus is on Try again", async () => {
+    const { network, status } = await pressCheckNow();
+    await network.answer(reply({ owner: OWNER, item: { ...detail({ status: "failed" }), readFailure: "made_up_value" } }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Try again to read this note" }));
+    expect(status.textContent).toBe("Note couldn't be read");
+  });
+});
+
+// USE-207: the answers to "Try again" about the item itself are calm; a
+// press that failed is still red.
+describe('"Try again" on a failed item', () => {
+  const answered = (body: unknown, status: number) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+  async function pressTryAgain(change: Partial<ItemDetail> = {}) {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const network = heldFetch();
+    const { status } = draw(detail({ kind: "link", url: "https://example.com/", status: "failed", ...change }));
+    const button = screen.getByRole("button", { name: "Try again to read this page" });
+    button.focus();
+    await user.keyboard("{Enter}");
+    return { user, network, button, status };
+  }
+
+  it("not_retryable: the line takes the button's place, has focus, and is calm", async () => {
+    const { network, button } = await pressTryAgain();
+    await network.answer(answered({ error: "not_retryable" }, 409));
+    expect(button.isConnected).toBe(false);
+    const line = screen.getByText("This can't be read, and trying again won't help. What you saved is still here.");
+    expect(document.activeElement).toBe(line.closest('div[tabindex="-1"]'));
+    expect(line.closest("p")?.className).toBe("flex items-start gap-2 text-body-sm text-muted");
+    expect(line.closest("p")?.innerHTML).toContain('d="M10 9.5v4"');
+    // Nothing in the failed block is red; Delete item, further down, is.
+    expect(screen.getByText("Page couldn't be read").closest("section")?.querySelector(".text-danger")).toBeNull();
+  });
+
+  it("retry_limit: the line under the button, through the alert region, with the pause circle and no red", async () => {
+    const { network, button } = await pressTryAgain({ readFailure: "unreachable" });
+    await network.answer(answered({ error: "retry_limit" }, 429));
+    expect(button.isConnected).toBe(true);
+    const line = screen.getByText("This has been tried as often as allowed for now. Try again in 24 hours.");
+    expect(line.closest('[role="alert"]')).toBeTruthy();
+    expect(line.closest("p")?.className).toBe("flex items-start gap-2 text-label text-foreground");
+    expect(line.closest("p")?.querySelector("svg")?.getAttribute("class")).toContain("text-pending");
+    // Nothing in the failed block is red; Delete item, further down, is.
+    expect(screen.getByText("Page couldn't be read").closest("section")?.querySelector(".text-danger")).toBeNull();
+  });
+
+  it("no answer: Couldn't start, still in red, as a failed press", async () => {
+    const { network } = await pressTryAgain();
+    await network.answer(answered({}, 500));
+    const line = screen.getByText("Couldn't start. Check your connection and try again.");
+    expect(line.closest("p")?.className).toContain("text-danger");
+  });
+
+  it("ready, and the read finds it failed for good: no button, focus on the status line and paragraph, nothing said", async () => {
+    const { network, button, status } = await pressTryAgain();
+    await network.answer(reply({ result: "ready", owner: OWNER }));
+    await network.answer(reply({ owner: OWNER, item: detail({ kind: "link", url: "https://example.com/", status: "failed", readFailure: "gone" }) }));
+    expect(button.isConnected).toBe(false);
+    const focused = document.activeElement as HTMLElement;
+    expect(focused.getAttribute("tabindex")).toBe("-1");
+    expect(focused.textContent).toBe(
+      "Page couldn't be readThe link is saved, but the site says the page doesn't exist. There is no summary, tags or page text. Trying again won't help.",
+    );
+    expect(status.textContent).toBe("");
   });
 });
 
@@ -829,6 +915,25 @@ describe("an item whose saved content can't be read", () => {
   });
 });
 
+// USE-47: the confirmation says copies in backups go within 35 days, and
+// only while this deployment keeps backups.
+describe("the delete confirmation's backups sentence", () => {
+  afterEach(() => resetOpened());
+
+  it.each([
+    [true, true],
+    [false, false],
+    [undefined, false],
+  ])("with backups kept %s, is shown: %s", async (backups, shown) => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    render(createElement(SaveProvider, null, createElement(ItemScreen, { owner: OWNER, initial: detail({ kind: "note", status: "ready", url: null, note: "A note" }), backups })));
+    await user.click(screen.getByRole("button", { name: "Delete item" }));
+    const text = screen.getByRole("alertdialog").textContent ?? "";
+    expect(text.includes("Copies in backups are deleted within 35 days. This can't be undone.")).toBe(shown);
+    expect(text).toContain("This can't be undone.");
+  });
+});
+
 // USE-140: a picture whose file won't open with the account's key. Only the
 // picture's own check learns it, so the page turns then, and no reply about
 // the item that comes later can turn it back.
@@ -1062,7 +1167,20 @@ describe('"Analyze this" on a ready item marked don\'t analyze', () => {
     await network.answer(reply({ result: "failed", owner: OWNER }));
     await network.answer(reply({ owner: OWNER, item: detail({ status: "failed" }) }));
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Try again to read this note" }));
-    expect(status.textContent).toBe("Couldn't read this note");
+    expect(status.textContent).toBe("Note couldn't be read");
+  });
+
+  // USE-207: an item marked "don't analyze" has no Try again, so focus goes
+  // to the status line and paragraph, in place of the title (USE-33), and the reason is heard.
+  it("failed and still marked don't analyze: focus on the status line and paragraph, nothing said", async () => {
+    const { network, status } = await pressAnalyze();
+    await network.answer(reply({ result: "failed", owner: OWNER }));
+    await network.answer(reply({ owner: OWNER, item: notAnalyzed({ status: "failed" }) }));
+    const focused = document.activeElement as HTMLElement;
+    expect(focused.getAttribute("tabindex")).toBe("-1");
+    expect(focused.textContent).toMatch(/^Note couldn't be readThe note is saved, but it couldn't be read\./);
+    expect(document.activeElement).not.toBe(screen.getByRole("heading", { level: 1 }));
+    expect(status.textContent).toBe("");
   });
 
   it("setting_on: Not started. and the paused sentence in place of the sending line and the button, with focus on it and nothing in the alert", async () => {
@@ -1193,6 +1311,145 @@ describe("a reply that lands while the page is hidden", () => {
     view.rerender(page("hidden", initial));
     await network.answer(reply({ result: "queued", owner: OWNER }));
     expect(seenFor(OWNER).get(ID)?.status).toBe("pending");
+  });
+});
+
+// USE-187, found by QA on PR #163: Back pressed while "Saving…" or
+// "Deleting…" shows. The router hides this page, and each sheet's clean-up
+// closes its dialog. Chrome sends that close's `close` event later, as a task
+// of its own: after the commit that hid the page, and before React draws the
+// hidden page again, so the dialog's close handler still sees the sheet open
+// and at work. Opened again there, the dialog stayed open for good, since a
+// hidden page runs no effects: modal over the whole document, with the page
+// shown next inert behind it. happy-dom sends `close` at once, inside that
+// commit, where React hands it to no handler, so here close() sends it later,
+// as Chrome does.
+describe("a sheet at work when the page is left", () => {
+  const INITIAL = detail({ status: "ready" });
+  const CORRECTED = detail({ status: "ready", title: "A made-up new title", titleChanged: true });
+  const page = (mode: "visible" | "hidden", strict: boolean) => {
+    const kept = createElement(Activity, { mode } as ActivityProps, createElement(SaveProvider, null, createElement(ItemScreen, { owner: OWNER, initial: INITIAL })));
+    return strict ? createElement(StrictMode, null, kept) : kept;
+  };
+  // Opened by showModal() only, so an open one is modal: everything outside it is inert.
+  const openDialogs = () => [...document.querySelectorAll("dialog")].filter((dialog) => dialog.open);
+
+  beforeEach(() => {
+    resetOpened();
+    vi.spyOn(HTMLDialogElement.prototype, "close").mockImplementation(function (this: HTMLDialogElement) {
+      if (!this.open) return;
+      this.removeAttribute("open");
+      setTimeout(() => {
+        this.dispatchEvent(Object.assign(new Event("toggle"), { oldState: "open", newState: "closed" }));
+        this.dispatchEvent(new Event("close"));
+      }, 0);
+    });
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  async function saveNewTitle() {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.click(screen.getByRole("button", { name: "Edit title and tags" }));
+    const title = screen.getByLabelText("Title");
+    await user.clear(title);
+    await user.type(title, "A made-up new title");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(screen.getByRole("button", { name: "Saving…" })).toBeTruthy();
+    expect(openDialogs()).toHaveLength(1);
+  }
+
+  async function deleteIt() {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.click(screen.getByRole("button", { name: "Delete item" }));
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+    expect(screen.getByRole("button", { name: "Deleting…" })).toBeTruthy();
+    expect(openDialogs()).toHaveLength(1);
+  }
+
+  describe.each([
+    ["without Strict Mode", false],
+    ["in Strict Mode", true],
+  ])("%s", (_mode, strict) => {
+    /** Back or Forward: the router hides or shows the page in one commit, the dialog's events come next, and then React draws the hidden page. */
+    async function go(view: ReturnType<typeof render>, mode: "visible" | "hidden") {
+      await act(async () => {
+        flushSync(() => view.rerender(page(mode, strict)));
+        await vi.advanceTimersByTimeAsync(10);
+      });
+    }
+
+    it("Edit title and tags: leaves no dialog open, and the save still lands and reaches the list", async () => {
+      const network = heldFetch();
+      const view = render(page("visible", strict));
+      await saveNewTitle();
+      await go(view, "hidden");
+      expect(openDialogs()).toEqual([]);
+
+      await network.answer(reply({ result: "saved", owner: OWNER, item: CORRECTED }));
+      expect(openDialogs()).toEqual([]);
+      expect(seenFor(OWNER).get(ID)?.title).toBe("A made-up new title");
+
+      // Forward to the item: the sheet is closed, and the page shows what was saved.
+      await go(view, "visible");
+      expect(openDialogs()).toEqual([]);
+      expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Note: A made-up new title");
+    });
+
+    it("Edit title and tags: leaves no dialog open when the save then fails", async () => {
+      const network = heldFetch();
+      const view = render(page("visible", strict));
+      await saveNewTitle();
+      await go(view, "hidden");
+      expect(openDialogs()).toEqual([]);
+
+      // A server error, and the read after it finds the title as it was.
+      await network.answer(new Response("down", { status: 500 }));
+      await network.answer(reply({ owner: OWNER, item: INITIAL }));
+      expect(openDialogs()).toEqual([]);
+
+      await go(view, "visible");
+      expect(openDialogs()).toEqual([]);
+      expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Note: A made-up note");
+    });
+
+    it("Delete item: leaves no dialog open, also when the delete then fails", async () => {
+      const network = heldFetch();
+      const view = render(page("visible", strict));
+      await deleteIt();
+      await go(view, "hidden");
+      expect(openDialogs()).toEqual([]);
+
+      await network.answer(new Response("down", { status: 500 }));
+      expect(openDialogs()).toEqual([]);
+
+      await go(view, "visible");
+      expect(openDialogs()).toEqual([]);
+      expect(screen.getByRole("button", { name: "Delete item" })).toBeTruthy();
+    });
+
+    // What the close handler is for, which stays: on a page that is shown,
+    // the browser closes the dialog itself while the sheet is at work, as
+    // after a second close request with no press in between. The sheet comes
+    // back, also once the page has been left and shown again.
+    it.each([
+      ["Edit title and tags", saveNewTitle, "Saving…"],
+      ["Delete item", deleteIt, "Deleting…"],
+    ] as const)("%s: closed by the browser on a page shown again, comes back while it is at work", async (_sheet, start, busy) => {
+      heldFetch();
+      const view = render(page("visible", strict));
+      await go(view, "hidden");
+      await go(view, "visible");
+      await start();
+      const dialog = openDialogs()[0];
+      await act(async () => {
+        dialog.close();
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      expect(dialog.open).toBe(true);
+      expect(screen.getByRole("button", { name: busy })).toBeTruthy();
+    });
   });
 });
 

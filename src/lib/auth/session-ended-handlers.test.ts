@@ -102,10 +102,12 @@ describe("the item endpoints", () => {
   it.each([true, false])("GET /api/items/[id]/image answers signed out only for an ended session (ended: %s)", async (ended) => {
     const asked = vi.fn(async () => ended);
     const readImage = vi.fn(async () => "failed" as const);
+    const takeImageFile = vi.fn(async () => ({ outcome: "missing" as const }));
     const response = await handleItemImage(get(`/api/items/${ITEM}/image`), ITEM, {
       authenticate: async () => ({ userId: USER, supabase: refusedClient() }),
       takeImage: allowEveryImageRequest,
-      countSmallSent: async () => ({ outcome: "allowed" }),
+      takeImageFile,
+      takeSmallImageFile: async () => ({ outcome: "missing" as const }),
       readImage,
       accountKey: async () => "account_key" as const,
       log: () => {},
@@ -115,7 +117,8 @@ describe("the item endpoints", () => {
     if (ended) await expectSignedOut(response);
     else expect(response.status).toBe(500);
     expect(asked).toHaveBeenCalledOnce();
-    // The item read failed first: storage was never asked.
+    // The item read failed first: the file was neither counted nor asked for.
+    expect(takeImageFile).not.toHaveBeenCalled();
     expect(readImage).not.toHaveBeenCalled();
   });
 });

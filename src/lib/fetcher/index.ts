@@ -44,20 +44,35 @@ export type PageFetcherDeps = {
 export type FetchPage = (url: string, options?: FetchPageOptions) => Promise<FetchPageResult>;
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
-const RETRYABLE_REASONS = new Set<FetchFailureReason>(["timeout", "aborted", "connection_failed", "dns_failed"]);
-const RETRYABLE_STATUSES = new Set([408, 425, 429]);
+const RETRYABLE_REASONS = new Set<FetchFailureReason>(["page_timeout", "aborted", "connection_failed", "dns_failed", "http_unavailable"]);
+// A status the fetcher neither reads nor follows, sorted by what another try
+// could change (USE-207, decision 185). The site said no, or that nothing is
+// there: final. It was busy or failed itself: worth the queue's later tries.
+// Anything else, from 400 to 999, is final too: most are a site turning
+// readers away, and none says to come back.
+const REFUSED_STATUSES = new Set([401, 403, 407, 451]);
+const NOT_FOUND_STATUSES = new Set([404, 410]);
+const UNAVAILABLE_STATUSES = new Set([408, 425, 429]);
 const KIND_BY_TYPE: Record<string, "html" | "text"> = {
   "text/html": "html",
   "application/xhtml+xml": "html",
   "text/plain": "text",
 };
 
-function fail(reason: FetchFailureReason, httpStatus?: number): FetchPageFailure {
-  if (reason === "http_status" && httpStatus !== undefined) {
-    const serverError = httpStatus >= 500 && httpStatus <= 599;
-    return { ok: false, reason, retryable: RETRYABLE_STATUSES.has(httpStatus) || serverError, httpStatus };
-  }
+function fail(reason: FetchFailureReason): FetchPageFailure {
   return { ok: false, reason, retryable: RETRYABLE_REASONS.has(reason) };
+}
+
+function statusReason(status: number): FetchFailureReason {
+  if (REFUSED_STATUSES.has(status)) return "http_refused";
+  if (NOT_FOUND_STATUSES.has(status)) return "http_not_found";
+  if (UNAVAILABLE_STATUSES.has(status) || (status >= 500 && status <= 599)) return "http_unavailable";
+  return "http_other";
+}
+
+/** A status answer: its fixed reason, and the number for the fetcher's own tests only. */
+function failStatus(status: number): FetchPageFailure {
+  return { ...fail(statusReason(status)), httpStatus: status };
 }
 
 function header(response: TransportResponse, name: string): string | undefined {
@@ -80,8 +95,8 @@ export function createPageFetcher(deps: PageFetcherDeps): FetchPage {
     // One stop for the whole chain. Whichever comes first, the deadline or
     // the caller, decides the reason that is reported.
     const stop = new AbortController();
-    const state: { cause: "timeout" | "aborted" | null } = { cause: null };
-    const halt = (cause: "timeout" | "aborted") => {
+    const state: { cause: "page_timeout" | "aborted" | null } = { cause: null };
+    const halt = (cause: "page_timeout" | "aborted") => {
       if (state.cause !== null) return;
       state.cause = cause;
       stop.abort();
@@ -90,7 +105,7 @@ export function createPageFetcher(deps: PageFetcherDeps): FetchPage {
       stop.signal.addEventListener("abort", () => reject(new Error("halted")), { once: true });
     });
     halted.catch(() => {});
-    const timer = setTimeout(() => halt("timeout"), limits.totalTimeoutMs);
+    const timer = setTimeout(() => halt("page_timeout"), limits.totalTimeoutMs);
     const onCallerAbort = () => halt("aborted");
     caller?.addEventListener("abort", onCallerAbort, { once: true });
 
@@ -157,7 +172,7 @@ export function createPageFetcher(deps: PageFetcherDeps): FetchPage {
             continue;
           }
 
-          if (response.status < 200 || response.status > 299) return fail("http_status", response.status);
+          if (response.status < 200 || response.status > 299) return failStatus(response.status);
 
           // Decided on the header alone, before any of the body is read.
           const contentType = header(response, "content-type");

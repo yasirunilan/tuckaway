@@ -72,7 +72,9 @@ describe("the create-account step, as it opens", () => {
   it("keeps next on the way back to sign-in, and says one more line on the way to a share", () => {
     draw({ next: "/share?id=x" });
     expect(screen.getByRole("link", { name: "Sign in" }).getAttribute("href")).toBe("/sign-in?next=%2Fshare%3Fid%3Dx");
-    expect(screen.getByText("Create an account to save what you shared. Nothing is saved until you do.")).toBeTruthy();
+    expect(screen.getByText("Create an account to see what was shared. Nothing is saved until you choose Save.")).toBeTruthy();
+    // Another website can send someone here with its own content (threat 271, USE-213).
+    expect(document.body.textContent).not.toMatch(/you shared/i);
   });
 });
 

@@ -137,6 +137,22 @@ describe("the sign-in form, the way to create an account", () => {
   });
 });
 
+// The line on the way to a share (USE-213). Another website can send someone
+// here with its own content (threat 271), so the line never says the person
+// shared something, and still says that nothing is saved yet.
+describe("the sign-in form, on the way to a share", () => {
+  it("says one more line under the heading, and only then", () => {
+    const { unmount } = render(createElement(SignInForm, { next: "/share?id=x" }));
+    const line = screen.getByText("Sign in to see what was shared. Nothing is saved until you choose Save.");
+    expect(line.previousElementSibling).toBe(screen.getByRole("heading", { level: 1, name: "Sign in" }));
+    expect(document.body.textContent).not.toMatch(/you shared/i);
+    unmount();
+
+    render(createElement(SignInForm, { next: "/settings" }));
+    expect(screen.queryByText(/what was shared/i)).toBeNull();
+  });
+});
+
 // USE-169: the links to the privacy policy and the terms, under the padlock
 // line on the email step only, each only when its address is set.
 describe("the sign-in form, the policy links", () => {

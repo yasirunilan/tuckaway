@@ -29,9 +29,10 @@ const TEXT_IN_LINE = `text-accent underline underline-offset-2 ${FOCUS}`;
  * resort: the one label with a word that long, "Import screenshots",
  * hyphenates first. Only it takes `hyphens-auto`: on the others Chrome would
  * also split a word on a line that breaks at a space today ("Set up a cap- /
- * ture token").
+ * ture token"). The invitation to the Play test (USE-174) draws its links
+ * with it too.
  */
-const ACTION = `inline-flex min-h-12 max-w-full items-center gap-[8px] rounded-control border border-border-strong px-[16px] text-left text-body-sm font-medium wrap-anywhere text-accent ${FOCUS}`;
+export const ACTION = `inline-flex min-h-12 max-w-full items-center gap-[8px] rounded-control border border-border-strong px-[16px] text-left text-body-sm font-medium wrap-anywhere text-accent ${FOCUS}`;
 
 type Heading = "h2" | "h3";
 

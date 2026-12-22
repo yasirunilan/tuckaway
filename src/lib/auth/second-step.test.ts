@@ -14,11 +14,16 @@ const mocks = vi.hoisted(() => ({
   signOutSessions: vi.fn(),
   refreshSession: vi.fn(),
   setSession: vi.fn(),
+  rpc: vi.fn(),
+  reviewOn: vi.fn(),
 }));
 
 vi.mock("./caller", () => ({ checkCaller: mocks.checkCaller }));
+// Whether the review sign-in is on (USE-110): the deployment's settings, read in src/lib/auth/review-code.ts.
+vi.mock("./review-code", () => ({ reviewSignInOn: mocks.reviewOn }));
 vi.mock("@/lib/supabase/server", () => ({
   createClient: async () => ({
+    rpc: mocks.rpc,
     auth: {
       getClaims: mocks.getClaims,
       refreshSession: mocks.refreshSession,
@@ -61,6 +66,8 @@ beforeEach(() => {
   mocks.signOutSessions.mockResolvedValue({ data: null, error: null });
   mocks.refreshSession.mockResolvedValue({ data: { session: { access_token: "renewed" }, user: { id: OWNER } }, error: null });
   mocks.setSession.mockResolvedValue({ data: { session: null, user: null }, error: null });
+  mocks.reviewOn.mockReturnValue(false);
+  mocks.rpc.mockResolvedValue({ data: false, error: null });
 });
 
 afterEach(() => {
@@ -149,6 +156,15 @@ describe("startSecondStep", () => {
     expect(mocks.enroll).not.toHaveBeenCalled();
   });
 
+  // USE-110: the database refuses the shared review account a factor, and
+  // the sign-in service answers that with a 500 (tests/db/review-account.test.ts):
+  // what the review account gets when its flag couldn't be read.
+  it("says it failed, with no key, when the service refuses the enrol for the review account", async () => {
+    mocks.enroll.mockResolvedValue({ data: null, error: authError(500, "unexpected_failure") });
+    expect(await startSecondStep(OWNER)).toEqual({ ok: false, error: "failed" });
+    expect(mocks.unenroll).not.toHaveBeenCalled();
+  });
+
   it("removes a setup whose reply it cannot show, and says it failed", async () => {
     mocks.enroll.mockResolvedValue({ data: { id: FACTOR, totp: { qr_code: "<svg/>", secret: KEY, uri: URI } }, error: null });
     expect(await startSecondStep(OWNER)).toEqual({ ok: false, error: "failed" });
@@ -163,6 +179,52 @@ describe("startSecondStep", () => {
     mocks.listFactors.mockResolvedValue({ data: { all: [] }, error: null });
     mocks.enroll.mockRejectedValue(new TypeError("fetch failed"));
     expect(await startSecondStep(OWNER)).toEqual({ ok: false, error: "failed" });
+  });
+});
+
+// USE-110, the architect's addendum B: the review account's own answer, so
+// the sheet can say why, asked before anything is listed or enrolled.
+describe("startSecondStep with the review sign-in on", () => {
+  beforeEach(() => {
+    mocks.reviewOn.mockReturnValue(true);
+  });
+
+  it("answers review_account for the review account, and lists, removes and enrols nothing", async () => {
+    mocks.rpc.mockResolvedValue({ data: true, error: null });
+    // Before the sign-in's age: the answer doesn't depend on it.
+    mocks.getClaims.mockResolvedValue({ data: { claims: { sub: OWNER, amr: minutesAgo(11) } }, error: null });
+    expect(await startSecondStep(OWNER)).toEqual({ ok: false, error: "review_account" });
+    expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith("my_review_account");
+    expect(mocks.listFactors).not.toHaveBeenCalled();
+    expect(mocks.unenroll).not.toHaveBeenCalled();
+    expect(mocks.enroll).not.toHaveBeenCalled();
+    // No line for a refusal, as for too_old and already_on.
+    expect(logged).not.toHaveBeenCalled();
+  });
+
+  it("makes a key as today for any other account", async () => {
+    expect(await startSecondStep(OWNER)).toMatchObject({ ok: true, factorId: FACTOR });
+    expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith("my_review_account");
+    expect(mocks.listFactors).toHaveBeenCalledOnce();
+    expect(mocks.enroll).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["an error", () => mocks.rpc.mockResolvedValue({ data: null, error: { code: "PGRST301", message: "JWT expired" } }), "PGRST301"],
+    ["an answer that isn't true or false", () => mocks.rpc.mockResolvedValue({ data: "yes", error: null }), "unknown"],
+    ["a throw", () => mocks.rpc.mockRejectedValue(new TypeError("fetch failed")), "unknown"],
+  ])("logs one line for a flag it couldn't read (%s), then goes on as today, enrol included", async (_name, fail, code) => {
+    fail();
+    expect(await startSecondStep(OWNER)).toMatchObject({ ok: true, factorId: FACTOR });
+    expect(logged.mock.calls.map((call: unknown[]) => call.join(" "))).toEqual([`Authenticator setup, review account failed: ${code}`]);
+    expect(mocks.enroll).toHaveBeenCalledOnce();
+  });
+
+  it("asks nothing while the review sign-in is off", async () => {
+    mocks.reviewOn.mockReturnValue(false);
+    mocks.rpc.mockResolvedValue({ data: true, error: null });
+    expect(await startSecondStep(OWNER)).toMatchObject({ ok: true });
+    expect(mocks.rpc).not.toHaveBeenCalled();
   });
 });
 

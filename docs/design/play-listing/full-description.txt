@@ -1,0 +1,34 @@
+Save it now, find it later.
+
+Tuckaway keeps the links, screenshots and notes you want to come back to. One search box finds them again, even when you only half remember what you saved.
+
+Saving
+• Share a link, a screenshot or some text to Tuckaway from your phone's Share menu, and it's saved.
+• You can also add a link, a note or a picture in the app, or import many screenshots at once.
+• A new item shows straight away. In the background, Tuckaway reads it and gives it a title, a short description and tags. It reads the text in screenshots too.
+
+Finding
+• Search finds items by their words and by their meaning, so you don't need the exact words.
+• You can change an item's title and tags on its page.
+
+What happens to what you save
+• What you save is stored encrypted, and the person running Tuckaway doesn't browse it. This is not end-to-end encryption: the app has to read your items to describe them, search them and show them to you.
+• To describe your items and make them searchable, Tuckaway sends them to two AI companies, Anthropic and Microsoft, through Vercel's AI Gateway, and asks them to keep nothing.
+• An item marked "Don't analyze" goes to no AI company. "Don't analyze new items" in Settings does that for everything you save from then on. Search words still go to Microsoft, so search can find items by meaning.
+• Location, time and device details are removed from every image you save. We don't collect your contacts, your location, your phone number or your messages.
+• We don't sell your data, and we show no ads. There is no analytics service.
+• A bot check from Cloudflare runs on the sign-in, create-account and delete-account pages.
+• You can download everything you saved, and delete your account, at any time.
+
+About the Data safety section
+• The links you save are listed as "Web browsing history". The app never reads your browser's history.
+• We read the logs and dashboards of the services that run Tuckaway only to find and fix problems. That is listed as "Analytics".
+• Cloudflare's bot check is listed as sharing "Device or other IDs", because Cloudflare also uses what it sees for itself, to improve its check.
+
+Good to know
+• You sign in with a one-time code from your email, not a password, and you can add an authenticator app.
+• Tuckaway is free. Each account has limits, such as how many items it can hold and add each day. The terms at usetuckaway.com/terms list them.
+• The number of accounts is limited, and sign-ups can close at any time.
+• You must be 18 or over.
+• Your account works in a web browser too, at app.usetuckaway.com.
+• Privacy policy: usetuckaway.com/privacy

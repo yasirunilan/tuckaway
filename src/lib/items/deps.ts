@@ -1,13 +1,17 @@
 import "server-only";
 
+import { headers } from "next/headers";
+
+import { isAndroidUserAgent, playTestLinks, type PlayTestLinks } from "@/lib/android/play-test";
+import { readReviewAccount } from "@/lib/auth/review-account";
 import { getUser, requireUser } from "@/lib/auth/session";
 import { cookieSessionEnded, signInIfEnded } from "@/lib/auth/session-live";
 import { readOwnBudgetStatus, type BudgetStatus } from "@/lib/budget/status";
 import { readImportBacklog, type ImportBacklog } from "@/lib/import/backlog";
 import { readDataBudget, type DataBudget } from "@/lib/limits/data-budget";
 import { readMyLimits } from "@/lib/limits/read";
-import { countSmallImageSent, takeSessionImageRequest, takeSessionRequest } from "@/lib/limits/requests";
-import { readSkipAiByDefault } from "@/lib/settings/read";
+import { takeSessionImageFile, takeSessionImageRequest, takeSessionRequest, takeSmallImageFile } from "@/lib/limits/requests";
+import { readPlayTestNoticeClosed, readSkipAiByDefault } from "@/lib/settings/read";
 import type { SkipAiValue } from "@/lib/settings/version";
 import { readOwnImage } from "@/lib/storage/read-own-image";
 import { supabaseEnv } from "@/lib/supabase/env";
@@ -54,6 +58,14 @@ export type FirstPage = {
   budget: BudgetStatus | null;
   /** The owner's image allowance (USE-166), for the notice and the thumbnails. Null when it could not be read. */
   dataBudget: DataBudget | null;
+  /**
+   * The links of the invitation to the Play test (USE-174), or null when it
+   * is not drawn: off, not Android, closed, not readable, no item yet, or the
+   * shared review account (USE-110).
+   */
+  playTest: PlayTestLinks | null;
+  /** Whether this is the shared review account (USE-110), for its notice. False while the review sign-in is off, and when it could not be read. */
+  reviewAccount: boolean;
   loadedAt: number;
 };
 
@@ -76,8 +88,15 @@ export async function loadFirstPage(): Promise<FirstPage> {
       return null;
     }
   };
+  // The invitation to the Play test (USE-174) is read only while both of its
+  // settings are usable and the request comes from Android, so with them
+  // blank no query names its column. Its own query, which never throws: an
+  // error hides the invitation and changes nothing else, so this version
+  // loads home as before when its migration has not been pushed yet.
+  const links = playTestLinks();
+  const invite = links !== null && isAndroidUserAgent((await headers()).get("user-agent"));
   const backlog = readImportBacklog(supabase);
-  const [page, skipAi, importBacklog, budget, dataBudget] = await Promise.all([
+  const [page, skipAi, importBacklog, budget, dataBudget, closed, reviewAccount] = await Promise.all([
     list(),
     readSkipAiByDefault(supabase, user.id),
     backlog,
@@ -85,27 +104,41 @@ export async function loadFirstPage(): Promise<FirstPage> {
     readOwnBudgetStatus(supabase, Date.now(), { userId: user.id, when: backlog.then((found) => found !== null) }),
     // Never throws: a failed read shows nothing about the allowance.
     readDataBudget(supabase),
+    invite ? readPlayTestNoticeClosed(supabase, user.id) : null,
+    // Asked only while the review sign-in is on (USE-110). Never throws: an
+    // error hides the notice, as for the invitation.
+    readReviewAccount(supabase),
   ]);
   if (importBacklog === undefined) itemsDeps.log(JSON.stringify({ source: "items", event: "home", outcome: "import_backlog_unread" }));
-  // A read that failed because the session ended goes to sign-in, not to the error screen.
+  // A read that failed because the session ended goes to sign-in, not to the
+  // error screen. The invitation's read is not asked: it only hides it.
   if (page === null || skipAi === null) await signInIfEnded();
-  return { owner: user.id, page, skipAi, importBacklog, budget, dataBudget, loadedAt: Date.now() };
+  // Never on the empty-library guide (USE-107), so a first save does not
+  // bring it up partway through a visit. Never on the shared review account
+  // (USE-110): it asks people to join a Google Group, which would show the
+  // owner the reviewer's name and address. False is the only clear no: null
+  // is a flag that couldn't be read while the review sign-in is on, and an
+  // invitation missed on one load shows again on the next.
+  const playTest = links !== null && closed === false && page !== null && page.items.length > 0 && reviewAccount === false ? links : null;
+  return { owner: user.id, page, skipAi, importBacklog, budget, dataBudget, playTest, reviewAccount: reviewAccount === true, loadedAt: Date.now() };
 }
 
 /** What the item endpoints run with in the app: the same wiring as the list, and a clock. */
 export const itemDetailDeps: ItemDetailDeps = { ...itemsDeps, now: Date.now };
 
 /**
- * What the image route runs with in the app (USE-130). The count and the
+ * What the image route runs with in the app (USE-130). The counts and the
  * item are read with the session; since USE-133 the file is read with the
  * service key, in `read-own-image.ts` alone, for the one path the route has
- * just tied to the caller (CLAUDE.md rule 2, threat 239).
+ * just tied to the caller (CLAUDE.md rule 2, threat 239), and since USE-183
+ * for no more than the bytes its file's count covered.
  */
 export const imageDeps: ImageDeps = {
   authenticate: itemsDeps.authenticate,
   takeImage: takeSessionImageRequest,
-  countSmallSent: countSmallImageSent,
-  readImage: (who, path, ifNoneMatch) => readOwnImage({ storageUrl: supabaseEnv().url, userId: who.userId, path, ifNoneMatch }),
+  takeImageFile: takeSessionImageFile,
+  takeSmallImageFile: (supabase, itemId, ifNoneMatch) => takeSmallImageFile(supabase, itemId, ifNoneMatch),
+  readImage: (who, path, bytes) => readOwnImage({ storageUrl: supabaseEnv().url, userId: who.userId, path, bytes }),
   // With the session's own client, never made: the same reader every read of sealed content uses.
   accountKey: (who) => readKeyOnce(who.supabase, who.userId)(),
   log: itemsDeps.log,

@@ -24,6 +24,10 @@ Links to the privacy policy and the terms on the sign-in email step and at the f
 
 Home's empty state is the guide to the ways to save, with what is sent to an AI provider above them, and `/guide` shows it again from Settings (USE-107, built 18 December 2026), see [First screen: ways to save (USE-107)](#first-screen-ways-to-save-use-107).
 
+Designed overnight on 19 December 2026, while the owner was asleep; the owner may revisit it: the one-time invitation on home to join the Play closed test in two steps, the test's Google Group and then Google Play, shown on Android only (USE-174), see [Play test invitation (USE-174)](#play-test-invitation-use-174).
+
+Designed and built on 20 December 2026: an item whose reading failed looks saved, with no `danger` and no error icon; its page says why in fixed words and shows "Try again" only when another try could work; the import page counts such images as "Not read" (USE-207), see [A link whose page can't be read (USE-207)](#a-link-whose-page-cant-be-read-use-207).
+
 ## How to use this file
 
 - Designs are made in Google Stitch. Stitch output is a reference for layout and style only.
@@ -139,6 +143,17 @@ Screens, all at mobile width and light theme unless marked otherwise:
 | Item - Edit at the end of the page (variant, not taken) | `e153d1df43d545e5b339f6f2ed35cd59` | USE-50 (variant, not taken) |
 | Item - Edit title and tags, more than 20 tags | `6201b5cfbfa245d8bbcd0dc4923c0361` | USE-50 |
 | Sign in - Email, security check showing | `0fc613f461474ca18178763763c58864` | USE-103 |
+| Home - Play test invitation, two steps | `fa32d26bb3e64793b1a3284c033b56b8` | USE-174 (taken; earlier words) |
+| Home - Play test invitation, two steps, group opened | `223455cce7df4843b14d508d93cc0543` | USE-174 (earlier words) |
+| Home - Play test invitation, two links, after Become a tester | `40e4ec7b408f423880818bf216ef4779` | USE-174 (final words) |
+| Home - Play test invitation, two steps, dark | `7484b152213e4ee59ddeb2335715da8c` | USE-174 (dark theme; earlier words) |
+| Home - Play test invitation, closed | `5df574ea822c41b9954aa323fdc88e20` | USE-174 |
+| Home - Play test invitation, under a reading notice | `0394b769c61b4cbdb4dd78ac9f481c6d` | USE-174 (the order with other notices only) |
+| Home - Play test invitation, two steps, after Become a tester | `3123d9d5f5194cfd9421681f01c68100` | USE-174 (superseded by "two links, after Become a tester") |
+| Home - Play test invitation | `07ec7dfb4e0f42daa56f68ffa0647bee` | USE-174 (one link, superseded) |
+| Home - Play test invitation, opened | `b5b0c6d3894f42f09f11c9d614c16259` | USE-174 (one link, superseded) |
+| Home - Play test invitation, dark (B) | `b65a8074a0774928a4507ba07fe12c91` | USE-174 (one link, dark theme, superseded) |
+| Home - Play test invitation at the end of the list (variant, not taken) | `458d90b4da624df6b9cb8258f5be2dbc` | USE-174 (variant, not taken) |
 
 Housekeeping in the Stitch project, for whoever next opens it:
 
@@ -154,6 +169,7 @@ Housekeeping in the Stitch project, for whoever next opens it:
 - Five USE-49 generations timed out on 7 December 2026 and returned no id: "Sign in - App code" three times, "Settings - Sign-in, authenticator app off" once and "Settings - Enter the code from your app, wrong code" once. The screens in the table above were then made as variants of existing screens. Copies with those titles may appear later and can be deleted; the ids in the table are the ones to use. Two older USE-49 screens can be deleted too: `7764aea3848748c39b96efbb61596ba6` ("Settings - Sign-in, authenticator app off") and `9dfc94f42e3d461fbbc7659b91a6087b` ("Sign in - App code, timed out") have older words, and were edited into the screens in the table.
 - USE-57, 8 December 2026: a variant of "Item - Link, ready, edited" (its description says it holds the two-part link block, with the edited line removed) and a generation titled "Item - Link, ready, led elsewhere" (timed out) both returned no screen id. "Item - Link, ready, edited" itself is unchanged. When either appears in the list, check it by eye against [Where a link led (USE-57)](#where-a-link-led-use-57), keep one, add it to the table above as "Item - Link, ready, led elsewhere", and delete the other.
 - Three USE-50 generations timed out on 7 December 2026 and returned no id: "Item - Edit title and tags" (a first try, from a prompt), "Item - Image, not analyzed, your title and tags" and "Item - Edit title and tags, desktop". The sheet in the table above was then made as a variant of "Item - Delete confirm", and the not-analyzed state as a link instead of an image. If screens with those three titles appear later: the sheet copy can be deleted (`cc859a53d5eb4a2291ff29322fef4ce2` is the one to use); the image and desktop ones may be kept and added to the table if they match [the USE-50 section](#correcting-an-items-title-and-tags-use-50), which specifies both in words either way.
+- USE-174, 19 December 2026: four tries timed out and returned no id. Two were the dark invitation, as an edit titled "Home - Play test invitation, dark" and as a colour-scheme variant; a third try succeeded, titled "Home - Play test invitation, dark (B)". Two were the two-link invitation with the final words, titled "Home - Play test invitation, two links" and "…, two links (B)". Copies with those titles may appear later and can be deleted; the ids in the table are the ones to use. None of the eleven USE-174 screens was in `list_screens` on 19 December 2026; each opens by its id.
 
 ## Design system
 
@@ -370,7 +386,7 @@ Titles, notes and links are plain text. Nothing saved is rendered as markup.
 | Pending | spinner, "Reading this page…", "Reading this image…" or "Reading this note…" | `pending` |
 | Ready | The normal metadata. No badge | `muted` |
 | Ready, not analyzed | Normal metadata, then a crossed-eye icon and "Not analyzed" | `muted` |
-| Failed | error icon, "Couldn't read this page", "Couldn't read this image" or "Couldn't read this note". The row keeps its thumbnail or placeholder and has no button | `danger` |
+| Failed | The normal metadata with "Saved" before the time ("Saved 2 hours ago"), then a 16px info icon and "Page couldn't be read", "Image couldn't be read" or "Note couldn't be read", the same for every reason (USE-207). The row keeps its thumbnail or placeholder and has no button. No `danger` and no error icon | `muted` |
 
 A pending or failed item with no title shows its raw link or note as the title. A pending title is in `muted`; a failed one is in `foreground`.
 
@@ -547,7 +563,7 @@ Source for the button: Google's "Sign in with Google Branding Guidelines", https
 - **The email code stays the main way in.** "Send code" keeps the only filled `accent` button. The Google button is below it, after an "or" line, as wide as its content and in Google's neutral colours. Google's page asks that its button be "at least as prominently as other third party sign-in options". There are no other third-party options, so it can sit below the app's own sign-in.
 - **The label is "Continue with Google".** It is one of the three labels Google's page allows, and it is true both for a first Google sign-in, which links Google to the account, and for later ones. "Sign up with Google" would be false, because no account is created.
 - **Google's look inside the button, the app's look around it.** The fill, border, label colour, font and the G follow Google's page. The height, the focus ring and the spacing follow this file.
-- **Three notices, not four.** The app can't tell an address that isn't Gmail or Workspace from any other failure: Supabase turns the database's refusal into a general error, and the app never reads the error's text. So "failed" explains the rule too.
+- **No separate notice for an address that isn't Gmail or Workspace.** The app can't tell such an address from any other failure: Supabase turns the database's refusal into a general error, and the app never reads the error's text. So "failed" explains the rule too.
 
 ### Where it goes
 
@@ -596,7 +612,7 @@ When the flow returns to `/sign-in?google=…`, one line shows above the "Sign i
 | `no_room` (USE-106; designer, 16 December 2026) | info-circle, `foreground` | Tuckaway couldn't sign you in just now. | If you already have an account, try again. If you're new, Tuckaway isn't taking new accounts right now. |
 
 - **Any other value, or none,** shows no line.
-- **"Cancelled" is not an error,** and neither is "no account": the person chose, or used an address with no account. Only "failed" uses `danger`, always with the error icon and words.
+- **"Cancelled" is not an error,** and neither is "no account": the person chose, or used an address with no account. Only "failed" and "stopped" (USE-116) use `danger`, always with the error icon and words; "no room" is not an error either.
 - **Shown once.** After the line is drawn, `google` is removed from the address (with `next` kept), so a reload shows the plain page. The line goes when "Send code" or "Continue with Google" is pressed.
 - **Only one line.** If a USE-48 marker is also present, the Google line wins.
 - **Never in the line:** the address, Google's error text, or an error code.
@@ -620,12 +636,12 @@ When the flow returns to `/sign-in?google=…`, one line shows above the "Sign i
 - The label "Continue with Google", exactly. No icon-only button, and never the word "Google" alone.
 - Google's colours, 4px radius, padding and 20px standard-colour G, from Google's own files. The G is never drawn by hand, recoloured or made monochrome.
 - The email code stays first and is the only filled button. The Google button is never full width and never `accent`.
-- The three notices' words, icons and colours, and that `cancelled` and `no_account` are not in `danger`.
+- The notices' words, icons and colours: the four in the table above, and `stopped` in [8. Stopped account (USE-116)](#8-stopped-account-use-116). Only `failed` and `stopped` are in `danger`; `no_account`, `cancelled` and `no_room` are not.
 - No Google script, font or image loaded from Google at run time.
 
 ### Open points
 
-- **For the architect, not blocking.** The "failed" and "no account" notices differ. Someone whose Google account uses a non-Gmail address they no longer own sees "failed" when that address has a Tuckaway account, and "no account" when it hasn't. That tells them an account exists. The "failed" words are general, so the signal is weak. Showing the "failed" words for `no_account` too would close it, at the cost of a less specific message for the common case. This is awaiting the architect's view on threat 37.
+- **Decided: "failed" and "no account" stay apart** (the architect, 22 December 2026; USE-128, decision 198). Someone whose Google account uses a non-Gmail address they no longer hold can tell from them whether that address has an account. The sign-in service's own code request already tells anyone that about any address (threat 37), and, while sign-ups are open, "no account" is what sends someone new to create an account by email. The notices above are unchanged.
 - **Stage 2** (sign-up with Google, USE-106) will need its own design: the terms box before the button, and USE-106's "sign-ups are closed" words. Not designed here. USE-106 designed sign-up by email only. A Google button on the create-account step is still not designed.
 
 ## Create an account (USE-106)
@@ -668,7 +684,7 @@ At its own address, suggested `/sign-in/create`, inside the sign-in layout. It i
 | Element | Measurement and style | Text |
 | -- | -- | -- |
 | Heading, the `h1` | 40px below the tagline. `heading` | Create an account |
-| Share line, only when `next` is the share page | 8px below the heading. `body-sm`, `muted` | Create an account to save what you shared. Nothing is saved until you do. |
+| Share line, only when `next` is the share page | 8px below the heading. `body-sm`, `muted` | Create an account to see what was shared. Nothing is saved until you choose Save. |
 | Email field | 24px below the heading or the share line. The Text field, as on sign-in | Label "Email". Placeholder "name@example.com". Helper "We'll email you a 10-digit code. There is no password." |
 | Agreement | 20px below the field's helper (or its error). The **Checkbox** (section 3) | I'm 18 or over, I agree to the terms of use, and I've read the privacy policy. |
 | Checkbox error, when it shows | 8px below the checkbox row. The Text field's error line: 16px error icon, `label`, `danger` | To create an account, select this box. |
@@ -1645,7 +1661,7 @@ Everything that came from a page, a picture or a model is shown as plain text. T
 
 - Every row on home and in search results is a link to its item. See [Item row](#components).
 - The top bar has the wordmark on the left and one action on the right: the `muted` text button "Back" with a 16px left-arrow icon, the same control in the same place as on settings. There is no Save button on this page, on phone or desktop. The top bar is therefore set per page, not once for the whole signed-in area; see [Top bar per page](#top-bar-per-page).
-- **Back returns to where the person was.** When they came from home in this visit, "Back" goes one step back in history, exactly like the browser's back button, and home shows what it showed before: the same rows, with every page loaded by "Show more"; or the same search query and results; at the same scroll position; with keyboard focus on the row that was opened. The list is then brought up to date in place (USE-154): what was saved meanwhile, and imported images read meanwhile, take their place in it, the rows on screen stay where they are when the list is scrolled down, and nothing says so. The row that was opened stays, with focus on it, even when the item is now counted in the import row, as an imported image is after "Analyze this" or "Try again"; it folds into that row the next time home is read. The one exception: after more than five pages (150 items) were saved meanwhile, the list starts over from the newest. Home that was empty shows the loading list until it knows, never the guide (USE-107) first. When the page was opened directly (a new tab, a reload, a bookmark), "Back" is a plain link to `/`.
+- **Back returns to where the person was.** When they came from home in this visit, "Back" goes one step back in history, exactly like the browser's back button, and home shows what it showed before: the same rows, with every page loaded by "Show more"; or the same search query and results; at the same scroll position; with keyboard focus on the row that was opened. The list is then brought up to date in place (USE-154): what was saved meanwhile, and imported images read meanwhile, take their place in it, the rows on screen stay where they are when the list is scrolled down, and nothing says so. On the Back from the item, the row that was opened stays, with focus on it, even when the item is now counted in the import row, as an imported image is after "Analyze this" or "Try again". It also stays on a later Back to home made before home has been read once since then, as when the person goes to Settings and back while home is still being read. Otherwise it folds into the import row the next time home is read, on a later Back or by a link to home (USE-161). The one exception: after more than five pages (150 items) were saved meanwhile, the list starts over from the newest. Home that was empty shows the loading list until it knows, never the guide (USE-107) first. When the page was opened directly (a new tab, a reload, a bookmark), "Back" is a plain link to `/`.
 - Home's list, the search query and its results are kept in memory for this step only. Never in the address, never in storage. A reload of home starts fresh, as before.
 - If the item's status changed while it was open, its row shows the new status on return.
 - A thumbnail that cannot be loaded (the session ended, the account's image limit, a missing file) falls back to its placeholder. It never shows a broken image. Since USE-130 a thumbnail's address does not run out: the browser keeps the picture for a day and asks again after that.
@@ -1691,7 +1707,7 @@ Only for pending and failed items. 20px below the header. No box and no fill.
 
 **Pending.** Not rendered. Spinner icon and the status words in `label` size, weight 500, colour `pending`. 8px below, a paragraph in `body-sm`, `muted`. 4px below, the text button "Check now" (`accent`). The page does not update by itself. "Check now" asks again; while it asks it reads "Checking…" and is disabled. The page also asks again when its tab comes back to the front. When the item has become ready the page shows it; when it has not, nothing changes.
 
-**Failed.** Error icon and the status words in `label` size, weight 500, colour `danger`. 8px below, a paragraph in `body-sm`, `muted`, which says what is kept and what is missing. Then "Try again", under [Trying again](#trying-again-separate-issue) (built in USE-33; in USE-21 the block was these two lines). The reason for the failure is never shown.
+**Failed.** Since USE-207: a 16px info icon and the status words in `label` size, weight 500, colour `foreground`, with the icon top-aligned to the first line. 8px below, a paragraph in `body-sm`, `muted`, which says that the item is saved, why it wasn't read, and what is missing. Then "Try again", under [Trying again](#trying-again-separate-issue), only when another try could work (built in USE-33; in USE-21 the block was these two lines). Why it failed is shown only in the fixed words of [A link whose page can't be read (USE-207)](#a-link-whose-page-cant-be-read-use-207): never a status number, a code or anything the site sent.
 
 ### Trying again (separate issue)
 
@@ -1699,14 +1715,14 @@ Not built in USE-21. Everything about retry is here, so the item page above stan
 
 - 16px below the failed paragraph, an outlined button "Try again", 48px tall, as wide as its label. Stitch: Item - Link, failed.
 - Pressing it: the button reads "Starting…" and is disabled. When the retry has started, or the item turns out to be pending already, the block becomes the pending block and "Reading this page…" (or image, note) is announced.
-- The button promises nothing. The page cannot know beforehand whether a retry can work, and is not told why one cannot.
+- The button shows only when another try could work: for the values `unreachable` and none of [USE-207](#a-link-whose-page-cant-be-read-use-207), and never for an item marked "don't analyze". It is a hint only: the database decides, so a race or a page left open from before can still be answered `not_retryable`.
 
 | Answer | What shows |
 |---|---|
 | Started, or already pending | The pending block |
 | Already ready | The page shows the ready item, and "Ready" is announced |
-| It can never work (`not_retryable`) | The button is removed. In its place: error icon and the "can't be read" line in `label` size, `danger`. The button is back after a reload, since the page cannot know; pressing it gives the same answer |
-| Limit reached (`retry_limit`) | The button stays and is enabled. 8px below it: error icon and the "limit" line in `label` size, `danger` |
+| It can never work (`not_retryable`) | The button is removed. In its place: a 16px info icon and the "can't be read" line in `body-sm`, `muted` (USE-207; it was the error icon in `danger`). After a reload the page has the item's value, and shows no button for a value that can't change |
+| Limit reached (`retry_limit`) | The button stays and is enabled. 8px below it: a 16px pause-circle icon in `pending` and the "limit" line in `label` size, `foreground`, the Limits style for a wait with a known end (USE-207; it was the error icon in `danger`) |
 | No answer, or a server error | The button returns. 8px below it: error icon and the "couldn't start" line in `label` size, `danger` |
 | Signed out | The signed-out message and "Sign in again" under the button |
 | Not found | The not-found screen |
@@ -1728,8 +1744,8 @@ Tab order: "Try again" comes straight after "Back". A failed row on home never h
 
 - **"Starting…" is marked busy, not disabled.** The button carries `aria-disabled` and ignores presses while it starts, so keyboard focus stays on it, as on "Check now" and "Show all". It reads "Starting…" for at least 600ms, as "Checking…" does.
 - **Where focus goes when the button goes.** When the block becomes the pending block, focus moves to its "Check now". When `not_retryable` removes the button, focus moves to the sentence that takes its place, so it is read out and focus does not fall to the top of the page. When the item turns out to be ready, focus moves to the title. See [Headings, names and focus](#headings-names-and-focus). Focus is moved in the same task as the change that removed the old control, before anything is painted.
-- **A failed item marked "don't analyze" shows no button and no "can't be read" line.** The page knows trying again cannot help, so the failed block is its two lines; the "Not analyzed" paragraph further down already says why. A control that cannot work is not shown.
-- **Already ready.** The page asks for the item again and shows it, and "Ready" is announced. If, in a rare race, that answer is pending, the page shows the pending block, announces "Reading this page…", "Reading this image…" or "Reading this note…", and focus goes to "Check now". If it is failed, the button reads "Try again" again and keeps focus, nothing else on screen changes, and "Couldn't read this page", "Couldn't read this image" or "Couldn't read this note" is announced (USE-32). If that request gets no answer, the button returns with the "couldn't start" line, although the retry was not needed.
+- **A failed item marked "don't analyze" shows no button and no "can't be read" line.** The page knows trying again cannot help, so the failed block is its two lines; the "Not analyzed" paragraph further down already says why. A control that cannot work is not shown. Since USE-207, when "Check now" or "Analyze this" turns the page into such an item, focus goes to its status line and paragraph, not to the title, so the reason is heard.
+- **Already ready.** The page asks for the item again and shows it, and "Ready" is announced. If, in a rare race, that answer is pending, the page shows the pending block, announces "Reading this page…", "Reading this image…" or "Reading this note…", and focus goes to "Check now". If it is failed, the button reads "Try again" again and keeps focus, nothing else on screen changes, and "Page couldn't be read", "Image couldn't be read" or "Note couldn't be read" is announced (USE-32). If it is failed for good (USE-207), the button goes, focus moves to the status line and paragraph, and nothing is announced. If that request gets no answer, the button returns with the "couldn't start" line, although the retry was not needed.
 - **The limit line says "Try again in 24 hours."** The per-item limit counts the last 24 hours and the account limit a UTC day, so 24 hours from the refusal is always enough for both, wherever the person is. "Tomorrow" was untrue near midnight and far from UTC. Numbers: the owner's decision of 5 December 2026 (3 retries of an item in 24 hours, 50 a day per account).
 - **The button's accessible name starts with its visible words**: "Try again" followed by visually hidden " to read this page" (or image, note) inside the button, not from aria-label, so a voice command that says the visible label finds it.
 
@@ -1806,10 +1822,11 @@ Every block of saved text sets its own reading direction from its content, and l
 | Pending, paragraph | The summary and tags will show here when it's done. That can take a few minutes. |
 | Pending, text button | Check now |
 | Pending, text button while asking | Checking… |
-| Failed, status | Couldn't read this page / Couldn't read this image / Couldn't read this note |
-| Failed, paragraph, link | The link is saved, but the page couldn't be read. There is no summary, tags or page text. |
-| Failed, paragraph, image | The image is saved, but it couldn't be read. There is no summary, tags or text from it. |
-| Failed, paragraph, note | The note is saved, but it couldn't be read. There is no summary or tags. |
+| Failed, status | Page couldn't be read / Image couldn't be read / Note couldn't be read (USE-207) |
+| Failed, paragraph | Sentence 1 by kind and value, sentence 2 by kind and tags, and "Trying again won't help." for a final value: see [A link whose page can't be read (USE-207)](#a-link-whose-page-cant-be-read-use-207) |
+| Failed, paragraph, link, no value | The link is saved, but the page couldn't be read. There is no summary, tags or page text. |
+| Failed, paragraph, image, no value | The image is saved, but it couldn't be read. There is no summary, tags or text from it. |
+| Failed, paragraph, note, no value | The note is saved, but it couldn't be read. There is no summary or tags. |
 | Open link | Open link |
 | Copy link | Copy link |
 | Copy link, done | Copied |
@@ -1855,8 +1872,8 @@ The failed and not-analyzed paragraphs change once the owner gives the item a ti
 | Try again, picture | Try again to show the image |
 | Tags | A list named "Tags" |
 
-- Status messages, polite, once each: "Link copied"; "Ready" when "Check now" or "Try again" finds the item ready; "Still reading" when "Check now" finds it still pending; the failed status words ("Couldn't read this page", or image, note) when "Check now" finds it failed. Nothing saved is ever placed in a status message.
-- When the control that had focus is removed by the answer, focus moves: to "Check now" when the block becomes pending; to "Try again" when it becomes failed; to the title (h1, tabindex -1, no visible outline) when the item becomes ready; to the "can't be read" sentence when not_retryable removes the button.
+- Status messages, polite, once each: "Link copied"; "Ready" when "Check now" or "Try again" finds the item ready; "Still reading" when "Check now" finds it still pending; the failed status words ("Page couldn't be read", or image, note) when "Check now" finds it failed with "Try again". A failed item with no "Try again" announces nothing: focus reads it (USE-207). Nothing saved, and no value's name, is ever placed in a status message.
+- When the control that had focus is removed by the answer, focus moves: to "Check now" when the block becomes pending; to "Try again" when it becomes failed with "Try again"; to the status line and paragraph, one `div` with tabindex -1 and no visible outline, when it becomes failed with no "Try again" (a final value, or marked "don't analyze"; USE-207); to the title (h1, tabindex -1, no visible outline) when the item becomes ready; to the "can't be read" sentence when not_retryable removes the button.
 - **Saved data is only ever a text node.** A name that includes saved data, such as the host in "Open link to example.com in a new tab" or the title after "Link: ", is built from the visible text plus visually hidden text inside the control. It is never put in `aria-label`, `title`, `alt` or any other attribute. The picture's alt text is the fixed "Saved image". Names made only of fixed words may use any means.
 - The spinner does not turn when reduced motion is asked for.
 
@@ -2163,7 +2180,7 @@ One page, phone first. It is a page of the signed-in app, so it uses the app's t
 | Heading | 8px below. `heading` (Newsreader 22px, 500), `foreground`. The page's `h1` |
 | Paragraph | 12px below, only in states that have one. `body-sm`, `muted` |
 | Item block (saved) | 24px below. Hairline, one item row, hairline. The row is home's item row, with no side padding |
-| "What you shared" block (the states that list it) | 24px below. Hairline, section label "What you shared" in `caps` `muted`, 8px, the content, hairline. A link or text: the plain text, `body-sm` `foreground`, wrapping anywhere, at most 6 lines then an ellipsis. An image: a 56px preview (the phone's own copy, never fetched) with "1 image" beside it, 12px gap |
+| "What was shared" block (the states that list it) | 24px below. Hairline, section label "What was shared" in `caps` `muted`, 8px, the content, hairline. A link or text: the plain text, `body-sm` `foreground`, wrapping anywhere, at most 6 lines then an ellipsis. An image: a 56px preview (the phone's own copy, never fetched) with "1 image" beside it, 12px gap |
 | Privacy line (saved) | 16px below the item block. 16px icon, 8px gap, `meta` `muted` |
 | Primary button | 24px below. Full width, only in states that offer one |
 | Outlined button | 12px below the primary, or 32px below the privacy line. Full width, 48px |
@@ -2175,21 +2192,21 @@ There is no Save button, no search box and no list. The page never moves on its 
 
 | State | Status line (icon, words, colour) | Heading | Paragraph | Block | Buttons |
 |---|---|---|---|---|---|
-| Saving | spinner, "Saving…", `foreground` | Saving to Tuckaway | Image only: "Made smaller and location removed before upload." | What you shared | None |
+| Saving | spinner, "Saving…", `foreground` | Saving to Tuckaway | Image only: "Made smaller and location removed before upload." | What was shared | None |
 | Saved | check-circle, "Saved", `foreground`. Stitch: Share - Saved, link | Saved to Tuckaway | None | The item row, with its status: pending ("Reading this page…") or ready with "Not analyzed" | Outlined "Go to your items" |
-| Not saved, offline | error, "Not saved", `danger`. Stitch: Share - Not saved, offline | This wasn't saved | Your phone is offline. Connect to the internet, then tap Try again. | What you shared | Primary "Try again", outlined "Go to your items" |
-| Not saved, no answer | error, "Not saved", `danger` | This wasn't saved | Tuckaway couldn't be reached. Check your connection and try again. | What you shared | Primary "Try again", outlined "Go to your items" |
-| Not saved, server error (5xx) | error, "Not saved", `danger` | This wasn't saved | Something went wrong on our side. Try again. | What you shared | Primary "Try again", outlined "Go to your items" |
-| Not saved, refused for now (409, or a 429 without a code that [Limits](#limits-use-100-use-101-use-102-use-116) covers) | error, "Not saved", `danger` | This wasn't saved | Tuckaway couldn't save it just now. Try again. | What you shared | Primary "Try again", outlined "Go to your items" |
-| Not saved, refused (other 4xx) | error, "Not saved", `danger` | This can't be saved | Tuckaway refused it, and trying again won't help. | What you shared | Outlined "Go to your items" only |
-| Too large, image | error, "Not saved", `danger` | This image is too large | Nothing was saved. Images can be up to 4 MB after they are made smaller, and this one can't be made small enough on this phone. | What you shared | Outlined "Go to your items" only |
-| Too long, text | error, "Not saved", `danger` | This is too long to save | Nothing was saved. A note can be up to 10,000 characters and a link up to 2,048. | What you shared (first 6 lines) | Outlined "Go to your items" only |
+| Not saved, offline | error, "Not saved", `danger`. Stitch: Share - Not saved, offline | This wasn't saved | Your phone is offline. Connect to the internet, then tap Try again. | What was shared | Primary "Try again", outlined "Go to your items" |
+| Not saved, no answer | error, "Not saved", `danger` | This wasn't saved | Tuckaway couldn't be reached. Check your connection and try again. | What was shared | Primary "Try again", outlined "Go to your items" |
+| Not saved, server error (5xx) | error, "Not saved", `danger` | This wasn't saved | Something went wrong on our side. Try again. | What was shared | Primary "Try again", outlined "Go to your items" |
+| Not saved, refused for now (409, or a 429 without a code that [Limits](#limits-use-100-use-101-use-102-use-116) covers) | error, "Not saved", `danger` | This wasn't saved | Tuckaway couldn't save it just now. Try again. | What was shared | Primary "Try again", outlined "Go to your items" |
+| Not saved, refused (other 4xx) | error, "Not saved", `danger` | This can't be saved | Tuckaway refused it, and trying again won't help. | What was shared | Outlined "Go to your items" only |
+| Too large, image | error, "Not saved", `danger` | This image is too large | Nothing was saved. Images can be up to 4 MB after they are made smaller, and this one can't be made small enough on this phone. | What was shared | Outlined "Go to your items" only |
+| Too long, text | error, "Not saved", `danger` | This is too long to save | Nothing was saved. A note can be up to 10,000 characters and a link up to 2,048. | What was shared (first 6 lines) | Outlined "Go to your items" only |
 | Wrong type | error, "Not saved", `danger` | This can't be saved | Tuckaway saves links, text and images in JPEG, PNG or WebP. What was shared is none of these, so nothing was saved. | None | Outlined "Go to your items" only |
 | Several images | error, "Not saved", `danger` | One image at a time | Nothing was saved. Share each image on its own. | "3 images" with the first preview | Outlined "Go to your items" only |
 | Nothing came through | error, "Not saved", `danger` | Nothing to save | The other app didn't send anything Tuckaway can save. Try sharing it again. | None | Outlined "Go to your items" only |
-| Check before saving | share icon, "Not saved yet", `foreground` | Save this to Tuckaway? | Check that this is what you meant to save. Nothing is saved until you choose Save. | What you shared, then the "before" privacy line | Primary "Save", outlined "Discard" |
+| Check before saving | share icon, "Not saved yet", `foreground` | Save this to Tuckaway? | Nothing is saved until you choose Save. If you didn't share this, choose Discard. | What was shared, then the "before" privacy line | Primary "Save", outlined "Discard" |
 | Discarded | None | Discarded | Nothing was saved. | None | Outlined "Go to your items" |
-| Signed out during the save | padlock, "Not saved", `foreground`. Stitch: Share - Signed out shows the layout; the words are these | This wasn't saved | You've been signed out. Sign in again, then check it before saving. | What you shared | Primary "Sign in again" |
+| Signed out during the save | padlock, "Not saved", `foreground`. Stitch: Share - Signed out shows the layout; the words are these | This wasn't saved | You've been signed out. Sign in again, then check it before saving. | What was shared | Primary "Sign in again" |
 | Signed in to another account meanwhile | error, "Not saved", `danger` | This wasn't saved | You're signed in to a different account now. Reload, then check it before saving. | None | Primary "Reload" |
 | The share has expired or was handled already | error, "Not saved", `danger` | Nothing to save | This share has expired or was already handled. If you still want it, share it again from the other app. | None | Outlined "Go to your items" |
 | Tuckaway wasn't ready (the share never reached the page) | error, "Not saved", `danger` | This wasn't saved | Tuckaway wasn't ready to receive it. Open Tuckaway once from your home screen, then share it again. | None | Outlined "Go to your items" |
@@ -2197,9 +2214,9 @@ There is no Save button, no search box and no list. The page never moves on its 
 - **"Saved" only after the server confirmed** the item, and for an image only after the upload and the item both succeeded. Never before, never guessed. If the page is left before the answer, nothing on screen has said "Saved".
 - **Which "Not saved" shows** follows the add sheet's rules (Home, "Which error shows"), with offline told apart by the browser's own offline signal before the request is sent.
 - **"Try again"** repeats the same save with the same id, so it can never make two items. It shows only while the shared content is still held on the phone. If it is gone, the state shows without it and the paragraph ends "Share it again from the other app." instead of its last sentence.
-- **When the page saves without asking, and when it asks.** In the installed app, straight after a share, it saves at once: Saving, then Saved. Anywhere else it shows "Check before saving": in a browser tab, after a sign-in that took a while, after a reload. The rule itself is the architect's (USE-22, threat 94). The owner accepted this rule on 6 December 2026; confirming every share, which would make capture three taps, was the alternative.
-- **Check before saving.** "What you shared" shows a link as its host in `label` weight 500, `foreground`, with the full address below it in `meta` `muted`, wrapping anywhere, at most 6 lines; a note as its text; a picture as a preview on `sunken`, full width, at most 240px tall, never cropped. Below the block, 16px, the "before" privacy line (see below). "Save" goes to Saving. "Discard" deletes the held share and shows Discarded. Leaving the page without choosing saves nothing.
-- **Signed out on arrival.** The page is never drawn: the app sends the person to sign-in, which shows one more line (below). After signing in they come back to this page, which then saves or asks by the rule above. Nothing is saved to any account before that. What was shared is never put into an address; only the share's id travels through sign-in.
+- **When the page saves without asking, and when it asks.** In the installed app on an Android phone, straight after a share from the share sheet, it saves at once: Saving, then Saved. Anywhere else it shows "Check before saving": in a browser tab, in an installed window on a computer, after a sign-in, after "Try again" on the worker's offline page, after a reload, and when another website opened the page. The rule is the architect's (USE-212, decision 187, threats 98 and 194). It replaces the rule of 6 December 2026 (USE-22). Asking before every share would make capture three taps.
+- **Check before saving.** "What was shared" shows a link as its host in `label` weight 500, `foreground`, with the full address below it in `meta` `muted`, wrapping anywhere, at most 6 lines; a note as its text; a picture as a preview on `sunken`, full width, at most 240px tall, never cropped. Below the block, 16px, the "before" privacy line (see below). "Save" goes to Saving. "Discard" deletes the held share and shows Discarded. Leaving the page without choosing saves nothing. Every word on this screen is true whether or not the person shared anything: another website can open it with its own content, and the page can't tell that from a real share (threat 271, USE-213). Nothing on it, in the label above what was shared, or in the share line on the sign-in pages says the person shared something.
+- **Signed out on arrival.** The page is never drawn: the app sends the person to sign-in, which shows one more line (below). After signing in they come back to this page, which then asks first, by the rule above. Nothing is saved to any account before that. What was shared is never put into an address; only the share's id travels through sign-in.
 - **The worker's offline page.** When the phone is offline the page above cannot load at all, so the service worker answers with a page of its own. It is the "Not saved, offline" state, drawn without the app: same layout, the wordmark as plain text, no icons (the status line is the words "Not saved" alone, in `danger`, which is still words and not colour alone), no web fonts (Georgia for the heading, the system sans for the rest), the colour tokens in its one style block for both themes. Its one action is "Try again", a link styled as the primary button, which loads the same share again. No "Go to your items", because home cannot load offline either.
 - **Too large.** A file the phone cannot decode because of its size, or one still over 4 MB after shrinking (10 MB before USE-101; the number follows `MAX_FILE_BYTES`, the owner's decision 116 of 9 December 2026). Shared screenshots are far below either limit.
 - **Wrong type** includes GIF, HEIC, video, PDF and any other file. The manifest should offer Tuckaway only for links, text and the three image types, so this state is rare; it remains for apps that label files wrongly.
@@ -2225,11 +2242,11 @@ Before saving, in "Check before saving", the line is in the future: setting off,
 |---|---|
 | Browser tab title | Save · Tuckaway (never anything shared) |
 | Status words | Saving… / Saved / Not saved |
-| Headings | Saving to Tuckaway / Saved to Tuckaway / This wasn't saved / This can't be saved / This image is too large / This is too long to save / One image at a time / Nothing to save / Sign in to save this |
-| Block label | What you shared |
+| Headings | Saving to Tuckaway / Saved to Tuckaway / This wasn't saved / This can't be saved / This image is too large / This is too long to save / One image at a time / Nothing to save |
+| Block label | What was shared |
 | Image line | 1 image / 3 images |
 | Buttons | Try again / Go to your items / Save / Discard / Sign in again / Reload |
-| Sign-in page, when it was reached from a share | One more line, 8px below the heading "Sign in", `body-sm` `muted`: "Sign in to save what you shared. Nothing is saved until you do." |
+| Sign-in page, when it was reached from a share | One more line, 8px below the heading "Sign in", `body-sm` `muted`: "Sign in to see what was shared. Nothing is saved until you choose Save." |
 | Button while trying | The page returns to "Saving"; the button is gone while it saves |
 
 All paragraphs are in the States table, word for word.
@@ -2248,8 +2265,8 @@ All paragraphs are in the States table, word for word.
 ### Phone, desktop, 320px and 200% text
 
 - **Phone.** As above. Buttons sit in the page flow, not pinned to the bottom, so the keyboard and the system bars never cover them.
-- **Desktop.** The page is only reached by a share on Android, but it must still work in a desktop browser: from 768px it sits in home's 640px centred column, its content flush with the column edges and the wordmark, as on the item and not-found pages. Buttons stay full width of the column.
-- **320px wide.** Nothing scrolls sideways. A 2,048-character address with no spaces wraps anywhere in "What you shared" and stops at 6 lines.
+- **Desktop.** The page is reached mostly by a share on Android, but it must still work in a desktop browser: from 768px it sits in home's 640px centred column, its content flush with the column edges and the wordmark, as on the item and not-found pages. Buttons stay full width of the column.
+- **320px wide.** Nothing scrolls sideways. A 2,048-character address with no spaces wraps anywhere in "What was shared" and stops at 6 lines.
 - **200% text.** Status line, heading and paragraph wrap; the status icon stays 20px and aligns with the first line. Buttons grow taller with their labels. The row's thumbnail and preview stay 56px. The privacy line wraps under its icon's indent.
 - **Dark theme.** Tokens only; nothing special.
 
@@ -2333,7 +2350,7 @@ For either: the motif sits inside the centre 80% circle of the maskable icon (ra
 - **The privacy line under a saved item** follows the server's reply: "Not analyzed, as set in Settings" when the reply says the item is not analyzed, otherwise the info line with both sentences. Until USE-25 it read only the first sentence, because "To stop this for new items, use Settings." would have pointed at a switch that did not exist; USE-25 put it back.
 - **A picture that cannot be used** (QA round 1): one that is not really a JPEG, PNG or WebP gets "Wrong type"; one too large to decode, such as 30,000 by 30,000 pixels, or that the phone otherwise cannot redraw, gets "Too large".
 - **"Several images"** shows "2 images" (the count) with no preview: the worker keeps no file of a refused share.
-- **The worker's offline page** has no "What you shared" block.
+- **The worker's offline page** has no "What was shared" block.
 - **The rest of the icon set (USE-43).** From the same artwork, by `scripts/make-icons.mjs`, until USE-73: the monochrome icon (512 px, the page alone in `#FAF7F2` on transparent, `purpose: "monochrome"`), the 180 px Apple touch icon (the full square, `src/app/apple-icon.png`) and the favicon (the full square at 16, 32 and 48 px, `src/app/favicon.ico`), which replaces the old one in the browser tab.
 - **"Discarded"** has no status line; its heading sits 56px below the top bar.
 
@@ -2473,7 +2490,7 @@ There is no Save button and no search box on this page.
 
 **Progress bar.** 8px tall, full width, 4px radius (fully rounded at this height), track `sunken`, fill `accent` while running and `border-strong` while paused or interrupted. The height is fixed in px. Fill against track: 6.4 to 1 light, 7.5 dark (running); 3.2 light, 3.8 dark (paused). It is decorative: `aria-hidden="true"`, no `role="progressbar"`, because screen readers announce every change of a progress bar and an import changes it hundreds of times. The counts beside it carry the same information as text. The fill never animates; with "reduce motion" nothing changes, since nothing moves.
 
-**Counts.** Three equal columns in a `dl`. Each: the number in Geist 22px (1.375rem) weight 500, tabular figures, `foreground`; the label 4px below in `meta` `muted`. A count of failures above zero is in `danger` with a 16px error icon after the number, so it is not colour alone. When a column would be narrower than 88px (320px screens at large text, or 200% text), the counts become rows: label on the left in `body-sm`, number on the right in `body` weight 500, hairlines between, as in "Import - Continue last import". The numbers are not a live region (see Announcements).
+**Counts.** Three equal columns in a `dl`. Each: the number in Geist 22px (1.375rem) weight 500, tabular figures, `foreground`; the label 4px below in `meta` `muted`. A count of failures above zero is in `danger` with a 16px error icon after the number, so it is not colour alone. The exception is the Reading block's "Not read" (USE-207): those images are saved, so its number stays `foreground`, with a 16px info icon in `muted` after it above zero. When a column would be narrower than 88px (320px screens at large text, or 200% text), the counts become rows: label on the left in `body-sm`, number on the right in `body` weight 500, hairlines between, as in "Import - Continue last import". The numbers are not a live region (see Announcements).
 
 **File row.** A flat row in a failure list, not a link, with no thumbnail: 14px top and bottom padding, hairline between rows. Line 1: the file name in `body-sm`, `foreground`, Geist (it is not a title the owner wrote, so not the serif), wrapping anywhere (`overflow-wrap: anywhere`), at most 3 lines then an ellipsis. Line 2, 4px below: 16px error icon and the reason in `meta`, `danger`. See [File names are untrusted](#file-names-are-untrusted).
 
@@ -2583,16 +2600,17 @@ Stitch: Import - Finished with failures.
 | Element | Text |
 |---|---|
 | Section label | Reading |
-| Counts | Read / Waiting (16px clock icon, `pending`) / Couldn't read (above zero: `danger` with the 16px error icon, as in Counts) |
+| Counts | Read / Waiting (16px clock icon, `pending`) / Not read (the number in `foreground`, as Read's is; above zero, a 16px info icon in `muted` after the number; never `danger` or the error icon, USE-207) |
 | Line under the counts, while any wait | Leave this screen open to read them faster. If you close it, the rest are read in the background, more slowly. |
-| Line once none wait | All 388 are read. |
+| Line once none wait, all read | All 388 are read. |
+| Line once none wait, any not read (USE-207) | Reading is done. The 3 not read are saved in your list; open one to see why. |
 | Batch not analyzed, instead of the block (crossed-eye note) | Not analyzed. They're in your list now; search won't find them. |
 
 - "Try 9 again" uploads only the failed files that can succeed (connection, server, refused), with their own item ids. Wrong type and too large are not retried. The page returns to Running.
 - "Done" and "Go to your items" go home and drop the device's record of this import, as the architect's plan asks. "Import more" drops it and reads the device's record, as on arrival: Start, or "Your last import didn't finish" when another tab left an import unfinished meanwhile, even one declined earlier on this page (USE-149). After "Done" or "Go to your items", Import reads the device's record next time, as on arrival, even while the app still keeps the page (USE-149). A summary left any other way (the wordmark, Back, a link) shows again as it was while the app keeps the page, unless another tab left an import unfinished meanwhile: then "Your last import didn't finish" shows in its place, as on arrival.
-- The Reading counts come from the server's check every 30 seconds while the page is open (the architect's plan). Read failures show as "Couldn't read"; those items are ordinary failed items on home, with "Try again" on their item page.
+- The Reading counts come from the server's check every 30 seconds while the page is open (the architect's plan). Images that were saved but couldn't be read show as "Not read" (USE-207): they are saved, so the count follows the row rule, with no red and no error icon, and a label that names the count as "Read" and "Waiting" do. It never starts with "Couldn't", which on this screen means a file that was never saved. Those items are ordinary failed items on home, each with "Try again" on its item page where another try could work. The line once none wait names no reason.
 - When any wrong-type failure is in the list, one note under "Can't be imported" (info icon): "Photos saved as HEIC, as iPhones do by default, can't be imported. Screenshots can."
-- **A count of 1 (USE-82).** Every counted string on the import page takes the singular for 1: "Importing 1 screenshot", "1 screenshot imported", "The other 1 wasn't imported.", "1 couldn't be imported. It is listed below." (and the same after "can't"), "1 of 2 is saved and stays in Tuckaway." when leaving, and "1 of 3 images was saved on 6 Dec." for an interrupted import. "None of the 1 images…" becomes "The 1 image couldn't be saved. It is listed below.", and "All 1 are read." becomes "The 1 image is read." (on screen and when announced). On "Continue your last import", with one image that wasn't in it, the switch's helper is "It joins this import and follows its choice: analyzed." and the note when it can't join ends "Import it on its own afterwards."
+- **A count of 1 (USE-82).** Every counted string on the import page takes the singular for 1: "Importing 1 screenshot", "1 screenshot imported", "The other 1 wasn't imported.", "1 couldn't be imported. It is listed below." (and the same after "can't"), "1 of 2 is saved and stays in Tuckaway." when leaving, and "1 of 3 images was saved on 6 Dec." for an interrupted import. "None of the 1 images…" becomes "The 1 image couldn't be saved. It is listed below.", and "All 1 are read." becomes "The 1 image is read." (on screen and when announced). With images not read, the line is "Reading is done. The 1 image not read is saved in your list; open it to see why." for one, and "Reading is done. The 3 not read are saved in your list; open one to see why." for more (USE-207). On "Continue your last import", with one image that wasn't in it, the switch's helper is "It joins this import and follows its choice: analyzed." and the note when it can't join ends "Import it on its own afterwards."
 
 **Lines without a number, for one image (USE-83, USE-88).** These lines speak of the images in the plural without giving a count. When the count each one follows is exactly 1, they take the singular. With 2 or more they are unchanged.
 
@@ -2758,7 +2776,7 @@ Screen readers must hear progress without being flooded. One polite status regio
 | Account changed | alert, once | Import stopped. This tab is signed in to a different account now. |
 | Finished | status | Import finished. 388 of 400 imported, 12 couldn't be. |
 | Retry starts | status | Trying 9 again. |
-| Every image read (checked while the page is open) | status, once | All 388 are read. |
+| Every image read (checked while the page is open) | status, once | All 388 are read. With any not read: "Reading is done. The 3 not read are saved in your list; open one to see why." (USE-207), the same text as on screen |
 | Cancelled | status | Import stopped. 143 saved. |
 
 - **Never announced:** each file saved, each file failed, each count change, the bar, the Reading counts as they change, any file name.
@@ -3069,7 +3087,7 @@ In Finished and Cancelled, for an analyzed batch not stopped by the setting, whi
 | New line, 4px below, `meta`, `muted`, no icon | With your daily AI limit, the rest may take about 2 days. |
 
 - Each check (every 30 seconds) updates it quietly. It is never announced.
-- It goes when the rest fit in today. Once none wait, both lines give way to "All 388 are read.", as today.
+- It goes when the rest fit in today. Once none wait, both lines give way to "All 388 are read.", as today, or to the line for images not read (USE-207).
 
 ### 7. Reading block, imports paused
 
@@ -3361,7 +3379,7 @@ None of these says the item was deleted: the same answer is given for an id used
 ### Decisions (USE-45)
 
 - **The provider line** ("If it was sent to an AI provider to be read, that provider's copy isn't deleted.") is the designer's recommendation and stays, decided by the owner on 6 December 2026. It is true (threat 27) and belongs to "private by default, and visibly so", but it adds a line to every confirmation, and the right words depend on what the chosen provider keeps.
-- **Backups.** Scheduled backups are planned, not built (threat 26). When they exist, a deleted item stays in backups until they expire. The owner decided on 6 December 2026 that the confirmation mentions backups once they exist (USE-47); today it says nothing, because there are no backups.
+- **Backups.** The owner decided on 6 December 2026 that the confirmation mentions backups once they exist. Built in USE-47 (threats 26 and 144): while the deployment keeps backups, that is while `BACKUP_B2_BUCKET` and `BACKUP_AGE_RECIPIENT` are both set (`backupsKept()`, `src/lib/backups-kept.ts`, read by the item page on the server), each of the three paragraphs adds "Copies in backups are deleted within 35 days." before "This can't be undone." (`DELETE_BACKUPS_SENTENCE`, `src/app/(app)/items/[id]/delete-item.tsx`). A deployment with no backups says nothing about them, which is then true. **The words are approved.** They are the architect's plan's (USE-47, section 10). The designer's text for USE-47 (comment 266042b8) keeps them as they are, and the owner approved that text word for word on 20 December 2026 (question 159, comment 7abee168), with the privacy policy's version (B), which says the backups are running and replaces (A) on the day the first backup succeeds. (A), which says they are being set up, was approved on 18 December 2026 and published that day (USE-176, tuckaway-site#7).
 - **Deleted imported images and "Choose the same images".** They are skipped as already saved. The alternative, importing them again, would bring back what the owner just deleted. Designer's recommendation: skip; decided by the owner on 6 December 2026.
 - **Row delete (variant B)** is not taken. The owner may want it with a later selection mode.
 
@@ -3421,7 +3439,7 @@ After "Sign out everywhere", in the Account section, last on the page:
 | Element | Measurement and style | Text |
 | -- | -- | -- |
 | Heading, the `h1` | 24px below the top bar. `heading` | Delete your account |
-| Paragraph | 12px below. `body-sm`, `foreground` | This deletes your Tuckaway account and everything in it. It can't be undone, and nobody can bring it back. |
+| Paragraph | 12px below. `body-sm`, `foreground` | This deletes your Tuckaway account and everything in it. It can't be undone, and nobody can bring it back. While the deployment keeps backups (USE-47, A7): "This deletes your Tuckaway account and everything in it. It can't be undone." |
 | Section label | 32px below. `caps`, `muted`, hairline below. Not a heading | Keep a copy |
 | Export line | 16px below. `body-sm`, `muted` | Download everything you've saved first if you want to keep it. After your account is deleted, there is nothing to download. |
 | "Download everything" | 12px below. **Button, outlined**, 48px tall, with a 20px download icon. Full width on a phone, as wide as its label from 768px. A link to `/export`, as in Settings | Download everything |
@@ -3550,14 +3568,26 @@ You can delete your Tuckaway account and everything in it yourself, from the app
 What is deleted
 - Your items, with their images, notes, titles, tags and summaries.
 - Your capture tokens, settings and sign-in. Every device is signed out.
-Everything goes at once, except images, which are removed from storage within about a day. Anything already sent to an AI provider to be read can't be called back.
-[Only while backups are kept: Copies in backups are deleted as the backups expire, within {N} days.]
+Everything goes at once, except images, which are removed from storage within about a day. [From version (B) on: Copies in backups are deleted as the backups expire, within 35 days.] Anything already sent to an AI provider to be read can't be called back.
+
+What is kept for a while
+These are deleted too, but not at once:
+- A record of each sign-in email we sent you, which holds no address and no content: 40 days after the email was sent.
+- Copies of the emails the app sent you: 30 days after each was sent.
+- Logs at the services that host Tuckaway: within a day.
+- Your network address in our bot check's dashboard: within a week.
+- Any copies in our database host's own daily backups: within about a week.
+- Emails between you and us: 12 months after the last message.
+- Your details in the Android test group, if you joined it: when you leave the group or ask us to remove you, or we delete it.
+See [How long we keep it] in the privacy policy.  → https://usetuckaway.com/privacy#how-long-we-keep-it
 
 If you can't sign in
 Email hello@usetuckaway.com from the address your account uses, and ask us to delete the account. We reply to that address to confirm, and delete the account within 7 days of your reply. We act only on requests that come from the account's own address.
 ```
 
-"Go to Delete account" is a plain link styled as that site's main button. The words match the privacy policy's "Delete your account" section. Where they differ on the day of publishing, change the policy to match the app.
+"Go to Delete account" is a plain link styled as that site's main button. The words match the privacy policy's "Delete your account" section. Where they differ on the day of publishing, change the policy to match the app. "What is kept for a while" sums up, for a deleted account, what the policy's "How long we keep it" and "Testing the Android app" say (USE-206). Change them together.
+
+**The backups line on the public page (USE-47).** Not published yet. It goes on the site with the privacy policy's version (B), as USE-47's later change to the site, on the day the first backup succeeds, and not before (README, "Backups (USE-47)"). Version (A), which says the backups are being set up, has been on the site since 18 December 2026 (USE-176, tuckaway-site#7), and covers the time until then: it already names Backblaze, the United States and the 30 and 35 days. Today the page says nothing about backups. Its words are view 1's line with `{N}` as 35. The owner approved them word for word on 20 December 2026, with the rest of (B) (question 159; USE-47, comments 266042b8 and 7abee168). (B) puts the line between the two sentences of the paragraph under "What is deleted", as the block above shows (266042b8, item 10).
 
 ### 6. Focus and announcements
 
@@ -3613,7 +3643,11 @@ Where the build follows the assumptions above in a form the design left open. Th
 
   After a wrong or busy app code the email code field is emptied, since that code can't be used again, and focus goes to the app code field. After a badly shaped app code, focus goes there too.
 * **A6: the marks.** The done line is a short-lived cookie set by the server function's reply. The unconfirmed line is the same cookie with another value, set by the page's own script after its session check; no address can set either.
-* **A7: backups.** The backups line is not shown: no deployment keeps backups yet (USE-47). When USE-47 turns backups on, the line returns on view 1 and on the public page.
+* **A7: backups (built in USE-47).** While the deployment keeps backups, that is while `BACKUP_B2_BUCKET` and `BACKUP_AGE_RECIPIENT` are both set (`backupsKept()`, `src/lib/backups-kept.ts`, read by the page on the server), view 1 changes in two places. With no backups, neither changes.
+  * **The opening paragraph** ends at "It can't be undone." and leaves out ", and nobody can bring it back": restoring a backup made before the deletion would bring the account back (threat 142). The loading view shows the same paragraph, from the same settings (`pageParagraph()`, `src/lib/account/delete-state.ts`).
+  * **The backups line** shows, last in the list: the clock icon and "Copies in backups are deleted as the backups expire, within 35 days." (`BACKUPS_LINE`), so `{N}` is 35 (decision 155).
+
+  **The words are approved.** They are the designer's text for USE-47 (comment 266042b8), which keeps the backups line as the architect's plan had it. The owner approved it word for word on 20 December 2026 (question 159, comment 7abee168), with the privacy policy's version (B), which says the backups are running, from the day the first backup succeeds. (A), which says they are being set up, was approved on 18 December 2026 and published that day (USE-176, tuckaway-site#7). On the public page the line comes with (B) (section 5).
 * **A8: other devices.** Other devices show USE-48's ended line ("You were signed out on this device."), not the plain page; its second line is still true and does no harm. The proxy cannot tell an ended session from a deleted account once the access token's hour has passed, and that marker is also what clears the device's import records (threat 106).
 * **Spacing.** The error area sits 12px above the primary or danger button, in both views; with the area empty, the button keeps its 24px.
 
@@ -4094,7 +4128,7 @@ Copy in the tables is exact. The setting's name inside a sentence is in curly do
 - **The paused sentence never promises that the read will work.** It says what is paused and why, not what turning the setting off would do. Some failed items can never be read, and the page does not know which until it asks.
 - **"Setting saved." stays the only confirmation.** No count of stopped items is available without extra work, and a sentence about stopped items would also be said when nothing was waiting. Line 2 under the switch says what turning it on does, before the switch is pressed.
 - **The "Not analyzed" paragraph says what is missing, not why.** No reason is stored, so the same words must be true for an item marked "don't analyze" when it was saved and for one the setting stopped while it waited.
-- **An import the setting stopped says so, and stops counting.** The page cannot tell items read before the change from items stopped by it, so the Read, Waiting and Couldn't read counts are replaced by one note.
+- **An import the setting stopped says so, and stops counting.** The page cannot tell items read before the change from items stopped by it, so the Read, Waiting and Not read (Couldn't read before USE-207) counts are replaced by one note.
 - **Home draws nothing new.**
 
 | Variant for the item page | Verdict |
@@ -4143,6 +4177,7 @@ Drawn when the page reads the owner's setting as on (`retryPaused` true) and the
 
 - Tab order: "Back", then "Open Settings" (where "Try again" was), then the rest of the page as today.
 - A failed item that is itself marked "don't analyze" is unchanged: no button and no paused sentence.
+- A failed item whose value is final (`refused`, `gone`, `unsupported`, `not_allowed` or `missing`, USE-207) gets no paused sentence either: turning the setting off would not help it, so nothing suggests it. Its paragraph ends "Trying again won't help."
 - The page reads the setting each time it loads. If the browser's Back shows a cached copy after the setting was turned off, the paused sentence can stay until the page loads again. That is acceptable: it offers nothing that fails.
 - With the setting off, the page shows "Try again" as today. If the item can never be read, a press gives the existing "This can't be read, and trying again won't help. What you saved is still here."
 
@@ -4239,7 +4274,7 @@ Nothing new to draw.
 - The paused state replaces the button. It is never a disabled "Try again".
 - "Not started." only after a press.
 - The "Not analyzed" paragraphs without "as you chose when saving", and without a claim that nothing was sent.
-- An import the setting stopped shows no Read, Waiting or Couldn't read counts.
+- An import the setting stopped shows no Read, Waiting or Not read counts (Couldn't read before USE-207).
 
 ## Sign-in codes that can't be used against you (USE-31)
 
@@ -4736,7 +4771,7 @@ The sign-in page's layout: one column with 24px side margins, starting 96px from
 | Element | Measurement and style | Text |
 |---|---|---|
 | Heading, the `h1` | `heading` | Check your authenticator app |
-| Share line, only when `next` is the share page | 8px below the heading. `body-sm`, `muted` | Sign in to save what you shared. Nothing is saved until you do. |
+| Share line, only when `next` is the share page | 8px below the heading. `body-sm`, `muted` | Sign in to see what was shared. Nothing is saved until you choose Save. |
 | Paragraph | 16px below the heading, or below the share line. `body-sm`, `foreground` | Open the authenticator app on your phone and enter the 6-digit code it shows for Tuckaway. Do it within 15 minutes of using the code from your email. |
 | Address line | 8px below. The address in `body-sm` `muted`, 12px, then the text button, underlined, as "Change" is on the code step | {address}, then "Use a different account" |
 | Field | 16px below | Label "6-digit code"; the [app code field](#the-app-code-field) |
@@ -5064,7 +5099,7 @@ Today the tags section shows on ready, analyzed items only. It now shows wheneve
 
 The failed paragraph and the not-analyzed paragraph say what is missing. Once the item has tags, or a title the owner gave it, part of that stops being true. The pending paragraph ("The summary and tags will show here when it's done. That can take a few minutes.") stays: the AI's tags join the owner's when it is done.
 
-The failed paragraph, in the status block:
+The failed paragraph, in the status block. Since USE-207 this table is its sentence 2, after a sentence 1 chosen by kind and the item's value, and before "Trying again won't help." for a final value; see [A link whose page can't be read (USE-207)](#a-link-whose-page-cant-be-read-use-207). With no value, the paragraph is as below.
 
 | Kind | No tags to show (unchanged) | Tags to show |
 |---|---|---|
@@ -5201,6 +5236,7 @@ Checked when a tag is added (by "Add", Enter or a comma) and when "Save" is pres
 - **Nothing changed:** the title has not changed and no tag was added or removed. The sheet closes as "Cancel" closes it. Nothing is sent and nothing is said.
 - **"Cancel", the close button, Escape and a tap on the scrim** close the sheet and drop every change, without asking. Focus returns to "Edit title and tags". The next opening starts from the item as the page shows it.
 - **While "Saving…" shows** nothing closes the sheet and nothing in it changes (section 3).
+- **The browser's Back while "Saving…" shows** leaves the page, as Back does with any sheet open, and the sheet goes with it. The save carries on: once it is stored, the item page and home's row show it; if it is not, the item stays as it was, and the sheet that would have said why is gone. The page shown next can be used at once (USE-187).
 
 ### 3. Saving and the answers
 
@@ -5559,7 +5595,7 @@ While starting, the button reads "Starting…" for at least 600ms. It carries `a
 | `ready` (already analyzed, from a stale tab) | The page reads the item again and shows it | Ready | The title |
 | `ready`, and the read shows it is still not analyzed (a race with the setting) | The button reads "Analyze this" again. Nothing else changes | Not analyzed | Stays on the button |
 | `ready` or `failed`, and the read finds it pending | The pending block, as for `queued` | Reading this page… (or image, note) | "Check now" |
-| `failed` | The page reads the item again and shows the failed block, with "Try again", the paused sentence, or neither, as built | Couldn't read this page / image / note | "Try again". If retry is paused, the paused wrapper. If there is neither, the title |
+| `failed` | The page reads the item again and shows the failed block, with "Try again", the paused sentence, or neither, as built | Page couldn't be read / Image couldn't be read / Note couldn't be read, when it has "Try again"; nothing otherwise (USE-207) | "Try again". If retry is paused, the paused wrapper. If there is neither, the status line and paragraph (USE-207; the title before) |
 | `setting_on` | The sending line and the button are replaced by block B, with "Not started." at the start of the sentence. The item is unchanged and the page does not reload | Nothing. The focused text is read out once | The wrapper of block B |
 | `busy` | The button returns, enabled. The line goes under it | Through the alert region | Stays on the button |
 | `limit` (429 `analyze_limit`) | The button returns, enabled. The line goes under it | Through the alert region | Stays on the button |
@@ -5636,7 +5672,7 @@ These settle what the spec above left open. The designer agreed with all three o
 - **An item saved "don't analyze" gets one more press than an item the setting stopped.** The per-item count leaves out an item's first reading, exactly as for "Try again". For an item the setting stopped, that is the job its save queued, so it can be analyzed three times in 24 hours. For an item saved "don't analyze", which had no job, its first analyze is its first reading, so it can be analyzed four times. The limit line is true for both.
 - **A `ready` or `failed` answer whose read then fails** shows that read's answer as every other read on the page does: the not-found screen, the out-of-date notice, the signed-out line, or "Couldn't start" for no answer. Only the read after no usable answer keeps its own answer back.
 
-## Limits (USE-100, USE-101, USE-102, USE-116)
+## Limits (USE-100, USE-101, USE-102, USE-116, USE-189)
 
 Each account can hold 500 items, add 50 new items a day and use 25 MB for images. All accounts together share a daily AI limit, and each account has request limits. The numbers come from the server. Decided by the owner on 9 December 2026. No Stitch: every state reuses an existing layout.
 
@@ -5645,6 +5681,8 @@ The designer's spec is the comment "Design: words for the cap states" on USE-100
 **Built in USE-102:** sections 0, 1, 2 and 6 (the items and new-items-today rows and line 1), and section 4 for the item and daily limits: the fit notes, the planned cut, and the end states for `daily_limit` and `item_limit`. Section 3 and the space parts of sections 4 and 6 followed in USE-101 (below), and sections 7 and 8 in USE-116 (below). The add sheet, the share page and the import page read the numbers from the 429's `limit` and `resetsAt`, or from `my_limits()`; none is written in the code. The times use the browser's own clock style, as USE-38's do, so "01:00 tomorrow" below reads "1:00 AM tomorrow" in a 12-hour locale.
 
 **Built in USE-101:** section 3, and the space parts of sections 4 and 6: the "space for images is full" fit note, the space note before starting with `TYPICAL_IMPORT_BYTES` (150 KiB, measured on 9 December 2026, see `src/lib/limits/limits.ts`), the `storage_full` end state, the "Space for images" row and line 2 in Settings. The add sheet, the share page and the import read the space from the 429's `limitBytes`, or from `my_limits()`; a refusal without it leaves "(25 MB)" and "Images can use up to 25 MB" out rather than guess. The image's bytes go to the app, which stores them (decision 116: no upload links), so the app answers `storage_full` in the one reply, also when another upload took the room at the same moment; nothing is uploaded again.
+
+**Built in USE-189:** in section 4, the import cap: its numbers and order, its three fit notes, its end state, and the Finished paragraph when an import used exactly what imports had left. The designer's spec is the comment "Design: words and states for the import cap" on USE-189 (19 December 2026); the owner confirmed the numbers that day. The cap comes from `my_limits()` (`import_cap`) and from the 429's `limit`; none is written in the code. The add sheet, the share page, the capture token's reply and Settings are unchanged: other saves are refused only at the day's 50, which their words already say, and none of them mentions the cap.
 
 ### 0. Rules for every string
 
@@ -5663,7 +5701,7 @@ The designer's spec is the comment "Design: words for the cap states" on USE-100
 | Where | Exact words | Icon, colour | Follows | Assistive tech |
 | -- | -- | -- | -- | -- |
 | Add sheet, error slot above Save | Couldn't save: you've reached the daily limit of 50 new items. You can save again from 01:00 tomorrow. | pause-circle `pending`, text `label` `foreground` | `limit`, `resetsAt` | Read through the sheet's alert region, once |
-| Share page, a new state | Status "Not saved". Heading **Today's saving limit is reached**. Paragraph: Nothing was saved. You can save 50 new items a day. Share it again from 01:00 tomorrow. Block: What you shared. Button: outlined "Go to your items" only | pause-circle `pending` | `limit`, `resetsAt` | Alert, once, with the heading and the paragraph. Focus goes to the `h1` (the share page's rule) |
+| Share page, a new state | Status "Not saved". Heading **Today's saving limit is reached**. Paragraph: Nothing was saved. You can save 50 new items a day. Share it again from 01:00 tomorrow. Block: What was shared. Button: outlined "Go to your items" only | pause-circle `pending` | `limit`, `resetsAt` | Alert, once, with the heading and the paragraph. Focus goes to the `h1` (the share page's rule) |
 | Token reply `message` | This account has reached its daily limit of new items. Try again after the time in resetsAt. | | | |
 | Import | Section 4 | | | |
 
@@ -5674,7 +5712,7 @@ The designer's spec is the comment "Design: words for the cap states" on USE-100
 | Where | Exact words | Icon, colour | Follows | Assistive tech |
 | -- | -- | -- | -- | -- |
 | Add sheet | Couldn't save: your library has reached its limit of 500 items. Delete items you don't need to make room. | info, text `foreground` | `limit` | Alert region, once |
-| Share page | Status "Not saved". Heading **Your library is full**. Paragraph: Nothing was saved. Tuckaway holds up to 500 items for each account. Delete items you don't need, then share it again. Block: What you shared. Button: outlined "Go to your items" only | info, `foreground` | `limit` | Alert, once. Focus goes to the `h1` |
+| Share page | Status "Not saved". Heading **Your library is full**. Paragraph: Nothing was saved. Tuckaway holds up to 500 items for each account. Delete items you don't need, then share it again. Block: What was shared. Button: outlined "Go to your items" only | info, `foreground` | `limit` | Alert, once. Focus goes to the `h1` |
 | Token reply | This account has reached its limit of items. Delete items in Tuckaway to save more. | | | |
 
 * "Reached" stays true for an account that is already over the limit (owner answer 9). It never says "full at 500" when the account holds 612.
@@ -5688,7 +5726,7 @@ The refusal means "this file would pass the limit", not "you are at 25 MB". So t
 | -- | -- | -- | -- | -- |
 | Add sheet, image with text in the field | Couldn't save this image: there isn't enough space left for images (25 MB). Delete images you don't need, or remove the image to save just the note. | info, `foreground` | `limitBytes`, whether the field has text | Alert region, once |
 | Add sheet, image with an empty field | Couldn't save this image: there isn't enough space left for images (25 MB). Delete images you don't need to make room. | the same | the same | the same |
-| Share page | Status "Not saved". Heading **No space for this image**. Paragraph: Nothing was saved. Images can use up to 25 MB, and there isn't enough left for this one. Delete images you don't need, then share it again. Links and text can still be shared. Block: What you shared. Button: outlined "Go to your items" only | info, `foreground` | `limitBytes` | Alert, once. Focus goes to the `h1` |
+| Share page | Status "Not saved". Heading **No space for this image**. Paragraph: Nothing was saved. Images can use up to 25 MB, and there isn't enough left for this one. Delete images you don't need, then share it again. Links and text can still be shared. Block: What was shared. Button: outlined "Go to your items" only | info, `foreground` | `limitBytes` | Alert, once. Focus goes to the `h1` |
 | Token reply | There isn't enough space left in this account for this image. Delete images in Tuckaway to make room. Links and notes can still be saved. | | | |
 | Confirm finds no file and `my_limits()` is full (plan section 3) | The same words as above for that place | | | |
 
@@ -5698,7 +5736,16 @@ The refusal means "this file would pass the limit", not "you are at 25 MB". So t
 
 **Fits** = min(items left, saves left today). **Items left** = `items_max − items`. **Saves left today** = `items_per_day − items_today`. A value below 0 counts as 0. When the space for images is full (`files_bytes ≥ files_bytes_max`), fits = 0.
 
-**Which limit is named:** the one that gives the smaller number. When both give the same number, the item limit is named, because waiting a day doesn't help. **U** is the usable images chosen. On Continue, it is "To import", including "Also import…" when that is on.
+**The import cap (USE-189).** Imports stop once the day's new items, however they were saved, reach the **import cap**, `import_cap` from `my_limits()`: 40 of the day's 50. **Kept** = the day − the import cap, 10. **Cap left** = the import cap − `items_today`, at least 0. With a cap, **fits** = min(U, items left, cap left), and 0 when the space for images is full. When the server sends no cap, or it isn't below the day (Kept is 0), cap left is the saves left today and the page reads as it did before USE-189, except that a full space for images is now named first.
+
+**Which limit is named,** checked in this order (since USE-189; before, the one that gave the smaller number, with the item limit named on a tie):
+
+1. The space for images is full.
+2. Items left ≤ cap left: the item limit, because waiting a day doesn't help.
+3. No cap, or the day is full (saved ≥ the day): the daily limit.
+4. Otherwise: the import cap.
+
+**U** is the usable images chosen. On Continue, it is "To import", including "Also import…" when that is on.
 
 **Where.** On Chosen and on "Continue your last import", 12px below the summary line, or below its "aren't JPEG…" line, and before the USE-56 estimate note. It uses the page's Note style (16px icon, 8px gap, `meta`). The estimate note's count becomes the number being imported now.
 
@@ -5707,8 +5754,11 @@ The refusal means "this file would pass the limit", not "you are at 25 MB". So t
 | Fits ≥ U | No note | | Import 400 images (unchanged) |
 | 0 < fits < U, the daily limit named, some saved today | Only 38 of these fit today. Your account takes 50 new items a day, and 12 are saved already. The first 38 are imported now; the rest can be imported from 01:00 tomorrow. | pause-circle `pending` | **Import 38 images** |
 | The same, none saved today | Only 50 of these fit today. Your account takes 50 new items a day. The first 50 are imported now; the rest can be imported from 01:00 tomorrow. | pause-circle `pending` | Import 50 images |
+| 0 < fits < U, the import cap named, nothing saved today (USE-189) | Only 40 of these fit today. Your account takes 50 new items a day. Imports stop at 40 of them, so the last 10 are kept for everything else you save later today. The first 40 are imported now; the rest can be imported from 01:00 tomorrow. | pause-circle `pending` | Import 40 images |
+| The same, some saved today | Only 28 of these fit today. Your account takes 50 new items a day, and 12 are saved already. Imports stop at 40 of them, so the last 10 are kept for everything else you save later today. The first 28 are imported now; the rest can be imported from 01:00 tomorrow. | pause-circle `pending` | Import 28 images |
 | 0 < fits < U, the item limit named | Only 20 of these fit. Your library holds up to 500 items and has 480. The first 20 are imported now. To import the rest, delete items you don't need. | info `muted` | Import 20 images |
 | Fits = 0, the daily limit | None of these fit today. Your account takes 50 new items a day, and they're all saved already. Choose these again from 01:00 tomorrow. | pause-circle `pending`, text `label` `foreground` | No Import button. "Choose again" is the only action, as for "None usable" |
+| Fits = 0, the import cap: the cap ≤ saved < the day (USE-189) | None of these fit today. Your account takes 50 new items a day, and 43 are saved already. Imports stop at 40 of them, so the 7 left are kept for everything else you save later today. Choose these again from 01:00 tomorrow. | pause-circle `pending`, text `label` `foreground` | the same |
 | Fits = 0, the item limit | None of these fit. Your library has reached its limit of 500 items. Delete items you don't need, then choose these again. | info, `label` `foreground` | the same |
 | Fits = 0, the space for images is full | None of these fit. Your space for images is full: 25 MB. Delete images you don't need, then choose these again. | info, `label` `foreground` | the same |
 | Space left < the images to import × `TYPICAL_IMPORT_BYTES` | Your space for images has 3.2 MB of 25 MB left, which may not hold all of these. If it fills, the import stops and says so. | info `muted` | unchanged |
@@ -5720,13 +5770,15 @@ The refusal means "this file would pass the limit", not "you are at 25 MB". So t
   * When fits = 0 there is no Import button. The summary line's description gains the note, so it is heard when focus lands on the summary line.
   * None of these notes is a live region.
 * **`TYPICAL_IMPORT_BYTES`.** The developer measures it: the size of a typical phone screenshot after the app's own shrinking, rounded up. It goes in `src/lib/limits/` with a comment saying how it was measured.
+* **The import cap's notes (USE-189).** "The 7 left" is the saves left today; with exactly 40 saved it reads "the 10 left". For one: "the last 1 is kept", "the 1 left is kept", "and 1 is saved already". **The library guard:** the clause "so the last 10 are kept…" (or "the 7 left…") shows only when the library can still take that many items after this import, that is, items left minus the images this import saves is at least the clause's number. Otherwise the sentence ends at "Imports stop at 40 of them.", so the words never promise room the 500 won't hold. There is no note when everything chosen fits, even when the import will use the whole cap; Finished says so at the end (below). The words never say "share" or "cap": "share" is the Android share sheet's word.
 * **Built in USE-102:** the page reads `my_limits()` when it loads and again when images are chosen. Only the first "fits" images still to send are sent, in the import's order; the rest stay in the device's record as not imported (`held`), so choosing the same images again carries them on with the same item ids.
 
-**End states when a limit stops the import.** These cover the planned cut (the last of the N saved), and a refusal part-way, for example from a save on another device. "The other N" is the Left count, not the failed ones. The counts, the failure lists and the Reading block stay. "Try N again" and "Import more" are **not** offered. The one button is primary **Go to your items**, which keeps the device's record; the record's 7 days count from the last time this device worked on the import, so an import of more than 350 can be finished at 50 a day.
+**End states when a limit stops the import.** These cover the planned cut (the last of the N saved), and a refusal part-way, for example from a save on another device. "The other N" is the Left count, not the failed ones. The counts, the failure lists and the Reading block stay. "Try N again" and "Import more" are **not** offered. The one button is primary **Go to your items**, which keeps the device's record; the record's 7 days count from the last time this device worked on the import, so an import of more than 280 can be finished at 40 a day.
 
 | Cause | Status line | Heading | Paragraph | Announced |
 | -- | -- | -- | -- | -- |
 | `daily_limit`, planned or part-way | pause-circle, **Done for today**, `pending` | 38 of 400 imported | Today's limit of 50 new items is reached. The other 362 can be imported from 01:00 tomorrow: open Import and choose the same images. The ones already saved are skipped. | status: "Import done for today. 38 of 400 imported." |
+| `import_cap`, planned or part-way (USE-189) | pause-circle, **Done for today**, `pending` | 40 of 400 imported | Imports stop at 40 of the day's 50 new items, so the last 10 are kept for everything else you save later today. The other 360 can be imported from 01:00 tomorrow: open Import and choose the same images. The ones already saved are skipped. | status: "Import done for today. 40 of 400 imported." |
 | `item_limit` | stop icon, **Stopped**, `foreground` | 20 of 400 imported | Your library has reached its limit of 500 items, so the other 380 weren't imported. To import them, delete items you don't need, then open Import and choose the same images. The ones already saved are skipped. | alert: "Import stopped. 20 of 400 imported. Your library is full." |
 | `storage_full` | stop icon, **Stopped**, `foreground` | 120 of 400 imported | There isn't enough space left for images, so the other 280 weren't imported. To import them, delete images you don't need, then open Import and choose the same images. The ones already saved are skipped. | alert: "Import stopped. 120 of 400 imported. No space left for images." |
 | `slow_down` for the day | pause-circle, **Done for today**, `pending` | 143 of 400 imported | Tuckaway has had too many requests from your account today, so the other 257 weren't imported. They can be imported from 01:00 tomorrow: open Import and choose the same images. The ones already saved are skipped. | status: "Import done for today. 143 of 400 imported." |
@@ -5735,6 +5787,9 @@ The refusal means "this file would pass the limit", not "you are at 25 MB". So t
 * When nothing was saved, the USE-91 rule applies. The heading is "Nothing was imported", and the paragraph names "the 400 images" instead of "the other 400", and leaves out "The ones already saved are skipped."
 * With one left: "The other 1 can be imported…" and "the other 1 wasn't imported. To import it, …". "Choose the same images" stays plural (USE-88).
 * "Your last import didn't finish", "Continue your last import" and Settings' "Your last import didn't finish: 38 of 400 saved." are unchanged. They already carry the import on.
+* **`import_cap` (USE-189).** A part-way refusal by the cap comes when another tab's or device's import, or other saves, used the cap first. With nothing saved: "Nothing was imported", and "Imports stop at 40 of the day's 50 new items, so the last 10 are kept for everything else you save later today. The 400 images can be imported from 01:00 tomorrow: open Import and choose the same images." When a number is missing, or the refusal's cap isn't the one planned with, the first sentence is "Imports leave room in the day for everything else you save." The library guard applies: without it the first sentence ends at "…of the day's 50 new items." When the day itself is full, the `daily_limit` row shows, unchanged.
+
+**Every image imported, and imports done for today (USE-189).** When the images to import were exactly what imports had left today (U = cap left, and less than the saves left today, when the import started), every one was saved, and the library still has room after it, Finished "All saved" keeps its status line (check-circle, **Done**), its heading ("40 screenshots imported") and its announcement ("Import finished. 40 of 40 imported."), and gains a paragraph 12px below the heading, `body-sm` `muted`: "Imports are done for today: they stop at 40 of the day's 50 new items, so the last 10 are kept for everything else you save later today. You can import more from 01:00 tomorrow." "Import more" isn't offered, because nothing more fits today; primary **Go to your items** is the one button, and drops the device's record, as now. The page works this out from what it planned when the import started, kept with the batch in memory only; when it can't tell, or that time has passed, Finished is as before. With failures, Finished is unchanged and "Try 9 again" stays; if the cap is reached meanwhile, the retry ends in the `import_cap` row above. The library guard applies.
 
 ### 5. Whole-app AI ceiling: reading paused for everyone
 
@@ -5865,6 +5920,7 @@ The stopped account is not a limit state: it uses the error icon in `danger`, as
 * The AI notices never show the app's total, its limit or a price. `app` and `app_imports` show no amount at all. Search looks the same at every AI pause.
 * The credit words are the owner's and are unchanged.
 * Nothing tells the person to raise a limit, and no screen has a control for one.
+* Only imports stop at the cap; every other save can use the whole day (USE-189).
 * "Delete" is the only way to make room that the words offer. Waiting is offered only for the daily limits and the request limits.
 
 ### Built in USE-116
@@ -5886,7 +5942,7 @@ There is no Stitch render: the spec is complete in words, from the tokens under 
 
 ### Decisions (USE-136)
 
-- **The words are "This item can't be shown".** In Tuckaway "read" is what the app does to a page, a picture or a note: "Reading this page…", "Couldn't read this page". A failed item that can never be read already says "This can't be read, and trying again won't help. What you saved is still here.", which is the opposite of this state. "Can't" is the house word for a standing fact ("can't be exported", "can't be opened from here"); "Couldn't" is for an attempt that another try may fix.
+- **The words are "This item can't be shown".** In Tuckaway "read" is what the app does to a page, a picture or a note: "Reading this page…", "Page couldn't be read" ("Couldn't read this page" before USE-207). A failed item that can never be read already says "This can't be read, and trying again won't help. What you saved is still here.", which is the opposite of this state. "Can't" is the house word for a standing fact ("can't be exported", "can't be opened from here"); "Couldn't" is for an attempt that another try may fix.
 - **One look for every kind and status.** A pending, failed, not-analyzed, edited or token-added item in this state looks like any other. Status words, "Not analyzed", the token line and the edited line would each make the state vary, so none of them shows.
 - **The app's words, in the app's type.** On a row the words take the title's place in sans and `muted`, never in the serif of saved titles, so they can't pass for a title someone saved. On the item page they are the `h1`, serif like every heading.
 - **Still a row, still a page.** The item keeps its place on home and can appear in search results. Its row opens its page, which is the only place to delete it.
@@ -5905,7 +5961,7 @@ There is no Stitch render: the spec is complete in words, from the tokens under 
 | Row | Verdict |
 |---|---|
 | A. The words in the title's place, then the kind and the time | **Taken.** The same words lead the row and the page |
-| B. The kind word as the title, and the words as a status in the metadata line | Not taken. A link titled "Link" reads as a saved title, and the status line holds states that change, such as "Couldn't read this page" |
+| B. The kind word as the title, and the words as a status in the metadata line | Not taken. A link titled "Link" reads as a saved title, and the status line holds states that change, such as "Page couldn't be read" (USE-207; "Couldn't read this page" before) |
 | C. Left out of home and search | Not taken. It would look deleted, and its page is the only place to delete it |
 
 ### 1. The row, on home and in search results
@@ -5918,7 +5974,7 @@ There is no Stitch render: the spec is complete in words, from the tokens under 
 | Search reason line | None, whatever matched |
 | Hover, press, focus | As on every row: the `sunken` fill, and the 2px `accent` outline just inside the row |
 
-- Left out: the title, the site, the picture, the status words ("Reading this page…", "Couldn't read this page" and the others) and "Not analyzed".
+- Left out: the title, the site, the picture, the status words ("Reading this page…", "Page couldn't be read" and the others) and "Not analyzed".
 - In search results the row counts as a match ("3 matches") and keeps the server's order. It can be found by meaning, or by a field that still opens.
 - Back from its page, focus is on the row, and the row shows what the page found (`noteSeen`), as it does for status today.
 
@@ -6429,6 +6485,524 @@ The create step stays as built: it opens only when both addresses and `TERMS_VER
 * The links never go inside the padlock line's sentence, the checkbox's label or any heading.
 * The proxy and the content security policy don't change. A link to another site needs nothing from either.
 
+## Play test invitation (USE-174)
+
+*Designer, 19 December 2026, overnight* (the comment 030f4a06 on USE-174, which replaces e642739f), against main at `5b2ae7f`. Every decision here was made overnight while the owner was asleep. **Decided overnight; the owner may revisit.** Copy in quotes and tables is exact.
+
+Google Play lists Tuckaway publicly only after at least 12 testers have stayed in a closed test for 14 days (USE-112). The owner decided on 18 December 2026 to ask early users with one notice in the app, on Android only, with no email and no reward. A closed test admits only the people on its email lists or in its Google Groups. So the people the owner doesn't know join in two steps: the test's Google Group, then Google Play's opt-in page (the architect's plan, comment a2bd8eb5, and the product owner's scope update, comment 07cdf677). Whether the privacy policy gains a line about the group is the owner's question A on USE-174.
+
+Stitch:
+
+* **Build from:**
+  * "Home - Play test invitation, two steps": the layout taken.
+  * "…, two steps, group opened".
+  * "…, two links, after Become a tester": the only render with the final words.
+  * "…, two steps, dark".
+  * "…, closed".
+* **For the order with other notices only:** "…, under a reading notice".
+* **Superseded, build nothing from them:** "Home - Play test invitation", "…, opened" and "…, dark (B)" (one link), "…, two steps, after Become a tester", and "…at the end of the list (variant, not taken)".
+
+The ids are in the [screen table](#stitch-project). The words table below is the text.
+
+### Decisions (USE-174)
+
+1. **Under the search box, after any other notice, before "Recent".**
+2. **Quiet, like the other home notices.** It has no box, fill, border or colour of its own, and no Google logo. The icon is a 20px phone in `muted`.
+3. **It hides while the search box holds a query.** It comes back as it was when the box is cleared. The pause notices stay during search because they explain the results; this one doesn't.
+4. **Two steps, in order, each with its own link:** "Join the group", then "Become a tester". Each step's words come before its link, and the second step starts "Then, once you're in the group".
+5. **"Join the group" records nothing.** Only "Become a tester" and "No thanks" close the invitation, with the same single record, for good, on every device.
+6. **After "Become a tester", the invitation stays until home is next loaded.** "No thanks" goes. A line under the links says the invitation won't show again, and what to do if Google Play turns the person away. Someone who skipped the group can still reach "Join the group".
+7. **"No thanks" answers at once.** A done line replaces the invitation, and the record is sent in the background.
+8. **The words say who sees what:** joining the group shows whoever runs this Tuckaway the person's name, profile picture, email address, the date they joined and their email setting for the group.
+9. **On Android, wherever Tuckaway runs:** in a browser tab and in the app installed from Chrome. The page can't tell that app from the Play app, so it may show in the Play app too (product owner, 19 December 2026). Never on iPhone, iPad or a computer.
+10. **In the page as first drawn.** Android is decided on the server, so the list never jumps when the invitation appears.
+11. **Not on the empty-library guide or on `/guide`** (USE-107). When a first save turns the guide into the list, the invitation shows from the next load of home.
+
+| Where it sits | Verdict |
+| -- | -- |
+| A. Under the search box, after any other notice. Stitch: Home - Play test invitation, two steps | **Taken.** People see it on arrival, it adds no step before search, and the search box stays where it is |
+| B. At the end of the list's first page, above "Show more". Stitch: Home - Play test invitation at the end of the list (variant, not taken) | Not taken. Most visits never scroll there, and the floating Save button covers its words |
+| C. A one-time sheet on arrival | Not taken. It puts a step between the person and search, and reads as a tour |
+| D. A banner above the search box | Not taken. It moves the search box, which is home |
+
+| After "Become a tester" | Verdict |
+| -- | -- |
+| A. The invitation stays until home is next loaded, without "No thanks", with a line and a hint under the links. Stitch: Home - Play test invitation, two links, after Become a tester | **Taken.** Google Play turns away someone who skipped the group, and their click has already closed the invitation. This way "Join the group" is still there when they come back. Focus stays on the link, so nothing has to move |
+| B. A done line replaces the invitation at once, as in the architect's plan and the first spec's "…, opened" | Not taken. Someone who skipped the group would lose its link for good |
+| C. "Become a tester" shows only after "Join the group" is pressed | Not taken. People already in the group would need a pointless step, and the page can't know who joined |
+
+### 1. Where it shows
+
+Order on home, top to bottom:
+
+1. The search box.
+2. "Item deleted." (USE-45), when it shows.
+3. The image allowance notice (USE-166).
+4. The AI notice (USE-38, USE-56, USE-100).
+5. **The invitation.**
+6. "Recent".
+
+It is shown only when all of these hold:
+
+* **On the server:**
+  * Both owner settings are set and valid (section 7).
+  * The account has no "closed" record.
+  * The request comes from Android (section 6).
+  * Home shows the list: not loading, not the empty guide, not "Couldn't load your items", and not "This tab is out of date".
+* **In the browser:** the search box is empty.
+
+It shows on no other page: not Settings, `/guide`, the item page, import, export, the share page or sign-in.
+
+### 2. Layout
+
+Phone at 390px. Stitch: Home - Play test invitation, two steps, for the layout; Home - Play test invitation, two links, after Become a tester, for the words.
+
+| Part | Spec |
+| -- | -- |
+| Block | A `section` with `aria-labelledby` pointing at line 1. No box, fill, border or shadow. 16px below the search box or the last notice. Side padding 16px on a phone; from 768px, 12px inside the 640px column (`px-4 md:px-3`, as the other notices). "Recent" 20px below the block's last line |
+| Icon | 20px outline phone (`PhoneIcon`), `muted`, `aria-hidden`, top-aligned with line 1 (`mt-0.5`). 8px gap to the text |
+| Wrap | The icon and the text sit in `flex flex-wrap items-start`. The text column is `min-w-0 flex-1 basis-[calc(80px+7.5rem)]`, as in the guide's rows. When the column would be narrower than 200px (320px at 200% text), the icon moves 8px above line 1 and everything else takes the full width |
+| Line 1 | `h2`, `label` (Geist 14px) weight 500, `foreground` |
+| Paragraph | `p`, 4px below line 1, `meta` (13px, line height 1.4), `muted` |
+| Step 1 | `p`, 12px below the paragraph, `meta`, `muted` |
+| "Join the group" | 8px below step 1, on its own line. A link styled as the guide's outlined action (`ACTION` in `ways-to-save.tsx`): at least 48px tall, 16px side padding, 1px `border-strong`, 6px radius. Label in `body-sm` weight 500, `accent`, then a 16px external-link icon (8px gap), `aria-hidden` |
+| Between the steps | A `role="status"` region under "Join the group", empty and taking no space until that link is pressed. Then it holds one line, 8px below the link: `meta`, `muted`, no icon |
+| Step 2 | `p`, 16px below "Join the group", or below the line under it, `meta`, `muted` |
+| Links row | 8px below step 2: "Become a tester" and "No thanks" in `flex flex-wrap items-center gap-x-4 gap-y-1` |
+| "Become a tester" | As "Join the group" |
+| "No thanks" | Text button: `label` weight 500, `muted`, at least 44px tall and wide, 8px side padding, no underline |
+| After "Become a tester" | A `role="status"` region under the links row, empty and taking no space until the record is confirmed. Then, 12px below the row: a 16px check-circle, an 8px gap and the line in `label` weight 500, `foreground`. 4px below it, indented with its text, the hint in `meta`, `muted` |
+| Focus | The usual 2px `accent` outline with a 2px offset |
+
+### 3. Words
+
+| Part | Exact text |
+| -- | -- |
+| Line 1 (`h2`) | Help bring Tuckaway to Google Play |
+| Paragraph | Before Tuckaway can be on Google Play, it needs testers. It's the same Tuckaway, with your Tuckaway account and items. |
+| Step 1 | First, join the test's Google Group. Joining shows whoever runs this Tuckaway your name, profile picture, email address, the date you joined and your email setting for the group. |
+| Group link, visible | Join the group |
+| Group link, accessible name | Join the group on Google Groups (opens in a new tab) |
+| Between the steps | Opened in a new tab. When you've joined the group, go on to the next step. |
+| Step 2 | Then, once you're in the group, become a tester with the same Google account. Install Tuckaway from Google Play and stay in the test for 14 days. |
+| Play link, visible | Become a tester |
+| Play link, accessible name | Become a tester on Google Play (opens in a new tab) |
+| Text button | No thanks |
+| After "Become a tester", line | Opened in a new tab. This invitation won't show again. |
+| After "Become a tester", hint | If Google Play won't let you in, join the group above, then press "Become a tester" again. |
+| Done line after "No thanks" | Invitation closed. It won't show again. |
+| If "No thanks" couldn't be recorded | Invitation closed for now, but that couldn't be saved. It may show again next time. |
+
+In each accessible name, the part after the visible label is visually hidden text inside the link, not an `aria-label`, so the name starts with what is seen.
+
+Leave out any reward, "thank you", count of testers, urgency, or mention of iPhone.
+
+Two things are left unsaid on purpose:
+
+* **Two Tuckaway icons.** Someone who installed Tuckaway from Chrome and then installs it from Play has two icons and two share entries (USE-74, phone check 8).
+* **"You'll only be asked once."** It would be untrue: the invitation shows on every visit until it's closed or followed.
+
+### 4. The ways out
+
+Stitch: Home - Play test invitation, two steps, group opened; Home - Play test invitation, two links, after Become a tester; and Home - Play test invitation, closed.
+
+**"Join the group"**
+
+* It opens the group in a new tab (`target="_blank" rel="noopener noreferrer"`). It records nothing and calls nothing on the server.
+* On `click` and `auxclick` (middle button), the line between the steps shows under it. Pressing it again changes nothing more.
+* Everything else stays as it is.
+
+**"Become a tester"**
+
+* **Right away:** Google Play's page opens in a new tab (`target="_blank" rel="noopener noreferrer"`). On `click` and `auxclick`, the record is sent in the background, without waiting and without `preventDefault`. Nothing changes on screen yet: the person is in the new tab.
+* **When the server confirms the record:** "No thanks" goes, and the line and the hint show under the links. Everything else stays, both links included, until home is next loaded. Focus stays on the link.
+* **If the record fails:** nothing changes and nothing is said. The invitation may show again on a later visit, and "No thanks" still closes it.
+* **Pressing it again** opens the page again and sends the same record again, which changes nothing.
+* A long-press "Open in new tab" isn't caught. The invitation then shows again until it's closed, which is acceptable.
+
+**"No thanks"**
+
+* **Right away:** the done line "Invitation closed. It won't show again." replaces the invitation and takes focus. The record is sent in the background.
+* **If the record fails:** the failure line replaces the done line and takes focus: a 16px error icon and `label` in `danger`. There's no retry; closing it on a later visit records it then.
+* **If the answer comes late,** after the person has moved focus elsewhere (the request can take up to 10 seconds), the failure line or the signed-out line still replaces the done line, but focus stays where they put it, as when counting finishes on the export page. The line isn't a live region, so it is not read out then; it stays on screen. (Decided overnight on 19 December 2026, after the design review; the owner may revisit.)
+* It answers at once because the person is looking at it. After "Become a tester" the person is in the other tab, so that line can wait for the server and never says anything untrue.
+
+**Signed out or out of date,** after either way out, are shown as for other home actions: "You've been signed out. Sign in again to continue." with the text button "Sign in again" below it, or home's "This tab is out of date" state.
+
+**The done lines** use the "Item deleted." style ([After deleting](#delete-an-item-use-45)): a 16px check-circle, an 8px gap, then the words in `label` weight 500, `foreground`.
+
+* The one after "No thanks" sits in the invitation's place, with "Recent" 20px below. It has `tabindex="-1"` and no visible outline. It goes when the person types in search, saves, presses "Show more" or leaves home, and the next home shows nothing in its place.
+* They are not a toast, have no close button and are never stored.
+* "Item deleted." and a done line here are independent; both may show at once.
+
+**Until home is next loaded** means until a reload, a return to home from another page, or a new visit. A query hides the invitation as usual, and clearing it brings it back as it was.
+
+* Keep the links the invitation was drawn with in its own state, so that refreshing home's data after a record doesn't remove it mid-visit.
+* After either way out, going Back to home or reloading never shows it again.
+
+### 5. Focus, reading order and screen readers
+
+* **Reading and tab order:** search box, other notices, line 1, the paragraph, step 1, "Join the group", the line under it, step 2, "Become a tester", "No thanks", the line and hint after the links, "Recent", then the rows. The floating Save button comes after the list, as now.
+* **Appearing and hiding aren't announced.** The invitation itself is not a live region.
+* **The two `role="status"` regions** are in the page from the start, empty. So the line between the steps and the line after "Become a tester" are read politely when they fill, and focus doesn't move.
+* **After "No thanks",** the done line takes focus and a screen reader reads it; Tab goes on to the first row. A failure line takes focus the same way, as a new element, so it is read too. An answer that comes after focus has moved on leaves focus where it is (section 4).
+* **Names come from text,** with the hidden part inside each link (section 3). All icons are `aria-hidden`.
+* **Keyboard:** each link opens with Enter; "No thanks" with Enter or Space.
+
+### 6. Android, wherever Tuckaway runs
+
+For the architect and the developer. The product owner decided on 19 December 2026 that it shows on Android in a browser tab and in the app installed from Chrome. The page can't tell that app from the Play app, so it may show in the Play app too; keeping it out is out of scope.
+
+* **Android is decided on the server,** from the request's `User-Agent`, with `platformOf(userAgent, 0) === "android"` (`src/lib/share/install.ts`). Any Android browser counts. There's no `display-mode` check.
+* **In the page as first drawn,** so the list never jumps. A check in the browser after load would move the list down by about 348px on every visit until the invitation is closed, just as the person may be pressing a row. Don't draw it after load.
+* **Chrome's "Desktop site"** sends a computer's user agent, so the invitation doesn't show there. That's accepted.
+* **Nothing tells the apps apart:** no referrer check, no `sessionStorage` marker and no inline script.
+* **The one-line choice,** if the product owner revisits it: a browser tab only adds `(display-mode: browser)` as a CSS condition on the section (`hidden [@media(display-mode:browser)]:block`). That leaves out the app installed from Chrome as well as the Play app.
+
+### 7. The owner's settings
+
+The architect's plan and the product owner's scope update set these. The design depends on them only as follows.
+
+* **Both are needed.** `PLAY_TEST_OPT_IN_URL` turns the invitation on, and blank means off. While it's set, the invitation shows only if it's this app's own opt-in link and `PLAY_TEST_GROUP_URL` holds a Google Group address. Otherwise nobody sees it.
+* **When off,** nothing is drawn and no space is kept.
+* **Turning it off:** blank the opt-in link when the production release (USE-74) is live. The invitation then goes for everyone at their next load of home.
+
+### 8. Phone, 320px, 200% text, desktop and dark
+
+* **390px:**
+  * The block is about 348px tall. The paragraph and step 2 take 3 lines each, and step 1 takes 4.
+  * "Recent" starts about 498px from the top, so the first rows are still in the first screen of an 844px phone.
+  * After "Become a tester", the line and hint add about 90px.
+* **320px:** the text column is 260px. The paragraph takes about 3 lines, step 1 about 5 and step 2 about 4. "No thanks" drops below "Become a tester". Nothing scrolls sideways.
+* **320px at 200% text:**
+  * The margins grow to 32px, and the icon moves above line 1.
+  * The paragraph takes about 6 lines, step 1 about 9 and step 2 about 8. Each link's label may wrap inside its border, and "No thanks" drops below "Become a tester".
+  * The block is about two screens tall, so the first row is well below the first screen. This is accepted, because one press closes it for good, as the USE-38 notices accept their height.
+* **Desktop:** never shown on a computer. An Android tablet at 768px or wider uses the 640px column.
+* **Dark:** tokens only. Stitch: Home - Play test invitation, two steps, dark.
+  * `#EFE9E0`: line 1, the done lines, and the line after "Become a tester".
+  * `#A99F92`: the paragraph, the steps, the line between them, the hint, "No thanks" and the phone icon.
+  * `#8FC7B4` with a `#8C8275` border: the links.
+  * `#F2A69E`: the failure line.
+* **Contrast, light and dark:**
+  * Line 1, the done lines and the line after "Become a tester": 16.0 and 14.8.
+  * The paragraph, the steps, the line between them, the hint and "No thanks": 5.6 and 6.9.
+  * Link labels: 7.0 and 9.4.
+  * Link borders: 3.5 and 4.7 (3 to 1 needed).
+  * The failure line: 6.9 and 9.1.
+* **Targets:** 48px for the links, 44px for "No thanks". Nothing depends on colour alone, and nothing moves.
+
+### 9. Do not approximate
+
+* **The words:** exactly as in the table, including the hidden parts of the links' names, with no reward or thanks. The sentence that says what joining shows stays in step 1.
+* **The order:** the group step and its link first, then Google Play's. The second step starts "Then, once you're in the group".
+* **The links:**
+  * The addresses come only from the owner's settings.
+  * Each uses `target="_blank" rel="noopener noreferrer"`.
+  * "Join the group" records nothing. Only "Become a tester" and "No thanks" send the record.
+* **After "Become a tester":** the invitation stays until home is next loaded, without "No thanks". The line and hint show only once the record is confirmed.
+* **Where it shows:**
+  * It hides while the search box holds a query.
+  * It never shows on the empty guide, on `/guide` or on any other page.
+  * It's in the page as first drawn; the list never jumps when it appears.
+* **The record:** both ways out write the same single record per account, and nothing else is recorded: no click counts, no time, no link.
+* **The look:** no box, no Google logo, and no image or font from another site.
+
+### 10. For the owner (not decided overnight)
+
+1. **The privacy policy (question A on USE-174, publishing).** Joining the group shows you each tester's Google name and email address. I recommended no change before the group step was known. I now agree with the architect and the product owner: add one line before you set the links. The notice says it once, at the moment of choice; the policy is where people look later. (USE-204, 19 Dec 2026: the member list also shows each member's profile picture, join date and email setting; step 1 and the privacy policy now name them.)
+2. **The group's settings (question B on USE-174).** Step 1 says joining shows *you* the person's Google name and email address. That stays the whole truth only while the group lets only its managers see its members. Recommended: yes to question B. (USE-204, 19 Dec 2026: the member list also shows each member's profile picture, join date and email setting; step 1 and the privacy policy now name them.)
+3. **No way back.** As the issue says, once the invitation is closed or followed there is no way back to it. Someone who wants the links later would have to ask you. Recommended as is.
+
+## Review account (USE-110)
+
+*Designer, 20 December 2026* (the comment cfc725d0 on USE-110, with the change in bdf3acc9), against main at `b45841b`. The owner approved the words on 20 December 2026 (comment fc012ae9), keeping the second sentence of each Settings line. No Stitch render: every place reuses a layout that is already built, as USE-166 and Limits did. Words in quotes and in the table are exact, with straight apostrophes.
+
+Google Play's reviewers sign in to one shared review account with a fixed code (docs/ARCHITECTURE.md, "The review account"). The database refuses that account capture tokens, the authenticator app and its own deletion. Its screens say so where each control was, and home says the account is shared.
+
+### Words
+
+| Where | Exact words |
+|---|---|
+| Home notice, line 1 | This is a shared review account |
+| Home notice, line 2 | Anyone who signs in to it can see what's saved here, so don't save anything private. Capture tokens, the authenticator app and account deletion are turned off for it. |
+| Settings, "Capture tokens", in place of "Create a token" | Capture tokens are turned off for this shared review account. With any other account, you can create them here. |
+| Settings, "Sign-in", in place of "Turn on" | The authenticator app can't be turned on for this shared review account. With any other account, you can turn it on here. |
+| Settings, "Account", in place of "Delete account" and its paragraph | This shared review account can't be deleted. With any other account, you can delete it here. |
+| `/delete-account`, in place of its form | The same words as the "Account" line above |
+| Refusal, only if a line wasn't drawn: the token sheet | Couldn't create the token: capture tokens are turned off for this shared review account. |
+| Refusal, only if a line wasn't drawn: the turn-on sheet | Couldn't get a setup key: the authenticator app can't be turned on for this shared review account. Nothing changed. |
+| Refusal, only if a line wasn't drawn: `/delete-account`, code view | Couldn't delete your account: this shared review account can't be deleted. Nothing was deleted. |
+
+### Decisions (USE-110)
+
+1. **The words don't name Google or Play.** The same account is meant for Apple's review later, and anyone who runs their own Tuckaway can use it for their own app store. Play Console's sign-in details already tell Google's reviewer why they are here.
+2. **One term, "shared review account".** Home introduces it and each line repeats it, so each line makes sense on its own, read aloud or reached by a link. "Shared" is also the reason the three features are off.
+3. **A line in place of each control, never a disabled control,** following the rule for paused controls and the "10 active tokens" line, which already stands in for "Create a token".
+4. **Home: the first notice under the search box,** above the image and AI notices. It never changes during a visit, so the notices that come and go sit below it and it never moves. It stays while a search is typed, and it also shows on the empty-library guide, where a first save starts.
+5. **The Play-test invitation never shows on the review account.** It asks people to join a Google Group, which would show the owner the reviewer's name and address, and it asks Google's reviewer to test the app they are reviewing.
+6. **`/delete-account` keeps its explanation and loses its form.** The reviewer still sees what deleting does for any account. The line sits right under the first paragraph, so it is read first and isn't mistaken for a sixth "What is deleted" line.
+
+### 1. Home notice
+
+* **Place:** first in home's notice slot, in this order: the search box; "Item deleted.", when it shows; **this notice**; the image allowance notice; the AI notice; "Recent".
+* **Layout:** USE-38's notice layout in its "Off" colours, as `PausedNotice` draws `off`: a 20px `InfoIcon` in `muted`, top-aligned with line 1 with no offset, as `PausedNotice` draws its icon, since the 20px icon matches `label`'s 19.6px line (the designer's comment said `mt-0.5`, which sets it 2px low; for the designer to confirm), with an 8px gap; line 1 in `label`, weight 500, `foreground`; line 2 4px below, in `meta`, `muted`. No box, fill, border, link, button or close control. Not `pending`, because nothing waits, and not `danger`, because nothing is wrong.
+* **Spacing:** 16px below the search box or "Item deleted." (`mt-4 px-4 md:px-3`). The next notice sits 16px below it. When it is the last notice, "Recent" sits 20px below it (`mb-5`).
+* **Empty-library guide:** 24px below the top bar, or 16px below "Item deleted.", with the guide's 24px side margins (`px-6 md:px-0`). "Save your first item" sits 24px below it, instead of 40px.
+* **When it shows:** only when the server's `my_review_account()` read says true. The server draws it, so it is in the page as first drawn and the list never jumps. It doesn't change during a visit; a change shows at home's next load.
+* **Not shown:** while home loads; on "Couldn't load your items" and "This tab is out of date"; when the read failed; while the review setting is blank, because the flag isn't read then.
+* **Home only:** not on Settings, which has its own lines, and not on the item page, import, export, share, `/guide` or sign-in.
+* **Play-test invitation:** in `src/lib/items/deps.ts`, `playTest` is null when the flag is true, and also when the flag couldn't be read while the review setting is set (architect's addendum acb0a7b6, part D).
+
+### 2. Settings
+
+All three lines use the "10 active tokens" line's style: a `p` with a 16px `InfoIcon` top-aligned with the first line (`mt-1`) and an 8px gap, in `body-sm`, `foreground`, with the margins of the control it replaces (16px on a phone, the column's edge from 768px). No id, no `tabindex`, and not a live region.
+
+| Section | What the line replaces | Where it goes |
+|---|---|---|
+| Capture tokens | "Create a token" (or the 10-token line), and the empty-list paragraph "No tokens yet. Create one…" | 16px below "Items saved with a token count…". The intro and that line stay. Revoked tokens, if any, are listed below, as today |
+| Sign-in | "Turn on" | 16px below the "off" paragraph. "Authenticator app", "Off" and the paragraph stay |
+| Account | The paragraph "Delete your account and everything in it…" and "Delete account" | 32px below "Sign out everywhere", last in the section. The policy links follow, as today |
+
+* **Loading:** as today. The flag arrives with the page, and the lines then take the place of the token stand-in and the delete block.
+* **Tokens couldn't be read:** the line still replaces the button, and the error and "Try again" show below it.
+* **Authenticator state couldn't be read:** the error and "Try again" show, as today; once read, "Off" shows with the line.
+* **The flag couldn't be read, or the review setting is blank:** the controls show as for any other account, and the database still refuses (section 4).
+
+### 3. `/delete-account`
+
+View 1 for the review account, top to bottom: the `h1` and its paragraph, unchanged; **the line**, 16px below the paragraph, in the Settings style; "Keep a copy", 32px below the line, with its line and "Download everything"; "What is deleted" and its lines, unchanged; the page's bottom space. Not drawn: the code line, the security check (not loaded), the error area, "Email me a code", "Cancel" and the status region. The top bar's "Back" is the way out. View 2 can't be reached.
+
+### 4. Refusals, only if a line wasn't drawn
+
+The server functions `createToken`, `startSecondStep` and `deleteAccount` answer `review_account` for a page drawn before the account was marked, or when the flag couldn't be read. The design's rule applies: a failure another try can't fix offers no try.
+
+* **Place:** the token sheet's error above "Create token"; the setup-key view, in place of the key, with no "Try again"; `/delete-account` view 2's error area.
+* **Style:** the 16px info icon with `label` text in `foreground`, as `item_limit` in the add sheet (Limits, section 0). Not the error icon or `danger`.
+* **Behaviour:** read once from that place's alert region, as its other failures are. Focus stays where it is.
+
+### 5. Screen readers and focus
+
+* **Home's reading order:** the search box; "Item deleted."; this notice, line 1 then line 2; the other notices; "Recent" and the rows; the Save button. The notice is two `p` elements in a `div`: not a heading, not a live region and never announced (USE-38's rule). Icons are `aria-hidden`; the words carry the meaning.
+* **Settings:** each line is read in its section's order, after the text before the control it replaces. Nothing is announced and nothing takes focus. The tab order loses "Create a token", "Turn on" and "Delete account".
+* **`/delete-account`:** focus on arrival goes where it does today. The line is read after the first paragraph.
+* **Never in the words, an attribute or an announcement:** the review code, how this account signs in, "Google" or "Play". Settings' "Signed in as" line is unchanged.
+
+### 6. Sizes and themes
+
+* **390px:** the home notice is about 5 lines, about 100px tall, and the first rows stay in the first screen. Each Settings line takes two or three lines.
+* **320px at 200% text:** everything wraps; icons keep their size and stay top-aligned with the first line; nothing scrolls sideways. The home notice is about 13 lines, accepted as for the USE-38 notice, because it carries the warning.
+* **Desktop:** the 640px column. The notice lines up with "Recent" (`md:px-3`).
+* **Themes:** tokens only. Line 1 and the Settings lines: `#EFE9E0` on `#1A1714`, 14.8 to 1; line 2 and the home icon: `#A99F92`, 6.9 to 1. Light theme: 16.0 and 5.6 to 1.
+* **No new control,** so no new touch target. Nothing rests on colour alone: each line has an icon and words.
+
+### 7. Unchanged on purpose
+
+Sign-in, "Sign out" and "Sign out everywhere" (its paragraph's "a new code from your email" is true for this account's mailbox); the "New items", "Save from other apps", Import, Export and Limits sections; the token list's revoked rows; the add sheet, the share page and the item page.
+
+### 8. Where the words go
+
+One constant per line, shared by the line and its refusal, next to each place's other words: `settings-screen.tsx` and `token-sheet.tsx` for the tokens line and its refusal; `second-step.tsx` for the authenticator's; `src/lib/account/delete-state.ts` for the deletion's, used by Settings' delete block and the delete page; `review-notice.tsx`, beside `PausedNotice` and `AllowanceNotice`, for the home notice.
+
+### 9. Do not approximate
+
+* The words, exactly.
+* A line in place of each control. Never a disabled control, and never a link on a line.
+* On the notice and the lines: no `danger`, no `pending`, no warning triangle, no box and no close control.
+* The notice is in the page as first drawn, first under the search box, and it stays during a search.
+* The Play-test invitation never shows on the review account.
+
+### 10. Later
+
+* **Apple's review.** On an iPhone, the empty-library guide's "Set up a capture token" button leads to the tokens line. To be designed with Apple's review.
+* **Trying the three features for real.** The Play instructions say why they are off and that every other account has them (README, "Google Play's review sign-in (USE-110)"). The fallback, if Google ever asks, is in the same place.
+
+## A link whose page can't be read (USE-207)
+
+*Designer, 20 December 2026* (the comments "Design: words and states" and "Addendum: import page count" on USE-207), against main at `b45841b`. Built in USE-207. No Stitch: every state reuses a built layout, and the change is words, one icon and colour tokens. The designer checked wrapping at 320px with 200% text, and the dark theme, in a throwaway mock built from this file's tokens; it is not in the repository.
+
+An item whose reading failed is a saved item, so it looks like one. Its row is the same as any saved item's, with a quiet note at the end. There is no red, no error icon, and no line that starts with "Couldn't". The item page says why, in fixed words, and shows "Try again" only when another try could work.
+
+### 1. The values
+
+The item keeps one value that says why its reading failed (decision 184 in `docs/ARCHITECTURE.md`, which lists the codes in each). The item page gets it with the item. Rows carry none.
+
+| Value | Kinds | "Try again" |
+|---|---|---|
+| `refused` | link | No |
+| `gone` | link | No |
+| `unsupported` | link, image | No |
+| `not_allowed` | link | No |
+| `missing` | link, image, note | No |
+| `unreachable` | link | Yes, after the automatic tries |
+| none | all | Yes |
+
+* **The browser gets only the value.** Never the status number, the reason code, anything the site sent, or anything from the address (threat 30).
+* **Older failures** (decision 186). One stored as `http_status` is sorted by when it failed: before its job's last try it becomes `refused`, and on the last try `unreachable`. An old refusal and an old missing page both become `refused`, so the `refused` words must be true of both. An older `timeout` gets none.
+* **A value the page doesn't know is read as none.** The page then shows today's words and "Try again", and the database still decides.
+
+### 2. Home and search: the row
+
+The same for every value:
+
+* **Title.** As built: the item's title, or for a link with none, its address without `https://`, in `foreground`.
+* **Metadata line.** `meta`, `muted`, with the row's " · " wrap rule. Three parts:
+  1. The kind icon, then the site for a link or the kind word ("Image", "Note") otherwise, as on a ready row.
+  2. "Saved " and the time: Saved just now / Saved 1 minute ago / Saved 2 hours ago / Saved yesterday / Saved 3 days ago / Saved 12 Nov / Saved 12 Nov 2025. Only the time words are inside the `time` element. If the time can't be written, the part is just "Saved".
+  3. A 16px info icon, a 6px gap, then **Page couldn't be read**, **Image couldn't be read** or **Note couldn't be read**, in `muted` at weight 400. When this part wraps, the icon is top-aligned with its first line.
+* **Unchanged:** the right side, the search reason line, hover, press and focus.
+* No `danger`, no error icon and no button.
+
+| Variant | Metadata line | Verdict |
+|---|---|---|
+| A | example.com · Saved 2 hours ago · Page couldn't be read | **Taken.** It looks like any saved link, says "Saved" in words, and keeps the site. It follows the "Not analyzed" pattern: the normal line, then a quiet note at the end |
+| B | Link saved · Page couldn't be read · 2 hours ago | Not taken. It drops the site, as a pending row does |
+| C | example.com · 2 hours ago · Page couldn't be read | Not taken. Home wouldn't say in words that the link is saved |
+
+### 3. The item page
+
+The status block stays where it is, 20px below the header. What shows follows this order:
+
+1. An item that can't be shown (USE-136) shows that state instead, as built.
+2. An item marked "don't analyze" never gets "Try again", as built.
+3. `refused`, `gone`, `unsupported`, `not_allowed` and `missing` (the final values) get their reason and no "Try again". They get no paused sentence either, even with "Don't analyze new items" on.
+4. `unreachable` and none get "Try again", or the paused sentence (USE-54) while that setting is on.
+
+| Part | Spec |
+|---|---|
+| Status line | A 16px info icon, a 6px gap, then the words in `label` at weight 500. Words and icon are both `foreground`, and the icon is top-aligned with the first line. The words, for every value: **Page couldn't be read**, **Image couldn't be read** or **Note couldn't be read** |
+| Paragraph | 8px below, `body-sm`, `muted`. Up to three sentences, below |
+| After the paragraph | `unreachable` and none: "Try again" as built (USE-33), with the image allowance line (USE-166) and the paused sentence (USE-54) as built. The final values, and an item marked "don't analyze": nothing |
+
+**The paragraph** is sentence 1 by kind and value, then sentence 2 by kind and tags (unchanged from USE-21 and USE-50), then "Trying again won't help." for the five final values only.
+
+| Kind | Value | Sentence 1 |
+|---|---|---|
+| Link | `refused` | The link is saved, but the site didn't give Tuckaway the page. |
+| Link | `gone` | The link is saved, but the site says the page doesn't exist. |
+| Link | `unsupported` | The link is saved, but it leads to something Tuckaway can't read, such as a PDF. |
+| Link | `not_allowed` | The link is saved, but for safety Tuckaway doesn't open addresses like this one. |
+| Link | `missing` | The link is saved without an address, so there is nothing to read. |
+| Link | `unreachable` | The link is saved, but the page couldn't be reached. The site may have been down or busy. |
+| Link | none | The link is saved, but the page couldn't be read. *(unchanged)* |
+| Image | `unsupported` | The image is saved, but it's too large or in a format Tuckaway can't read. |
+| Image | `missing` | The image's file is missing or damaged, so there is nothing to read. |
+| Image | none | The image is saved, but it couldn't be read. *(unchanged)* |
+| Note | `missing` | The note is saved, but it's empty, so there is nothing to read. |
+| Note | none | The note is saved, but it couldn't be read. *(unchanged)* |
+
+| Kind | Sentence 2, no tags to show | Sentence 2, tags to show |
+|---|---|---|
+| Link | There is no summary, tags or page text. | There is no summary or page text. |
+| Image | There is no summary, tags or text from it. | There is no summary or text from it. |
+| Note | There is no summary or tags. | There is no summary. |
+
+A value a kind has no sentence 1 for, which the database never writes for it, takes that kind's sentence 1 for none (see [Built in USE-207](#built-in-use-207) for the rest).
+
+* **`refused`** is true of a refusal and of a page that doesn't exist, which older failures can't tell apart. It is also true of an answer that isn't a refusal (such as 400 or 418), too many redirects, a broken redirect and a failed secure connection (TLS). Never write "refused" or "blocked".
+* **`unreachable`** is true of no answer, a busy site (429, 503), a name that doesn't resolve and a failed connection. It always comes after the automatic tries, but the words don't count them.
+* **`missing` for an image** is the one sentence 1 that doesn't say "saved": its file may be gone or may not open, and the words must stay true. Its row still says "Saved {time}", which is when it was saved. A link or note whose saved value won't open shows the "can't be shown" state instead (rule 1 above).
+* **none** keeps today's words. It holds a failure on Tuckaway's side, or an older `timeout`, which could have been the page's own time limit. Today's words are true of both, and "Try again" is offered.
+
+**Answers to "Try again".** A press can still be answered that trying again won't help (a race, or a page left open from before), or that the limit is reached. The words are as built; two lines are restyled so that nothing about the item itself is red:
+
+| Answer | What shows |
+|---|---|
+| `not_retryable` | The line takes the button's place and gets focus, as built, with a 16px info icon and `body-sm` text in `muted`: "This can't be read, and trying again won't help. What you saved is still here." |
+| `retry_limit` | The line sits 8px below the button, as built, with a 16px pause-circle in `pending` and `label` text in `foreground`, the Limits style for a wait with a known end: "This has been tried as often as allowed for now. Try again in 24 hours." |
+| No answer, signed out | Unchanged, in `danger`. These are failures of the press, not of the item |
+
+### 4. The states asked for
+
+1. **The site refused, or the page doesn't exist** (`refused`, `gone`; `unsupported`, `not_allowed` and `missing` work the same way). The row is as in section 2. The item page gives the reason, ending "Trying again won't help.". There is no button.
+2. **Worth trying again** (`unreachable`). The paragraph says the page couldn't be reached and that the site may have been down or busy. "Try again" shows.
+3. **Failed before this change.** These items get no words of their own: each takes its value from what was stored and reads like a new failure, so all of them read as saved.
+   * An `http_status` failure that stopped before its last try is `refused`, with no button. The owner's two links from 20 December will most likely show "The link is saved, but the site didn't give Tuckaway the page."
+   * One that ended on its last try is `unreachable`, with "Try again".
+   * An older `timeout` gets none, with "Try again".
+4. **Waiting for an automatic try: no change.** While an item is pending, the system can't tell a first read from an automatic retry. The row keeps "Reading this page…" and the page keeps "The summary and tags will show here when it's done. That can take a few minutes."
+   * **How long the tries really take.** A new save gets 5 tries. The waits add up to about 40 minutes: about 30 seconds, then 2, 8 and 32 minutes. Each try also waits for the next run of the 15-minute backstop, unless another save starts one. So a site that doesn't answer keeps its link reading for about 40 minutes to 2 hours, and for 1.5 to 2 hours when nothing else is saved (README health check 8). A press of "Try again" or "Analyze this" gets 3 tries.
+   * **The designer's call:** keep "That can take a few minutes" here. It is true for nearly every save, and USE-172 owns the reading state. Suggested to USE-172 for links: "That usually takes a few minutes, but can take up to 2 hours if the site doesn't answer."
+
+**The share result screen** doesn't change. Its "Saved" state shows the row as the save's reply gives it, "Reading this page…" or ready with "Not analyzed", and reading starts only after the save, so it never shows a page that couldn't be read.
+
+### 5. Screen readers and focus
+
+| Where | What is heard |
+|---|---|
+| Row | The link's name is unchanged: "Link: " and the title. Then the metadata in order: the site, "Saved 2 hours ago", "Page couldn't be read". The info icon is hidden from screen readers. Nothing is announced |
+| Status block | "Page couldn't be read", then the paragraph, in page order |
+| "Check now", "Try again" or "Analyze this" turns the page into a failed item that has "Try again" | Announced politely: "Page couldn't be read" (or "Image …", "Note …"). Focus goes to "Try again", as built |
+| The same, with no "Try again" (a final value, or an item marked "don't analyze") | Focus goes to the status line and paragraph. Both sit in one `div` with `tabindex="-1"` and no visible outline, so they are read once. Nothing goes in the status region, so nothing is read twice. For an item marked "don't analyze", this replaces the move to the title (USE-33), so the reason is heard |
+| `not_retryable` | Focus goes to its line, as built |
+| `retry_limit` | Read through the alert region, as built |
+
+* The tab order is unchanged. "Try again" is in it only when it shows. Nothing is announced when the page opens.
+* An announcement never holds anything saved, a value's name or anything from the site.
+
+### 6. The import page's count
+
+The Reading block counts images that were saved but couldn't be read. That count follows the row rule. "Couldn't import" stays exactly as built, because those files were never saved.
+
+| Part | Before | Now |
+|---|---|---|
+| Label | Couldn't read | **Not read** |
+| Number | `danger` above zero | `foreground`, as "Read" is |
+| Icon | 16px error icon above zero | 16px info icon in `muted`, after the number, above zero. No icon at zero |
+
+The order is unchanged: Read, Waiting, Not read. The label doesn't change with the number. While any image waits, the line under the counts is unchanged. Once none wait:
+
+| Not read | Line |
+|---|---|
+| 0 | As built: "All 388 are read.", or "The 1 image is read." |
+| 1 | Reading is done. The 1 image not read is saved in your list; open it to see why. |
+| 2 or more | Reading is done. The 3 not read are saved in your list; open one to see why. |
+
+* Numbers are written as on screen (1,000). Each image's row says it couldn't be read, and its page gives the reason, where it is known, and "Try again" where one could work.
+* The line is announced once, in the polite status region, with the same text as on screen, as "All 388 are read." is. The count itself is never announced; moving to it reads "Not read, 3". Nothing goes in the alert region.
+
+### 7. Phone, 320px, 200% text, desktop and dark
+
+* **412px.** The row's metadata takes two lines: the site and "Saved …", then "Page couldn't be read". On the item page the status block and "Open link" fit in the first screen. On the import page the line under the counts takes two lines.
+* **320px and 360px, default text.** With a long site name the metadata takes three lines, one part per line, each part whole.
+* **320px, 200% text.** Nothing scrolls sideways. The site is truncated, as today. "Saved 2 hours ago" and "Page couldn't be read" each wrap inside their own part, with the info icon 16px and top-aligned with the first line; the thumbnail stays 56px and the row grows. On the item page the heading wraps to as many lines as it needs, the status line wraps with its icon on the first line, and "Try again" grows with its label. On the import page the line under the counts wraps to four lines.
+* **Desktop.** From 768px wide, the 640px column, as today.
+* **Dark.** Tokens only.
+
+### 8. Accessibility
+
+* **Contrast**, light then dark: the row's metadata, `muted`, 5.6 and 6.9 (5.1 and 5.5 on the `sunken` hover fill); the status line, `foreground`, 16.0 and 14.8; the paragraph, `muted`, 5.6 and 6.9; the limit line's `pending` icon, 6.7 and 9.3.
+* **Targets.** No new controls. "Try again" stays 48px tall. The row stays at least 64px tall, and all of it is the link.
+* **Not by colour alone.** The state is said in words with the info icon, and no longer uses colour at all.
+* **Focus.** As in section 5. Every control keeps the visible 2px `accent` ring.
+
+### 9. Do not approximate
+
+* No `danger` and no error icon on the row, or in the status block of an item whose reading failed. The only red that can appear on its page is a failed press (no answer, signed out).
+* The row keeps the site and says "Saved {time}".
+* The status words start with the thing ("Page", "Image", "Note"), never with "Couldn't", because that is how the app's error messages start.
+* The `refused` words stay "didn't give Tuckaway the page". Never "refused" or "blocked", which an old missing page would make untrue.
+* "Try again" shows only for `unreachable` and none. It is never shown disabled. The paused sentence never takes its place for a final value.
+* none keeps today's paragraph word for word.
+* The import page's line is exactly as in section 6, with its pointer: "open it to see why" for one image, "open one to see why" for more.
+* Every word is fixed: no status number, no words from the site, nothing from the address. A title the sharing app sent (USE-209) is the item's title only.
+
+### Built in USE-207
+
+Built to the sections above, with the words word for word. Where the build settles something:
+
+* **The page reads the value leniently.** A value it doesn't know, or none at all from a server before USE-207, is read as none, and the reply is never turned away for it: the deploy is push first, so a later value must not stop the page.
+* **The status line and paragraph are one focus target** even when "Try again" shows; it takes focus only when the button is not there.
+* **A value a kind has no sentence 1 for** (a link's value on an image or a note, which the database never writes) keeps that kind's sentence 1 for none, but, like every final value, ends "Trying again won't help." and has no "Try again": `retry_item` refuses the value whatever the kind, so a button would only ever be refused.
+* **"Saved" and the time on the row** lower only "Just now" and "Yesterday" to "just now" and "yesterday"; a date stays as written ("Saved 12 Nov").
+
+### Decisions (USE-207)
+
+* **The designer's, which the owner may change:** variant A for the row, with "Saved {time}"; the words; the info icon; the retry-limit line in the Limits style; one focus rule for a failed item without "Try again"; keeping "That can take a few minutes"; "Not read" on the import page.
+* **Agreed with the architect, and fixed as final by the team lead:** the seven values (six and none); rows without a value; older `http_status` items sorted by when they failed; no waiting state.
+* **For USE-209** (the title a sharing app sends): no word here changes with a title, and none refers to one, so every state reads right with the shared title and without it. With one, the row's title and the page's heading are that title, shown as plain text like every title; it never goes into the status words, the paragraph or an announcement, and the link block still shows the address. Recommended to that issue: the shared title brings no "You edited the title." line (USE-50); a line saying where the title came from belongs in the header with the other quiet lines, not in the status block; while an item is read, its shared title is muted like any title of an item being read.
+* **For USE-172:** the reading times and the suggested sentence in section 4.
+
 ## Accessibility checks
 
 - Text contrast is at least 4.5 to 1 for every pair in the colour table, in both themes.
@@ -6436,7 +7010,7 @@ The create step stays as built: it opens only when both addresses and `TERMS_VER
 - Every control is at least 44px tall and wide. The smallest are the 44px text buttons and the close button. Text links inside a sentence, such as "Don't analyze new items" in the guide's AI note and "Settings" in a privacy line, are the one exception (WCAG 2.5.8 exempts inline links). Each is underlined, has the visible focus ring, and is the only control on its line.
 - At 200% text size: fields, buttons and rows grow taller and thumbnails keep their size. "Try again" drops below the text when the row is narrower than 320px. Buttons never clip their label, and a field never clips the height of its text.
 - A list never shows a picture from a file that won't open and never falls back to a larger file. A thumbnail alone never turns a row into "This item can't be shown" (USE-115).
-- Screen readers: each row reads kind, title, status, then time. The countdown button announces only when it becomes available. Errors are announced when they appear.
+- Screen readers: each row reads kind, title, status, then time; a failed row reads its site, when it was saved, then its status, as a not-analyzed row does (USE-207). The countdown button announces only when it becomes available. Errors are announced when they appear.
 - Deleting an account asks for a new code from the person's email, says what goes and when before it asks, offers the export first, and says in every failure that nothing was deleted (USE-105).
 - The disabled "Send a new code" label uses `muted`, not a lighter grey.
 - A field in error still shows focus: the `danger` border stays and the `accent` outline is added.
@@ -6463,6 +7037,7 @@ The create step stays as built: it opens only when both addresses and `TERMS_VER
 - The app never says a file was saved when it only handed it to the browser.
 - A control that a setting pauses is replaced by a sentence that names the setting and links to it. It is never shown disabled, and the sentence never promises what changing the setting would do.
 - A failure that another try can't fix is counted and explained apart from one that it can, and no try is offered for it.
+- An item that is saved but couldn't be read looks saved: no `danger`, no error icon, words that say it is saved and why it wasn't read, and a try only when one could work (USE-207).
 - When a finished step moves focus to its next action, past the lines that explain the step, its announcement carries what those lines count.
 - A message that is not a verdict on what was typed, such as the sign-in service being busy, never marks the field as wrong. Focus goes to the control to press next.
 - A wait longer than a few minutes is counted in minutes, not seconds.
@@ -6480,6 +7055,7 @@ The create step stays as built: it opens only when both addresses and `TERMS_VER
 - Something the app found rather than the owner, such as the address a link led to, says when and how it was found and never claims to be checked. A button that leaves the app for it names the host it opens, in words on the button, whenever two such buttons share a page.
 - A control that sends to an AI provider something the owner kept from it says so in words above it, before it is pressed. Every refusal starts "Not started.", so the owner knows nothing was sent.
 - A third-party check that most people never see takes no space and says nothing until it is needed. When it shows, it sits just before the one button it gates, is named in our words ("Security check"), and never disables that button (USE-103).
+- An invitation to do something outside the app says, before each of its links, what that step takes and who will see what (USE-174). Its steps come in order, each with its own link. Only the last step's link and "No thanks" end it, for good on every device, and after the last link every step stays on screen until home is next loaded.
 
 ## Stitch drift
 
@@ -6491,7 +7067,7 @@ Differences between the renders and this specification. Build to the specificati
 - The email placeholder and the disabled "Send a new code" label render lighter than `muted`.
 - The add sheet renders with empty space under the Save button; the sheet fits its content.
 - The add sheet's dimmed background shows an invented list with thumbnails on the left. Ignore it.
-- "Item - Link, failed" draws the status in a brighter red than `danger`, and its paragraph reads "The link and your note are saved."; the text is in the copy table.
+- "Item - Link, failed" draws the status in a brighter red than `danger`, and its paragraph reads "The link and your note are saved."; the text is in the copy table. Since USE-207 the failed status is not red at all: `foreground`, with an info icon.
 - "Item - Image, ready" shows the picture box wider than the picture with `sunken` at the sides; the box takes the picture's shape, so bands show only when the 70% height limit applies.
 - On the item screens hairlines render grey-green; they are `border`.
 - "Item - Link, failed" shows the "Try again" button, which belongs to the retry issue. In USE-21 the block ends after the paragraph.
@@ -6550,6 +7126,11 @@ Differences between the renders and this specification. Build to the specificati
   - "Item - Link, ready, edited" and "Item - Link, not analyzed, your title and tags" draw no hairline between "Edit title and tags" and the link block, as the USE-21 renders draw none under the header. Blocks after the header are separated by hairlines (USE-21 Layout).
   - "Item - Edit at the end of the page (variant, not taken)": build nothing from it.
 - "Sign in - Email, security check showing" (USE-103), checked by eye. It was made as a variant of "Sign in - Email" and keeps that render's older helper ("8-digit") and padlock line; the words in their sections are the text. The grey box stands in for Cloudflare's frame, which is Cloudflare's own look and size (65px tall, the column's width). The email field is drawn empty; in this state it holds the typed address.
+- The USE-174 renders, all eleven checked by eye.
+  - **Only "Home - Play test invitation, two links, after Become a tester" has the final words.** Its step 1 still has the wording from before USE-204. The built step 1 is the approved USE-204 text. The other two-step renders say "it needs testers who stay in the test for 14 days", "You need a Google account, and whoever runs this Tuckaway can see that account's name and email address" and "Then become a tester and install Tuckaway from Google Play.". The one-link renders' line 2 ends "You'll only be asked once.". The words table in [Play test invitation (USE-174)](#play-test-invitation-use-174) is the text.
+  - "…, two links, after Become a tester" draws curly quotes around "Become a tester" in the hint. The table's straight ones are the text, as in the app's other copy.
+  - The background renders `#FCF9F4`, and "Reading this page…" renders red-brown, as on every home render.
+  - "Home - Play test invitation at the end of the list (variant, not taken)" shows the floating Save button over the invitation's words. That is one reason the variant was not taken. Build nothing from it.
 
 ## Directions considered
 
@@ -6575,5 +7156,6 @@ Three looks were shown on the same home screen before Quiet Paper was taken.
 - Analyzing many items at once.
 - On an item: editing the note, summary, read text or link (the title and tags are designed in USE-50), a "use the original" for a corrected title or tags, marking an item "don't analyze" after saving, sharing, tags as filters, a list of tags, tagging many items at once, and the page updating by itself when an item becomes ready.
 - Search filters, dates, history and suggestions.
+- A way back to the Play test invitation once it's closed or followed, keeping it out of the Play app, and any invitation on iPhone (USE-174).
 - The offline state and live updates when an item becomes ready.
 - Desktop renders other than "Export - Ready, one part, desktop", and dark renders other than "Item - Delete confirm, pending, dark" and "Export - Building part 2 of 5, dark". Both are specified in words above. Home is built for both and has been looked at in a browser; neither has a Stitch render to compare with.

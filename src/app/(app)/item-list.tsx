@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 
 import { Button, TEXT_LINK } from "@/components/button";
 import { ErrorIcon } from "@/components/icons";
+import type { PlayTestLinks } from "@/lib/android/play-test";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { estimateDays, pausedNow } from "@/lib/budget/notice";
 import type { BudgetStatus } from "@/lib/budget/status";
@@ -13,7 +14,7 @@ import type { AiNoteFacts } from "@/lib/guide/ai-note";
 import type { DataBudget } from "@/lib/limits/data-budget";
 import { fetchAgain, fetchMore, type LoadedPage } from "@/lib/items/client";
 import { appendPage, listFor, rowsOf, setMore, startList, withFirstPage, type ListState } from "@/lib/items/list-state";
-import { clearDeletedNotice, deletedNoticeFor, newToHome, noteDrawn, openedItem, seenBefore, seenFor, watchSeen } from "@/lib/items/opened";
+import { clearDeletedNotice, deletedNoticeFor, newToHome, noteDrawn, noteHomeRead, openedToKeep, seenBefore, seenFor, watchSeen, type SeenRow } from "@/lib/items/opened";
 import type { ItemsPage, ListItem } from "@/lib/items/summary";
 import { itemDataText } from "@/lib/limits/slow-down";
 import { addedFor } from "@/lib/save/state";
@@ -24,6 +25,8 @@ import { PausedNotice, ReadingPaused } from "./budget-notice";
 import { ImportRow } from "./import-row";
 import { DeletedLine, ItemRow, RETURN_FOCUS_FALLBACK, SectionLabel, useClearDeletedOnLeave, useReturnFocus, useSeen } from "./item-row";
 import { ListSkeleton } from "./list-skeleton";
+import { PlayTestInvitation } from "./play-test-invitation";
+import { ReviewNotice } from "./review-notice";
 import { useSave } from "./save-provider";
 import { SearchArea } from "./search";
 import { SlowDownLine } from "./slow-down-line";
@@ -116,7 +119,7 @@ const UNKNOWN_GUIDE: AiNoteFacts = { skipAi: null, searchSendsQueries: false, pr
  * empty, for a new account and after the last item is deleted alike. Nothing
  * is stored to know whether it was seen.
  */
-function EmptyState({ owner, guide }: { owner: string; guide: AiNoteFacts }) {
+function EmptyState({ owner, guide, reviewAccount = false }: { owner: string; guide: AiNoteFacts; reviewAccount?: boolean }) {
   // The same test DeletedLine draws its line by, on the server and in the browser.
   const deleted = useSyncExternalStore(
     watchSeen,
@@ -127,8 +130,10 @@ function EmptyState({ owner, guide }: { owner: string; guide: AiNoteFacts }) {
     <>
       {/* When the last item was just deleted. */}
       <DeletedLine owner={owner} className="px-6 pt-6 md:px-0" />
-      {/* 40px below the top bar, or 24px below "Item deleted.". The bottom space keeps the floating Save button off the last button. */}
-      <section className={`px-6 pb-24 md:px-0 md:pb-10 ${deleted ? "pt-6" : "pt-10"}`}>
+      {/* The shared review account's notice (USE-110), as on a list: 24px below the top bar, or 16px below "Item deleted.". */}
+      {reviewAccount ? <ReviewNotice className={`px-6 md:px-0 ${deleted ? "pt-4" : "pt-6"}`} /> : null}
+      {/* 40px below the top bar, or 24px below "Item deleted." or the review notice. The bottom space keeps the floating Save button off the last button. */}
+      <section className={`px-6 pb-24 md:px-0 md:pb-10 ${deleted || reviewAccount ? "pt-6" : "pt-10"}`}>
         {/* Focused, without an outline, when the last row was deleted and nothing else is left to focus. */}
         <h2 {...{ [RETURN_FOCUS_FALLBACK]: "" }} tabIndex={-1} className="font-serif text-heading font-medium outline-none">
           Save your first item
@@ -152,6 +157,10 @@ type ItemListProps = {
   dataBudget?: DataBudget | null;
   /** What the guide's AI note rests on (USE-107), as the server knew it when home was drawn. */
   guide?: AiNoteFacts;
+  /** The links of the invitation to the Play test (USE-174), when the server drew it. Never on the guide. */
+  playTest?: PlayTestLinks | null;
+  /** Whether this is the shared review account (USE-110): its notice comes first, on the list and on the guide. */
+  reviewAccount?: boolean;
   /** For tests: the search to start from. In the app a search always starts empty. */
   search?: SearchState;
 };
@@ -179,14 +188,16 @@ export function ItemList(props: ItemListProps) {
  * itself kept, with its whole document, asks too. With no answer, or a
  * refusal, home stays as it is. `onPage` is handed the rows saved in this
  * visit as they were when home asked: the server had those that it had
- * stored by then.
+ * stored by then. And what the item page had seen by then, which the answer
+ * is newer than, and the item the person opened, when this is the Back from
+ * it (USE-161).
  */
 function useFirstPageAgain(
   owner: string,
   serverNow: number,
   held: ListState,
   added: readonly ListItem[],
-  onPage: (page: LoadedPage, saved: readonly ListItem[]) => void,
+  onPage: (page: LoadedPage, saved: readonly ListItem[], seen: ReadonlyMap<string, SeenRow>, opened: string | null) => void,
 ): boolean {
   const { dispatch } = useSave();
   const [asking, setAsking] = useState(false);
@@ -200,21 +211,34 @@ function useFirstPageAgain(
     async function ask() {
       setAsking(true);
       const saved = latest.current.added;
+      // The answer is newer than what the item page has seen so far, but not
+      // always than what it sees from now on, such as the reply to a
+      // correction saved as Back was pressed (USE-161).
+      const seen = seenFor(owner);
+      // The item the person opened, when this is the Back from it. Read as
+      // home asks: under StrictMode it asks twice, and drops the first answer.
+      const opened = openedToKeep();
       // Once home is left, no further page is read.
       const read = async (input: string, init: RequestInit) => (current ? fetch(input, init) : Promise.reject(new Error("home was left")));
       const page = await fetchAgain(read, owner, latest.current.held);
+      // Taken or not, this was the answer to the Back from the item: a later
+      // Back, as from another page, keeps its row no longer.
+      if (opened) noteHomeRead(opened.shown);
       // Home was left meanwhile, or a newer page came: the next showing asks again.
       if (!current) return;
       setAsking(false);
       if (page === "account_changed") dispatch({ type: "account_changed" });
-      else if (page !== null && typeof page === "object" && "items" in page) latest.current.onPage(page, saved);
+      else if (page !== null && typeof page === "object" && "items" in page) latest.current.onPage(page, saved, seen, opened?.id ?? null);
     }
     const onPageShow = (event: PageTransitionEvent) => {
       if (event.persisted) void ask();
     };
 
-    if (newToHome(owner, serverNow)) noteDrawn(owner, serverNow);
-    else void ask();
+    if (newToHome(owner, serverNow)) {
+      noteDrawn(owner, serverNow);
+      // Home was read for a link: a later Back keeps the opened row no longer (USE-161).
+      noteHomeRead();
+    } else void ask();
     window.addEventListener("pageshow", onPageShow);
     return () => {
       current = false;
@@ -242,7 +266,18 @@ function aroundFrom(page: LoadedPage, owner: string, known: Around | null): Arou
 }
 
 /** What was saved in this visit and the server has not sent yet, then what it sent, newest first. */
-function LoadedList({ owner, initial, serverNow, importBacklog: firstBacklog, budget: firstBudget, dataBudget: firstDataBudget, guide = UNKNOWN_GUIDE, search }: ItemListProps) {
+function LoadedList({
+  owner,
+  initial,
+  serverNow,
+  importBacklog: firstBacklog,
+  budget: firstBudget,
+  dataBudget: firstDataBudget,
+  guide = UNKNOWN_GUIDE,
+  playTest = null,
+  reviewAccount = false,
+  search,
+}: ItemListProps) {
   const { dispatch } = useSave();
   const added = useAdded(owner);
   const { now, timeZone } = useClock(serverNow);
@@ -259,6 +294,9 @@ function LoadedList({ owner, initial, serverNow, importBacklog: firstBacklog, bu
   const items = useSeen(owner, loaded, older);
   useReturnFocus(owner, loaded);
   useClearDeletedOnLeave();
+  // The invitation to the Play test (USE-174) keeps the links home was first
+  // drawn with: home's data read again mid-visit does not take it away.
+  const [invitationLinks] = useState(playTest);
   // "Show more" keeps the budget up to date too: its reply carries it while a
   // row waits, and the image allowance always (USE-166).
   const [heldAround, setAround] = useState(() => aroundFrom(first, owner, null));
@@ -269,12 +307,13 @@ function LoadedList({ owner, initial, serverNow, importBacklog: firstBacklog, bu
 
   /**
    * A newer first page has come: home shows what is saved now (USE-154).
-   * After Back, the row the person opened stays, and `saved` are the rows
-   * saved in this visit as they were when home asked.
+   * After Back, `saved` are the rows saved in this visit and `seen` what the
+   * item page had seen, as they were when home asked, and the row of
+   * `opened`, the item the person comes back from, stays (USE-161).
    */
-  function takeFirstPage(page: LoadedPage, by: "back" | "link", saved: readonly ListItem[] = added) {
-    setOlder((before) => seenBefore(before, seenFor(owner), page.items));
-    setHeld((before) => withFirstPage(before, owner, page, by, saved, by === "back" ? openedItem() : null));
+  function takeFirstPage(page: LoadedPage, by: "back" | "link", saved: readonly ListItem[] = added, seen = seenFor(owner), opened: string | null = null) {
+    setOlder((before) => seenBefore(before, seen, page.items));
+    setHeld((before) => withFirstPage(before, owner, page, by, saved, opened));
     setAround((before) => aroundFrom(page, owner, before));
   }
   // With home drawn again by the server, as for a link to home.
@@ -284,7 +323,7 @@ function LoadedList({ owner, initial, serverNow, importBacklog: firstBacklog, bu
     takeFirstPage(first, "link");
   }
   // Or in answer to this, when home is shown again.
-  const asking = useFirstPageAgain(owner, serverNow, list, added, (page, saved) => takeFirstPage(page, "back", saved));
+  const asking = useFirstPageAgain(owner, serverNow, list, added, (page, saved, seen, opened) => takeFirstPage(page, "back", saved, seen, opened));
   // The user's own pause and "off" only while something waits: with nothing
   // pending there is nothing paused to explain. AI credit that has run out,
   // and the whole app's pause (USE-100), are shown to every signed-in user,
@@ -331,7 +370,7 @@ function LoadedList({ owner, initial, serverNow, importBacklog: firstBacklog, bu
   // images still waiting to be read are not nothing: they have their row.
   // Home shown again does not show the guide before the server has
   // answered, unless the last item was deleted in this visit.
-  if (items.length === 0 && !importBacklog) return asking && loaded.length === 0 ? <ListSkeleton /> : <EmptyState owner={owner} guide={guide} />;
+  if (items.length === 0 && !importBacklog) return asking && loaded.length === 0 ? <ListSkeleton /> : <EmptyState owner={owner} guide={guide} reviewAccount={reviewAccount} />;
 
   // The spacing of the design: 16px under the search box, 20px above
   // "Recent". The image allowance's notice comes first, because it explains
@@ -344,9 +383,14 @@ function LoadedList({ owner, initial, serverNow, importBacklog: firstBacklog, bu
     dataBudget && imagesPaused ? (
       <AllowanceNotice dataBudget={dataBudget} now={now} inBrowser={timeZone === undefined} className={aiNotice ? "mt-4 px-4 md:px-3" : "mt-4 mb-5 px-4 md:px-3"} />
     ) : null;
+  // The shared review account's notice (USE-110) comes before both: it
+  // never changes during a visit, so the notices that come and go sit below
+  // it, and it stays while a search is typed.
+  const reviewNotice = reviewAccount ? <ReviewNotice className={allowanceNotice || aiNotice ? "mt-4 px-4 md:px-3" : "mt-4 mb-5 px-4 md:px-3"} /> : null;
   const notice =
-    allowanceNotice || aiNotice ? (
+    reviewNotice || allowanceNotice || aiNotice ? (
       <>
+        {reviewNotice}
         {allowanceNotice}
         {aiNotice}
       </>
@@ -356,7 +400,15 @@ function LoadedList({ owner, initial, serverNow, importBacklog: firstBacklog, bu
     // Under "imports" every other row is still read, and keeps its spinner.
     <ReadingPaused value={paused !== null && !importsOnly}>
       <ImagesPaused value={imagesPaused}>
-        <SearchArea owner={owner} now={now} timeZone={timeZone} initial={search} notice={notice}>
+        <SearchArea
+          owner={owner}
+          now={now}
+          timeZone={timeZone}
+          initial={search}
+          notice={notice}
+          // After the notices, before "Recent" (USE-174).
+          invitation={invitationLinks ? <PlayTestInvitation owner={owner} links={invitationLinks} current={playTest} afterNotice={notice !== null} /> : null}
+        >
           {(searching) => (
             <RecentList
               list={list}

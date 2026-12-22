@@ -4,7 +4,7 @@ import { notFound, useRouter } from "next/navigation";
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from "react";
 
 import { Button, FOCUS, TEXT_LINK } from "@/components/button";
-import { ClockIcon, CloseIcon, ErrorIcon, ExternalLinkIcon, EyeOffIcon, ImageIcon, LinkIcon, NoteIcon, PauseCircleIcon, SpinnerIcon } from "@/components/icons";
+import { ClockIcon, CloseIcon, ErrorIcon, ExternalLinkIcon, EyeOffIcon, ImageIcon, InfoIcon, LinkIcon, NoteIcon, PauseCircleIcon, SpinnerIcon } from "@/components/icons";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { pausedNow } from "@/lib/budget/notice";
 import type { BudgetStatus } from "@/lib/budget/status";
@@ -26,6 +26,7 @@ import {
   UNREADABLE_PARAGRAPH,
 } from "@/lib/items/detail-view";
 import { noteDeleted, noteSeen, openedFromList } from "@/lib/items/opened";
+import { offersTryAgain } from "@/lib/items/read-failure";
 import { displayTitle, rowView, toListItem, UNREADABLE_TITLE, unreadableListItem, type ItemSource } from "@/lib/items/summary";
 import type { DataBudget } from "@/lib/limits/data-budget";
 import { allowanceTime, beforePressLine, itemImageLine, readingNotice, readingPausedSaid } from "@/lib/limits/data-budget-words";
@@ -160,10 +161,12 @@ type ItemScreenProps = {
   dataBudget?: DataBudget | null;
   /** When the page was read, for the notice's first render. */
   serverNow?: number;
+  /** Whether this deployment keeps backups (USE-47), for the delete confirmation. */
+  backups?: boolean;
 };
 
 /** One saved item, or the out-of-date notice in its place. */
-export function ItemScreen({ owner, initial, retryPaused = null, budget = null, dataBudget = null, serverNow = 0 }: ItemScreenProps) {
+export function ItemScreen({ owner, initial, retryPaused = null, budget = null, dataBudget = null, serverNow = 0, backups = false }: ItemScreenProps) {
   const { state, dispatch } = useSave();
   const router = useRouter();
   const [item, setItem] = useState(initial);
@@ -280,7 +283,7 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
         <UnreadableHeader ref={unreadableTitle} item={item} />
         {/* Where a status block would be. */}
         <p className="mt-5 text-body-sm text-muted">{UNREADABLE_PARAGRAPH[item.kind]}</p>
-        <DeleteItem item={item} owner={owner} onDeleted={leaveDeleted} onAccountChanged={onAccountChangedOnDelete} />
+        <DeleteItem item={item} owner={owner} onDeleted={leaveDeleted} onAccountChanged={onAccountChangedOnDelete} backups={backups} />
       </article>
     );
   }
@@ -336,7 +339,7 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
           say={say}
           settle={settle}
           moveFocus={moveFocus}
-          focus={focusTo?.target === "retry" ? focusTo : null}
+          focus={focusTo?.target === "retry" || focusTo?.target === "status" ? focusTo : null}
           allowance={allowance}
           serverNow={serverNow}
         />
@@ -378,13 +381,17 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
         </section>
       ) : null}
       {/* Last on the page, in every status. */}
-      <DeleteItem item={item} owner={owner} onDeleted={leaveDeleted} onAccountChanged={onAccountChangedOnDelete} />
+      <DeleteItem item={item} owner={owner} onDeleted={leaveDeleted} onAccountChanged={onAccountChangedOnDelete} backups={backups} />
     </article>
   );
 }
 
-/** Where focus goes when an answer removes the control that had it. */
-type FocusTarget = "title" | "check" | "retry";
+/**
+ * Where focus goes when an answer removes the control that had it. `status`:
+ * a failed item's status line and paragraph, when it has no "Try again"
+ * (USE-207).
+ */
+type FocusTarget = "title" | "check" | "retry" | "status";
 /** A request to take the focus: set when this part is where it should go. */
 type FocusRequest = { target: FocusTarget } | null;
 
@@ -498,13 +505,24 @@ function UnreadableHeader({ item, ref }: { item: ItemDetail; ref: Ref<HTMLHeadin
   );
 }
 
-/** `still`: reading is paused, so the clock stands still in place of the spinner (USE-100). */
-function StatusWords({ tone, still = false, children }: { tone: "pending" | "danger"; still?: boolean; children: string }) {
+/**
+ * `still`: reading is paused, so the clock stands still in place of the
+ * spinner (USE-100). `calm`: a failed item, which is saved, so its words are
+ * in the foreground with the info icon on their first line, never in
+ * `danger` (USE-207).
+ */
+function StatusWords({ tone, still = false, children }: { tone: "pending" | "calm"; still?: boolean; children: string }) {
+  if (tone === "calm") {
+    return (
+      <p className="flex items-start gap-1.5 text-label font-medium text-foreground">
+        <InfoIcon className="mt-0.5" />
+        <span>{children}</span>
+      </p>
+    );
+  }
   return (
-    <p className={`flex items-center gap-1.5 text-label font-medium ${tone === "danger" ? "text-danger" : "text-pending"}`}>
-      {tone === "danger" ? (
-        <ErrorIcon />
-      ) : still ? (
+    <p className="flex items-center gap-1.5 text-label font-medium text-pending">
+      {still ? (
         <ClockIcon />
       ) : (
         <>
@@ -577,15 +595,34 @@ const failedWords = (kind: ItemDetail["kind"]) => rowView({ kind, status: "faile
 const readingWords = (kind: ItemDetail["kind"]) => rowView({ kind, status: "pending", site: null }).status?.text ?? "";
 
 /**
+ * Whether a failed item shows "Try again", or the paused sentence in its
+ * place: never for an item marked "don't analyze", which is never read, and
+ * only when another try could work (USE-207). Only a hint: `retry_item`
+ * decides from the same stored value.
+ */
+const triesAgain = (item: Pick<ItemDetail, "skipAi" | "readFailure">) => !item.skipAi && offersTryAgain(item.readFailure);
+
+/**
+ * What the page says, and where focus goes, when an answer turns the page
+ * into a failed item (docs/DESIGN.md "A link whose page can't be read
+ * (USE-207)", section 7). With "Try again", the status words are said and
+ * focus goes to it. Without, nothing is said and focus goes to the status
+ * line and paragraph, so they are read once and the reason is heard.
+ */
+export function afterFailedFound(item: Pick<ItemDetail, "kind" | "skipAi" | "readFailure">): { say: string | null; focus: FocusTarget } {
+  return triesAgain(item) ? { say: failedWords(item.kind), focus: "retry" } : { say: null, focus: "status" };
+}
+
+/**
  * What the page says, and where focus goes, when "Analyze this" reads the
  * item again (USE-61): after an answer that it is no longer a ready item
  * marked "don't analyze", or after no usable answer. `focus` is null when the
- * item is still not analyzed: the button stays, and so does focus.
+ * item is still not analyzed: the button stays, and so does focus. `say` is
+ * null when nothing is said.
  */
-export function afterAnalyzeFound(item: Pick<ItemDetail, "kind" | "status" | "skipAi">): { say: string; focus: FocusTarget | null } {
+export function afterAnalyzeFound(item: Pick<ItemDetail, "kind" | "status" | "skipAi" | "readFailure">): { say: string | null; focus: FocusTarget | null } {
   if (item.status === "pending") return { say: readingWords(item.kind), focus: "check" };
-  // A failed item marked "don't analyze" has neither "Try again" nor the paused sentence.
-  if (item.status === "failed") return { say: failedWords(item.kind), focus: item.skipAi ? "title" : "retry" };
+  if (item.status === "failed") return afterFailedFound(item);
   if (item.skipAi) return { say: "Not analyzed", focus: null };
   return { say: "Ready", focus: "title" };
 }
@@ -595,10 +632,10 @@ export function afterAnalyzeFound(item: Pick<ItemDetail, "kind" | "status" | "sk
  * already read and asks for it again. That answer can, rarely, be another
  * status by then, and the words follow the status that came back.
  */
-export function afterRetryFound(item: Pick<ItemDetail, "kind" | "status">): { say: string; focus: FocusTarget } {
+export function afterRetryFound(item: Pick<ItemDetail, "kind" | "status" | "skipAi" | "readFailure">): { say: string | null; focus: FocusTarget } {
   if (item.status === "ready") return { say: "Ready", focus: "title" };
   if (item.status === "pending") return { say: readingWords(item.kind), focus: "check" };
-  return { say: failedWords(item.kind), focus: "retry" };
+  return afterFailedFound(item);
 }
 
 /**
@@ -646,10 +683,11 @@ function PendingBlock({ item, owner, onItem, say, settle, moveFocus, focus, budg
     if (pressed && result.status === "pending") say("Still reading");
     // Stopped by the setting while it waited (USE-54), or marked so elsewhere.
     if (pressed && result.status === "ready") say(result.skipAi ? "Not analyzed" : "Ready");
-    if (pressed && result.status === "failed") say(failedWords(result.kind));
+    const failed = result.status === "failed" ? afterFailedFound(result) : null;
+    if (pressed && failed?.say) say(failed.say);
     const hadFocus = pressed || document.activeElement === checkNow.current;
     if (hadFocus && result.status === "ready") moveFocus("title");
-    if (hadFocus && result.status === "failed") moveFocus("retry");
+    if (hadFocus && failed) moveFocus(failed.focus);
     onItem(result);
   }
 
@@ -731,19 +769,26 @@ function Paused({ sentence, refused, ref }: { sentence: string; refused: boolean
 const RETRY_NAME: Record<ItemDetail["kind"], string> = { link: " to read this page", image: " to read this image", note: " to read this note" };
 
 /**
- * A failed item says so, and says what is kept and what is missing. Never
- * why: the page is not told, and "Try again" promises nothing. Only the
- * answer to a press says that trying again cannot help, and only in fixed
- * words. An item marked "don't analyze" is never read, so it gets no button:
- * its "Not analyzed" paragraph further down says why.
+ * A failed item is saved, and says so calmly: why it wasn't read, in fixed
+ * words for the stored value only (USE-207), and what is missing. "Try
+ * again" shows only when another try could work; a reason it can't change
+ * ends "Trying again won't help." with no button and no paused sentence. The
+ * answer to a press can still say that trying again can't help, for a race
+ * or a page left open from before. An item marked "don't analyze" is never
+ * read, so it gets no button: its "Not analyzed" paragraph further down says
+ * why. `focus` is for the block's button, or, `status`, for the status line
+ * and paragraph when there is none.
  */
 function FailedBlock({ item, owner, paused, onItem, say, settle, moveFocus, focus, allowance = null, serverNow = 0 }: PendingProps & { paused: boolean }) {
   const clock = usePauseClock(serverNow);
   const [phase, setPhase] = useState<"idle" | "starting" | "not_retryable" | "retry_limit" | "setting_on" | "failed" | "signed_out">("idle");
   const busy = useRef(false);
-  const tryAgain = useTakeFocus<HTMLButtonElement>(focus);
+  const buttonFocus = focus?.target === "retry" ? focus : null;
+  const tryAgain = useTakeFocus<HTMLButtonElement>(buttonFocus);
   // Where focus goes in place of "Try again" while it is paused.
-  const pausedBlock = useTakeFocus<HTMLDivElement>(focus);
+  const pausedBlock = useTakeFocus<HTMLDivElement>(buttonFocus);
+  // With no "Try again": the status line and the paragraph, read once.
+  const status = useTakeFocus<HTMLDivElement>(focus?.target === "status" ? focus : null);
   const cannot = useRef<HTMLDivElement>(null);
 
   // The button is gone: focus goes to the sentence that took its place, not to the top of the page.
@@ -777,7 +822,7 @@ function FailedBlock({ item, owner, paused, onItem, say, settle, moveFocus, focu
         return;
       }
       const found = afterRetryFound(fresh);
-      say(found.say);
+      if (found.say !== null) say(found.say);
       moveFocus(found.focus);
       // Failed again: this block stays, so its button must not stay on "Starting…".
       if (fresh.status === "failed") setPhase("idle");
@@ -791,11 +836,19 @@ function FailedBlock({ item, owner, paused, onItem, say, settle, moveFocus, focu
 
   return (
     <section className="mt-5">
-      <StatusWords tone="danger">{failedWords(item.kind)}</StatusWords>
-      <p className="mt-2 text-body-sm text-muted">{failedParagraph(item.kind, item.tags.length > 0)}</p>
-      {item.skipAi ? null : phase === "not_retryable" ? (
+      {/* One element, focusable from script only, so the two are read once when focus comes here. */}
+      <div ref={status} tabIndex={-1} className="outline-none">
+        <StatusWords tone="calm">{failedWords(item.kind)}</StatusWords>
+        <p className="mt-2 text-body-sm text-muted">{failedParagraph(item.kind, item.tags.length > 0, item.readFailure)}</p>
+      </div>
+      {/* Never shown disabled: a reason another try can't change has no button, and no paused sentence. */}
+      {!triesAgain(item) ? null : phase === "not_retryable" ? (
         <div ref={cannot} tabIndex={-1} className="mt-4 outline-none">
-          <ErrorLine>{CANNOT_RETRY}</ErrorLine>
+          {/* About the item, which is saved: calm, not an error (USE-207). */}
+          <p className="flex items-start gap-2 text-body-sm text-muted">
+            <InfoIcon className="mt-1" />
+            <span>{CANNOT_RETRY}</span>
+          </p>
         </div>
       ) : paused || phase === "setting_on" ? (
         <Paused ref={pausedBlock} sentence={RETRY_PAUSED} refused={phase === "setting_on"} />
@@ -815,7 +868,13 @@ function FailedBlock({ item, owner, paused, onItem, say, settle, moveFocus, focu
           </Button>
           {/* Always present, so a screen reader announces a problem when it appears. */}
           <div role="alert" className="mt-2 empty:hidden">
-            {phase === "retry_limit" ? <ErrorLine>This has been tried as often as allowed for now. Try again in 24 hours.</ErrorLine> : null}
+            {phase === "retry_limit" ? (
+              // A wait with a known end, as the Limits lines: the pause circle in `pending`, never red (USE-207).
+              <p className="flex items-start gap-2 text-label text-foreground">
+                <PauseCircleIcon className="mt-0.5 text-pending" />
+                <span>This has been tried as often as allowed for now. Try again in 24 hours.</span>
+              </p>
+            ) : null}
             {phase === "failed" ? <ErrorLine>Couldn&apos;t start. Check your connection and try again.</ErrorLine> : null}
             {phase === "signed_out" ? <SignedOut /> : null}
           </div>
@@ -881,11 +940,11 @@ function AnalyzeThis({ item, owner, paused, onItem, say, settle, moveFocus, allo
       }
       const found = afterAnalyzeFound(fresh);
       if (found.focus !== null) {
-        say(found.say);
+        if (found.say !== null) say(found.say);
         moveFocus(found.focus);
       } else {
         // Still not analyzed. After `changed` that is a race with the setting; after no answer, nothing started.
-        if (result === "changed") say(found.say);
+        if (result === "changed" && found.say !== null) say(found.say);
         setPhase(result === "failed" ? "failed" : "idle");
       }
       onItem(fresh);

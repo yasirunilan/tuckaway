@@ -226,8 +226,15 @@ describe("the import driver", () => {
 
 describe("the import driver at one of the account's limits (USE-102)", () => {
   const DAILY = { outcome: "daily_limit", limit: 50, resetsAt: "2026-12-10T00:00:00.000Z" } as const;
+  const CAP = { outcome: "import_cap", limit: 40, resetsAt: "2026-12-10T00:00:00.000Z" } as const;
 
-  it.each([DAILY, { outcome: "item_limit", limit: 500 } as const, { outcome: "storage_full", limitBytes: 26214400 } as const])("never tries $outcome again, stops sending, and keeps the rest to carry on", async (refusal) => {
+  it.each([
+    DAILY,
+    { outcome: "item_limit", limit: 500 } as const,
+    { outcome: "storage_full", limitBytes: 26214400 } as const,
+    // Another tab, another device or other saves used the cap first (USE-189).
+    CAP,
+  ])("never tries $outcome again, stops sending, and keeps the rest to carry on", async (refusal) => {
     const store = createImportStore(batchOf(6));
     // The third save is refused; the ones before it are saved.
     const h = harness((save) => (save.id === "item-2" ? refusal : { outcome: "saved", skipAi: false }));
@@ -254,6 +261,17 @@ describe("the import driver at one of the account's limits (USE-102)", () => {
     expect(store.get().phase).toBe("limited");
     expect(store.get().limit).toEqual(DAILY);
     expect(store.get().entries.map((entry) => entry.state)).toEqual(["saved", "saved", "held", "held", "held"]);
+  });
+
+  it("stops at the cap when it was planned there, with the day's room kept for the end's words (USE-189)", async () => {
+    const day = { perDay: 50, cap: 40, keptFits: true, fillsCap: false, resetsAt: CAP.resetsAt };
+    const store = createImportStore(newBatch(IMPORT, false, 0, batchOf(5).entries, false, { room: 3, stop: CAP }, day));
+    const h = harness();
+    createDriver(store, chosen(5), h.deps).start();
+    await drain(h, store, 40);
+    expect(h.saves.map((save) => save.id).sort()).toEqual(["item-0", "item-1", "item-2"]);
+    expect(store.get()).toMatchObject({ phase: "limited", limit: CAP, day });
+    expect(store.get().entries.map((entry) => entry.state)).toEqual(["saved", "saved", "saved", "held", "held"]);
   });
 });
 

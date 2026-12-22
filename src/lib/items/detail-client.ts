@@ -6,6 +6,7 @@ import { isCursorTime, isUuid } from "./cursor";
 import { showsCorrection, type Correction } from "./corrections";
 import type { ItemDetail } from "./detail";
 import { imageRoute, safeImageRoute } from "./image-url";
+import { toReadFailure } from "./read-failure";
 
 // What the item page asks for after it has loaded, from the browser. Every
 // request names the account the page was drawn for, and every reply is checked
@@ -85,6 +86,10 @@ export function toDetail(value: unknown): ItemDetail | null {
     // has a small copy (USE-115) is kept only when the reply says it plainly.
     image = { url: safeImageRoute(given.url, item.id), ...(typeof given.small === "boolean" ? { small: given.small } : {}) };
   }
+  // Never a reason to turn the reply away (USE-207): a value this page does
+  // not know, or none at all from a server before USE-207, shows the general
+  // words and Try again, and the database still decides whether a try is made.
+  const readFailure = toReadFailure(item.readFailure);
   if (item.unreadable === true) {
     // An item whose content can't be read (USE-136) keeps nothing of its
     // content, nor the token's label, whatever else the reply holds: the page
@@ -93,6 +98,7 @@ export function toDetail(value: unknown): ItemDetail | null {
       id: item.id,
       kind: item.kind as ItemDetail["kind"],
       status: item.status as ItemDetail["status"],
+      readFailure,
       createdAt: item.createdAt,
       skipAi: item.skipAi,
       title: null,
@@ -113,6 +119,7 @@ export function toDetail(value: unknown): ItemDetail | null {
     id: item.id,
     kind: item.kind as ItemDetail["kind"],
     status: item.status as ItemDetail["status"],
+    readFailure,
     createdAt: item.createdAt,
     skipAi: item.skipAi,
     title: item.title,

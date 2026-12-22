@@ -1,3 +1,5 @@
+import { randomInt } from "node:crypto";
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -16,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   headers: { value: new Headers() },
   checkCaller: vi.fn(),
   requireUser: vi.fn(),
+  reviewSignIn: vi.fn(),
   redirect: vi.fn((to: string): never => {
     throw new Error(`REDIRECT:${to}`);
   }),
@@ -26,6 +29,10 @@ vi.mock("next/headers", () => ({ headers: async () => mocks.headers.value }));
 vi.mock("./session", () => ({ requireUser: mocks.requireUser }));
 vi.mock("./caller", () => ({ checkCaller: mocks.checkCaller }));
 vi.mock("./sign-up-flow", () => ({ askSignUpState: mocks.signUpState }));
+// The review sign-in module holds the service key (USE-110); its own tests
+// are in review-sign-in.test.ts. Which sign-ins reach it is the real
+// review-code.ts, with made-up settings.
+vi.mock("./review-sign-in", () => ({ reviewSignIn: mocks.reviewSignIn }));
 vi.mock("@/lib/supabase/server", () => ({
   createClient: async () => ({
     auth: {
@@ -47,7 +54,8 @@ import { signInAgain, signOut, signOutEverywhere, verifyAppCode, verifyCode } fr
 import { CODE_FORMAT_MESSAGE, SIGN_IN_BUSY_MESSAGE, STOPPED_ACCOUNT_MESSAGE, WRONG_CODE_MESSAGE } from "./sign-in-state";
 import { NO_ROOM_AT_CODE_MESSAGE } from "./sign-up-state";
 
-const PAGE = { host: "tuckaway.example", origin: "https://tuckaway.example", "sec-fetch-site": "same-origin" };
+// As the deployed app receives a request from its own page: Vercel names the scheme (USE-182).
+const PAGE = { host: "tuckaway.example", "x-forwarded-proto": "https", origin: "https://tuckaway.example", "sec-fetch-site": "same-origin" };
 
 const EMAIL = "owner@example.test";
 const CODE = "1234567890";
@@ -284,6 +292,124 @@ describe("verifyCode", () => {
       mocks.assuranceLevel.mockResolvedValue({ data: null, error: { code: "unexpected_failure", status: 500 } });
       await expect(verify({ email: EMAIL, code: CODE, next: "/settings" })).rejects.toThrow("REDIRECT:/settings");
     });
+  });
+});
+
+// USE-110, threat 196: the review account's address with the review code
+// signs in to the review account, and nothing else changes. The settings are
+// made up for each test, and the code is never written down.
+describe("verifyCode with the review sign-in", () => {
+  const REVIEW = "review+tuck@example.test";
+  const CODE_SETTING = ["REVIEW", "ACCOUNT", "CODE"].join("_");
+  const HASH = ["made", "up", "hash"].join("-");
+  const ACCOUNT = "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d";
+  const verify = (fields: Record<string, string>) => verifyCode({}, form(fields));
+  let reviewCode: string;
+
+  beforeEach(() => {
+    reviewCode = Array.from({ length: 24 }, () => String(randomInt(10))).join("");
+    vi.stubEnv("REVIEW_ACCOUNT_EMAIL", REVIEW);
+    vi.stubEnv(CODE_SETTING, reviewCode);
+    mocks.signUpState.mockResolvedValue("open");
+    mocks.reviewSignIn.mockResolvedValue({ ok: true, tokenHash: HASH });
+    mocks.verifyOtp.mockResolvedValue({ data: { session: { access_token: "new-token" } }, error: null });
+    mocks.assuranceLevel.mockResolvedValue({ data: { currentLevel: "aal1", nextLevel: "aal1", currentAuthenticationMethods: [] }, error: null });
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  const reviewLines = (): string[] => logged.mock.calls.map((call: unknown[]) => String(call[0])).filter((line: string) => line.includes('"review_sign_in"'));
+
+  it("signs in to the review account with the pair: the module's one-time sign-in, exchanged on this request's cookies", async () => {
+    await expect(verify({ email: REVIEW, code: reviewCode, next: "/settings" })).rejects.toThrow("REDIRECT:/settings");
+    expect(mocks.reviewSignIn).toHaveBeenCalledExactlyOnceWith(REVIEW);
+    expect(mocks.verifyOtp).toHaveBeenCalledExactlyOnceWith({ token_hash: HASH, type: "recovery" });
+    expect(mocks.reviewSignIn.mock.invocationCallOrder[0]).toBeLessThan(mocks.verifyOtp.mock.invocationCallOrder[0]);
+    expect(reviewLines().map((line) => JSON.parse(line))).toEqual([{ source: "auth", event: "review_sign_in", outcome: "signed_in" }]);
+  });
+
+  it("takes the pair as typed into the page: capitals in the address, spaces in the code", async () => {
+    await expect(verify({ email: " Review+Tuck@Example.TEST ", code: `${reviewCode.slice(0, 12)} ${reviewCode.slice(12)}` })).rejects.toThrow("REDIRECT:/");
+    expect(mocks.reviewSignIn).toHaveBeenCalledExactlyOnceWith(REVIEW);
+  });
+
+  // The fixed code works for that one address only (Done when).
+  it("gives another address with the review code today's format message, and asks nothing", async () => {
+    for (const email of [EMAIL, "review@example.test", "review+tuck@example.test.evil.example"]) {
+      expect(await verify({ email, code: reviewCode })).toEqual({ error: CODE_FORMAT_MESSAGE });
+    }
+    expect(mocks.reviewSignIn).not.toHaveBeenCalled();
+    expect(mocks.verifyOtp).not.toHaveBeenCalled();
+  });
+
+  it("gives the review address with another 24 digits today's format message, and asks nothing", async () => {
+    const other = `${reviewCode.slice(0, 23)}${(Number(reviewCode[23]) + 1) % 10}`;
+    expect(await verify({ email: REVIEW, code: other })).toEqual({ error: CODE_FORMAT_MESSAGE });
+    expect(mocks.reviewSignIn).not.toHaveBeenCalled();
+    expect(mocks.verifyOtp).not.toHaveBeenCalled();
+  });
+
+  it("checks an emailed code for the review address as for anyone", async () => {
+    await expect(verify({ email: REVIEW, code: CODE })).rejects.toThrow("REDIRECT:/");
+    expect(mocks.verifyOtp).toHaveBeenCalledExactlyOnceWith({ email: REVIEW, token: CODE, type: "email" });
+    expect(mocks.reviewSignIn).not.toHaveBeenCalled();
+  });
+
+  // With the setting blank, this path does not exist (Done when).
+  it.each([
+    ["blank", ""],
+    ["unusable", "12345"],
+  ])("does not exist with the code's setting %s: the pair gets today's format message", async (_name, value) => {
+    vi.stubEnv(CODE_SETTING, value);
+    expect(await verify({ email: REVIEW, code: reviewCode })).toEqual({ error: CODE_FORMAT_MESSAGE });
+    expect(mocks.reviewSignIn).not.toHaveBeenCalled();
+    expect(mocks.verifyOtp).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    // The address isn't the one the database marks: as if the path were off.
+    ["not_review", { error: CODE_FORMAT_MESSAGE }],
+    ["stopped", { refusal: STOPPED_ACCOUNT_MESSAGE }],
+    // Over the review account's own limit: the sign-in rate limits apply to it.
+    ["over_limit", { notice: SIGN_IN_BUSY_MESSAGE }],
+    ["failed", { notice: SIGN_IN_BUSY_MESSAGE }],
+  ] as const)("answers %s from the module with one of today's replies, and exchanges nothing", async (outcome, reply) => {
+    mocks.reviewSignIn.mockResolvedValue({ ok: false, outcome });
+    expect(await verify({ email: REVIEW, code: reviewCode })).toEqual(reply);
+    expect(mocks.verifyOtp).not.toHaveBeenCalled();
+    expect(mocks.redirect).not.toHaveBeenCalled();
+    expect(reviewLines().map((line) => JSON.parse(line))).toEqual([{ source: "auth", event: "review_sign_in", outcome }]);
+  });
+
+  it.each([
+    ["banned since the database answered", { data: { session: null }, error: { status: 403, code: "user_banned", message: "User is banned" } }, { refusal: STOPPED_ACCOUNT_MESSAGE }, "stopped"],
+    ["turned away by the service's limit", { data: { session: null }, error: { status: 429, code: "over_request_rate_limit", message: "limit" } }, { notice: SIGN_IN_BUSY_MESSAGE }, "busy"],
+    ["refused", { data: { session: null }, error: { status: 403, code: "otp_expired", message: "Token has expired" } }, { notice: SIGN_IN_BUSY_MESSAGE }, "failed"],
+    ["answered with no session", { data: { session: null }, error: null }, { notice: SIGN_IN_BUSY_MESSAGE }, "failed"],
+  ])("when the exchange is %s, answers with one of today's replies", async (_name, answer, reply, outcome) => {
+    mocks.verifyOtp.mockResolvedValue(answer);
+    expect(await verify({ email: REVIEW, code: reviewCode })).toEqual(reply);
+    expect(mocks.redirect).not.toHaveBeenCalled();
+    expect(reviewLines().map((line) => JSON.parse(line).outcome)).toEqual([outcome]);
+  });
+
+  it("says sign-in is busy when the exchange throws", async () => {
+    mocks.verifyOtp.mockRejectedValue(new TypeError("fetch failed"));
+    expect(await verify({ email: REVIEW, code: reviewCode })).toEqual({ notice: SIGN_IN_BUSY_MESSAGE });
+  });
+
+  it("never logs the address, the code, the token or the account", async () => {
+    mocks.reviewSignIn.mockResolvedValueOnce({ ok: false, outcome: "failed", code: "PGRST301" });
+    await verify({ email: REVIEW, code: reviewCode });
+    mocks.verifyOtp.mockResolvedValueOnce({ data: { session: null }, error: { code: `${REVIEW} ${reviewCode} ${HASH} ${ACCOUNT}`, message: `${REVIEW} ${reviewCode}` } });
+    await verify({ email: REVIEW, code: reviewCode });
+    await expect(verify({ email: REVIEW, code: reviewCode })).rejects.toThrow("REDIRECT:/");
+    const output = JSON.stringify(logged.mock.calls);
+    expect(reviewLines()).toHaveLength(3);
+    expect(output).toContain("PGRST301");
+    for (const value of [REVIEW, reviewCode, HASH, ACCOUNT]) expect(output).not.toContain(value);
   });
 });
 
