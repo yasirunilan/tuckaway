@@ -65,6 +65,8 @@ describe("the backup's settings", () => {
     ["the database address alone missing", { BACKUP_DATABASE_URL: "" }, "database_url"],
     ["a database address that is not postgres", { BACKUP_DATABASE_URL: "https://example.com/postgres" }, "database_url"],
     ["a database address without a password", { BACKUP_DATABASE_URL: "postgresql://tuckaway_backup@db.example.com:5432/postgres" }, "database_url"],
+    ["a database user with postgres. in front of the role (USE-216)", { BACKUP_DATABASE_URL: DATABASE.replace("tuckaway_backup.", "postgres.tuckaway_backup.") }, "database_url"],
+    ["Supabase's own database user, copied unchanged (USE-216)", { BACKUP_DATABASE_URL: DATABASE.replace("tuckaway_backup.", "postgres.") }, "database_url"],
     ["this computer's database, on Vercel", { BACKUP_DATABASE_URL: `postgresql://tuckaway_backup:${PASSWORD}@127.0.0.1:54322/postgres`, VERCEL: "1" }, "database_url"],
     ["a certificate that is not PEM", { BACKUP_DATABASE_CA: "not a certificate" }, "database_ca"],
     ["a key id of the wrong form", { BACKUP_B2_KEY_ID: "short" }, "store_key_id"],
@@ -81,7 +83,7 @@ describe("the backup's settings", () => {
 
     expect(answer).toEqual({ status: "config_error", setting: code });
     const text = JSON.stringify(answer);
-    for (const value of [PASSWORD, KEY, KEY_ID, BUCKET, PING]) expect(text).not.toContain(value);
+    for (const value of [PASSWORD, KEY, KEY_ID, BUCKET, PING, "madeupref", "pooler.example.com"]) expect(text).not.toContain(value);
   });
 
   it("name the setting, and never its value, for an age private key in place of the public one", async () => {

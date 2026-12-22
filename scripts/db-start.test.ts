@@ -1,0 +1,333 @@
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+
+import { PROJECT_LABEL } from "./db-ports.mjs";
+import { BINDING_OPTION, networkName } from "./db-start.mjs";
+
+// `pnpm db:start` (USE-219), run as a developer runs it, in a process of its
+// own, in a made-up checkout whose PATH holds only stand-ins for docker,
+// supabase, lsof and ss. Each stand-in records its arguments and answers
+// only the exact calls a test lists, so a call nobody expected fails the
+// test. No test needs Docker or starts a stack.
+
+const SCRIPT = path.join(import.meta.dirname, "db-start.mjs");
+const PROJECT = "tuckaway-qa9";
+const NETWORK = "supabase_network_tuckaway-qa9";
+// Each test starts Node.js and a few shell scripts, which can take more than
+// vitest's 5 seconds on a busy computer.
+const SLOW = 30_000;
+
+// The stand-in, a shell script. It records its arguments, each followed by
+// \037, then answers from the first of its tool's numbered answers whose
+// arguments are the same. Its own PATH is the system's, for cat.
+const FAKE = String.raw`
+PATH=/usr/bin:/bin
+printf '%s\037' "$tool" "$@" >>"$state/calls"
+printf '\n' >>"$state/calls"
+key=
+if [ $# -gt 0 ]; then key=$(printf '%s\037' "$@"); fi
+n=0
+while [ -f "$state/answers/$tool.$n.args" ]; do
+  answer="$state/answers/$tool.$n"
+  if [ "$(cat "$answer.args")" = "$key" ]; then
+    cat "$answer.out"
+    cat "$answer.err" >&2
+    exit "$(cat "$answer.status")"
+  fi
+  n=$((n + 1))
+done
+printf 'fake %s: no answer for %s\n' "$tool" "$*" >&2
+exit 97
+`;
+
+type Answer = { tool: string; args: string[]; status?: number; stdout?: string; stderr?: string };
+
+// The stand-ins are written once for the file: macOS checks each new
+// executable the first time it runs, which takes a moment.
+let shared: string;
+// The made-up checkout, new for each test.
+let folder: string;
+
+/** A stand-in for a command, which records itself under the given name. */
+function fakeTool(file: string, name: string) {
+  writeFileSync(file, `#!/bin/sh\nstate='${path.join(shared, "state")}' tool='${name}'\n${FAKE}`);
+  chmodSync(file, 0o755);
+}
+
+beforeAll(() => {
+  shared = mkdtempSync(path.join(tmpdir(), "tuckaway-db-start-"));
+  mkdirSync(path.join(shared, "bin"));
+  for (const tool of ["docker", "supabase", "lsof", "ss"]) fakeTool(path.join(shared, "bin", tool), tool);
+});
+
+afterAll(() => rmSync(shared, { recursive: true, force: true }));
+
+beforeEach(() => {
+  folder = mkdtempSync(path.join(tmpdir(), "tuckaway-db-start-checkout-"));
+  mkdirSync(path.join(folder, "supabase"));
+  writeFileSync(path.join(folder, "supabase", "config.toml"), `project_id = "${PROJECT}"\n\n[api]\nport = 54321\n`);
+});
+
+afterEach(() => rmSync(folder, { recursive: true, force: true }));
+
+/** Runs the script in the made-up checkout, with only the stand-ins on PATH. */
+function dbStart(answers: Answer[], args: string[] = []) {
+  const state = path.join(shared, "state");
+  rmSync(state, { recursive: true, force: true });
+  mkdirSync(path.join(state, "answers"), { recursive: true });
+  const counts = new Map<string, number>();
+  for (const { tool, args: expected, status = 0, stdout = "", stderr = "" } of answers) {
+    const n = counts.get(tool) ?? 0;
+    counts.set(tool, n + 1);
+    const file = path.join(state, "answers", `${tool}.${n}`);
+    writeFileSync(`${file}.args`, expected.map((arg) => `${arg}\x1f`).join(""));
+    writeFileSync(`${file}.out`, stdout);
+    writeFileSync(`${file}.err`, stderr);
+    writeFileSync(`${file}.status`, String(status));
+  }
+  // NODE_ENV only because the app's types require it; the script reads none of it.
+  const env = { PATH: path.join(shared, "bin"), NODE_ENV: "test" as const };
+  const ran = spawnSync(process.execPath, [SCRIPT, ...args], { cwd: folder, env, encoding: "utf8", timeout: SLOW });
+  const log = path.join(state, "calls");
+  const calls = existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean).map((line) => line.split("\x1f").slice(0, -1)) : [];
+  return { status: ran.status, out: ran.stdout, err: ran.stderr, calls };
+}
+
+const INSPECT = ["docker", "network", "inspect", NETWORK];
+const CREATE = ["docker", "network", "create", "--opt", `${BINDING_OPTION}=127.0.0.1`, NETWORK];
+const REMOVE = ["docker", "network", "rm", NETWORK];
+const START = ["supabase", "start", "--network-id", NETWORK];
+const PS = ["docker", "ps", "--quiet", "--filter", `label=${PROJECT_LABEL}=${PROJECT}`];
+
+const answer = ([tool, ...args]: string[], rest: Omit<Answer, "tool" | "args"> = {}): Answer => ({ tool, args, ...rest });
+const missing = answer(INSPECT, { status: 1, stdout: "[]\n", stderr: `Error response from daemon: network ${NETWORK} not found\n` });
+/** The network as `docker network inspect` describes it, with the given options and containers. */
+const existing = (options: Record<string, string>, containers: Record<string, object> = {}) =>
+  answer(INSPECT, { stdout: JSON.stringify([{ Name: NETWORK, Id: "f00d", Driver: "bridge", Options: options, Containers: containers, Labels: {} }]) });
+const STACK_ON_IT = { c0ffee: { Name: `supabase_db_${PROJECT}`, IPv4Address: "172.18.0.2/16" } };
+const created = answer(CREATE, { stdout: "f00d\n" });
+const removed = answer(REMOVE, { stdout: `${NETWORK}\n` });
+const started = (args: string[] = [], status = 0, tool = "supabase") => answer([tool, ...START.slice(1), ...args], { status });
+
+/** The check after a start: the stack's database, answering on the given address. */
+const portsOn = (address: string): Answer[] => [
+  answer(PS, { stdout: "c0ffee\n" }),
+  answer(["docker", "container", "inspect", "c0ffee"], {
+    stdout: JSON.stringify([{ Name: `/supabase_db_${PROJECT}`, Config: { Labels: { [PROJECT_LABEL]: PROJECT } }, NetworkSettings: { Ports: { "5432/tcp": [{ HostIp: "0.0.0.0", HostPort: "54322" }] } } }]),
+  }),
+  // The check reads lsof on macOS and ss on Linux.
+  answer(["lsof", "-nP", "-iTCP", "-sTCP:LISTEN"], { stdout: `COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME\ncom.docke 4242 dev 209u IPv4 0x1 0t0 TCP ${address}:54322 (LISTEN)\n` }),
+  answer(["ss", "-Hltn"], { stdout: `LISTEN 0 4096 ${address}:54322 0.0.0.0:*\n` }),
+];
+
+describe("the stack's network", () => {
+  it(
+    "is made when it is missing, with 127.0.0.1 as its ports' default address and none of the CLI's labels",
+    () => {
+      const run = dbStart([missing, created, started(), ...portsOn("127.0.0.1")]);
+      expect(run.status).toBe(0);
+      expect(run.calls.slice(0, 3)).toEqual([INSPECT, CREATE, START]);
+      expect(run.calls.flat()).not.toContain("--label");
+      expect(run.out).toContain(`Made the Docker network ${NETWORK}, so that it publishes the stack's ports on 127.0.0.1.`);
+    },
+    SLOW,
+  );
+
+  it(
+    "is kept when it has the address, with a stack on it or not",
+    () => {
+      for (const containers of [{}, STACK_ON_IT]) {
+        const run = dbStart([existing({ [BINDING_OPTION]: "127.0.0.1" }, containers), started(), ...portsOn("127.0.0.1")]);
+        expect(run.status).toBe(0);
+        expect(run.calls.slice(0, 2)).toEqual([INSPECT, START]);
+      }
+    },
+    SLOW,
+  );
+
+  it(
+    "is removed and made again when it lacks the address and no container is on it",
+    () => {
+      const run = dbStart([existing({ "com.docker.network.driver.mtu": "1500" }), removed, created, started(), ...portsOn("127.0.0.1")]);
+      expect(run.status).toBe(0);
+      expect(run.calls.slice(0, 4)).toEqual([INSPECT, REMOVE, CREATE, START]);
+      expect(run.out).toContain(`Made the Docker network ${NETWORK} again, so that it publishes the stack's ports on 127.0.0.1.`);
+    },
+    SLOW,
+  );
+
+  // A stack started before USE-219, on the network the CLI made.
+  it(
+    "is left alone, and nothing starts, when it lacks the address and a stack is on it",
+    () => {
+      const run = dbStart([existing({}, STACK_ON_IT)]);
+      expect(run.status).toBe(1);
+      expect(run.calls).toEqual([INSPECT]);
+      expect(run.err).toContain(`The stack's Docker network, ${NETWORK}, publishes ports on every network, and a stack is still on it. Run \`pnpm db:stop\`, then \`pnpm db:start\`.`);
+    },
+    SLOW,
+  );
+
+  it(
+    "is named after the project id in supabase/config.toml",
+    () => {
+      writeFileSync(path.join(folder, "supabase", "config.toml"), `project_id = "My App"\n`);
+      const run = dbStart([]);
+      expect(run.calls[0]).toEqual(["docker", "network", "inspect", "supabase_network_My_App"]);
+    },
+    SLOW,
+  );
+
+  it(
+    "isn't touched, and nothing starts, when Docker doesn't answer",
+    () => {
+      const run = dbStart([answer(INSPECT, { status: 1, stderr: "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?\n" })]);
+      expect(run.status).toBe(1);
+      expect(run.calls).toEqual([INSPECT]);
+      expect(run.err).toContain("Docker didn't answer, so nothing was started: Cannot connect to the Docker daemon");
+    },
+    SLOW,
+  );
+
+  // QA (qa74, #193): the script decides what to remove from Docker's
+  // description, so a description of any other network stops it.
+  it(
+    "isn't touched, and nothing starts, when Docker describes another network",
+    () => {
+      const other = JSON.stringify([{ Name: "supabase_network_tuckaway", Id: "beef", Driver: "bridge", Options: {}, Containers: {}, Labels: {} }]);
+      const run = dbStart([answer(INSPECT, { stdout: other })]);
+      expect(run.status).toBe(1);
+      expect(run.calls).toEqual([INSPECT]);
+      expect(run.err).toContain(`Docker described another network than ${NETWORK}, so nothing was started.`);
+    },
+    SLOW,
+  );
+
+  it(
+    "isn't touched, and nothing starts, when Docker's description can't be read",
+    () => {
+      const run = dbStart([answer(INSPECT, { stdout: "Name: not JSON\n" })]);
+      expect(run.status).toBe(1);
+      expect(run.calls).toEqual([INSPECT]);
+      expect(run.err).toContain(`Docker's description of the network ${NETWORK} couldn't be read, so nothing was started.`);
+    },
+    SLOW,
+  );
+
+  it(
+    "isn't made again, and nothing starts, when Docker can't remove it",
+    () => {
+      const refused = "Error response from daemon: error while removing network: network supabase_network_tuckaway-qa9 has active endpoints\n";
+      const run = dbStart([existing({}), answer(REMOVE, { status: 1, stderr: refused })]);
+      expect(run.status).toBe(1);
+      expect(run.calls).toEqual([INSPECT, REMOVE]);
+      expect(run.err).toContain(
+        `Docker couldn't remove the network ${NETWORK}, which publishes ports on every network, so nothing was started: Error response from daemon: error while removing network`,
+      );
+    },
+    SLOW,
+  );
+
+  it(
+    "stops everything when Docker can't make it",
+    () => {
+      const full = "Error response from daemon: all predefined address pools have been fully subnetted\n";
+      const run = dbStart([missing, answer(CREATE, { status: 1, stderr: full })]);
+      expect(run.status).toBe(1);
+      expect(run.calls).toEqual([INSPECT, CREATE]);
+      expect(run.err).toContain(`Docker couldn't make the network ${NETWORK}, so nothing was started: ${full.trim()}`);
+    },
+    SLOW,
+  );
+});
+
+describe("the start", () => {
+  it(
+    "names the network to supabase start, and passes the script's own flags on after it",
+    () => {
+      const flags = ["--exclude", "imgproxy,realtime,studio"];
+      const run = dbStart([missing, created, started(flags), ...portsOn("127.0.0.1")], flags);
+      expect(run.status).toBe(0);
+      expect(run.calls[2]).toEqual([...START, ...flags]);
+    },
+    SLOW,
+  );
+
+  it(
+    "uses the repository's CLI in node_modules/.bin when there is one, not the one on PATH",
+    () => {
+      mkdirSync(path.join(folder, "node_modules", ".bin"), { recursive: true });
+      fakeTool(path.join(folder, "node_modules", ".bin", "supabase"), "repository-supabase");
+      const run = dbStart([missing, created, started([], 0, "repository-supabase"), ...portsOn("127.0.0.1")]);
+      expect(run.status).toBe(0);
+      expect(run.calls[2]).toEqual(["repository-supabase", ...START.slice(1)]);
+      expect(run.calls.map(([tool]) => tool)).not.toContain("supabase");
+    },
+    SLOW,
+  );
+
+  it(
+    "checks the ports afterwards, and says nothing more when they answer only on this computer",
+    () => {
+      const run = dbStart([missing, created, started(), ...portsOn("127.0.0.1")]);
+      expect(run.status).toBe(0);
+      expect(run.calls[3]).toEqual(PS);
+      expect(run.out).toContain("  Database  54322  this computer only: 127.0.0.1");
+      expect(run.out).toContain("Every port answers only on this computer.");
+      expect(run.err).toBe("");
+    },
+    SLOW,
+  );
+
+  // The coordinator's decision of 21 December 2026: warn, don't refuse.
+  it(
+    "warns, and leaves the stack running, when a port answers beyond this computer",
+    () => {
+      const run = dbStart([missing, created, started(), ...portsOn("*")]);
+      expect(run.status).toBe(0);
+      expect(run.out).toContain("  Database  54322  beyond this computer: *");
+      expect(run.err).toContain("Warning: the stack is running, and others on your network can reach it");
+      expect(run.calls.filter(([tool]) => tool === "supabase")).toEqual([START]);
+    },
+    SLOW,
+  );
+
+  it(
+    "returns a failed start's exit code, and checks nothing",
+    () => {
+      const run = dbStart([missing, created, started([], 3)]);
+      expect(run.status).toBe(3);
+      expect(run.calls).toEqual([INSPECT, CREATE, START]);
+    },
+    SLOW,
+  );
+});
+
+describe("the network's name", () => {
+  // N1("network", M_(project_id)) in Supabase CLI 3.7.0's bundle.
+  it("is the CLI's own for a project id", () => {
+    expect(networkName("tuckaway")).toBe("supabase_network_tuckaway");
+    expect(networkName(PROJECT)).toBe(NETWORK);
+    expect(networkName("v1.2_beta")).toBe("supabase_network_v1.2_beta");
+  });
+
+  it("has one underscore for each run of other characters", () => {
+    expect(networkName("My App")).toBe("supabase_network_My_App");
+    expect(networkName("a / b:c")).toBe("supabase_network_a_b_c");
+    expect(networkName("café ü")).toBe("supabase_network_caf_");
+  });
+
+  it("drops leading underscores, dots and hyphens, after replacing", () => {
+    expect(networkName("-._app")).toBe("supabase_network_app");
+    expect(networkName(" @app")).toBe("supabase_network_app");
+  });
+
+  it("cuts the project id at 40 characters, after the rest", () => {
+    expect(networkName("x".repeat(45))).toBe(`supabase_network_${"x".repeat(40)}`);
+    expect(networkName(`--${"y".repeat(39)} z`)).toBe(`supabase_network_${"y".repeat(39)}_`);
+  });
+});
