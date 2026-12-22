@@ -1927,4 +1927,16 @@ describe("a deletion makes the rows it locks, and stopping an account takes the 
     expect([...steps].sort((a, b) => a - b)).toEqual(steps);
     expect({ definer: row.definer, config: row.config }).toEqual({ definer: false, config: ['search_path=""'] });
   });
+
+  // QA's pin (qa171, USE-195 comment 6cd83535, finding 3): a handler that
+  // caught every error would answer not_found for a deletion that timed out
+  // waiting for a lock at step 0, 1 or 2, while the account still exists, and
+  // every other test here would still pass.
+  it("P4. answers not_found only when the account is gone: steps 0 to 2 catch foreign_key_violation and nothing else", async () => {
+    const [row] = await sql`select prosrc from pg_proc where oid = 'private.delete_account_now(uuid)'::regprocedure`;
+    const body = (row.prosrc as string).replace(/--[^\n]*/g, "");
+    expect(body.match(/\bexception\b/gi)).toHaveLength(1);
+    expect(body).toMatch(/exception\s+when\s+foreign_key_violation\s+then\s+return\s+'not_found';\s+end;/i);
+    expect(body).not.toMatch(/when\s+others/i);
+  });
 });
