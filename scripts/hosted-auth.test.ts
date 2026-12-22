@@ -145,6 +145,20 @@ describe("the checks on a payload", () => {
     ]);
   });
 
+  // The sign-in service's own names for a link are markers in any case, as
+  // "http" is. The action check refuses `{{ .confirmationurl }}` anyway, so
+  // these name each one as text, where only the marker check can find it.
+  const NAMES_IN_ANY_CASE: [marker: string, written: string][] = [
+    ["ConfirmationURL", "confirmationurl"],
+    ["ConfirmationURL", "CONFIRMATIONURL"],
+    ["TokenHash", "tokenhash"],
+    ["TokenHash", "TOKENHASH"],
+    ["RedirectTo", "redirectto"],
+    ["RedirectTo", "REDIRECTTO"],
+    ["SiteURL", "siteurl"],
+    ["SiteURL", "SITEURL"],
+  ];
+
   // USE-171: what an email may be made of, so that a template that skipped
   // `pnpm check` can't load anything from another site, hold an address a
   // mail app makes a link, or fail to render, which sends no email at all.
@@ -235,6 +249,10 @@ describe("the checks on a payload", () => {
       ["a scheme in full-width letters", "\uff48\uff54\uff54\uff50\uff53\uff1a\uff0f\uff0fintranet now", [shows("http"), shows("://")]],
     ])("refuses %s", (_, text, expected) => {
       expect(inNotice(`<p>${text}</p>\n`)).toEqual(expected);
+    });
+
+    it.each(NAMES_IN_ANY_CASE)("refuses %s written %s, as text", (marker, written) => {
+      expect(inNotice(`<p>Open ${written} now.</p>\n`)).toEqual([contains(marker)]);
     });
 
     it.each([
@@ -428,6 +446,10 @@ describe("the checks on a payload", () => {
       expect(inSubject(subject)).toEqual(expected);
     });
 
+    it.each(NAMES_IN_ANY_CASE)("refuses %s written %s", (marker, written) => {
+      expect(inSubject(`Open ${written} now`)).toEqual([contains(marker)]);
+    });
+
     it.each([
       ["a domain name", "Visit evil.example.com"],
       ["a host in capitals", "Visit WWW.EXAMPLE.ORG"],
@@ -446,11 +468,16 @@ describe("the checks on a payload", () => {
       expect(inSubject(subject)).toEqual([address]);
     });
 
-    // A mail app decodes an encoded word (RFC 2047) in a subject: these two
-    // would show as "Visit https://evil.example now".
+    // A mail app decodes an encoded word (RFC 2047) in a subject, in any
+    // charset and any case: the first three would show as "Visit
+    // https://evil.example now", the last as "Visit evil.example now". A check
+    // narrowed to lower-case "=?utf-8?" would let the last two through, and
+    // one narrowed to UTF-8 in any case, the last.
     it.each([
       ["an encoded word", "Visit =?utf-8?q?=68ttps=3A=2F=2Fevil=2Eexample?= now"],
       ["an encoded word in base64", `Visit =?utf-8?b?${Buffer.from("https://evil.example").toString("base64")}?= now`],
+      ["an encoded word in capitals", "Visit =?UTF-8?Q?=68ttps=3A=2F=2Fevil=2Eexample?= now"],
+      ["an encoded word in another charset", "Visit =?iso-8859-1?q?evil=2Eexample?= now"],
     ])("refuses %s", (_, subject) => {
       expect(inSubject(subject)).toEqual([encoded]);
     });
