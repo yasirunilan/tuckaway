@@ -2,7 +2,7 @@ import type { ImportBacklog } from "@/lib/import/backlog";
 import type { SlowDown } from "@/lib/limits/slow-down";
 
 import { toCursorTime } from "./cursor";
-import type { ItemsPage, ListItem } from "./summary";
+import { isStored, type ItemsPage, type ListItem } from "./summary";
 
 // What the home list holds in the browser: the pages loaded so far, and whose
 // they are. The list never draws rows held for one account under another:
@@ -55,8 +55,8 @@ function below(page: ItemsPage, rows: readonly ListItem[]): ListItem[] {
   return rows.filter((item) => place(item) < end);
 }
 
-/** The items of `added` that the server has stored. One still uploading is never left to the server. */
-const stored = (added: readonly ListItem[]) => added.filter((item) => item.status !== "uploading");
+/** The items of `added` that the server has stored. One still saving, or not saved, is never left to the server. */
+const stored = (added: readonly ListItem[]) => added.filter((item) => isStored(item.status));
 
 /** The ids of `page`, and of the items saved in this visit that belong below it, by their time. */
 function sentBy(page: ItemsPage, added: readonly ListItem[]): Set<string> {

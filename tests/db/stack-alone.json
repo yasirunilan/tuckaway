@@ -1,6 +1,7 @@
 {
   "tests/built/review-sign-in.test.ts": "marks, unmarks and stops the one review account on the stack, which another run's copy of this file would meet",
   "tests/built/sign-up.test.ts": "changes new accounts' share of the sign-in emails, which every sign-up reads, and counts every account on the stack",
+  "tests/built/slow-ai.test.ts": "runs the worker through the built app, with a working AI setting, after each save it makes: the runs claim from both queues",
   "tests/db/analyze.test.ts": "claims from the job queue and runs the worker, which claims from both queues",
   "tests/db/app-ceiling.test.ts": "sums every account's AI spend today, counts every running job, and changes the whole-app marks, which are read across all accounts",
   "tests/db/backup.test.ts": "adds to the cycle's one count, lists every account on the stack, and gives the backup role a login while it runs",

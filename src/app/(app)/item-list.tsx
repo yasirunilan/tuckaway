@@ -560,8 +560,8 @@ type LoadErrorProps = { owner: string; serverNow: number; search?: SearchState }
 
 /**
  * Shown in place of the list when the first page could not be read. Saving
- * still works from here, so what is saved meanwhile is listed first: without
- * that, the sheet would close and nothing on screen would say it worked.
+ * still works from here, so what is added meanwhile is listed first: without
+ * that, the sheet would close and nothing on screen would say how it went.
  */
 export function LoadError(props: LoadErrorProps) {
   const { state } = useSave();
@@ -590,7 +590,8 @@ function LoadErrorBlock({ added, now, timeZone, searching }: { added: ListItem[]
       {searching && added.length === 0 ? <SectionLabel>{SEARCHING_LABEL}</SectionLabel> : null}
       {added.length > 0 ? (
         <section>
-          <SectionLabel>{searching ? SEARCHING_LABEL : "Saved in this visit"}</SectionLabel>
+          {/* "Added", not "Saved": a row here may be one that isn't saved (USE-172). */}
+          <SectionLabel>{searching ? SEARCHING_LABEL : "Added in this visit"}</SectionLabel>
           <ul>
             {added.map((item) => (
               <ItemRow key={item.id} item={item} now={now} timeZone={timeZone} />

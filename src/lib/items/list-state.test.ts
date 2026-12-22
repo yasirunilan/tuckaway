@@ -244,10 +244,11 @@ describe("the first page read again", () => {
       expect(drawn(withFirstPage(start, ALICE, page, "back", [saved(n7)]), [saved(n7)])).toEqual(["note 4", "note 3"]);
     });
 
-    it("keeps an image that is still uploading at the top, wherever its time would put it", () => {
-      const uploading: ListItem = { ...saved(n1), kind: "image", status: "uploading" };
-      const list = withFirstPage(startList(ALICE, pageOf([n2], null)), ALICE, pageOf([n4, n3], "after 3"), "back", [uploading]);
-      expect(drawn(list, [uploading])).toEqual(["saved here", "note 4", "note 3"]);
+    // USE-172: every kind's row shows at the tap, and stays when its save fails.
+    it.each(["saving", "not_saved"] as const)("keeps a row the server hasn't stored (%s) at the top, wherever its time would put it", (status) => {
+      const local: ListItem = { ...saved(n1), status };
+      const list = withFirstPage(startList(ALICE, pageOf([n2], null)), ALICE, pageOf([n4, n3], "after 3"), "back", [local]);
+      expect(drawn(list, [local])).toEqual(["saved here", "note 4", "note 3"]);
     });
   });
 

@@ -6,10 +6,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ShrunkImage } from "@/lib/save/shrink";
 import { EMPTY_DRAFT, INITIAL_SAVE_STATE, type SaveState } from "@/lib/save/state";
+import { warmSave } from "@/lib/save/warm";
 
 import { focusWhenGone } from "../../../tests/focus-when-gone";
 import { AddControl, TopBarSave } from "./add-control";
 import { SaveProvider } from "./save-provider";
+
+// The warm-ups (USE-172) are their own requests: recorded here, never sent.
+vi.mock("@/lib/save/warm", () => ({ warmSave: vi.fn() }));
 
 // A chosen image is made smaller only when a test answers, so focus can be
 // checked while it is and once it is done (USE-240).
@@ -131,9 +135,10 @@ describe("the add sheet", () => {
     expect(document.activeElement).toBe(page[which]);
   });
 
-  it.each(OPENERS)("opened by %s, gives focus back to it after a save", async (_name, which) => {
+  it.each(OPENERS)("opened by %s, closes at the press, gives focus back to it, and says Saved only once the server has it (USE-172)", async (_name, which) => {
     const user = userEvent.setup();
-    const saved = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ skipAi: false }), { status: 201, headers: { "content-type": "application/json" } }));
+    let reply: (response: Response) => void = () => {};
+    const saved = vi.fn<typeof fetch>(() => new Promise<Response>((resolve) => (reply = resolve)));
     vi.stubGlobal("fetch", saved);
     const page = draw();
     await user.click(page[which]);
@@ -142,7 +147,70 @@ describe("the add sheet", () => {
     expect(saved).toHaveBeenCalledTimes(1);
     expect(page.dialog.open).toBe(false);
     expect(document.activeElement).toBe(page[which]);
+    expect(screen.getByRole("status").textContent).toBe("Saving…");
+
+    await act(async () => {
+      reply(Response.json({ skipAi: false }, { status: 201 }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
     expect(screen.getByRole("status").textContent).toBe("Saved.");
+    expect(document.activeElement).toBe(page[which]);
+    expect(saved).toHaveBeenCalledTimes(1);
+  });
+});
+
+// USE-172: the function that takes a save is started while the person types
+// or picks. Each warm-up is a request of its own (src/lib/save/warm.ts).
+describe("the add sheet's warm-ups", () => {
+  const SHRUNK: ShrunkImage = { blob: new Blob(["x"], { type: "image/webp" }), contentType: "image/webp", width: 10, height: 10 };
+
+  beforeEach(() => {
+    vi.mocked(warmSave).mockClear();
+    shrink.waiting.length = 0;
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:made-for-this-draft");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("warms the save's function when the sheet opens, and the upload's when a picture is chosen", async () => {
+    const user = userEvent.setup();
+    const page = draw();
+    expect(warmSave).not.toHaveBeenCalled();
+    await user.click(page.floating);
+    expect(vi.mocked(warmSave).mock.calls).toEqual([["capture"]]);
+
+    const picker = page.dialog.querySelector<HTMLInputElement>('input[type="file"]')!;
+    vi.spyOn(picker, "click").mockImplementation(() => {});
+    fireEvent.change(picker, { target: { files: [new File(["x"], "photo.jpg", { type: "image/jpeg" })] } });
+    // At the choice, while the picture is still being made smaller.
+    expect(vi.mocked(warmSave).mock.calls).toEqual([["capture"], ["upload"]]);
+    await act(async () => {
+      shrink.waiting.shift()?.(SHRUNK);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(screen.getByText("1 image chosen")).toBeTruthy();
+  });
+
+  it("warms the upload's too when the sheet opens with a picture already chosen", async () => {
+    const user = userEvent.setup();
+    const image = { ...SHRUNK, previewUrl: "blob:kept" };
+    render(createElement(SaveProvider, { initial: { ...INITIAL_SAVE_STATE, draft: { ...EMPTY_DRAFT, image } } }, createElement("main", null, createElement(AddControl))));
+    await user.click(document.querySelector<HTMLButtonElement>("main > button")!);
+    expect(vi.mocked(warmSave).mock.calls).toEqual([["capture"], ["upload"]]);
+  });
+
+  it("sends no warm-up of its own: the module decides how often, and nothing else goes out", async () => {
+    const user = userEvent.setup();
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    const page = draw();
+    await user.click(page.floating);
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    await user.click(page.floating);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(vi.mocked(warmSave).mock.calls).toEqual([["capture"], ["capture"]]);
   });
 });
 
@@ -229,15 +297,21 @@ describe("the add sheet, closed by the browser and on a home left and shown agai
     expect(field().value).toBe("a made-up note");
   });
 
-  /** The sheet open on a newer draft, with a save that failed waiting its turn. */
+  /**
+   * The sheet open on a newer draft, with a save that found the person
+   * signed out waiting its turn to come back (copy first, USE-172).
+   */
   const waiting: SaveState = {
     ...INITIAL_SAVE_STATE,
     owner: OWNER,
     open: true,
     key: 2,
     draft: { ...EMPTY_DRAFT, text: "a newer made-up note" },
-    waiting: { draft: { ...EMPTY_DRAFT, text: "a made-up note that failed" }, error: "refused" },
+    waiting: [{ draft: { ...EMPTY_DRAFT, id: "3f2b8c1e-5d4a-4b6f-9a7e-0c1d2e3f4a5b", text: "a made-up note that failed" }, error: "signed_out" }],
   };
+  const SIGNED_OUT = "You've been signed out, so this wasn't saved. Signing in again clears this form, so copy your text first.";
+  /** The words of the sheet's alert, without the link or button that goes with them. */
+  const alertWords = () => screen.getByRole("alert").querySelector("p")?.textContent;
 
   it("left while a failed save waits its turn, brings it back in the sheet when home is shown again", async () => {
     // As Chrome does for a script's close(): `close` and `toggle` come later, so they reach a home that is already hidden.
@@ -257,7 +331,7 @@ describe("the add sheet, closed by the browser and on a home left and shown agai
     view.rerender(homePage("visible"));
     expect(sheet().open).toBe(true);
     expect(field().value).toBe("a made-up note that failed");
-    expect(screen.getByRole("alert").textContent).toBe("Couldn't save. Try again.");
+    expect(alertWords()).toBe(SIGNED_OUT);
   });
 
   // The clean-up tells the state once. A browser that sends `close` inside
@@ -273,7 +347,7 @@ describe("the add sheet, closed by the browser and on a home left and shown agai
     view.rerender(homePage("visible"));
     expect(sheet().open).toBe(true);
     expect(field().value).toBe("a made-up note that failed");
-    expect(screen.getByRole("alert").textContent).toBe("Couldn't save. Try again.");
+    expect(alertWords()).toBe(SIGNED_OUT);
   });
 
   it("closed by Escape on a newer draft, brings back a failed save waiting its turn in the same sheet", () => {
@@ -291,7 +365,7 @@ describe("the add sheet, closed by the browser and on a home left and shown agai
     expect(dialog.open).toBe(true);
     expect(changes).toEqual([]);
     expect(field().value).toBe("a made-up note that failed");
-    expect(screen.getByRole("alert").textContent).toBe("Couldn't save. Try again.");
+    expect(alertWords()).toBe(SIGNED_OUT);
   });
 
   /**
@@ -356,10 +430,10 @@ describe("the add sheet, closed by the browser and on a home left and shown agai
     closeRequestNotRefused({ close });
     expect(sheet().open).toBe(true);
     expect(field().value).toBe("a made-up note that failed");
-    expect(screen.getByRole("alert").textContent).toBe("Couldn't save. Try again.");
+    expect(alertWords()).toBe(SIGNED_OUT);
   });
 
-  it("closed by its button while a note saves, shows the save's failure even when it comes before the dialog's own close events", async () => {
+  it("closed at the press, brings the draft back when the save finds the person signed out, even before the dialog's own close events", async () => {
     const user = userEvent.setup();
     // The dialog's `close` and `toggle` wait until the test sends them, as a browser queues them.
     let sendCloseEvents = () => {};
@@ -377,18 +451,19 @@ describe("the add sheet, closed by the browser and on a home left and shown agai
     await user.click(document.querySelector<HTMLButtonElement>("main > button")!);
     await user.keyboard("a made-up note");
     await user.click(sheet().querySelector<HTMLButtonElement>('button[type="submit"]')!);
-    await user.click(screen.getByRole("button", { name: "Close" }));
     expect(sheet().open).toBe(false);
 
-    // The save fails, and the dialog's close events arrive before React has drawn that.
+    // The save is refused, and the dialog's close events arrive before React has drawn that.
     await act(async () => {
-      reply(new Response(null, { status: 500 }));
+      reply(new Response(null, { status: 401 }));
       await new Promise((resolve) => setTimeout(resolve, 0));
       sendCloseEvents();
     });
     expect(sheet().open).toBe(true);
     expect(field().value).toBe("a made-up note");
-    expect(screen.getByRole("alert").textContent).toBe("Couldn't save. Something went wrong on our side. Try again.");
+    expect(alertWords()).toBe(SIGNED_OUT);
+    // The last sheet to come back: the way out is offered.
+    expect(screen.getByRole("link", { name: "Sign in again" })).toBeTruthy();
   });
 
   it.each([
@@ -411,38 +486,119 @@ describe("the add sheet, closed by the browser and on a home left and shown agai
   });
 });
 
-// USE-239: while a note saves, "Saving…" is a busy button, and the switch and
-// the image button are locked the same way: marked, doing nothing, never
+// USE-172: the sheet closes at the press for every kind, so nothing in it is
+// busy: no "Saving…" button, and nothing locked while a save is on its way.
+// The row carries the save (src/app/(app)/not-saved.page.test.ts). The one
+// exception, a sheet that came back to copy first, is below.
+describe("the add sheet, at the press", () => {
+  /** A server that keeps each save waiting. */
+  function server() {
+    const fetch = vi.fn(() => new Promise<Response>(() => {}));
+    vi.stubGlobal("fetch", fetch);
+    return fetch;
+  }
+
+  it("closes for a note before the server answers, sends it once, and opens empty again", async () => {
+    const fetch = server();
+    const user = userEvent.setup();
+    const page = draw();
+    await user.click(page.floating);
+    await user.keyboard("a made-up note");
+    const save = page.dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    expect(save.textContent).toBe("Save");
+    expect(save.hasAttribute("aria-disabled")).toBe(false);
+    await user.click(save);
+    expect(page.dialog.open).toBe(false);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("status").textContent).toBe("Saving…");
+
+    await user.click(page.floating);
+    expect(page.dialog.open).toBe(true);
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Link or note" }).value).toBe("");
+    // Nothing is locked: the switch and the image button work while the first save is on its way.
+    expect(screen.getByRole("switch", { name: /Don't analyze/ }).hasAttribute("aria-disabled")).toBe(false);
+    expect(screen.getByRole("button", { name: "Choose an image" }).hasAttribute("aria-disabled")).toBe(false);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends a note with keepalive, so it can finish if the page closes", async () => {
+    const fetch = server();
+    const user = userEvent.setup();
+    const page = draw();
+    await user.click(page.floating);
+    await user.keyboard("a made-up note");
+    await user.click(page.dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("/api/capture");
+    expect(init.keepalive).toBe(true);
+  });
+});
+
+// USE-172 with USE-239: a sheet that came back to copy first stays open
+// while it saves (docs/DESIGN.md, "Saving feels instant (USE-172)", section
+// 6). "Saving…" is then a busy button, and the field, the switch, the image
+// button and "Remove" are held the same way: marked, doing nothing, never
 // disabled, so focus stays where the person pressed (docs/DESIGN.md, "Busy
-// button"). "Remove" is locked too, but never shows while the sheet saves: an
-// image's save closes the sheet at once.
-describe("the add sheet, while a note saves", () => {
-  /** A server that keeps each save waiting until it is answered. */
+// button").
+describe("the add sheet that came back to copy first, while it saves", () => {
+  const SIGNED_OUT = "You've been signed out, so this wasn't saved. Signing in again clears this form, so copy your text first.";
+  const SHRUNK: ShrunkImage = { blob: new Blob(["x"], { type: "image/webp" }), contentType: "image/webp", width: 10, height: 10 };
+
+  beforeEach(() => {
+    shrink.waiting.length = 0;
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:made-for-this-draft");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** A server that keeps each save waiting until the test answers the oldest. */
   function server() {
     const waiting: ((response: Response) => void)[] = [];
-    const fetch = vi.fn(() => new Promise<Response>((resolve) => waiting.push(resolve)));
+    const fetch = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(() => new Promise<Response>((resolve) => waiting.push(resolve)));
     vi.stubGlobal("fetch", fetch);
     return {
       fetch,
-      async fail() {
+      async answer(response: Response) {
         await act(async () => {
-          for (const answer of waiting.splice(0)) answer(new Response(null, { status: 500 }));
+          waiting.shift()?.(response);
           await new Promise((resolve) => setTimeout(resolve, 0));
         });
       },
     };
   }
 
-  /** The sheet with a note typed, its save pressed and waiting. */
-  async function saving() {
+  /**
+   * A note, or a picture with one, saved from the sheet, which closes; its
+   * save finds the person signed out, so it comes back in the sheet; and its
+   * Save is pressed there, and waits.
+   */
+  async function saving({ image = false } = {}) {
     const network = server();
     const user = userEvent.setup();
     const page = draw();
+    const submit = () => page.dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!;
     await user.click(page.floating);
     await user.keyboard("a made-up note");
-    const save = page.dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    if (image) {
+      await user.click(screen.getByRole("button", { name: "Choose an image" }));
+      fireEvent.change(page.dialog.querySelector<HTMLInputElement>('input[type="file"]')!, { target: { files: [new File(["x"], "made-up.png", { type: "image/png" })] } });
+      await act(async () => {
+        shrink.waiting.shift()?.(SHRUNK);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    }
+    await user.click(submit());
+    expect(page.dialog.open).toBe(false);
+    await network.answer(new Response(null, { status: 401 }));
+    expect(page.dialog.open).toBe(true);
+    expect(screen.getByRole("alert").querySelector("p")?.textContent).toBe(SIGNED_OUT);
+
+    const save = submit();
     await user.click(save);
-    expect(network.fetch).toHaveBeenCalledTimes(1);
+    expect(network.fetch).toHaveBeenCalledTimes(2);
     return { network, user, page, save };
   }
 
@@ -452,30 +608,37 @@ describe("the add sheet, while a note saves", () => {
     expect(control.isConnected).toBe(true);
   }
 
-  it("keeps Saving… focused and marked busy, and a second press, Space or Enter on it sends nothing", async () => {
-    const { network, user, save } = await saving();
+  it("stays open with Saving… focused and marked busy, sends nothing more for a second press, Space or Enter, and says a refusal in place", async () => {
+    const { network, user, page, save } = await saving();
+    expect(page.dialog.open).toBe(true);
     expect(document.activeElement).toBe(save);
     expect(save.textContent).toBe("Saving…");
     expectMarked(save);
     // The look of a busy primary button, as `disabled` gave it before.
     expect(save.className).toContain("aria-disabled:bg-disabled");
     expect(save.className).toContain("aria-disabled:text-muted");
+    // What is being saved is what the field holds.
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Link or note" }).readOnly).toBe(true);
+    // Its words go while it saves.
+    expect(screen.getByRole("alert").textContent).toBe("");
 
     await user.click(save);
     await user.keyboard(" ");
     await user.keyboard("{Enter}");
-    expect(network.fetch).toHaveBeenCalledTimes(1);
+    expect(network.fetch).toHaveBeenCalledTimes(2);
     expect(document.activeElement).toBe(save);
     expect(save.textContent).toBe("Saving…");
 
-    // The save fails: the sheet stays open with the error, and focus is still on Save.
-    await network.fail();
+    // Refused: the sheet stays open and says why, and focus is still on Save.
+    await network.answer(new Response(null, { status: 500 }));
+    expect(page.dialog.open).toBe(true);
     expect(screen.getByRole("alert").textContent).toBe("Couldn't save. Something went wrong on our side. Try again.");
     expect(save.textContent).toBe("Save");
     expect(save.hasAttribute("aria-disabled")).toBe(false);
     expect(save.disabled).toBe(false);
     expect(document.activeElement).toBe(save);
-    expect(network.fetch).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Link or note" }).readOnly).toBe(false);
+    expect(network.fetch).toHaveBeenCalledTimes(2);
   });
 
   it("locks the switch and the image button: marked, doing nothing, keeping focus, and working again after the answer", async () => {
@@ -487,7 +650,6 @@ describe("the add sheet, while a note saves", () => {
     expectMarked(image);
     // Locked, not busy: no change of the switch's own is on its way.
     expect(toggle.closest("label")?.hasAttribute("aria-busy")).toBe(false);
-    // The look of a busy outlined button, as `disabled` gave it before.
     expect(image.className).toContain("aria-disabled:text-muted");
 
     // Checked after each press: two changes would cancel out.
@@ -496,7 +658,6 @@ describe("the add sheet, while a note saves", () => {
     expect(document.activeElement).toBe(toggle);
     await user.keyboard(" ");
     expect(toggle.checked).toBe(false);
-    expect(document.activeElement).toBe(toggle);
 
     await user.click(image);
     await user.keyboard("{Enter}");
@@ -504,13 +665,41 @@ describe("the add sheet, while a note saves", () => {
     expect(pick).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(image);
 
-    await network.fail();
+    await network.answer(new Response(null, { status: 500 }));
     expect(toggle.hasAttribute("aria-disabled")).toBe(false);
     expect(image.hasAttribute("aria-disabled")).toBe(false);
     await user.click(toggle);
     expect(toggle.checked).toBe(true);
     await user.click(image);
     expect(pick).toHaveBeenCalledTimes(1);
+  });
+
+  it("with a picture, keeps the sheet open and locks Remove too, keeping focus on it", async () => {
+    const { network, user, page } = await saving({ image: true });
+    const [url] = network.fetch.mock.calls[1];
+    expect(url.startsWith("/api/capture/upload?")).toBe(true);
+    expect(page.dialog.open).toBe(true);
+    const remove = screen.getByRole("button", { name: "Remove" });
+    expectMarked(remove);
+    await user.click(remove);
+    expect(screen.getByText("1 image chosen")).toBeTruthy();
+    expect(document.activeElement).toBe(remove);
+
+    await network.answer(new Response(null, { status: 500 }));
+    expect(remove.hasAttribute("aria-disabled")).toBe(false);
+    await user.click(remove);
+    expect(screen.queryByText("1 image chosen")).toBeNull();
+  });
+
+  it("closes once saved, says Saved., and sends focus back to the Save button", async () => {
+    const { network, page } = await saving();
+    await network.answer(Response.json({ id: "x", status: "saved", skipAi: false }, { status: 201 }));
+    expect(page.dialog.open).toBe(false);
+    expect(screen.getByRole("status").textContent?.trim()).toBe("Saved.");
+    expect(document.activeElement).toBe(page.floating);
+    // It keeps nothing: it opens empty.
+    await userEvent.setup().click(page.floating);
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Link or note" }).value).toBe("");
   });
 });
 

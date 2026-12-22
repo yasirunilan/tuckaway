@@ -379,6 +379,9 @@ describe("fetchMore", () => {
     expect(await fetchMore(reply({ items: "none", owner: USER }), "c", USER)).toBeNull();
     expect(await fetchMore(reply({ items: [{ ...item, kind: "script" }], owner: USER }), "c", USER)).toBeNull();
     expect(await fetchMore(reply({ items: [{ ...item, status: "uploading" }], owner: USER }), "c", USER)).toBeNull();
+    // USE-172: the statuses that exist only in the browser never come from the server.
+    expect(await fetchMore(reply({ items: [{ ...item, status: "saving" }], owner: USER }), "c", USER)).toBeNull();
+    expect(await fetchMore(reply({ items: [{ ...item, status: "not_saved" }], owner: USER }), "c", USER)).toBeNull();
     expect(
       await fetchMore(
         async () => {

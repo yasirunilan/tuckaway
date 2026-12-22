@@ -79,10 +79,26 @@ export function searchSlowDownView(slowDown: SlowDown, options: TimeOptions = {}
   return { heading: "Too many searches today", paragraph: `Search works again from ${localTime(slowDown.resetsAt, slowDown.at, options)}.`, retry: false };
 }
 
-/** The add sheet's error slot. The day's carries the pause icon; the minute's stays in the slot as an error. */
+/**
+ * The add sheet's error slot, in a sheet that came back to copy first
+ * (USE-172). The day's carries the pause icon; the minute's stays in the slot
+ * as an error.
+ */
 export function sheetSlowDownText(slowDown: SlowDown, options: TimeOptions = {}): { icon: "pause" | "error"; text: string } {
   if (!slowDown.forTheDay) return { icon: "error", text: "Couldn't save: too many requests at once. Wait a minute, then try again." };
   return { icon: "pause", text: `Couldn't save: too many requests from your account today. You can save again from ${localTime(slowDown.resetsAt, slowDown.at, options)}.` };
+}
+
+/**
+ * Why a row on home is "Not saved" for too many requests (USE-172): the
+ * sheet's words without their opening "Couldn't save:", which the row's
+ * status says. The day's carries the pause icon; the minute's is an error,
+ * as any refusal for now. `now`: when it is shown, so a row kept past
+ * midnight says "today".
+ */
+export function rowSlowDownText(slowDown: SlowDown, now: number, options: TimeOptions = {}): { icon: "pause" | "error"; text: string } {
+  if (!slowDown.forTheDay) return { icon: "error", text: "Too many requests at once. Wait a minute, then try again." };
+  return { icon: "pause", text: `Too many requests from your account today. You can save again from ${localTime(slowDown.resetsAt, now, options)}.` };
 }
 
 /** The share page while it waits a minute by itself, and what it says once. */

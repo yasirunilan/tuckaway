@@ -15,6 +15,9 @@ import { resetOpened } from "@/lib/items/opened";
 // (docs/ARCHITECTURE.md, "How behaviour is tested").
 
 // Outside the App Router a Link has no router to talk to; a plain link keeps its address and its attributes.
+// Opening the sheet warms the save's function with a request of its own
+// (USE-172), which these tests leave out.
+vi.mock("@/lib/save/warm", () => ({ warmSave: () => {} }));
 vi.mock("next/link", () => ({
   default: ({ href, children, className }: { href: unknown; children?: ReactNode; className?: string }) => createElement("a", { href: String(href), className }, children),
 }));

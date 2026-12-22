@@ -219,10 +219,10 @@ describe("what the item page saw", () => {
     expect(newToHome(BOB, 1)).toBe(true);
   });
 
-  it("does not touch a row that is still uploading", () => {
+  it.each(["saving", "not_saved"] as const)("does not touch a row the server hasn't stored (%s)", (status) => {
     noteSeen(ALICE, ID, ready);
-    const uploading = row(ID, { status: "uploading" } as Partial<ListItem>);
-    expect(withSeen([uploading], seenFor(ALICE))).toEqual([uploading]);
+    const local = row(ID, { status } as Partial<ListItem>);
+    expect(withSeen([local], seenFor(ALICE))).toEqual([local]);
   });
 
   it("tells watchers of a change, and not of the same thing twice", () => {
