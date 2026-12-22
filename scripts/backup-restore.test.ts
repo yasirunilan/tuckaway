@@ -199,11 +199,11 @@ type Fixture = {
   at: (time: number) => void;
 };
 
-/** A snapshot stored as the run stores it: proven, gzipped, sealed. */
-async function putSnapshot(store: FakeStore, at: number, snapshot: unknown, prove: MainKeySettings = mainKeySettings()) {
+/** A snapshot stored as the run stores it: proven, gzipped, sealed, to the test's age key unless `to` names another. */
+async function putSnapshot(store: FakeStore, at: number, snapshot: unknown, prove: MainKeySettings = mainKeySettings(), to: string = recipient) {
   const name = snapshotName(new Date(at));
   const text = await withMainKey(prove, () => provenSnapshot(name, Buffer.from(JSON.stringify(snapshot))));
-  return store.put(name, await sealSnapshot(recipient, text));
+  return store.put(name, await sealSnapshot(to, text));
 }
 
 /** A snapshot's text with a proof by a key the deployment never had: well-formed, and it decrypts. */
@@ -297,8 +297,37 @@ async function writeBackup(options: BackupOptions = {}): Promise<Fixture> {
   };
 }
 
+/**
+ * A later snapshot, as a later run writes it: each account `keep` names, with
+ * only the items it lists, under the names and versions the fixture's
+ * snapshot gives them. An object the fixture has none of, or every object
+ * with `to` (another age key's recipient, which names every object anew), is
+ * named as the run would name it, with a version made up: a restore of an
+ * older snapshot never fetches the later one's objects.
+ */
+async function putLater(fixture: Fixture, at: number, keep: Record<string, string[]>, { to, prove }: { to?: string; prove?: MainKeySettings } = {}) {
+  fixture.at(at);
+  const accounts = Object.entries(keep).map(([user, items]) => {
+    const own = fixture.snapshot.accounts.find((account) => account.user === user)?.objects ?? [];
+    const object = (kind: ObjectKind, item: string | null): SnapshotObject => {
+      const found = own.find((candidate) => candidate.kind === kind && candidate.item === item);
+      if (found && !to) return found;
+      return { kind, item, name: objectName(to ?? recipient, kind, user, item), versionId: `fake_made_up_${kind}_${(item ?? user).slice(-2)}`, sha256: "0".repeat(64), size: 1 };
+    };
+    return { user, objects: [object("account", null), ...items.map((item) => object("item", item))] };
+  });
+  const snapshot = buildSnapshot({ at: new Date(at), migration: "20261218150000", commit: null, accounts });
+  const { versionId } = await putSnapshot(fixture.store, at, snapshot, prove, to);
+  return { stamp: stampOf(at), versionId, snapshot };
+}
+
 type LoadedBlock = { table: string; columns: string[]; rows: string[][] };
-type Loaded = { accounts: { user: string; blocks: LoadedBlock[]; items: { id: string; blocks: LoadedBlock[] }[]; deleted: number }[]; bad: string[] };
+type Loaded = {
+  accounts: { user: string; blocks: LoadedBlock[]; items: { id: string; blocks: LoadedBlock[] }[]; deleted: number; gone: string[] }[];
+  bad: string[];
+  accountsGone: number;
+  goneAt: string;
+};
 
 /** A stand-in for the new project: what was checked, loaded and uploaded. */
 function project({ notEmpty = false } = {}) {
@@ -310,6 +339,9 @@ function project({ notEmpty = false } = {}) {
       calls.push("check");
       if (notEmpty) throw new Refused("target_not_empty", "The target project is not empty: it has accounts or items. Restore only into a new project.");
       return new Map();
+    },
+    fits: async () => {
+      calls.push("fits");
     },
     load: async (prepared: Loaded) => {
       calls.push("load");
@@ -390,6 +422,8 @@ describe("a restore from the drill's folder", () => {
     expect(run.code).toBe(0);
     expect(run.out).toContain(`Snapshot ${STAMP0}, made 2026-12-18T01:20:00.000Z, at migration 20261218150000, its proof checked`);
     expect(run.out).not.toContain("Warning");
+    // Deletions come from the snapshot restored, the newest: nothing more is said (USE-178).
+    expect(run.out).not.toContain("Deletions taken from");
     expect(run.out).toContain("Main-key check passed.");
     expect(run.out).toContain("Loaded 2 of 2 accounts and 3 of 4 items (1 left out as deleted).");
     expect(run.out).toContain("Capture tokens revoked: 2. Jobs put back in the queue: 3.");
@@ -401,7 +435,7 @@ describe("a restore from the drill's folder", () => {
       [B, [B1], 0],
     ]);
     expect(run.project.uploads).toEqual([{ target: `${A}/${A2}.png`, bytes: IMAGE }]);
-    expect(run.project.calls).toEqual(["check", "load", "end"]);
+    expect(run.project.calls).toEqual(["check", "fits", "load", "end"]);
   });
 
   it("prints counts and opaque names only: no account, address or key", async () => {
@@ -538,7 +572,9 @@ describe("a restore from the drill's folder", () => {
     const newest = await restore({ dir: fixture.dir });
     expect(newest.out).toContain(`Snapshot ${stampOf(later)}`);
     expect(newest.out).toContain("Loaded 0 of 0 accounts");
-    const chosen = await restore({ dir: fixture.dir, extra: ["--at", STAMP0] });
+    // The later snapshot names no account, as after every account was
+    // deleted: deletions taken from it would leave both out (USE-178).
+    const chosen = await restore({ dir: fixture.dir, extra: ["--at", STAMP0, "--deletions-from", STAMP0] });
     expect(chosen.code).toBe(0);
     expect(chosen.out).toContain("Loaded 2 of 2 accounts");
   });
@@ -584,7 +620,7 @@ describe("what someone else put in the bucket (decision 162)", () => {
     expect(JSON.stringify(loaded)).not.toContain("service_role");
   });
 
-  it("stops at a newer snapshot with no proven version (newer_snapshots_failed), naming it and the newest proven one; --at restores that one", async () => {
+  it("stops at a newer snapshot with no proven version (newer_snapshots_failed), naming it and the newest proven one; the flags it gives restore that one at once", async () => {
     const fixture = await writeBackup();
     const later = T0 + 6 * HOUR;
     fixture.at(later);
@@ -596,10 +632,12 @@ describe("what someone else put in the bucket (decision 162)", () => {
     expectNothingLoaded(run);
     expect(run.project.calls).toEqual([]);
     expect(run.errors).toContain(`newer_snapshots_failed: no version of the newest snapshots passed its checks, so nothing was loaded:\n  ${name}, uploaded 2026-12-18T07:20:00.000Z, version ${planted.versionId}: proof_fails`);
-    expect(run.errors).toContain(`The newest snapshot that passes is ${STAMP0}. To restore it, losing what is newer, run this again with --at ${STAMP0}.`);
+    // With --deletions-from too, or the same planted snapshot would stop it again (USE-178).
+    expect(run.errors).toContain(`The newest snapshot that passes is ${STAMP0}. To restore it, losing what is newer, run this again with --at ${STAMP0} --deletions-from ${STAMP0}.`);
 
-    const chosen = await restore({ dir: fixture.dir, extra: ["--at", STAMP0] });
+    const chosen = await restore({ dir: fixture.dir, extra: ["--at", STAMP0, "--deletions-from", STAMP0] });
     expect(chosen.code).toBe(0);
+    expect(chosen.out).toContain(`Deletions taken from snapshot ${STAMP0}.`);
     expect(chosen.out).toContain("Result: complete.");
   });
 
@@ -715,6 +753,322 @@ describe("what someone else put in the bucket (decision 162)", () => {
     const small = await restore({ dir: fixture.dir, extra: ["--at", STAMP0], limits: { textBytes: RUN_LIMITS.textBytes, storedBytes: 100 } });
     expectNothingLoaded(small);
     expect(small.errors).toContain(`version ${fixture.snapshotVersion}: too_large`);
+  });
+});
+
+describe("deletions taken from a later snapshot (USE-178, decision 196)", () => {
+  const LATER = T0 + 6 * HOUR;
+  const STAMP_LATER = "20261218T072000Z";
+  const EVERYTHING = { [A]: [A1, A2], [B]: [B1] };
+
+  /** Each loaded account with its loaded items, what it left out as deleted before the snapshot, and what after. */
+  const shape = (run: Awaited<ReturnType<typeof restore>>) => run.project.loaded()!.accounts.map((account) => [account.user, account.items.map((item) => item.id), account.deleted, account.gone]);
+
+  it("leaves out, whole, an account the later snapshot doesn't name: none of its rows, items or images (cross-account)", async () => {
+    const fixture = await writeBackup();
+    await putLater(fixture, LATER, { [A]: [A1, A2] });
+
+    const run = await restore({ dir: fixture.dir, extra: ["--at", STAMP0] });
+
+    expect(run.errors).toBe("");
+    expect(run.code).toBe(0);
+    expect(run.out).toContain(`Snapshot ${STAMP0}, made 2026-12-18T01:20:00.000Z`);
+    expect(run.out).toContain(`Deletions taken from snapshot ${STAMP_LATER}.`);
+    expect(run.out).toContain("Loaded 1 of 2 accounts and 2 of 4 items (1 left out as deleted before the snapshot; 1 account and 0 items left out as deleted after it).");
+    expect(run.out).toContain("Result: complete.");
+    expect(shape(run)).toEqual([[A, [A1, A2], 1, []]]);
+    expect(run.project.loaded()!.accountsGone).toBe(1);
+    // Nothing of B's: not its sign-in row, not its rows, not its item.
+    expect(JSON.stringify(run.project.loaded())).not.toContain(B);
+    expect(run.project.uploads).toEqual([{ target: `${A}/${A2}.png`, bytes: IMAGE }]);
+  });
+
+  it("leaves out, with its image, an item the later snapshot doesn't name, and gives it a tombstone at that snapshot's time", async () => {
+    const fixture = await writeBackup();
+    await putLater(fixture, LATER, { [A]: [A1], [B]: [B1] });
+
+    const run = await restore({ dir: fixture.dir, extra: ["--at", STAMP0] });
+
+    expect(run.code).toBe(0);
+    expect(run.out).toContain("Loaded 2 of 2 accounts and 2 of 4 items (1 left out as deleted before the snapshot; 0 accounts and 1 item left out as deleted after it).");
+    expect(run.out).toContain("Images: 0 of 0 restored.");
+    expect(run.out).toContain("Result: complete.");
+    expect(shape(run)).toEqual([
+      [A, [A1], 1, [A2]],
+      [B, [B1], 0, []],
+    ]);
+    // The tombstone's time: by then it was gone (tests/db/backup.test.ts loads it).
+    expect(run.project.loaded()!.goneAt).toBe(new Date(LATER).toISOString());
+    expect(run.project.uploads).toEqual([]);
+  });
+
+  it("matches (account, item) pairs, not bare item ids: an item the later snapshot names under another account is left out (cross-account)", async () => {
+    const fixture = await writeBackup();
+    await putLater(fixture, LATER, { [A]: [A2], [B]: [B1, A1] });
+
+    const run = await restore({ dir: fixture.dir, extra: ["--at", STAMP0] });
+
+    expect(run.code).toBe(0);
+    expect(shape(run)).toEqual([
+      [A, [A2], 1, [A1]],
+      [B, [B1], 0, []],
+    ]);
+  });
+
+  it("matches by the ids in the snapshots, so a later snapshot made under a new age key leaves nothing out wrongly", async () => {
+    const fixture = await writeBackup();
+    const newer = await generateX25519Identity();
+    const newerRecipient = await identityToRecipient(newer);
+    const later = await putLater(fixture, LATER, EVERYTHING, { to: newerRecipient });
+    // Every object has a new name under the new key.
+    const names = (snapshot: Snapshot) => snapshot.accounts.flatMap((account) => account.objects.map((object) => object.name));
+    expect(names(later.snapshot).filter((name) => names(fixture.snapshot).includes(name))).toEqual([]);
+
+    // The age key file holds both keys, one per line, as the README says.
+    const both = `${ageKeyText(identity, recipient)}${ageKeyText(newer, newerRecipient)}`;
+    const run = await restore({ dir: fixture.dir, ageKey: both, extra: ["--at", STAMP0] });
+
+    expect(run.code).toBe(0);
+    expect(run.out).toContain(`Deletions taken from snapshot ${STAMP_LATER}.`);
+    expect(run.out).toContain("Loaded 2 of 2 accounts and 3 of 4 items (1 left out as deleted before the snapshot; 0 accounts and 0 items left out as deleted after it).");
+    expect(shape(run)).toEqual([
+      [A, [A1, A2], 1, []],
+      [B, [B1], 0, []],
+    ]);
+
+    // With the old key alone the later snapshot can't be opened, and it says which flag restores anyway.
+    const oldOnly = await restore({ dir: fixture.dir, extra: ["--at", STAMP0] });
+    expectNothingLoaded(oldOnly);
+    expect(oldOnly.errors).toContain(`version ${later.versionId}: not_decryptable`);
+    expect(oldOnly.errors).toContain(`To restore ${STAMP0} taking deletions from ${STAMP0}, run this again with --deletions-from ${STAMP0}.`);
+  });
+
+  it("is still complete after the lifecycle rule deleted what was deleted after the snapshot; a missing object of an item still named is not", async () => {
+    const fixture = await writeBackup();
+    await putLater(fixture, LATER, { [A]: [A1] });
+    // The later run hid the deleted account's names and the deleted item's, and 30 days later the lifecycle rule deleted them.
+    for (const key of [`account:${B}`, `item:${B1}`, `item:${A2}`, `file:${A2}`]) await fixture.store.hide(fixture.names[key]);
+    fixture.store.runLifecycle(T0 + 30 * 24 * HOUR + 12 * HOUR);
+    for (const key of [`account:${B}`, `item:${B1}`, `item:${A2}`, `file:${A2}`]) expect(fixture.store.versionsOf(fixture.names[key])).toEqual([]);
+    // Both snapshots are hidden by now, and still read.
+    expect(fixture.store.latest(snapshotName(new Date(T0)))?.action).toBe("hide");
+    expect(fixture.store.latest(snapshotName(new Date(LATER)))?.action).toBe("hide");
+
+    const run = await restore({ dir: fixture.dir, extra: ["--at", STAMP0] });
+
+    expect(run.code).toBe(0);
+    expect(run.out).toContain("Loaded 1 of 2 accounts and 1 of 4 items (1 left out as deleted before the snapshot; 1 account and 1 item left out as deleted after it).");
+    expect(run.out).toContain("Result: complete.");
+    expect(shape(run)).toEqual([[A, [A1], 1, [A2]]]);
+
+    fixture.store.removeAsOther(fixture.names[`item:${A1}`]);
+    const missing = await restore({ dir: fixture.dir, extra: ["--at", STAMP0] });
+    expect(missing.code).toBe(2);
+    expect(missing.out).toContain(`Missing or bad objects (1):\n${fixture.names[`item:${A1}`]}`);
+    expect(missing.out).toContain("Result: incomplete.");
+  });
+
+  it("reads no hide marker: one older than the snapshot on a name uploaded again, and one on each of the later snapshot's names, change nothing", async () => {
+    const fixture = await writeBackup();
+    // Before the snapshot, someone hid A1's name; the tamper check uploaded it again.
+    fixture.at(T0 - HOUR);
+    await fixture.store.hide(fixture.names[`item:${A1}`]);
+    fixture.at(T0 + HOUR);
+    await fixture.store.put(fixture.names[`item:${A1}`], readFileSync(path.join(fixture.dir, "blobs", fixture.ids[`item:${A1}`])));
+    await putLater(fixture, LATER, EVERYTHING);
+    fixture.at(LATER + HOUR);
+    for (const name of [...Object.values(fixture.names), snapshotName(new Date(LATER))]) await fixture.store.hide(name);
+
+    const run = await restore({ dir: fixture.dir, extra: ["--at", STAMP0] });
+
+    expect(run.code).toBe(0);
+    expect(run.out).toContain("Loaded 2 of 2 accounts and 3 of 4 items (1 left out as deleted before the snapshot; 0 accounts and 0 items left out as deleted after it).");
+    expect(run.out).toContain("Result: complete.");
+  });
+
+  it("stops when the newest snapshot has no proven version (newer_snapshots_failed), naming it, and restores with the --deletions-from it gives", async () => {
+    const fixture = await writeBackup();
+    fixture.at(LATER);
+    const name = snapshotName(new Date(LATER));
+    const planted = await plant(fixture.store, name, plantedText(name, buildSnapshot({ at: new Date(LATER), migration: "20261218150000", commit: null, accounts: [] })));
+
+    const run = await restore({ dir: fixture.dir, extra: ["--at", STAMP0] });
+
+    expectNothingLoaded(run);
+    expect(run.project.calls).toEqual([]);
+    expect(run.errors).toContain(`newer_snapshots_failed: no version of the newest snapshots passed its checks, so nothing was loaded:\n  ${name}, uploaded 2026-12-18T07:20:00.000Z, version ${planted.versionId}: proof_fails`);
+    expect(run.errors).toContain(`The newest snapshot that passes is ${STAMP0}. To restore ${STAMP0} taking deletions from ${STAMP0}, run this again with --deletions-from ${STAMP0}.`);
+    expect(run.errors).toContain("replace the writer key");
+
+    const named = await restore({ dir: fixture.dir, extra: ["--at", STAMP0, "--deletions-from", STAMP0] });
+    expect(named.code).toBe(0);
+    expect(named.out).toContain(`Deletions taken from snapshot ${STAMP0}.`);
+    expect(named.out).toContain("Loaded 2 of 2 accounts and 3 of 4 items (1 left out as deleted before the snapshot; 0 accounts and 0 items left out as deleted after it).");
+  });
+
+  it("names each newer snapshot that failed and the newest that passes, when one between them passes", async () => {
+    const fixture = await writeBackup();
+    await putLater(fixture, LATER, { [A]: [A1], [B]: [B1] });
+    const newest = T0 + 12 * HOUR;
+    fixture.at(newest);
+    const name = snapshotName(new Date(newest));
+    const planted = await plant(fixture.store, name, plantedText(name, buildSnapshot({ at: new Date(newest), migration: "20261218150000", commit: null, accounts: [] })));
+
+    const run = await restore({ dir: fixture.dir, extra: ["--at", STAMP0] });
+
+    expectNothingLoaded(run);
+    expect(run.errors).toContain(`  ${name}, uploaded 2026-12-18T13:20:00.000Z, version ${planted.versionId}: proof_fails`);
+    expect(run.errors).toContain(`The newest snapshot that passes is ${STAMP_LATER}. To restore ${STAMP0} taking deletions from ${STAMP_LATER}, run this again with --deletions-from ${STAMP_LATER}.`);
+
+    const named = await restore({ dir: fixture.dir, extra: ["--at", STAMP0, "--deletions-from", STAMP_LATER] });
+    expect(named.code).toBe(0);
+    expect(shape(named)).toEqual([
+      [A, [A1], 1, [A2]],
+      [B, [B1], 0, []],
+    ]);
+  });
+
+  it("stops, naming the key, when the newest snapshot was proven with a main key not given (needs_main_key)", async () => {
+    const fixture = await writeBackup();
+    const k1 = makeContentKey("k1");
+    await putLater(fixture, LATER, EVERYTHING, { prove: { key: k1.key, check: k1.check } });
+
+    const run = await restore({ dir: fixture.dir, extra: ["--at", STAMP0] });
+
+    expectNothingLoaded(run);
+    expect(run.errors).toContain(": needs_main_key k1");
+    expect(run.errors).toContain(`run this again with --deletions-from ${STAMP0}.`);
+  });
+
+  it("takes deletions from the snapshot --deletions-from names: the one restored leaves nothing out, one between leaves out only what it no longer holds", async () => {
+    const fixture = await writeBackup();
+    await putLater(fixture, LATER, { [A]: [A1], [B]: [B1] });
+    await putLater(fixture, T0 + 12 * HOUR, { [A]: [A1] });
+
+    const itself = await restore({ dir: fixture.dir, extra: ["--at", STAMP0, "--deletions-from", STAMP0] });
+    expect(itself.code).toBe(0);
+    expect(itself.out).toContain(`Deletions taken from snapshot ${STAMP0}.`);
+    expect(itself.out).toContain("(1 left out as deleted before the snapshot; 0 accounts and 0 items left out as deleted after it).");
+    expect(shape(itself)).toEqual([
+      [A, [A1, A2], 1, []],
+      [B, [B1], 0, []],
+    ]);
+
+    const between = await restore({ dir: fixture.dir, extra: ["--at", STAMP0, "--deletions-from", STAMP_LATER] });
+    expect(between.out).toContain(`Deletions taken from snapshot ${STAMP_LATER}.`);
+    expect(shape(between)).toEqual([
+      [A, [A1], 1, [A2]],
+      [B, [B1], 0, []],
+    ]);
+
+    const newest = await restore({ dir: fixture.dir, extra: ["--at", STAMP0] });
+    expect(newest.out).toContain("Deletions taken from snapshot 20261218T132000Z.");
+    expect(shape(newest)).toEqual([[A, [A1], 1, [A2]]]);
+  });
+
+  it("refuses --deletions-from older than the snapshot restored (usage), one that isn't there (no_snapshot), and one with no proven version (snapshot_unverified)", async () => {
+    const fixture = await writeBackup();
+    await putLater(fixture, LATER, EVERYTHING);
+
+    const older = await restore({ dir: fixture.dir, extra: ["--at", STAMP_LATER, "--deletions-from", STAMP0] });
+    expectNothingLoaded(older);
+    expect(older.errors).toContain("--deletions-from must name the snapshot restored or a newer one");
+    // Without --at the newest is restored, so it must be the newest.
+    const olderThanNewest = await restore({ dir: fixture.dir, extra: ["--deletions-from", STAMP0] });
+    expectNothingLoaded(olderThanNewest);
+    expect(olderThanNewest.errors).toContain("--deletions-from must name the snapshot restored or a newer one");
+
+    const absent = await restore({ dir: fixture.dir, extra: ["--at", STAMP0, "--deletions-from", "20261218T080000Z"] });
+    expectNothingLoaded(absent);
+    expect(absent.errors).toContain("There is no snapshot with the stamp --deletions-from names.");
+
+    const plantedAt = T0 + 3 * HOUR;
+    fixture.at(plantedAt);
+    const name = snapshotName(new Date(plantedAt));
+    const planted = await plant(fixture.store, name, plantedText(name, buildSnapshot({ at: new Date(plantedAt), migration: "20261218150000", commit: null, accounts: [] })));
+    const unproven = await restore({ dir: fixture.dir, extra: ["--at", STAMP0, "--deletions-from", stampOf(plantedAt)] });
+    expectNothingLoaded(unproven);
+    expect(unproven.errors).toContain(`snapshot_unverified: no version of snapshot ${stampOf(plantedAt)}, which --deletions-from names, passed its checks, so nothing was loaded:\n  ${name}, uploaded 2026-12-18T04:20:00.000Z, version ${planted.versionId}: proof_fails`);
+  });
+
+  it("warns of a version of the later snapshot's name that failed, and uses the proven one", async () => {
+    const fixture = await writeBackup();
+    await putLater(fixture, LATER, { [A]: [A1, A2] });
+    fixture.at(LATER + HOUR);
+    const name = snapshotName(new Date(LATER));
+    const planted = await plant(fixture.store, name, plantedText(name, buildSnapshot({ at: new Date(LATER), migration: "20261218150000", commit: null, accounts: [] })));
+
+    const run = await restore({ dir: fixture.dir, extra: ["--at", STAMP0] });
+
+    expect(run.code).toBe(0);
+    expect(run.out).toContain(`Warning: other versions of snapshot ${STAMP_LATER} did not pass their checks, and are not used:\n  ${name}, uploaded 2026-12-18T08:20:00.000Z, version ${planted.versionId}: proof_fails`);
+    expect(shape(run)).toEqual([[A, [A1, A2], 1, []]]);
+  });
+
+  describe("--check", () => {
+    it("prints what a restore would load and leave out, and loads, revokes, puts back, uploads and downloads no image", async () => {
+      const fixture = await writeBackup();
+      await putLater(fixture, LATER, { [A]: [A1] });
+
+      const run = await restore({ dir: fixture.dir, extra: ["--at", STAMP0, "--check"] });
+
+      expect(run.errors).toBe("");
+      expect(run.code).toBe(0);
+      expect(run.out).toContain(`Deletions taken from snapshot ${STAMP_LATER}.`);
+      expect(run.out).toContain("Main-key check passed. Row checks passed.");
+      expect(run.out).toContain("Would load 1 of 2 accounts and 1 of 4 items (1 left out as deleted before the snapshot; 1 account and 1 item left out as deleted after it).");
+      expect(run.out).toContain("Check only: nothing was loaded, and the images were not checked.");
+      expect(run.out).not.toContain("Result:");
+      expect(run.out).not.toContain("Capture tokens revoked");
+      expect(run.project.calls).toEqual(["check", "fits", "end"]);
+      expect(run.project.loaded()).toBeNull();
+      expect(run.project.uploads).toEqual([]);
+    });
+
+    it("downloads no image: a missing one is found only by the restore", async () => {
+      const fixture = await writeBackup();
+      rmSync(path.join(fixture.dir, "blobs", fixture.ids[`file:${A2}`]));
+
+      const check = await restore({ dir: fixture.dir, extra: ["--check"] });
+      expect(check.code).toBe(0);
+      expect(check.out).toContain("Would load 2 of 2 accounts and 3 of 4 items (1 left out as deleted).");
+
+      const restored = await restore({ dir: fixture.dir });
+      expect(restored.code).toBe(2);
+      expect(restored.out).toContain(fixture.names[`file:${A2}`]);
+    });
+
+    it("exits 2 and lists a missing object; refuses a target that is not empty, as a restore does", async () => {
+      const fixture = await writeBackup();
+      rmSync(path.join(fixture.dir, "blobs", fixture.ids[`item:${A1}`]));
+
+      const missing = await restore({ dir: fixture.dir, extra: ["--check"] });
+      expect(missing.code).toBe(2);
+      expect(missing.out).toContain(`Missing or bad objects (1):\n${fixture.names[`item:${A1}`]}`);
+      expect(missing.out).toContain("Check only: nothing was loaded, and the images were not checked.");
+      expect(missing.project.calls).toEqual(["check", "fits", "end"]);
+
+      const stand = project({ notEmpty: true });
+      const full = await restore({ dir: fixture.dir, extra: ["--check"], project: stand });
+      expect(full.code).toBe(1);
+      expect(full.errors).toContain("not empty");
+      expect(stand.calls).toEqual(["check", "end"]);
+    });
+  });
+
+  it("prints stamps, counts and opaque names only: no account, item, address or key", async () => {
+    const fixture = await writeBackup();
+    await putLater(fixture, LATER, { [A]: [A1] });
+    const blob = path.join(fixture.dir, "blobs", fixture.ids[`item:${A1}`]);
+    writeFileSync(blob, Buffer.concat([readFileSync(blob), Buffer.from([0])]));
+
+    for (const extra of [["--at", STAMP0], ["--at", STAMP0, "--check"]]) {
+      const run = await restore({ dir: fixture.dir, extra });
+      expect(run.code).toBe(2);
+      const printed = `${run.out}\n${run.errors}`;
+      expect(printed).toContain(`Deletions taken from snapshot ${STAMP_LATER}.`);
+      for (const secret of [A, B, A1, A2, A3, B1, "example.com", mainKeySettings().key!, identity, "made-up-secret-key"]) expect(printed).not.toContain(secret);
+    }
   });
 });
 
@@ -1068,10 +1422,28 @@ describe("its parts", () => {
 
   it("take its arguments only in full", () => {
     expect(parseArgs(["--list"])).toMatchObject({ list: true });
-    expect(parseArgs(["--age-key", "a", "--main-key", "m1", "--main-key", "m2", "--db", "d", "--api", "x"])).toMatchObject({ ageKey: "a", mainKeys: ["m1", "m2"], db: "d", api: "x" });
-    for (const wrong of [[], ["--age-key", "a"], ["--age-key", "--main-key", "m", "--db", "d", "--api", "x"], ["--age-key", "a", "--main-key", "m", "--db", "d", "--api", "x", "--at", "yesterday"], ["--what"]]) {
+    expect(parseArgs(["--age-key", "a", "--main-key", "m1", "--main-key", "m2", "--db", "d", "--api", "x"])).toMatchObject({ ageKey: "a", mainKeys: ["m1", "m2"], db: "d", api: "x", check: false });
+    const required = ["--age-key", "a", "--main-key", "m", "--db", "d", "--api", "x"];
+    expect(parseArgs([...required, "--at", STAMP0, "--deletions-from", "20261218T072000Z", "--check"])).toMatchObject({ at: STAMP0, deletionsFrom: "20261218T072000Z", check: true });
+    expect(parseArgs([...required, "--at", STAMP0, "--deletions-from", STAMP0])).toMatchObject({ at: STAMP0, deletionsFrom: STAMP0 });
+    for (const wrong of [
+      [],
+      ["--age-key", "a"],
+      ["--age-key", "--main-key", "m", "--db", "d", "--api", "x"],
+      [...required, "--at", "yesterday"],
+      ["--what"],
+      // USE-178: a full stamp, given once, never older than --at; --check takes no value.
+      [...required, "--deletions-from"],
+      [...required, "--deletions-from", "--check"],
+      [...required, "--deletions-from", "yesterday"],
+      [...required, "--deletions-from", STAMP0, "--deletions-from", STAMP0],
+      [...required, "--check", STAMP0],
+      [...required, "--at", "20261218T072000Z", "--deletions-from", STAMP0],
+      [...required, "constructor", "x"],
+    ]) {
       expect(() => parseArgs(wrong)).toThrow(Refused);
     }
+    expect(() => parseArgs([...required, "--at", "20261218T072000Z", "--deletions-from", STAMP0])).toThrow(/--deletions-from must name the snapshot restored or a newer one/);
   });
 
   it("read an age key file as written, behind a passphrase, or armored", async () => {
@@ -1248,7 +1620,7 @@ describe("a target on this computer (USE-233)", () => {
 
     expect(run.errors).toBe("");
     expect(run.code).toBe(0);
-    expect(run.project.calls).toEqual(["check", "load", "end"]);
+    expect(run.project.calls).toEqual(["check", "fits", "load", "end"]);
   });
 
   it("refuses the shared stack's addresses with the committed supabase/config.toml, before the store, a key, a passphrase, a fetch or the target", async () => {
@@ -1337,7 +1709,7 @@ describe("a target on this computer (USE-233)", () => {
 
     expect(run.errors).toBe("");
     expect(run.code).toBe(0);
-    expect(run.project.calls).toEqual(["check", "load", "end"]);
+    expect(run.project.calls).toEqual(["check", "fits", "load", "end"]);
   });
 
   it("lists snapshots as before: --list has no target", async () => {
