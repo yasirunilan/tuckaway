@@ -2506,7 +2506,7 @@ No migration, and nothing to apply to the hosted project.
 
 ### USE-130: images are shown through the app
 
-**The owner applied `20261210090000_images_through_the_app.sql` to the hosted project on 10 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. It goes after `20261209080000_request_limits.sql`. It adds a storage policy, `items_files_no_download_links`, that stops every signed-in session from signing a download link for the `items` bucket, the image kind of request count (`take_image_request`, counted in units of 256 KiB), and `private.count_request_units`, of which `count_request` is now the one-unit form.
+**The owner applied `20261210090000_images_through_the_app.sql` to the hosted project by 11 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. It goes after `20261209080000_request_limits.sql`. It adds a storage policy, `items_files_no_download_links`, that stops every signed-in session from signing a download link for the `items` bucket, the image kind of request count (`take_image_request`, counted in units of 256 KiB), and `private.count_request_units`, of which `count_request` is now the one-unit form.
 
 **Whichever goes first, something fails until the other follows:**
 
@@ -2527,7 +2527,7 @@ No migration, and nothing to apply to the hosted project.
 
 ### USE-116: request limits for each account
 
-**The owner applied `20261209080000_request_limits.sql` to the hosted project on 10 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. It goes after `20261209070000_file_limit.sql`. It adds the request count (`private.request_counts`, `take_request`), changes `verify_capture_token` to count a token's request in the same call, and adds `private.stop_account` and `private.restart_account`.
+**The owner applied `20261209080000_request_limits.sql` to the hosted project by 11 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. It goes after `20261209070000_file_limit.sql`. It adds the request count (`private.request_counts`, `take_request`), changes `verify_capture_token` to count a token's request in the same call, and adds `private.stop_account` and `private.restart_account`.
 
 **Whichever goes first, something fails until the other follows:**
 

@@ -260,19 +260,20 @@ const NOTES: { issue: string; heading: string; migration: string; applied: strin
     migration: "20261210100000_account_keys.sql",
     applied: "by 11 Dec 2026",
   },
-  // No record of these two pushes is left: each note asked for its push just
-  // before the merge, and both merged on 10 Dec 2026.
+  // No record dates these two pushes. Each note asked for its push just before
+  // its merge on 10 Dec 2026, but only the day after is recorded: by 11 Dec
+  // 2026 the hosted project held every migration through 20261210110000.
   {
     issue: "USE-130",
     heading: "### USE-130: images are shown through the app",
     migration: "20261210090000_images_through_the_app.sql",
-    applied: "10 Dec 2026",
+    applied: "by 11 Dec 2026",
   },
   {
     issue: "USE-116",
     heading: "### USE-116: request limits for each account",
     migration: "20261209080000_request_limits.sql",
-    applied: "10 Dec 2026",
+    applied: "by 11 Dec 2026",
   },
   // No record of these six pushes is left. A push applies every earlier
   // migration a project lacks with its own, and USE-134's was applied by
