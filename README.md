@@ -1847,7 +1847,7 @@ Newest first.
 
 ### USE-178: a restore keeps what was deleted before the last backup run
 
-The migration is `20261222100000_backup_due_after_deletion.sql`. It replaces `backup.accounts()`, the list of accounts the backup run reads, with the same grant, and adds one column to what it answers: when one of each account's items was last deleted. It adds no table, column, policy or table grant. The run reads the list either way, so both orders work. **Merge first, then push from `main`.** Until the push, backup runs work as before. From the first run after it, an account is also copied at the next run after one of its items is deleted, so a deletion reaches the backup within 6 hours, not a day. The restore tool's change works from the merge: it doesn't read the list.
+The migration is `20261222170000_backup_due_after_deletion.sql`. It replaces `backup.accounts()`, the list of accounts the backup run reads, with the same grant, and adds one column to what it answers: when one of each account's items was last deleted. It adds no table, column, policy or table grant. The run reads the list either way, so both orders work. **Merge first, then push from `main`.** Until the push, backup runs work as before. From the first run after it, an account is also copied at the next run after one of its items is deleted, so a deletion reaches the backup within 6 hours, not a day. The restore tool's change works from the merge: it doesn't read the list.
 
 1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
 2. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. Run the first line, then the second:
@@ -1855,7 +1855,7 @@ The migration is `20261222100000_backup_due_after_deletion.sql`. It replaces `ba
    git fetch origin && git switch main && git pull --ff-only && pnpm install
    pnpm exec supabase db push --remote
    ```
-   It asks for the database password and should list exactly one migration to apply, `20261222100000_backup_due_after_deletion.sql`. Then answer yes.
+   It asks for the database password and should list exactly one migration to apply, `20261222170000_backup_due_after_deletion.sql`. Then answer yes.
    - If it lists any other migration, answer no. If that one belongs to a note below that you haven't done yet, do that note first, then start this one again; otherwise tell the team.
    - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
    - If it stops with anything else, tell the team.

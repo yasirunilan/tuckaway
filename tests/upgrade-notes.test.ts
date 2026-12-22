@@ -500,7 +500,7 @@ describe("the README's upgrade note for USE-47", () => {
 // merged first and pushed from main, as USE-99's is: never from a branch.
 describe("the README's upgrade note for USE-178", () => {
   const heading = "### USE-178: a restore keeps what was deleted before the last backup run";
-  const migration = "20261222100000_backup_due_after_deletion.sql";
+  const migration = "20261222170000_backup_due_after_deletion.sql";
   const note = section(heading);
   const text = note.join("\n");
 
