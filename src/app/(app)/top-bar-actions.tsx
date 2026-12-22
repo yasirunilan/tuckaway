@@ -6,7 +6,7 @@ import type { MouseEvent, ReactNode } from "react";
 
 import { FOCUS } from "@/components/button";
 import { ArrowLeftIcon } from "@/components/icons";
-import { openedFromList } from "@/lib/items/opened";
+import { noteLeftBy, openedFromList } from "@/lib/items/opened";
 
 import { useSave } from "./save-provider";
 
@@ -63,6 +63,16 @@ export function BackAction() {
     <Link href="/" prefetch={false} onClick={back} className={`inline-flex min-h-11 items-center gap-1.5 text-label font-medium text-muted ${FOCUS}`}>
       <ArrowLeftIcon />
       Back
+    </Link>
+  );
+}
+
+/** Home's "Settings". A step back to home puts the focus on it again (USE-188). */
+export function SettingsLink({ className }: { className: string }) {
+  return (
+    // Not prefetched: the settings page reads the account's tokens, which nobody has asked to see yet.
+    <Link href="/settings" prefetch={false} onNavigate={() => noteLeftBy("/settings")} className={className}>
+      Settings
     </Link>
   );
 }

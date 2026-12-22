@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { tsvectorBoundaryTexts, tsvectorLastPositionText, tsvectorLimitTexts } from "../../../../tests/fixtures/word-cases";
+import { CASE_PAIR_TEXTS, tsvectorBoundaryTexts, tsvectorLastPositionText, tsvectorLimitTexts } from "../../../../tests/fixtures/word-cases";
 import { lexemeSet, toLexemes, tsvectorBytes, TsvectorTooLong } from "./english";
 
 /** The Kelvin sign, a letter of 3 bytes whose lower case, "k", takes 1. */
@@ -110,8 +110,8 @@ describe("toLexemes", () => {
 
   it("holds every kind of token to those 2,047 bytes, not only words: numbers, versions, hosts, addresses, paths, links and hyphenated words", () => {
     // ts_parse.c tests `type > 0 && lenlemm > MAXSTRLEN` before any
-    // dictionary sees the token, so the rule is the same whether the token
-    // is stemmed or only lower-cased. Each pair is a token of 2,047 bytes,
+    // dictionary sees the token, so the rule is the same whichever
+    // dictionary the token goes to. Each pair is a token of 2,047 bytes,
     // which is kept, and one of 2,048, which is dropped with no position.
     const cut = (token: string) => [...toLexemes(token + " hotels")];
     const dots = (count: number) => Array.from({ length: count }, () => "1").join(".");
@@ -183,10 +183,11 @@ describe("toLexemes", () => {
   });
 
   it("leaves out a lexeme that lower-casing made longer than 2,047 bytes, but keeps its position", () => {
-    // "Ⱥ" is 2 bytes and "ⱥ" 3. Postgres 17.11 and later do this
-    // (ts_parse.c); earlier releases, such as 17.6, crash on such a word, so
-    // the parity test sends such words (OVER_LIMIT_LEXEME_TEXTS) only to a
-    // release it knows leaves the lexeme out.
+    // "Ⱥ" is 2 bytes and "ⱥ" 3. Postgres does this from REL_17_11 and
+    // REL_18_6 (ts_parse.c); earlier releases, such as 17.6 and 18.0 to
+    // 18.5, crash on such a word, so the parity test sends such words
+    // (OVER_LIMIT_LEXEME_TEXTS) only to a release it knows leaves the lexeme
+    // out. A word this long is never stemmed: it takes more than 1,000 bytes.
     expect([...toLexemes("Ⱥ".repeat(683) + " later")]).toEqual([["later", [2]]]);
     expect([...toLexemes("Ⱥ".repeat(682) + "a later")]).toEqual([
       ["ⱥ".repeat(682) + "a", [1]],
@@ -194,7 +195,7 @@ describe("toLexemes", () => {
     ]);
   });
 
-  it("leaves out such a lexeme of a number-word too, though it is only lower-cased", () => {
+  it("leaves out such a lexeme of a number-word too, whichever dictionary its token goes to", () => {
     // ts_parse.c tests `lexeme_len > MAXSTRLEN` on what every dictionary
     // gives, `simple` too. "1" and 682 "Ⱥ" (1,365 bytes) make a lexeme of
     // 2,047 bytes, and 683 one of 2,050.
@@ -207,6 +208,24 @@ describe("toLexemes", () => {
     // (hword_numpart) of 2,101 bytes. Only "x" keeps a lexeme, and each of
     // the four tokens keeps its position.
     expect(cut("x-1" + "Ⱥ".repeat(700))).toEqual([["x", [2]], ["hotel", [4]]]);
+  });
+
+  // Postgres keeps no memo: two spellings of one lower case get different
+  // lexemes when they fall either side of the 1,000-byte limit on stemming
+  // or the 2,047-byte limit on tokens, as each is written (USE-159).
+  const casePairs: [string, string, [string, number[]][]][] = [
+    ["1,000 bytes, stemmed, then 1,497, only lower-cased", CASE_PAIR_TEXTS[0], [["ⱥ".repeat(497) + "ation", [1]], ["ⱥ".repeat(497) + "ations", [2]]]],
+    ["1,002 bytes, only lower-cased, then 338, stemmed", CASE_PAIR_TEXTS[1], [["k".repeat(332) + "ations", [1]], ["k".repeat(332) + "ation", [2]]]],
+    ["2,049 bytes, dropped with no position, then 683, kept", CASE_PAIR_TEXTS[2], [["k".repeat(683), [1]], ["hotel", [2]]]],
+    ["2,048 bytes, dropped, then 1,024, kept and only lower-cased", CASE_PAIR_TEXTS[3], [["i".repeat(1024), [1]], ["hotel", [2]]]],
+    ["number-words of 2,050 bytes, dropped, then 684, kept", CASE_PAIR_TEXTS[4], [["1" + "k".repeat(683), [1]], ["hotel", [2]]]],
+  ];
+  it.each(casePairs)("cuts each spelling of a pair that lower-cases alike on its own bytes: %s", (_, text, lexemes) => {
+    expect([...toLexemes(text)]).toEqual(lexemes);
+  });
+
+  it("has a case for each pair of spellings", () => {
+    expect(casePairs.map(([, text]) => text)).toEqual(CASE_PAIR_TEXTS);
   });
 
   it("keeps at most 255 positions of a lexeme, and none past 16,383", () => {

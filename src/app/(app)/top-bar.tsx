@@ -5,7 +5,7 @@ import { FOCUS } from "@/components/button";
 import { ArrowLeftIcon } from "@/components/icons";
 
 import { TopBarSave } from "./add-control";
-import { BackAction, HistoryBack, WhenCurrent } from "./top-bar-actions";
+import { BackAction, HistoryBack, SettingsLink, WhenCurrent } from "./top-bar-actions";
 import { Wordmark } from "./wordmark";
 
 /** The muted text button of the top bar, as a link. */
@@ -45,10 +45,7 @@ export function HomeTopBar() {
     <TopBar>
       <div className="flex items-center gap-2">
         <TopBarSave />
-        {/* Not prefetched: the settings page reads the account's tokens, which nobody has asked to see yet. */}
-        <Link href="/settings" prefetch={false} className={TOP_BAR_LINK}>
-          Settings
-        </Link>
+        <SettingsLink className={TOP_BAR_LINK} />
       </div>
     </TopBar>
   );

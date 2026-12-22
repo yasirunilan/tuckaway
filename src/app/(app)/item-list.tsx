@@ -249,7 +249,8 @@ function LoadedList({
   const [older, setOlder] = useState(() => seenBefore(new Map(), newToHome(owner, serverNow) ? seenFor(owner) : new Map(), initial.items));
   // Without the rows of items deleted in this visit.
   const items = useSeen(owner, loaded, older);
-  useReturnFocus(owner, loaded);
+  // The answers taken as home was shown again: focus that one of them takes away moves at once (USE-188).
+  const [answers, setAnswers] = useState(0);
   useClearDeletedOnLeave();
   // The invitation to the Play test (USE-174) keeps the links home was first
   // drawn with: home's data read again mid-visit does not take it away.
@@ -272,6 +273,7 @@ function LoadedList({
     setOlder((before) => seenBefore(before, seen, page.items));
     setHeld((before) => withFirstPage(before, owner, page, by, saved, opened));
     setAround((before) => aroundFrom(page, owner, before));
+    if (by === "back") setAnswers((count) => count + 1);
   }
   // With home drawn again by the server, as for a link to home.
   const [takenAt, setTakenAt] = useState(serverNow);
@@ -281,6 +283,10 @@ function LoadedList({
   }
   // Or in answer to this, when home is shown again.
   const asking = useFirstPageAgain(owner, serverNow, list, added, (page, saved, seen, opened) => takeFirstPage(page, "back", saved, seen, opened));
+  // Home shown again does not show the guide before the server has
+  // answered, unless the last item was deleted in this visit.
+  const skeleton = items.length === 0 && !importBacklog && asking && loaded.length === 0;
+  useReturnFocus(loaded, answers, skeleton);
   // The user's own pause and "off" only while something waits: with nothing
   // pending there is nothing paused to explain. AI credit that has run out,
   // and the whole app's pause (USE-100), are shown to every signed-in user,
@@ -363,9 +369,7 @@ function LoadedList({
 
   // An empty library has nothing to search, and no search box. Imported
   // images still waiting to be read are not nothing: they have their row.
-  // Home shown again does not show the guide before the server has
-  // answered, unless the last item was deleted in this visit.
-  if (items.length === 0 && !importBacklog) return asking && loaded.length === 0 ? <ListSkeleton /> : <EmptyState owner={owner} guide={guide} reviewAccount={reviewAccount} />;
+  if (items.length === 0 && !importBacklog) return skeleton ? <ListSkeleton /> : <EmptyState owner={owner} guide={guide} reviewAccount={reviewAccount} />;
 
   // The spacing of the design: 16px under the search box, 20px above
   // "Recent". The image allowance's notice comes first, because it explains
@@ -528,7 +532,7 @@ export function LoadError(props: LoadErrorProps) {
 function LoadErrorScreen({ owner, serverNow, search }: LoadErrorProps) {
   const saved = useAdded(owner);
   const added = useSeen(owner, saved);
-  useReturnFocus(owner, saved);
+  useReturnFocus(saved);
   useClearDeletedOnLeave();
   const { now, timeZone } = useClock(serverNow);
   return (
@@ -555,7 +559,8 @@ function LoadErrorBlock({ added, now, timeZone, searching }: { added: ListItem[]
           </ul>
         </section>
       ) : null}
-      <section className={added.length > 0 ? "px-6 pt-10 pb-24 md:px-0 md:pb-10" : "px-6 pt-[120px] md:px-0"} role="alert">
+      {/* The bottom space keeps the floating Save button off "Try again", with rows or without (USE-184). */}
+      <section className={added.length > 0 ? "px-6 pt-10 pb-24 md:px-0 md:pb-10" : "px-6 pt-[120px] pb-24 md:px-0 md:pb-0"} role="alert">
         <h2 className="font-serif text-heading font-medium">Couldn&apos;t load your items</h2>
         <p className="mt-3 text-body-sm text-muted">Check your connection and try again.</p>
         <Button variant="outlined" onClick={() => router.refresh()} className="mt-6">

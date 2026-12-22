@@ -9,7 +9,7 @@ import { createRunState, processJob } from "@/lib/worker/enrich";
 import { createQueue, type ClaimedJob, type Queue } from "@/lib/worker/queue";
 import { runWorker } from "@/lib/worker/run";
 
-import { admin, anon, createUserWithData, deleteUser, parkQueuedJobs, sealedItem, type TestUser } from "./helpers";
+import { admin, anon, blockedBy, createUserWithData, deleteUser, parkQueuedJobs, sealedItem, type TestUser } from "./helpers";
 import { deleteNotes, getJob, getJobForItem, itemStatus, NOTES_ONLY } from "./queue-helpers";
 
 // USE-100: the whole app's daily AI ceiling, in the database.
@@ -409,6 +409,8 @@ describe("two accounts saving at the same moment near the ceiling (Done when, li
     expect(after).toBeLessThan(ceiling + R);
   });
 
+  // The lock's own test is "the admission lock (USE-129)", which can't miss.
+  // This one checks what the worker does with the job it holds.
   it("jobs of two accounts checked at once cannot together pass it by more than R, and one of them is read, every time", async () => {
     const held: string[] = [];
     for (let round = 0; round < 8; round++) {
@@ -516,6 +518,74 @@ describe("QA's repro: $0.98 of $1.00, three accounts each with one note, four ru
   }, 60_000);
 });
 
+// USE-129: the admission lock, tested so that it cannot be missed. Alice's
+// admission is answered and held open in a transaction (H); Bob's (W) must
+// then wait for H on the advisory lock, and once H commits, count Alice's job
+// at R. Without the lock, or with it shared, tried or keyed per account, W
+// answers at once; with the lock after the read, W waits but reads from
+// before H committed, and answers open. Two accounts, so that the admission
+// lock is the only lock the two share: one account's two admissions would
+// also wait on its own row of private.ai_credit_events.
+describe("the admission lock (USE-129)", () => {
+  it("a second admission waits for one held open, then counts it", async () => {
+    // H, W and the watcher each hold a connection at once; the file's `sql` has two.
+    const own = postgres(inject("supabase").dbUrl, { max: 3, onnotice: () => {} });
+    let commitH = () => {};
+    let held: Promise<unknown> = Promise.resolve();
+    let waiting: Promise<unknown> = Promise.resolve();
+    try {
+      const base = await appSpend();
+      const ceiling = dollars(base + 0.5);
+      const reserve = 0.5;
+      const mine = await claimedNote(a);
+      const theirs = await claimedNote(b);
+      expect(await othersRunning([mine.jobId, theirs.jobId])).toBe(0);
+      const admission = (tx: postgres.TransactionSql, job: ClaimedJob) =>
+        tx`select public.ai_admit_job(${job.userId}, ${job.jobId}, ${job.lockToken}, 0, 0, 0, 1, 1, 1, 1000, ${ceiling}, ${reserve}) as v`.then((rows) => rows[0].v as string);
+
+      // H: Alice's admission, answered, and its transaction left open.
+      const commit = new Promise<void>((resolve) => (commitH = resolve));
+      let answeredH!: (value: { pid: number; answer: string }) => void;
+      const h = new Promise<{ pid: number; answer: string }>((resolve) => (answeredH = resolve));
+      held = own.begin(async (tx) => {
+        await tx`set local lock_timeout = '20s'`;
+        const [{ pid }] = await tx`select pg_backend_pid() as pid`;
+        answeredH({ pid: pid as number, answer: await admission(tx, mine) });
+        await commit;
+      });
+      const first = await Promise.race([h, held.then(() => null)]);
+      if (!first) throw new Error("the held admission ended before it answered");
+      expect(first.answer).toBe("open");
+
+      // W: Bob's admission, its pid handed over before it is sent.
+      let startedW!: (pid: number) => void;
+      const w = new Promise<number>((resolve) => (startedW = resolve));
+      const answerW = own.begin(async (tx) => {
+        await tx`set local lock_timeout = '20s'`;
+        const [{ pid }] = await tx`select pg_backend_pid() as pid`;
+        startedW(pid as number);
+        return admission(tx, theirs);
+      });
+      waiting = answerW;
+      const waiter = await Promise.race([w, answerW]);
+      if (typeof waiter === "string") throw new Error(`the second admission ended before it was sent: ${waiter}`);
+
+      // W waits for H, on the advisory lock; it fails at once if W answers first.
+      await blockedBy(own, waiter, first.pid, answerW, { event: "advisory", what: "the second admission" });
+
+      // H commits: W reads after it, and counts Alice's admitted job at R.
+      commitH();
+      await held;
+      expect(await answerW).toBe("app_busy");
+    } finally {
+      // H ends even when a step above failed, or every later admission in the file would wait for it.
+      commitH();
+      await Promise.allSettled([held, waiting]);
+      await own.end();
+    }
+  });
+});
+
 // QA's finding 3 on PR #116: the spend and the count are read in one
 // statement. A job that ends while an admission waits to read must be seen
 // either as running or as spent, never as neither. The test holds the jobs
@@ -525,7 +595,10 @@ describe("QA's repro: $0.98 of $1.00, three accounts each with one note, four ru
 // read before the lock and the count after it, and the admission answers
 // open with the day already over: this test fails (checked on purpose). A
 // split that reads the jobs table first waits at the lock before either read,
-// so this lock cannot tell it apart; the one statement is what rules it out.
+// so this lock cannot tell it apart. No lock can: the first read's table locks
+// are held to the end of the transaction, a plain read never waits for a row
+// lock, and each statement takes its snapshot after its locks. So the next
+// test pins the one statement in the function's text (USE-129).
 describe("the admission's one read, while another job ends", () => {
   it("sees the ended job's spend, and never misses it", async () => {
     const side = postgres(inject("supabase").dbUrl, { max: 3, onnotice: () => {} });
@@ -559,6 +632,33 @@ describe("the admission's one read, while another job ends", () => {
     } finally {
       await side.end();
     }
+  });
+
+  it("reads the spend and the count in one statement, after the lock", async () => {
+    const WHY =
+      "the spend and the count must be one statement, one snapshot, after the lock; no lock can pause the function between two reads of the same table (USE-129)";
+    const LOCK = "perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext('tuckaway.ai_admit_job'))";
+    // The function's statements, without comments, with uniform spacing and case. Its strings hold no ";".
+    const statements = async (signature: string) => {
+      const [row] = await sql`select prosrc from pg_proc where oid = ${signature}::regprocedure`;
+      return (row.prosrc as string)
+        .replace(/--[^\n]*/g, "")
+        .split(";")
+        .map((statement) => statement.replace(/\s+/g, " ").trim().toLowerCase())
+        .filter(Boolean);
+    };
+    const admission = await statements("public.ai_admit_job(uuid, uuid, uuid, bigint, bigint, bigint, numeric, numeric, numeric, numeric, numeric, numeric)");
+    const indexes = (holds: (statement: string) => boolean) => admission.flatMap((statement, index) => (holds(statement) ? [index] : []));
+
+    const spend = indexes((statement) => statement.includes("public.usage"));
+    const count = indexes((statement) => statement.includes("count(") && statement.includes("public.jobs"));
+    expect(spend, WHY).toHaveLength(1);
+    expect(count, WHY).toEqual(spend);
+    const lock = indexes((statement) => statement === LOCK);
+    expect(lock, WHY).toHaveLength(1);
+    expect(lock[0], WHY).toBeLessThan(spend[0]);
+    // The deletion's step 4 takes the same lock, so that an admission in progress finishes before the account goes (threat 92).
+    expect(await statements("private.delete_account_now(uuid)"), "private.delete_account_now's step 4 must take the admission lock, with the same key (threat 92)").toContain(LOCK);
   });
 });
 
