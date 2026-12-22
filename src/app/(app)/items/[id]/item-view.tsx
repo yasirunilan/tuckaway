@@ -1416,7 +1416,9 @@ function Picture({ id, owner, initialUrl, settle, onUnreadable }: PictureProps) 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(() => {
+  // A layout effect: the drawn picture takes "Try again" away, and focus moves
+  // in that same task, before anything is painted (USE-240).
+  useLayoutEffect(() => {
     if (phase !== "shown" || !focusView.current) return;
     focusView.current = false;
     viewButton.current?.focus();

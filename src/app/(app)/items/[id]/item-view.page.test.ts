@@ -382,7 +382,7 @@ describe('"Show all" on text with more to load', () => {
       expect(screen.getByText(words)).toBeTruthy();
     });
 
-    it("moves it to View full size when the picture now loads, which the press's own answer brought", async () => {
+    it("moves it to View full size when the picture now loads, which the press's own answer brought, in the task that takes the button away", async () => {
       const { button, network } = await pressTryAgain();
       await network.answer(new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), { status: 200, headers: { "content-type": "image/png" } }));
       const picture = document.querySelector("img");
@@ -390,9 +390,11 @@ describe('"Show all" on text with more to load', () => {
       // Until the picture is drawn the button stays, busy, with focus.
       expect(document.activeElement).toBe(button);
       expect(button.getAttribute("aria-disabled")).toBe("true");
-      await act(async () => void picture!.dispatchEvent(new Event("load")));
+      const focused = await focusWhenGone(button, () => void picture!.dispatchEvent(new Event("load")));
       expect(button.isConnected).toBe(false);
-      expect(document.activeElement).toBe(screen.getByRole("button", { name: "View full size" }));
+      const view = screen.getByRole("button", { name: "View full size" });
+      expect(focused).toBe(view);
+      expect(document.activeElement).toBe(view);
       // Two requests in all: the check by itself and the press. The picture was not fetched a third time.
       expect(network.stub).toHaveBeenCalledTimes(2);
     });
