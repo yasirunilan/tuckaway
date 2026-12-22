@@ -10,9 +10,13 @@ import { describe, expect, it } from "vitest";
 // "any" icons are the rounded tile, so their corners are transparent. The
 // maskable and Apple icons are full bleed, because the launcher or the system
 // cuts its own shape, and the maskable mark stays inside Android's safe circle.
+// It also checks the artwork (USE-120): every pixel away from an edge is the
+// tile, the mark or clear, as the SVG source draws it, so a blank tile,
+// another mark or the maskable mark at full size fails.
 
 const ROOT = process.cwd();
 const ACCENT = [0x2f, 0x5d, 0x50];
+const CREAM = [0xfa, 0xf7, 0xf2];
 
 type Png = { width: number; height: number; alpha: boolean; pixel(x: number, y: number): number[] };
 
@@ -92,6 +96,63 @@ function reach(png: Png, drawn: (pixel: number[]) => boolean) {
 
 const isAccent = (pixel: number[]) => pixel.every((value, i) => value === [...ACCENT, 255][i]);
 
+// The mark as every icon source in docs/design/logo/ draws it, on the 48-unit
+// grid. `inMark` is the same shape, from docs/DESIGN.md, "Geometry".
+const MARK = "M12 12H18A6 6 0 0 0 30 12H36A3 3 0 0 1 39 15V33A3 3 0 0 1 36 36H12A3 3 0 0 1 9 33V15A3 3 0 0 1 12 12Z M15 21H33V33H15Z M18 24H30V27L27 30H18Z";
+const NINETY = "translate(24 24) scale(0.9) translate(-24 -24)";
+
+const inRoundedRect = (x: number, y: number, [left, top, right, bottom]: number[], radius: number) =>
+  x >= left && x <= right && y >= top && y <= bottom && Math.hypot(x - Math.min(Math.max(x, left + radius), right - radius), y - Math.min(Math.max(y, top + radius), bottom - radius)) <= radius;
+
+/**
+ * Whether a point of the 48-unit grid is in the mark, filled even-odd as
+ * `MARK` is: the drawer front less its thumb notch, less the label holder,
+ * plus the label, whose lower-right corner is clipped along x + y = 57.
+ */
+function inMark(x: number, y: number): boolean {
+  const front = inRoundedRect(x, y, [9, 12, 39, 36], 3) && Math.hypot(x - 24, y - 12) > 6;
+  const holder = x > 15 && x < 33 && y > 21 && y < 33;
+  const label = x > 18 && x < 30 && y > 24 && y < 30 && x + y < 57;
+  return front && (!holder || label);
+}
+
+type Artwork = { tile: "rounded" | "square" | "none"; scale: number };
+type Part = "mark" | "tile" | "clear";
+
+/** What a point of the 48-unit grid shows: the mark, drawn at `scale` about the centre, else the tile, else nothing. */
+function partAt({ tile, scale }: Artwork, x: number, y: number): Part {
+  if (inMark(24 + (x - 24) / scale, 24 + (y - 24) / scale)) return "mark";
+  if (tile === "square" || (tile === "rounded" && inRoundedRect(x, y, [0, 0, 48, 48], 10.5))) return "tile";
+  return "clear";
+}
+
+/**
+ * Each pixel whose square, and half a pixel around it, lies in one part,
+ * against the colour that part must be: so edges, which the renderer blends,
+ * are left out. The mark on transparent is checked by its alpha only, which
+ * is all Android reads. Returns how many of each part were checked, and the
+ * first few pixels that differ.
+ */
+function compare(png: Png, artwork: Artwork) {
+  const checked: Record<Part, number> = { mark: 0, tile: 0, clear: 0 };
+  const wrong: string[] = [];
+  const unit = 48 / png.width;
+  const steps = [-0.5, 0, 0.5, 1, 1.5];
+  for (let y = 0; y < png.height; y += 1) {
+    for (let x = 0; x < png.width; x += 1) {
+      const parts = new Set(steps.flatMap((dy) => steps.map((dx) => partAt(artwork, (x + dx) * unit, (y + dy) * unit))));
+      if (parts.size !== 1) continue;
+      const [part] = parts;
+      const pixel = png.pixel(x, y);
+      const right =
+        part === "clear" ? pixel[3] === 0 : part === "tile" ? isAccent(pixel) : artwork.tile === "none" ? pixel[3] === 255 : pixel.every((value, i) => value === [...CREAM, 255][i]);
+      checked[part] += 1;
+      if (!right && wrong.length < 5) wrong.push(`(${x}, ${y}) should be ${part}: ${pixel.join(",")}`);
+    }
+  }
+  return { checked, wrong };
+}
+
 describe("the app's icons (USE-73)", () => {
   const manifest = JSON.parse(onDisk("public/manifest.webmanifest").toString("utf8")) as { icons: { src: string; sizes: string; purpose: string }[] };
 
@@ -138,6 +199,40 @@ describe("the app's icons (USE-73)", () => {
     const farthest = reach(png, (pixel) => pixel[3] > 0);
     expect(farthest).toBeGreaterThan(0.3);
     expect(farthest).toBeLessThan(0.4);
+  });
+
+  // USE-120: the artwork itself, pixel by pixel, away from its edges.
+  it.each([
+    ["public/icons/icon-192.png", { tile: "rounded", scale: 1 }],
+    ["public/icons/icon-512.png", { tile: "rounded", scale: 1 }],
+    ["src/app/apple-icon.png", { tile: "square", scale: 1 }],
+    ["public/icons/icon-maskable-512.png", { tile: "square", scale: 0.9 }],
+    ["public/icons/icon-monochrome-512.png", { tile: "none", scale: 0.9 }],
+  ] as const)("%s shows the mark as its source draws it", (file, artwork) => {
+    const png = readPng(onDisk(file));
+    const { checked, wrong } = compare(png, artwork);
+    expect(wrong).toEqual([]);
+    expect(checked.mark).toBeGreaterThan(0.08 * png.width * png.height);
+    expect(checked.tile + checked.clear).toBeGreaterThan(0.3 * png.width * png.height);
+  });
+
+  it("the favicon's three images show the mark as its source draws it", () => {
+    for (const png of readIco(onDisk("src/app/favicon.ico"))) {
+      const { checked, wrong } = compare(png, { tile: "rounded", scale: 1 });
+      expect(wrong, `${png.width} px`).toEqual([]);
+      expect(checked.mark, `${png.width} px`).toBeGreaterThan(0);
+      expect(checked.tile, `${png.width} px`).toBeGreaterThan(0);
+    }
+  });
+
+  it("draws each icon's source with the mark the checks above hold its export to", () => {
+    const source = (name: string) => onDisk(`docs/design/logo/${name}`).toString("utf8");
+    for (const name of ["icon.svg", "icon-square.svg", "icon-maskable.svg", "icon-monochrome.svg"]) expect(source(name), name).toContain(` d="${MARK}"`);
+    expect(source("icon.svg")).toContain('<rect width="48" height="48" rx="10.5" fill="#2F5D50"/>');
+    expect(source("icon-square.svg")).toContain('<rect width="48" height="48" fill="#2F5D50"/>');
+    expect(source("icon-maskable.svg")).toContain(`<rect width="48" height="48" fill="#2F5D50"/><path transform="${NINETY}" fill="#FAF7F2"`);
+    expect(source("icon-monochrome.svg")).toContain(`<path transform="${NINETY}"`);
+    expect(source("icon-monochrome.svg")).not.toContain("<rect");
   });
 
   it("the favicon holds the rounded tile at 16, 32 and 48 px, with transparent corners", () => {
