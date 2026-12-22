@@ -350,15 +350,15 @@ Field text is never smaller than 16px, so phones do not zoom the page on focus.
 
 When the wordmark and the action do not fit on one line, as on a 320px screen at 200% text, the action moves to a line of its own, still on the right, and the bar grows taller. Nothing runs off the edge.
 
-**Button, primary.** At least 3.25rem tall, which is 52px at the default text size, `accent` fill, `on-accent` label in `body` weight 500, 6px radius. The height is set in rem so the button grows with the person's text size. Hover and pressed: `accent-hover`. Disabled: `disabled` fill, `muted` label. Busy: label changes to the "-ing" wording given per screen and the button is disabled.
+**Button, primary.** At least 3.25rem tall, which is 52px at the default text size, `accent` fill, `on-accent` label in `body` weight 500, 6px radius. The height is set in rem so the button grows with the person's text size. Hover and pressed: `accent-hover`. Disabled: `disabled` fill, `muted` label. Busy: the label changes to the "-ing" wording given per screen, on the `disabled` fill with a `muted` label, and the button is marked busy, never `disabled` (**Busy button**, below).
 
-**Button, outlined.** 48px tall, transparent, 1px `border-strong` border, `accent` label in `body-sm` weight 500. In a list row it is 44px tall with 16px side padding and a `label` size label. Disabled: `muted` label.
+**Button, outlined.** 48px tall, transparent, 1px `border-strong` border, `accent` label in `body-sm` weight 500. In a list row it is 44px tall with 16px side padding and a `label` size label. Disabled: `muted` label. Busy: the busy label in `muted`, marked busy (**Busy button**, below).
 
-**Button, text.** No border or fill, `label` size, weight 500, at least 44px tall. Colour `accent`, or `muted` for low-priority actions such as "Settings" and "Back" in the top bar. A text button that sits in a line of text, such as "Change" beside the address, is underlined, so it does not rely on colour to be seen as a link. A text button that stands alone is not underlined.
+**Button, text.** No border or fill, `label` size, weight 500, at least 44px tall. Colour `accent`, or `muted` for low-priority actions such as "Settings" and "Back" in the top bar. A text button that sits in a line of text, such as "Change" beside the address, is underlined, so it does not rely on colour to be seen as a link. A text button that stands alone is not underlined. Busy: the busy label in `muted`, marked busy (**Busy button**, below).
 
 **Save button.** The floating primary action on home. 56px tall, 20px side padding, plus icon and "Save", fixed 16px from the bottom and right edges, above the safe area.
 
-**Text field.** Label above in `label`. Field at least 3.25rem tall, which is 52px at the default text size (a text area grows from 6rem, which is 96px), `surface` fill, 1px `border-strong` border, 16px side padding, `body` text. The height is set in rem so the field grows with the person's text size. The side padding is set in px and stays 16px at any text size (USE-75); while the field is focused or in error, its 2px border takes 1px of it, so the text is 17px from the field's left and right edges in every state and never moves sideways. This holds for the text area too, and for every field built as the Text field, such as the edit sheet's title and add fields. At 320px with 200% text, the sign-in column's field has 190px for text: a 6-digit code (173px) shows whole, and longer text, such as the 10-digit email code or an address, scrolls inside the field. Placeholder text in `muted`. Helper text 8px below in `meta`, colour `muted`. Error: 2px `danger` border and, 8px below, an error icon and message in `label` size, colour `danger`. The error replaces the helper text. Notice (USE-31): a message that is not a verdict on what was typed, such as the sign-in service being busy, goes in the same place with a 16px clock icon and text in `label` size, weight 400, colour `pending`. It leaves the border as it is and does not mark the field invalid. See [3. Code step, service busy](#3-code-step-service-busy).
+**Text field.** Label above in `label`. Field at least 3.25rem tall, which is 52px at the default text size (a text area grows from 6rem, which is 96px), `surface` fill, 1px `border-strong` border, 16px side padding, `body` text. The height is set in rem so the field grows with the person's text size. The side padding is set in px and stays 16px at any text size (USE-75); while the field is focused or in error, its 2px border takes 1px of it, so the text is 17px from the field's left and right edges in every state and never moves sideways. This holds for the text area too, and for every field built as the Text field, such as the edit sheet's title and add fields. At 320px with 200% text, the sign-in column's field has 190px for text: a 6-digit code (173px) shows whole, and longer text, such as the 10-digit email code or an address, scrolls inside the field. Placeholder text in `muted`. Helper text 8px below in `meta`, colour `muted`. A message under the field breaks between words. An email or web address in it, with the punctuation that ends it, is kept whole: when it doesn't fit at the end of a line, it starts the next one. Only an address wider than a whole line breaks, and then only after its "@" or before a "." that has a letter or digit on both sides, never inside a word, and anywhere only when one piece is longer than the line (USE-164). At the default text size the address stays whole at every width from 320px. At 320px with 200% text, the error on sign-in and on the create-account step takes five lines: "Enter a valid", "email address,", "like", "name@" and "example.com.". Nothing scrolls sideways. Chrome's accessible text for the message has a space at each break point ("name@ example .com."). The words are the same, so this is accepted. The words don't change. Error: 2px `danger` border and, 8px below, an error icon and message in `label` size, colour `danger`. The error replaces the helper text. Notice (USE-31): a message that is not a verdict on what was typed, such as the sign-in service being busy, goes in the same place with a 16px clock icon and text in `label` size, weight 400, colour `pending`. It leaves the border as it is and does not mark the field invalid. See [3. Code step, service busy](#3-code-step-service-busy).
 
 **Search box.** A text field with a 20px magnifier icon on the left and, once it holds text, a 44px clear button on the right. Placeholder "Search everything you've saved". Full spec under [Search](#search-use-20).
 
@@ -390,6 +390,12 @@ A pending or failed item with no title shows its raw link or note as the title. 
 
 **Thumbnail placeholder.** 56px square, 6px radius, `sunken` fill, the kind icon centred in `muted`. Shown while an image is loading, when it fails to load, and when the item has no image.
 
+* **A picture that failed never shows the browser's broken-image icon,** not even before the page's script runs (USE-148). The server draws home's thumbnails, so one can fail before the script is running, for example on a quick 429 from the image route. Until now the browser then drew its broken-image icon and a grey border over the placeholder until the script removed the picture. That lasted 55 to 94 ms with Chrome's processor slowed 4×, and lasts longer while the script is still downloading.
+  * The picture's `::after` is a plain `sunken` layer over the whole picture, set in CSS alone: `content: ""`, `position: absolute`, `inset: 0`, `background: var(--sunken)`.
+  * Chromium, the engine of Chrome on Android, draws an image's `::after` only when the image has failed. A picture that is still loading, or has loaded, looks exactly as before ([the checks](#retry-states-use-148)).
+  * So a failed picture shows the plain `sunken` box, with no icon, until the script removes the picture. Then the kind icon shows, as today (or the pause circle while the image allowance is reached, USE-166).
+  * Every thumbnail gets it: home and search.
+
 **Empty state.** Left aligned, 24px side margins, about 120px below the top bar. Heading in `heading`, one paragraph in `body-sm` colour `muted`, then an optional quiet line with an icon in `meta`. No illustration. The empty home is the guide of USE-107, 40px below the top bar.
 
 **Sheet.** Slides up from the bottom over a `scrim`. `background` fill, 12px top radius, 1px `border` top line, 16px side padding, 20px top padding, bottom padding 16px plus the safe area. Height fits its content. Header row: heading on the left, a 44px close button on the right. Focus moves into the sheet when it opens and returns to the control that opened it. Escape, the close button and a tap on the scrim all close it.
@@ -403,6 +409,16 @@ A pending or failed item with no title shows its raw link or note as the title. 
 **Security check slot.** Specified under [Security check (USE-103)](#security-check-use-103).
 
 **Button, outlined danger.** The outlined button with its label and its 20px icon in `danger` instead of `accent`; border `border-strong`, transparent fill, 48px tall, `body-sm` weight 500, 6px radius. Hover and pressed: `sunken` fill. Focus: the usual 2px `accent` outline. Label contrast 6.9 to 1 light, 9.1 dark. It opens the confirmation of an action that cannot be undone, and is used twice: "Delete item" at the end of the item page (USE-45) and "Delete account" at the end of Settings (USE-105).
+
+**Busy button.** One rule for every button that shows a busy label, such as "Saving…", "Signing in…" or "Loading…" (USE-239):
+
+* **Marked busy, never `disabled`.** From the press until the answer, the button has `aria-disabled="true"`. It never gets the `disabled` attribute, which takes focus off a button and drops it to the page.
+* **Focus stays where the person pressed,** with a keyboard and with a screen reader, until the answer. The focus outline stays visible. After the answer, focus goes where the screen's design says. Where it says nothing, focus stays on the button.
+* **A second press sends nothing.** A click or tap, Enter or Space on the button, and Enter in a field of the same form are all ignored until the answer. `aria-disabled` stops none of these by itself.
+* **It looks as it does today:** the screen's busy label in `muted`, on the `disabled` fill for a primary or danger button. Hover and pressed colours don't show. The busy label's contrast is an open point ([Open points (USE-50)](#open-points-use-50)).
+* **Controls that a screen locks while it waits** are marked the same way: `aria-disabled`, doing nothing, never `disabled`. Each screen names them, such as a sheet's other buttons, its close button or a switch. A field that waits is read-only.
+* **`disabled` stays only for a button that can't be used for some other reason,** such as the add sheet's "Save" with nothing to save. This rule doesn't cover those.
+* **A button that shows no busy label isn't covered.** Search's "Try again" puts focus in the search box when it is pressed, because the block it sits in goes when the search answers ([Keyboard and focus](#keyboard-and-focus)).
 
 ## Logo (USE-73)
 
@@ -526,9 +542,10 @@ Stitch: Sign in - Code, and Sign in - Code error.
 - The paragraph is the same whether or not the address has an account. Do not add wording that confirms an email was sent.
 - The code is one field, not a box per digit, in the `code` style. Spaces typed or pasted are ignored; USE-31 also removes line breaks and invisible characters (see [4. Ten-digit codes and the field](#4-ten-digit-codes-and-the-field)).
 - "Change" returns to step 1 with the address still filled in.
-- The second button is disabled after each request, then becomes "Send a new code". The wait is 60 seconds since USE-119; it was 60 minutes in USE-31, and 60 seconds before that. After it is used, the paragraph stays as it is and the wait restarts.
+- After each request the second button is marked `aria-disabled` and does nothing when pressed, never `disabled`, so it keeps focus through the wait. Then it becomes "Send a new code". The wait is 60 seconds since USE-119; it was 60 minutes in USE-31, and 60 seconds before that. After it is used, the paragraph stays as it is and the wait restarts.
 - On an error the code stays in the field, the field takes focus, and the message is announced to screen readers.
 - Whenever a new code is requested, by "Send a new code" or by "Change" followed by "Send code", the code field is emptied and any error under it is removed. An old code and its error never show beside a newly sent code.
+- While it reads "Signing in…", "Sign in" is a **Busy button** ([Components](#components)). It keeps focus, and neither a press nor Enter in the field sends the code again. The create path's "Continue" ("Checking…") and the review sign-in use this step, so they do the same. Where focus goes after the answer doesn't change.
 
 ### Sign-in email
 
@@ -770,8 +787,8 @@ Each view replaces the heading and everything below it. The wordmark and the tag
 | Reason | {When} | When `resetsAt` is missing, can't be read, or isn't later than the browser's clock |
 | -- | -- | -- |
 | `full_hour` | Try again in about an hour. | The same |
-| `full_day` | Try again after {time}. For example "05:30 tomorrow" or "05:30 today" | Try again tomorrow. |
-| `full_month` | Try again after {time}. For example "05:30 tomorrow", or "05:30 on 1 January" when it is further away | Try again next month. |
+| `full_day` | Try again after {time}. For example "5:30 tomorrow" or "5:30 today" | Try again tomorrow. |
+| `full_month` | Try again after {time}. For example "5:30 tomorrow", or "5:30 on 1 January" when it is further away | Try again next month. |
 
 * **When they show.** The closed view shows when the page is drawn while sign-ups are closed or the accounts are full, and when "Send code" or "Continue" is answered that way while the page is open. A full view shows only when "Send code" is answered with one of the three reasons. The page itself is drawn from the settings alone, so it never opens on a full view. Both are the same for every address, typed or not.
 * **The owner's switch, the account cap (USE-106) and USE-108's latch show "Sign-ups are closed".** The words name none of them and say nothing about when it opens. The server answers these first, so a full view never shows while sign-ups are closed or the cap is reached.
@@ -779,7 +796,7 @@ Each view replaces the heading and everything below it. The wordmark and the tag
 * **"After", not "from".** Unlike Limits, another limit can still apply at that moment, so the words say when to try and don't promise that sign-up opens.
 * **`{time}` for `full_hour`:** none. The hour is a rolling 60 minutes, so it can open sooner or stay full longer; "in about an hour" holds either way.
 * **`{time}` for `full_day`:** `localTime(resetsAt, now)`, by the Limits rules: the browser's time zone and clock style ("5:30 AM tomorrow" in a 12-hour locale), "today" or "tomorrow" from the browser's calendar, never "midnight", never UTC. Check `resetsAt` before calling it: `localTime` returns "tomorrow" for an unreadable time, which would read "after tomorrow".
-* **`{time}` for `full_month`:** `localDateTime(resetsAt, now)` in `src/lib/limits/limits.ts`. Today or tomorrow by the browser's calendar: `localTime`'s form. Otherwise "{time} on {date}": the time as `localTime` writes it, and the date as `Intl.DateTimeFormat(locale, { day: "numeric", month: "long" })` gives it, so "05:30 on 1 January" (en-GB) or "7:00 PM on December 31" (en-US). No weekday, no year, and the month always spelled out.
+* **`{time}` for `full_month`:** `localDateTime(resetsAt, now)` in `src/lib/limits/limits.ts`. Today or tomorrow by the browser's calendar: `localTime`'s form. Otherwise "{time} on {date}": the time as `localTime` writes it, and the date as `Intl.DateTimeFormat(locale, { day: "numeric", month: "long" })` gives it, so "5:30 on 1 January" (en-GB) or "7:00 PM on December 31" (en-US). No weekday, no year, and the month always spelled out.
 * **Drawn in the browser only.** A full view appears after the reply, in the browser, so the time is always local. If a full view is ever drawn on the server, it uses the fallback sentence, never a time worked out on the server.
 * **No number, no limit and no count,** in the words or anywhere on the page.
 * No icon and no `danger`. Nothing is broken, and the words carry it.
@@ -935,13 +952,27 @@ The top bar's only action on a phone is a text button, "Settings", in `muted`. I
 | Empty | The guide: see [First screen: ways to save (USE-107)](#first-screen-ways-to-save-use-107). No section label and no search box. |
 | Loaded | Stitch: Home - Loaded. Newest first |
 | More to load | An outlined "Show more" button, full width, 16px below the last row |
-| Loading more | The button reads "Loading…" and is disabled |
+| Loading more | The button reads "Loading…" and is a **Busy button** ([Components](#components)): it keeps focus, and a press sends nothing. After a failure it doesn't move either: see below |
 | No more | No button and no message |
 | Could not load | In place of the list: heading "Couldn't load your items", paragraph "Check your connection and try again.", outlined button "Try again". If items were saved in this visit, they are listed first under the section label "Saved in this visit", and the error block follows 40px below the last row. The search box stays above all of it |
 | Could not load more | Rows stay. Below them, error icon and "Couldn't load more." in `danger`, then the "Show more" button reading "Try again" |
 | Signed out while loading more | Rows stay. Below them, error icon and "You've been signed out. Sign in again to see more." in `danger`, then a text button "Sign in again" in place of "Show more" |
 | The tab is out of date | The browser has become signed in to another account in another tab, and this tab pressed "Show more" or saved. The notice replaces everything below the top bar (a search box, when there is one, goes too): heading "This tab is out of date", paragraph "You're signed in to a different account now. Reload to see that account's items.", outlined button "Reload". All item data held in the page is dropped and no rows of either account are shown. Copy reviewed by the designer |
 | Offline | Not part of USE-18. A later issue adds a line under the top bar |
+
+**"Try again" after a failure** (USE-239). A line shows above the button after a failed press, such as "Couldn't load more." or the minute's line ([Limits](#limits-use-100-use-101-use-102-use-116-use-189), section 0), and the button reads "Try again". When it is pressed:
+
+* **Nothing moves while it loads.** The line's words go, but its space stays at the height it had, with the gap below it. The button, now "Loading…", stays exactly where it was, at 320px with 200% text too. Nothing in that space is shown or read.
+* **The answer shows in that space.** A line that comes back is put in afresh, so a screen reader says it as it does today, even when its words are the same. If the answer needs more or less room than the line before it, what is below moves then, once. New rows show above, as today, and the day's line and the signed-out message take the button's place, as today.
+* **Until now** the line went at the press, so the button moved up under the finger: by 32px at 320px, and by 102px with 200% text. After the minute's line, by 51px and 181px.
+
+**Where focus goes when "Show more" goes** (USE-240). Focus never falls to the page. It moves only if it was on the button:
+
+* **The last page comes:** the button goes, and focus moves to the first new row, where the rows just loaded start. If that page brought no row, focus moves to the last row.
+* **Signed out:** "Sign in again" takes the button's place, and focus moves to it, as the item page's picture does (USE-148). The message above it is read out as today.
+* **The day's line** takes the button's place and its focus, as [Limits](#limits-use-100-use-101-use-102-use-116-use-189) says.
+* **A page that isn't the last, a failure and the minute's line** leave the button in place, and it keeps focus.
+* Focus is moved in the same task as the change that removes the button, before anything is painted. Nothing new is announced: a screen reader reads the row or the link that takes focus.
 
 "Show more" is a button, not automatic loading on scroll, so the page never moves on its own and the end of the list can be reached.
 
@@ -986,7 +1017,7 @@ The Save button opens a sheet. Focus goes to the text field.
 | Primary button while saving | Saving… |
 | Error, could not save: no usable answer came back | Couldn't save. Check your connection and try again. |
 | Error, could not save: the server or storage failed (a 5xx answer) | Couldn't save. Something went wrong on our side. Try again. |
-| Error, could not save: refused for now, another try can work (409, or a 429 without a code that [Limits](#limits-use-100-use-101-use-102-use-116) covers) | Couldn't save. Try again. |
+| Error, could not save: refused for now, another try can work (409, or a 429 without a code that [Limits](#limits-use-100-use-101-use-102-use-116-use-189) covers) | Couldn't save. Try again. |
 | Error, could not save: refused, and the same request would be refused again (400, 413, a 409 `id_conflict` and other 4xx) | Couldn't save this. |
 | Error, signed out | You've been signed out, so this wasn't saved. Signing in again clears this form, so copy your text first. |
 | Error, signed out, action | Sign in again |
@@ -996,10 +1027,15 @@ The Save button opens a sheet. Focus goes to the text field.
 
 - **One field, no kind picker.** The app decides link or note from what was typed and says which in the helper text. The helper is empty while the field is empty.
 - **Image.** "Choose an image" opens the system picker. Once chosen, the button is replaced by the image row with a 56px preview. One image per save.
+- **Where focus goes when the image button goes** (USE-240). Focus never falls to the page. It moves only if it was on the control that goes:
+  - **While the chosen image is made smaller,** "Choose an image" stays in place, marked `aria-disabled`, never `disabled`, so it keeps focus. A press does nothing, and it looks as it does today.
+  - **Once the image row shows,** focus moves to its "Remove". If the file can't be used, the button stays with focus, and the error is read out as today.
+  - **After "Remove",** focus moves to "Choose an image", which takes the row's place.
+  - Focus is moved in the same task as the change that removes the old control, before anything is painted. Nothing new is announced: a screen reader reads the control that takes focus.
 - **Switch.** Starts at the owner's "Don't analyze new items" setting for every new draft: off unless that setting is on. It is never carried from one save to the next. See [Don't analyze by default](#dont-analyze-by-default-use-25).
 - **Closing does not discard.** If the sheet is closed with text, an image or the switch on, that draft is kept in memory for the rest of the visit and the sheet opens with it next time, switch included. It is cleared when it is saved or when the person empties it. It is never written to storage, so a reload starts fresh.
 - **Save** is disabled until the field has text or an image is chosen.
-- While the button reads "Saving…", the field is read-only and the switch, the image button and "Remove" are disabled.
+- While the button reads "Saving…", it is a **Busy button** ([Components](#components)) and keeps focus. The field is read-only. The switch, the image button and "Remove" are marked `aria-disabled` and do nothing, never `disabled`.
 - **After Save** the sheet closes and the item is at the top of the list at once: a link or note as pending, an image as "Uploading…" then pending. With the switch on, the item shows as ready with "Not analyzed".
 - **If saving fails** the sheet stays open with everything still filled in, and the error shows above the primary button with an error icon.
 - **If the reply says the person is signed out,** the sheet stays open with everything in it and shows the signed-out message with a "Sign in again" text button below it. The draft is not carried through sign-in, and the message says so.
@@ -1031,9 +1067,9 @@ Home is built to this section. These are the places where the build differs from
 
 - **Rows are links** to the item page since USE-21. A failed row has no button of its own.
 - **Pending and failed rows also show the time**, after the status: "Reading this page… · Just now". The row of an image that is still uploading shows no time.
-- **Thumbnails.** An image row shows the saved image itself, scaled down by the browser, over the placeholder. A link row always shows the placeholder, because link thumbnails are not built. An image that fails to load leaves the placeholder showing.
+- **Thumbnails.** An image row shows the saved image itself, scaled down by the browser, over the placeholder. A link row always shows the placeholder, because link thumbnails are not built. An image that fails to load leaves the placeholder showing, and never the browser's broken-image icon, even before the page's script runs (USE-148; see [Thumbnail placeholder](#components)).
 - **What counts as a link.** The field holds a link when its text is one address that starts with `http://` or `https://` and nothing else. An address typed without that start, such as `example.com`, is saved as a note, and the helper text says so and how to make it a link. That helper shows only for text that looks like a host: no spaces, labels separated by dots, the last label two or more letters, then perhaps a port and a path. `hello.`, `e.g.`, `3.14` and `a.b` get the plain note helper.
-- **Which error shows.** "Check your connection" shows only when no usable answer came back. A 5xx answer shows the "on our side" message. A 409 or 429 shows "Couldn't save. Try again.", except a 409 `id_conflict`: the item id is taken, and an unchanged retry sends the same id, so it shows "Couldn't save this." like any other 4xx, with no invitation to retry. A refused upload link (401 or 403 from storage) counts as "try again", since the next try gets a new link.
+- **Which error shows.** "Check your connection" shows only when no usable answer came back. A 5xx answer shows the "on our side" message. A 409 or 429 shows "Couldn't save. Try again.", except a 409 `id_conflict`: the item id is taken, and an unchanged retry sends the same id, so it shows "Couldn't save this." like any other 4xx, with no invitation to retry. Since USE-101 the image's bytes go to the app's own upload endpoint, whose answers read the same way, except a 409 `upload_exists`: an earlier try stored the file, so the save goes on to its last step.
 - **"Sign in again" and "Reload" under a message** are text buttons in `accent`, `label` size, weight 500, at least 44px tall, left aligned, not underlined, directly below the message. "Sign in again" is a link to `/sign-in` that loads it as a new page.
 - **Kept draft.** Built as designed: closing by the scrim, Escape or the close button keeps a draft that has text, an image or the switch on, and Save opens with it. Leaving home while the sheet is open closes it the same way, and it stays closed when home is shown again (USE-149). The fallback (a scrim tap that does nothing) was not needed. The draft is held with the rest of the page's per-account state, so it goes on sign-out, on a change of account and on reload.
 - **Other tabs.** When the session changes in another tab (sign-out, or sign-in as someone else), a tab showing items checks with the server and, if it is no longer signed in as the account it was drawn for, loads itself again without being pressed: to the sign-in screen, or to the other account's home. An unsaved draft in that tab is lost. It checks again when the tab comes back to the front. The out-of-date notice above is what shows if a press gets there first.
@@ -1305,7 +1341,7 @@ No other new components. The sheets are the Sheet; the label field is the Text f
 | Account line | Signed in as, then the address |
 | Account button | Sign out |
 
-Token saves count towards the account's daily limit of new items, shown in [Limits](#limits-use-100-use-101-use-102-use-116). The line names no number, because numbers come from the server. A deployment can set `CAPTURE_TOKEN_DAILY_CAP` lower to stop token saves sooner; the line stays true.
+Token saves count towards the account's daily limit of new items, shown in [Limits](#limits-use-100-use-101-use-102-use-116-use-189). The line names no number, because numbers come from the server. A deployment can set `CAPTURE_TOKEN_DAILY_CAP` lower to stop token saves sooner; the line stays true.
 
 ### Create a token
 
@@ -1406,7 +1442,7 @@ Contents, top to bottom: header row (heading, close button); 12px; the token's l
 | Announcement after revoking | Token revoked. |
 
 - "Cancel", the close button, Escape and the scrim close the sheet and change nothing. Focus returns to the row's "Revoke" button.
-- While the button reads "Revoking…", both buttons are disabled and the sheet cannot be closed.
+- While the button reads "Revoking…", it is a **Busy button** ([Components](#components)) and keeps focus. "Cancel" and the close button are marked `aria-disabled` and do nothing, and the sheet cannot be closed.
 - On success the sheet closes and the row moves to the revoked group in its revoked state. Its "Revoke" button no longer exists, so focus goes to the row itself.
 - On failure the sheet stays open with the error above the danger button, with an error icon. The error says the token is still active, because someone revoking a leaked token must not believe it worked.
 
@@ -1662,7 +1698,7 @@ Everything that came from a page, a picture or a model is shown as plain text. T
 - **Back returns to where the person was.** When they came from home in this visit, "Back" goes one step back in history, exactly like the browser's back button, and home shows what it showed before: the same rows, with every page loaded by "Show more"; or the same search query and results; at the same scroll position; with keyboard focus on the row that was opened. The list is then brought up to date in place (USE-154): what was saved meanwhile, and imported images read meanwhile, take their place in it, the rows on screen stay where they are when the list is scrolled down, and nothing says so. On the Back from the item, the row that was opened stays, with focus on it, even when the item is now counted in the import row, as an imported image is after "Analyze this" or "Try again". It also stays on a later Back to home made before home has been read once since then, as when the person goes to Settings and back while home is still being read. Otherwise it folds into the import row the next time home is read, on a later Back or by a link to home (USE-161). The one exception: after more than five pages (150 items) were saved meanwhile, the list starts over from the newest. Home that was empty shows the loading list until it knows, never the guide (USE-107) first. When the page was opened directly (a new tab, a reload, a bookmark), "Back" is a plain link to `/`.
 - Home's list, the search query and its results are kept in memory for this step only. Never in the address, never in storage. A reload of home starts fresh, as before.
 - If the item's status changed while it was open, its row shows the new status on return.
-- A thumbnail that cannot be loaded (the session ended, the account's image limit, a missing file) falls back to its placeholder. It never shows a broken image. Since USE-130 a thumbnail's address does not run out: the browser keeps the picture for a day and asks again after that.
+- A thumbnail that cannot be loaded (the session ended, the account's image limit, a missing file) falls back to its placeholder. It never shows a broken image, not even before the page's script runs (USE-148). Since USE-130 a thumbnail's address does not run out: the browser keeps the picture for a day and asks again after that.
 - The browser tab title is the fixed text "Saved item", in the app's usual title pattern. It never contains the item's title, so saved content does not go into browser history.
 
 ### Layout
@@ -1703,7 +1739,7 @@ USE-50 (built, not yet checked on the owner's phone) adds the edited line and "E
 
 Only for pending and failed items. 20px below the header. No box and no fill.
 
-**Pending.** Not rendered. Spinner icon and the status words in `label` size, weight 500, colour `pending`. 8px below, a paragraph in `body-sm`, `muted`. 4px below, the text button "Check now" (`accent`). The page does not update by itself. "Check now" asks again; while it asks it reads "Checking…" and is disabled. The page also asks again when its tab comes back to the front. When the item has become ready the page shows it; when it has not, nothing changes.
+**Pending.** Not rendered. Spinner icon and the status words in `label` size, weight 500, colour `pending`. 8px below, a paragraph in `body-sm`, `muted`. 4px below, the text button "Check now" (`accent`). The page does not update by itself. "Check now" asks again; while it asks it reads "Checking…" and is a **Busy button** ([Components](#components)), keeping focus. The page also asks again when its tab comes back to the front. When the item has become ready the page shows it; when it has not, nothing changes.
 
 **Failed.** Since USE-207: a 16px info icon and the status words in `label` size, weight 500, colour `foreground`, with the icon top-aligned to the first line. 8px below, a paragraph in `body-sm`, `muted`, which says that the item is saved, why it wasn't read, and what is missing. Then "Try again", under [Trying again](#trying-again-separate-issue), only when another try could work (built in USE-33; in USE-21 the block was these two lines). Why it failed is shown only in the fixed words of [A link whose page can't be read (USE-207)](#a-link-whose-page-cant-be-read-use-207): never a status number, a code or anything the site sent.
 
@@ -1712,7 +1748,7 @@ Only for pending and failed items. 20px below the header. No box and no fill.
 Not built in USE-21. Everything about retry is here, so the item page above stands without it.
 
 - 16px below the failed paragraph, an outlined button "Try again", 48px tall, as wide as its label. Stitch: Item - Link, failed.
-- Pressing it: the button reads "Starting…" and is disabled. When the retry has started, or the item turns out to be pending already, the block becomes the pending block and "Reading this page…" (or image, note) is announced.
+- Pressing it: the button reads "Starting…" and is a **Busy button** ([Components](#components)), keeping focus. When the retry has started, or the item turns out to be pending already, the block becomes the pending block and "Reading this page…" (or image, note) is announced.
 - The button shows only when another try could work: for the values `unreachable` and none of [USE-207](#a-link-whose-page-cant-be-read-use-207), and never for an item marked "don't analyze". It is a hint only: the database decides, so a race or a page left open from before can still be answered `not_retryable`.
 
 | Answer | What shows |
@@ -1772,10 +1808,78 @@ For image items, in every status.
 
 - **The picture.** Full column width, 6px radius, the whole picture uncropped (`contain`) on a `sunken` box. The box takes the picture's own shape, at most 70% of the screen height and at least 120px tall. Alt text: "Saved image".
 - **While it loads.** The `sunken` box at 4:3 with a 24px image icon in `muted`, centred. No spinner. The box takes the picture's shape when it arrives.
-- **If it does not load.** The page asks the picture's address once, by itself, why it did not load, and shows the picture that answer brings, if any (USE-130). If that also fails: the placeholder box stays; 8px below, error icon and a message in `label` size, `danger`; then the text button "Try again", which asks the same way. While it asks, "Try again" stays where it is, marked busy (`aria-disabled`, `muted`), and keeps focus. When the picture then loads, focus moves to "View full size"; for any other answer it stays on "Try again", except for the day's limit, whose line takes it (section 7).
+- **If it does not load.** The page asks the picture's address once, by itself, why it did not load, and shows the picture that answer brings, if any (USE-130). If that also fails: the placeholder box stays; 8px below, error icon and a message in `label` size, `danger`; then the text button "Try again", which asks the same way. While it asks, the message's words go but its space stays, so "Try again" stays exactly where it is, marked busy (`aria-disabled`, `muted`), with focus on it. The answer then shows in that space and is announced. After the press, focus goes as follows. When the picture loads, it moves to "View full size". When the answer says the person is signed out, "Try again" goes, the signed-out message and "Sign in again" show, and focus moves to "Sign in again". For the day's limit (section 7) and the image allowance (USE-166), the line takes focus. Any other answer leaves it on "Try again". See [Retry states (USE-148)](#retry-states-use-148).
 - **While the page is open.** A picture already on screen stays. Since USE-130 its address does not run out, so nothing is asked again.
 - **"View full size."** A text button in `accent`, 4px below the picture, shown once the picture has loaded. It opens the picture over the whole screen in a dialog; it never opens a new tab and the picture's link is never shown as text. Not rendered.
 - **The full-size view.** `background` fill edge to edge. A 56px top row with a 44px close button on the right (cross icon, name "Close"). Below it the picture at its own pixel size, in an area that scrolls both ways, starting at the top left. A picture narrower than the screen is centred. Pinch zoom stays available. Escape and the close button close it, and focus returns to "View full size". While it is open the page behind does not scroll, and closing it leaves the page where it was. It uses the picture already loaded. Leaving the page closes it, without moving the page shown next, and it stays closed when the page is shown again (USE-149).
+
+#### Retry states (USE-148)
+
+*Designer, 22 December 2026* (the comment "Design: picture retry states (USE-148)" on USE-148), from the design re-review of USE-130 (comment 4c9820b8 on USE-130), against main at `31289a7`. Built in USE-148.
+
+* **No new words.** Every word here is already in the app.
+* **No Stitch screen.** None of these states is drawn in Stitch, and none adds anything to see.
+* **Checked by the designer:** the picture's states at 320px with 200% text, light and dark, in a throwaway mock built from this file's tokens, and the thumbnail cover in Chromium. Neither is in the repository.
+
+**1. While the page asks, nothing moves.**
+
+| Part | Spec |
+|---|---|
+| The message | Its words go, but its space stays, at the height it had. Nothing in that space is shown or read |
+| "Try again" | Stays exactly where it is, marked busy (`aria-disabled`, `muted`), with focus on it. A second press sends nothing |
+| How long | From the press until the answer shows, including drawing a picture that came back |
+| The answer | Shows in that space, in its own words and style. It is announced from the alert region, even when its words are the same as before. If it takes more or fewer lines than the message before it, what is below moves then, once |
+
+* **The words go** so that a press is seen to do something by more than colour. Until now, "Try again" turning `muted` was the only sign apart from the jump.
+* **The space stays** so that "Try again", and everything below it, doesn't jump up under the finger. Until now it moved up by the message's height and 8px: 28px for "Couldn't show this image." at 320px, and 86px with 200% text.
+* **A repeated answer is announced again,** because it is put in afresh, not left in place. Someone using a screen reader then hears that the press was answered.
+
+**2. Signed out after a press: only "Sign in again".**
+
+* The message becomes the item page's signed-out message, "You've been signed out. Sign in again to continue.", with the text link "Sign in again" below it, as for the page's other controls ([Other states](#other-states)).
+* "Try again" goes. No press can work until the person signs in.
+* Focus moves to "Sign in again". When the page asked by itself, without a press, focus stays where it was.
+
+**3. Where focus goes after a press.**
+
+| Answer | "Try again" | Focus |
+|---|---|---|
+| The picture | Goes. "View full size" shows | "View full size" |
+| Signed out | Goes. "Sign in again" shows | "Sign in again" |
+| The day's image limit (Limits, section 7), or the image allowance (USE-166) | Goes | The line (`tabindex="-1"`) |
+| The minute's limit, a missing picture, or no answer | Stays | "Try again" |
+
+A picture whose file won't open still turns the whole page into "This item can't be read" (USE-140), as today.
+
+**4. A thumbnail that failed before the script runs** shows the plain `sunken` box, never the browser's broken-image icon. The rule is under [Thumbnail placeholder](#components).
+
+| Variant | A failed thumbnail before the script runs | Verdict |
+|---|---|---|
+| A | A plain `sunken` cover over the whole picture: the box with no icon, until the script removes the picture | **Taken.** It hides whatever the browser draws for a failed picture, so it doesn't depend on how that looks |
+| B | A cover over only the browser's 16px icon and its 1px border, so the kind icon shows through | Not taken. In today's Chromium it looked exactly like the placeholder, but it depends on where the browser draws its icon. If that changes, part of the broken icon shows again |
+| C | No picture in the page the server draws: the script adds the thumbnails | Not taken. Every picture would wait for the script, even one that loads |
+
+**5. Checks**
+
+* **320px with 200% text, light and dark,** in the mock:
+  * While the page asks, "Try again" stays where it was: 382px from the top, as before the press. With the message removed, as built now, it moved up to 296px.
+  * The kept space is empty to a screen reader too. Chromium's accessibility tree had no text there when the message was only `visibility: hidden`.
+  * "Couldn't show this image." takes two lines. The signed-out message takes three, and "Sign in again" below it is at least 44px tall, with the 2px `accent` focus ring.
+  * Nothing scrolls sideways.
+* **The thumbnail cover in Chromium,** at 1×, 2× and 3×, with 100% and 200% text, light and dark, compared pixel by pixel:
+  * A failed picture matched the plain `sunken` box, apart from a few anti-aliased pixels in the rounded corners. In the dark theme they make, at most, a faint grey dot at each corner.
+  * A picture still loading, with the cover rule, matched the placeholder with its icon exactly.
+  * A loaded picture showed as before.
+  * Not checked: Safari, and a real phone.
+* **Contrast,** light then dark: the message in `danger`, 6.9 and 9.1 to 1; the busy "Try again" in `muted`, 5.6 and 6.9 to 1; "Sign in again" in `accent`, 7.0 and 9.4 to 1.
+
+**6. Do not approximate**
+
+* "Try again" never moves while the page asks.
+* The answer is always announced, even when it repeats the last one.
+* No "Try again" beside "Sign in again".
+* No broken-image icon and no grey border on a thumbnail, at any moment.
+* The cover never shows while a picture is loading or once it has loaded.
 
 ### Text sections
 
@@ -1790,7 +1894,7 @@ For image items, in every status.
 
 Every block of saved text sets its own reading direction from its content, and long unbroken strings break instead of widening the page. All of it can be selected and copied.
 
-**Long text.** The note and the read text are each collapsed when longer than 1,200 characters: the first 1,200, cut back to the last space when one is near, then "…". 8px below, an outlined button "Show all", 48px tall, as wide as its label. Pressed, the section shows everything in the page itself, with no inner scroll area, and the button, now at the end of the text, reads "Show less". "Show less" collapses the section and scrolls its label back into view. The page arrives with the first 1,200 characters of the read text only, and "Show all" fetches the rest: the button reads "Loading…" and is disabled until it arrives. If that fails, the button returns as "Show all" and an error line shows 8px below it (error icon, `label` size, `danger`); the collapsed text stays. If the reply says signed out, the signed-out message and "Sign in again" show there instead. Once fetched, the text is kept for the visit, so "Show less" and "Show all" again do not fetch.
+**Long text.** The note and the read text are each collapsed when longer than 1,200 characters: the first 1,200, cut back to the last space when one is near, then "…". 8px below, an outlined button "Show all", 48px tall, as wide as its label. Pressed, the section shows everything in the page itself, with no inner scroll area, and the button, now at the end of the text, reads "Show less". "Show less" collapses the section and scrolls its label back into view. The page arrives with the first 1,200 characters of the read text only, and "Show all" fetches the rest: the button reads "Loading…" and is a **Busy button** ([Components](#components)) until it arrives, keeping focus. If that fails, the button returns as "Show all" and an error line shows 8px below it (error icon, `label` size, `danger`); the collapsed text stays. If the reply says signed out, the signed-out message and "Sign in again" show there instead. Once fetched, the text is kept for the visit, so "Show less" and "Show all" again do not fetch.
 
 **Not analyzed.** In place of summary, tags and read text: one paragraph in `body-sm`, `muted`, after a hairline. No label and no icon; the metadata line already carries the icon and the words.
 
@@ -1802,7 +1906,7 @@ Every block of saved text sets its own reading direction from its content, and l
 | Could not load | Top bar with "Back". Heading in `heading`, paragraph in `body-sm` `muted`, outlined "Try again". Same layout as home's |
 | Not found | The app's existing "Page not found" screen, word for word, with one reply for every id and the top bar given under [Top bar per page](#top-bar-per-page). Used for an item that was deleted, an id that never existed, an id that is not well formed, and another account's item. Nothing tells these apart: no kind, no title, no different wording, no different top bar |
 | Signed out on arrival | The usual move to sign-in |
-| Signed out while pressing something | Under the control that was pressed: error icon and the message in `label` size, `danger`, then the text button "Sign in again", as on home |
+| Signed out while pressing something | Under the control that was pressed: error icon and the message in `label` size, `danger`, then the text button "Sign in again", as on home. The picture's "Try again" is the one exception: the signed-out message and "Sign in again" take the place of the picture's message, "Try again" goes, and focus moves to "Sign in again" ([Retry states (USE-148)](#retry-states-use-148)) |
 | Tab out of date | Home's notice, taking the place of everything below the top bar |
 
 ### Copy
@@ -1938,7 +2042,7 @@ The item page is built to this section. These are the places where the build dif
 - **The address line shows the address as the browser reads it**, taken from the same parse as the host line and the button: the host in lower case and in its `xn--` form, and characters such as quotes in their percent-encoded form. An address that cannot be opened (one with a space in it, for example) is shown exactly as saved. "Copy link" copies what the line shows, so the address shown, the one opened and the one copied are always the same.
 - **No "Try again" on a failed item.** [Trying again](#trying-again-separate-issue) was not built in USE-21. It is built since USE-33; see "Built in USE-33" there.
 - **"Check now" that gets no answer** shows, under the button, the error icon and "Couldn't check. Check your connection and try again." in `danger`. This line was written by the team. "Still reading" and "Ready" are announced to screen readers and not shown.
-- **The picture box is 4:3 until the picture arrives**, then takes the picture's shape, because the picture's size is not stored. A picture that cannot be shown keeps the 4:3 box with the placeholder icon, "Couldn't show this image." and a text button "Try again".
+- **The picture box is 4:3 until the picture arrives**, then takes the picture's shape, because the picture's size is not stored. A picture that cannot be shown keeps the 4:3 box with the placeholder icon, "Couldn't show this image." and a text button "Try again". When the answer says the person is signed out, the signed-out message and "Sign in again" show instead, with no "Try again" (USE-148).
 - **The page asks once without a press why a picture did not load** (USE-130: a picture's failure carries no reason), so the account's limits, a session that ended and a missing picture each show their designed state; a picture that loads now is drawn from that same answer's bytes (a `blob:` address), so it is not downloaded, or counted, twice. After that only "Try again" asks.
 - **Returning to a search.** Results are home rows and open their item. Going back shows the same query in the box, the same results, the scroll position and focus on the row that was opened, and a result whose item became ready while it was open shows that. Nothing new holds the query: home is the page Next.js keeps while an item is open, and the search is state inside it. It is never in the address or in storage, and nothing is sent on return. A search still in flight when a row is pressed is given up; on return the box holds the text and the rows that were on screen, and Enter searches again.
 - **Wordmark on an item page.** It opens home as a new history step, with the search cleared and at the top of the list, as the wordmark on home does. "Back" and the browser's back button keep the search. Home is the page Next.js keeps while an item is open, so the press is noted in memory and home clears its search when it shows. Going back past the item afterwards shows "Recent", not the old search, because the search was cleared. The search box is not on the item page and "/" does nothing there.
@@ -1973,7 +2077,7 @@ Replaces the earlier **Search box** entry in Components.
 |---|---|
 | Field | A text field: at least 3.25rem tall (52px), `surface` fill, 1px `border-strong` border, 6px radius, `body` text (16px), colour `foreground` |
 | Magnifier | 20px icon, colour `muted`, 16px from the left edge, 12px before the text. Decorative, hidden from screen readers. It never changes into a spinner |
-| Placeholder | "Search everything you've saved" in `muted` |
+| Placeholder | "Search everything you've saved" in `body-sm` (15px) and `muted`, a size below the typed text (USE-185). From 320px wide at the default text size it shows whole, with 6px to spare. When it doesn't fit, as at 200% text on a narrow phone, it ends in an ellipsis ("Search ever…") and never wraps: the field has `text-overflow: ellipsis`. While the box has focus, the browser draws no ellipsis, so a placeholder that doesn't fit whole isn't shown until the box loses focus. A container query on the box hides it at any text size when the box is narrower than 13.5rem plus 68px: the placeholder's width in `body-sm`, the box's 66px of padding and border, and 2px to spare. A typed query wider than the box also ends in "…" while the box isn't focused. The magnifier and the text keep their places |
 | Clear button | Shown whenever the box holds any character. A 20px cross icon in `muted` inside a 44 by 44px button, 4px from the right edge, vertically centred. Accessible name "Clear search". The field's text stops 48px from the right edge while it shows |
 | Focus | The field's border becomes 2px `accent`. The clear button shows the usual 2px `accent` outline with 2px offset |
 | Name | A visually hidden label "Search everything you've saved". The placeholder is not the label |
@@ -2013,7 +2117,7 @@ The section label is the same element and style as "Recent": an `h2` in `caps`, 
 
 **No matches.** 32px below the box, left aligned: heading in `heading` (Newsreader 22px, an `h2`); 12px below, a paragraph in `body-sm`, `muted`; 12px below, a second paragraph in the same style; 8px below, a text button "Clear search" (`accent`, standalone, not underlined, at least 44px tall). No illustration and no icon. The query is not repeated in the text; it is in the box directly above.
 
-**Error.** Same position and type as no matches: heading; 12px below, a paragraph in `body-sm`, `muted`; 20px below, an outlined button "Try again", 44px tall, as wide as its label; 4px below, the text button "Clear search". The heading is `foreground`, not `danger`: the block replaces the content and is not a field error. Previous results are removed, because they do not answer what is in the box. "Try again" sends the same query; while it is in flight the button is disabled. Typing a different query also searches again. Every failure other than signed out shows this block, including no connection and a reply the app cannot read.
+**Error.** Same position and type as no matches: heading; 12px below, a paragraph in `body-sm`, `muted`; 20px below, an outlined button "Try again", 44px tall, as wide as its label; 4px below, the text button "Clear search". The heading is `foreground`, not `danger`: the block replaces the content and is not a field error. Previous results are removed, because they do not answer what is in the box. "Try again" sends the same query. It shows no busy label and isn't a **Busy button**: its press puts focus in the box first ([Keyboard and focus](#keyboard-and-focus)), and it is then `disabled` while the query is in flight, so focus can't land on a button that is about to go. Typing a different query also searches again. Every failure other than signed out shows this block, including no connection and a reply the app cannot read.
 
 **Signed out.** Not rendered. Follows the home signed-out pattern. 32px below the box: error icon and the message in `label` size, colour `danger`; directly below with no gap, the text button "Sign in again" (`accent`, `label` size, weight 500, at least 44px tall, left aligned, not underlined, a link to `/sign-in`). Previous results are removed. The query stays in the box; it is not carried through sign-in.
 
@@ -2195,7 +2299,7 @@ There is no Save button, no search box and no list. The page never moves on its 
 | Not saved, offline | error, "Not saved", `danger`. Stitch: Share - Not saved, offline | This wasn't saved | Your phone is offline. Connect to the internet, then tap Try again. | What was shared | Primary "Try again", outlined "Go to your items" |
 | Not saved, no answer | error, "Not saved", `danger` | This wasn't saved | Tuckaway couldn't be reached. Check your connection and try again. | What was shared | Primary "Try again", outlined "Go to your items" |
 | Not saved, server error (5xx) | error, "Not saved", `danger` | This wasn't saved | Something went wrong on our side. Try again. | What was shared | Primary "Try again", outlined "Go to your items" |
-| Not saved, refused for now (409, or a 429 without a code that [Limits](#limits-use-100-use-101-use-102-use-116) covers) | error, "Not saved", `danger` | This wasn't saved | Tuckaway couldn't save it just now. Try again. | What was shared | Primary "Try again", outlined "Go to your items" |
+| Not saved, refused for now (409, or a 429 without a code that [Limits](#limits-use-100-use-101-use-102-use-116-use-189) covers) | error, "Not saved", `danger` | This wasn't saved | Tuckaway couldn't save it just now. Try again. | What was shared | Primary "Try again", outlined "Go to your items" |
 | Not saved, refused (other 4xx) | error, "Not saved", `danger` | This can't be saved | Tuckaway refused it, and trying again won't help. | What was shared | Outlined "Go to your items" only |
 | Too large, image | error, "Not saved", `danger` | This image is too large | Nothing was saved. Images can be up to 4 MB after they are made smaller, and this one can't be made small enough on this phone. | What was shared | Outlined "Go to your items" only |
 | Too long, text | error, "Not saved", `danger` | This is too long to save | Nothing was saved. A note can be up to 10,000 characters and a link up to 2,048. | What was shared (first 6 lines) | Outlined "Go to your items" only |
@@ -2366,7 +2470,7 @@ Stitch: Settings - Privacy and install (switch on), and Home - Add sheet, don't 
 | 2 | Save from other apps | USE-22 |
 | 3 | Import | USE-24, see [Screenshot import](#screenshot-import-use-24) |
 | 4 | Export | USE-46, see [Export](#export-use-46) |
-| 5 | Limits | USE-102 (space USE-101, reading notice USE-100), see [Limits](#limits-use-100-use-101-use-102-use-116) |
+| 5 | Limits | USE-102 (space USE-101, reading notice USE-100), see [Limits](#limits-use-100-use-101-use-102-use-116-use-189) |
 | 6 | Capture tokens | USE-17 |
 | 7 | Sign-in | USE-49, see [Authenticator app second step](#authenticator-app-second-step-use-49) |
 | 8 | Account | USE-17 |
@@ -2715,7 +2819,7 @@ One line each, in the file row's line 2.
 | `too_large` | Too large, or this device couldn't open it | No | Can't be imported |
 | `failed` (no usable answer) | Connection lost while uploading | Yes | Couldn't upload |
 | `server` (5xx) | Something went wrong on our side | Yes | Couldn't upload |
-| `refused` (409, a 429 without a code that [Limits](#limits-use-100-use-101-use-102-use-116) covers, and other refusals that can pass later) | Couldn't be saved | Yes | Couldn't upload |
+| `refused` (409, a 429 without a code that [Limits](#limits-use-100-use-101-use-102-use-116-use-189) covers, and other refusals that can pass later) | Couldn't be saved | Yes | Couldn't upload |
 | `rejected` (400 and other refusals that the same request would get again) | Couldn't be saved | No | Can't be imported |
 
 `signed_out` and `account_changed` are not per file: they pause or stop the whole import (table above).
@@ -2834,7 +2938,7 @@ Every design question above is decided. The AI spending ceiling (USE-38) is buil
 
 ## AI spending ceiling (USE-38)
 
-Each day the AI spending of each account stops at its own ceiling. Since USE-100 all accounts also share a daily AI limit for the whole app (decided by the owner on 9 December 2026); see [Limits](#limits-use-100-use-101-use-102-use-116). At the ceiling nothing is lost: saves still work at once, and items wait to be read until the next day (00:00 UTC). Separately, when the Tuckaway's AI account runs out of credit, reading pauses for everyone until credit is added. The architect's plan is in USE-38 ("Agent notes: architect's plan"). This section covers what the owner sees.
+Each day the AI spending of each account stops at its own ceiling. Since USE-100 all accounts also share a daily AI limit for the whole app (decided by the owner on 9 December 2026); see [Limits](#limits-use-100-use-101-use-102-use-116-use-189). At the ceiling nothing is lost: saves still work at once, and items wait to be read until the next day (00:00 UTC). Separately, when the Tuckaway's AI account runs out of credit, reading pauses for everyone until credit is added. The architect's plan is in USE-38 ("Agent notes: architect's plan"). This section covers what the owner sees.
 
 Stitch: Home - Reading paused, daily limit, and Import - Reading paused. Both phone width, light theme. The other states are in the tables below, in words.
 
@@ -2852,7 +2956,7 @@ Variants considered for home:
 | Variant | What shows | Verdict |
 |---|---|---|
 | A. Notice under the search box | Two lines above "Recent" | **Taken** (designer's recommendation). Visible without scrolling, says why every pending row waits, leaves search where it is |
-| B. In each pending row | "Waiting until 01:00 tomorrow" in place of "Reading this page…" | Not taken. The same sentence repeated on every pending row, with no room for the amount, and nothing on rows below the fold |
+| B. In each pending row | "Waiting until 1:00 tomorrow" in place of "Reading this page…" | Not taken. The same sentence repeated on every pending row, with no room for the amount, and nothing on rows below the fold |
 | C. Banner above the search box | A full-width line under the top bar | Not taken. Moves the search box, as variant C of USE-24 would have |
 
 ### When the notice shows
@@ -2869,10 +2973,10 @@ The server reads the account's verdict with the user's own session (`ai_budget_f
 | `"off"` | The daily limit is set to 0, so reading never starts | Off, below |
 | `"credit"` | The Tuckaway's AI account has run out of credit | Credit, below |
 | `"imports"` (USE-56) | This account's use today has reached 80% of its limit, and is under 100%: imported images wait, everything else is still read | Imports, shown only while imported images wait. See [Big imports leave room for new saves (USE-56)](#big-imports-leave-room-for-new-saves-use-56) |
-| `"app"` (USE-100) | Everyone's use together has reached the app's daily limit | [Limits](#limits-use-100-use-101-use-102-use-116), section 5 |
-| `"app_imports"` (USE-100) | Everyone's use together has reached 80% of the app's daily limit: imported images wait | [Limits](#limits-use-100-use-101-use-102-use-116), section 5, shown only while imported images wait |
+| `"app"` (USE-100) | Everyone's use together has reached the app's daily limit | [Limits](#limits-use-100-use-101-use-102-use-116-use-189), section 5 |
+| `"app_imports"` (USE-100) | Everyone's use together has reached 80% of the app's daily limit: imported images wait | [Limits](#limits-use-100-use-101-use-102-use-116-use-189), section 5, shown only while imported images wait |
 
-**Two additions to the plan's contract.** `"off"`: the server sends it when the per-user ceiling is 0. With `"off"`, `resumesAt` is null. Without it, a ceiling of 0 would show "paused until 01:00 tomorrow" every day, for ever. `"credit"` (the owner's decision of 6 December 2026): the AI provider said the account cannot pay; `resumesAt` is null, since no time lifts it. The order is off, credit, app, user, app_imports, imports (USE-56, USE-100).
+**Two additions to the plan's contract.** `"off"`: the server sends it when the per-user ceiling is 0. With `"off"`, `resumesAt` is null. Without it, a ceiling of 0 would show "paused until 1:00 tomorrow" every day, for ever. `"credit"` (the owner's decision of 6 December 2026): the AI provider said the account cannot pay; `resumesAt` is null, since no time lifts it. The order is off, credit, app, user, app_imports, imports (USE-56, USE-100).
 
 Not shown: while home is loading (skeleton), in the empty state (there is nothing pending, and nothing to search), in "Couldn't load your items", and in "This tab is out of date". While the search box holds a query, the notice stays where it is, so nothing jumps under the person's thumb as they type.
 
@@ -2899,13 +3003,13 @@ Contrast: `pending` on `background` 6.7 to 1 light, 9.3 dark; `muted` 5.6 and 6.
 
 | Case | Line 1 | Line 2 |
 |---|---|---|
-| User | Reading is paused until 01:00 tomorrow at the latest | Today's AI use: $0.30 of your $0.30 daily limit. The pause can end sooner if this Tuckaway's limit is raised. What you save is kept and read after that, with nothing for you to do. |
+| User | Reading is paused until 1:00 tomorrow at the latest | Today's AI use: $0.30 of your $0.30 daily limit. The pause can end sooner if this Tuckaway's limit is raised. What you save is kept and read after that, with nothing for you to do. |
 | Off | Reading is turned off | This Tuckaway's daily AI limit is $0, so new items aren't described. They're kept, and you can find them by their link and your note. |
 | Credit | Reading is paused: this Tuckaway's AI credit has run out. | What you save is kept and read once credit is added. |
 
-**The time.** `resumesAt` is an instant (the next 00:00 UTC). It is shown in the browser's own time zone and clock style: `Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" })`. So "01:00" in London in summer is "1:00 AM" with a US English browser, and "19:00 today" in New York. The day word is "today" when `resumesAt` falls on the browser's current calendar day and "tomorrow" when it falls on the next. It is never further away, so there is no third case. The word "midnight" is never used: it is midnight only in UTC. Since USE-69 the time is followed by "at the latest". Midnight UTC is the latest the pause can last. The pause ends sooner if this Tuckaway's limit is raised or its AI prices are lowered, at the next worker run after the new settings are live. Reading then starts at the first worker run, which comes every 15 minutes, or sooner when a save starts a run. The words never give a time when reading starts again, and never say "not before".
+**The time.** `resumesAt` is an instant (the next 00:00 UTC). It is shown in the browser's own time zone and clock style: `Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" })`. So "1:00" in London in summer is "1:00 AM" with a US English browser, and "20:00 today" in New York. The day word is "today" when `resumesAt` falls on the browser's current calendar day and "tomorrow" when it falls on the next. It is never further away, so there is no third case. The word "midnight" is never used: it is midnight only where the clock matches UTC. Since USE-69 the time is followed by "at the latest". Midnight UTC is the latest the pause can last. The pause ends sooner if this Tuckaway's limit is raised or its AI prices are lowered, at the next worker run after the new settings are live. Reading then starts at the first worker run, which comes every 15 minutes, or sooner when a save starts a run. The words never give a time when reading starts again, and never say "not before".
 
-**Before the browser's clock is known.** Home's first render on the server does not know the browser's time zone (home's relative times have the same limit). The server renders line 1 as "Reading is paused", and the browser adds " until 01:00 tomorrow at the latest" when it takes over. The server never renders "at the latest" on its own. The credit case has no time, so the server renders it whole. The line grows at its end, so the notice rarely changes height. Never render the time in UTC.
+**Before the browser's clock is known.** Home's first render on the server does not know the browser's time zone (home's relative times have the same limit). The server renders line 1 as "Reading is paused", and the browser adds " until 1:00 tomorrow at the latest" when it takes over. The server never renders "at the latest" on its own. The credit case has no time, so the server renders it whole. The line grows at its end, so the notice rarely changes height. Never render the time in UTC.
 
 **The amounts.** US dollars, written "$" then the number, never "US$" or a currency word. Two decimals ("$0.30", "$1.00"). When the ceiling is not a whole number of cents, such as 0.005, use as many decimals as the ceiling needs, up to 4, for both amounts. The limit is shown exactly as set: the setting takes at most four decimal places, and a finer one is refused as a wrong setting (USE-81). Round today's use **down** (decided by the owner on 8 December 2026, USE-80): one token under $0.30 shows "$0.29 of your $0.30", and one token under a limit of 0.3001 shows "$0.3000 of your $0.3001". So while the limit is not reached, today's use is always shown below the limit, and once it is reached, at or above it. Spending can pass the ceiling a little (threat 110); show it as it is: "$0.32 of your $0.30 daily limit". Do not clamp it.
 
@@ -2928,7 +3032,7 @@ Stitch: Import - Reading paused (Finished, all saved, analyzed batch, user case)
 
 | Case | Line 1 | Line 2 |
 |---|---|---|
-| User | Reading is paused until 01:00 tomorrow at the latest | Today's AI use: $0.30 of your $0.30 daily limit. The pause can end sooner if this Tuckaway's limit is raised. The 292 waiting are read after that by themselves. You can close this screen. |
+| User | Reading is paused until 1:00 tomorrow at the latest | Today's AI use: $0.30 of your $0.30 daily limit. The pause can end sooner if this Tuckaway's limit is raised. The 292 waiting are read after that by themselves. You can close this screen. |
 | Off | Reading is turned off | This Tuckaway's daily AI limit is $0, so the 292 waiting won't be described. They're in your list. |
 | Credit | Reading is paused: this Tuckaway's AI credit has run out. | What you save is kept and read once credit is added. |
 
@@ -2938,7 +3042,7 @@ Stitch: Import - Reading paused (Finished, all saved, analyzed batch, user case)
 - The Waiting count keeps its clock icon. Nothing turns `danger`: waiting is not a failure.
 - Since USE-56, the user case ends its second sentence with the estimate when there is one ("… are read after that by themselves, which may take about 2 days."), and `"imports"` has its own case. See [7. Reading block, imports paused](#7-reading-block-imports-paused).
 
-**Start page.** The note about earlier imports reads, while paused, with the pause-circle icon in `pending` in place of the spinner: "292 imported images are waiting. Reading is paused until 01:00 tomorrow at the latest." (credit: "292 imported images are waiting. Reading is paused: this Tuckaway's AI credit has run out.") Off: "292 imported images are waiting. Reading is turned off.", with the crossed eye, icon and words both in `muted`, as the off case on home is not amber (the owner's decision of 6 December 2026).
+**Start page.** The note about earlier imports reads, while paused, with the pause-circle icon in `pending` in place of the spinner: "292 imported images are waiting. Reading is paused until 1:00 tomorrow at the latest." (credit: "292 imported images are waiting. Reading is paused: this Tuckaway's AI credit has run out.") Off: "292 imported images are waiting. Reading is turned off.", with the crossed eye, icon and words both in `muted`, as the off case on home is not amber (the owner's decision of 6 December 2026).
 
 **Running.** No change. Uploads go on at the ceiling, and the page has no verdict until the first check after the uploads end.
 
@@ -2948,7 +3052,7 @@ Stitch: Import - Reading paused (Finished, all saved, analyzed batch, user case)
 
 | Moment | Region | Text |
 |---|---|---|
-| A check first reports a pause in this visit | status, once | Reading paused until 01:00 tomorrow at the latest. (or "Reading is paused: this Tuckaway's AI credit has run out." or "Reading is turned off.") |
+| A check first reports a pause in this visit | status, once | Reading paused until 1:00 tomorrow at the latest. (or "Reading is paused: this Tuckaway's AI credit has run out." or "Reading is turned off.") |
 | A later check reports reading can go on | none | |
 
 ### Phone, desktop, 320px, 200% text and dark theme
@@ -2965,14 +3069,14 @@ Stitch: Import - Reading paused (Finished, all saved, analyzed batch, user case)
 - Search looks the same at the ceiling as off it.
 - No button, link, close control, fill colour, warning triangle or `danger` colour on the notice. Waiting is not an error.
 - The search box does not move.
-- The AI limits never block or slow saving, and saving never warns about them. The item, daily and space limits do refuse saves: see [Limits](#limits-use-100-use-101-use-102-use-116). "Saved" means what it always meant.
+- The AI limits never block or slow saving, and saving never warns about them. The item, daily and space limits do refuse saves: see [Limits](#limits-use-100-use-101-use-102-use-116-use-189). "Saved" means what it always meant.
 - Spinners stop while paused; the still clock icon stands in.
 - The time is always followed by "at the latest". Never "not before", "from", "at", "by" or any other word that gives a time when reading starts again.
 - No button, link or hint that tells the person to raise the limit. Only whoever runs this Tuckaway can raise it, and no screen has a control for it.
 
 ### Not designed in this issue
 
-- **The item page** of a pending item while paused: designed in [Limits](#limits-use-100-use-101-use-102-use-116), section 5.
+- **The item page** of a pending item while paused: designed in [Limits](#limits-use-100-use-101-use-102-use-116-use-189), section 5.
 - **A wrong budget setting** (the plan's `ai_config` path). Items wait with no notice, as under USE-37 today. A deployer sees it in the logs.
 - **Showing today's use when not paused**, for example in settings. Not asked for.
 - **Warning before a large import** that it will take several days at the ceiling, and pausing imports early (at 80% of the ceiling) so that new saves are still read: designed and built in USE-56, see [Big imports leave room for new saves (USE-56)](#big-imports-leave-room-for-new-saves-use-56).
@@ -3095,7 +3199,7 @@ Under `"imports"`, while any image waits, the line under the counts is replaced 
 
 | Element | Text |
 |---|---|
-| Line 1 (`label`, `pending`, after the 20px pause-circle in `pending`) | Reading imported images is paused until 01:00 tomorrow at the latest |
+| Line 1 (`label`, `pending`, after the 20px pause-circle in `pending`) | Reading imported images is paused until 1:00 tomorrow at the latest |
 | Line 2 (`meta`, `muted`) | Imported images are read up to 80% of your daily AI limit, so what you save is still read. Today's AI use: $0.24 of your $0.30. The pause can end sooner if this Tuckaway's limit is raised. The 292 waiting are read after that by themselves, which may take about 2 days. You can close this screen. |
 
 - One waiting: "The 1 waiting is read after that by itself, which may take about a day."
@@ -3112,16 +3216,16 @@ Under `"imports"`, with the pause-circle in `pending` in place of the spinner, a
 
 | Waiting | Text |
 |---|---|
-| 292 | 292 imported images are waiting. Reading them is paused until 01:00 tomorrow at the latest. |
-| 1 | 1 imported image is waiting. Reading it is paused until 01:00 tomorrow at the latest. |
+| 292 | 292 imported images are waiting. Reading them is paused until 1:00 tomorrow at the latest. |
+| 1 | 1 imported image is waiting. Reading it is paused until 1:00 tomorrow at the latest. |
 
-On the server's render it reads "292 imported images are waiting. Reading them is paused." and the browser adds " until 01:00 tomorrow at the latest" before the full stop. Under `"user"`, `"off"` and `"credit"`, and with no pause, the note is unchanged.
+On the server's render it reads "292 imported images are waiting. Reading them is paused." and the browser adds " until 1:00 tomorrow at the latest" before the full stop. Under `"user"`, `"off"` and `"credit"`, and with no pause, the note is unchanged.
 
 ### 9. Announcements
 
 | Moment | Region | Text |
 |---|---|---|
-| A check first reports a pause in this visit, and it is `"imports"` | status, once | Reading imported images paused until 01:00 tomorrow at the latest. |
+| A check first reports a pause in this visit, and it is `"imports"` | status, once | Reading imported images paused until 1:00 tomorrow at the latest. |
 | The pause lifts, or later becomes another kind | none | |
 
 - One pause announcement per visit, whatever its kind, as in USE-38. After the `"imports"` one, a later `"user"` changes the notice on screen and says nothing.
@@ -3136,7 +3240,7 @@ Shown when `paused` is `"imports"` and imported images wait, so the import row i
 
 | Element | Text |
 |---|---|
-| Line 1 | Reading imported images is paused until 01:00 tomorrow at the latest |
+| Line 1 | Reading imported images is paused until 1:00 tomorrow at the latest |
 | Line 2 | Imported images are read up to 80% of your daily AI limit, so what you save is still read. Today's AI use: $0.24 of your $0.30. The pause can end sooner if this Tuckaway's limit is raised. They're read after that, with nothing for you to do. |
 
 - The time, the server's render and the amounts are as in state 7 above.
@@ -3160,7 +3264,7 @@ Shown when `paused` is `"imports"` and imported images wait, so the import row i
 | "may take about 2 days", "may take several days" | An estimate, said as one. It names no date and no end time, so an estimate that is off, a limit or price changed during the day, or other saves using the room cannot turn it into a broken promise. It is worked out again on every view and check |
 | "Imported images are read up to 80% of your daily AI limit" | The rule itself. "Up to": imports get what other saves leave under 80%, which can be nothing |
 | "what you save is still read", "what you save meanwhile is still read" | Other saves keep the whole limit. While the `"imports"` notice shows, today's use is under 100%; at 100% the `"user"` notice replaces it |
-| "paused until 01:00 tomorrow at the latest" | 01:00 is the end of the limit's day (00:00 UTC) in the browser's time. Today's use cannot go down before then, so under the current limit and prices the pause cannot last longer. It can end sooner if the limit is raised or a price is lowered, at the next worker run after that (USE-69). Home doesn't check again by itself, so "at the latest" keeps the line true when it is read after the pause has ended. It says when the pause ends at the latest. It never says when reading starts, which is at the first worker run after the pause, or when reading ends |
+| "paused until 1:00 tomorrow at the latest" | 1:00 is the end of the limit's day (00:00 UTC) in the browser's time. Today's use cannot go down before then, so under the current limit and prices the pause cannot last longer. It can end sooner if the limit is raised or a price is lowered, at the next worker run after that (USE-69). Home doesn't check again by itself, so "at the latest" keeps the line true when it is read after the pause has ended. It says when the pause ends at the latest. It never says when reading starts, which is at the first worker run after the pause, or when reading ends |
 | "The pause can end sooner if this Tuckaway's limit is raised" | "Can", not "will": a raise that still leaves today's use at the limit ends nothing. "This Tuckaway's limit", because whoever runs the deployment sets it, and no screen has a control for it. Lower prices can end the pause too. They are not named, because the notice never talks about prices |
 | "are read after that by themselves", "They're read after that, with nothing for you to do" | After the pause, with no action from anyone. No time and no pace is promised |
 | "It goes on by itself after the upload" | Reading runs in the background whether the page is open or not |
@@ -4319,9 +4423,9 @@ Stitch: Sign in - Code, 10 digits, wait 30 minutes. Same place and style as befo
 
 | Moment | Label | State |
 |---|---|---|
-| Waiting (USE-119) | Send a new code in {m}:{ss}: whole minutes, then the seconds as two digits. Shows "Send a new code in 1:00" right after a request, then "0:59" … "0:01" | Disabled, `muted` label |
+| Waiting (USE-119) | Send a new code in {m}:{ss}: whole minutes, then the seconds as two digits. Shows "Send a new code in 1:00" right after a request, then "0:59" … "0:01" | Marked `aria-disabled`, never `disabled`: it keeps focus and a press sends nothing. `muted` label |
 | Wait over | Send a new code | Usable, `accent` label |
-| While sending | Sending… | As before |
+| While sending | Sending… | A **Busy button** ([Components](#components)), as while waiting |
 
 - **Seconds, as m:ss.** Whole minutes, then the seconds as two digits, in tabular figures (`tabular-nums`) so the button's width does not jitter each second. Never rounded up to minutes, and never "seconds" in words. A label that said "1 minute" for all 60 seconds would claim more time than is left for 59 of them, and one that never changes looks stuck while the person waits for an email. USE-31 counted in minutes because seconds ticking for an hour is noise on a calm screen; that does not apply to a 60-second wait. m:ss is USE-12's form, stays short at 320px with 200% text, and works for any wait up to a code's 10 minutes. The page already ticks every 500 ms; the changing label is not announced.
 - **The wait is 60 seconds (`RESEND_WAIT_SECONDS`, 3,600 in USE-31), the same as the service's interval,** counted from when this page received the reply to its request. The service saves a new code's time before it replies, so the wait never ends before the service's interval for a code this request sent. After the wait a press can still send nothing, if another code was sent in the meantime; the step then says the same paragraph. If the interval changes, the wait changes with it.
@@ -4410,7 +4514,7 @@ HTML:
 <p>If you didn't ask for it, you can ignore this email. Nobody can sign in without this code.</p>
 ```
 
-- The code is the 10 digits, whole, on a line of its own: no spaces, no link, no image. No colour is set anywhere, so the mail app's own text colour works in its light and dark modes. `word-break: break-all` lets the code wrap only when it is wider than the screen, as at 200% text in a mail app; copying it still gives one run of digits.
+- The code is the 10 digits, whole, on a line of its own: no spaces, no link, no image. No colour is set anywhere, so the mail app's own text colour works in its light and dark modes. `word-break: break-all` lets the code wrap only when it is wider than the screen, as at 200% text in a mail app. A copy is the 10 digits and the 9 invisible separators between them, which the code field ignores, as the owner accepted on USE-170.
 - **Since USE-170** the code is printed one digit at a time, with an invisible zero-width non-joiner (`&zwnj;`) between each two, because Gmail on the web took the 10 digits for a phone number and made them a link. The look is unchanged: one run of 10 digits, no grouping, every gap today's 0.12em, the same font, size, weight and baseline, and no colour, background or box. A copy holds the digits and the invisible separators, which the code field drops. Nothing hidden is added near the code.
 - **The warning sits directly under the code (USE-165),** where the reader is looking when someone asks for the code, and where it shows next to the code in a notification or the inbox preview. A normal paragraph, the size of the rest of the email; only its first sentence is bold, with `<strong>`, so it stands out without colour. No icon, box, capitals or "Warning:" label, no digits and no web address. "Even if they say they're from Tuckaway" holds because Tuckaway never asks anyone for their code (the owner's confirmation on USE-165). Its words, straight apostrophes included, are the owner's approved text.
 - "Expires 10 minutes after it was sent" (60 in USE-31), not "in 10 minutes": the email may be read later than it was sent, and the service counts from the sending.
@@ -5676,7 +5780,7 @@ Each account can hold 500 items, add 50 new items a day and use 25 MB for images
 
 The designer's spec is the comment "Design: words for the cap states" on USE-100 (9 December 2026). Each pull request adds its own part here: B (USE-102) sections 1, 2, 4 and 6; C (USE-101) section 3 and the space row; D (USE-100) section 5; E (USE-116) sections 7, 8 and 9.
 
-**Built in USE-102:** sections 0, 1, 2 and 6 (the items and new-items-today rows and line 1), and section 4 for the item and daily limits: the fit notes, the planned cut, and the end states for `daily_limit` and `item_limit`. Section 3 and the space parts of sections 4 and 6 followed in USE-101 (below), and sections 7 and 8 in USE-116 (below). The add sheet, the share page and the import page read the numbers from the 429's `limit` and `resetsAt`, or from `my_limits()`; none is written in the code. The times use the browser's own clock style, as USE-38's do, so "01:00 tomorrow" below reads "1:00 AM tomorrow" in a 12-hour locale.
+**Built in USE-102:** sections 0, 1, 2 and 6 (the items and new-items-today rows and line 1), and section 4 for the item and daily limits: the fit notes, the planned cut, and the end states for `daily_limit` and `item_limit`. Section 3 and the space parts of sections 4 and 6 followed in USE-101 (below), and sections 7 and 8 in USE-116 (below). The add sheet, the share page and the import page read the numbers from the 429's `limit` and `resetsAt`, or from `my_limits()`; none is written in the code. The times use the browser's own clock style, as USE-38's do, so "1:00 tomorrow" below reads "1:00 AM tomorrow" in a 12-hour locale.
 
 **Built in USE-101:** section 3, and the space parts of sections 4 and 6: the "space for images is full" fit note, the space note before starting with `TYPICAL_IMPORT_BYTES` (150 KiB, measured on 9 December 2026, see `src/lib/limits/limits.ts`), the `storage_full` end state, the "Space for images" row and line 2 in Settings. The add sheet, the share page and the import read the space from the 429's `limitBytes`, or from `my_limits()`; a refusal without it leaves "(25 MB)" and "Images can use up to 25 MB" out rather than guess. The image's bytes go to the app, which stores them (decision 116: no upload links), so the app answers `storage_full` in the one reply, also when another upload took the room at the same moment; nothing is uploaded again.
 
@@ -5686,7 +5790,7 @@ The designer's spec is the comment "Design: words for the cap states" on USE-100
 
 * **Numbers come from the server and are never written into code.** Examples use the decided values: 500 items, 50 new items a day, 25 MB, $1.00 for the whole app. The numbers are read from `my_limits()`. The 429 body for `daily_limit` and `item_limit` also carries `limit`, and for `storage_full` it carries `limitBytes`, so that a refusal can name its number without a second read. They are the account's own numbers. The token path's fixed `message` has no number.
 * **Counts** are written as elsewhere, with grouping (`1,000`). Strings take the singular for a count of 1, as USE-82 does.
-* **`{time}`** is the reset time from `resetsAt`, or from `Retry-After` for `slow_down`. It is written as "01:00 tomorrow" or "19:00 today", in the browser's own time zone and clock style, with "today" or "tomorrow" taken from the browser's calendar. These are USE-38's rules: never "midnight", never UTC. Saving, requests and the daily count reopen exactly at that moment, so these strings say "**from** {time}". Only the AI pauses keep "until {time} at the latest", because a raised limit can end them sooner. Where the server renders first (Settings, the notices), the server leaves out the clause that holds the time, and the browser adds it.
+* **`{time}`** is the reset time from `resetsAt`, or from `Retry-After` for `slow_down`. It is written as "1:00 tomorrow" or "19:00 today", in the browser's own time zone and clock style, with "today" or "tomorrow" taken from the browser's calendar. Midnight is written the same way: in London in winter, a British English browser shows "0:00 tomorrow" and a US English one "12:00 AM tomorrow". These are USE-38's rules: never "midnight", never UTC. Saving, requests and the daily count reopen exactly at that moment, so these strings say "**from** {time}". Only the AI pauses keep "until {time} at the latest", because a raised limit can end them sooner. Where the server renders first (Settings, the notices), the server leaves out the clause that holds the time, and the browser adds it.
 * **Sizes.** Bytes ÷ 1,048,576, because the owner decided that 25 MB is 25 × 1024 × 1024 bytes. The limit is written as a whole number ("25 MB"). Space used has one decimal place and is **rounded down** ("3.2 MB"). An amount above 0 but below 0.1 MB is written "under 0.1 MB", so space in use never looks like nothing. At the start of Settings' "Space for images" value it takes a capital: "Under 0.1 MB of 25 MB", as the image allowance's row does (the designer, 17 December 2026, reviewing USE-166). Exactly 0 bytes is written "0 MB", with no decimal place ("Space for images · 0 MB of 25 MB"; the designer, 9 December 2026, answering USE-101). An account over its limit shows its real amount, not clamped ("31.4 MB of 25 MB"). A no-break space goes between the number and "MB".
 * **Icons and colour.** Every state has a word and an icon. Colour never carries it alone.
   * **A wait with a known end:** the daily limit, the AI pauses, and the request limit for the day. These use the pause-circle in `pending`, as the weekly export limit does.
@@ -5698,8 +5802,8 @@ The designer's spec is the comment "Design: words for the cap states" on USE-100
 
 | Where | Exact words | Icon, colour | Follows | Assistive tech |
 | -- | -- | -- | -- | -- |
-| Add sheet, error slot above Save | Couldn't save: you've reached the daily limit of 50 new items. You can save again from 01:00 tomorrow. | pause-circle `pending`, text `label` `foreground` | `limit`, `resetsAt` | Read through the sheet's alert region, once |
-| Share page, a new state | Status "Not saved". Heading **Today's saving limit is reached**. Paragraph: Nothing was saved. You can save 50 new items a day. Share it again from 01:00 tomorrow. Block: What was shared. Button: outlined "Go to your items" only | pause-circle `pending` | `limit`, `resetsAt` | Alert, once, with the heading and the paragraph. Focus goes to the `h1` (the share page's rule) |
+| Add sheet, error slot above Save | Couldn't save: you've reached the daily limit of 50 new items. You can save again from 1:00 tomorrow. | pause-circle `pending`, text `label` `foreground` | `limit`, `resetsAt` | Read through the sheet's alert region, once |
+| Share page, a new state | Status "Not saved". Heading **Today's saving limit is reached**. Paragraph: Nothing was saved. You can save 50 new items a day. Share it again from 1:00 tomorrow. Block: What was shared. Button: outlined "Go to your items" only | pause-circle `pending` | `limit`, `resetsAt` | Alert, once, with the heading and the paragraph. Focus goes to the `h1` (the share page's rule) |
 | Token reply `message` | This account has reached its daily limit of new items. Try again after the time in resetsAt. | | | |
 | Import | Section 4 | | | |
 
@@ -5750,13 +5854,13 @@ The refusal means "this file would pass the limit", not "you are at 25 MB". So t
 | Case | Exact words | Icon | Button |
 | -- | -- | -- | -- |
 | Fits ≥ U | No note | | Import 400 images (unchanged) |
-| 0 < fits < U, the daily limit named, some saved today | Only 38 of these fit today. Your account takes 50 new items a day, and 12 are saved already. The first 38 are imported now; the rest can be imported from 01:00 tomorrow. | pause-circle `pending` | **Import 38 images** |
-| The same, none saved today | Only 50 of these fit today. Your account takes 50 new items a day. The first 50 are imported now; the rest can be imported from 01:00 tomorrow. | pause-circle `pending` | Import 50 images |
-| 0 < fits < U, the import cap named, nothing saved today (USE-189) | Only 40 of these fit today. Your account takes 50 new items a day. Imports stop at 40 of them, so the last 10 are kept for everything else you save later today. The first 40 are imported now; the rest can be imported from 01:00 tomorrow. | pause-circle `pending` | Import 40 images |
-| The same, some saved today | Only 28 of these fit today. Your account takes 50 new items a day, and 12 are saved already. Imports stop at 40 of them, so the last 10 are kept for everything else you save later today. The first 28 are imported now; the rest can be imported from 01:00 tomorrow. | pause-circle `pending` | Import 28 images |
+| 0 < fits < U, the daily limit named, some saved today | Only 38 of these fit today. Your account takes 50 new items a day, and 12 are saved already. The first 38 are imported now; the rest can be imported from 1:00 tomorrow. | pause-circle `pending` | **Import 38 images** |
+| The same, none saved today | Only 50 of these fit today. Your account takes 50 new items a day. The first 50 are imported now; the rest can be imported from 1:00 tomorrow. | pause-circle `pending` | Import 50 images |
+| 0 < fits < U, the import cap named, nothing saved today (USE-189) | Only 40 of these fit today. Your account takes 50 new items a day. Imports stop at 40 of them, so the last 10 are kept for everything else you save later today. The first 40 are imported now; the rest can be imported from 1:00 tomorrow. | pause-circle `pending` | Import 40 images |
+| The same, some saved today | Only 28 of these fit today. Your account takes 50 new items a day, and 12 are saved already. Imports stop at 40 of them, so the last 10 are kept for everything else you save later today. The first 28 are imported now; the rest can be imported from 1:00 tomorrow. | pause-circle `pending` | Import 28 images |
 | 0 < fits < U, the item limit named | Only 20 of these fit. Your library holds up to 500 items and has 480. The first 20 are imported now. To import the rest, delete items you don't need. | info `muted` | Import 20 images |
-| Fits = 0, the daily limit | None of these fit today. Your account takes 50 new items a day, and they're all saved already. Choose these again from 01:00 tomorrow. | pause-circle `pending`, text `label` `foreground` | No Import button. "Choose again" is the only action, as for "None usable" |
-| Fits = 0, the import cap: the cap ≤ saved < the day (USE-189) | None of these fit today. Your account takes 50 new items a day, and 43 are saved already. Imports stop at 40 of them, so the 7 left are kept for everything else you save later today. Choose these again from 01:00 tomorrow. | pause-circle `pending`, text `label` `foreground` | the same |
+| Fits = 0, the daily limit | None of these fit today. Your account takes 50 new items a day, and they're all saved already. Choose these again from 1:00 tomorrow. | pause-circle `pending`, text `label` `foreground` | No Import button. "Choose again" is the only action, as for "None usable" |
+| Fits = 0, the import cap: the cap ≤ saved < the day (USE-189) | None of these fit today. Your account takes 50 new items a day, and 43 are saved already. Imports stop at 40 of them, so the 7 left are kept for everything else you save later today. Choose these again from 1:00 tomorrow. | pause-circle `pending`, text `label` `foreground` | the same |
 | Fits = 0, the item limit | None of these fit. Your library has reached its limit of 500 items. Delete items you don't need, then choose these again. | info, `label` `foreground` | the same |
 | Fits = 0, the space for images is full | None of these fit. Your space for images is full: 25 MB. Delete images you don't need, then choose these again. | info, `label` `foreground` | the same |
 | Space left < the images to import × `TYPICAL_IMPORT_BYTES` | Your space for images has 3.2 MB of 25 MB left, which may not hold all of these. If it fills, the import stops and says so. | info `muted` | unchanged |
@@ -5775,19 +5879,19 @@ The refusal means "this file would pass the limit", not "you are at 25 MB". So t
 
 | Cause | Status line | Heading | Paragraph | Announced |
 | -- | -- | -- | -- | -- |
-| `daily_limit`, planned or part-way | pause-circle, **Done for today**, `pending` | 38 of 400 imported | Today's limit of 50 new items is reached. The other 362 can be imported from 01:00 tomorrow: open Import and choose the same images. The ones already saved are skipped. | status: "Import done for today. 38 of 400 imported." |
-| `import_cap`, planned or part-way (USE-189) | pause-circle, **Done for today**, `pending` | 40 of 400 imported | Imports stop at 40 of the day's 50 new items, so the last 10 are kept for everything else you save later today. The other 360 can be imported from 01:00 tomorrow: open Import and choose the same images. The ones already saved are skipped. | status: "Import done for today. 40 of 400 imported." |
+| `daily_limit`, planned or part-way | pause-circle, **Done for today**, `pending` | 38 of 400 imported | Today's limit of 50 new items is reached. The other 362 can be imported from 1:00 tomorrow: open Import and choose the same images. The ones already saved are skipped. | status: "Import done for today. 38 of 400 imported." |
+| `import_cap`, planned or part-way (USE-189) | pause-circle, **Done for today**, `pending` | 40 of 400 imported | Imports stop at 40 of the day's 50 new items, so the last 10 are kept for everything else you save later today. The other 360 can be imported from 1:00 tomorrow: open Import and choose the same images. The ones already saved are skipped. | status: "Import done for today. 40 of 400 imported." |
 | `item_limit` | stop icon, **Stopped**, `foreground` | 20 of 400 imported | Your library has reached its limit of 500 items, so the other 380 weren't imported. To import them, delete items you don't need, then open Import and choose the same images. The ones already saved are skipped. | alert: "Import stopped. 20 of 400 imported. Your library is full." |
 | `storage_full` | stop icon, **Stopped**, `foreground` | 120 of 400 imported | There isn't enough space left for images, so the other 280 weren't imported. To import them, delete images you don't need, then open Import and choose the same images. The ones already saved are skipped. | alert: "Import stopped. 120 of 400 imported. No space left for images." |
-| `slow_down` for the day | pause-circle, **Done for today**, `pending` | 143 of 400 imported | Tuckaway has had too many requests from your account today, so the other 257 weren't imported. They can be imported from 01:00 tomorrow: open Import and choose the same images. The ones already saved are skipped. | status: "Import done for today. 143 of 400 imported." |
+| `slow_down` for the day | pause-circle, **Done for today**, `pending` | 143 of 400 imported | Tuckaway has had too many requests from your account today, so the other 257 weren't imported. They can be imported from 1:00 tomorrow: open Import and choose the same images. The ones already saved are skipped. | status: "Import done for today. 143 of 400 imported." |
 
 * Focus goes to the `h1`.
 * When nothing was saved, the USE-91 rule applies. The heading is "Nothing was imported", and the paragraph names "the 400 images" instead of "the other 400", and leaves out "The ones already saved are skipped."
 * With one left: "The other 1 can be imported…" and "the other 1 wasn't imported. To import it, …". "Choose the same images" stays plural (USE-88).
 * "Your last import didn't finish", "Continue your last import" and Settings' "Your last import didn't finish: 38 of 400 saved." are unchanged. They already carry the import on.
-* **`import_cap` (USE-189).** A part-way refusal by the cap comes when another tab's or device's import, or other saves, used the cap first. With nothing saved: "Nothing was imported", and "Imports stop at 40 of the day's 50 new items, so the last 10 are kept for everything else you save later today. The 400 images can be imported from 01:00 tomorrow: open Import and choose the same images." When a number is missing, or the refusal's cap isn't the one planned with, the first sentence is "Imports leave room in the day for everything else you save." The library guard applies: without it the first sentence ends at "…of the day's 50 new items." When the day itself is full, the `daily_limit` row shows, unchanged.
+* **`import_cap` (USE-189).** A part-way refusal by the cap comes when another tab's or device's import, or other saves, used the cap first. With nothing saved: "Nothing was imported", and "Imports stop at 40 of the day's 50 new items, so the last 10 are kept for everything else you save later today. The 400 images can be imported from 1:00 tomorrow: open Import and choose the same images." When a number is missing, or the refusal's cap isn't the one planned with, the first sentence is "Imports leave room in the day for everything else you save." The library guard applies: without it the first sentence ends at "…of the day's 50 new items." When the day itself is full, the `daily_limit` row shows, unchanged.
 
-**Every image imported, and imports done for today (USE-189).** When the images to import were exactly what imports had left today (U = cap left, and less than the saves left today, when the import started), every one was saved, and the library still has room after it, Finished "All saved" keeps its status line (check-circle, **Done**), its heading ("40 screenshots imported") and its announcement ("Import finished. 40 of 40 imported."), and gains a paragraph 12px below the heading, `body-sm` `muted`: "Imports are done for today: they stop at 40 of the day's 50 new items, so the last 10 are kept for everything else you save later today. You can import more from 01:00 tomorrow." "Import more" isn't offered, because nothing more fits today; primary **Go to your items** is the one button, and drops the device's record, as now. The page works this out from what it planned when the import started, kept with the batch in memory only; when it can't tell, or that time has passed, Finished is as before. With failures, Finished is unchanged and "Try 9 again" stays; if the cap is reached meanwhile, the retry ends in the `import_cap` row above. The library guard applies.
+**Every image imported, and imports done for today (USE-189).** When the images to import were exactly what imports had left today (U = cap left, and less than the saves left today, when the import started), every one was saved, and the library still has room after it, Finished "All saved" keeps its status line (check-circle, **Done**), its heading ("40 screenshots imported") and its announcement ("Import finished. 40 of 40 imported."), and gains a paragraph 12px below the heading, `body-sm` `muted`: "Imports are done for today: they stop at 40 of the day's 50 new items, so the last 10 are kept for everything else you save later today. You can import more from 1:00 tomorrow." "Import more" isn't offered, because nothing more fits today; primary **Go to your items** is the one button, and drops the device's record, as now. The page works this out from what it planned when the import started, kept with the batch in memory only; when it can't tell, or that time has passed, Finished is as before. With failures, Finished is unchanged and "Try 9 again" stays; if the cap is reached meanwhile, the retry ends in the `import_cap` row above. The library guard applies.
 
 ### 5. Whole-app AI ceiling: reading paused for everyone
 
@@ -5802,19 +5906,19 @@ The ranking becomes **off, credit, app, user, app_imports, imports**. Neither ne
 
 | | Line 1 | What it tells the person |
 | -- | -- | -- |
-| user (today) | Reading is paused until 01:00 tomorrow at the latest | Their own use and their own limit, with amounts |
-| **app** | Reading is paused for everyone until 01:00 tomorrow at the latest | A limit everyone shares. No amounts. Their own limit is not the cause |
+| user (today) | Reading is paused until 1:00 tomorrow at the latest | Their own use and their own limit, with amounts |
+| **app** | Reading is paused for everyone until 1:00 tomorrow at the latest | A limit everyone shares. No amounts. Their own limit is not the cause |
 | credit (owner's words, unchanged) | Reading is paused: this Tuckaway's AI credit has run out. | No time. It lifts only when someone adds credit |
 
 **`"app"`.** The notice layout of USE-38: a 20px pause-circle in `pending`, line 1 in `label` `pending`, line 2 in `meta` `muted`.
 
 | Place | Line 1 | Line 2 |
 | -- | -- | -- |
-| Home, under the search box | Reading is paused for everyone until 01:00 tomorrow at the latest | Everyone using this Tuckaway shares one daily AI limit, and it has been reached. The pause can end sooner if that limit is raised. What you save is kept and read after that, with nothing for you to do. |
+| Home, under the search box | Reading is paused for everyone until 1:00 tomorrow at the latest | Everyone using this Tuckaway shares one daily AI limit, and it has been reached. The pause can end sooner if that limit is raised. What you save is kept and read after that, with nothing for you to do. |
 | Item page, pending item: it replaces the paragraph "The summary and tags will show here…". 8px below the status line, and "Check now" stays below it | the same | Everyone using this Tuckaway shares one daily AI limit, and it has been reached. The pause can end sooner if that limit is raised. This item is read after that, with nothing for you to do. |
 | Settings, in the Limits section (section 6) | the same | the same as home |
 | Import, the Reading block | the same | Everyone using this Tuckaway shares one daily AI limit, and it has been reached. The pause can end sooner if that limit is raised. The 292 waiting are read after that by themselves, which may take about 2 days. You can close this screen. |
-| Import, the Start note | 292 imported images are waiting. Reading is paused for everyone until 01:00 tomorrow at the latest. | |
+| Import, the Start note | 292 imported images are waiting. Reading is paused for everyone until 1:00 tomorrow at the latest. | |
 
 **On home** the notice shows whether or not anything is waiting, as the credit notice does, because search also turns to keywords. It is not shown while loading, in the empty state, in the error state or in the out-of-date state. The same rule applies in Settings.
 
@@ -5822,7 +5926,7 @@ The ranking becomes **off, credit, app, user, app_imports, imports**. Neither ne
 * For one image: "The 1 waiting is read after that by itself, which may take about a day." and "1 imported image is waiting. Reading is paused for everyone…".
 * When there is no estimate, ", which may take about 2 days" is left out.
 
-**What the server renders first.** Line 1 stops at "Reading is paused for everyone". The browser adds " until 01:00 tomorrow at the latest".
+**What the server renders first.** Line 1 stops at "Reading is paused for everyone". The browser adds " until 1:00 tomorrow at the latest".
 
 **Spinners and search.** Every pending row and the import row show the still clock. Search answers by keyword, with no sign that it did.
 
@@ -5830,13 +5934,13 @@ The ranking becomes **off, credit, app, user, app_imports, imports**. Neither ne
 
 | Place | Line 1 | Line 2 |
 | -- | -- | -- |
-| Home | Reading imported images is paused for everyone until 01:00 tomorrow at the latest | When this Tuckaway's shared daily AI limit is nearly reached, imported images wait so that what everyone saves is still read. The pause can end sooner if that limit is raised. They're read after that, with nothing for you to do. |
+| Home | Reading imported images is paused for everyone until 1:00 tomorrow at the latest | When this Tuckaway's shared daily AI limit is nearly reached, imported images wait so that what everyone saves is still read. The pause can end sooner if that limit is raised. They're read after that, with nothing for you to do. |
 | Import, the Reading block | the same | The first sentence and the second as on home, then: The 292 waiting are read after that by themselves, which may take about 2 days. You can close this screen. |
-| Import, the Start note | 292 imported images are waiting. Reading them is paused for everyone until 01:00 tomorrow at the latest. | |
+| Import, the Start note | 292 imported images are waiting. Reading them is paused for everyone until 1:00 tomorrow at the latest. | |
 
 **Assistive tech.**
 * The notices are not live regions. They are read in page order: on home after the search box, and on the item page after the status line.
-* The import page announces once a visit, through its status region: "Reading paused for everyone until 01:00 tomorrow at the latest." (for `app_imports`: "Reading imported images paused for everyone until 01:00 tomorrow at the latest.").
+* The import page announces once a visit, through its status region: "Reading paused for everyone until 1:00 tomorrow at the latest." (for `app_imports`: "Reading imported images paused for everyone until 1:00 tomorrow at the latest.").
 
 **The item page for the other pauses.** The item page uses the same slot for `user`, `credit` and `off`. It takes home's words, with the last sentence changed for the item:
 * user: "… This item is read after that, with nothing for you to do."
@@ -5857,7 +5961,7 @@ The `app` case is required by USE-100. If the others are left out, those pauses 
 | Row | New items today · 12 of 50 | `items_today`, `items_per_day` |
 | Row | Space for images · 3.2 MB of 25 MB | `files_bytes`, `files_bytes_max` |
 | At or over a limit, the value | Full: 500 of 500 · Reached: 50 of 50 · Full: 25.0 MB of 25 MB | The same numbers. A word, not a colour |
-| Line 1, `meta` `muted`, 12px below the rows | New items today counts everything saved, imported or added with a token, including items deleted since. The count starts again at 01:00 tomorrow. | `resets_at`. The server renders it up to "since." |
+| Line 1, `meta` `muted`, 12px below the rows | New items today counts everything saved, imported or added with a token, including items deleted since. The count starts again at 1:00 tomorrow. | `resets_at`. The server renders it up to "since." |
 | Line 2, 8px below | Space for images counts images still uploading or not yet saved. Links and notes don't use it. Deleting an image frees its space at once. | |
 | The reading notice, 16px below | Section 5, for `off`, `credit`, `app` and `user` (not the import kinds) | `ai_budget_for_me` |
 | Couldn't load | Couldn't load your limits. Check your connection and try again. Then an outlined "Try again" | |
@@ -5879,17 +5983,17 @@ The `app` case is required by USE-100. If the others are left out, those pauses 
 **The words for one minute and for the day.**
 
 * **Minute:** "Too many requests at once. Wait a minute, then try again."
-* **Day:** "You've reached today's limit for {searching | loading items | loading images | exporting | images}. It works again from 01:00 tomorrow." ("loading images" and "images" since USE-130: the image limit, under the item page's picture and in an export stopped while it downloads images.)
+* **Day:** "You've reached today's limit for {searching | loading items | loading images | exporting | images}. It works again from 1:00 tomorrow." ("loading images" and "images" since USE-130: the image limit, under the item page's picture and in an export stopped while it downloads images.)
 
 | Kind | Place | One minute | For the day |
 | -- | -- | -- | -- |
-| Search | The error block | Heading **Too many searches**. Paragraph "Wait a minute, then try again." "Try again" and "Clear search" as today. Announced: "Too many searches" | Heading **Too many searches today**. Paragraph "Search works again from 01:00 tomorrow." "Clear search" only. Announced: "Too many searches today" |
+| Search | The error block | Heading **Too many searches**. Paragraph "Wait a minute, then try again." "Try again" and "Clear search" as today. Announced: "Too many searches" | Heading **Too many searches today**. Paragraph "Search works again from 1:00 tomorrow." "Clear search" only. Announced: "Too many searches today" |
 | Item data | Home's "Show more", "Check now" and "Show all". Home shown again (USE-154) is counted too, and says nothing: it stays as it was left | The minute sentence, in that place's existing slot and style, with its button. "Check now" gets the line under the button | The day sentence with "loading items". No button |
 | Images (USE-130) | The picture's "Try again" on the item page | The minute sentence under the picture, with "Try again" | The day sentence with "loading images". No button. A thumbnail on home or in search shows its placeholder |
-| Export | Counting | "Couldn't count what you've saved. Too many requests at once. Wait a minute, then try again." and "Try again" | "Couldn't count what you've saved. You've reached today's limit for exporting. It works again from 01:00 tomorrow." No button |
-| Export | Building | It waits by itself. A note under the counts (clock icon `muted`): "Too many requests at once. The export carries on by itself in a minute." Status, once: "Export waiting a minute." | Status pause-circle, "Stopped", `pending`. Heading **Export stopped for today**. Paragraph "Parts 1 and 2 are saved. You've reached today's limit for exporting. Start the export again from 01:00 tomorrow; it begins from part 1." (when the image limit stopped a download, USE-130: "…today's limit for images…") (nothing saved: "Nothing was saved. You've reached today's limit for exporting. Start the export again from 01:00 tomorrow.") Primary "Done". Alert: "Export stopped. Parts 1 and 2 are saved." (nothing saved: "Export stopped. Nothing was saved.") Focus goes to the `h1` |
-| Capture | Add sheet | "Couldn't save: too many requests at once. Wait a minute, then try again." (the error slot as today) | "Couldn't save: too many requests from your account today. You can save again from 01:00 tomorrow." (pause-circle `pending`) |
-| Capture | Share page | It stays in "Saving" and waits by itself. Paragraph: "Too many requests at once. This saves by itself in a minute." Status, once: "Waiting a minute, then saving." | Status pause-circle, "Not saved", `pending`. Heading "This wasn't saved". Paragraph "Tuckaway has had too many requests from your account today. Share it again from 01:00 tomorrow." Outlined "Go to your items" only |
+| Export | Counting | "Couldn't count what you've saved. Too many requests at once. Wait a minute, then try again." and "Try again" | "Couldn't count what you've saved. You've reached today's limit for exporting. It works again from 1:00 tomorrow." No button |
+| Export | Building | It waits by itself. A note under the counts (clock icon `muted`): "Too many requests at once. The export carries on by itself in a minute." Status, once: "Export waiting a minute." | Status pause-circle, "Stopped", `pending`. Heading **Export stopped for today**. Paragraph "Parts 1 and 2 are saved. You've reached today's limit for exporting. Start the export again from 1:00 tomorrow; it begins from part 1." (when the image limit stopped a download, USE-130: "…today's limit for images…") (nothing saved: "Nothing was saved. You've reached today's limit for exporting. Start the export again from 1:00 tomorrow.") Primary "Done". Alert: "Export stopped. Parts 1 and 2 are saved." (nothing saved: "Export stopped. Nothing was saved.") Focus goes to the `h1` |
+| Capture | Add sheet | "Couldn't save: too many requests at once. Wait a minute, then try again." (the error slot as today) | "Couldn't save: too many requests from your account today. You can save again from 1:00 tomorrow." (pause-circle `pending`) |
+| Capture | Share page | It stays in "Saving" and waits by itself. Paragraph: "Too many requests at once. This saves by itself in a minute." Status, once: "Waiting a minute, then saving." | Status pause-circle, "Not saved", `pending`. Heading "This wasn't saved". Paragraph "Tuckaway has had too many requests from your account today. Share it again from 1:00 tomorrow." Outlined "Go to your items" only |
 | Capture | Import | It waits by itself. A note under the counts (clock icon `muted`): "Too many requests at once. The import carries on by itself in a minute." Status, once: "Import waiting a minute." | Section 4, the end states |
 | All | Token reply | Too many requests. Try again after the number of seconds in Retry-After. | The same |
 
@@ -6943,9 +7047,9 @@ Built to the sections above, with the words word for word. Where the build settl
 - At 200% text size: fields, buttons and rows grow taller and thumbnails keep their size. "Try again" drops below the text when the row is narrower than 320px. Buttons never clip their label, and a field never clips the height of its text.
 - Screen readers: each row reads kind, title, status, then time; a failed row reads its site, when it was saved, then its status, as a not-analyzed row does (USE-207). The countdown button announces only when it becomes available. Errors are announced when they appear.
 - Deleting an account asks for a new code from the person's email, says what goes and when before it asks, offers the export first, and says in every failure that nothing was deleted (USE-105).
-- The disabled "Send a new code" label uses `muted`, not a lighter grey.
+- The waiting "Send a new code" label uses `muted`, not a lighter grey.
 - A field in error still shows focus: the `danger` border stays and the `accent` outline is added.
-- A button that shows a busy label, such as "Loading…" or "Checking…", keeps keyboard focus while busy and after. It is marked `aria-disabled`, never `disabled`.
+- A button that shows a busy label, such as "Loading…" or "Checking…", is a **Busy button** ([Components](#components)). It is marked `aria-disabled`, never `disabled`, from the press until the answer. Focus and a screen reader stay on it through the wait, and a second press sends nothing. After the answer, focus goes where the screen's design says.
 - A link that leaves the app says so in its name: where it goes and that it opens a new tab.
 - A first screen that says what is sent to an AI provider says it before the ways to save, and is built without storing whether it was seen.
 - A box that records agreement is never ticked for the person, and its links are outside its label.

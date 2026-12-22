@@ -8,6 +8,7 @@ import { CODE_SENT_MESSAGE, INVALID_EMAIL_MESSAGE, REQUEST_FAILED_MESSAGE, REQUE
 import { AGREE_LABEL, CLOSED_HEADING, CLOSED_PARAGRAPH, FULL_HEADING, fullParagraph, MUST_AGREE_MESSAGE, PRIVACY_LINE, SIGN_UP_CODE_MESSAGE, SIGN_UP_SPAM_LINE } from "@/lib/auth/sign-up-state";
 
 import { installFakeTurnstile } from "../../../../tests/fake-turnstile";
+import { wholeText } from "../../../../tests/whole-text";
 
 import { CreateAccountForm } from "./create-account-form";
 
@@ -98,7 +99,7 @@ describe("the create-account step, Send code", () => {
     const user = draw();
     await user.type(emailField(), "not an address");
     await user.click(screen.getByRole("button", { name: "Send code" }));
-    expect(await screen.findByText(INVALID_EMAIL_MESSAGE)).toBeTruthy();
+    expect(await screen.findByText(wholeText(INVALID_EMAIL_MESSAGE))).toBeTruthy();
     expect(screen.getByText(MUST_AGREE_MESSAGE)).toBeTruthy();
     expect(document.activeElement).toBe(emailField());
     expect(auth.startSignUp).not.toHaveBeenCalled();
@@ -310,7 +311,7 @@ describe("the create-account step, the security check", () => {
     await waitFor(() => expect(fake.renders).toBe(1));
     fake.fail();
     await fillAndSend(user);
-    const line = await screen.findByText(CHECK_UNAVAILABLE_MESSAGE);
+    const line = await screen.findByText(wholeText(CHECK_UNAVAILABLE_MESSAGE));
     expect(line.parentElement?.className).toContain("text-danger");
     expect((auth.startSignUp.mock.calls[0][1] as FormData).get("bot_token")).toBe("");
     expect(emailField().hasAttribute("aria-invalid")).toBe(false);

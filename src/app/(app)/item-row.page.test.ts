@@ -1,5 +1,6 @@
 import { act, render, screen } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
+import { renderToString } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { itemPath, noteDeleted, noteOpened, resetOpened } from "@/lib/items/opened";
@@ -128,6 +129,22 @@ describe("a thumbnail that failed before the page's script ran", () => {
     expect(pictures()).toHaveLength(0);
     // The placeholder's image icon is there instead.
     expect(document.querySelector("main li svg")).not.toBeNull();
+  });
+
+  // USE-148: until the script runs, nothing above can remove a failed
+  // picture, so the page the server draws carries the cover in CSS alone: an
+  // `::after` layer in `sunken` over the whole picture, which Chromium draws
+  // only for a picture that failed (checked there by the designer, and by QA
+  // on the built app; the simulated page draws no CSS).
+  it("is drawn by the server with the CSS cover that hides a failed picture before the script runs", () => {
+    const page = new DOMParser().parseFromString(renderToString(createElement(SaveProvider, null, home([PICTURE]))), "text/html");
+    const picture = page.querySelector("main li img");
+    expect(picture?.getAttribute("src")).toBe(ROUTE);
+    const classes = picture?.getAttribute("class")?.split(" ");
+    // The picture fills the thumbnail's box, and the layer fills the picture.
+    expect(classes).toEqual(expect.arrayContaining(["absolute", "inset-0", "size-full", "after:absolute", "after:inset-0", "after:bg-sunken"]));
+    // The kind icon is under it, for when the script removes the picture.
+    expect(picture?.parentElement?.querySelector("svg")).not.toBeNull();
   });
 
   it.each([

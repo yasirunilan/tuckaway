@@ -31,8 +31,10 @@ import { resolveSpecifier, staticString, toPosix } from "./service-client-import
 //     `export = x`, `export import x = require(…)`) is refused as a
 //     re-export, and any other use (assigned, a property's value, an
 //     argument, returned, a namespace's member not called) as passing it on;
-//   * under src/ outside src/lib/crypto/, `import()` or `require()` of a name
-//     the rule cannot resolve, which could be the module.
+//   * anywhere under src/, src/lib/crypto/ included (USE-160), `import()` or
+//     `require()` of a name the rule cannot resolve, which could be the
+//     module: inside src/lib/crypto/ it would load the reader unseen, and hand
+//     it out as a function that loads whatever it is given.
 //
 // The names may be written in the reader and its own test, in the owner's
 // script that makes the key and its test, in scripts/check-live.mjs, which
@@ -125,7 +127,7 @@ const rule = {
     const fileDirectory = path.dirname(context.filename);
     const insideCrypto = file.startsWith(CRYPTO_DIRECTORY);
     const namesChecked = !file.startsWith(TESTS_DIRECTORY) && !NAME_FILES.has(file);
-    const computedChecked = file.startsWith("src/") && !insideCrypto;
+    const computedChecked = file.startsWith("src/");
     const reported = new Set();
 
     function name(node, value) {

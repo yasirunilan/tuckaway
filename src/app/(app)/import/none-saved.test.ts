@@ -20,8 +20,9 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh() {}, push() {} 
 const ALICE = "11111111-1111-4111-8111-111111111111";
 const IMPORT = "22222222-2222-4222-8222-222222222222";
 const text = (element: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(element).replaceAll("&#x27;", "'");
-// 6 Dec at midday UTC: "6 Dec" in any time zone a test machine is likely in.
-const DEC_6 = Date.parse("2026-12-06T12:00:00Z");
+// Midday on 6 Dec in the machine's own zone. The import page writes the day in
+// the browser's zone, so this is "6 Dec" in every zone (USE-231).
+const DEC_6 = new Date(2026, 11, 6, 12).getTime();
 
 const counts = (over: Partial<Counts>): Counts => ({ total: 0, saved: 0, left: 0, failed: 0, retryable: 0, ...over });
 /** A batch of `total` with `saved` saved and `failed` failed; the rest are left. */

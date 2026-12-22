@@ -7,9 +7,9 @@ import { toListItem, unreadableListItem, type ItemSource } from "@/lib/items/sum
 import { ItemRow, SectionLabel } from "./item-row";
 
 // A row is a link to its item's page, in the home list and in search results
-// alike. It must not be prefetched: a prefetch would read the item and sign
-// its picture link before the row is pressed (docs/ARCHITECTURE.md, "Item
-// page"; USE-21 plan section 7). Static markup does not show whether a link
+// alike. It must not be prefetched: a prefetch would read the item before
+// the row is pressed (docs/ARCHITECTURE.md, "Item page"; USE-21 plan
+// section 7). Static markup does not show whether a link
 // prefetches, so the link component is replaced here and its props recorded.
 
 const links = vi.hoisted(() => [] as { href: unknown; prefetch: unknown }[]);

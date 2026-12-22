@@ -5,10 +5,13 @@ import { flushSync } from "react-dom";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 
+import type { BudgetStatus } from "@/lib/budget/status";
 import type { ItemDetail } from "@/lib/items/detail";
+import { PENDING_PARAGRAPH } from "@/lib/items/detail-view";
 import { resetOpened, seenFor } from "@/lib/items/opened";
 import { allowanceTime } from "@/lib/limits/data-budget-words";
 
+import { focusWhenGone } from "../../../../../tests/focus-when-gone";
 import { SaveProvider } from "../../save-provider";
 import { ItemScreen } from "./item-view";
 
@@ -55,6 +58,8 @@ function detail(change: Partial<ItemDetail> = {}): ItemDetail {
 }
 
 const reply = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+/** Turned away for the day (USE-116). */
+const dayLimit = () => Response.json({ error: "slow_down", message: "m", retryAfter: 40_000 }, { status: 429, headers: { "retry-after": "40000" } });
 
 /** A fetch whose answers the test gives, one request at a time. */
 function heldFetch() {
@@ -71,6 +76,13 @@ function heldFetch() {
         next(response);
         await vi.advanceTimersByTimeAsync(SHOWN_MS);
       });
+    },
+    /** The same outside `act`, for `focusWhenGone`. */
+    release(response: Response) {
+      const next = answers.shift();
+      if (!next) throw new Error("no request is open");
+      next(response);
+      vi.advanceTimersByTime(SHOWN_MS);
     },
   };
 }
@@ -90,6 +102,13 @@ function expectBusy(button: HTMLElement, words: string) {
   expect(button.getAttribute("aria-disabled")).toBe("true");
   expect(button.hasAttribute("disabled")).toBe(false);
   expect(button.textContent).toContain(words);
+}
+
+/** The picture's own alert region, under its box. */
+function pictureLine() {
+  const line = screen.getByRole("heading", { name: "Image" }).closest("section")?.querySelector<HTMLElement>('[role="alert"]');
+  if (!line) throw new Error("no picture line");
+  return line;
 }
 
 beforeEach(() => {
@@ -145,6 +164,15 @@ describe('"Check now" on a pending item', () => {
     expect(button.isConnected).toBe(false);
     expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
     expect(status.textContent).toBe("Ready");
+  });
+
+  it("turned away for the day: Check now is gone, and focus is on the day's line from the task that took it away", async () => {
+    const { network, button } = await pressCheckNow();
+    const focused = await focusWhenGone(button, () => network.release(dayLimit()));
+    expect(button.isConnected).toBe(false);
+    const line = screen.getByText(/^You've reached today's limit for loading items\. It works again from /).closest("p");
+    expect(focused).toBe(line);
+    expect(document.activeElement).toBe(line);
   });
 
   it("failed: Check now is gone, and focus is on Try again", async () => {
@@ -266,21 +294,22 @@ describe('"Show all" on text with more to load', () => {
   });
 
   // USE-116: turned away for the day, the button goes, and focus goes to the line that says why.
-  it("moves focus to the day's line when too many requests take the button away", async () => {
+  it("moves focus to the day's line in the task that takes the button away, when too many requests do", async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     const network = heldFetch();
     draw(detail({ kind: "link", status: "ready", url: "https://example.com/", text: { start: START, more: true } }));
     const button = screen.getByRole("button", { name: "Show all of the text from the page" });
     button.focus();
     await user.keyboard("{Enter}");
-    await network.answer(Response.json({ error: "slow_down", message: "m", retryAfter: 40_000 }, { status: 429, headers: { "retry-after": "40000" } }));
+    const focused = await focusWhenGone(button, () => network.release(dayLimit()));
     expect(button.isConnected).toBe(false);
     const line = screen.getByText(/^You've reached today's limit for loading items\. It works again from /);
+    expect(focused).toBe(line.closest("p"));
     expect(document.activeElement).toBe(line.closest("p"));
     expect(line.closest("p")?.getAttribute("tabindex")).toBe("-1");
   });
 
-  it("moves focus to the day's line when the picture's Try again is taken away (fix round 2)", async () => {
+  it("moves focus to the day's line in the task that takes the picture's Try again away (fix round 2)", async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     const network = heldFetch();
     // The simulated page loads no picture, so it has failed before the page's
@@ -290,9 +319,10 @@ describe('"Show all" on text with more to load', () => {
     const again = screen.getByRole("button", { name: "Try again to show the image" });
     again.focus();
     await user.keyboard("{Enter}");
-    await network.answer(Response.json({ error: "slow_down", message: "m", retryAfter: 40_000 }, { status: 429, headers: { "retry-after": "40000" } }));
+    const focused = await focusWhenGone(again, () => network.release(dayLimit()));
     expect(again.isConnected).toBe(false);
     const line = screen.getByText(/^You've reached today's limit for loading images\. It works again from /).closest("p");
+    expect(focused).toBe(line);
     expect(document.activeElement).toBe(line);
   });
 
@@ -326,6 +356,8 @@ describe('"Show all" on text with more to load', () => {
     expect(screen.getByText("You've been signed out. Sign in again to continue.")).toBeTruthy();
     // Nothing was offered before, so nothing is offered now.
     expect(screen.queryByRole("button", { name: "Try again to show the image" })).toBeNull();
+    // The page asked by itself, so focus stays where it was (USE-148).
+    expect(document.activeElement).toBe(document.body);
   });
 
   // Fix round 1: the button stays in place while the page asks, marked busy,
@@ -351,7 +383,6 @@ describe('"Show all" on text with more to load', () => {
       ["a minute's refusal", () => Response.json({ error: "slow_down", message: "m", retryAfter: 30 }, { status: 429, headers: { "retry-after": "30" } }), "Too many requests at once. Wait a minute, then try again."],
       ["not found", () => Response.json({ error: "not_found", message: "There is nothing at this address." }, { status: 404 }), "Couldn't show this image."],
       ["a server error", () => new Response("down", { status: 500 }), "Couldn't show this image."],
-      ["signed out", () => Response.json({ error: "unauthorized", message: "Sign in first." }, { status: 401 }), "You've been signed out. Sign in again to continue."],
     ])("keeps it on the button after %s", async (_what, answer, words) => {
       const { button, network } = await pressTryAgain();
       await network.answer(answer());
@@ -361,7 +392,19 @@ describe('"Show all" on text with more to load', () => {
       expect(screen.getByText(words)).toBeTruthy();
     });
 
-    it("moves it to View full size when the picture now loads, which the press's own answer brought", async () => {
+    // USE-148: no press can work until the person signs in, so the button
+    // goes, and its focus moves to the link that replaces it. Until then the
+    // button stayed beside the signed-out line, with focus on it.
+    it("takes the button away after signed out, with only Sign in again, which has focus", async () => {
+      const { button, network } = await pressTryAgain();
+      await network.answer(Response.json({ error: "unauthorized", message: "Sign in first." }, { status: 401 }));
+      expect(button.isConnected).toBe(false);
+      expect(screen.queryByRole("button", { name: "Try again to show the image" })).toBeNull();
+      expect(pictureLine().textContent).toBe("You've been signed out. Sign in again to continue.Sign in again");
+      expect(document.activeElement).toBe(screen.getByRole("link", { name: "Sign in again" }));
+    });
+
+    it("moves it to View full size when the picture now loads, which the press's own answer brought, in the task that takes the button away", async () => {
       const { button, network } = await pressTryAgain();
       await network.answer(new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), { status: 200, headers: { "content-type": "image/png" } }));
       const picture = document.querySelector("img");
@@ -369,11 +412,123 @@ describe('"Show all" on text with more to load', () => {
       // Until the picture is drawn the button stays, busy, with focus.
       expect(document.activeElement).toBe(button);
       expect(button.getAttribute("aria-disabled")).toBe("true");
-      await act(async () => void picture!.dispatchEvent(new Event("load")));
+      const focused = await focusWhenGone(button, () => void picture!.dispatchEvent(new Event("load")));
       expect(button.isConnected).toBe(false);
-      expect(document.activeElement).toBe(screen.getByRole("button", { name: "View full size" }));
+      const view = screen.getByRole("button", { name: "View full size" });
+      expect(focused).toBe(view);
+      expect(document.activeElement).toBe(view);
       // Two requests in all: the check by itself and the press. The picture was not fetched a third time.
       expect(network.stub).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  // USE-148: while the page asks, the line's words go but its space stays, so
+  // "Try again" doesn't jump up under the finger. The simulated page has no
+  // layout, so what is checked is that the line is kept, hidden and unread,
+  // in its place; that nothing moves is checked in Chrome.
+  describe("the picture's line while its Try again is answered", () => {
+    const MINUTE = () => Response.json({ error: "slow_down", message: "m", retryAfter: 30 }, { status: 429, headers: { "retry-after": "30" } });
+    const DOWN = () => new Response("down", { status: 500 });
+    const PNG = () => new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), { status: 200, headers: { "content-type": "image/png" } });
+
+    async function failThenPress(...answers: (() => Response)[]) {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const network = heldFetch();
+      draw(detail({ kind: "image", status: "ready", image: { url: `/api/items/${ID}/image` } }));
+      // The check made by itself fails, and offers Try again.
+      await network.answer(DOWN());
+      const button = screen.getByRole("button", { name: "Try again to show the image" });
+      button.focus();
+      for (const answer of answers) {
+        await user.keyboard("{Enter}");
+        await network.answer(answer());
+      }
+      return { user, network, button };
+    }
+
+    /** The line kept in place while the page asks: there, but neither shown nor read. */
+    function expectKept(words: string) {
+      const line = pictureLine();
+      expect(line.children).toHaveLength(1);
+      const kept = line.firstElementChild as HTMLElement;
+      expect(kept.getAttribute("aria-hidden")).toBe("true");
+      expect(kept.classList.contains("invisible")).toBe(true);
+      expect(kept.textContent).toBe(words);
+    }
+
+    it("keeps the line's space, with nothing shown or read in it, while the button stays busy with focus", async () => {
+      const { user, button } = await failThenPress();
+      const line = pictureLine();
+      const before = screen.getByText("Couldn't show this image.").closest("p");
+      await user.keyboard("{Enter}");
+      expectBusy(button, "Try again");
+      // The same region, not emptied, so `empty:hidden` leaves it, and its margin, in place.
+      expect(pictureLine()).toBe(line);
+      expectKept("Couldn't show this image.");
+      // The line that was shown is gone: what is kept is a copy that is not read.
+      expect(before?.isConnected).toBe(false);
+      // Still right above the button.
+      expect(line.nextElementSibling).toBe(button);
+    });
+
+    it("puts the answer in afresh, so it is announced even when its words are the same", async () => {
+      const { user, network, button } = await failThenPress();
+      const before = screen.getByText("Couldn't show this image.").closest("p");
+      // What a screen reader would be given: additions to the region outside what is hidden from it.
+      const added: string[] = [];
+      const take = (changes: MutationRecord[]) => {
+        for (const change of changes) for (const node of change.addedNodes) if (!(node as Element).closest?.('[aria-hidden="true"]')) added.push(node.textContent ?? "");
+      };
+      const watch = new MutationObserver(take);
+      watch.observe(pictureLine(), { childList: true, subtree: true });
+      await user.keyboard("{Enter}");
+      await network.answer(DOWN());
+      take(watch.takeRecords());
+      watch.disconnect();
+      const after = screen.getByText("Couldn't show this image.").closest("p");
+      expect(after).not.toBe(before);
+      expect(added).toEqual(["Couldn't show this image."]);
+      // The kept copy is gone, so the words are there once, and focus stays on the button.
+      expect(pictureLine().children).toHaveLength(1);
+      expect(pictureLine().querySelector(".invisible")).toBeNull();
+      expect(document.activeElement).toBe(button);
+    });
+
+    // The minute's line can be longer than "Couldn't show this image.", so the
+    // line kept is the one pressed under, even once the answer has cleared the limit.
+    it("keeps the minute's line when that was the line pressed under, until the picture that came back is drawn", async () => {
+      const { user, network } = await failThenPress(MINUTE);
+      await user.keyboard("{Enter}");
+      expectKept("Too many requests at once. Wait a minute, then try again.");
+      await network.answer(PNG());
+      expectKept("Too many requests at once. Wait a minute, then try again.");
+      await act(async () => void document.querySelector("img")!.dispatchEvent(new Event("load")));
+      expect(pictureLine().children).toHaveLength(0);
+    });
+
+    it("puts a different answer in the kept line's place", async () => {
+      const { user, network } = await failThenPress(MINUTE);
+      await user.keyboard("{Enter}");
+      await network.answer(DOWN());
+      expect(pictureLine().textContent).toBe("Couldn't show this image.");
+    });
+
+    it("keeps the space until a picture that came back is drawn, then View full size takes focus", async () => {
+      const { user, network, button } = await failThenPress();
+      await user.keyboard("{Enter}");
+      await network.answer(PNG());
+      // The picture is still being drawn: the space is still kept, and the button still busy.
+      expectKept("Couldn't show this image.");
+      expectBusy(button, "Try again");
+      await act(async () => void document.querySelector("img")!.dispatchEvent(new Event("load")));
+      expect(pictureLine().children).toHaveLength(0);
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "View full size" }));
+    });
+
+    it("keeps no space for the check the page makes by itself: nothing was shown before it", async () => {
+      heldFetch();
+      draw(detail({ kind: "image", status: "ready", image: { url: `/api/items/${ID}/image` } }));
+      expect(pictureLine().children).toHaveLength(0);
     });
   });
 
@@ -1512,7 +1667,7 @@ describe("an image while the image allowance is reached", () => {
       expect(icon?.getAttribute("class")).toContain("scale-[1.2]");
     });
 
-    it("takes the pressed Try again's place, with focus on the line", async () => {
+    it("takes the pressed Try again's place, with focus on the line from the task that takes the button away", async () => {
       const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
       const network = heldFetch();
       drawWith(image());
@@ -1521,9 +1676,10 @@ describe("an image while the image allowance is reached", () => {
       const again = screen.getByRole("button", { name: "Try again to show the image" });
       again.focus();
       await user.keyboard("{Enter}");
-      await network.answer(overAllowance());
+      const focused = await focusWhenGone(again, () => network.release(overAllowance()));
       expect(again.isConnected).toBe(false);
       const line = screen.getByText(/^Your image allowance for this month is reached\. This image loads again from /).closest("p");
+      expect(focused).toBe(line);
       expect(document.activeElement).toBe(line);
       expect(line?.getAttribute("tabindex")).toBe("-1");
     });
@@ -1632,5 +1788,50 @@ describe("an image while the image allowance is reached", () => {
       await network.answer(reply({ result: "queued", owner: OWNER }));
       expect(status.textContent).toBe("Reading this note…");
     });
+  });
+});
+
+// USE-126 (design review of PR #116, finding 2): no paid call holds back an
+// item saved "Don't analyze", so under any AI pause its page says nothing of
+// a pause and its clock keeps turning. The whole app's pause is the only one
+// the item page shows (USE-100); "user" and "credit" are here too, so a
+// notice for them later can't reach these items either.
+describe('a waiting item saved "Don\'t analyze" while an AI pause holds (USE-126)', () => {
+  const RESUMES = "2026-12-21T00:00:00.000Z";
+  const PAUSES: [BudgetStatus["paused"], BudgetStatus][] = [
+    ["app", { spentUsd: 0.02, ceilingUsd: 0.1, paused: "app", resumesAt: RESUMES }],
+    ["user", { spentUsd: 0.1, ceilingUsd: 0.1, paused: "user", resumesAt: RESUMES }],
+    ["credit", { spentUsd: 0, ceilingUsd: 0.1, paused: "credit", resumesAt: null }],
+  ];
+  const ITEMS = [
+    detail({ kind: "note", status: "pending", skipAi: true }),
+    detail({ kind: "link", status: "pending", skipAi: true, url: "https://example.com/", note: null }),
+    detail({ kind: "image", status: "pending", skipAi: true, note: null }),
+  ].map((item) => [item.kind, item] as const);
+
+  function drawWith(item: ItemDetail, budget: BudgetStatus) {
+    render(createElement(SaveProvider, null, createElement(ItemScreen, { owner: OWNER, initial: item, budget, serverNow: Date.now() })));
+  }
+
+  beforeEach(() => {
+    vi.setSystemTime(Date.parse("2026-12-20T10:00:00Z"));
+  });
+
+  describe.each(PAUSES)("under the %s pause", (_pause, budget) => {
+    it.each(ITEMS)("%s: no pause notice, the usual paragraph, and the clock turning", (_kind, item) => {
+      drawWith(item, budget);
+      expect(document.body.textContent).not.toMatch(/paused/i);
+      expect(screen.getByText(PENDING_PARAGRAPH)).toBeTruthy();
+      expect(document.querySelector(".animate-spin")).not.toBeNull();
+      expect(screen.getByRole("button", { name: "Check now" })).toBeTruthy();
+    });
+  });
+
+  it("while the same item, to be analyzed, shows the whole app's pause with the clock still", () => {
+    drawWith(detail({ kind: "note", status: "pending", skipAi: false }), PAUSES[0][1]);
+    // In the browser the line goes on to say until when.
+    expect(screen.getByText(/^Reading is paused for everyone/)).toBeTruthy();
+    expect(screen.queryByText(PENDING_PARAGRAPH)).toBeNull();
+    expect(document.querySelector(".animate-spin")).toBeNull();
   });
 });
