@@ -41,6 +41,7 @@ describe("the rule that picks the tests run far from UTC", () => {
     ["an ISO date", 'day: "2026-12-06",'],
     ["milliseconds since 1970", "now: 1800446400000,"],
     ["milliseconds since 1970, with separators", "now: 1_800_446_400_000,"],
+    ["milliseconds since 1970, after 2033", "now: 2208988800000,"],
   ])("picks code that uses %s", (_what, code) => {
     expect(DATE_CODE.test(code)).toBe(true);
   });

@@ -34,7 +34,7 @@ export const DATE_CODE = new RegExp(
     String.raw`\btoLocale\w*`,
     String.raw`\b(?:${TIME_HELPERS.join("|")})\(`,
     String.raw`\b\d{4}-\d\d-\d\d(?:T\d\d:\d\d|\b)`,
-    String.raw`\b1(?:_?\d){12}\b`,
+    String.raw`\b[1-9](?:_?\d){12}\b`,
   ].join("|"),
 );
 
