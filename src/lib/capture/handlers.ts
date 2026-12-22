@@ -155,9 +155,9 @@ type Checked<T> = { ok: true; ctx: CaptureContext; input: T } | { ok: false; res
  * The checks both endpoints start with, in order: who, from where, for which
  * account, and how many (USE-116). Over the account's capture limits, nothing
  * is read, stored or saved. A session's request marked as the import's is
- * counted against the import's part of the minute (USE-194), and its refusal
- * is logged as `import_slow_down`, so the log tells the import's own waits
- * from an account at its limit.
+ * counted against the import's part of the minute (USE-194). Its refusal is
+ * logged as `import_slow_down`, whatever turned it away: the import's part,
+ * the whole minute or the day.
  */
 async function checkCaller(request: Request, deps: CaptureDeps): Promise<Checked<null>> {
   const ctx = await deps.authenticate(request);
