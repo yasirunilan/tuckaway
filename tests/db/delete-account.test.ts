@@ -1269,21 +1269,17 @@ describe("the sign-in log and Google sign-ins in progress, cleared after the acc
   }
 
   /**
-   * Stand-in steps of the sign-in service, on `other` as supabase_auth_admin:
-   * `first` runs in a transaction held open, and must answer `held`; a
-   * deletion starts on `sql`, and once it waits for that transaction, `then`
-   * runs and commits. Resolves with the steps' answer and the deletion's,
-   * each an error code when it failed.
+   * Stand-in steps of the sign-in service, on `other`: `first` runs in a
+   * transaction held open, and must answer `held`; a deletion starts on
+   * `sql`, and once it waits for that transaction, `then` runs and commits.
+   * Resolves with the steps' answer and the deletion's, each an error code
+   * when it failed. They run as `postgres`, not as the service's role: the
+   * local stack's `postgres` is no superuser and may not switch to
+   * supabase_auth_admin (42501). The row locks are the same, and no trigger
+   * these steps fire looks at the role.
    */
   async function standIn(a: LogAccount, steps: { first: Step; held: string; then: Step }, control?: Control): Promise<[string, string]> {
-    const service = await holdSteps(
-      other,
-      async (tx) => {
-        await tx`set local role supabase_auth_admin`;
-        return steps.first(tx);
-      },
-      steps.then,
-    );
+    const service = await holdSteps(other, steps.first, steps.then);
     try {
       expect(service.first).toBe(steps.held);
       const deleting = await startDeletion(a.id, control);
