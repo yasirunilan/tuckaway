@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { createClient } from "@supabase/supabase-js";
 import type { TestProject } from "vitest/node";
 
+import { waitForOwnSignInEmail } from "./own-sign-in-email";
 import { startRun } from "./stack-lock";
 
 export type LocalSupabase = { url: string; anonKey: string; serviceRoleKey: string; dbUrl: string; mailUrl: string };
@@ -53,6 +54,10 @@ export default async function setup(project: TestProject) {
     mailUrl: env.MAILPIT_URL,
   });
   await keepBucketFolder(env.API_URL, env.SERVICE_ROLE_KEY);
+  // No test starts until the stack sends Tuckaway's own sign-in email: in a
+  // stack's first seconds it can send the sign-in service's default, which
+  // carries no code (USE-229). Stops the run if it never does.
+  await waitForOwnSignInEmail({ url: env.API_URL, anonKey: env.ANON_KEY, serviceRoleKey: env.SERVICE_ROLE_KEY, dbUrl: env.DB_URL, mailUrl: env.MAILPIT_URL });
   // The run's folder, where one test file leaves word for the run's later files.
   return startRun(project);
 }
@@ -60,13 +65,18 @@ export default async function setup(project: TestProject) {
 /**
  * Make sure the items bucket holds one object that no test deletes (USE-68).
  * The local Storage service keeps files in folders, and after each delete it
- * removes every folder above the file that is left empty, up to its root, as
- * a recursive removal. So when the last object of the bucket goes, the
- * bucket's folder goes with it, and so does a folder that another request
- * made in it meanwhile: two test runs that share a stack could fail each
- * other's uploads with "No such file or directory". This object keeps the
- * bucket's folder from ever being empty. It sits outside every account's
- * folder, where only the service role reaches it, and stays on the stack.
+ * removes every folder above the file that is left empty, up to its root.
+ * Its version of 7 December did so as a recursive removal. So when the last
+ * object of the bucket went, the bucket's folder went with it, and so did a
+ * folder that another request made in it meanwhile: two test runs that share
+ * a stack could fail each other's uploads with "No such file or directory".
+ * This object keeps the bucket's folder from ever being empty. The version in
+ * Supabase CLI 3.7.0 removes each folder with a plain rmdir, which refuses a
+ * folder that holds anything, and puts an upload's staged file in its folder
+ * before anything else. So it no longer loses an upload this way (USE-244),
+ * and the object stays for a version that brings the old removal back. It
+ * sits outside every account's folder, where only the service role reaches
+ * it, and stays on the stack.
  */
 async function keepBucketFolder(url: string, serviceRoleKey: string): Promise<void> {
   const admin = createClient(url, serviceRoleKey, { auth: { persistSession: false, autoRefreshToken: false } });

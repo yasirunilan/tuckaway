@@ -38,6 +38,8 @@ const UNUSABLE_IMAGE = "That file can't be saved as an image. Choose a different
 const MAX_NOTE_LENGTH = 10_000;
 
 const SAVE_BUTTON = `items-center gap-2 rounded-control bg-accent font-medium text-on-accent hover:bg-accent-hover active:bg-accent-hover ${FOCUS}`;
+/** A busy button keeps focus: it is marked aria-disabled, never disabled. */
+const BUSY = "aria-disabled:bg-disabled aria-disabled:text-muted";
 /** The two Save buttons on the page, the floating one and the top bar's: one of them is shown at any width. */
 const saveButtons = new Set<HTMLElement>();
 function saveButton(element: HTMLElement | null) {
@@ -45,6 +47,30 @@ function saveButton(element: HTMLElement | null) {
   saveButtons.add(element);
   return () => {
     saveButtons.delete(element);
+  };
+}
+
+/**
+ * Set on the root while the floating Save button is drawn. Below 768px the
+ * page then keeps room for the button at the bottom, so a control that takes
+ * focus is scrolled clear of it (USE-184; see globals.css). Set by the
+ * button's ref: React lets go of it while the router keeps home hidden, and
+ * there is no button while the tab is out of date, so no room is kept then.
+ */
+const FLOATING_SAVE = "data-floating-save";
+// Counted, so that one button's clean-up never takes the room from another's.
+let floatingSaves = 0;
+
+function floatingSaveButton(element: HTMLElement | null) {
+  const forget = saveButton(element);
+  if (!element) return forget;
+  const root = element.ownerDocument.documentElement;
+  floatingSaves += 1;
+  root.setAttribute(FLOATING_SAVE, "");
+  return () => {
+    forget?.();
+    floatingSaves -= 1;
+    if (floatingSaves === 0) root.removeAttribute(FLOATING_SAVE);
   };
 }
 
@@ -214,7 +240,7 @@ export function AddControl() {
       {sheet.stale ? null : (
         <button
           type="button"
-          ref={saveButton}
+          ref={floatingSaveButton}
           onClick={() => dispatch({ type: "open" })}
           className={`fixed right-4 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-10 inline-flex min-h-14 px-5 text-body md:hidden ${SAVE_BUTTON}`}
         >
@@ -285,7 +311,21 @@ function AddForm({ initial, setting, error, busy, onSubmit, onDraft, onClose }: 
   const [imageError, setImageError] = useState<string | null>(null);
   const [reading, setReading] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
+  const chooseButton = useRef<HTMLButtonElement>(null);
+  const removeButton = useRef<HTMLButtonElement>(null);
+  // The image button that takes focus when the other one goes, set only if
+  // focus was on the one that goes: focus moved on meanwhile stays where it
+  // is (USE-240). Moved in a layout effect, so in the same task as the change
+  // that removes the old button, before anything is painted.
+  const focusNext = useRef<"remove" | "choose" | null>(null);
   const { previews } = useSave();
+
+  useLayoutEffect(() => {
+    const next = focusNext.current;
+    focusNext.current = null;
+    if (next === "remove") removeButton.current?.focus();
+    if (next === "choose") chooseButton.current?.focus();
+  }, [image]);
 
   const typed = classifyText(text);
   // A limit (USE-102, USE-101) is not an error in `danger`: it has its own icon and the server's numbers.
@@ -325,12 +365,14 @@ function AddForm({ initial, setting, error, busy, onSubmit, onDraft, onClose }: 
     }
     const previewUrl = URL.createObjectURL(shrunk.blob);
     previews.track(previewUrl);
+    if (chooseButton.current !== null && document.activeElement === chooseButton.current) focusNext.current = "remove";
     setImage({ ...shrunk, previewUrl });
     setAttemptId(null);
   }
 
   function removeImage() {
     if (image) previews.release(image.previewUrl);
+    if (removeButton.current !== null && document.activeElement === removeButton.current) focusNext.current = "choose";
     setImage(null);
     setAttemptId(null);
   }
@@ -381,7 +423,15 @@ function AddForm({ initial, setting, error, busy, onSubmit, onDraft, onClose }: 
               <p className="text-body-sm">1 image chosen</p>
               <p className="text-meta text-muted">Made smaller and location removed before upload.</p>
             </div>
-            <Button variant="text" onClick={removeImage} disabled={busy}>
+            <Button
+              ref={removeButton}
+              variant="text"
+              onClick={() => {
+                if (!busy) removeImage();
+              }}
+              aria-disabled={busy || undefined}
+              className="aria-disabled:text-muted"
+            >
               Remove
             </Button>
           </div>
@@ -401,7 +451,16 @@ function AddForm({ initial, setting, error, busy, onSubmit, onDraft, onClose }: 
                 void choose(file);
               }}
             />
-            <Button variant="outlined" onClick={() => picker.current?.click()} disabled={busy || reading}>
+            {/* Only marked, never disabled, while the sheet saves or a chosen image is made smaller, so it keeps focus. */}
+            <Button
+              ref={chooseButton}
+              variant="outlined"
+              onClick={() => {
+                if (!busy && !reading) picker.current?.click();
+              }}
+              aria-disabled={busy || reading || undefined}
+              className="aria-disabled:text-muted"
+            >
               Choose an image
             </Button>
           </>
@@ -421,7 +480,7 @@ function AddForm({ initial, setting, error, busy, onSubmit, onDraft, onClose }: 
             setSkipAiChoice(checked);
             setAttemptId(null);
           }}
-          disabled={busy}
+          locked={busy}
         />
       </div>
 
@@ -452,7 +511,15 @@ function AddForm({ initial, setting, error, busy, onSubmit, onDraft, onClose }: 
         ) : null}
       </div>
 
-      <Button type="submit" variant="primary" disabled={busy || reading || (typed.kind === "empty" && !image)} className="mt-4">
+      {/* Saving, it is only marked busy, so it keeps focus; `submit` ignores every press meanwhile. Disabled
+          only for a reason that isn't a wait for the save: nothing to save, or a chosen image still being read. */}
+      <Button
+        type="submit"
+        variant="primary"
+        disabled={reading || (typed.kind === "empty" && !image)}
+        aria-disabled={busy || undefined}
+        className={`mt-4 ${BUSY}`}
+      >
         {busy ? "Saving…" : "Save"}
       </Button>
     </form>

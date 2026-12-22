@@ -1,6 +1,8 @@
 import postgres from "postgres";
 import { afterAll, describe, expect, inject, it } from "vitest";
 
+import { EXPECTED_TRIGGERS } from "@/lib/worker/backup/triggers";
+
 // These tests read the database catalog, so they also cover tables added later.
 const sql = postgres(inject("supabase").dbUrl, { max: 1, onnotice: () => {} });
 
@@ -653,6 +655,43 @@ describe("the rest of the schema", () => {
     ]);
   });
 
+  // USE-237 (decision 206): a session's renewal takes the account's row
+  // first, without waiting, or it would wait for a deletion while it holds
+  // its session, which the deletion's cascade then waits for
+  // (tests/db/delete-account.test.ts).
+  it("has exactly the reviewed trigger on the sign-in service's refresh tokens, for the service only, taking a key share on the account without waiting", async () => {
+    const triggers = await sql`
+      select t.tgname as name, t.tgenabled::text as enabled, p.oid::regprocedure::text as function, pg_get_triggerdef(t.oid) as definition
+      from pg_trigger t join pg_proc p on p.oid = t.tgfoid
+      where t.tgrelid = 'auth.refresh_tokens'::regclass and not t.tgisinternal order by 1`;
+    expect(triggers.map((row) => ({ ...row }))).toEqual([
+      {
+        name: "refresh_takes_account_first",
+        enabled: "O",
+        function: "private.refresh_takes_account_first()",
+        definition:
+          "CREATE TRIGGER refresh_takes_account_first BEFORE UPDATE OF revoked ON auth.refresh_tokens FOR EACH ROW EXECUTE FUNCTION private.refresh_takes_account_first()",
+      },
+    ]);
+
+    const [row] = await sql`select prosrc as body, prosecdef as definer, proconfig::text[] as config from pg_proc where oid = 'private.refresh_takes_account_first()'::regprocedure`;
+    expect({ definer: row.definer, config: row.config }).toEqual({ definer: false, config: ['search_path=""'] });
+    const body = (row.body as string).replace(/--[^\n]*/g, "");
+    expect(body).toMatch(/\bif\s+coalesce\(old\.revoked,\s*false\)\s+or\s+not\s+coalesce\(new\.revoked,\s*false\)\s+then\s+return\s+new;\s+end\s+if;/);
+    expect(body).toMatch(/\bfrom\s+auth\.users\s+u\s+where\s+u\.id\s*=\s*new\.user_id::uuid\s+for\s+key\s+share\s+nowait\s*;/);
+    expect(body.match(/\bfor\s+(key\s+share|share|no\s+key\s+update|update)\b/g)).toEqual(["for key share"]);
+
+    const runners = await sql`
+      select r.rolname as role, has_function_privilege(r.rolname, 'private.refresh_takes_account_first()', 'execute') as allowed
+      from pg_roles r where r.rolname in ('anon', 'authenticated', 'service_role', 'supabase_auth_admin') order by 1`;
+    expect(runners.map((runner) => ({ ...runner }))).toEqual([
+      { role: "anon", allowed: false },
+      { role: "authenticated", allowed: false },
+      { role: "service_role", allowed: false },
+      { role: "supabase_auth_admin", allowed: true },
+    ]);
+  });
+
   // USE-49: the app code must follow the email code within 15 minutes, an
   // account has one authenticator, and removing it through the sign-in
   // service needs a code from the last 5 minutes (tests/db/second-step.test.ts).
@@ -685,6 +724,58 @@ describe("the rest of the schema", () => {
       order by 1, 2`;
     for (const row of runners) expect(row.allowed, `${row.name} ${row.rolname}`).toBe(row.rolname === "supabase_auth_admin");
     expect(runners).toHaveLength(16);
+  });
+
+  // USE-246 (decision 217): the backup run's list of the app's triggers on
+  // Supabase's own tables, which it reads back at every run, can't fall
+  // behind the migrations. Ours there call a function in one of our own
+  // schemas, whichever it is; Supabase's own call functions in `auth` or
+  // `storage`. Read as the check reads them, with an empty search path.
+  const appTriggersOnSupabaseTables = async (tx: postgres.TransactionSql) => {
+    await tx`set local search_path = ''`;
+    return tx`
+      select n.nspname as schema, c.relname as table, t.tgname as name, pg_catalog.pg_get_triggerdef(t.oid) as definition, t.tgenabled::text as enabled
+        from pg_catalog.pg_trigger t
+        join pg_catalog.pg_class c on c.oid = t.tgrelid
+        join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+        join pg_catalog.pg_proc p on p.oid = t.tgfoid
+        join pg_catalog.pg_namespace fn on fn.oid = p.pronamespace
+       where n.nspname in ('auth', 'storage') and fn.nspname not in ('auth', 'storage') and not t.tgisinternal`;
+  };
+
+  it("has exactly the backup run's list of triggers on the sign-in service's and storage's tables, each on", async () => {
+    const rows = await sql.begin(appTriggersOnSupabaseTables);
+    type Listed = { schema: string; table: string; name: string; definition: string };
+    const sorted = (triggers: readonly Listed[]) =>
+      triggers.map(({ schema, table, name, definition }) => ({ schema, table, name, definition })).sort((x, y) => (`${x.schema}.${x.table}.${x.name}` < `${y.schema}.${y.table}.${y.name}` ? -1 : 1));
+    expect(sorted(rows as unknown as Listed[])).toEqual(sorted(EXPECTED_TRIGGERS));
+    expect(rows.filter((row) => row.enabled !== "O").map((row) => row.name)).toEqual([]);
+  });
+
+  // USE-246, QA on #217: the list check once read only triggers whose
+  // function is in `private` or `public`, so one whose function is in `guard`
+  // or `backup` could be added without the list, or the backup run, knowing.
+  // Made in one transaction that is rolled back.
+  it("finds a trigger of ours on those tables whichever of our schemas its function is in", async () => {
+    const ROLLBACK = new Error("roll back");
+    const listed = await sql
+      .begin(async (tx) => {
+        await tx`create function guard.catalog_probe() returns trigger language plpgsql as $$ begin return new; end $$`;
+        await tx`create function backup.catalog_probe() returns trigger language plpgsql as $$ begin return new; end $$`;
+        await tx`create trigger catalog_probe before insert on auth.mfa_challenges for each row execute function guard.catalog_probe()`;
+        await tx`create trigger catalog_probe before insert on storage.s3_multipart_uploads for each row execute function backup.catalog_probe()`;
+        const rows = await appTriggersOnSupabaseTables(tx);
+        throw Object.assign(ROLLBACK, { names: rows.map((row) => `${row.schema}.${row.table}.${row.name}`) });
+      })
+      .catch((error) => {
+        if (error !== ROLLBACK) throw error;
+        return (error as Error & { names: string[] }).names;
+      });
+    expect(listed).toContain("auth.mfa_challenges.catalog_probe");
+    expect(listed).toContain("storage.s3_multipart_uploads.catalog_probe");
+    expect(listed).toHaveLength(EXPECTED_TRIGGERS.length + 2);
+    const [{ left }] = await sql`select count(*)::int as left from pg_catalog.pg_proc where proname = 'catalog_probe'`;
+    expect(left).toBe(0);
   });
 
   // USE-110: the review account can't have a capture token, however one is

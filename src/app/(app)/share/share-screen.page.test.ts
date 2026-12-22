@@ -146,7 +146,10 @@ describe("the share page's saved image while the image allowance is reached", ()
   // The time comes with the save's reply, in the browser's own clock style: a browser in en-GB.
   defaultLocale("en-GB");
 
-  const LINE = /^Your image allowance for this month is reached, so this image is read after .+ on 24 December\.$/;
+  // 00:00 UTC on 24 December, which the browser writes in its own zone, here
+  // the machine's: the 24th in UTC and east of it, the 23rd west of it (USE-231).
+  const WAITS_UNTIL = "2026-12-24T00:00:00.000Z";
+  const LINE = new RegExp(`^Your image allowance for this month is reached, so this image is read after .+ on ${new Date(WAITS_UNTIL).getDate()} December\\.$`);
   const saved = async (result: ShareSaveResult) => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     await drawn();
@@ -157,7 +160,7 @@ describe("the share page's saved image while the image allowance is reached", ()
   };
 
   it("says when it will be read, under the privacy line, and stops the row's spinner", async () => {
-    await saved({ outcome: "saved", skipAi: false, imageWaitsUntil: "2026-12-24T00:00:00.000Z" });
+    await saved({ outcome: "saved", skipAi: false, imageWaitsUntil: WAITS_UNTIL });
     const line = screen.getByText(LINE);
     const privacy = screen.getByText(/It will be sent to an AI provider/);
     expect(privacy.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -174,7 +177,7 @@ describe("the share page's saved image while the image allowance is reached", ()
   });
 
   it("says nothing for an image stored as not analyzed, whatever the reply says", async () => {
-    await saved({ outcome: "saved", skipAi: true, imageWaitsUntil: "2026-12-24T00:00:00.000Z" });
+    await saved({ outcome: "saved", skipAi: true, imageWaitsUntil: WAITS_UNTIL });
     expect(screen.queryByText(/image allowance/)).toBeNull();
   });
 });

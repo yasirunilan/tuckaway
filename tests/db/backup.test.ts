@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 
 import { ACCOUNT_TABLES, type CopyBlock, DumpError, EXCLUDED_TABLES, ITEM_TABLES, openBackupDatabase, type BackupDatabase } from "@/lib/worker/backup/dump";
 import { payloadText } from "@/lib/worker/backup/objects";
+import { EXPECTED_TRIGGERS, triggerAlarms, triggersField } from "@/lib/worker/backup/triggers";
 
 import { ACCOUNT_OBJECT_TABLES, brokenRule, ITEM_OBJECT_TABLES, loadRows, parsePayload } from "../../scripts/backup-restore.mjs";
 import { admin, anon, createUserWithData, deleteAccount, parkQueuedJobs, type TestUser } from "./helpers";
@@ -17,8 +18,9 @@ import { admin, anon, createUserWithData, deleteAccount, parkQueuedJobs, type Te
 // rows back as they were.
 //
 // Runs alone (tests/db/stack-alone.json): it adds to the cycle's one count,
-// lists every account on the stack, and gives the backup role a login while
-// it runs.
+// lists every account on the stack, gives the backup role a login while it
+// runs, and drops, changes and turns off real triggers on the sign-in
+// service's identities and storage's multipart uploads (USE-246).
 
 const local = inject("supabase");
 const sql = postgres(local.dbUrl, { max: 1, onnotice: () => {} });
@@ -854,5 +856,159 @@ describe("what the backup reads, in the egress estimate", () => {
       expect(error?.code).toBe(code);
     }
     expect(await counted()).toBe(before);
+  });
+});
+
+// ---------------------------------------------------------------------------
+
+// USE-246 (decision 217): each backup run reads back the app's triggers on
+// the sign-in service's and storage's tables, as the backup role, which has
+// no right on either schema. Each change below is made as the table's owner,
+// the service's own role, as an upgrade of the service would make it, and
+// put back in a `finally` from the definition read before it. A run that
+// crashes in between leaves its stack failing the list check in
+// tests/db/catalog.test.ts until the stack is reset.
+describe("the trigger check, as the backup role", () => {
+  const GOOGLE = "google_identity_allowed";
+  const MULTIPART = "items_no_multipart";
+  let reader: BackupDatabase | undefined;
+  /** A connection as one of Supabase's own roles, with the local stack's credentials: the database owner may not switch to them. */
+  const asRole = (username: string) => {
+    const url = new URL(local.dbUrl);
+    url.username = username;
+    return postgres(url.href, { max: 1, onnotice: () => {} });
+  };
+  // The sign-in service's own role, which owns auth.identities.
+  const authOwner = asRole("supabase_auth_admin");
+  // Storage's own role, which owns storage.s3_multipart_uploads.
+  const storageOwner = asRole("supabase_storage_admin");
+  const before = new Map<string, string>();
+
+  /** The field the run would report, from what the role reads now. */
+  const field = async () => triggersField(triggerAlarms(await reader!.triggers()));
+
+  beforeAll(async () => {
+    // Read as the check reads them, so every name in them is written in full.
+    const rows = await sql.begin(async (tx) => {
+      await tx`set local search_path = ''`;
+      return tx`
+        select t.tgname as name, pg_catalog.pg_get_triggerdef(t.oid) as definition from pg_catalog.pg_trigger t
+         where t.tgrelid in ('auth.identities'::regclass, 'storage.s3_multipart_uploads'::regclass) and t.tgname in (${GOOGLE}, ${MULTIPART})`;
+    });
+    for (const row of rows) before.set(row.name as string, row.definition as string);
+    await sql.unsafe(`alter role ${ROLE} login password '${password}'`);
+    reader = openBackupDatabase({ status: "ok", host, port, database, username: ROLE, password, ca: null });
+  });
+
+  afterAll(async () => {
+    await reader?.close();
+    await authOwner.end({ timeout: 5 });
+    await storageOwner.end({ timeout: 5 });
+    await sql.unsafe(`alter role ${ROLE} nologin password null`);
+  });
+
+  /** The Google trigger as it was read before: made again if it is gone, replaced if not, and on. */
+  async function putGoogleBack() {
+    await authOwner.unsafe(before.get(GOOGLE)!.replace(/^CREATE TRIGGER /, "CREATE OR REPLACE TRIGGER "));
+    await authOwner.unsafe(`alter table auth.identities enable trigger ${GOOGLE}`);
+  }
+
+  it("reports ok on a fresh stack, reading all eleven as listed, with no right on auth or storage", async () => {
+    for (const name of [GOOGLE, MULTIPART]) expect(before.get(name), name).toBe(EXPECTED_TRIGGERS.find((trigger) => trigger.name === name)!.definition);
+    const rows = await reader!.triggers();
+    // A positive case: the check reads the real rows, all eleven.
+    expect(rows.map((row) => `${row.schema}.${row.table}.${row.name}`).sort()).toEqual(EXPECTED_TRIGGERS.map((trigger) => `${trigger.schema}.${trigger.table}.${trigger.name}`).sort());
+    expect(triggersField(triggerAlarms(rows))).toBe("ok");
+    const [rights] = await sql`
+      select has_schema_privilege(${ROLE}, 'auth', 'usage') as auth, has_schema_privilege(${ROLE}, 'storage', 'usage') as storage,
+             has_table_privilege(${ROLE}, 'auth.identities', 'select') as identities, has_table_privilege(${ROLE}, 'storage.objects', 'select') as objects`;
+    expect({ ...rights }).toEqual({ auth: false, storage: false, identities: false, objects: false });
+  });
+
+  it("reports the Google trigger missing when it is dropped", async () => {
+    try {
+      await authOwner.unsafe(`drop trigger ${GOOGLE} on auth.identities`);
+      expect(await field()).toBe(`missing:${GOOGLE}`);
+    } finally {
+      await putGoogleBack();
+    }
+    expect(await field()).toBe("ok");
+  });
+
+  it("reports the Google trigger changed when it calls another function", async () => {
+    await sql.unsafe("create function private.use246_test_probe() returns trigger language plpgsql as $$ begin return new; end $$");
+    try {
+      await sql.unsafe("grant execute on function private.use246_test_probe() to supabase_auth_admin");
+      const other = before.get(GOOGLE)!.replace(/^CREATE TRIGGER /, "CREATE OR REPLACE TRIGGER ").replace(`private.${GOOGLE}()`, "private.use246_test_probe()");
+      expect(other).toContain("EXECUTE FUNCTION private.use246_test_probe()");
+      await authOwner.unsafe(other);
+      const rows = await reader!.triggers();
+      expect(rows.find((row) => row.name === GOOGLE)).toMatchObject({ enabled: "O", definition: expect.stringContaining("private.use246_test_probe()") });
+      expect(triggersField(triggerAlarms(rows))).toBe(`changed:${GOOGLE}`);
+    } finally {
+      await putGoogleBack();
+      await sql.unsafe("drop function if exists private.use246_test_probe()");
+    }
+    expect(await field()).toBe("ok");
+  });
+
+  it("reports the Google trigger changed when it is turned off, though its definition is the same", async () => {
+    try {
+      await authOwner.unsafe(`alter table auth.identities disable trigger ${GOOGLE}`);
+      const rows = await reader!.triggers();
+      expect(rows.find((row) => row.name === GOOGLE)).toMatchObject({ definition: before.get(GOOGLE), enabled: "D" });
+      expect(triggersField(triggerAlarms(rows))).toBe(`changed:${GOOGLE}`);
+    } finally {
+      await putGoogleBack();
+    }
+    expect(await field()).toBe("ok");
+  });
+
+  it("reports a storage trigger missing when it is dropped", async () => {
+    try {
+      await storageOwner.unsafe(`drop trigger ${MULTIPART} on storage.s3_multipart_uploads`);
+      expect(await field()).toBe(`missing:${MULTIPART}`);
+    } finally {
+      // Made again as its migration made it, by the database owner.
+      await sql.unsafe(before.get(MULTIPART)!.replace(/^CREATE TRIGGER /, "CREATE OR REPLACE TRIGGER "));
+    }
+    expect(await field()).toBe("ok");
+  });
+
+  it("leaves the run's one connection open when its own time runs out, so the backup goes on", async () => {
+    // Another session holds the items table, so an account read waits on the reader's one connection, and the check queues behind it.
+    const locker = postgres(local.dbUrl, { max: 1, onnotice: () => {} });
+    let release = () => {};
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    try {
+      let locked = () => {};
+      const isLocked = new Promise<void>((resolve) => {
+        locked = resolve;
+      });
+      const holding = locker.begin(async (tx) => {
+        await tx`lock table public.items in access exclusive mode`;
+        locked();
+        await released;
+      });
+      await isLocked;
+      const reading = reader!.readAccount(a!.id, (found) => ({ account: false, items: [...found.items.keys()] }));
+      await expect.poll(async () => (await sql`select count(*)::int as n from pg_stat_activity where usename = ${ROLE} and wait_event_type = 'Lock'`)[0].n).toBe(1);
+
+      const cutOff = await reader!.triggers(300).catch((error: unknown) => error);
+      expect(cutOff).toBeInstanceOf(DumpError);
+      expect((cutOff as DumpError).code).toBe("deadline");
+
+      release();
+      await holding;
+      // Had the cut-off ended the connection, this read would fail with it.
+      const read = await reading;
+      expect([...read.items.keys()].sort()).toEqual([a!.itemId, a!.imageItemId].sort());
+      expect(await field()).toBe("ok");
+    } finally {
+      release();
+      await locker.end({ timeout: 5 });
+    }
   });
 });
