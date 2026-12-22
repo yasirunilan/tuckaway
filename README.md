@@ -192,7 +192,7 @@ select tablename, policyname from pg_policies where permissive = 'RESTRICTIVE' o
 select user_id, factor_type, status, created_at from auth.mfa_factors; -- expect nothing before you turn the authenticator app on, and later only yours
 ```
 
-If the hosted project refuses any trigger, tell the team. Without `refuse_account_password` the length and the hook still close the gap, but the backstop is missing (threat 90). Another row, `reopen_code_window`, means the migration that removes it has not been applied yet: it does no harm, but run `pnpm exec supabase db push --remote` again. Without the three USE-49 triggers an intercepted email code gives unlimited time to guess the app code, and a complete session can add or remove an authenticator app through Supabase without a code (threats 152, 154 and 158). Without `google_identity_allowed`, do not turn the Google provider on: Supabase would link a Google identity on any address Google calls verified (threat 200). Without `sign_up_claim` (USE-106), do not open sign-ups: nothing would hold new accounts to the cap on accounts (decision 136).
+If the hosted project refuses any trigger, tell the team. Without `refuse_account_password` the length and the hook still close the gap, but the backstop is missing (threat 90). Another row, `reopen_code_window`, means the migration that removes it has not been applied yet: it does no harm, but run `pnpm exec supabase db push --remote` again. Without the three USE-49 triggers an intercepted email code gives unlimited time to guess the app code, and a complete session can add or remove an authenticator app through Supabase without a code (threats 152, 154 and 158). Without `google_identity_allowed`, do not turn the Google provider on: Supabase would link a Google identity on any address Google calls verified (threat 200). Without `sign_up_claim` (USE-106), do not open sign-ups: nothing would hold new accounts to the cap on accounts (decision 136). Once backups run, every backup run checks these eight triggers again, with storage's two, and reports any that goes missing or changes in its `"triggers"` field ("What a run reports", USE-246).
 
 The third check is the session check from `20261206230000_session_liveness.sql` (USE-48), which USE-49 extends: the database refuses a signed-in token whose session has ended, so "Sign out everywhere" takes effect on other devices at their next request instead of up to an hour later, and once you have an authenticator app it refuses a session that has given only the email code. If the setting is missing, the app still sends such a session to sign-in or to the app-code step, and the guard policies of the fourth check still refuse it on every table and in storage, but the database's functions answer it; tell the team (threats 124 and 158).
 
@@ -1297,7 +1297,7 @@ Do it on your own computer, in this order, after USE-47's migration is pushed (s
 
 #### What a run reports
 
-Each run writes one line to Vercel's logs, with counts and fixed codes only, such as `{"source":"worker","event":"backup_run","outcome":"ok","accounts":2,"departed":0,"left":0,"uploaded":5,"hidden":0,"strays":0,"repaired":0,"snapshot":true,"ms":3120}`. The route answers the same counts. The outcomes:
+Each run writes one line to Vercel's logs, with counts and fixed codes only, such as `{"source":"worker","event":"backup_run","outcome":"ok","triggers":"ok","accounts":2,"departed":0,"left":0,"uploaded":5,"hidden":0,"strays":0,"repaired":0,"snapshot":true,"ms":3120}`. The route answers the same counts. The outcomes:
 
 | Outcome | Meaning | Ping |
 |---|---|---|
@@ -1312,6 +1312,36 @@ Each run writes one line to Vercel's logs, with counts and fixed codes only, suc
 | `timeout` | The run stopped itself 270 seconds after the request, before Vercel's limit; the next run goes on from there | `/fail` |
 | `snapshot_too_large` | The snapshot would be larger than the restore tool takes (64 MiB stored, 256 MiB unzipped), so none was stored. Backups have outgrown this design: tell whoever maintains the code | `/fail` |
 | `tampered` | Someone else changed the bucket: a copy the app recorded was hidden, missing or replaced, which the run uploaded again, or something under `runs/` was uploaded or hidden that no run makes, which a restore refuses. Replace the writer key now (threat 247) | `/fail` |
+
+**The trigger check.** Every run that gets past the account list also checks the app's own triggers on the sign-in service's and storage's tables. These are protections that sit on Supabase's tables, where an upgrade of Supabase could remove them. The line and the route's answer report them in `"triggers"`, straight after the backup's `"outcome"`:
+
+- `ok`: every trigger is there, on, and as in the repository.
+- `missing:` and `changed:`, each followed by names, for example `"missing:one_authenticator;changed:google_identity_allowed"`. `missing` is a trigger that isn't there; `changed` is one turned off or no longer as in the repository.
+- `unreadable`: the run couldn't read them.
+
+The field never changes `"outcome"`: the backup goes on, and its result is its own. Any value but `ok` pings `/fail`. The ping's body, which Healthchecks' email shows, has two lines: `outcome=`, the backup's own result, then `triggers=`, the check's. So:
+
+- `outcome=ok` with `triggers=missing:…` means the backup worked and a protection is missing.
+- `outcome=store_error` with `triggers=ok` means the backup failed and the triggers are fine.
+
+A run that stops before the check (`not_configured`, `config_error`, or `db_error` reading the account list) has no `triggers`.
+
+**If `triggers` isn't `ok`**, report it the same day, with the names, privately as SECURITY.md says: the repository's Security tab, "Report a vulnerability". Don't put it in a public issue, because the names say which protection is down. Don't drop or create anything unless you're asked to. The table below says what each trigger protects, and what to do meanwhile. If you pushed a migration less than an hour before the run, run the backup once more after the deploy (health check 41's command). If its answer has `"triggers":"ok"`, it was that gap. If every trigger shows as `changed` at once, Supabase has probably upgraded Postgres; report it the same way.
+
+**While the backup check is down for a trigger**, Healthchecks sends no email for a backup that fails in that time. Read the backup's own result in Vercel's log after each run, until the trigger is fixed: the line starts with `{"source":"worker","event":"backup_run","outcome":`. The check's page in Healthchecks also lists each ping with its two lines. Once the trigger is back, the check comes up at the next run that writes a snapshot, within a day.
+
+| Trigger | What is open while it's missing | Meanwhile |
+|---|---|---|
+| `refuse_account_password` | A password or phone number written to an account directly | Nothing: the hook and the length rule still close the gap (threat 90) |
+| `sign_up_claim` | The cap on accounts, checked at a new account's first sign-in | Close sign-ups at once ("Closing at once, with no redeploy") |
+| `count_sign_in_email` | New accounts' share of the day's sign-in emails | Close sign-ups at once, as above |
+| `second_step_in_time` | The authenticator code must follow the email code within 15 minutes | Nothing to turn off; report it |
+| `one_authenticator` | One authenticator app per account | Nothing to turn off; report it |
+| `removal_needs_code` | Removing an authenticator app needs a code from the last 5 minutes | Nothing to turn off; report it |
+| `review_account_no_factor` | The review account can't have an authenticator app | Nothing to turn off; report it |
+| `google_identity_allowed` | A Google identity only for an address Google vouches for, on its own account | Turn Google sign-in off ("To turn it off again") |
+| `items_file_limit` | Each account's 25 MB of file space, for files a signed-in person uploads straight to storage with their own session, without the app; and the refusal of upload links and resumable uploads, whose unfinished parts no limit counts. So one account could fill the project's storage, and uploads would then fail for everyone | Nothing to turn off; report it. Until it's fixed, look at the project's storage use in Supabase's dashboard each day |
+| `items_no_multipart` | The second lock on multipart uploads into the items bucket, through storage's S3 protocol. `items_file_limit` still refuses them by the name storage gives each step; this one holds if storage renames them, and stops the parts from being stored before any limit counts them | Nothing to turn off; report it |
 
 #### Restoring from a backup
 
@@ -1740,7 +1770,7 @@ Do these after the first deployment and after any change to the settings. Use on
       -c "select count(*) from auth.users;"
     ```
     The first prints a number; the second fails with `permission denied for schema auth`. If the login fails with a certificate error, stop and report it on USE-47: don't turn the check off.
-41. **The first backup** (decisions 151 and 153). After the deployment with the settings, wait for the next scheduled time (01:20, 07:20, 13:20 or 19:20 UTC), or run one: `curl -s -X POST -H "authorization: Bearer <cron secret>" https://<app>/api/backup/run`, which can take up to 5 minutes. It answers `"outcome":"ok"` and `"snapshot":true`, and Vercel's Logs show the same in a `backup_run` line; a second call at once answers `already_done`. The Schedules tab shows `backup`, and Healthchecks shows a ping on the `backup` check. In the B2 web console, Browse Files shows `runs/` with one snapshot and `o/` with the objects; open one file under `o/`: its details show Object Lock `governance` until about 30 days from now. That proves the bucket's default lock applies to the run's uploads, which send no lock of their own. On the day this passes, and not before, the site changes to the version that says backups are running (see the start of "Backups (USE-47)"). If the first backup fails, the site waits.
+41. **The first backup** (decisions 151 and 153). After the deployment with the settings, wait for the next scheduled time (01:20, 07:20, 13:20 or 19:20 UTC), or run one: `curl -s -X POST -H "authorization: Bearer <cron secret>" https://<app>/api/backup/run`, which can take up to 5 minutes. It answers `"outcome":"ok"`, `"triggers":"ok"` and `"snapshot":true`, and Vercel's Logs show the same in a `backup_run` line; a second call at once answers `already_done`. The Schedules tab shows `backup`, and Healthchecks shows a ping on the `backup` check. In the B2 web console, Browse Files shows `runs/` with one snapshot and `o/` with the objects; open one file under `o/`: its details show Object Lock `governance` until about 30 days from now. That proves the bucket's default lock applies to the run's uploads, which send no lock of their own. On the day this passes, and not before, the site changes to the version that says backups are running (see the start of "Backups (USE-47)"). If the first backup fails, the site waits.
 42. **The restore drill, with the real backup** (decision 71, threat 142). Within a week of the first backup, and then every 3 months: on your computer, in a fresh checkout of the deployed commit with its own local stack (`pnpm db:start`, then `pnpm db:reset`), run step 3 of "Restoring from a backup" with the restore key, your age key and one of the main key's offline copies, with `--db postgresql://postgres:postgres@127.0.0.1:54322/postgres --api http://127.0.0.1:54321` and the local stack's service role key as `SUPABASE_SECRET_KEY`. It must print `Main-key check passed.` and `Result: complete.`, with the snapshot's counts. Record the date and the counts on USE-47, and alternate the main key's copy each time, so both are proven. Don't start the app on that stack with the live main key. Then `pnpm exec supabase stop --no-backup`, which deletes the local copy.
 
 <!-- Health check 43 is kept for work in progress elsewhere; this one is 44 so that the references to it hold. -->

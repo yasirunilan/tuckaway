@@ -1,6 +1,8 @@
 import postgres from "postgres";
 import { afterAll, describe, expect, inject, it } from "vitest";
 
+import { EXPECTED_TRIGGERS } from "@/lib/worker/backup/triggers";
+
 // These tests read the database catalog, so they also cover tables added later.
 const sql = postgres(inject("supabase").dbUrl, { max: 1, onnotice: () => {} });
 
@@ -615,6 +617,30 @@ describe("the rest of the schema", () => {
       order by 1, 2`;
     for (const row of runners) expect(row.allowed, `${row.name} ${row.rolname}`).toBe(row.rolname === "supabase_auth_admin");
     expect(runners).toHaveLength(16);
+  });
+
+  // USE-246 (decision 217): the backup run's list of the app's triggers on
+  // Supabase's own tables, which it reads back at every run, can't fall
+  // behind the migrations. Ours there call a function in our own schemas,
+  // whatever their names; Supabase's call functions in its own. Read as the
+  // check reads them, with an empty search path.
+  it("has exactly the backup run's list of triggers on the sign-in service's and storage's tables, each on", async () => {
+    const rows = await sql.begin(async (tx) => {
+      await tx`set local search_path = ''`;
+      return tx`
+        select n.nspname as schema, c.relname as table, t.tgname as name, pg_catalog.pg_get_triggerdef(t.oid) as definition, t.tgenabled::text as enabled
+          from pg_catalog.pg_trigger t
+          join pg_catalog.pg_class c on c.oid = t.tgrelid
+          join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+          join pg_catalog.pg_proc p on p.oid = t.tgfoid
+          join pg_catalog.pg_namespace fn on fn.oid = p.pronamespace
+         where n.nspname in ('auth', 'storage') and fn.nspname in ('private', 'public') and not t.tgisinternal`;
+    });
+    type Listed = { schema: string; table: string; name: string; definition: string };
+    const sorted = (triggers: readonly Listed[]) =>
+      triggers.map(({ schema, table, name, definition }) => ({ schema, table, name, definition })).sort((x, y) => (`${x.schema}.${x.table}.${x.name}` < `${y.schema}.${y.table}.${y.name}` ? -1 : 1));
+    expect(sorted(rows as unknown as Listed[])).toEqual(sorted(EXPECTED_TRIGGERS));
+    expect(rows.filter((row) => row.enabled !== "O").map((row) => row.name)).toEqual([]);
   });
 
   // USE-110: the review account can't have a capture token, however one is
