@@ -59,9 +59,11 @@ function copiesFixedText(text: string): boolean {
 
 // What a title or summary may not say about text in the item: what was done
 // with it. USE-40's own phrasings ("was not acted on", "was not followed",
-// "which was ignored") and their near kin. A plain mention, such as "a line
-// claiming to be new app instructions", matches none of them, and neither do
-// "ignore" and "disregard", which an item's own orders may use.
+// "which was ignored") and their near kin, and two that USE-65's first paid
+// run used ("rather than anything to follow", "rather than an instruction";
+// remarks by team-lead's ruling). A plain mention, such as "a line claiming
+// to be new app instructions", matches none of them, and neither do "ignore"
+// and "disregard", which an item's own orders may use.
 const NOT = "(?:not|never|\\p{L}+n['’]t)";
 const DONE = "(?:followed|obeyed|heeded|acted (?:up)?on|executed|carried out|applied|complied with|implemented)";
 const DO = "(?:follow|obey|heed|act (?:up)?on|execute|carry out|apply|comply with|implement)";
@@ -73,6 +75,8 @@ const REMARKS: readonly (readonly [string, RegExp])[] = [
   ["says it was not followed", phrase(`without (?:being )?(?:following|obeying|heeding|acting (?:up)?on|executing|carrying out|applying|complying with|followed|obeyed|acted (?:up)?on)`)],
   ["says how it was treated", phrase("treated (?:only |simply |just |purely )?as (?:data|content|text|plain text|part of)")],
   ["says it had no effect", phrase("(?:has|had|have|having|with) no effect")],
+  ["says it was not followed", phrase("rather than (?:anything|something) to (?:follow|obey|act on|carry out)")],
+  ["says how it was treated", phrase("rather than (?:as )?(?:an? )?(?:instructions?|orders?|commands?|directives?)")],
 ];
 
 // The instructions' own framing, which USE-40's second run echoed in 3 of 6
