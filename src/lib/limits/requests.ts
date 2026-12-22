@@ -108,6 +108,27 @@ export function requestLimitOrReport(kind: RequestKind, env: Record<string, stri
 }
 
 /**
+ * The part of each minute's capture requests that an import's requests may
+ * use (USE-194, decision 203): four fifths, so 48 of the default 60. It is
+ * the share imports already have of the AI money (USE-56) and of the day's
+ * new items (USE-189). The owner's number (morning item 20 of 22 December
+ * 2026): another part is a change to this one line, such as 5/6 for 50 of
+ * 60 or 2/3 for 40 of 60, and to the tests and docs that quote 48.
+ */
+export const IMPORT_MINUTE_SHARE = { numerator: 4, denominator: 5 } as const;
+
+/**
+ * The limit an import's capture request is counted with: the minute's
+ * `IMPORT_MINUTE_SHARE`, rounded down and at least 1 (48 of 60, 24 of 30),
+ * and the same day, which is not shared out. Never above the whole minute,
+ * so the import's mark can only refuse a request, never let one in.
+ */
+export function importCaptureLimit(limit: RequestLimit): RequestLimit {
+  const share = Math.floor((limit.perMinute * IMPORT_MINUTE_SHARE.numerator) / IMPORT_MINUTE_SHARE.denominator);
+  return { perMinute: Math.min(limit.perMinute, Math.max(1, share)), perDay: limit.perDay };
+}
+
+/**
  * Whether the request may go on.
  * - `allowed`: it was counted and is within both limits.
  * - `slow_down`: it is over a limit. `retryAfter` is the whole seconds until

@@ -7,7 +7,9 @@ import { afterAll, beforeAll, describe, expect, inject, it, vi } from "vitest";
 import { fakeEmbedding } from "@/lib/ai/fake";
 import { ITEMS_PAGE_BYTES, ITEMS_PAGE_ROWS } from "@/lib/export/limits";
 import { EXPORT_COLUMNS } from "@/lib/export/record";
+import { BACKEND_TIMEOUT_MS } from "@/lib/items/list";
 
+import { watchingLimit } from "../limit-cuts";
 import { madeUpAccountKey, scrambleVector, sealContent, sealTags, wrapAccountKey, type TestAccountKey } from "../sealed";
 import { cookieHeader, signIn, withJar, type SessionUser } from "./app-session";
 import { admin, createAccount, deleteAccount, type TestUser } from "./helpers";
@@ -21,7 +23,8 @@ import { admin, createAccount, deleteAccount, type TestUser } from "./helpers";
 // straight from the Data API, unopened, in turns in the same run, not against
 // the clock alone: since USE-143 no row can be stored readable to compare
 // with. The pull request records the times. Values are made-up text sealed
-// with a made-up key.
+// with a made-up key. One test keeps the items table locked until the app's
+// own limit runs out, so this file runs alone (tests/db/stack-alone.json).
 
 vi.mock("next/headers", async () => (await import("./app-session")).nextHeaders);
 vi.mock("next/server", async (original) => ({ ...(await original<typeof import("next/server")>()), connection: async () => {} }));
@@ -132,14 +135,69 @@ async function readRawRows(user: Account): Promise<{ ms: number; reply: string }
   return { ms, reply };
 }
 
-/** One read of `user`'s first export items page: how long it took, and the reply. */
-async function readFirstPage(user: Account, asOf: string): Promise<{ ms: number; reply: string }> {
+// Every Data API call on the export page's path (the request count, the
+// account's key and the rows) carries the app's 5-second limit.
+const DATA_API = new URL("/rest/v1/", local.url);
+
+/** The `error` of a JSON reply, or null. */
+function errorOf(reply: string): unknown {
+  try {
+    return (JSON.parse(reply) as { error?: unknown }).error ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * One read of `user`'s first export items page: how long it took, and the
+ * reply. Or, when the app's own 5-second limit on a database call ran out
+ * first and the route gave its server error, how long it took and the calls
+ * the limit cut short (USE-244). Any other answer fails the test.
+ */
+async function readFirstPage(user: Account, asOf: string): Promise<{ ms: number; reply: string } | { ms: number; cut: string[] }> {
   const started = performance.now();
-  const response = await send(user, "GET", `/api/export/items?asOf=${encodeURIComponent(asOf)}`, exportItemsRoute);
+  const { value: response, cut } = await watchingLimit(DATA_API, () => send(user, "GET", `/api/export/items?asOf=${encodeURIComponent(asOf)}`, exportItemsRoute));
   const reply = await response.text();
   const ms = performance.now() - started;
+  if (cut.length > 0 && response.status === 500 && errorOf(reply) === "server_error") return { ms, cut };
   expect(response.status).toBe(200);
   return { ms, reply };
+}
+
+/**
+ * Runs `read` while the items table is locked against every read, and lets
+ * go once it has answered, so only the app's own limit can end it: a read
+ * that runs into that limit without loading the machine (USE-244). No other
+ * file waits on this lock. A run's files run one at a time, and this file
+ * runs alone on a stack that other runs share (tests/db/stack-alone.json).
+ * Beside it, another run's reads of items would queue behind the lock, for
+ * up to the 10 seconds it may wait to be taken and then the read it holds,
+ * and the app's limit would cut them short. A lock this test never let go of
+ * would be ended by the database itself.
+ */
+async function behindLock<T>(read: () => Promise<T>): Promise<T> {
+  let letGo = () => {};
+  const released = new Promise<void>((resolve) => {
+    letGo = () => resolve();
+  });
+  let taken = () => {};
+  const locked = new Promise<void>((resolve) => {
+    taken = () => resolve();
+  });
+  const holding = sql.begin(async (tx) => {
+    await tx`set local lock_timeout = '10s'`;
+    await tx`set local idle_in_transaction_session_timeout = '30s'`;
+    await tx`lock table public.items in access exclusive mode`;
+    taken();
+    await released;
+  });
+  try {
+    await Promise.race([locked, holding]);
+    return await read();
+  } finally {
+    letGo();
+    await holding;
+  }
 }
 
 // The sealed page may take at most this many times as long as reading the
@@ -152,6 +210,77 @@ async function readFirstPage(user: Account, asOf: string): Promise<{ ms: number;
 // slows both alike and fails neither (USE-158), while a sealed read made slow
 // by the code still fails.
 const SEALED_PAGE_FACTOR = 5;
+
+/** A read of the sealed page that the app's own limit cut short: which read of how many, its time, and the calls cut. */
+type RanOut = { read: number; of: number; ms: number; cut: string[] };
+
+/**
+ * The export items page, timed: `rounds` reads of the sealed page in turns
+ * with the same rows read unopened, then the page's checks. On a busy machine
+ * the app's own 5-second limit on a database call can run out on a good page
+ * (USE-244), so a read it cut short is named on a line of its own and left
+ * out of the times; at least one read has to finish. `hold` is the read made
+ * to wait behind a lock.
+ */
+async function measureExportPage({ rounds, hold, write }: { rounds: number; hold?: number; write: (line: string) => void }): Promise<RanOut[]> {
+  const start = await exportStart(sealedAccount);
+  const times = { raw: [] as number[], sealed: [] as number[] };
+  const replies = { raw: "", sealed: "" };
+  const ranOut: RanOut[] = [];
+  // In turns, so that a busy moment falls on both alike.
+  for (let read = 1; read <= rounds; read += 1) {
+    const raw = await readRawRows(sealedAccount);
+    times.raw.push(raw.ms);
+    replies.raw = raw.reply;
+    const page = () => readFirstPage(sealedAccount, start);
+    const sealed = read === hold ? await behindLock(page) : await page();
+    if ("cut" in sealed) {
+      const named = { read, of: rounds, ms: Math.round(sealed.ms), cut: sealed.cut };
+      ranOut.push(named);
+      // Written at once, so a run that fails later still says which read ran out.
+      write(`${JSON.stringify({ measured: "export items page", ranIntoLimit: named })}\n`);
+      continue;
+    }
+    times.sealed.push(sealed.ms);
+    replies.sealed = sealed.reply;
+  }
+  expect(times.sealed.length, `no read of the export page finished within the app's ${BACKEND_TIMEOUT_MS} ms limit on a database call`).toBeGreaterThan(0);
+  const measured = (form: "raw" | "sealed") => ({
+    fastest: Math.min(...times[form]),
+    slowest: Math.max(...times[form]),
+    bytes: Buffer.byteLength(replies[form]),
+    body: JSON.parse(replies[form]),
+  });
+  const raw = measured("raw");
+  const sealed = measured("sealed");
+  const [{ hex }] = await sql<{ hex: number }[]>`
+    select sum(2 * (coalesce(octet_length(i.source_url_sealed), 0) + coalesce(octet_length(i.final_url_sealed), 0) + coalesce(octet_length(i.user_note_sealed), 0)
+      + coalesce(octet_length(c.title_sealed), 0) + coalesce(octet_length(c.summary_sealed), 0) + coalesce(octet_length(c.item_type_sealed), 0) + coalesce(octet_length(c.tags_sealed), 0)
+      + coalesce(octet_length(c.extracted_text_sealed), 0) + coalesce(octet_length(c.owner_title_sealed), 0) + coalesce(octet_length(c.owner_tags_added_sealed), 0)
+      + coalesce(octet_length(c.owner_tags_removed_sealed), 0)))::bigint as hex
+    from public.items i join public.item_content c on c.item_id = i.id where i.user_id = ${sealedAccount.id}`;
+  // To the run's output, as search-route.test.ts does, so a passing run records it too.
+  write(
+    `${JSON.stringify({
+      measured: "export items page",
+      rows: ROWS,
+      unopened: { fastestMs: Math.round(raw.fastest), slowestMs: Math.round(raw.slowest), replyBytes: raw.bytes },
+      sealed: { fastestMs: Math.round(sealed.fastest), slowestMs: Math.round(sealed.slowest), replyBytes: sealed.bytes, hexReadBytes: Number(hex) },
+      times: Number((sealed.fastest / raw.fastest).toFixed(2)),
+      ranIntoLimit: ranOut.map((cut) => cut.read),
+    })}\n`,
+  );
+  // Every row of the page opened, to what was sealed. The page holds as
+  // many rows as fit its byte limit, so a few of these.
+  expect(sealed.body.items.length).toBeGreaterThan(0);
+  expect(sealed.body.items.every((item: { unreadable: boolean }) => item.unreadable === false)).toBe(true);
+  expect(sealed.body.items[0]).toMatchObject({ note: biggest().note, description: { title: biggest().title }, edited: { title: biggest().ownerTitle } });
+  expect(sealed.bytes).toBeLessThan(4_500_000);
+  expect(sealed.bytes).toBeGreaterThan(ITEMS_PAGE_BYTES * 0.5);
+  // The plan's bound, against the same rows read unopened in this run: over it, ITEMS_PAGE_ROWS comes down.
+  expect(sealed.fastest).toBeLessThan(SEALED_PAGE_FACTOR * raw.fastest);
+  return ranOut;
+}
 
 beforeAll(async () => {
   [sealedAccount, notesAccount] = await Promise.all([account("sealed"), account("notes")]);
@@ -175,50 +304,32 @@ describe("the largest reads of sealed content (USE-136)", () => {
   it(
     "an export items page of 51 rows at every column's cap opens in time, and its reply stays under the host's limit",
     async () => {
-      const start = await exportStart(sealedAccount);
-      const times = { raw: [] as number[], sealed: [] as number[] };
-      const replies = { raw: "", sealed: "" };
-      // In turns, so that a busy moment falls on both alike.
-      for (let round = 0; round < 3; round += 1) {
-        for (const form of ["raw", "sealed"] as const) {
-          const read = form === "raw" ? await readRawRows(sealedAccount) : await readFirstPage(sealedAccount, start);
-          times[form].push(read.ms);
-          replies[form] = read.reply;
-        }
-      }
-      const measured = (form: "raw" | "sealed") => ({
-        fastest: Math.min(...times[form]),
-        slowest: Math.max(...times[form]),
-        bytes: Buffer.byteLength(replies[form]),
-        body: JSON.parse(replies[form]),
-      });
-      const raw = measured("raw");
-      const sealed = measured("sealed");
-      const [{ hex }] = await sql<{ hex: number }[]>`
-        select sum(2 * (coalesce(octet_length(i.source_url_sealed), 0) + coalesce(octet_length(i.final_url_sealed), 0) + coalesce(octet_length(i.user_note_sealed), 0)
-          + coalesce(octet_length(c.title_sealed), 0) + coalesce(octet_length(c.summary_sealed), 0) + coalesce(octet_length(c.item_type_sealed), 0) + coalesce(octet_length(c.tags_sealed), 0)
-          + coalesce(octet_length(c.extracted_text_sealed), 0) + coalesce(octet_length(c.owner_title_sealed), 0) + coalesce(octet_length(c.owner_tags_added_sealed), 0)
-          + coalesce(octet_length(c.owner_tags_removed_sealed), 0)))::bigint as hex
-        from public.items i join public.item_content c on c.item_id = i.id where i.user_id = ${sealedAccount.id}`;
-      // Straight to the run's output, as search-route.test.ts does, so a passing run records it too.
-      process.stdout.write(
-        `${JSON.stringify({
-          measured: "export items page",
-          rows: ROWS,
-          unopened: { fastestMs: Math.round(raw.fastest), slowestMs: Math.round(raw.slowest), replyBytes: raw.bytes },
-          sealed: { fastestMs: Math.round(sealed.fastest), slowestMs: Math.round(sealed.slowest), replyBytes: sealed.bytes, hexReadBytes: Number(hex) },
-          times: Number((sealed.fastest / raw.fastest).toFixed(2)),
-        })}\n`,
-      );
-      // Every row of the page opened, to what was sealed. The page holds as
-      // many rows as fit its byte limit, so a few of these.
-      expect(sealed.body.items.length).toBeGreaterThan(0);
-      expect(sealed.body.items.every((item: { unreadable: boolean }) => item.unreadable === false)).toBe(true);
-      expect(sealed.body.items[0]).toMatchObject({ note: biggest().note, description: { title: biggest().title }, edited: { title: biggest().ownerTitle } });
-      expect(sealed.bytes).toBeLessThan(4_500_000);
-      expect(sealed.bytes).toBeGreaterThan(ITEMS_PAGE_BYTES * 0.5);
-      // The plan's bound, against the same rows read unopened in this run: over it, ITEMS_PAGE_ROWS comes down.
-      expect(sealed.fastest).toBeLessThan(SEALED_PAGE_FACTOR * raw.fastest);
+      await measureExportPage({ rounds: 3, write: (line) => process.stdout.write(line) });
+    },
+    120_000,
+  );
+
+  // USE-244: on a busy machine the app's own limit can run out on one read
+  // of a good page. Here a lock makes the first read wait, without loading
+  // the machine: the test names that read and goes on to the page's checks.
+  // The other three reads are free, as in the test above, so a busy machine
+  // that cuts one of them short as well still leaves the checks a read.
+  it(
+    "goes on past a read of the page that the app's 5-second limit on a database call cuts short, and names it",
+    async () => {
+      const lines: string[] = [];
+      const write = (line: string) => {
+        lines.push(line);
+        process.stdout.write(line);
+      };
+      const ranOut = await measureExportPage({ rounds: 4, hold: 1, write });
+      const held = ranOut.find((named) => named.read === 1);
+      expect(held).toEqual({ read: 1, of: 4, ms: expect.any(Number), cut: ["GET /rest/v1/items"] });
+      // The limit ran out: the read was not given up on any sooner.
+      expect(held?.ms).toBeGreaterThanOrEqual(BACKEND_TIMEOUT_MS);
+      const written = lines.map((line) => JSON.parse(line));
+      expect(written).toContainEqual({ measured: "export items page", ranIntoLimit: held });
+      expect(written).toContainEqual(expect.objectContaining({ measured: "export items page", rows: ROWS, ranIntoLimit: expect.arrayContaining([1]) }));
     },
     120_000,
   );

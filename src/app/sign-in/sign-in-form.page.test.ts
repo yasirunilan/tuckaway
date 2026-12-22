@@ -7,6 +7,7 @@ import { CHECK_UNAVAILABLE_MESSAGE, CHECK_UNFINISHED_MESSAGE, CHECK_WAITING_MESS
 import { CODE_SENT_MESSAGE, INVALID_EMAIL_MESSAGE, REQUEST_LATER_MESSAGE, WRONG_CODE_MESSAGE } from "@/lib/auth/sign-in-state";
 
 import { installFakeTurnstile, type FakeTurnstile } from "../../../tests/fake-turnstile";
+import { wholeText } from "../../../tests/whole-text";
 
 import { SignInForm } from "./sign-in-form";
 
@@ -298,7 +299,7 @@ describe("the sign-in form, the security check", () => {
     await waitFor(() => expect(fake.renders).toBe(1));
     await user.type(screen.getByRole("textbox", { name: "Email" }), "not an address");
     await user.click(screen.getByRole("button", { name: "Send code" }));
-    await screen.findByText(INVALID_EMAIL_MESSAGE);
+    await screen.findByText(wholeText(INVALID_EMAIL_MESSAGE));
     expect(auth.requestCode).toHaveBeenCalledWith("not an address", { captchaToken: undefined });
     expect(fake.resets).toBe(0);
   });
@@ -317,7 +318,7 @@ describe("the sign-in form, the security check", () => {
     await user.type(field, EMAIL);
     const send = screen.getByRole("button", { name: "Send code" });
     await user.click(send);
-    const line = await screen.findByText(words);
+    const line = await screen.findByText(wholeText(words));
     expect(line.parentElement?.className).toContain(look);
     expect(field.hasAttribute("aria-invalid")).toBe(false);
     const note = document.getElementById(field.getAttribute("aria-describedby") ?? "");
@@ -326,7 +327,7 @@ describe("the sign-in form, the security check", () => {
     expect(document.activeElement).toBe(send);
     // Gone as soon as the field changes.
     await user.type(field, "x");
-    expect(screen.queryByText(words)).toBeNull();
+    expect(screen.queryByText(wholeText(words))).toBeNull();
   });
 
   it("keeps Send code focused and marked busy while it waits for a token, and sends one request for two presses", async () => {
