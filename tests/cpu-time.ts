@@ -61,10 +61,12 @@ export function trustedMs(): number {
  * the time is shared among the runs. Time spent waiting, for a core or
  * anything else, is not counted, so work that waits cannot fill one: after
  * `giveUpAfterMs` of the wall clock this throws instead. `clock` is this
- * thread's CPU clock, which only this file's own tests replace.
+ * thread's CPU clock and `trusted` the time a measurement must fill, which
+ * only this file's own tests replace: with a length of their own, their
+ * counts of runs are the same on every machine (USE-244).
  */
-export function cpuMs(work: () => unknown, { giveUpAfterMs = 20_000, clock = threadMs } = {}): number {
-  const least = trustedMs();
+export function cpuMs(work: () => unknown, { giveUpAfterMs = 20_000, clock = threadMs, trusted = trustedMs() } = {}): number {
+  const least = trusted;
   const startedAt = Date.now();
   const start = clock();
   let runs = 0;
