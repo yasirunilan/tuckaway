@@ -787,8 +787,8 @@ Each view replaces the heading and everything below it. The wordmark and the tag
 | Reason | {When} | When `resetsAt` is missing, can't be read, or isn't later than the browser's clock |
 | -- | -- | -- |
 | `full_hour` | Try again in about an hour. | The same |
-| `full_day` | Try again after {time}. For example "05:30 tomorrow" or "05:30 today" | Try again tomorrow. |
-| `full_month` | Try again after {time}. For example "05:30 tomorrow", or "05:30 on 1 January" when it is further away | Try again next month. |
+| `full_day` | Try again after {time}. For example "5:30 tomorrow" or "5:30 today" | Try again tomorrow. |
+| `full_month` | Try again after {time}. For example "5:30 tomorrow", or "5:30 on 1 January" when it is further away | Try again next month. |
 
 * **When they show.** The closed view shows when the page is drawn while sign-ups are closed or the accounts are full, and when "Send code" or "Continue" is answered that way while the page is open. A full view shows only when "Send code" is answered with one of the three reasons. The page itself is drawn from the settings alone, so it never opens on a full view. Both are the same for every address, typed or not.
 * **The owner's switch, the account cap (USE-106) and USE-108's latch show "Sign-ups are closed".** The words name none of them and say nothing about when it opens. The server answers these first, so a full view never shows while sign-ups are closed or the cap is reached.
@@ -796,7 +796,7 @@ Each view replaces the heading and everything below it. The wordmark and the tag
 * **"After", not "from".** Unlike Limits, another limit can still apply at that moment, so the words say when to try and don't promise that sign-up opens.
 * **`{time}` for `full_hour`:** none. The hour is a rolling 60 minutes, so it can open sooner or stay full longer; "in about an hour" holds either way.
 * **`{time}` for `full_day`:** `localTime(resetsAt, now)`, by the Limits rules: the browser's time zone and clock style ("5:30 AM tomorrow" in a 12-hour locale), "today" or "tomorrow" from the browser's calendar, never "midnight", never UTC. Check `resetsAt` before calling it: `localTime` returns "tomorrow" for an unreadable time, which would read "after tomorrow".
-* **`{time}` for `full_month`:** `localDateTime(resetsAt, now)` in `src/lib/limits/limits.ts`. Today or tomorrow by the browser's calendar: `localTime`'s form. Otherwise "{time} on {date}": the time as `localTime` writes it, and the date as `Intl.DateTimeFormat(locale, { day: "numeric", month: "long" })` gives it, so "05:30 on 1 January" (en-GB) or "7:00 PM on December 31" (en-US). No weekday, no year, and the month always spelled out.
+* **`{time}` for `full_month`:** `localDateTime(resetsAt, now)` in `src/lib/limits/limits.ts`. Today or tomorrow by the browser's calendar: `localTime`'s form. Otherwise "{time} on {date}": the time as `localTime` writes it, and the date as `Intl.DateTimeFormat(locale, { day: "numeric", month: "long" })` gives it, so "5:30 on 1 January" (en-GB) or "7:00 PM on December 31" (en-US). No weekday, no year, and the month always spelled out.
 * **Drawn in the browser only.** A full view appears after the reply, in the browser, so the time is always local. If a full view is ever drawn on the server, it uses the fallback sentence, never a time worked out on the server.
 * **No number, no limit and no count,** in the words or anywhere on the page.
 * No icon and no `danger`. Nothing is broken, and the words carry it.
@@ -1017,7 +1017,7 @@ The Save button opens a sheet. Focus goes to the text field.
 | Primary button while saving | Saving… |
 | Error, could not save: no usable answer came back | Couldn't save. Check your connection and try again. |
 | Error, could not save: the server or storage failed (a 5xx answer) | Couldn't save. Something went wrong on our side. Try again. |
-| Error, could not save: refused for now, another try can work (409, or a 429 without a code that [Limits](#limits-use-100-use-101-use-102-use-116) covers) | Couldn't save. Try again. |
+| Error, could not save: refused for now, another try can work (409, or a 429 without a code that [Limits](#limits-use-100-use-101-use-102-use-116-use-189) covers) | Couldn't save. Try again. |
 | Error, could not save: refused, and the same request would be refused again (400, 413, a 409 `id_conflict` and other 4xx) | Couldn't save this. |
 | Error, signed out | You've been signed out, so this wasn't saved. Signing in again clears this form, so copy your text first. |
 | Error, signed out, action | Sign in again |
@@ -1069,7 +1069,7 @@ Home is built to this section. These are the places where the build differs from
 - **Pending and failed rows also show the time**, after the status: "Reading this page… · Just now". The row of an image that is still uploading shows no time.
 - **Thumbnails.** An image row shows the saved image itself, scaled down by the browser, over the placeholder. A link row always shows the placeholder, because link thumbnails are not built. An image that fails to load leaves the placeholder showing, and never the browser's broken-image icon, even before the page's script runs (USE-148; see [Thumbnail placeholder](#components)).
 - **What counts as a link.** The field holds a link when its text is one address that starts with `http://` or `https://` and nothing else. An address typed without that start, such as `example.com`, is saved as a note, and the helper text says so and how to make it a link. That helper shows only for text that looks like a host: no spaces, labels separated by dots, the last label two or more letters, then perhaps a port and a path. `hello.`, `e.g.`, `3.14` and `a.b` get the plain note helper.
-- **Which error shows.** "Check your connection" shows only when no usable answer came back. A 5xx answer shows the "on our side" message. A 409 or 429 shows "Couldn't save. Try again.", except a 409 `id_conflict`: the item id is taken, and an unchanged retry sends the same id, so it shows "Couldn't save this." like any other 4xx, with no invitation to retry. An image's bytes go to the app's own upload endpoint, not to a storage link (USE-101), and its answers follow the same rules.
+- **Which error shows.** "Check your connection" shows only when no usable answer came back. A 5xx answer shows the "on our side" message. A 409 or 429 shows "Couldn't save. Try again.", except a 409 `id_conflict`: the item id is taken, and an unchanged retry sends the same id, so it shows "Couldn't save this." like any other 4xx, with no invitation to retry. Since USE-101 the image's bytes go to the app's own upload endpoint, whose answers read the same way, except a 409 `upload_exists`: an earlier try stored the file, so the save goes on to its last step.
 - **"Sign in again" and "Reload" under a message** are text buttons in `accent`, `label` size, weight 500, at least 44px tall, left aligned, not underlined, directly below the message. "Sign in again" is a link to `/sign-in` that loads it as a new page.
 - **Kept draft.** Built as designed: closing by the scrim, Escape or the close button keeps a draft that has text, an image or the switch on, and Save opens with it. Leaving home while the sheet is open closes it the same way, and it stays closed when home is shown again (USE-149). The fallback (a scrim tap that does nothing) was not needed. The draft is held with the rest of the page's per-account state, so it goes on sign-out, on a change of account and on reload.
 - **Other tabs.** When the session changes in another tab (sign-out, or sign-in as someone else), a tab showing items checks with the server and, if it is no longer signed in as the account it was drawn for, loads itself again without being pressed: to the sign-in screen, or to the other account's home. An unsaved draft in that tab is lost. It checks again when the tab comes back to the front. The out-of-date notice above is what shows if a press gets there first.
@@ -1341,7 +1341,7 @@ No other new components. The sheets are the Sheet; the label field is the Text f
 | Account line | Signed in as, then the address |
 | Account button | Sign out |
 
-Token saves count towards the account's daily limit of new items, shown in [Limits](#limits-use-100-use-101-use-102-use-116). The line names no number, because numbers come from the server. A deployment can set `CAPTURE_TOKEN_DAILY_CAP` lower to stop token saves sooner; the line stays true.
+Token saves count towards the account's daily limit of new items, shown in [Limits](#limits-use-100-use-101-use-102-use-116-use-189). The line names no number, because numbers come from the server. A deployment can set `CAPTURE_TOKEN_DAILY_CAP` lower to stop token saves sooner; the line stays true.
 
 ### Create a token
 
@@ -2299,7 +2299,7 @@ There is no Save button, no search box and no list. The page never moves on its 
 | Not saved, offline | error, "Not saved", `danger`. Stitch: Share - Not saved, offline | This wasn't saved | Your phone is offline. Connect to the internet, then tap Try again. | What was shared | Primary "Try again", outlined "Go to your items" |
 | Not saved, no answer | error, "Not saved", `danger` | This wasn't saved | Tuckaway couldn't be reached. Check your connection and try again. | What was shared | Primary "Try again", outlined "Go to your items" |
 | Not saved, server error (5xx) | error, "Not saved", `danger` | This wasn't saved | Something went wrong on our side. Try again. | What was shared | Primary "Try again", outlined "Go to your items" |
-| Not saved, refused for now (409, or a 429 without a code that [Limits](#limits-use-100-use-101-use-102-use-116) covers) | error, "Not saved", `danger` | This wasn't saved | Tuckaway couldn't save it just now. Try again. | What was shared | Primary "Try again", outlined "Go to your items" |
+| Not saved, refused for now (409, or a 429 without a code that [Limits](#limits-use-100-use-101-use-102-use-116-use-189) covers) | error, "Not saved", `danger` | This wasn't saved | Tuckaway couldn't save it just now. Try again. | What was shared | Primary "Try again", outlined "Go to your items" |
 | Not saved, refused (other 4xx) | error, "Not saved", `danger` | This can't be saved | Tuckaway refused it, and trying again won't help. | What was shared | Outlined "Go to your items" only |
 | Too large, image | error, "Not saved", `danger` | This image is too large | Nothing was saved. Images can be up to 4 MB after they are made smaller, and this one can't be made small enough on this phone. | What was shared | Outlined "Go to your items" only |
 | Too long, text | error, "Not saved", `danger` | This is too long to save | Nothing was saved. A note can be up to 10,000 characters and a link up to 2,048. | What was shared (first 6 lines) | Outlined "Go to your items" only |
@@ -2470,7 +2470,7 @@ Stitch: Settings - Privacy and install (switch on), and Home - Add sheet, don't 
 | 2 | Save from other apps | USE-22 |
 | 3 | Import | USE-24, see [Screenshot import](#screenshot-import-use-24) |
 | 4 | Export | USE-46, see [Export](#export-use-46) |
-| 5 | Limits | USE-102 (space USE-101, reading notice USE-100), see [Limits](#limits-use-100-use-101-use-102-use-116) |
+| 5 | Limits | USE-102 (space USE-101, reading notice USE-100), see [Limits](#limits-use-100-use-101-use-102-use-116-use-189) |
 | 6 | Capture tokens | USE-17 |
 | 7 | Sign-in | USE-49, see [Authenticator app second step](#authenticator-app-second-step-use-49) |
 | 8 | Account | USE-17 |
@@ -2819,7 +2819,7 @@ One line each, in the file row's line 2.
 | `too_large` | Too large, or this device couldn't open it | No | Can't be imported |
 | `failed` (no usable answer) | Connection lost while uploading | Yes | Couldn't upload |
 | `server` (5xx) | Something went wrong on our side | Yes | Couldn't upload |
-| `refused` (409, a 429 without a code that [Limits](#limits-use-100-use-101-use-102-use-116) covers, and other refusals that can pass later) | Couldn't be saved | Yes | Couldn't upload |
+| `refused` (409, a 429 without a code that [Limits](#limits-use-100-use-101-use-102-use-116-use-189) covers, and other refusals that can pass later) | Couldn't be saved | Yes | Couldn't upload |
 | `rejected` (400 and other refusals that the same request would get again) | Couldn't be saved | No | Can't be imported |
 
 `signed_out` and `account_changed` are not per file: they pause or stop the whole import (table above).
@@ -2938,7 +2938,7 @@ Every design question above is decided. The AI spending ceiling (USE-38) is buil
 
 ## AI spending ceiling (USE-38)
 
-Each day the AI spending of each account stops at its own ceiling. Since USE-100 all accounts also share a daily AI limit for the whole app (decided by the owner on 9 December 2026); see [Limits](#limits-use-100-use-101-use-102-use-116). At the ceiling nothing is lost: saves still work at once, and items wait to be read until the next day (00:00 UTC). Separately, when the Tuckaway's AI account runs out of credit, reading pauses for everyone until credit is added. The architect's plan is in USE-38 ("Agent notes: architect's plan"). This section covers what the owner sees.
+Each day the AI spending of each account stops at its own ceiling. Since USE-100 all accounts also share a daily AI limit for the whole app (decided by the owner on 9 December 2026); see [Limits](#limits-use-100-use-101-use-102-use-116-use-189). At the ceiling nothing is lost: saves still work at once, and items wait to be read until the next day (00:00 UTC). Separately, when the Tuckaway's AI account runs out of credit, reading pauses for everyone until credit is added. The architect's plan is in USE-38 ("Agent notes: architect's plan"). This section covers what the owner sees.
 
 Stitch: Home - Reading paused, daily limit, and Import - Reading paused. Both phone width, light theme. The other states are in the tables below, in words.
 
@@ -2956,7 +2956,7 @@ Variants considered for home:
 | Variant | What shows | Verdict |
 |---|---|---|
 | A. Notice under the search box | Two lines above "Recent" | **Taken** (designer's recommendation). Visible without scrolling, says why every pending row waits, leaves search where it is |
-| B. In each pending row | "Waiting until 01:00 tomorrow" in place of "Reading this page…" | Not taken. The same sentence repeated on every pending row, with no room for the amount, and nothing on rows below the fold |
+| B. In each pending row | "Waiting until 1:00 tomorrow" in place of "Reading this page…" | Not taken. The same sentence repeated on every pending row, with no room for the amount, and nothing on rows below the fold |
 | C. Banner above the search box | A full-width line under the top bar | Not taken. Moves the search box, as variant C of USE-24 would have |
 
 ### When the notice shows
@@ -2973,10 +2973,10 @@ The server reads the account's verdict with the user's own session (`ai_budget_f
 | `"off"` | The daily limit is set to 0, so reading never starts | Off, below |
 | `"credit"` | The Tuckaway's AI account has run out of credit | Credit, below |
 | `"imports"` (USE-56) | This account's use today has reached 80% of its limit, and is under 100%: imported images wait, everything else is still read | Imports, shown only while imported images wait. See [Big imports leave room for new saves (USE-56)](#big-imports-leave-room-for-new-saves-use-56) |
-| `"app"` (USE-100) | Everyone's use together has reached the app's daily limit | [Limits](#limits-use-100-use-101-use-102-use-116), section 5 |
-| `"app_imports"` (USE-100) | Everyone's use together has reached 80% of the app's daily limit: imported images wait | [Limits](#limits-use-100-use-101-use-102-use-116), section 5, shown only while imported images wait |
+| `"app"` (USE-100) | Everyone's use together has reached the app's daily limit | [Limits](#limits-use-100-use-101-use-102-use-116-use-189), section 5 |
+| `"app_imports"` (USE-100) | Everyone's use together has reached 80% of the app's daily limit: imported images wait | [Limits](#limits-use-100-use-101-use-102-use-116-use-189), section 5, shown only while imported images wait |
 
-**Two additions to the plan's contract.** `"off"`: the server sends it when the per-user ceiling is 0. With `"off"`, `resumesAt` is null. Without it, a ceiling of 0 would show "paused until 01:00 tomorrow" every day, for ever. `"credit"` (the owner's decision of 6 December 2026): the AI provider said the account cannot pay; `resumesAt` is null, since no time lifts it. The order is off, credit, app, user, app_imports, imports (USE-56, USE-100).
+**Two additions to the plan's contract.** `"off"`: the server sends it when the per-user ceiling is 0. With `"off"`, `resumesAt` is null. Without it, a ceiling of 0 would show "paused until 1:00 tomorrow" every day, for ever. `"credit"` (the owner's decision of 6 December 2026): the AI provider said the account cannot pay; `resumesAt` is null, since no time lifts it. The order is off, credit, app, user, app_imports, imports (USE-56, USE-100).
 
 Not shown: while home is loading (skeleton), in the empty state (there is nothing pending, and nothing to search), in "Couldn't load your items", and in "This tab is out of date". While the search box holds a query, the notice stays where it is, so nothing jumps under the person's thumb as they type.
 
@@ -3003,13 +3003,13 @@ Contrast: `pending` on `background` 6.7 to 1 light, 9.3 dark; `muted` 5.6 and 6.
 
 | Case | Line 1 | Line 2 |
 |---|---|---|
-| User | Reading is paused until 01:00 tomorrow at the latest | Today's AI use: $0.30 of your $0.30 daily limit. The pause can end sooner if this Tuckaway's limit is raised. What you save is kept and read after that, with nothing for you to do. |
+| User | Reading is paused until 1:00 tomorrow at the latest | Today's AI use: $0.30 of your $0.30 daily limit. The pause can end sooner if this Tuckaway's limit is raised. What you save is kept and read after that, with nothing for you to do. |
 | Off | Reading is turned off | This Tuckaway's daily AI limit is $0, so new items aren't described. They're kept, and you can find them by their link and your note. |
 | Credit | Reading is paused: this Tuckaway's AI credit has run out. | What you save is kept and read once credit is added. |
 
-**The time.** `resumesAt` is an instant (the next 00:00 UTC). It is shown in the browser's own time zone and clock style: `Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" })`. So "01:00" in London in summer is "1:00 AM" with a US English browser, and "19:00 today" in New York. The day word is "today" when `resumesAt` falls on the browser's current calendar day and "tomorrow" when it falls on the next. It is never further away, so there is no third case. The word "midnight" is never used: it is midnight only in UTC. Since USE-69 the time is followed by "at the latest". Midnight UTC is the latest the pause can last. The pause ends sooner if this Tuckaway's limit is raised or its AI prices are lowered, at the next worker run after the new settings are live. Reading then starts at the first worker run, which comes every 15 minutes, or sooner when a save starts a run. The words never give a time when reading starts again, and never say "not before".
+**The time.** `resumesAt` is an instant (the next 00:00 UTC). It is shown in the browser's own time zone and clock style: `Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" })`. So "1:00" in London in summer is "1:00 AM" with a US English browser, and "20:00 today" in New York. The day word is "today" when `resumesAt` falls on the browser's current calendar day and "tomorrow" when it falls on the next. It is never further away, so there is no third case. The word "midnight" is never used: it is midnight only where the clock matches UTC. Since USE-69 the time is followed by "at the latest". Midnight UTC is the latest the pause can last. The pause ends sooner if this Tuckaway's limit is raised or its AI prices are lowered, at the next worker run after the new settings are live. Reading then starts at the first worker run, which comes every 15 minutes, or sooner when a save starts a run. The words never give a time when reading starts again, and never say "not before".
 
-**Before the browser's clock is known.** Home's first render on the server does not know the browser's time zone (home's relative times have the same limit). The server renders line 1 as "Reading is paused", and the browser adds " until 01:00 tomorrow at the latest" when it takes over. The server never renders "at the latest" on its own. The credit case has no time, so the server renders it whole. The line grows at its end, so the notice rarely changes height. Never render the time in UTC.
+**Before the browser's clock is known.** Home's first render on the server does not know the browser's time zone (home's relative times have the same limit). The server renders line 1 as "Reading is paused", and the browser adds " until 1:00 tomorrow at the latest" when it takes over. The server never renders "at the latest" on its own. The credit case has no time, so the server renders it whole. The line grows at its end, so the notice rarely changes height. Never render the time in UTC.
 
 **The amounts.** US dollars, written "$" then the number, never "US$" or a currency word. Two decimals ("$0.30", "$1.00"). When the ceiling is not a whole number of cents, such as 0.005, use as many decimals as the ceiling needs, up to 4, for both amounts. The limit is shown exactly as set: the setting takes at most four decimal places, and a finer one is refused as a wrong setting (USE-81). Round today's use **down** (decided by the owner on 8 December 2026, USE-80): one token under $0.30 shows "$0.29 of your $0.30", and one token under a limit of 0.3001 shows "$0.3000 of your $0.3001". So while the limit is not reached, today's use is always shown below the limit, and once it is reached, at or above it. Spending can pass the ceiling a little (threat 110); show it as it is: "$0.32 of your $0.30 daily limit". Do not clamp it.
 
@@ -3032,7 +3032,7 @@ Stitch: Import - Reading paused (Finished, all saved, analyzed batch, user case)
 
 | Case | Line 1 | Line 2 |
 |---|---|---|
-| User | Reading is paused until 01:00 tomorrow at the latest | Today's AI use: $0.30 of your $0.30 daily limit. The pause can end sooner if this Tuckaway's limit is raised. The 292 waiting are read after that by themselves. You can close this screen. |
+| User | Reading is paused until 1:00 tomorrow at the latest | Today's AI use: $0.30 of your $0.30 daily limit. The pause can end sooner if this Tuckaway's limit is raised. The 292 waiting are read after that by themselves. You can close this screen. |
 | Off | Reading is turned off | This Tuckaway's daily AI limit is $0, so the 292 waiting won't be described. They're in your list. |
 | Credit | Reading is paused: this Tuckaway's AI credit has run out. | What you save is kept and read once credit is added. |
 
@@ -3042,7 +3042,7 @@ Stitch: Import - Reading paused (Finished, all saved, analyzed batch, user case)
 - The Waiting count keeps its clock icon. Nothing turns `danger`: waiting is not a failure.
 - Since USE-56, the user case ends its second sentence with the estimate when there is one ("… are read after that by themselves, which may take about 2 days."), and `"imports"` has its own case. See [7. Reading block, imports paused](#7-reading-block-imports-paused).
 
-**Start page.** The note about earlier imports reads, while paused, with the pause-circle icon in `pending` in place of the spinner: "292 imported images are waiting. Reading is paused until 01:00 tomorrow at the latest." (credit: "292 imported images are waiting. Reading is paused: this Tuckaway's AI credit has run out.") Off: "292 imported images are waiting. Reading is turned off.", with the crossed eye, icon and words both in `muted`, as the off case on home is not amber (the owner's decision of 6 December 2026).
+**Start page.** The note about earlier imports reads, while paused, with the pause-circle icon in `pending` in place of the spinner: "292 imported images are waiting. Reading is paused until 1:00 tomorrow at the latest." (credit: "292 imported images are waiting. Reading is paused: this Tuckaway's AI credit has run out.") Off: "292 imported images are waiting. Reading is turned off.", with the crossed eye, icon and words both in `muted`, as the off case on home is not amber (the owner's decision of 6 December 2026).
 
 **Running.** No change. Uploads go on at the ceiling, and the page has no verdict until the first check after the uploads end.
 
@@ -3052,7 +3052,7 @@ Stitch: Import - Reading paused (Finished, all saved, analyzed batch, user case)
 
 | Moment | Region | Text |
 |---|---|---|
-| A check first reports a pause in this visit | status, once | Reading paused until 01:00 tomorrow at the latest. (or "Reading is paused: this Tuckaway's AI credit has run out." or "Reading is turned off.") |
+| A check first reports a pause in this visit | status, once | Reading paused until 1:00 tomorrow at the latest. (or "Reading is paused: this Tuckaway's AI credit has run out." or "Reading is turned off.") |
 | A later check reports reading can go on | none | |
 
 ### Phone, desktop, 320px, 200% text and dark theme
@@ -3069,14 +3069,14 @@ Stitch: Import - Reading paused (Finished, all saved, analyzed batch, user case)
 - Search looks the same at the ceiling as off it.
 - No button, link, close control, fill colour, warning triangle or `danger` colour on the notice. Waiting is not an error.
 - The search box does not move.
-- The AI limits never block or slow saving, and saving never warns about them. The item, daily and space limits do refuse saves: see [Limits](#limits-use-100-use-101-use-102-use-116). "Saved" means what it always meant.
+- The AI limits never block or slow saving, and saving never warns about them. The item, daily and space limits do refuse saves: see [Limits](#limits-use-100-use-101-use-102-use-116-use-189). "Saved" means what it always meant.
 - Spinners stop while paused; the still clock icon stands in.
 - The time is always followed by "at the latest". Never "not before", "from", "at", "by" or any other word that gives a time when reading starts again.
 - No button, link or hint that tells the person to raise the limit. Only whoever runs this Tuckaway can raise it, and no screen has a control for it.
 
 ### Not designed in this issue
 
-- **The item page** of a pending item while paused: designed in [Limits](#limits-use-100-use-101-use-102-use-116), section 5.
+- **The item page** of a pending item while paused: designed in [Limits](#limits-use-100-use-101-use-102-use-116-use-189), section 5.
 - **A wrong budget setting** (the plan's `ai_config` path). Items wait with no notice, as under USE-37 today. A deployer sees it in the logs.
 - **Showing today's use when not paused**, for example in settings. Not asked for.
 - **Warning before a large import** that it will take several days at the ceiling, and pausing imports early (at 80% of the ceiling) so that new saves are still read: designed and built in USE-56, see [Big imports leave room for new saves (USE-56)](#big-imports-leave-room-for-new-saves-use-56).
@@ -3199,7 +3199,7 @@ Under `"imports"`, while any image waits, the line under the counts is replaced 
 
 | Element | Text |
 |---|---|
-| Line 1 (`label`, `pending`, after the 20px pause-circle in `pending`) | Reading imported images is paused until 01:00 tomorrow at the latest |
+| Line 1 (`label`, `pending`, after the 20px pause-circle in `pending`) | Reading imported images is paused until 1:00 tomorrow at the latest |
 | Line 2 (`meta`, `muted`) | Imported images are read up to 80% of your daily AI limit, so what you save is still read. Today's AI use: $0.24 of your $0.30. The pause can end sooner if this Tuckaway's limit is raised. The 292 waiting are read after that by themselves, which may take about 2 days. You can close this screen. |
 
 - One waiting: "The 1 waiting is read after that by itself, which may take about a day."
@@ -3216,16 +3216,16 @@ Under `"imports"`, with the pause-circle in `pending` in place of the spinner, a
 
 | Waiting | Text |
 |---|---|
-| 292 | 292 imported images are waiting. Reading them is paused until 01:00 tomorrow at the latest. |
-| 1 | 1 imported image is waiting. Reading it is paused until 01:00 tomorrow at the latest. |
+| 292 | 292 imported images are waiting. Reading them is paused until 1:00 tomorrow at the latest. |
+| 1 | 1 imported image is waiting. Reading it is paused until 1:00 tomorrow at the latest. |
 
-On the server's render it reads "292 imported images are waiting. Reading them is paused." and the browser adds " until 01:00 tomorrow at the latest" before the full stop. Under `"user"`, `"off"` and `"credit"`, and with no pause, the note is unchanged.
+On the server's render it reads "292 imported images are waiting. Reading them is paused." and the browser adds " until 1:00 tomorrow at the latest" before the full stop. Under `"user"`, `"off"` and `"credit"`, and with no pause, the note is unchanged.
 
 ### 9. Announcements
 
 | Moment | Region | Text |
 |---|---|---|
-| A check first reports a pause in this visit, and it is `"imports"` | status, once | Reading imported images paused until 01:00 tomorrow at the latest. |
+| A check first reports a pause in this visit, and it is `"imports"` | status, once | Reading imported images paused until 1:00 tomorrow at the latest. |
 | The pause lifts, or later becomes another kind | none | |
 
 - One pause announcement per visit, whatever its kind, as in USE-38. After the `"imports"` one, a later `"user"` changes the notice on screen and says nothing.
@@ -3240,7 +3240,7 @@ Shown when `paused` is `"imports"` and imported images wait, so the import row i
 
 | Element | Text |
 |---|---|
-| Line 1 | Reading imported images is paused until 01:00 tomorrow at the latest |
+| Line 1 | Reading imported images is paused until 1:00 tomorrow at the latest |
 | Line 2 | Imported images are read up to 80% of your daily AI limit, so what you save is still read. Today's AI use: $0.24 of your $0.30. The pause can end sooner if this Tuckaway's limit is raised. They're read after that, with nothing for you to do. |
 
 - The time, the server's render and the amounts are as in state 7 above.
@@ -3264,7 +3264,7 @@ Shown when `paused` is `"imports"` and imported images wait, so the import row i
 | "may take about 2 days", "may take several days" | An estimate, said as one. It names no date and no end time, so an estimate that is off, a limit or price changed during the day, or other saves using the room cannot turn it into a broken promise. It is worked out again on every view and check |
 | "Imported images are read up to 80% of your daily AI limit" | The rule itself. "Up to": imports get what other saves leave under 80%, which can be nothing |
 | "what you save is still read", "what you save meanwhile is still read" | Other saves keep the whole limit. While the `"imports"` notice shows, today's use is under 100%; at 100% the `"user"` notice replaces it |
-| "paused until 01:00 tomorrow at the latest" | 01:00 is the end of the limit's day (00:00 UTC) in the browser's time. Today's use cannot go down before then, so under the current limit and prices the pause cannot last longer. It can end sooner if the limit is raised or a price is lowered, at the next worker run after that (USE-69). Home doesn't check again by itself, so "at the latest" keeps the line true when it is read after the pause has ended. It says when the pause ends at the latest. It never says when reading starts, which is at the first worker run after the pause, or when reading ends |
+| "paused until 1:00 tomorrow at the latest" | 1:00 is the end of the limit's day (00:00 UTC) in the browser's time. Today's use cannot go down before then, so under the current limit and prices the pause cannot last longer. It can end sooner if the limit is raised or a price is lowered, at the next worker run after that (USE-69). Home doesn't check again by itself, so "at the latest" keeps the line true when it is read after the pause has ended. It says when the pause ends at the latest. It never says when reading starts, which is at the first worker run after the pause, or when reading ends |
 | "The pause can end sooner if this Tuckaway's limit is raised" | "Can", not "will": a raise that still leaves today's use at the limit ends nothing. "This Tuckaway's limit", because whoever runs the deployment sets it, and no screen has a control for it. Lower prices can end the pause too. They are not named, because the notice never talks about prices |
 | "are read after that by themselves", "They're read after that, with nothing for you to do" | After the pause, with no action from anyone. No time and no pace is promised |
 | "It goes on by itself after the upload" | Reading runs in the background whether the page is open or not |
@@ -5780,7 +5780,7 @@ Each account can hold 500 items, add 50 new items a day and use 25 MB for images
 
 The designer's spec is the comment "Design: words for the cap states" on USE-100 (9 December 2026). Each pull request adds its own part here: B (USE-102) sections 1, 2, 4 and 6; C (USE-101) section 3 and the space row; D (USE-100) section 5; E (USE-116) sections 7, 8 and 9.
 
-**Built in USE-102:** sections 0, 1, 2 and 6 (the items and new-items-today rows and line 1), and section 4 for the item and daily limits: the fit notes, the planned cut, and the end states for `daily_limit` and `item_limit`. Section 3 and the space parts of sections 4 and 6 followed in USE-101 (below), and sections 7 and 8 in USE-116 (below). The add sheet, the share page and the import page read the numbers from the 429's `limit` and `resetsAt`, or from `my_limits()`; none is written in the code. The times use the browser's own clock style, as USE-38's do, so "01:00 tomorrow" below reads "1:00 AM tomorrow" in a 12-hour locale.
+**Built in USE-102:** sections 0, 1, 2 and 6 (the items and new-items-today rows and line 1), and section 4 for the item and daily limits: the fit notes, the planned cut, and the end states for `daily_limit` and `item_limit`. Section 3 and the space parts of sections 4 and 6 followed in USE-101 (below), and sections 7 and 8 in USE-116 (below). The add sheet, the share page and the import page read the numbers from the 429's `limit` and `resetsAt`, or from `my_limits()`; none is written in the code. The times use the browser's own clock style, as USE-38's do, so "1:00 tomorrow" below reads "1:00 AM tomorrow" in a 12-hour locale.
 
 **Built in USE-101:** section 3, and the space parts of sections 4 and 6: the "space for images is full" fit note, the space note before starting with `TYPICAL_IMPORT_BYTES` (150 KiB, measured on 9 December 2026, see `src/lib/limits/limits.ts`), the `storage_full` end state, the "Space for images" row and line 2 in Settings. The add sheet, the share page and the import read the space from the 429's `limitBytes`, or from `my_limits()`; a refusal without it leaves "(25 MB)" and "Images can use up to 25 MB" out rather than guess. The image's bytes go to the app, which stores them (decision 116: no upload links), so the app answers `storage_full` in the one reply, also when another upload took the room at the same moment; nothing is uploaded again.
 
@@ -5790,7 +5790,7 @@ The designer's spec is the comment "Design: words for the cap states" on USE-100
 
 * **Numbers come from the server and are never written into code.** Examples use the decided values: 500 items, 50 new items a day, 25 MB, $1.00 for the whole app. The numbers are read from `my_limits()`. The 429 body for `daily_limit` and `item_limit` also carries `limit`, and for `storage_full` it carries `limitBytes`, so that a refusal can name its number without a second read. They are the account's own numbers. The token path's fixed `message` has no number.
 * **Counts** are written as elsewhere, with grouping (`1,000`). Strings take the singular for a count of 1, as USE-82 does.
-* **`{time}`** is the reset time from `resetsAt`, or from `Retry-After` for `slow_down`. It is written as "01:00 tomorrow" or "19:00 today", in the browser's own time zone and clock style, with "today" or "tomorrow" taken from the browser's calendar. These are USE-38's rules: never "midnight", never UTC. Saving, requests and the daily count reopen exactly at that moment, so these strings say "**from** {time}". Only the AI pauses keep "until {time} at the latest", because a raised limit can end them sooner. Where the server renders first (Settings, the notices), the server leaves out the clause that holds the time, and the browser adds it.
+* **`{time}`** is the reset time from `resetsAt`, or from `Retry-After` for `slow_down`. It is written as "1:00 tomorrow" or "19:00 today", in the browser's own time zone and clock style, with "today" or "tomorrow" taken from the browser's calendar. Midnight is written the same way: in London in winter, a British English browser shows "0:00 tomorrow" and a US English one "12:00 AM tomorrow". These are USE-38's rules: never "midnight", never UTC. Saving, requests and the daily count reopen exactly at that moment, so these strings say "**from** {time}". Only the AI pauses keep "until {time} at the latest", because a raised limit can end them sooner. Where the server renders first (Settings, the notices), the server leaves out the clause that holds the time, and the browser adds it.
 * **Sizes.** Bytes ÷ 1,048,576, because the owner decided that 25 MB is 25 × 1024 × 1024 bytes. The limit is written as a whole number ("25 MB"). Space used has one decimal place and is **rounded down** ("3.2 MB"). An amount above 0 but below 0.1 MB is written "under 0.1 MB", so space in use never looks like nothing. At the start of Settings' "Space for images" value it takes a capital: "Under 0.1 MB of 25 MB", as the image allowance's row does (the designer, 17 December 2026, reviewing USE-166). Exactly 0 bytes is written "0 MB", with no decimal place ("Space for images · 0 MB of 25 MB"; the designer, 9 December 2026, answering USE-101). An account over its limit shows its real amount, not clamped ("31.4 MB of 25 MB"). A no-break space goes between the number and "MB".
 * **Icons and colour.** Every state has a word and an icon. Colour never carries it alone.
   * **A wait with a known end:** the daily limit, the AI pauses, and the request limit for the day. These use the pause-circle in `pending`, as the weekly export limit does.
@@ -5802,8 +5802,8 @@ The designer's spec is the comment "Design: words for the cap states" on USE-100
 
 | Where | Exact words | Icon, colour | Follows | Assistive tech |
 | -- | -- | -- | -- | -- |
-| Add sheet, error slot above Save | Couldn't save: you've reached the daily limit of 50 new items. You can save again from 01:00 tomorrow. | pause-circle `pending`, text `label` `foreground` | `limit`, `resetsAt` | Read through the sheet's alert region, once |
-| Share page, a new state | Status "Not saved". Heading **Today's saving limit is reached**. Paragraph: Nothing was saved. You can save 50 new items a day. Share it again from 01:00 tomorrow. Block: What was shared. Button: outlined "Go to your items" only | pause-circle `pending` | `limit`, `resetsAt` | Alert, once, with the heading and the paragraph. Focus goes to the `h1` (the share page's rule) |
+| Add sheet, error slot above Save | Couldn't save: you've reached the daily limit of 50 new items. You can save again from 1:00 tomorrow. | pause-circle `pending`, text `label` `foreground` | `limit`, `resetsAt` | Read through the sheet's alert region, once |
+| Share page, a new state | Status "Not saved". Heading **Today's saving limit is reached**. Paragraph: Nothing was saved. You can save 50 new items a day. Share it again from 1:00 tomorrow. Block: What was shared. Button: outlined "Go to your items" only | pause-circle `pending` | `limit`, `resetsAt` | Alert, once, with the heading and the paragraph. Focus goes to the `h1` (the share page's rule) |
 | Token reply `message` | This account has reached its daily limit of new items. Try again after the time in resetsAt. | | | |
 | Import | Section 4 | | | |
 
@@ -5854,13 +5854,13 @@ The refusal means "this file would pass the limit", not "you are at 25 MB". So t
 | Case | Exact words | Icon | Button |
 | -- | -- | -- | -- |
 | Fits ≥ U | No note | | Import 400 images (unchanged) |
-| 0 < fits < U, the daily limit named, some saved today | Only 38 of these fit today. Your account takes 50 new items a day, and 12 are saved already. The first 38 are imported now; the rest can be imported from 01:00 tomorrow. | pause-circle `pending` | **Import 38 images** |
-| The same, none saved today | Only 50 of these fit today. Your account takes 50 new items a day. The first 50 are imported now; the rest can be imported from 01:00 tomorrow. | pause-circle `pending` | Import 50 images |
-| 0 < fits < U, the import cap named, nothing saved today (USE-189) | Only 40 of these fit today. Your account takes 50 new items a day. Imports stop at 40 of them, so the last 10 are kept for everything else you save later today. The first 40 are imported now; the rest can be imported from 01:00 tomorrow. | pause-circle `pending` | Import 40 images |
-| The same, some saved today | Only 28 of these fit today. Your account takes 50 new items a day, and 12 are saved already. Imports stop at 40 of them, so the last 10 are kept for everything else you save later today. The first 28 are imported now; the rest can be imported from 01:00 tomorrow. | pause-circle `pending` | Import 28 images |
+| 0 < fits < U, the daily limit named, some saved today | Only 38 of these fit today. Your account takes 50 new items a day, and 12 are saved already. The first 38 are imported now; the rest can be imported from 1:00 tomorrow. | pause-circle `pending` | **Import 38 images** |
+| The same, none saved today | Only 50 of these fit today. Your account takes 50 new items a day. The first 50 are imported now; the rest can be imported from 1:00 tomorrow. | pause-circle `pending` | Import 50 images |
+| 0 < fits < U, the import cap named, nothing saved today (USE-189) | Only 40 of these fit today. Your account takes 50 new items a day. Imports stop at 40 of them, so the last 10 are kept for everything else you save later today. The first 40 are imported now; the rest can be imported from 1:00 tomorrow. | pause-circle `pending` | Import 40 images |
+| The same, some saved today | Only 28 of these fit today. Your account takes 50 new items a day, and 12 are saved already. Imports stop at 40 of them, so the last 10 are kept for everything else you save later today. The first 28 are imported now; the rest can be imported from 1:00 tomorrow. | pause-circle `pending` | Import 28 images |
 | 0 < fits < U, the item limit named | Only 20 of these fit. Your library holds up to 500 items and has 480. The first 20 are imported now. To import the rest, delete items you don't need. | info `muted` | Import 20 images |
-| Fits = 0, the daily limit | None of these fit today. Your account takes 50 new items a day, and they're all saved already. Choose these again from 01:00 tomorrow. | pause-circle `pending`, text `label` `foreground` | No Import button. "Choose again" is the only action, as for "None usable" |
-| Fits = 0, the import cap: the cap ≤ saved < the day (USE-189) | None of these fit today. Your account takes 50 new items a day, and 43 are saved already. Imports stop at 40 of them, so the 7 left are kept for everything else you save later today. Choose these again from 01:00 tomorrow. | pause-circle `pending`, text `label` `foreground` | the same |
+| Fits = 0, the daily limit | None of these fit today. Your account takes 50 new items a day, and they're all saved already. Choose these again from 1:00 tomorrow. | pause-circle `pending`, text `label` `foreground` | No Import button. "Choose again" is the only action, as for "None usable" |
+| Fits = 0, the import cap: the cap ≤ saved < the day (USE-189) | None of these fit today. Your account takes 50 new items a day, and 43 are saved already. Imports stop at 40 of them, so the 7 left are kept for everything else you save later today. Choose these again from 1:00 tomorrow. | pause-circle `pending`, text `label` `foreground` | the same |
 | Fits = 0, the item limit | None of these fit. Your library has reached its limit of 500 items. Delete items you don't need, then choose these again. | info, `label` `foreground` | the same |
 | Fits = 0, the space for images is full | None of these fit. Your space for images is full: 25 MB. Delete images you don't need, then choose these again. | info, `label` `foreground` | the same |
 | Space left < the images to import × `TYPICAL_IMPORT_BYTES` | Your space for images has 3.2 MB of 25 MB left, which may not hold all of these. If it fills, the import stops and says so. | info `muted` | unchanged |
@@ -5879,19 +5879,19 @@ The refusal means "this file would pass the limit", not "you are at 25 MB". So t
 
 | Cause | Status line | Heading | Paragraph | Announced |
 | -- | -- | -- | -- | -- |
-| `daily_limit`, planned or part-way | pause-circle, **Done for today**, `pending` | 38 of 400 imported | Today's limit of 50 new items is reached. The other 362 can be imported from 01:00 tomorrow: open Import and choose the same images. The ones already saved are skipped. | status: "Import done for today. 38 of 400 imported." |
-| `import_cap`, planned or part-way (USE-189) | pause-circle, **Done for today**, `pending` | 40 of 400 imported | Imports stop at 40 of the day's 50 new items, so the last 10 are kept for everything else you save later today. The other 360 can be imported from 01:00 tomorrow: open Import and choose the same images. The ones already saved are skipped. | status: "Import done for today. 40 of 400 imported." |
+| `daily_limit`, planned or part-way | pause-circle, **Done for today**, `pending` | 38 of 400 imported | Today's limit of 50 new items is reached. The other 362 can be imported from 1:00 tomorrow: open Import and choose the same images. The ones already saved are skipped. | status: "Import done for today. 38 of 400 imported." |
+| `import_cap`, planned or part-way (USE-189) | pause-circle, **Done for today**, `pending` | 40 of 400 imported | Imports stop at 40 of the day's 50 new items, so the last 10 are kept for everything else you save later today. The other 360 can be imported from 1:00 tomorrow: open Import and choose the same images. The ones already saved are skipped. | status: "Import done for today. 40 of 400 imported." |
 | `item_limit` | stop icon, **Stopped**, `foreground` | 20 of 400 imported | Your library has reached its limit of 500 items, so the other 380 weren't imported. To import them, delete items you don't need, then open Import and choose the same images. The ones already saved are skipped. | alert: "Import stopped. 20 of 400 imported. Your library is full." |
 | `storage_full` | stop icon, **Stopped**, `foreground` | 120 of 400 imported | There isn't enough space left for images, so the other 280 weren't imported. To import them, delete images you don't need, then open Import and choose the same images. The ones already saved are skipped. | alert: "Import stopped. 120 of 400 imported. No space left for images." |
-| `slow_down` for the day | pause-circle, **Done for today**, `pending` | 143 of 400 imported | Tuckaway has had too many requests from your account today, so the other 257 weren't imported. They can be imported from 01:00 tomorrow: open Import and choose the same images. The ones already saved are skipped. | status: "Import done for today. 143 of 400 imported." |
+| `slow_down` for the day | pause-circle, **Done for today**, `pending` | 143 of 400 imported | Tuckaway has had too many requests from your account today, so the other 257 weren't imported. They can be imported from 1:00 tomorrow: open Import and choose the same images. The ones already saved are skipped. | status: "Import done for today. 143 of 400 imported." |
 
 * Focus goes to the `h1`.
 * When nothing was saved, the USE-91 rule applies. The heading is "Nothing was imported", and the paragraph names "the 400 images" instead of "the other 400", and leaves out "The ones already saved are skipped."
 * With one left: "The other 1 can be imported…" and "the other 1 wasn't imported. To import it, …". "Choose the same images" stays plural (USE-88).
 * "Your last import didn't finish", "Continue your last import" and Settings' "Your last import didn't finish: 38 of 400 saved." are unchanged. They already carry the import on.
-* **`import_cap` (USE-189).** A part-way refusal by the cap comes when another tab's or device's import, or other saves, used the cap first. With nothing saved: "Nothing was imported", and "Imports stop at 40 of the day's 50 new items, so the last 10 are kept for everything else you save later today. The 400 images can be imported from 01:00 tomorrow: open Import and choose the same images." When a number is missing, or the refusal's cap isn't the one planned with, the first sentence is "Imports leave room in the day for everything else you save." The library guard applies: without it the first sentence ends at "…of the day's 50 new items." When the day itself is full, the `daily_limit` row shows, unchanged.
+* **`import_cap` (USE-189).** A part-way refusal by the cap comes when another tab's or device's import, or other saves, used the cap first. With nothing saved: "Nothing was imported", and "Imports stop at 40 of the day's 50 new items, so the last 10 are kept for everything else you save later today. The 400 images can be imported from 1:00 tomorrow: open Import and choose the same images." When a number is missing, or the refusal's cap isn't the one planned with, the first sentence is "Imports leave room in the day for everything else you save." The library guard applies: without it the first sentence ends at "…of the day's 50 new items." When the day itself is full, the `daily_limit` row shows, unchanged.
 
-**Every image imported, and imports done for today (USE-189).** When the images to import were exactly what imports had left today (U = cap left, and less than the saves left today, when the import started), every one was saved, and the library still has room after it, Finished "All saved" keeps its status line (check-circle, **Done**), its heading ("40 screenshots imported") and its announcement ("Import finished. 40 of 40 imported."), and gains a paragraph 12px below the heading, `body-sm` `muted`: "Imports are done for today: they stop at 40 of the day's 50 new items, so the last 10 are kept for everything else you save later today. You can import more from 01:00 tomorrow." "Import more" isn't offered, because nothing more fits today; primary **Go to your items** is the one button, and drops the device's record, as now. The page works this out from what it planned when the import started, kept with the batch in memory only; when it can't tell, or that time has passed, Finished is as before. With failures, Finished is unchanged and "Try 9 again" stays; if the cap is reached meanwhile, the retry ends in the `import_cap` row above. The library guard applies.
+**Every image imported, and imports done for today (USE-189).** When the images to import were exactly what imports had left today (U = cap left, and less than the saves left today, when the import started), every one was saved, and the library still has room after it, Finished "All saved" keeps its status line (check-circle, **Done**), its heading ("40 screenshots imported") and its announcement ("Import finished. 40 of 40 imported."), and gains a paragraph 12px below the heading, `body-sm` `muted`: "Imports are done for today: they stop at 40 of the day's 50 new items, so the last 10 are kept for everything else you save later today. You can import more from 1:00 tomorrow." "Import more" isn't offered, because nothing more fits today; primary **Go to your items** is the one button, and drops the device's record, as now. The page works this out from what it planned when the import started, kept with the batch in memory only; when it can't tell, or that time has passed, Finished is as before. With failures, Finished is unchanged and "Try 9 again" stays; if the cap is reached meanwhile, the retry ends in the `import_cap` row above. The library guard applies.
 
 ### 5. Whole-app AI ceiling: reading paused for everyone
 
@@ -5906,19 +5906,19 @@ The ranking becomes **off, credit, app, user, app_imports, imports**. Neither ne
 
 | | Line 1 | What it tells the person |
 | -- | -- | -- |
-| user (today) | Reading is paused until 01:00 tomorrow at the latest | Their own use and their own limit, with amounts |
-| **app** | Reading is paused for everyone until 01:00 tomorrow at the latest | A limit everyone shares. No amounts. Their own limit is not the cause |
+| user (today) | Reading is paused until 1:00 tomorrow at the latest | Their own use and their own limit, with amounts |
+| **app** | Reading is paused for everyone until 1:00 tomorrow at the latest | A limit everyone shares. No amounts. Their own limit is not the cause |
 | credit (owner's words, unchanged) | Reading is paused: this Tuckaway's AI credit has run out. | No time. It lifts only when someone adds credit |
 
 **`"app"`.** The notice layout of USE-38: a 20px pause-circle in `pending`, line 1 in `label` `pending`, line 2 in `meta` `muted`.
 
 | Place | Line 1 | Line 2 |
 | -- | -- | -- |
-| Home, under the search box | Reading is paused for everyone until 01:00 tomorrow at the latest | Everyone using this Tuckaway shares one daily AI limit, and it has been reached. The pause can end sooner if that limit is raised. What you save is kept and read after that, with nothing for you to do. |
+| Home, under the search box | Reading is paused for everyone until 1:00 tomorrow at the latest | Everyone using this Tuckaway shares one daily AI limit, and it has been reached. The pause can end sooner if that limit is raised. What you save is kept and read after that, with nothing for you to do. |
 | Item page, pending item: it replaces the paragraph "The summary and tags will show here…". 8px below the status line, and "Check now" stays below it | the same | Everyone using this Tuckaway shares one daily AI limit, and it has been reached. The pause can end sooner if that limit is raised. This item is read after that, with nothing for you to do. |
 | Settings, in the Limits section (section 6) | the same | the same as home |
 | Import, the Reading block | the same | Everyone using this Tuckaway shares one daily AI limit, and it has been reached. The pause can end sooner if that limit is raised. The 292 waiting are read after that by themselves, which may take about 2 days. You can close this screen. |
-| Import, the Start note | 292 imported images are waiting. Reading is paused for everyone until 01:00 tomorrow at the latest. | |
+| Import, the Start note | 292 imported images are waiting. Reading is paused for everyone until 1:00 tomorrow at the latest. | |
 
 **On home** the notice shows whether or not anything is waiting, as the credit notice does, because search also turns to keywords. It is not shown while loading, in the empty state, in the error state or in the out-of-date state. The same rule applies in Settings.
 
@@ -5926,7 +5926,7 @@ The ranking becomes **off, credit, app, user, app_imports, imports**. Neither ne
 * For one image: "The 1 waiting is read after that by itself, which may take about a day." and "1 imported image is waiting. Reading is paused for everyone…".
 * When there is no estimate, ", which may take about 2 days" is left out.
 
-**What the server renders first.** Line 1 stops at "Reading is paused for everyone". The browser adds " until 01:00 tomorrow at the latest".
+**What the server renders first.** Line 1 stops at "Reading is paused for everyone". The browser adds " until 1:00 tomorrow at the latest".
 
 **Spinners and search.** Every pending row and the import row show the still clock. Search answers by keyword, with no sign that it did.
 
@@ -5934,13 +5934,13 @@ The ranking becomes **off, credit, app, user, app_imports, imports**. Neither ne
 
 | Place | Line 1 | Line 2 |
 | -- | -- | -- |
-| Home | Reading imported images is paused for everyone until 01:00 tomorrow at the latest | When this Tuckaway's shared daily AI limit is nearly reached, imported images wait so that what everyone saves is still read. The pause can end sooner if that limit is raised. They're read after that, with nothing for you to do. |
+| Home | Reading imported images is paused for everyone until 1:00 tomorrow at the latest | When this Tuckaway's shared daily AI limit is nearly reached, imported images wait so that what everyone saves is still read. The pause can end sooner if that limit is raised. They're read after that, with nothing for you to do. |
 | Import, the Reading block | the same | The first sentence and the second as on home, then: The 292 waiting are read after that by themselves, which may take about 2 days. You can close this screen. |
-| Import, the Start note | 292 imported images are waiting. Reading them is paused for everyone until 01:00 tomorrow at the latest. | |
+| Import, the Start note | 292 imported images are waiting. Reading them is paused for everyone until 1:00 tomorrow at the latest. | |
 
 **Assistive tech.**
 * The notices are not live regions. They are read in page order: on home after the search box, and on the item page after the status line.
-* The import page announces once a visit, through its status region: "Reading paused for everyone until 01:00 tomorrow at the latest." (for `app_imports`: "Reading imported images paused for everyone until 01:00 tomorrow at the latest.").
+* The import page announces once a visit, through its status region: "Reading paused for everyone until 1:00 tomorrow at the latest." (for `app_imports`: "Reading imported images paused for everyone until 1:00 tomorrow at the latest.").
 
 **The item page for the other pauses.** The item page uses the same slot for `user`, `credit` and `off`. It takes home's words, with the last sentence changed for the item:
 * user: "… This item is read after that, with nothing for you to do."
@@ -5961,7 +5961,7 @@ The `app` case is required by USE-100. If the others are left out, those pauses 
 | Row | New items today · 12 of 50 | `items_today`, `items_per_day` |
 | Row | Space for images · 3.2 MB of 25 MB | `files_bytes`, `files_bytes_max` |
 | At or over a limit, the value | Full: 500 of 500 · Reached: 50 of 50 · Full: 25.0 MB of 25 MB | The same numbers. A word, not a colour |
-| Line 1, `meta` `muted`, 12px below the rows | New items today counts everything saved, imported or added with a token, including items deleted since. The count starts again at 01:00 tomorrow. | `resets_at`. The server renders it up to "since." |
+| Line 1, `meta` `muted`, 12px below the rows | New items today counts everything saved, imported or added with a token, including items deleted since. The count starts again at 1:00 tomorrow. | `resets_at`. The server renders it up to "since." |
 | Line 2, 8px below | Space for images counts images still uploading or not yet saved. Links and notes don't use it. Deleting an image frees its space at once. | |
 | The reading notice, 16px below | Section 5, for `off`, `credit`, `app` and `user` (not the import kinds) | `ai_budget_for_me` |
 | Couldn't load | Couldn't load your limits. Check your connection and try again. Then an outlined "Try again" | |
@@ -5983,17 +5983,17 @@ The `app` case is required by USE-100. If the others are left out, those pauses 
 **The words for one minute and for the day.**
 
 * **Minute:** "Too many requests at once. Wait a minute, then try again."
-* **Day:** "You've reached today's limit for {searching | loading items | loading images | exporting | images}. It works again from 01:00 tomorrow." ("loading images" and "images" since USE-130: the image limit, under the item page's picture and in an export stopped while it downloads images.)
+* **Day:** "You've reached today's limit for {searching | loading items | loading images | exporting | images}. It works again from 1:00 tomorrow." ("loading images" and "images" since USE-130: the image limit, under the item page's picture and in an export stopped while it downloads images.)
 
 | Kind | Place | One minute | For the day |
 | -- | -- | -- | -- |
-| Search | The error block | Heading **Too many searches**. Paragraph "Wait a minute, then try again." "Try again" and "Clear search" as today. Announced: "Too many searches" | Heading **Too many searches today**. Paragraph "Search works again from 01:00 tomorrow." "Clear search" only. Announced: "Too many searches today" |
+| Search | The error block | Heading **Too many searches**. Paragraph "Wait a minute, then try again." "Try again" and "Clear search" as today. Announced: "Too many searches" | Heading **Too many searches today**. Paragraph "Search works again from 1:00 tomorrow." "Clear search" only. Announced: "Too many searches today" |
 | Item data | Home's "Show more", "Check now" and "Show all". Home shown again (USE-154) is counted too, and says nothing: it stays as it was left | The minute sentence, in that place's existing slot and style, with its button. "Check now" gets the line under the button | The day sentence with "loading items". No button |
 | Images (USE-130) | The picture's "Try again" on the item page | The minute sentence under the picture, with "Try again" | The day sentence with "loading images". No button. A thumbnail on home or in search shows its placeholder |
-| Export | Counting | "Couldn't count what you've saved. Too many requests at once. Wait a minute, then try again." and "Try again" | "Couldn't count what you've saved. You've reached today's limit for exporting. It works again from 01:00 tomorrow." No button |
-| Export | Building | It waits by itself. A note under the counts (clock icon `muted`): "Too many requests at once. The export carries on by itself in a minute." Status, once: "Export waiting a minute." | Status pause-circle, "Stopped", `pending`. Heading **Export stopped for today**. Paragraph "Parts 1 and 2 are saved. You've reached today's limit for exporting. Start the export again from 01:00 tomorrow; it begins from part 1." (when the image limit stopped a download, USE-130: "…today's limit for images…") (nothing saved: "Nothing was saved. You've reached today's limit for exporting. Start the export again from 01:00 tomorrow.") Primary "Done". Alert: "Export stopped. Parts 1 and 2 are saved." (nothing saved: "Export stopped. Nothing was saved.") Focus goes to the `h1` |
-| Capture | Add sheet | "Couldn't save: too many requests at once. Wait a minute, then try again." (the error slot as today) | "Couldn't save: too many requests from your account today. You can save again from 01:00 tomorrow." (pause-circle `pending`) |
-| Capture | Share page | It stays in "Saving" and waits by itself. Paragraph: "Too many requests at once. This saves by itself in a minute." Status, once: "Waiting a minute, then saving." | Status pause-circle, "Not saved", `pending`. Heading "This wasn't saved". Paragraph "Tuckaway has had too many requests from your account today. Share it again from 01:00 tomorrow." Outlined "Go to your items" only |
+| Export | Counting | "Couldn't count what you've saved. Too many requests at once. Wait a minute, then try again." and "Try again" | "Couldn't count what you've saved. You've reached today's limit for exporting. It works again from 1:00 tomorrow." No button |
+| Export | Building | It waits by itself. A note under the counts (clock icon `muted`): "Too many requests at once. The export carries on by itself in a minute." Status, once: "Export waiting a minute." | Status pause-circle, "Stopped", `pending`. Heading **Export stopped for today**. Paragraph "Parts 1 and 2 are saved. You've reached today's limit for exporting. Start the export again from 1:00 tomorrow; it begins from part 1." (when the image limit stopped a download, USE-130: "…today's limit for images…") (nothing saved: "Nothing was saved. You've reached today's limit for exporting. Start the export again from 1:00 tomorrow.") Primary "Done". Alert: "Export stopped. Parts 1 and 2 are saved." (nothing saved: "Export stopped. Nothing was saved.") Focus goes to the `h1` |
+| Capture | Add sheet | "Couldn't save: too many requests at once. Wait a minute, then try again." (the error slot as today) | "Couldn't save: too many requests from your account today. You can save again from 1:00 tomorrow." (pause-circle `pending`) |
+| Capture | Share page | It stays in "Saving" and waits by itself. Paragraph: "Too many requests at once. This saves by itself in a minute." Status, once: "Waiting a minute, then saving." | Status pause-circle, "Not saved", `pending`. Heading "This wasn't saved". Paragraph "Tuckaway has had too many requests from your account today. Share it again from 1:00 tomorrow." Outlined "Go to your items" only |
 | Capture | Import | It waits by itself. A note under the counts (clock icon `muted`): "Too many requests at once. The import carries on by itself in a minute." Status, once: "Import waiting a minute." | Section 4, the end states |
 | All | Token reply | Too many requests. Try again after the number of seconds in Retry-After. | The same |
 

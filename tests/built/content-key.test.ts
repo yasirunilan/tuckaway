@@ -11,7 +11,7 @@ import { generateToken, hashToken } from "@/lib/tokens/format";
 import { madeUpContentKey, makeContentKey } from "../../scripts/content-key.mjs";
 import { cookieHeader, signIn, type SessionUser } from "../db/app-session";
 import { admin, createUserWithData, deleteUser, parkQueuedJobs, PNG } from "../db/helpers";
-import { describeBuildKey, findBuildKey } from "./build-key";
+import { describeBuildKey, findBuildKeys } from "./build-key";
 import { startBuiltApp, type BuiltApp } from "./start-app";
 
 // The content main key on the real server (USE-134, threats 209 and 211).
@@ -179,7 +179,7 @@ describe("the content key on the built app", () => {
     // A build without a key would let this pass whatever the code does. Any
     // key but a made-up one stops the test with a message that names the
     // file and the key's id, and never the key (USE-153).
-    const found = describeBuildKey(findBuildKey(process.cwd()));
+    const found = describeBuildKey(findBuildKeys(process.cwd()));
     expect(found.ok, found.ok ? undefined : found.message).toBe(true);
     if (!found.ok) return;
     const key = found.key;

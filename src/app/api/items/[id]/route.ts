@@ -5,9 +5,10 @@ import { handleDelete } from "@/lib/items/delete";
 import { itemDetailDeps } from "@/lib/items/deps";
 import { handleItemDetail } from "@/lib/items/detail-handlers";
 
-// GET: one indexed read and at most one signed link. DELETE: one read, one
-// storage call and one database call, each bounded at 5 seconds. PATCH: one
-// read, one database call and one read again, within one 10-second budget.
+// GET: one indexed read; the image address is the image route's, made
+// without asking storage (USE-130). DELETE: one read, one storage call and
+// one database call, each bounded at 5 seconds. PATCH: one read, one
+// database call and one read again, within one 10-second budget.
 export const maxDuration = 15;
 
 export async function GET(request: Request, context: RouteContext<"/api/items/[id]">): Promise<Response> {
