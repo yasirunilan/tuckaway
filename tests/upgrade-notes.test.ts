@@ -155,7 +155,7 @@ const NOTES: { issue: string; heading: string; migration: string; applied: strin
   },
   {
     issue: "USE-168",
-    heading: "### USE-168: deleting an account no longer meets a picture request or a token capture in a deadlock",
+    heading: "### USE-168: deleting an account no longer meets a picture request in a deadlock",
     migration: "20261219100000_delete_account_counts_first.sql",
     applied: "19 Dec 2026",
   },
