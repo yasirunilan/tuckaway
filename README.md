@@ -77,17 +77,20 @@ The project's privacy policy, terms of use and public deletion page are static p
 You need pnpm, Docker, jq (`pnpm check` runs CI's Supabase CLI check, which uses jq) and, for `pnpm test:built`, Google Chrome or Chromium. pnpm itself runs on the Node.js in your shell, which must be 22.13 or later. With Corepack, which comes with Node.js 22 and 24 (`corepack enable` once), `pnpm` is always the version that `package.json` names in `packageManager`. Node.js 25 and later come without Corepack, so keep your shell on 22 or 24, and don't run `nvm use` in the checkout: `.nvmrc` says 26, for CI, and a shell switched to 26 has no `pnpm`. If your shell's Node.js is 25 or later, add Corepack to it once with `npm install -g corepack`, then run `corepack enable`. The repository brings everything else, and nothing is installed for the whole computer:
 
 - **Node.js 26.** `pnpm install` downloads the release that `pnpm-lock.yaml` pins (from `engines.runtime` in `package.json`) from nodejs.org into `node_modules`, and stops unless it matches the lockfile's sha256. Every `pnpm` script and `pnpm exec` command runs with it, whatever `node -v` says in your shell. Vercel's builds get it the same way, from nodejs.org and checked against the same sha256, unless the build cache of an earlier build already holds it.
-- **Supabase CLI 3.5,** the `supabase` devDependency. `pnpm db:start`, `pnpm db:reset`, `pnpm test:db` and the other scripts use it. Run it yourself as `pnpm exec supabase …`. A `supabase` installed some other way, such as with Homebrew, is not used and can stay at any version. A command with `--remote` goes to the linked hosted project. In a checkout with no link, it lists every project in your Supabase account and asks you to pick one instead, so run `pnpm exec supabase link` first (step A2 under "Deploying on free plans"), and check the project it names before you answer yes.
+- **Supabase CLI 3.7,** the `supabase` devDependency. `pnpm db:start`, `pnpm db:reset`, `pnpm test:db` and the other scripts use it. Run it yourself as `pnpm exec supabase …`. A `supabase` installed some other way, such as with Homebrew, is not used and can stay at any version. A command with `--remote` goes to the linked hosted project. In a checkout with no link, it lists every project in your Supabase account and asks you to pick one instead, so run `pnpm exec supabase link` first (step A2 under "Deploying on free plans"), and check the project it names before you answer yes.
 
 `npm` and `npx` work in the checkout too, on any Node.js. Once `pnpm install` has run, a package started with `npx` in the checkout runs on its Node.js 26, because npx puts `node_modules/.bin`, where pnpm links that Node.js, first on `PATH`. Run the repository's own tools with `pnpm exec …`, such as `pnpm exec tsc -v`.
+
+**Close the local stack to your network.** Supabase CLI 3.7 opens the local stack's ports, 54321 to 54324, on every network your computer is on. Anyone on the same Wi-Fi could then sign in to the local database as a superuser with the password every local stack shares, use Studio, which asks for no sign-in, and read your sign-in codes in the mail viewer. `pnpm db:start` starts the stack on a Docker network that publishes its ports only on 127.0.0.1. On Linux, with Docker Engine 28.0.0 or later (28.3.3 or later if firewalld runs), that closes them. Docker Desktop doesn't pass that address on: on macOS its own listener still answers on every network. There, set Docker Desktop's port binding behavior to "Localhost only" (Docker Desktop 4.52 or later), or block incoming connections to Docker in your firewall. After `pnpm db:start`, run `pnpm db:ports`. It lists the stack's ports and where each one answers. It exits with 1 while any of them answers beyond your computer, and with 2 when it can't tell, as on Windows. Until it passes, use the stack only on a network you trust.
 
 In a new checkout or worktree, from a new terminal:
 
 ```sh
-pnpm install                        # also downloads Node.js 26 and Supabase CLI 3.5 into node_modules
+pnpm install                        # also downloads Node.js 26 and Supabase CLI 3.7 into node_modules
 pnpm exec node -v                   # v26.x: the Node.js every pnpm script runs with
-pnpm exec supabase --version        # 3.5.0
+pnpm exec supabase --version        # 3.7.0
 pnpm db:start                       # starts a local database and applies the migrations
+pnpm db:ports                       # every port must answer only on this computer
 cp .env.example .env.local          # then fill it in, see below
 pnpm content-key:new --made-up --out .env.local   # a made-up content key for this computer
 pnpm owner:create you@example.com   # makes your account; see "Sign-in setup"
@@ -99,6 +102,8 @@ Fill in `.env.local` using the values that `pnpm db:start` prints: the project U
 Under `pnpm dev` the session cookie is `tuckaway-auth-token`, without `Secure`, so it works over `http`. A production build (`pnpm build && pnpm start`) names it `__Host-tuckaway-auth-token` and marks it `Secure`, even on `localhost`.
 
 The project URL is also written into the app's content security policy, as the one other origin pages may send requests to (the sign-in page's request for a code). Pages load no images from it: since USE-130 every saved picture comes through the app's own address. Like every `NEXT_PUBLIC_` setting it is fixed when the app is built: a copy built with one project URL and run with another cannot sign in or show its pictures. It must be `https`, or `http` on `localhost`, `127.0.0.1` or `[::1]`; any other value stops `pnpm build` and `pnpm start` with a message that names the setting.
+
+**A phone and the local app.** To open the local app on an Android phone, such as for screenshots, connect the phone by USB with USB debugging on, run `adb reverse tcp:3000 tcp:3000` and `adb reverse tcp:54321 tcp:54321`, and open http://127.0.0.1:3000 on the phone. The phone reaches your computer through the cable, so nothing needs to answer on your network.
 
 ## Sign-in setup
 
@@ -614,7 +619,7 @@ You need:
 - a Vercel account on the Hobby plan. Hobby is for personal, non-commercial use only;
 - a Supabase account with one project on the Free plan;
 - a domain of your own, where you can add DNS records, and an account with a mail provider, such as Resend's free plan (see "Sign-in emails");
-- on your computer: pnpm, on Node.js 22.13 or later, with this repository checked out and `pnpm install` run in it. That brings Node.js 26 and Supabase CLI 3.5 into the checkout (see "Running locally"); Docker is not needed for these steps.
+- on your computer: pnpm, on Node.js 22.13 or later, with this repository checked out and `pnpm install` run in it. That brings Node.js 26 and Supabase CLI 3.7 into the checkout (see "Running locally"); Docker is not needed for these steps.
 
 Do the steps in this order. Each one says what you should see. If you see something else, stop there.
 
@@ -877,7 +882,9 @@ Leave these settings blank on Vercel, or set them to the values above. A value s
 
 `WORKER_URL` is for `pnpm worker:run` on your own computer and does not go on Vercel.
 
-A preview deployment (every branch other than `main`) gets none of the secrets, and no security check: once Supabase's CAPTCHA is on, a preview cannot send email codes (the owner accepted this on 17 December 2026; QA tests on local stacks). It still talks to the same hosted database with the signed-in visitor's own session, but its worker refuses to run and saving with a capture token fails. Since USE-134 saving from a preview's own pages fails too, with a server error: `CONTENT_KEY` is set for Production only, so a preview makes no account key and saves nothing (the owner's decision of 10 December 2026). It can't read an encrypted item either, so since USE-137 its pages show "This item can't be shown" for every item saved since, and search fails. Since USE-133 it shows no pictures either: the image route reads them with the secret key (the owner's decision of 17 December 2026). That is on purpose.
+Only `main` deploys (USE-127): `vercel.json` turns off Vercel's deployments for every other branch, so pushing a branch or opening a pull request makes no preview. A preview made another way, by hand or before USE-127, gets none of the secrets, and no security check: once Supabase's CAPTCHA is on, a preview cannot send email codes (the owner accepted this on 17 December 2026; QA tests on local stacks). It still talks to the same hosted database with the signed-in visitor's own session, but its worker refuses to run and saving with a capture token fails. Since USE-134 saving from a preview's own pages fails too, with a server error: `CONTENT_KEY` is set for Production only, so a preview makes no account key and saves nothing (the owner's decision of 10 December 2026). It can't read an encrypted item either, so since USE-137 its pages show "This item can't be shown" for every item saved since, and search fails. Since USE-133 it shows no pictures either: the image route reads them with the secret key (the owner's decision of 17 December 2026). That is on purpose.
+
+**Turning previews back on.** Remove the `git` entry from `vercel.json`, or add a rule set to `true` for the branches you want, such as `"preview/**": true` (`*` stops at a `/`, `**` doesn't), and change `tests/vercel-config.test.ts` to match. Each push to such a branch then makes one deployment. Vercel's Hobby plan allows 100 deployments a day for the whole account, production's and your other projects' included. Past that, Vercel refuses every new deployment, production's too, marks the commit "Deployment rate limited" on GitHub, and doesn't try again: the live app keeps its code until `main` deploys again. A pull request pushed several times uses several, and so does each of Dependabot's. Previews still get none of the secrets.
 
 ### Your own address (optional)
 
@@ -1129,6 +1136,7 @@ Tuckaway runs on free plans with tight caps, and scales only if people use it (t
 | Supabase monthly active users, 50,000 | The same restriction | 30 accounts | Far away: none |
 | Supabase: a free project with no activity for 7 days | The project is paused until you restore it | The scheduled run calls the database 96 times a day | None: see "What can pause the deployment" |
 | Vercel Hobby: active CPU 4 hours, provisioned memory 360 GB-hours, function invocations 1 million, fast origin transfer 10 GB, fast data transfer 100 GB, a month | Vercel can pause the whole Hobby team: every deployment answers `503 DEPLOYMENT_PAUSED`, usually for 30 days, and it doesn't resume by itself (threat 94) | Each account's request limits (USE-116), the worker's caps, the 15-minute schedule. **Not measured by the app**: check the Usage page (below) | Active CPU, memory or invocations over half the allowance by the 15th of a month |
+| Vercel Hobby: 100 deployments a day, for the whole account (read 22 December 2026) | Vercel refuses every new deployment, production's included, and doesn't try again: a merge to `main` doesn't reach the live app until `main` deploys again (threat 287) | Only `main` deploys (USE-127): one deployment a merge | None, while only `main` deploys |
 | Vercel Schedules (Beta): at most every 15 minutes, 5,000 runs a month | Past 5,000 runs, scheduled runs are skipped until the next period (threat 96) | The worker every 15 minutes and the backup four times a day (USE-47): about 3,100 runs a month | Never, unless a schedule is changed |
 | Resend Free: 100 emails a day, 3,000 a month | Sign-in emails stop: nobody can get a code until the next day or month | At most 20 sign-in emails an hour for the whole app (decision 115); new accounts' share: 10 in any hour, 50 a UTC day, and none once the month reaches 2,400 (USE-104) | More than 60 sign-in emails a day on 3 days in a week, or more than 1,500 by the 15th of a month |
 | Healthchecks.io Hobbyist: 20 checks, free | Not a limit the app reaches: it uses one check, and the backup another (USE-47) | One ping a run | None |
@@ -1393,7 +1401,7 @@ This checks neither the snapshot's proof nor the sign-in rows, and skips the mai
 
 A developer or QA runs this on made-up data before a change to the backup is merged, in a private local stack and with a made-up main key, never the live one. Nothing touches B2: a folder stands in for the bucket.
 
-1. A private local stack with its own `project_id` and ports, and `pnpm db:reset`.
+1. A private local stack with its own `project_id` and ports, started with `pnpm db:start`, and `pnpm db:reset`.
 2. `.env.local`: `pnpm content-key:new --made-up --out .env.local` sets the local stack's main key. Add the stack's URL and publishable key, `SUPABASE_SECRET_KEY` (the stack's service role key), `AI_DESCRIBE_PROVIDER=fake`, `AI_EMBED_PROVIDER=fake` and a `CRON_SECRET`. Then `BACKUP_AGE_RECIPIENT` from `age-keygen -o <a folder outside the repository>/drill-age-key.txt`, `BACKUP_FAKE_STORE_DIR` set to an empty folder outside the repository, given as an absolute path, and `BACKUP_DATABASE_URL=postgresql://tuckaway_backup:<a made-up password>@127.0.0.1:<the stack's database port>/postgres`, after `alter role tuckaway_backup login password '<the made-up password>';` in the stack's database.
 3. `pnpm dev`. Sign in with a made-up `example.com` address, save a few notes and a picture, let them be described, delete one, make a capture token, and note what the items, the picture, a word search and a search by meaning show.
 4. Back up: `curl -s -X POST -H "authorization: Bearer <the CRON_SECRET>" http://localhost:3000/api/backup/run` answers `"outcome":"ok"`.
@@ -1406,7 +1414,7 @@ A developer or QA runs this on made-up data before a change to the backup is mer
    ```
    It prints `Main-key check passed. Row checks passed.` and `Result: complete.`.
 7. Sign in again. The items, the picture, word search and search by meaning show what they showed before, and the content reads. The deleted item stays gone: saving it again under its id gets `409`. The old capture token gets `401`.
-8. `pnpm exec supabase stop --no-backup`, and delete the folder, the drill's age key and the second key file.
+8. `pnpm exec supabase stop --no-backup`, and delete the folder, the drill's age key and the second key file. Then `docker network rm supabase_network_<project_id>`.
 
 The developer ran this for USE-47 on 19 December 2026; the PR records what it showed. `BACKUP_FAKE_STORE_DIR` works only under `pnpm dev`, never in a build or on Vercel.
 
@@ -1771,7 +1779,7 @@ Do these after the first deployment and after any change to the settings. Use on
     ```
     The first prints a number; the second fails with `permission denied for schema auth`. If the login fails with a certificate error, stop and report it on USE-47: don't turn the check off.
 41. **The first backup** (decisions 151 and 153). After the deployment with the settings, wait for the next scheduled time (01:20, 07:20, 13:20 or 19:20 UTC), or run one: `curl -s -X POST -H "authorization: Bearer <cron secret>" https://<app>/api/backup/run`, which can take up to 5 minutes. It answers `"outcome":"ok"`, `"triggers":"ok"` and `"snapshot":true`, and Vercel's Logs show the same in a `backup_run` line; a second call at once answers `already_done`. The Schedules tab shows `backup`, and Healthchecks shows a ping on the `backup` check. In the B2 web console, Browse Files shows `runs/` with one snapshot and `o/` with the objects; open one file under `o/`: its details show Object Lock `governance` until about 30 days from now. That proves the bucket's default lock applies to the run's uploads, which send no lock of their own. On the day this passes, and not before, the site changes to the version that says backups are running (see the start of "Backups (USE-47)"). If the first backup fails, the site waits.
-42. **The restore drill, with the real backup** (decision 71, threat 142). Within a week of the first backup, and then every 3 months: on your computer, in a fresh checkout of the deployed commit with its own local stack (`pnpm db:start`, then `pnpm db:reset`), run step 3 of "Restoring from a backup" with the restore key, your age key and one of the main key's offline copies, with `--db postgresql://postgres:postgres@127.0.0.1:54322/postgres --api http://127.0.0.1:54321` and the local stack's service role key as `SUPABASE_SECRET_KEY`. It must print `Main-key check passed.` and `Result: complete.`, with the snapshot's counts. Record the date and the counts on USE-47, and alternate the main key's copy each time, so both are proven. Don't start the app on that stack with the live main key. Then `pnpm exec supabase stop --no-backup`, which deletes the local copy.
+42. **The restore drill, with the real backup** (decision 71, threat 142). Within a week of the first backup, and then every 3 months: on your computer, in a fresh checkout of the deployed commit with its own local stack (`pnpm db:start`, then `pnpm db:reset`), check that `pnpm db:ports` passes, because the stack is about to hold every account, run step 3 of "Restoring from a backup" with the restore key, your age key and one of the main key's offline copies, with `--db postgresql://postgres:postgres@127.0.0.1:54322/postgres --api http://127.0.0.1:54321` and the local stack's service role key as `SUPABASE_SECRET_KEY`. It must print `Main-key check passed.` and `Result: complete.`, with the snapshot's counts. Record the date and the counts on USE-47, and alternate the main key's copy each time, so both are proven. Don't start the app on that stack with the live main key. Then `pnpm exec supabase stop --no-backup`, which deletes the local copy.
 
 <!-- Health check 43 is kept for work in progress elsewhere; this one is 44 so that the references to it hold. -->
 
@@ -1869,6 +1877,32 @@ Do these after the first deployment and after any change to the settings. Use on
 Newest first.
 
 **Catching up an older copy.** If your copy is several versions behind, apply the notes oldest first, from the bottom of this section up. Some notes say to deploy first and others to push first, and a push from `main` lists every migration your project lacks at once, so read each note before you push.
+
+### USE-127: only `main` deploys, and branches make no previews
+
+Nothing to do if your Vercel project deploys production from `main`. From this version `vercel.json` turns off Vercel's deployments for every other branch: pushing a branch or opening a pull request makes no preview, which keeps the Hobby plan's 100 deployments a day for production. If your production branch has another name, change `main` to that name in `vercel.json` and in `tests/vercel-config.test.ts` as you bring this version in, or nothing will deploy. To keep previews, see "Turning previews back on" under "Settings on Vercel".
+
+### USE-203: old sign-in email records go at most 1,000 a run and 100 with each email, whatever plan the database picks
+
+The migration is `20261221200000_sign_in_emails_bounded.sql`. It replaces `check_capacity`, the scheduled run's capacity check, and `private.count_sign_in_email`, which counts each sign-in email, with the same arguments, answers and grants. It changes one statement in each, the one that removes the records in `private.sign_in_emails` older than 40 days. One plan the database could pick for that statement chose its rows again for every row of the table, so it removed every old record at once, past its limit, with work that grows with the square of their number. Now each statement chooses its rows once, so the limit holds whatever the plan. The same records go: those older than 40 days, the scheduled run's oldest first, skipping any row another transaction holds. It adds no table, column or grant, and nothing in the app changes, so both orders work. **Merge first, then push from `main`.** Until the push, records still go 40 days after their email, as before.
+
+1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
+2. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. Run the first line, then the second:
+   ```sh
+   git fetch origin && git switch main && git pull --ff-only && pnpm install
+   pnpm exec supabase db push --remote
+   ```
+   It asks for the database password and should list exactly one migration to apply, `20261221200000_sign_in_emails_bounded.sql`. Then answer yes.
+   - If it lists any other migration, answer no and tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
+   - If it stops with anything else, tell the team.
+3. **Check it took,** in the SQL Editor:
+   ```sql
+   select count(*) as bounded from pg_proc where prosrc like '%USE-203%' and oid in ('public.check_capacity(integer, bigint, bigint, bigint, integer)'::regprocedure, 'private.count_sign_in_email()'::regprocedure);
+   ```
+   gives `2`. Tell the team it is applied. Health check 34 still shows the old records going.
+
+- **What changes now.** Nothing anyone sees.
 
 ### USE-207: a link whose page can't be read shows as saved, and Try again shows only when it could work
 

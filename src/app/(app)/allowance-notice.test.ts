@@ -8,6 +8,8 @@ import type { DataBudget } from "@/lib/limits/data-budget";
 import { INITIAL_SAVE_STATE } from "@/lib/save/state";
 import { searchReducer, startSearch, type SearchAction } from "@/lib/search/state";
 
+import { defaultLocale } from "../../../tests/default-locale";
+
 import { AllowanceNotice } from "./allowance-notice";
 import { ItemList } from "./item-list";
 import { SaveProvider } from "./save-provider";
@@ -181,9 +183,22 @@ describe("home's rows while the image allowance is reached", () => {
 });
 
 describe("AllowanceNotice in the browser", () => {
+  // The browser's own clock style follows its language: this is a browser in en-GB.
+  defaultLocale("en-GB");
+
   it("gives the time it ends in the browser's own words, never UTC or midnight", () => {
     const html = renderToStaticMarkup(createElement(AllowanceNotice, { dataBudget: reached, now: NOW, inBrowser: true }));
     expect(html).toMatch(/Images are paused until \d{1,2}[:.]\d\d.* on 24 January<\/p>/);
+    expect(html).not.toMatch(/midnight|UTC/);
+  });
+});
+
+describe("AllowanceNotice in a browser in en-US", () => {
+  defaultLocale("en-US");
+
+  it("gives the same time the US way, as DESIGN's own example does", () => {
+    const html = renderToStaticMarkup(createElement(AllowanceNotice, { dataBudget: reached, now: NOW, inBrowser: true }));
+    expect(html).toMatch(/Images are paused until \d{1,2}:\d\d\s[AP]M on January 24<\/p>/);
     expect(html).not.toMatch(/midnight|UTC/);
   });
 });

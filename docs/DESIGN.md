@@ -561,7 +561,7 @@ Source for the button: Google's "Sign in with Google Branding Guidelines", https
 - **The email code stays the main way in.** "Send code" keeps the only filled `accent` button. The Google button is below it, after an "or" line, as wide as its content and in Google's neutral colours. Google's page asks that its button be "at least as prominently as other third party sign-in options". There are no other third-party options, so it can sit below the app's own sign-in.
 - **The label is "Continue with Google".** It is one of the three labels Google's page allows, and it is true both for a first Google sign-in, which links Google to the account, and for later ones. "Sign up with Google" would be false, because no account is created.
 - **Google's look inside the button, the app's look around it.** The fill, border, label colour, font and the G follow Google's page. The height, the focus ring and the spacing follow this file.
-- **Three notices, not four.** The app can't tell an address that isn't Gmail or Workspace from any other failure: Supabase turns the database's refusal into a general error, and the app never reads the error's text. So "failed" explains the rule too.
+- **No separate notice for an address that isn't Gmail or Workspace.** The app can't tell such an address from any other failure: Supabase turns the database's refusal into a general error, and the app never reads the error's text. So "failed" explains the rule too.
 
 ### Where it goes
 
@@ -610,7 +610,7 @@ When the flow returns to `/sign-in?google=…`, one line shows above the "Sign i
 | `no_room` (USE-106; designer, 16 December 2026) | info-circle, `foreground` | Tuckaway couldn't sign you in just now. | If you already have an account, try again. If you're new, Tuckaway isn't taking new accounts right now. |
 
 - **Any other value, or none,** shows no line.
-- **"Cancelled" is not an error,** and neither is "no account": the person chose, or used an address with no account. Only "failed" uses `danger`, always with the error icon and words.
+- **"Cancelled" is not an error,** and neither is "no account": the person chose, or used an address with no account. Only "failed" and "stopped" (USE-116) use `danger`, always with the error icon and words; "no room" is not an error either.
 - **Shown once.** After the line is drawn, `google` is removed from the address (with `next` kept), so a reload shows the plain page. The line goes when "Send code" or "Continue with Google" is pressed.
 - **Only one line.** If a USE-48 marker is also present, the Google line wins.
 - **Never in the line:** the address, Google's error text, or an error code.
@@ -634,12 +634,12 @@ When the flow returns to `/sign-in?google=…`, one line shows above the "Sign i
 - The label "Continue with Google", exactly. No icon-only button, and never the word "Google" alone.
 - Google's colours, 4px radius, padding and 20px standard-colour G, from Google's own files. The G is never drawn by hand, recoloured or made monochrome.
 - The email code stays first and is the only filled button. The Google button is never full width and never `accent`.
-- The three notices' words, icons and colours, and that `cancelled` and `no_account` are not in `danger`.
+- The notices' words, icons and colours: the four in the table above, and `stopped` in [8. Stopped account (USE-116)](#8-stopped-account-use-116). Only `failed` and `stopped` are in `danger`; `no_account`, `cancelled` and `no_room` are not.
 - No Google script, font or image loaded from Google at run time.
 
 ### Open points
 
-- **For the architect, not blocking.** The "failed" and "no account" notices differ. Someone whose Google account uses a non-Gmail address they no longer own sees "failed" when that address has a Tuckaway account, and "no account" when it hasn't. That tells them an account exists. The "failed" words are general, so the signal is weak. Showing the "failed" words for `no_account` too would close it, at the cost of a less specific message for the common case. This is awaiting the architect's view on threat 37.
+- **Decided: "failed" and "no account" stay apart** (the architect, 22 December 2026; USE-128, decision 198). Someone whose Google account uses a non-Gmail address they no longer hold can tell from them whether that address has an account. The sign-in service's own code request already tells anyone that about any address (threat 37), and, while sign-ups are open, "no account" is what sends someone new to create an account by email. The notices above are unchanged.
 - **Stage 2** (sign-up with Google, USE-106) will need its own design: the terms box before the button, and USE-106's "sign-ups are closed" words. Not designed here. USE-106 designed sign-up by email only. A Google button on the create-account step is still not designed.
 
 ## Create an account (USE-106)
