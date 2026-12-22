@@ -44,10 +44,10 @@ import { CODE_FORMAT_MESSAGE, codeSchema, removeCodeSpacing, resendLabel } from 
 import { clearAllImportRecords } from "@/lib/import/manifest";
 import { markSignedOut } from "@/lib/import/writer";
 
-import { StaleNotice } from "../item-list";
 import { ReviewAccountLine } from "../review-account-line";
 import { useSave } from "../save-provider";
 import { ErrorLine, InfoLine } from "../settings/messages";
+import { StaleNotice } from "../stale-notice";
 
 // "Delete your account" (USE-105, docs/DESIGN.md "Delete your account"):
 // the export first, what goes and when, then a new code from the email. Two

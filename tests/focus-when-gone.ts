@@ -11,31 +11,37 @@
 const { setTimeout: realSetTimeout } = globalThis;
 
 /**
- * Runs `change` outside `act` and gives back the element that had focus once
- * `control` was gone. Mutation records come in a microtask, so after the task
- * that made them and before the next one.
+ * Runs `change` outside `act` and gives back what `read` sees once `control`
+ * was gone, such as whether a notice is an alert by then (USE-248). Mutation
+ * records come in a microtask, so after the task that made them and before
+ * the next one.
  */
-export async function focusWhenGone(control: Element, change: () => void): Promise<Element | null> {
+export async function whenGone<Seen>(control: Element, change: () => void, read: () => Seen): Promise<Seen> {
   const globals = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
   const before = globals.IS_REACT_ACT_ENVIRONMENT;
   // Updates outside `act` are expected here: React is told not to warn.
   globals.IS_REACT_ACT_ENVIRONMENT = false;
   let observer: MutationObserver | undefined;
   try {
-    const gone = new Promise<Element | null>((resolve, reject) => {
+    const gone = new Promise<Seen>((resolve, reject) => {
       observer = new MutationObserver(() => {
-        if (!control.isConnected) resolve(document.activeElement);
+        if (!control.isConnected) resolve(read());
       });
       observer.observe(document, { childList: true, subtree: true });
       realSetTimeout(() => reject(new Error("The control was never taken away.")), 2000);
     });
     change();
-    const focused = await gone;
+    const seen = await gone;
     // React's passive effects, and what they set off, run before `act` is back.
     await new Promise((resolve) => realSetTimeout(resolve, 50));
-    return focused;
+    return seen;
   } finally {
     observer?.disconnect();
     globals.IS_REACT_ACT_ENVIRONMENT = before;
   }
+}
+
+/** Runs `change` outside `act` and gives back the element that had focus once `control` was gone. */
+export function focusWhenGone(control: Element, change: () => void): Promise<Element | null> {
+  return whenGone(control, change, () => document.activeElement);
 }

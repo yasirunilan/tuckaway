@@ -425,6 +425,15 @@ A pending or failed item with no title shows its raw link or note as the title. 
 * **`disabled` stays only for a button that can't be used for some other reason,** such as the add sheet's "Save" with nothing to save. This rule doesn't cover those.
 * **A button that shows no busy label isn't covered.** Search's "Try again" puts focus in the search box when it is pressed, because the block it sits in goes when the search answers ([Keyboard and focus](#keyboard-and-focus)).
 
+**Out-of-date notice.** Home's "This tab is out of date": heading, paragraph and an outlined "Reload" ([Home (USE-18)](#home-use-18), States). It takes the place of everything below the top bar on home, the item page, Settings and the delete-account page when a press or a search there finds the browser signed in to another account. Some screens add a sentence to the paragraph, such as "No device was signed out." Where focus goes and what a screen reader reads is one rule on all four screens (USE-248):
+
+* **Focus moves to the heading** (`tabindex="-1"`, no visible outline) when the control that had it goes with the screen. That is the button or switch that was pressed, the search box, a row or a field, the top bar's "Back", "Settings" or Save, and anything in a sheet or confirmation that goes too, such as the edit sheet, a token sheet or "Sign out everywhere". Focus that was on the page itself moves there too. Focus never falls to the page.
+* **Focus on something that stays, stays.** On an out-of-date page the top bar keeps only the wordmark, so focus moved there meanwhile stays there.
+* **Closing the add sheet over it.** When the add sheet's own reply finds the tab out of date, the notice goes up behind the sheet and focus stays in the sheet. When the sheet then closes, by its close button, Escape or a tap on the scrim, nothing it could give focus back to is left, so focus moves to the heading.
+* **Read once: the heading, then the paragraph.** The heading is described by the paragraph (`aria-describedby`), the screen's added sentence included. When the heading takes focus, the notice is not an alert, so a screen reader reads the heading, then the paragraph, once. When focus stays on the wordmark, the notice is an alert, as today. Behind the open add sheet it isn't an alert either: the sheet says the tab is out of date in its own words, and the notice is read when the sheet closes.
+* **Before anything is painted.** Focus moves in the same task as the change that puts the notice up or closes the sheet, as in USE-240. Whether the notice is an alert is settled in that task too, before a screen reader learns of it.
+* **Then "Reload".** From the heading, Tab goes to "Reload". The notice's words, its look and what "Reload" does stay as they are.
+
 ## Logo (USE-73)
 
 The logo is **D1, Label holder**, chosen by the owner on 9 December 2026. It replaces the "Tucked page" placeholder icon (candidate 1 of USE-22).
@@ -962,7 +971,7 @@ The top bar's only action on a phone is a text button, "Settings", in `muted`. I
 | Could not load | In place of the list: heading "Couldn't load your items", paragraph "Check your connection and try again.", outlined button "Try again". If items were saved in this visit, they are listed first under the section label "Saved in this visit", and the error block follows 40px below the last row. The search box stays above all of it |
 | Could not load more | Rows stay. Below them, error icon and "Couldn't load more." in `danger`, then the "Show more" button reading "Try again" |
 | Signed out while loading more | Rows stay. Below them, error icon and "You've been signed out. Sign in again to see more." in `danger`, then a text button "Sign in again" in place of "Show more" |
-| The tab is out of date | The browser has become signed in to another account in another tab, and this tab pressed "Show more" or saved. The notice replaces everything below the top bar (a search box, when there is one, goes too): heading "This tab is out of date", paragraph "You're signed in to a different account now. Reload to see that account's items.", outlined button "Reload". All item data held in the page is dropped and no rows of either account are shown. Copy reviewed by the designer |
+| The tab is out of date | The browser has become signed in to another account in another tab, and this tab pressed "Show more" or saved. The notice replaces everything below the top bar (a search box, when there is one, goes too): heading "This tab is out of date", paragraph "You're signed in to a different account now. Reload to see that account's items.", outlined button "Reload". All item data held in the page is dropped and no rows of either account are shown. Focus moves as the **Out-of-date notice** says ([Components](#components)). Copy reviewed by the designer |
 | Offline | Not part of USE-18. A later issue adds a line under the top bar |
 
 **"Try again" after a failure** (USE-239). A line shows above the button after a failed press, such as "Couldn't load more." or the minute's line ([Limits](#limits-use-100-use-101-use-102-use-116-use-189), section 0), and the button reads "Try again". When it is pressed:
@@ -1067,7 +1076,7 @@ The Save button opens a sheet. Focus goes to the text field.
 - **After Save** the sheet closes and the item is at the top of the list at once: a link or note as pending, an image as "Uploading…" then pending. With the switch on, the item shows as ready with "Not analyzed".
 - **If saving fails** the sheet stays open with everything still filled in, and the error shows above the primary button with an error icon.
 - **If the reply says the person is signed out,** the sheet stays open with everything in it and shows the signed-out message with a "Sign in again" text button below it. The draft is not carried through sign-in, and the message says so.
-- **If the reply says the tab is out of date** (written by the team, awaiting the designer's review), nothing was saved. The sheet stays open with everything in it and shows the out-of-date message with a "Reload" text button directly below it, styled as "Sign in again" is. "Saved." is not shown or announced, and the list behind the sheet is replaced by the out-of-date notice.
+- **If the reply says the tab is out of date** (written by the team, awaiting the designer's review), nothing was saved. The sheet stays open with everything in it and shows the out-of-date message with a "Reload" text button directly below it, styled as "Sign in again" is. "Saved." is not shown or announced, and the list behind the sheet is replaced by the out-of-date notice. When the sheet closes, focus moves to the notice's heading, as the **Out-of-date notice** says ([Components](#components)).
 - Pasting is the system's own paste. The app does not read the clipboard, so no permission prompt appears and nothing is saved before the person has had the chance to set the switch.
 
 ### Desktop
@@ -4885,7 +4894,7 @@ Header row; 12px; paragraph, `body-sm` `foreground`; 12px; two lines as in 2a (1
 | A failure after the other devices were asked to sign out (`failed_after_signout`) | Error area: "Couldn't turn off the authenticator app: it's still on. Your other devices may have been signed out. Try again with the newest code from your app." |
 | No usable answer | The page asks for the state once. Still on: "Couldn't turn off the authenticator app: it's still on. Your other devices may have been signed out. Check your connection, then try the newest code from your app." Now off: as Done. Still not known: "Couldn't reach Tuckaway, so it isn't known whether the authenticator app was turned off. When you're back online, reload this page to see." |
 
-- **Each error is said as an alert,** in the same words. Not 6 digits, wrong, wrong again, busy, signed out, account changed and already off are unchanged: the code is checked before anything changes.
+- **Each error is said as an alert,** in the same words, except account changed, which is read from the out-of-date notice's heading ([Components](#components)). Not 6 digits, wrong, wrong again, busy, signed out, account changed and already off are unchanged: the code is checked before anything changes.
 - **When it works,** "Turned off. Your other devices are signed out. Each one needs only a new code from your email to get back in. You can delete the Tuckaway entry from your authenticator app." is said politely, once.
 - **A primary button, not a danger button:** it can be undone by turning the authenticator app on again. The code is what keeps it from happening by accident.
 - **Focus goes to the field** when the sheet opens. The dialog is named by its heading and described by its paragraph and its two lines, in order.
@@ -5070,7 +5079,7 @@ No other new components. The sheets are the Sheet, the fields are the Text field
 | The token line | `tokenLine` in `src/lib/auth/sign-out-everywhere.ts`, reused, not copied |
 | "Sign out everywhere": the paragraphs and the new line | `src/app/(app)/settings/sign-out-everywhere.tsx` and `src/lib/auth/sign-out-everywhere.ts` |
 | The ended line | `src/app/sign-in/sign-in-notice.tsx` |
-| "The authenticator app wasn't turned on." and "The authenticator app wasn't turned off." | `StaleNotice` in `src/app/(app)/item-list.tsx`, beside its other two sentences |
+| "The authenticator app wasn't turned on." and "The authenticator app wasn't turned off." | `StaleNotice` in `src/app/(app)/stale-notice.tsx`, beside its other sentences |
 | The two notice emails | `supabase/templates/`, subjects in `supabase/config.toml` |
 | "If you lose your authenticator app" | The README heading |
 
@@ -5500,7 +5509,7 @@ No other new components. The sheet is the Sheet; the add field is the Text field
 | The failed and not-analyzed paragraphs | `src/lib/items/detail-view.ts`, beside `FAILED_PARAGRAPH` and `NOT_ANALYZED_PARAGRAPH` |
 | The checks behind the messages | `src/lib/items/corrections.ts`, the plan's shared rules |
 | "your tags" | `src/lib/search/reason.ts` |
-| "This item wasn't changed." | `StaleNotice` in `src/app/(app)/item-list.tsx`, beside its other sentences |
+| "This item wasn't changed." | `StaleNotice` in `src/app/(app)/stale-notice.tsx`, beside its other sentences |
 | The pencil icon | `src/components/icons.tsx` |
 
 ### For the architect and developer (USE-50)
