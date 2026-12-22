@@ -119,7 +119,7 @@ describe("the Supabase CLI", () => {
 
     it("checks what setup-cli installed before the stack starts", () => {
       expect(check).toBeDefined();
-      const stack = shared.findIndex((step) => /^ {8}run: supabase start /m.test(step));
+      const stack = shared.findIndex((step) => /^ {8}run: node scripts\/db-start\.mjs /m.test(step));
       expect(stack).toBeGreaterThan(-1);
       expect(shared.indexOf(setup[0])).toBeLessThan(shared.indexOf(check ?? ""));
       expect(shared.indexOf(check ?? "")).toBeLessThan(stack);
