@@ -35,8 +35,8 @@ function section(heading: string): string[] {
   return found;
 }
 
-/** The lines of each shell block in `lines`, trimmed. */
-function shellBlocks(lines: string[]): string[][] {
+/** The lines of each block in `lines` whose language matches, trimmed. */
+function fencedBlocks(lines: string[], language: RegExp): string[][] {
   const blocks: string[][] = [];
   let block: string[] | null = null;
   let fenced = false;
@@ -44,7 +44,7 @@ function shellBlocks(lines: string[]): string[][] {
     const marker = fence(line);
     if (marker && !fenced) {
       fenced = true;
-      block = /^(sh|bash|shell|zsh)$/.test(marker[1]) ? [] : null;
+      block = language.test(marker[1]) ? [] : null;
       if (block) blocks.push(block);
     } else if (marker) {
       fenced = false;
@@ -55,6 +55,12 @@ function shellBlocks(lines: string[]): string[][] {
   }
   return blocks;
 }
+
+/** The lines of each shell block in `lines`, trimmed. */
+const shellBlocks = (lines: string[]) => fencedBlocks(lines, /^(sh|bash|shell|zsh)$/);
+
+/** The lines of each SQL block in `lines`, trimmed. */
+const sqlBlocks = (lines: string[]) => fencedBlocks(lines, /^sql$/);
 
 const NOTES: { issue: string; heading: string; migration: string; applied: string; appliedWhat?: string; alsoListed?: string }[] = [
   {
@@ -605,6 +611,26 @@ describe("the README's upgrade note for USE-237", () => {
     expect(text).toContain("`refresh_takes_account_first`");
     expect(text).toContain("select count(*) from pg_trigger where tgrelid = 'auth.refresh_tokens'::regclass and tgname = 'refresh_takes_account_first' and tgenabled = 'O';");
     expect(text).toContain("If the hosted project refuses the trigger, tell the team. Don't work round it.");
+  });
+
+  // The trigger runs on every renewal, so the owner checks after the push
+  // that a session on the live app still renews (Done when, line 4). The way
+  // back is the exact opposite of the pass, and is the migration's own
+  // rollback for the trigger. Each statement is a block of its own.
+  it("says how the owner sees after the push that sessions still renew, and to drop the trigger and its function at once if not", () => {
+    const sql = readFileSync(path.join(root, "supabase", "migrations", migration), "utf8");
+    const removal = ["drop trigger refresh_takes_account_first on auth.refresh_tokens;", "drop function private.refresh_takes_account_first();"];
+    for (const line of removal) expect(sql).toContain(`--   ${line}`);
+    expect(text).toContain("4. **Check that sessions still renew.**");
+    expect(text).toContain("More than an hour after you last used it, open it again. It opens signed in, without asking for a code.");
+    const blocks = sqlBlocks(note);
+    expect(blocks).toContainEqual(["select count(*) from auth.sessions where refreshed_at > (now() at time zone 'utc') - interval '10 minutes';"]);
+    expect(text).toContain("It gives at least `1`: your phone's renewal.");
+    expect(text).toContain(
+      "If the app doesn't open signed in (it asks you to sign in, or shows an error), or the count is `0`, remove the trigger at once with",
+    );
+    expect(blocks.slice(-2)).toEqual(removal.map((line) => [line]));
+    expect(text).toContain("every backup run pings `/fail` with `triggers=missing:refresh_takes_account_first` until the team's fix.");
   });
 });
 

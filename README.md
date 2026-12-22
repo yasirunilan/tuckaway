@@ -1869,6 +1869,26 @@ The migration is `20261222140000_delete_account_forgets_last.sql`. It replaces `
    select count(*) from pg_trigger where tgrelid = 'auth.refresh_tokens'::regclass and tgname = 'refresh_takes_account_first' and tgenabled = 'O';
    ```
    gives `1`. Tell the team it is applied.
+4. **Check that sessions still renew.** The trigger runs every time a session renews. If it failed there, every session on the live app would end within the hour. After the push:
+   1. Use the live app on your phone, signed in.
+   2. More than an hour after you last used it, open it again. It opens signed in, without asking for a code.
+   3. Then run this in the SQL Editor:
+      ```sql
+      select count(*) from auth.sessions where refreshed_at > (now() at time zone 'utc') - interval '10 minutes';
+      ```
+      It gives at least `1`: your phone's renewal.
+
+   If the app doesn't open signed in (it asks you to sign in, or shows an error), or the count is `0`, remove the trigger at once with
+   ```sql
+   drop trigger refresh_takes_account_first on auth.refresh_tokens;
+   ```
+   and then
+   ```sql
+   drop function private.refresh_takes_account_first();
+   ```
+   They put renewals back as they were before the push. Then tell the team.
+
+   You're asked to make this drop, so the backup check's "Don't drop or create anything unless you're asked to" allows it. After it, every backup run pings `/fail` with `triggers=missing:refresh_takes_account_first` until the team's fix. That is expected, and telling the team is the report the backup check asks for. Until the fix, read each backup's own result in Vercel's log, as "While the backup check is down for a trigger" says.
 
 - **What changes now.** Nothing anyone sees. A sign-in or refresh on another device at the moment an account is deleted no longer leaves log entries holding the address, and deleting an account no longer meets a Google sign-in's last step in a deadlock. A session renewed at the moment its account is deleted is refused at once, instead of meeting the deletion in a deadlock, whoever deletes. A sign-out, an authenticator app's removal or a Google sign-in sent from another device in the deletion's last milliseconds can still leave its one entry, as before (threat 233).
 
