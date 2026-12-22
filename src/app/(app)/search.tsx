@@ -311,7 +311,7 @@ function SearchView({ owner, search, slow, now, timeZone, onClear, onRetry }: Se
   // A result is a row of home: what the item page has since seen of it shows
   // here too, and a row it deleted is gone, without searching again.
   const found = useSeen(owner, results);
-  useReturnFocus(owner, results);
+  useReturnFocus(results);
   if (view.kind === "recent") return null;
 
   if (view.kind === "results" && found.length > 0) {

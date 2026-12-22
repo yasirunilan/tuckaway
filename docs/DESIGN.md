@@ -356,7 +356,12 @@ When the wordmark and the action do not fit on one line, as on a 320px screen at
 
 **Button, text.** No border or fill, `label` size, weight 500, at least 44px tall. Colour `accent`, or `muted` for low-priority actions such as "Settings" and "Back" in the top bar. A text button that sits in a line of text, such as "Change" beside the address, is underlined, so it does not rely on colour to be seen as a link. A text button that stands alone is not underlined. Busy: the busy label in `muted`, marked busy (**Busy button**, below).
 
-**Save button.** The floating primary action on home. 56px tall, 20px side padding, plus icon and "Save", fixed 16px from the bottom and right edges, above the safe area.
+**Save button.** The floating primary action on home. 56px tall, 20px side padding, plus icon and "Save", fixed 16px from the bottom and right edges, above the safe area. These sizes are set in rem, so they grow with the text size: at 200% text the button is 112px tall and 32px from the edges.
+
+* **It never covers the control that has keyboard focus** (USE-184; WCAG 2.2, 2.4.11). While it shows, the page's scroller has `scroll-padding-bottom: calc(5.5rem + env(safe-area-inset-bottom))`. That is the button's 3.5rem, its 1rem from the bottom edge and the safe area, plus 1rem to spare. A control that takes focus, by Tab or by a script that doesn't ask for no scrolling, is then scrolled clear of the button. Its focus ring ends at least 12px above the button at the default text size, and 28px above it at 200%. Nothing on screen changes until focus moves.
+* **It shows** on home below 768px, in every state except "This tab is out of date": the list, search results, the guide for an empty library, and "Couldn't load your items". From 768px it is hidden, and the padding is 0.
+* **Every one of those states ends with at least 6rem of space below its last control** (96px at the default text size, 192px at 200%). Scrolling to the end then always brings the last control clear of the button, where the padding can't help because the page can't scroll further. "Couldn't load your items" with no rows saved in this visit has no space below its "Try again" today, and needs it.
+* **Checked by the designer** (22 December 2026) in headless Chrome at 320px wide, at 100% and 200% text, with the button's own sizes and this padding. A row that took focus while under the button moved above it: 28px clear at 200% text, and centred on screen at 100%, as Chrome does. The last row, scrolled to the end, sat 20px above the button at 100% and 44px at 200%. Without the padding, the focused row stayed under the button at both sizes. Colour plays no part, so light and dark behave the same.
 
 **Text field.** Label above in `label`. Field at least 3.25rem tall, which is 52px at the default text size (a text area grows from 6rem, which is 96px), `surface` fill, 1px `border-strong` border, 16px side padding, `body` text. The height is set in rem so the field grows with the person's text size. The side padding is set in px and stays 16px at any text size (USE-75); while the field is focused or in error, its 2px border takes 1px of it, so the text is 17px from the field's left and right edges in every state and never moves sideways. This holds for the text area too, and for every field built as the Text field, such as the edit sheet's title and add fields. At 320px with 200% text, the sign-in column's field has 190px for text: a 6-digit code (173px) shows whole, and longer text, such as the 10-digit email code or an address, scrolls inside the field. Placeholder text in `muted`. Helper text 8px below in `meta`, colour `muted`. A message under the field breaks between words. An email or web address in it, with the punctuation that ends it, is kept whole: when it doesn't fit at the end of a line, it starts the next one. Only an address wider than a whole line breaks, and then only after its "@" or before a "." that has a letter or digit on both sides, never inside a word, and anywhere only when one piece is longer than the line (USE-164). At the default text size the address stays whole at every width from 320px. At 320px with 200% text, the error on sign-in and on the create-account step takes five lines: "Enter a valid", "email address,", "like", "name@" and "example.com.". Nothing scrolls sideways. Chrome's accessible text for the message has a space at each break point ("name@ example .com."). The words are the same, so this is accepted. The words don't change. Error: 2px `danger` border and, 8px below, an error icon and message in `label` size, colour `danger`. The error replaces the helper text. Notice (USE-31): a message that is not a verdict on what was typed, such as the sign-in service being busy, goes in the same place with a 16px clock icon and text in `label` size, weight 400, colour `pending`. It leaves the border as it is and does not mark the field invalid. See [3. Code step, service busy](#3-code-step-service-busy).
 
@@ -938,7 +943,7 @@ The code step stays. The code field keeps its text. The answer goes 8px below "S
 
 ## Home (USE-18)
 
-Layout, top to bottom: top bar; search box; section label "RECENT" in `caps`, colour `muted`, with a hairline below; the item rows; "Show more"; the Save button floating at the bottom right. The list has 96px of bottom padding so the Save button never covers the last row.
+Layout, top to bottom: top bar; search box; section label "RECENT" in `caps`, colour `muted`, with a hairline below; the item rows; "Show more"; the Save button floating at the bottom right. The list has 6rem (96px at the default text size) of bottom padding so the Save button never covers the last row, at any text size. The Save button also never covers the control that has focus (USE-184; see the Save button under [Components](#components)).
 
 The search box sits 12px below the top bar and the section label 16px below the box. While the box holds a query the section label and rows show search results instead; see [Search](#search-use-20). In the empty state there is no search box.
 
@@ -976,7 +981,30 @@ The top bar's only action on a phone is a text button, "Settings", in `muted`. I
 
 "Show more" is a button, not automatic loading on scroll, so the page never moves on its own and the end of the list can be reached.
 
-Coming back from an item, home shows what it showed before: the same rows with every loaded page, at the same scroll position, with focus on the row that was opened. This is kept in memory only.
+Coming back from an item, home shows what it showed before: the same rows with every loaded page, at the same scroll position, with focus on the row that was opened. This is kept in memory only. Where focus goes on a Back from any other page, and when the control it would go to is gone, is in [Focus when home is shown again (USE-188)](#focus-when-home-is-shown-again-use-188).
+
+### Focus when home is shown again (USE-188)
+
+*Designer, 22 December 2026.* This covers home shown again by a step through history: Back or Forward, by the browser, the system's back gesture or an item's "Back". Arriving at home by a link, such as the wordmark or Settings' "Back", is unchanged: focus goes where home puts it on arrival.
+
+1. **Focus goes back to the control on home that led away.**
+   * That is the row that was opened, the top bar's "Settings", the import row, or a link in the guide for an empty library.
+   * It doesn't matter how many pages the person went through. Two steps back through history from the import page, through Settings, land on "Settings". (Settings' own "Back" is a link, so it arrives as above.)
+   * So the row that was opened takes focus only on the Back from its own item. A later Back from Settings goes to "Settings", even though that row was opened earlier in the visit.
+   * Going Forward to the item and Back again still lands on its row, as before.
+2. **The page doesn't move.** Home comes back at the scroll position it was left at (USE-154), so the control is where the person left it.
+3. **When that control is gone:**
+   * A row that was deleted, or that has folded into the import row (USE-161): the row that took its place, else the row above. If no row is left, the empty state's heading or the "No matches" line. This is the rule after a delete ([Delete an item (USE-45)](#delete-an-item-use-45)), now for any row that is gone.
+   * Any other control, such as a guide link once the list has replaced the guide: the page's heading "Saved items". It is hidden from view, takes focus by script only (tabindex -1), and shows no outline.
+   * **A link in the guide, on a Back to an empty library.** Home that was empty shows the loading list until its answer is in (USE-154), so the link isn't there yet. Focus waits on the heading "Saved items". When the answer is drawn, if focus is still on the heading, it goes back to the link. If an import has started, it goes to the import row instead, which leads to the same page. If rows came instead, focus stays on the heading. If the person moved focus meanwhile, it stays where they put it. A screen reader may say the heading and then the link.
+4. **After home's answer.** Home reads its list again when it is shown (USE-154). If the answer takes away the control that has focus, such as a row that folds, focus moves at once as in 3. Focus never falls to the page itself (`body`), in a production build or under StrictMode.
+5. **Nothing new is announced.** The screen reader reads the control that takes focus. A row that folded says nothing, as home says nothing about its other changes on return (USE-154). After a delete, "Item deleted." is still announced once (USE-45).
+
+| Variant | Where focus goes on a Back | Verdict |
+|---|---|---|
+| A | The control that led away from home, with the rule above when it is gone | **Taken.** It is where the person was. A browser does the same when it restores a page from its cache. On a Back from Settings it is "Settings", so a row that folds can't take focus with it. The product owner recommended it (USE-192) |
+| B | Always the row that was opened, else the row that took its place | Not taken. On a Back from Settings it puts focus deep in the list, where the person wasn't |
+| C | The section label "Recent" | Not taken. In a long list the person loses their place, and the label isn't focusable today |
 
 ### Copy
 
@@ -2067,7 +2095,7 @@ One search box at the top of home. While it holds a query, the results take the 
 
 Top to bottom on home, when the library has items: top bar; search box 12px below; section label 16px below the box; rows; then "Show more" (recent list) or the best-50 line (results); the Save button as on home.
 
-Search adds nothing to the top bar and does not move the Save button. On a phone the Save button floats over results as it does over the list, and the same 96px bottom padding applies.
+Search adds nothing to the top bar and does not move the Save button. On a phone the Save button floats over results as it does over the list, and the same 6rem bottom padding and focus rule apply (USE-184).
 
 ### Search box
 
