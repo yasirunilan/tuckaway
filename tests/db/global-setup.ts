@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { createClient } from "@supabase/supabase-js";
 import type { TestProject } from "vitest/node";
 
+import { waitForOwnSignInEmail } from "./own-sign-in-email";
 import { startRun } from "./stack-lock";
 
 export type LocalSupabase = { url: string; anonKey: string; serviceRoleKey: string; dbUrl: string; mailUrl: string };
@@ -53,6 +54,10 @@ export default async function setup(project: TestProject) {
     mailUrl: env.MAILPIT_URL,
   });
   await keepBucketFolder(env.API_URL, env.SERVICE_ROLE_KEY);
+  // No test starts until the stack sends Tuckaway's own sign-in email: in a
+  // stack's first seconds it can send the sign-in service's default, which
+  // carries no code (USE-229). Stops the run if it never does.
+  await waitForOwnSignInEmail({ url: env.API_URL, anonKey: env.ANON_KEY, serviceRoleKey: env.SERVICE_ROLE_KEY, dbUrl: env.DB_URL, mailUrl: env.MAILPIT_URL });
   // The run's folder, where one test file leaves word for the run's later files.
   return startRun(project);
 }
