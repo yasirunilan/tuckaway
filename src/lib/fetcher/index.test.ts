@@ -433,13 +433,17 @@ describe("fetchPage, caps and content types", () => {
     const bomb = Buffer.concat(Array.from({ length: 16 }, () => member));
     const { fetchPage, responses } = setup({
       request: () => respond({ headers: { "content-encoding": "gzip" }, body: bomb, chunkSize: 512 }),
+      // What is tested is the cap on what is read. The parse's own budget of
+      // two seconds ran out at a load of about 57, and the page came back
+      // empty (USE-200); the slow-parse tests below test that budget.
+      limits: { maxParseMs: 60_000 },
     });
     const result = await fetchPage("http://example.com/");
     expect(result).toMatchObject({ ok: true, truncated: true });
     if (result.ok) expect(result.text.length).toBe(FETCH_LIMITS.maxTextChars);
     expect(responses[0].pulled).toBeLessThan(bomb.length / 4);
     expect(responses[0].closed).toBe(true);
-  });
+  }, 60_000);
 
   it("ignores a false Content-Length", async () => {
     const { fetchPage } = setup({

@@ -236,8 +236,9 @@ describe("the real source tree", () => {
   it("reads the main key in the allowed files only, and loads its reader only inside src/lib/crypto/", async () => {
     // Every folder that holds code, and the files at the top such as
     // next.config.ts. Named one by one: in the main checkout, "." would also
-    // reach the agents' worktrees under .claude/.
-    const results = await eslint.lintFiles(["src", "tests", "scripts", "eslint-rules", "android", "public", "*.{ts,mts,cts,js,mjs,cjs}"]);
+    // reach the agents' worktrees under .claude/. With this rule alone: the
+    // project's other rules are what made it slow (USE-200).
+    const results = await new ESLint({ cwd: root, ruleFilter: ({ ruleId }) => ruleId === RULE }).lintFiles(["src", "tests", "scripts", "eslint-rules", "android", "public", "*.{ts,mts,cts,js,mjs,cjs}"]);
     const relative = (file: string) => path.relative(root, file).split(path.sep).join("/");
     expect(results.map((result) => relative(result.filePath))).toEqual(expect.arrayContaining(["next.config.ts", "eslint.config.mjs", "public/sw.js"]));
     const found = results.flatMap((result) => result.messages.filter((message) => message.ruleId === RULE).map(() => result.filePath));
@@ -267,6 +268,8 @@ describe("the real source tree", () => {
       .filter((file) => file !== "src/lib/crypto/content-key-rule.test.ts" && file !== "eslint-rules/content-key-read.mjs")
       .sort();
     expect(loaders).toEqual(["src/lib/crypto/account-key.ts", "src/lib/crypto/backup-proof.ts", "src/lib/crypto/main-key.test.ts"]);
-    // Lints the whole tree, which takes longer than the default 5 seconds on a slow machine.
-  }, 60_000);
+    // Lints the whole tree. With every rule it took 11 s at a load of 16 and
+    // went past 60 s at a load of about 57 (USE-200); with this rule alone it
+    // takes 4 s at a load of 25, and the limit allows for a machine far busier.
+  }, 120_000);
 });
