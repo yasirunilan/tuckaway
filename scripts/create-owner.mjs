@@ -1,13 +1,18 @@
 // Creates one account, with no password, on the Supabase project named by the
-// environment. Sign-ups are switched off, so this is how the owner's account
-// comes to exist.
+// environment. It makes the accounts nobody makes on the sign-in page: the
+// deployer's own, the review account (USE-110), and one the deployer makes for
+// someone they invite before sign-ups open (README, "Making an account for
+// someone else"). While sign-ups are open (USE-106) everyone else makes their
+// own, which also records that they agreed to the terms; this records only the
+// account. The cap on accounts and the sign-up switch don't hold it back.
 //
-// This is an operator tool. It holds the secret key, so it is run by hand from
-// a terminal and must never be imported by the app. It calls only the
+// This is an operator tool, one of CLAUDE.md rule 2's exceptions. It holds the
+// secret key, so it is run by hand from a terminal on the deployer's own
+// computer and must never be imported by the app. It calls only the
 // account-administration API, for the one account it creates, and touches no
 // tables.
 //
-//   pnpm owner:create you@example.com
+//   pnpm owner:create someone@example.com
 
 import { createClient } from "@supabase/supabase-js";
 
