@@ -1,7 +1,7 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createElement } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { NO_ROOM_AT_CODE_MESSAGE } from "@/lib/auth/sign-up-state";
 
@@ -56,5 +56,135 @@ describe("the code step, an answer that is no verdict on the code", () => {
     expect(note?.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
     expect(field.hasAttribute("aria-invalid")).toBe(false);
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Continue" }));
+  });
+});
+
+// USE-239: the code's button is a busy button while the code is checked
+// (docs/DESIGN.md, "Busy button"). Sign-in's "Sign in", which the review
+// sign-in uses too, and the create path's "Continue" are this one button.
+describe("the code step, while the code is checked", () => {
+  const LABELS = [
+    ["Sign in", "Signing in…"],
+    ["Continue", "Checking…"],
+  ] as const;
+
+  // Every check a test starts is answered: React holds back the answers of
+  // later actions while an earlier one is still on its way.
+  let check: { answer(state: object): Promise<void> } = { answer: async () => {} };
+  afterEach(async () => {
+    await check.answer({});
+  });
+
+  /** The code step, with a check that waits until `answer` is called. */
+  function draw(submitLabel: string, busyLabel: string) {
+    check = { answer: async () => {} };
+    auth.verifyCode.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          check.answer = async (state) => {
+            resolve(state);
+            await act(async () => void (await new Promise((done) => setTimeout(done, 0))));
+          };
+        }),
+    );
+    render(
+      createElement(CodeStep, {
+        email: "someone@example.com",
+        receivedAt: 1,
+        next: "",
+        message: "Look in your email for a code from Tuckaway.",
+        submitLabel,
+        busyLabel,
+        onChange: () => {},
+      }),
+    );
+  }
+
+  const field = () => screen.getByRole("textbox", { name: "10-digit code" });
+
+  function expectBusy(button: HTMLElement, words: string) {
+    expect(button.textContent).toBe(words);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    expect(button.hasAttribute("disabled")).toBe(false);
+    expect(button.isConnected).toBe(true);
+    // The look of a busy primary button, as `disabled` gave it before.
+    expect(button.className).toContain("aria-disabled:bg-disabled");
+    expect(button.className).toContain("aria-disabled:text-muted");
+  }
+
+  it.each(LABELS)("keeps %s focused and marked busy, and a second press, Space or Enter on it sends nothing", async (label, busyLabel) => {
+    draw(label, busyLabel);
+    const user = userEvent.setup();
+    await user.type(field(), "0123456789");
+    const button = screen.getByRole("button", { name: label });
+    await user.click(button);
+    expect(auth.verifyCode).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(button);
+    expectBusy(button, busyLabel);
+
+    await user.click(button);
+    await user.keyboard(" ");
+    await user.keyboard("{Enter}");
+    expect(document.activeElement).toBe(button);
+    expectBusy(button, busyLabel);
+    expect(auth.verifyCode).toHaveBeenCalledTimes(1);
+
+    // React would have queued a second check behind the first: none was.
+    await check.answer({ notice: BUSY });
+    expect(auth.verifyCode).toHaveBeenCalledTimes(1);
+    expect(button.textContent).toBe(label);
+    expect(button.hasAttribute("aria-disabled")).toBe(false);
+    expect(button.hasAttribute("disabled")).toBe(false);
+    // A notice sent focus to the button before: it has it already, so nothing moves.
+    expect(document.activeElement).toBe(button);
+  });
+
+  it.each(LABELS)("sends nothing for Enter in the field while %s is busy, and checks again once the answer has come", async (label, busyLabel) => {
+    draw(label, busyLabel);
+    const user = userEvent.setup();
+    await user.type(field(), "0123456789");
+    await user.keyboard("{Enter}");
+    expect(auth.verifyCode).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(field());
+    expectBusy(screen.getByRole("button", { name: busyLabel }), busyLabel);
+
+    await user.keyboard("{Enter}");
+    expect(auth.verifyCode).toHaveBeenCalledTimes(1);
+
+    // A wrong code sends focus to the field, as before.
+    await check.answer({ error: "That code is wrong." });
+    expect(auth.verifyCode).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(field());
+    await user.keyboard("{Enter}");
+    expect(auth.verifyCode).toHaveBeenCalledTimes(2);
+  });
+
+  it("sends nothing for a second press that comes before the busy label is drawn", async () => {
+    draw("Sign in", "Signing in…");
+    const user = userEvent.setup();
+    await user.type(field(), "0123456789");
+    const button = screen.getByRole("button", { name: "Sign in" });
+    // Both presses reach the form before React draws anything.
+    await act(async () => {
+      button.click();
+      button.click();
+    });
+    expect(auth.verifyCode).toHaveBeenCalledTimes(1);
+    expectBusy(button, "Signing in…");
+    await check.answer({ notice: BUSY });
+    expect(auth.verifyCode).toHaveBeenCalledTimes(1);
+    expect(button.textContent).toBe("Sign in");
+  });
+
+  it("checks again when pressed as soon as the answer shows", async () => {
+    draw("Sign in", "Signing in…");
+    const user = userEvent.setup();
+    await user.type(field(), "0123456789");
+    const button = screen.getByRole("button", { name: "Sign in" });
+    await user.click(button);
+    await check.answer({ refusal: STOPPED });
+    await user.click(button);
+    expect(auth.verifyCode).toHaveBeenCalledTimes(2);
+    expectBusy(button, "Signing in…");
   });
 });

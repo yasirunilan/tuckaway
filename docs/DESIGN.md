@@ -350,11 +350,11 @@ Field text is never smaller than 16px, so phones do not zoom the page on focus.
 
 When the wordmark and the action do not fit on one line, as on a 320px screen at 200% text, the action moves to a line of its own, still on the right, and the bar grows taller. Nothing runs off the edge.
 
-**Button, primary.** At least 3.25rem tall, which is 52px at the default text size, `accent` fill, `on-accent` label in `body` weight 500, 6px radius. The height is set in rem so the button grows with the person's text size. Hover and pressed: `accent-hover`. Disabled: `disabled` fill, `muted` label. Busy: label changes to the "-ing" wording given per screen and the button is disabled.
+**Button, primary.** At least 3.25rem tall, which is 52px at the default text size, `accent` fill, `on-accent` label in `body` weight 500, 6px radius. The height is set in rem so the button grows with the person's text size. Hover and pressed: `accent-hover`. Disabled: `disabled` fill, `muted` label. Busy: the label changes to the "-ing" wording given per screen, on the `disabled` fill with a `muted` label, and the button is marked busy, never `disabled` (**Busy button**, below).
 
-**Button, outlined.** 48px tall, transparent, 1px `border-strong` border, `accent` label in `body-sm` weight 500. In a list row it is 44px tall with 16px side padding and a `label` size label. Disabled: `muted` label.
+**Button, outlined.** 48px tall, transparent, 1px `border-strong` border, `accent` label in `body-sm` weight 500. In a list row it is 44px tall with 16px side padding and a `label` size label. Disabled: `muted` label. Busy: the busy label in `muted`, marked busy (**Busy button**, below).
 
-**Button, text.** No border or fill, `label` size, weight 500, at least 44px tall. Colour `accent`, or `muted` for low-priority actions such as "Settings" and "Back" in the top bar. A text button that sits in a line of text, such as "Change" beside the address, is underlined, so it does not rely on colour to be seen as a link. A text button that stands alone is not underlined.
+**Button, text.** No border or fill, `label` size, weight 500, at least 44px tall. Colour `accent`, or `muted` for low-priority actions such as "Settings" and "Back" in the top bar. A text button that sits in a line of text, such as "Change" beside the address, is underlined, so it does not rely on colour to be seen as a link. A text button that stands alone is not underlined. Busy: the busy label in `muted`, marked busy (**Busy button**, below).
 
 **Save button.** The floating primary action on home. 56px tall, 20px side padding, plus icon and "Save", fixed 16px from the bottom and right edges, above the safe area.
 
@@ -409,6 +409,16 @@ A pending or failed item with no title shows its raw link or note as the title. 
 **Security check slot.** Specified under [Security check (USE-103)](#security-check-use-103).
 
 **Button, outlined danger.** The outlined button with its label and its 20px icon in `danger` instead of `accent`; border `border-strong`, transparent fill, 48px tall, `body-sm` weight 500, 6px radius. Hover and pressed: `sunken` fill. Focus: the usual 2px `accent` outline. Label contrast 6.9 to 1 light, 9.1 dark. It opens the confirmation of an action that cannot be undone, and is used twice: "Delete item" at the end of the item page (USE-45) and "Delete account" at the end of Settings (USE-105).
+
+**Busy button.** One rule for every button that shows a busy label, such as "Saving…", "Signing in…" or "Loading…" (USE-239):
+
+* **Marked busy, never `disabled`.** From the press until the answer, the button has `aria-disabled="true"`. It never gets the `disabled` attribute, which takes focus off a button and drops it to the page.
+* **Focus stays where the person pressed,** with a keyboard and with a screen reader, until the answer. The focus outline stays visible. After the answer, focus goes where the screen's design says. Where it says nothing, focus stays on the button.
+* **A second press sends nothing.** A click or tap, Enter or Space on the button, and Enter in a field of the same form are all ignored until the answer. `aria-disabled` stops none of these by itself.
+* **It looks as it does today:** the screen's busy label in `muted`, on the `disabled` fill for a primary or danger button. Hover and pressed colours don't show. The busy label's contrast is an open point ([Open points (USE-50)](#open-points-use-50)).
+* **Controls that a screen locks while it waits** are marked the same way: `aria-disabled`, doing nothing, never `disabled`. Each screen names them, such as a sheet's other buttons, its close button or a switch. A field that waits is read-only.
+* **`disabled` stays only for a button that can't be used for some other reason,** such as the add sheet's "Save" with nothing to save. This rule doesn't cover those.
+* **A button that shows no busy label isn't covered.** Search's "Try again" puts focus in the search box when it is pressed, because the block it sits in goes when the search answers ([Keyboard and focus](#keyboard-and-focus)).
 
 ## Logo (USE-73)
 
@@ -532,9 +542,10 @@ Stitch: Sign in - Code, and Sign in - Code error.
 - The paragraph is the same whether or not the address has an account. Do not add wording that confirms an email was sent.
 - The code is one field, not a box per digit, in the `code` style. Spaces typed or pasted are ignored; USE-31 also removes line breaks and invisible characters (see [4. Ten-digit codes and the field](#4-ten-digit-codes-and-the-field)).
 - "Change" returns to step 1 with the address still filled in.
-- The second button is disabled after each request, then becomes "Send a new code". The wait is 60 seconds since USE-119; it was 60 minutes in USE-31, and 60 seconds before that. After it is used, the paragraph stays as it is and the wait restarts.
+- After each request the second button is marked `aria-disabled` and does nothing when pressed, never `disabled`, so it keeps focus through the wait. Then it becomes "Send a new code". The wait is 60 seconds since USE-119; it was 60 minutes in USE-31, and 60 seconds before that. After it is used, the paragraph stays as it is and the wait restarts.
 - On an error the code stays in the field, the field takes focus, and the message is announced to screen readers.
 - Whenever a new code is requested, by "Send a new code" or by "Change" followed by "Send code", the code field is emptied and any error under it is removed. An old code and its error never show beside a newly sent code.
+- While it reads "Signing in…", "Sign in" is a **Busy button** ([Components](#components)). It keeps focus, and neither a press nor Enter in the field sends the code again. The create path's "Continue" ("Checking…") and the review sign-in use this step, so they do the same. Where focus goes after the answer doesn't change.
 
 ### Sign-in email
 
@@ -941,13 +952,19 @@ The top bar's only action on a phone is a text button, "Settings", in `muted`. I
 | Empty | The guide: see [First screen: ways to save (USE-107)](#first-screen-ways-to-save-use-107). No section label and no search box. |
 | Loaded | Stitch: Home - Loaded. Newest first |
 | More to load | An outlined "Show more" button, full width, 16px below the last row |
-| Loading more | The button reads "Loading…" and is disabled |
+| Loading more | The button reads "Loading…" and is a **Busy button** ([Components](#components)): it keeps focus, and a press sends nothing. After a failure it doesn't move either: see below |
 | No more | No button and no message |
 | Could not load | In place of the list: heading "Couldn't load your items", paragraph "Check your connection and try again.", outlined button "Try again". If items were saved in this visit, they are listed first under the section label "Saved in this visit", and the error block follows 40px below the last row. The search box stays above all of it |
 | Could not load more | Rows stay. Below them, error icon and "Couldn't load more." in `danger`, then the "Show more" button reading "Try again" |
 | Signed out while loading more | Rows stay. Below them, error icon and "You've been signed out. Sign in again to see more." in `danger`, then a text button "Sign in again" in place of "Show more" |
 | The tab is out of date | The browser has become signed in to another account in another tab, and this tab pressed "Show more" or saved. The notice replaces everything below the top bar (a search box, when there is one, goes too): heading "This tab is out of date", paragraph "You're signed in to a different account now. Reload to see that account's items.", outlined button "Reload". All item data held in the page is dropped and no rows of either account are shown. Copy reviewed by the designer |
 | Offline | Not part of USE-18. A later issue adds a line under the top bar |
+
+**"Try again" after a failure** (USE-239). A line shows above the button after a failed press, such as "Couldn't load more." or the minute's line ([Limits](#limits-use-100-use-101-use-102-use-116-use-189), section 0), and the button reads "Try again". When it is pressed:
+
+* **Nothing moves while it loads.** The line's words go, but its space stays at the height it had, with the gap below it. The button, now "Loading…", stays exactly where it was, at 320px with 200% text too. Nothing in that space is shown or read.
+* **The answer shows in that space.** A line that comes back is put in afresh, so a screen reader says it as it does today, even when its words are the same. If the answer needs more or less room than the line before it, what is below moves then, once. New rows show above, as today, and the day's line and the signed-out message take the button's place, as today.
+* **Until now** the line went at the press, so the button moved up under the finger: by 32px at 320px, and by 102px with 200% text. After the minute's line, by 51px and 181px.
 
 "Show more" is a button, not automatic loading on scroll, so the page never moves on its own and the end of the list can be reached.
 
@@ -1005,7 +1022,7 @@ The Save button opens a sheet. Focus goes to the text field.
 - **Switch.** Starts at the owner's "Don't analyze new items" setting for every new draft: off unless that setting is on. It is never carried from one save to the next. See [Don't analyze by default](#dont-analyze-by-default-use-25).
 - **Closing does not discard.** If the sheet is closed with text, an image or the switch on, that draft is kept in memory for the rest of the visit and the sheet opens with it next time, switch included. It is cleared when it is saved or when the person empties it. It is never written to storage, so a reload starts fresh.
 - **Save** is disabled until the field has text or an image is chosen.
-- While the button reads "Saving…", the field is read-only and the switch, the image button and "Remove" are disabled.
+- While the button reads "Saving…", it is a **Busy button** ([Components](#components)) and keeps focus. The field is read-only. The switch, the image button and "Remove" are marked `aria-disabled` and do nothing, never `disabled`.
 - **After Save** the sheet closes and the item is at the top of the list at once: a link or note as pending, an image as "Uploading…" then pending. With the switch on, the item shows as ready with "Not analyzed".
 - **If saving fails** the sheet stays open with everything still filled in, and the error shows above the primary button with an error icon.
 - **If the reply says the person is signed out,** the sheet stays open with everything in it and shows the signed-out message with a "Sign in again" text button below it. The draft is not carried through sign-in, and the message says so.
@@ -1412,7 +1429,7 @@ Contents, top to bottom: header row (heading, close button); 12px; the token's l
 | Announcement after revoking | Token revoked. |
 
 - "Cancel", the close button, Escape and the scrim close the sheet and change nothing. Focus returns to the row's "Revoke" button.
-- While the button reads "Revoking…", both buttons are disabled and the sheet cannot be closed.
+- While the button reads "Revoking…", it is a **Busy button** ([Components](#components)) and keeps focus. "Cancel" and the close button are marked `aria-disabled` and do nothing, and the sheet cannot be closed.
 - On success the sheet closes and the row moves to the revoked group in its revoked state. Its "Revoke" button no longer exists, so focus goes to the row itself.
 - On failure the sheet stays open with the error above the danger button, with an error icon. The error says the token is still active, because someone revoking a leaked token must not believe it worked.
 
@@ -1709,7 +1726,7 @@ USE-50 (built, not yet checked on the owner's phone) adds the edited line and "E
 
 Only for pending and failed items. 20px below the header. No box and no fill.
 
-**Pending.** Not rendered. Spinner icon and the status words in `label` size, weight 500, colour `pending`. 8px below, a paragraph in `body-sm`, `muted`. 4px below, the text button "Check now" (`accent`). The page does not update by itself. "Check now" asks again; while it asks it reads "Checking…" and is disabled. The page also asks again when its tab comes back to the front. When the item has become ready the page shows it; when it has not, nothing changes.
+**Pending.** Not rendered. Spinner icon and the status words in `label` size, weight 500, colour `pending`. 8px below, a paragraph in `body-sm`, `muted`. 4px below, the text button "Check now" (`accent`). The page does not update by itself. "Check now" asks again; while it asks it reads "Checking…" and is a **Busy button** ([Components](#components)), keeping focus. The page also asks again when its tab comes back to the front. When the item has become ready the page shows it; when it has not, nothing changes.
 
 **Failed.** Since USE-207: a 16px info icon and the status words in `label` size, weight 500, colour `foreground`, with the icon top-aligned to the first line. 8px below, a paragraph in `body-sm`, `muted`, which says that the item is saved, why it wasn't read, and what is missing. Then "Try again", under [Trying again](#trying-again-separate-issue), only when another try could work (built in USE-33; in USE-21 the block was these two lines). Why it failed is shown only in the fixed words of [A link whose page can't be read (USE-207)](#a-link-whose-page-cant-be-read-use-207): never a status number, a code or anything the site sent.
 
@@ -1718,7 +1735,7 @@ Only for pending and failed items. 20px below the header. No box and no fill.
 Not built in USE-21. Everything about retry is here, so the item page above stands without it.
 
 - 16px below the failed paragraph, an outlined button "Try again", 48px tall, as wide as its label. Stitch: Item - Link, failed.
-- Pressing it: the button reads "Starting…" and is disabled. When the retry has started, or the item turns out to be pending already, the block becomes the pending block and "Reading this page…" (or image, note) is announced.
+- Pressing it: the button reads "Starting…" and is a **Busy button** ([Components](#components)), keeping focus. When the retry has started, or the item turns out to be pending already, the block becomes the pending block and "Reading this page…" (or image, note) is announced.
 - The button shows only when another try could work: for the values `unreachable` and none of [USE-207](#a-link-whose-page-cant-be-read-use-207), and never for an item marked "don't analyze". It is a hint only: the database decides, so a race or a page left open from before can still be answered `not_retryable`.
 
 | Answer | What shows |
@@ -1864,7 +1881,7 @@ A picture whose file won't open still turns the whole page into "This item can't
 
 Every block of saved text sets its own reading direction from its content, and long unbroken strings break instead of widening the page. All of it can be selected and copied.
 
-**Long text.** The note and the read text are each collapsed when longer than 1,200 characters: the first 1,200, cut back to the last space when one is near, then "…". 8px below, an outlined button "Show all", 48px tall, as wide as its label. Pressed, the section shows everything in the page itself, with no inner scroll area, and the button, now at the end of the text, reads "Show less". "Show less" collapses the section and scrolls its label back into view. The page arrives with the first 1,200 characters of the read text only, and "Show all" fetches the rest: the button reads "Loading…" and is disabled until it arrives. If that fails, the button returns as "Show all" and an error line shows 8px below it (error icon, `label` size, `danger`); the collapsed text stays. If the reply says signed out, the signed-out message and "Sign in again" show there instead. Once fetched, the text is kept for the visit, so "Show less" and "Show all" again do not fetch.
+**Long text.** The note and the read text are each collapsed when longer than 1,200 characters: the first 1,200, cut back to the last space when one is near, then "…". 8px below, an outlined button "Show all", 48px tall, as wide as its label. Pressed, the section shows everything in the page itself, with no inner scroll area, and the button, now at the end of the text, reads "Show less". "Show less" collapses the section and scrolls its label back into view. The page arrives with the first 1,200 characters of the read text only, and "Show all" fetches the rest: the button reads "Loading…" and is a **Busy button** ([Components](#components)) until it arrives, keeping focus. If that fails, the button returns as "Show all" and an error line shows 8px below it (error icon, `label` size, `danger`); the collapsed text stays. If the reply says signed out, the signed-out message and "Sign in again" show there instead. Once fetched, the text is kept for the visit, so "Show less" and "Show all" again do not fetch.
 
 **Not analyzed.** In place of summary, tags and read text: one paragraph in `body-sm`, `muted`, after a hairline. No label and no icon; the metadata line already carries the icon and the words.
 
@@ -2087,7 +2104,7 @@ The section label is the same element and style as "Recent": an `h2` in `caps`, 
 
 **No matches.** 32px below the box, left aligned: heading in `heading` (Newsreader 22px, an `h2`); 12px below, a paragraph in `body-sm`, `muted`; 12px below, a second paragraph in the same style; 8px below, a text button "Clear search" (`accent`, standalone, not underlined, at least 44px tall). No illustration and no icon. The query is not repeated in the text; it is in the box directly above.
 
-**Error.** Same position and type as no matches: heading; 12px below, a paragraph in `body-sm`, `muted`; 20px below, an outlined button "Try again", 44px tall, as wide as its label; 4px below, the text button "Clear search". The heading is `foreground`, not `danger`: the block replaces the content and is not a field error. Previous results are removed, because they do not answer what is in the box. "Try again" sends the same query; while it is in flight the button is disabled. Typing a different query also searches again. Every failure other than signed out shows this block, including no connection and a reply the app cannot read.
+**Error.** Same position and type as no matches: heading; 12px below, a paragraph in `body-sm`, `muted`; 20px below, an outlined button "Try again", 44px tall, as wide as its label; 4px below, the text button "Clear search". The heading is `foreground`, not `danger`: the block replaces the content and is not a field error. Previous results are removed, because they do not answer what is in the box. "Try again" sends the same query. It shows no busy label and isn't a **Busy button**: its press puts focus in the box first ([Keyboard and focus](#keyboard-and-focus)), and it is then `disabled` while the query is in flight, so focus can't land on a button that is about to go. Typing a different query also searches again. Every failure other than signed out shows this block, including no connection and a reply the app cannot read.
 
 **Signed out.** Not rendered. Follows the home signed-out pattern. 32px below the box: error icon and the message in `label` size, colour `danger`; directly below with no gap, the text button "Sign in again" (`accent`, `label` size, weight 500, at least 44px tall, left aligned, not underlined, a link to `/sign-in`). Previous results are removed. The query stays in the box; it is not carried through sign-in.
 
@@ -4393,9 +4410,9 @@ Stitch: Sign in - Code, 10 digits, wait 30 minutes. Same place and style as befo
 
 | Moment | Label | State |
 |---|---|---|
-| Waiting (USE-119) | Send a new code in {m}:{ss}: whole minutes, then the seconds as two digits. Shows "Send a new code in 1:00" right after a request, then "0:59" … "0:01" | Disabled, `muted` label |
+| Waiting (USE-119) | Send a new code in {m}:{ss}: whole minutes, then the seconds as two digits. Shows "Send a new code in 1:00" right after a request, then "0:59" … "0:01" | Marked `aria-disabled`, never `disabled`: it keeps focus and a press sends nothing. `muted` label |
 | Wait over | Send a new code | Usable, `accent` label |
-| While sending | Sending… | As before |
+| While sending | Sending… | A **Busy button** ([Components](#components)), as while waiting |
 
 - **Seconds, as m:ss.** Whole minutes, then the seconds as two digits, in tabular figures (`tabular-nums`) so the button's width does not jitter each second. Never rounded up to minutes, and never "seconds" in words. A label that said "1 minute" for all 60 seconds would claim more time than is left for 59 of them, and one that never changes looks stuck while the person waits for an email. USE-31 counted in minutes because seconds ticking for an hour is noise on a calm screen; that does not apply to a 60-second wait. m:ss is USE-12's form, stays short at 320px with 200% text, and works for any wait up to a code's 10 minutes. The page already ticks every 500 ms; the changing label is not announced.
 - **The wait is 60 seconds (`RESEND_WAIT_SECONDS`, 3,600 in USE-31), the same as the service's interval,** counted from when this page received the reply to its request. The service saves a new code's time before it replies, so the wait never ends before the service's interval for a code this request sent. After the wait a press can still send nothing, if another code was sent in the meantime; the step then says the same paragraph. If the interval changes, the wait changes with it.
@@ -7017,9 +7034,9 @@ Built to the sections above, with the words word for word. Where the build settl
 - At 200% text size: fields, buttons and rows grow taller and thumbnails keep their size. "Try again" drops below the text when the row is narrower than 320px. Buttons never clip their label, and a field never clips the height of its text.
 - Screen readers: each row reads kind, title, status, then time; a failed row reads its site, when it was saved, then its status, as a not-analyzed row does (USE-207). The countdown button announces only when it becomes available. Errors are announced when they appear.
 - Deleting an account asks for a new code from the person's email, says what goes and when before it asks, offers the export first, and says in every failure that nothing was deleted (USE-105).
-- The disabled "Send a new code" label uses `muted`, not a lighter grey.
+- The waiting "Send a new code" label uses `muted`, not a lighter grey.
 - A field in error still shows focus: the `danger` border stays and the `accent` outline is added.
-- A button that shows a busy label, such as "Loading…" or "Checking…", keeps keyboard focus while busy and after. It is marked `aria-disabled`, never `disabled`.
+- A button that shows a busy label, such as "Loading…" or "Checking…", is a **Busy button** ([Components](#components)). It is marked `aria-disabled`, never `disabled`, from the press until the answer. Focus and a screen reader stay on it through the wait, and a second press sends nothing. After the answer, focus goes where the screen's design says.
 - A link that leaves the app says so in its name: where it goes and that it opens a new tab.
 - A first screen that says what is sent to an AI provider says it before the ways to save, and is built without storing whether it was seen.
 - A box that records agreement is never ticked for the person, and its links are outside its label.

@@ -400,3 +400,106 @@ describe("the add sheet, closed by the browser and on a home left and shown agai
     expect(field().value).toBe("a made-up note");
   });
 });
+
+// USE-239: while a note saves, "Saving…" is a busy button, and the switch and
+// the image button are locked the same way: marked, doing nothing, never
+// disabled, so focus stays where the person pressed (docs/DESIGN.md, "Busy
+// button"). "Remove" is locked too, but never shows while the sheet saves: an
+// image's save closes the sheet at once.
+describe("the add sheet, while a note saves", () => {
+  /** A server that keeps each save waiting until it is answered. */
+  function server() {
+    const waiting: ((response: Response) => void)[] = [];
+    const fetch = vi.fn(() => new Promise<Response>((resolve) => waiting.push(resolve)));
+    vi.stubGlobal("fetch", fetch);
+    return {
+      fetch,
+      async fail() {
+        await act(async () => {
+          for (const answer of waiting.splice(0)) answer(new Response(null, { status: 500 }));
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+      },
+    };
+  }
+
+  /** The sheet with a note typed, its save pressed and waiting. */
+  async function saving() {
+    const network = server();
+    const user = userEvent.setup();
+    const page = draw();
+    await user.click(page.floating);
+    await user.keyboard("a made-up note");
+    const save = page.dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    await user.click(save);
+    expect(network.fetch).toHaveBeenCalledTimes(1);
+    return { network, user, page, save };
+  }
+
+  function expectMarked(control: HTMLElement) {
+    expect(control.getAttribute("aria-disabled")).toBe("true");
+    expect(control.hasAttribute("disabled")).toBe(false);
+    expect(control.isConnected).toBe(true);
+  }
+
+  it("keeps Saving… focused and marked busy, and a second press, Space or Enter on it sends nothing", async () => {
+    const { network, user, save } = await saving();
+    expect(document.activeElement).toBe(save);
+    expect(save.textContent).toBe("Saving…");
+    expectMarked(save);
+    // The look of a busy primary button, as `disabled` gave it before.
+    expect(save.className).toContain("aria-disabled:bg-disabled");
+    expect(save.className).toContain("aria-disabled:text-muted");
+
+    await user.click(save);
+    await user.keyboard(" ");
+    await user.keyboard("{Enter}");
+    expect(network.fetch).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(save);
+    expect(save.textContent).toBe("Saving…");
+
+    // The save fails: the sheet stays open with the error, and focus is still on Save.
+    await network.fail();
+    expect(screen.getByRole("alert").textContent).toBe("Couldn't save. Something went wrong on our side. Try again.");
+    expect(save.textContent).toBe("Save");
+    expect(save.hasAttribute("aria-disabled")).toBe(false);
+    expect(save.disabled).toBe(false);
+    expect(document.activeElement).toBe(save);
+    expect(network.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("locks the switch and the image button: marked, doing nothing, keeping focus, and working again after the answer", async () => {
+    const { network, user, page } = await saving();
+    const toggle = screen.getByRole<HTMLInputElement>("switch", { name: /Don't analyze/ });
+    const image = screen.getByRole("button", { name: "Choose an image" });
+    const pick = vi.spyOn(page.dialog.querySelector<HTMLInputElement>('input[type="file"]')!, "click").mockImplementation(() => {});
+    expectMarked(toggle);
+    expectMarked(image);
+    // Locked, not busy: no change of the switch's own is on its way.
+    expect(toggle.closest("label")?.hasAttribute("aria-busy")).toBe(false);
+    // The look of a busy outlined button, as `disabled` gave it before.
+    expect(image.className).toContain("aria-disabled:text-muted");
+
+    // Checked after each press: two changes would cancel out.
+    await user.click(toggle);
+    expect(toggle.checked).toBe(false);
+    expect(document.activeElement).toBe(toggle);
+    await user.keyboard(" ");
+    expect(toggle.checked).toBe(false);
+    expect(document.activeElement).toBe(toggle);
+
+    await user.click(image);
+    await user.keyboard("{Enter}");
+    await user.keyboard(" ");
+    expect(pick).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(image);
+
+    await network.fail();
+    expect(toggle.hasAttribute("aria-disabled")).toBe(false);
+    expect(image.hasAttribute("aria-disabled")).toBe(false);
+    await user.click(toggle);
+    expect(toggle.checked).toBe(true);
+    await user.click(image);
+    expect(pick).toHaveBeenCalledTimes(1);
+  });
+});

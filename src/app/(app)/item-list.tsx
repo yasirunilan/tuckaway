@@ -445,6 +445,14 @@ type RecentListProps = {
 /** The rows of home, under their label. While a search is taking its time, the label says so and the rows stay as they are. */
 function RecentList({ list, items, importBacklog, importPaused, importDays, now, timeZone, searching, onShowMore }: RecentListProps) {
   const slowedForTheDay = typeof list.more === "object" && list.more.forTheDay;
+  // The line that was above "Try again" when it was pressed keeps its space,
+  // unseen and unread, until the answer, so the button doesn't move up under
+  // the finger. The answer's line is drawn afresh, so it is said even when
+  // its words are the same (docs/DESIGN.md, Home, "Try again" after a failure).
+  const [before, setBefore] = useState(list.more);
+  if (list.more !== "loading" && list.more !== before) setBefore(list.more);
+  const kept = list.more === "loading" && before !== "idle" && before !== "loading" ? before : null;
+  const answer = list.more === "idle" || list.more === "loading" ? null : list.more;
   return (
     // The bottom space keeps the floating Save button off the last row.
     <section className="pb-24 md:pb-10">
@@ -460,17 +468,12 @@ function RecentList({ list, items, importBacklog, importPaused, importDays, now,
         <div className="px-4 pt-4 md:px-0">
           {/* Always present, so a screen reader announces the failure when it appears. */}
           <div role="alert" className={`empty:hidden ${list.more === "signed_out" || slowedForTheDay ? "" : "mb-3"}`}>
-            {list.more === "failed" || list.more === "signed_out" ? (
-              <p className="flex items-start gap-2 text-label text-danger">
-                <ErrorIcon className="mt-0.5" />
-                <span>{list.more === "signed_out" ? "You've been signed out. Sign in again to see more." : "Couldn't load more."}</span>
-              </p>
+            {kept ? (
+              <div className="invisible">
+                <MoreLine answer={kept} />
+              </div>
             ) : null}
-            {typeof list.more === "object" ? (
-              <SlowDownLine slowDown={list.more} takeFocus>
-                {itemDataText(list.more)}
-              </SlowDownLine>
-            ) : null}
+            {answer ? <MoreLine answer={answer} takeFocus /> : null}
           </div>
           {/* Turned away for the day (USE-116): no button until it works again. */}
           {slowedForTheDay ? null : list.more === "signed_out" ? (
@@ -480,13 +483,31 @@ function RecentList({ list, items, importBacklog, importPaused, importDays, now,
             </a>
           ) : (
             // A button, never loading on scroll: the page does not move on its own.
-            <Button variant="outlined" onClick={onShowMore} disabled={list.more === "loading"}>
+            // Loading, it is only marked busy, so it keeps focus; `showMore` ignores a press meanwhile.
+            <Button variant="outlined" onClick={onShowMore} aria-disabled={list.more === "loading" || undefined} className="aria-disabled:text-muted">
               {list.more === "loading" ? "Loading…" : list.more === "failed" || typeof list.more === "object" ? "Try again" : "Show more"}
             </Button>
           )}
         </div>
       ) : null}
     </section>
+  );
+}
+
+/** The line above "Show more" after a press that loaded nothing. */
+function MoreLine({ answer, takeFocus = false }: { answer: Exclude<ListState["more"], "idle" | "loading">; takeFocus?: boolean }) {
+  if (typeof answer === "object") {
+    return (
+      <SlowDownLine slowDown={answer} takeFocus={takeFocus}>
+        {itemDataText(answer)}
+      </SlowDownLine>
+    );
+  }
+  return (
+    <p className="flex items-start gap-2 text-label text-danger">
+      <ErrorIcon className="mt-0.5" />
+      <span>{answer === "signed_out" ? "You've been signed out. Sign in again to see more." : "Couldn't load more."}</span>
+    </p>
   );
 }
 
