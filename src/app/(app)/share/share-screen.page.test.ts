@@ -7,6 +7,8 @@ import { FakeCacheStorage } from "@/lib/share/fake-caches";
 import { fileKey, metaKey, SHARE_CACHE } from "@/lib/share/inbox";
 import type { ShareSaveResult } from "@/lib/share/save";
 
+import { defaultLocale } from "../../../../tests/default-locale";
+
 import { ShareScreen } from "./share-screen";
 
 // The share page's preview on a page that is left and shown again (USE-149),
@@ -141,6 +143,9 @@ describe("the share page's preview, left and shown again", () => {
 // USE-166: an image saved while the account's image allowance is reached
 // (docs/DESIGN.md, "Image allowance (USE-166)", section 7).
 describe("the share page's saved image while the image allowance is reached", () => {
+  // The time comes with the save's reply, in the browser's own clock style: a browser in en-GB.
+  defaultLocale("en-GB");
+
   const LINE = /^Your image allowance for this month is reached, so this image is read after .+ on 24 December\.$/;
   const saved = async (result: ShareSaveResult) => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
