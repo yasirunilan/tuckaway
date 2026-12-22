@@ -14,12 +14,13 @@ import { resetOpened } from "@/lib/items/opened";
 // at each width and text size is checked by hand in a browser
 // (docs/ARCHITECTURE.md, "How behaviour is tested").
 
-// Outside the App Router a Link has no router to talk to; a plain link keeps its address and its attributes.
 // Opening the sheet warms the save's function with a request of its own
 // (USE-172), which these tests leave out.
 vi.mock("@/lib/save/warm", () => ({ warmSave: () => {} }));
+// Outside the App Router a Link has no router to talk to; a plain link keeps its address and its attributes, and a press calls its onNavigate.
 vi.mock("next/link", () => ({
-  default: ({ href, children, className }: { href: unknown; children?: ReactNode; className?: string }) => createElement("a", { href: String(href), className }, children),
+  default: ({ href, children, className, onNavigate }: { href: unknown; children?: ReactNode; className?: string; onNavigate?: () => void }) =>
+    createElement("a", { href: String(href), className, onClick: (event: Event) => (event.preventDefault(), onNavigate?.()) }, children),
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh() {}, back() {} }) }));
 
@@ -45,14 +46,15 @@ function onDevice(agent: string, standalone = false) {
  */
 async function modules() {
   vi.resetModules();
-  const [{ ItemList }, { AddControl, TopBarSave }, { SaveProvider }, { WaysToSave }, install] = await Promise.all([
+  const [{ ItemList }, { AddControl, TopBarSave }, { SaveProvider }, { WaysToSave }, install, opened] = await Promise.all([
     import("./item-list"),
     import("./add-control"),
     import("./save-provider"),
     import("./ways-to-save"),
     import("@/lib/share/install"),
+    import("@/lib/items/opened"),
   ]);
-  return { ItemList, AddControl, TopBarSave, SaveProvider, WaysToSave, install };
+  return { ItemList, AddControl, TopBarSave, SaveProvider, WaysToSave, install, opened };
 }
 
 /** Home with nothing saved, as the page draws it: the top bar's Save, the list, then the floating Save and its sheet. */
@@ -270,6 +272,40 @@ describe("the guide's first row, by device", () => {
     expect(within(shareRow()).getByText("On an Android phone, open Tuckaway in Chrome and install it. Then, in any app, tap Share and choose Tuckaway.")).toBeTruthy();
     expect(within(shareRow()).queryAllByRole("button")).toEqual([]);
     expect(within(shareRow()).queryAllByRole("link")).toEqual([]);
+  });
+});
+
+// USE-188: a step back through history to home puts focus on the link that led away from it.
+describe("the guide's links", () => {
+  /** Presses the link named `name`, then the browser steps away to its page and back to home; returns what home would focus. */
+  async function pressAndComeBack(found: Awaited<ReturnType<typeof drawGuide>>, name: string, href: string) {
+    await userEvent.setup().click(screen.getByRole("link", { name }));
+    history.replaceState(null, "", href);
+    history.replaceState(null, "", "/");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    return found.opened.takeReturnFocus();
+  }
+
+  beforeEach(() => history.replaceState(null, "", "/"));
+
+  it.each([
+    ["Import screenshots", "/import", ANDROID],
+    ["Don't analyze new items", "/settings#new-items", ANDROID],
+    ["Set up a capture token", "/settings#capture-tokens", IPHONE],
+  ])("note \"%s\" on home, so a step back puts focus on it again", async (name, href, agent) => {
+    onDevice(agent);
+    const found = await drawGuide("home");
+    expect(await pressAndComeBack(found, name, href)).toBe(href);
+  });
+
+  it("note nothing on /guide, which is not home", async () => {
+    history.replaceState(null, "", "/guide");
+    const found = await drawGuide("page");
+    await userEvent.setup().click(screen.getByRole("link", { name: "Import screenshots" }));
+    history.replaceState(null, "", "/import");
+    history.replaceState(null, "", "/");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    expect(found.opened.takeReturnFocus()).toBeNull();
   });
 });
 

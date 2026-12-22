@@ -76,6 +76,8 @@ const ATTRIBUTES = new Set([
   ...["id", "for", "placeholder", "maxLength", "enterKeyHint", "autoComplete", "autoCapitalize", "value", "aria-label", "aria-busy", "href"],
   // Marks where focus goes when a deleted row leaves nothing to focus (USE-45). Always empty.
   ...["data-return-focus", "tabindex"],
+  // The out-of-date notice's heading: marked for the add sheet, which gives it focus as it closes, and described by the paragraph (USE-248).
+  ...["data-stale-heading", "aria-describedby"],
   ...["width", "height", "viewBox", "fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "d", "x", "y", "rx", "cx", "cy", "r"],
 ]);
 
@@ -304,8 +306,9 @@ describe("the could-not-load screen", () => {
     expect(html).toContain("Try again");
     expect(html).not.toContain("<ul");
     expect(html).not.toContain("Added in this visit");
-    // On its own, the block sits where the empty state does.
-    expect(html).toContain('<section class="px-6 pt-[120px] md:px-0" role="alert">');
+    // On its own, the block sits where the empty state does, with 6rem below
+    // "Try again", so the floating Save button never covers it (USE-184).
+    expect(html).toContain('<section class="px-6 pt-[120px] pb-24 md:px-0 md:pb-0" role="alert">');
   });
 
   it("lists what is added while it shows, under Added in this visit, so a save is not silent (USE-172)", () => {

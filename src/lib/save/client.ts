@@ -1,4 +1,5 @@
 import { PAGE_ACCOUNT_HEADER } from "@/lib/auth/page-account";
+import { IMPORT_REQUEST_HEADER } from "@/lib/capture/import-request";
 import { isLimitRefusal, parseLimitRefusal, type LimitRefusal } from "@/lib/limits/limits";
 import { readSlowDown, type SlowDown } from "@/lib/limits/slow-down";
 
@@ -59,9 +60,17 @@ export type TextSendOptions = {
  * `owner` is the account the page was drawn for. It goes with every request
  * to the app, so the server can refuse a save made from a page whose session
  * has since become another account's. Null while the page does not know yet.
+ * `extra`: more headers, such as the import's mark. `options`: see `TextSendOptions`.
  */
-async function post(fetcher: Fetcher, path: string, body: unknown, owner: string | null, options: TextSendOptions = {}): Promise<Response> {
-  const headers: Record<string, string> = { "content-type": "application/json" };
+async function post(
+  fetcher: Fetcher,
+  path: string,
+  body: unknown,
+  owner: string | null,
+  extra: Record<string, string> = {},
+  options: TextSendOptions = {},
+): Promise<Response> {
+  const headers: Record<string, string> = { "content-type": "application/json", ...extra };
   if (owner) headers[PAGE_ACCOUNT_HEADER] = owner;
   const json = JSON.stringify(body);
   const send = (keepalive: boolean) =>
@@ -189,7 +198,7 @@ function withSkipAi(body: Record<string, unknown>, skipAi: boolean | undefined):
 export async function saveText(fetcher: Fetcher, input: TextSave, owner: string | null = null, options: TextSendOptions = {}): Promise<SaveResult> {
   try {
     const body = input.kind === "link" ? { kind: "link", id: input.id, url: input.url } : { kind: "note", id: input.id, note: input.note };
-    return await resultOf(await post(fetcher, CAPTURE_PATH, withSkipAi(body, input.skipAi), owner, options));
+    return await resultOf(await post(fetcher, CAPTURE_PATH, withSkipAi(body, input.skipAi), owner, {}, options));
   } catch {
     return { outcome: "failed" };
   }
@@ -197,11 +206,14 @@ export async function saveText(fetcher: Fetcher, input: TextSave, owner: string 
 
 /**
  * Save an image: send its bytes to the app, which stores them, then confirm.
- * Both requests go to the app only (USE-101). Never throws.
+ * Both requests go to the app only (USE-101). An imported image's two
+ * requests carry the import's mark, so they are counted against the import's
+ * part of each minute and other saves keep room (USE-194). Never throws.
  */
 export async function saveImage(fetcher: Fetcher, input: ImageSave, owner: string | null = null): Promise<SaveResult> {
   try {
-    const headers: Record<string, string> = { "content-type": input.contentType };
+    const mark: Record<string, string> = input.importId === undefined ? {} : { [IMPORT_REQUEST_HEADER]: "1" };
+    const headers: Record<string, string> = { "content-type": input.contentType, ...mark };
     if (owner) headers[PAGE_ACCOUNT_HEADER] = owner;
     const uploaded = await fetcher(`${UPLOAD_PATH}?id=${encodeURIComponent(input.id)}`, {
       method: "POST",
@@ -225,7 +237,7 @@ export async function saveImage(fetcher: Fetcher, input: ImageSave, owner: strin
     const base = { kind: "image", id: input.id, contentType: input.contentType };
     const confirm = input.importId === undefined ? withSkipAi(base, input.skipAi) : { ...base, importId: input.importId };
     if (input.note.trim() !== "") confirm.note = input.note;
-    return await resultOf(await post(fetcher, CAPTURE_PATH, confirm, owner));
+    return await resultOf(await post(fetcher, CAPTURE_PATH, confirm, owner, mark));
   } catch {
     return { outcome: "failed" };
   }

@@ -8,6 +8,8 @@ import type { DataBudget } from "@/lib/limits/data-budget";
 import { INITIAL_SAVE_STATE } from "@/lib/save/state";
 import { searchReducer, startSearch, type SearchAction } from "@/lib/search/state";
 
+import { defaultLocale } from "../../../tests/default-locale";
+
 import { AllowanceNotice } from "./allowance-notice";
 import { ItemList } from "./item-list";
 import { SaveProvider } from "./save-provider";
@@ -21,6 +23,9 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh() {} }) }));
 const NOW = Date.parse("2027-01-20T12:00:00Z");
 const ALICE = "11111111-1111-4111-8111-111111111111";
 const reached: DataBudget = { usedBytes: 302_000_000, budgetBytes: 300_000_000, resetsAt: "2027-01-24T00:00:00.000Z", reached: true };
+// The day the reset falls on in the browser's own zone, here the machine's:
+// the 24th in UTC and east of it, the 23rd west of it (USE-231).
+const RESET_DAY = new Date(reached.resetsAt).getDate();
 const open: DataBudget = { ...reached, usedBytes: 120_000_000, reached: false };
 const aiPaused: BudgetStatus = { spentUsd: 0.3, ceilingUsd: 0.3, paused: "user", resumesAt: "2027-01-21T00:00:00.000Z" };
 const BACKLOG = { waiting: 292, total: 388, latest: "2027-01-20T11:59:30+00:00" };
@@ -181,9 +186,22 @@ describe("home's rows while the image allowance is reached", () => {
 });
 
 describe("AllowanceNotice in the browser", () => {
+  // The browser's own clock style follows its language: this is a browser in en-GB.
+  defaultLocale("en-GB");
+
   it("gives the time it ends in the browser's own words, never UTC or midnight", () => {
     const html = renderToStaticMarkup(createElement(AllowanceNotice, { dataBudget: reached, now: NOW, inBrowser: true }));
-    expect(html).toMatch(/Images are paused until \d{1,2}[:.]\d\d.* on 24 January<\/p>/);
+    expect(html).toMatch(new RegExp(`Images are paused until \\d{1,2}[:.]\\d\\d.* on ${RESET_DAY} January</p>`));
+    expect(html).not.toMatch(/midnight|UTC/);
+  });
+});
+
+describe("AllowanceNotice in a browser in en-US", () => {
+  defaultLocale("en-US");
+
+  it("gives the same time the US way, as DESIGN's own example does", () => {
+    const html = renderToStaticMarkup(createElement(AllowanceNotice, { dataBudget: reached, now: NOW, inBrowser: true }));
+    expect(html).toMatch(new RegExp(`Images are paused until \\d{1,2}:\\d\\d\\s[AP]M on January ${RESET_DAY}</p>`));
     expect(html).not.toMatch(/midnight|UTC/);
   });
 });

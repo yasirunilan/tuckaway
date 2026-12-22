@@ -11,15 +11,19 @@ import type { PingKind } from "./notify";
 import { objectName, payloadText, sha256Hex, type ObjectKind } from "./objects";
 import { runsAlarms, type RunsAlarm } from "./runs-check";
 import { OBJECT_PREFIX, SNAPSHOT_PREFIX, StoreError, type BackupStore, type StoredVersion } from "./store";
+import { triggerAlarms, triggersField, TRIGGERS_OK, UNREADABLE } from "./triggers";
 
 // One backup run (USE-47, decisions 151 to 157 and 162). The schedule calls
-// it every 6 hours; each account is backed up once a day, and the later runs
-// finish what a run left. The main key comes first: it proves each snapshot,
-// so without it no account is read (`config_error`, `content_key`).
+// it every 6 hours; each account is backed up once a day, and at the next run
+// after one of its items is deleted (USE-178, decision 196), and the later
+// runs finish what a run left. The main key comes first: it proves each
+// snapshot, so without it no account is read (`config_error`,
+// `content_key`).
 //
 //  1. Accounts that are gone (departed) first: each of their names is
 //     hidden, which starts B2's 30-day removal, and then forgotten.
-//  2. Live accounts last finished 20 hours ago or more, oldest first. For
+//  2. Live accounts last finished 20 hours ago or more, or with an item
+//     deleted since a little before that (accountDue), oldest first. For
 //     each, the database says which objects changed since they were stored
 //     (fingerprints), and only those are read, encrypted and uploaded as a
 //     new version of their name. A deleted item's names are hidden. Images
@@ -33,6 +37,13 @@ import { OBJECT_PREFIX, SNAPSHOT_PREFIX, StoreError, type BackupStore, type Stor
 //     and runs/<stamp>.age names one version of every object, with a proof
 //     made with the main key (./manifest.ts). Only then is the success ping
 //     sent.
+//
+// Every run that gets past the account list also reads back the app's
+// triggers on Supabase's tables (./triggers.ts, USE-246, decision 217), and
+// reports them in their own field, `triggers`, beside the outcome. The
+// outcome stays the backup's own: a trigger missing, turned off or changed,
+// or a read that fails, is an alarm, never a stop, and never a failed backup.
+// It pings /fail, whose body gives the backup's outcome first.
 //
 // The run's clock starts when the request arrived (`startedAt`), and every
 // call to B2, the database or storage is cut off at the hard stop.
@@ -75,8 +86,13 @@ export type BackupCounts = {
   snapshot: boolean;
 };
 
-/** `setting` names the setting a `config_error` is about, as a fixed code. */
-export type BackupResult = BackupCounts & { outcome: BackupOutcome; setting?: string };
+/**
+ * `setting` names the setting a `config_error` is about, as a fixed code.
+ * `triggers` is the trigger check's own result (./triggers.ts): `ok`, the
+ * listed triggers missing or changed, or `unreadable`. It is there on every
+ * run that got past the account list, and never changes `outcome`.
+ */
+export type BackupResult = BackupCounts & { outcome: BackupOutcome; triggers?: string; setting?: string };
 
 export type BackupLimits = {
   /** No account is started after this long. */
@@ -96,6 +112,13 @@ export type BackupLimits = {
   hardStopMs: number;
   /** An account is due again this long after a run finished it. */
   dueAfterMs: number;
+  /**
+   * An account is also due when one of its items was deleted after this long
+   * before a run last finished it: Vercel's 300 seconds, so a deletion made
+   * while a run was copying the account still counts, and at worst the
+   * account is copied once more (USE-178).
+   */
+  deletionOverlapMs: number;
   /** Image bytes one run may read. */
   fileBytesPerRun: number;
   /** Image copies wait at this share of the free egress, with the share for everything else added. */
@@ -118,6 +141,8 @@ export type BackupLimits = {
   /** The largest snapshot stored: its text before gzip, and its file (./manifest.ts, the restore tool's own limits). */
   snapshotTextBytes: number;
   snapshotStoredBytes: number;
+  /** The trigger check's own time, or less when the run has less left: past it, `triggers` is `unreadable` and the run goes on. */
+  triggersMs: number;
 };
 
 export const BACKUP_LIMITS: BackupLimits = {
@@ -126,6 +151,7 @@ export const BACKUP_LIMITS: BackupLimits = {
   snapshotUntilMs: 245_000,
   hardStopMs: 270_000,
   dueAfterMs: 20 * 60 * 60 * 1000,
+  deletionOverlapMs: 300_000,
   fileBytesPerRun: 300_000_000,
   egressStopPercent: 90,
   concurrency: 4,
@@ -135,6 +161,7 @@ export const BACKUP_LIMITS: BackupLimits = {
   clockSkewMs: 60_000,
   snapshotTextBytes: SNAPSHOT_LIMITS.textBytes,
   snapshotStoredBytes: SNAPSHOT_LIMITS.storedBytes,
+  triggersMs: 10_000,
 };
 
 export type BackupDeps = {
@@ -147,8 +174,8 @@ export type BackupDeps = {
   now: () => number;
   /** When the request arrived, which the run's limits count from; `now()` when not given. */
   startedAt?: number;
-  /** The dead-man's switch (notify.ts). Never throws. */
-  ping: (kind: PingKind, outcome: BackupOutcome) => Promise<unknown>;
+  /** The dead-man's switch (notify.ts), with the `triggers` field once the run has it. Never throws. */
+  ping: (kind: PingKind, outcome: BackupOutcome, triggers?: string) => Promise<unknown>;
 };
 
 /** Why a run stopped, as an outcome and a fixed code, and for `config_error` the setting. */
@@ -187,6 +214,19 @@ async function eachLimited<T>(entries: readonly T[], limit: number, work: (entry
 /** The main key's settings, as a `config_error` names them. */
 const MAIN_KEY_SETTING = "content_key";
 
+/**
+ * Whether a live account is due: never finished, finished `dueAfterMs` ago or
+ * more, or with an item deleted after `deletionOverlapMs` before a run last
+ * finished it (USE-178), so the next snapshot no longer names that item. The
+ * two times of the last rule are both the database's. While the database
+ * still has the account list from before USE-178's migration, `deletedAt` is
+ * null and the rule is the one before it.
+ */
+export function accountDue(account: AccountState, now: number, limits: Pick<BackupLimits, "dueAfterMs" | "deletionOverlapMs">): boolean {
+  if (account.checkedAt === null || now - account.checkedAt >= limits.dueAfterMs) return true;
+  return account.deletedAt !== null && account.deletedAt > account.checkedAt - limits.deletionOverlapMs;
+}
+
 export async function runBackup(deps: BackupDeps, limits: BackupLimits = BACKUP_LIMITS): Promise<BackupResult> {
   const startedAt = deps.startedAt ?? deps.now();
   const elapsed = () => deps.now() - startedAt;
@@ -197,6 +237,8 @@ export async function runBackup(deps: BackupDeps, limits: BackupLimits = BACKUP_
   let egressHigh = false;
   // What the check under runs/ found: logged, and the run is `tampered`.
   let alarms: RunsAlarm[] = [];
+  // The trigger check's result, the `triggers` field: undefined until the account list is read.
+  let triggers: string | undefined;
 
   const hardStop = () => {
     if (elapsed() >= limits.hardStopMs) throw new Stop("timeout");
@@ -476,6 +518,19 @@ export async function runBackup(deps: BackupDeps, limits: BackupLimits = BACKUP_
     }
   }
 
+  /**
+   * The app's triggers on Supabase's tables, compared with the list. Outside
+   * `database()`, so a failure or a cut-off is `unreadable`, never the run's
+   * `db_error` or `timeout`: the backup goes on as it would have.
+   */
+  async function checkTriggers(): Promise<string> {
+    try {
+      return triggersField(triggerAlarms(await deps.database.triggers(Math.min(limits.triggersMs, left()))));
+    } catch {
+      return UNREADABLE;
+    }
+  }
+
   /** `call`, which uses the main key: a key that cannot be used is the run's `config_error`. */
   function mainKey<T>(call: () => T): T {
     try {
@@ -495,10 +550,12 @@ export async function runBackup(deps: BackupDeps, limits: BackupLimits = BACKUP_
       // The main key proves each snapshot: without it, no account is read.
       mainKey(requireMainKey);
       const accounts: AccountState[] = await database((within) => deps.database.accounts(within));
+      // Every run that gets past the account list: `already_done`, and a run started by hand, too.
+      triggers = await checkTriggers();
       const departed = accounts.filter((account) => account.departed);
       const live = accounts.filter((account) => !account.departed);
       const now = deps.now();
-      const due = live.filter((account) => account.checkedAt === null || now - account.checkedAt >= limits.dueAfterMs);
+      const due = live.filter((account) => accountDue(account, now, limits));
 
       // The newest snapshot: one is due when an account was finished after it.
       const snapshots = await store((within) => deps.store.list(SNAPSHOT_PREFIX, within));
@@ -554,8 +611,12 @@ export async function runBackup(deps: BackupDeps, limits: BackupLimits = BACKUP_
   // Something under runs/ that no run makes: the run says so, whatever else went well.
   if (alarms.length > 0 && EXPECTED_OUTCOMES.has(outcome)) outcome = "tampered";
 
-  deps.log({ event: "backup_run", outcome, errorCode, setting, alarms: alarms.length > 0 ? alarms.join(",") : undefined, ...counts, ms: Math.max(0, elapsed()) });
-  if (outcome === "ok") await deps.ping("success", outcome);
-  else if (!EXPECTED_OUTCOMES.has(outcome)) await deps.ping("fail", outcome);
-  return setting ? { outcome, setting, ...counts } : { outcome, ...counts };
+  // The backup's own outcome, untouched by the trigger check, then the check's field (the logger keeps that order).
+  deps.log({ event: "backup_run", outcome, triggers, errorCode, setting, alarms: alarms.length > 0 ? alarms.join(",") : undefined, ...counts, ms: Math.max(0, elapsed()) });
+  // Up only when both are well; down when either is not. A run that stopped
+  // before the check, with no field, pings as it always has.
+  const triggersWrong = triggers !== undefined && triggers !== TRIGGERS_OK;
+  if (outcome === "ok" && triggers === TRIGGERS_OK) await deps.ping("success", outcome, triggers);
+  else if (!EXPECTED_OUTCOMES.has(outcome) || triggersWrong) await deps.ping("fail", outcome, triggers);
+  return { outcome, ...(triggers !== undefined ? { triggers } : {}), ...(setting ? { setting } : {}), ...counts };
 }

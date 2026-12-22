@@ -7,8 +7,9 @@ import { resetOpened } from "@/lib/items/opened";
 import { toListItem, type ListItem } from "@/lib/items/summary";
 
 import { AddControl } from "./add-control";
-import { ItemList, StaleNotice } from "./item-list";
+import { ItemList } from "./item-list";
 import { SaveProvider, useSave } from "./save-provider";
+import { StaleNotice } from "./stale-notice";
 
 // USE-172, N2 (docs/DESIGN.md, "Saving feels instant (USE-172)"): a save
 // whose row showed at the tap and then failed keeps its row, which says "Not

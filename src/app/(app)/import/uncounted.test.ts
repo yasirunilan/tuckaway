@@ -214,8 +214,11 @@ describe("the Reading block (lines 5 and 6)", () => {
 // =============================================================================
 
 const NBSP = " ";
-// 6 Dec at midday UTC: "6 Dec" in any time zone a test machine is likely in.
+// 6 Dec at midday UTC, for what is drawn with a zone named.
 const DEC_6 = Date.parse("2026-12-06T12:00:00Z");
+// Midday on 6 Dec in the machine's own zone, for the record the import page
+// draws in the browser's zone: "6 Dec" in every zone (USE-231).
+const DEC_6_HERE = new Date(2026, 11, 6, 12).getTime();
 const itemId = (index: number) => `33333333-3333-4333-8333-${String(index).padStart(12, "0")}`;
 const entry = (index: number, state: "waiting" | "saved" = "waiting") => ({
   name: `IMG_${index}.png`,
@@ -233,8 +236,8 @@ const recordOf = (total: number, saved = 0, over: Partial<ImportRecord> = {}): I
   account: ALICE,
   importId: IMPORT,
   skipAi: false,
-  createdAt: DEC_6,
-  savedAt: DEC_6,
+  createdAt: DEC_6_HERE,
+  savedAt: DEC_6_HERE,
   entries: entries(total, saved),
   ...over,
 });

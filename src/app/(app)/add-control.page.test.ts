@@ -820,3 +820,38 @@ describe("the add sheet's image buttons, when one takes the other's place", () =
     expect(document.activeElement).toBe(field);
   });
 });
+
+// USE-184: while the floating Save button is drawn, the page keeps room for
+// it at the bottom, so a control that takes focus is scrolled clear of it.
+// The room itself is a rule in globals.css, checked in Chrome by
+// tests/built/floating-save.test.ts; here, when the root carries its mark.
+describe("the room the page keeps for the floating Save button", () => {
+  const ROOM = "data-floating-save";
+  const kept = () => document.documentElement.hasAttribute(ROOM);
+  const homePage = (mode: "visible" | "hidden", initial?: SaveState) =>
+    createElement(SaveProvider, { initial }, createElement(Activity, { mode } as ActivityProps, createElement("main", null, createElement(AddControl))));
+
+  it("is kept while the button is drawn, and not while the router keeps home hidden", () => {
+    expect(kept()).toBe(false);
+    const view = render(homePage("visible"));
+    expect(document.querySelector("main > button")?.textContent).toBe("Save");
+    expect(kept()).toBe(true);
+    view.rerender(homePage("hidden"));
+    expect(kept()).toBe(false);
+    view.rerender(homePage("visible"));
+    expect(kept()).toBe(true);
+    view.unmount();
+    expect(kept()).toBe(false);
+  });
+
+  it("is not kept while the tab is out of date, when there is no button", () => {
+    render(homePage("visible", { ...INITIAL_SAVE_STATE, stale: true }));
+    expect(document.querySelector("main > button")).toBeNull();
+    expect(kept()).toBe(false);
+  });
+
+  it("is not kept for the top bar's Save button alone, as on a page without the floating one", () => {
+    render(createElement(SaveProvider, null, createElement("header", null, createElement(TopBarSave))));
+    expect(kept()).toBe(false);
+  });
+});

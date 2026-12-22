@@ -34,6 +34,7 @@ import { usePauseClock } from "./budget-notice";
 import { useDialogClosed } from "./dialog-closed";
 import { saveButton, shownSaveButton } from "./save-buttons";
 import { useSave } from "./save-provider";
+import { focusStaleNotice } from "./stale-notice";
 
 // Why a save did not happen, in words, in a sheet that came back with what
 // was added before a step that would lose it (USE-172, "Copy first"): first
@@ -57,6 +58,29 @@ const MAX_NOTE_LENGTH = 10_000;
 const SAVE_BUTTON = `items-center gap-2 rounded-control bg-accent font-medium text-on-accent hover:bg-accent-hover active:bg-accent-hover ${FOCUS}`;
 /** A busy button keeps focus: it is marked aria-disabled, never disabled. */
 const BUSY = "aria-disabled:bg-disabled aria-disabled:text-muted";
+/**
+ * Set on the root while the floating Save button is drawn. Below 768px the
+ * page then keeps room for the button at the bottom, so a control that takes
+ * focus is scrolled clear of it (USE-184; see globals.css). Set by the
+ * button's ref: React lets go of it while the router keeps home hidden, and
+ * there is no button while the tab is out of date, so no room is kept then.
+ */
+const FLOATING_SAVE = "data-floating-save";
+// Counted, so that one button's clean-up never takes the room from another's.
+let floatingSaves = 0;
+
+function floatingSaveButton(element: HTMLElement | null) {
+  const forget = saveButton(element);
+  if (!element) return forget;
+  const root = element.ownerDocument.documentElement;
+  floatingSaves += 1;
+  root.setAttribute(FLOATING_SAVE, "");
+  return () => {
+    forget?.();
+    floatingSaves -= 1;
+    if (floatingSaves === 0) root.removeAttribute(FLOATING_SAVE);
+  };
+}
 
 /** The Save button of the top bar. Desktop only: on a phone it floats at the bottom. */
 export function TopBarSave() {
@@ -126,6 +150,9 @@ export function AddControl() {
       const now = document.activeElement;
       const lost = now === null || now === document.body || element.contains(now);
       if (!back || !lost) return;
+      // Closed over the out-of-date notice: what opened the sheet went with
+      // the screen, and the notice is read from its heading (USE-248).
+      if (focusStaleNotice()) return;
       if (back.isConnected) back.focus();
       // The control that opened the sheet is gone, as the guide's "Save
       // something" goes once the first item is saved (USE-107): the Save
@@ -212,7 +239,7 @@ export function AddControl() {
       {sheet.stale ? null : (
         <button
           type="button"
-          ref={saveButton}
+          ref={floatingSaveButton}
           onClick={() => dispatch({ type: "open" })}
           className={`fixed right-4 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-10 inline-flex min-h-14 px-5 text-body md:hidden ${SAVE_BUTTON}`}
         >

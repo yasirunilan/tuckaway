@@ -68,7 +68,7 @@ afterAll(async () => {
 describe("a page load of the built app in Chrome", () => {
   it.each(PAGES)("$page: no policy violation, and a string timer is refused and reported", async ({ signedIn: asOwner, page, path, until }) => {
     const tab = asOwner ? signedIn : signedOut;
-    const loaded = await tab.open(`${app.base}${path(user)}`, { until });
+    const loaded = await tab.open(`${app.base}${path(user)}`, { until, watchLate: true });
     expect(loaded.pathname, `${page} was not drawn at its own address`).toBe(path(user));
 
     const control = await tab.refuseStringTimer();
@@ -78,5 +78,16 @@ describe("a page load of the built app in Chrome", () => {
 
     const errors = loaded.exceptions.length > 0 ? ` (the page's uncaught errors: ${loaded.exceptions.join("; ")})` : "";
     expect({ events: loaded.events.map(describeEvent), issues: loaded.issues.map(describeIssue) }, `${page}: violations while it loaded${errors}`).toEqual({ events: [], issues: [] });
+  });
+
+  // The check itself (USE-200): a violation that comes seconds after a page
+  // has loaded, as one from a page's own late script would, is still caught.
+  // Three seconds after the sign-in page is ready, it is made to refuse a
+  // string timer. The fixed half second the check once waited missed it.
+  it("catches a violation that comes three seconds after the page has loaded", async () => {
+    const loaded = await signedOut.open(`${app.base}/sign-in`, { then: `setTimeout(() => setTimeout("window.__policyLateRan = true", 0), 3000)`, watchLate: true });
+    const reported = [...loaded.events.map(describeEvent), ...loaded.issues.map(describeIssue)];
+    expect(reported, "what a page's row is checked on").not.toEqual([]);
+    expect(reported.join("\n")).toMatch(/eval/i);
   });
 });

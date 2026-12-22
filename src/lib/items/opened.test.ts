@@ -4,8 +4,10 @@ import {
   clearDeletedNotice,
   deletedFor,
   deletedNoticeFor,
+  isItemPath,
   itemPath,
   noteDeleted,
+  noteLeftBy,
   noteOpened,
   noteSeen,
   noticeShown,
@@ -49,6 +51,31 @@ beforeEach(() => {
   location.pathname = "/";
   vi.stubGlobal("window", { location, addEventListener: (_type: string, listener: () => void) => listeners.push(listener) });
 });
+
+/**
+ * The window's history with the Navigation API's keys: a push adds an entry
+ * with a key of its own, and a step moves to an entry as Back and Forward do.
+ */
+function withEntryKeys() {
+  const entries = [{ key: "entry-0", pathname: location.pathname }];
+  let at = 0;
+  (window as unknown as { navigation: unknown }).navigation = {
+    get currentEntry() {
+      return { key: entries[at].key };
+    },
+  };
+  return {
+    push(pathname: string) {
+      entries.splice(at + 1, entries.length, { key: `entry-${entries.length}-${pathname}`, pathname });
+      at += 1;
+      go(pathname, false);
+    },
+    step(delta: number) {
+      at += delta;
+      go(entries[at].pathname, true);
+    },
+  };
+}
 
 afterEach(() => {
   resetOpened();
@@ -159,7 +186,125 @@ describe("the row that was opened", () => {
   it("listens to history once, however many rows are opened", () => {
     noteOpened(ID);
     noteOpened(ID2);
+    noteLeftBy("/settings");
     expect(listeners.length).toBeLessThanOrEqual(1);
+  });
+});
+
+describe("isItemPath", () => {
+  it("is true for an item's address only", () => {
+    expect(isItemPath(`/items/${ID}`)).toBe(true);
+    for (const href of ["/settings", "/import", "/", `/items/${ID}/x`, "/items/../x", `/items/${ID.toUpperCase()}x`, `https://example.com/items/${ID}`, ""]) {
+      expect(isItemPath(href), href).toBe(false);
+    }
+  });
+});
+
+// USE-188: a step back to home puts focus on the control that led away from it.
+describe("the control that led away from home", () => {
+  it("gets focus on the step back to home, and not the row opened before it", () => {
+    noteOpened(ID);
+    go(`/items/${ID}`, false);
+    go("/", true);
+    expect(takeReturnFocus()).toBe(`/items/${ID}`);
+    noteLeftBy("/settings");
+    go("/settings", false);
+    go("/", true);
+    expect(takeReturnFocus()).toBe("/settings");
+    expect(takeReturnFocus()).toBeNull();
+  });
+
+  it("is the one on home, however many pages came after it", () => {
+    noteLeftBy("/settings");
+    go("/settings", false);
+    // A link on Settings notes nothing.
+    noteLeftBy("/import");
+    go("/import", false);
+    go("/settings", true);
+    expect(takeReturnFocus()).toBeNull();
+    go("/", true);
+    expect(takeReturnFocus()).toBe("/settings");
+  });
+
+  it("gets focus again after going forward and back", () => {
+    noteLeftBy("/import");
+    go("/import", false);
+    go("/", true);
+    expect(takeReturnFocus()).toBe("/import");
+    go("/import", true);
+    go("/", true);
+    expect(takeReturnFocus()).toBe("/import");
+  });
+
+  it("gets no focus when home is reached by a link, after a step through history on another page", () => {
+    noteLeftBy("/settings");
+    go("/settings", false);
+    go("/import", false);
+    go("/settings", true);
+    // Settings' "Back" is a link to home.
+    go("/", false);
+    expect(takeReturnFocus()).toBeNull();
+  });
+
+  it("gets no focus on a link to home, once home was left again after a step back to it", () => {
+    noteLeftBy("/settings");
+    go("/settings", false);
+    // A step back to home that home did not take, then a way out and a link back.
+    go("/", true);
+    noteLeftBy("/import");
+    go("/import", false);
+    go("/", false);
+    expect(takeReturnFocus()).toBeNull();
+  });
+
+  it("gets no focus on a new entry of home reached by a link, after a step back to home that home did not take", () => {
+    const history = withEntryKeys();
+    noteLeftBy("/settings");
+    history.push("/settings");
+    // A step back to home's first entry, which home did not take.
+    history.step(-1);
+    // The wordmark, which notes nothing: home again, in a new entry.
+    history.push("/");
+    expect(takeReturnFocus()).toBeNull();
+  });
+
+  it("is noted for each of home's entries in history, where the browser tells them apart", () => {
+    const history = withEntryKeys();
+    noteOpened(ID);
+    history.push(`/items/${ID}`);
+    // The wordmark: home again, in a new entry.
+    history.push("/");
+    noteLeftBy("/settings");
+    history.push("/settings");
+    history.step(-1);
+    expect(takeReturnFocus()).toBe("/settings");
+    history.step(-1);
+    expect(takeReturnFocus()).toBeNull();
+    history.step(-1);
+    expect(takeReturnFocus()).toBe(`/items/${ID}`);
+    history.step(+2);
+    expect(takeReturnFocus()).toBe("/settings");
+  });
+
+  it("is one note for all of home's entries where the browser has no Navigation API", () => {
+    noteOpened(ID);
+    go(`/items/${ID}`, false);
+    go("/", false);
+    noteLeftBy("/settings");
+    go("/settings", false);
+    go("/", true);
+    expect(takeReturnFocus()).toBe("/settings");
+    go(`/items/${ID}`, true);
+    go("/", true);
+    expect(takeReturnFocus()).toBe("/settings");
+  });
+
+  it("is forgotten with everything else", () => {
+    noteLeftBy("/settings");
+    go("/settings", false);
+    resetOpened();
+    go("/", true);
+    expect(takeReturnFocus()).toBeNull();
   });
 });
 

@@ -17,7 +17,7 @@ import { appendPage, listFor, rowsOf, setMore, startList, withFirstPage, type Li
 import { clearDeletedNotice, deletedNoticeFor, itemPath, newToHome, noteDrawn, noteHomeRead, openedToKeep, seenBefore, seenFor, watchSeen, type SeenRow } from "@/lib/items/opened";
 import type { ItemsPage, ListItem } from "@/lib/items/summary";
 import { itemDataText } from "@/lib/limits/slow-down";
-import { addedFor, isLastSheet } from "@/lib/save/state";
+import { addedFor } from "@/lib/save/state";
 import { SEARCHING_LABEL, type SearchState } from "@/lib/search/state";
 
 import { AllowanceNotice, ImagesPaused } from "./allowance-notice";
@@ -26,11 +26,11 @@ import { ImportRow } from "./import-row";
 import { DeletedLine, ItemRow, RETURN_FOCUS_FALLBACK, SectionLabel, useClearDeletedOnLeave, useReturnFocus, useSeen } from "./item-row";
 import { ListSkeleton } from "./list-skeleton";
 import { PlayTestInvitation } from "./play-test-invitation";
-import { ReloadOrHome } from "./reload-or-home";
 import { ReviewNotice } from "./review-notice";
 import { useSave } from "./save-provider";
 import { SearchArea } from "./search";
 import { SlowDownLine } from "./slow-down-line";
+import { StaleNotice } from "./stale-notice";
 import { WaysToSave } from "./ways-to-save";
 
 // The times on screen are refreshed twice a minute. The first render in the
@@ -66,69 +66,6 @@ function useAdded(owner: string): ListItem[] {
   const { state, dispatch } = useSave();
   useEffect(() => dispatch({ type: "claim", owner }), [dispatch, owner]);
   return addedFor(state, owner);
-}
-
-/**
- * Shown in place of every item once the server has said that the session
- * belongs to another account than this page was drawn for. Nothing held for
- * either account is drawn beside it. The button loads the page again, as a
- * new document, for whoever is signed in now, but never while something
- * added in this visit could be lost unseen (USE-172, "Copy first"): on home
- * it shows only once nothing more can come back in the sheet, and on any
- * other page it opens home instead while something can.
- */
-export function StaleNotice({
-  home = false,
-  notDeleted = false,
-  notChanged = false,
-  notSignedOut = false,
-  authenticator = null,
-  accountNotDeleted = false,
-}: {
-  /** Drawn on home, under the sheet that brings back what isn't saved. */
-  home?: boolean;
-  notDeleted?: boolean;
-  /** When saving a correction was what found out (USE-50). */
-  notChanged?: boolean;
-  notSignedOut?: boolean;
-  /** When turning the authenticator app on or off was what found out (USE-49). */
-  authenticator?: "not_turned_on" | "not_turned_off" | null;
-  /** When "Email me a code" or "Delete account" was what found out (USE-105). */
-  accountNotDeleted?: boolean;
-}) {
-  return (
-    <section className="px-6 pt-[120px] md:px-0" role="alert">
-      <h2 className="font-serif text-heading font-medium">This tab is out of date</h2>
-      <p className="mt-3 text-body-sm text-muted">
-        You&apos;re signed in to a different account now. Reload to see that account&apos;s items.
-        {/* When a delete was what found out: it must never look like it worked. */}
-        {notDeleted ? " This item wasn't deleted." : null}
-        {/* When saving a correction was what found out (USE-50). */}
-        {notChanged ? " This item wasn't changed." : null}
-        {/* When "Sign out everywhere" was what found out. */}
-        {notSignedOut ? " No device was signed out." : null}
-        {authenticator === "not_turned_on" ? " The authenticator app wasn't turned on." : null}
-        {authenticator === "not_turned_off" ? " The authenticator app wasn't turned off." : null}
-        {accountNotDeleted ? " No account was deleted." : null}
-      </p>
-      {home ? <HomeReload /> : <ReloadOrHome variant="outlined" className="mt-6" />}
-    </section>
-  );
-}
-
-/**
- * Home's "Reload", which only shows once nothing added in this visit can
- * come back in the sheet: while a save is still on its way, the notice shows
- * without it. Nothing is said when it appears.
- */
-function HomeReload() {
-  const { state } = useSave();
-  if (!isLastSheet(state)) return null;
-  return (
-    <Button variant="outlined" onClick={() => window.location.reload()} className="mt-6">
-      Reload
-    </Button>
-  );
 }
 
 /** What the guide's AI note says when the server sent nothing for it, as in tests: the setting not known, no policy link. */
@@ -312,7 +249,8 @@ function LoadedList({
   const [older, setOlder] = useState(() => seenBefore(new Map(), newToHome(owner, serverNow) ? seenFor(owner) : new Map(), initial.items));
   // Without the rows of items deleted in this visit.
   const items = useSeen(owner, loaded, older);
-  useReturnFocus(owner, loaded);
+  // The answers taken as home was shown again: focus that one of them takes away moves at once (USE-188).
+  const [answers, setAnswers] = useState(0);
   useClearDeletedOnLeave();
   // The invitation to the Play test (USE-174) keeps the links home was first
   // drawn with: home's data read again mid-visit does not take it away.
@@ -335,6 +273,7 @@ function LoadedList({
     setOlder((before) => seenBefore(before, seen, page.items));
     setHeld((before) => withFirstPage(before, owner, page, by, saved, opened));
     setAround((before) => aroundFrom(page, owner, before));
+    if (by === "back") setAnswers((count) => count + 1);
   }
   // With home drawn again by the server, as for a link to home.
   const [takenAt, setTakenAt] = useState(serverNow);
@@ -344,6 +283,10 @@ function LoadedList({
   }
   // Or in answer to this, when home is shown again.
   const asking = useFirstPageAgain(owner, serverNow, list, added, (page, saved, seen, opened) => takeFirstPage(page, "back", saved, seen, opened));
+  // Home shown again does not show the guide before the server has
+  // answered, unless the last item was deleted in this visit.
+  const skeleton = items.length === 0 && !importBacklog && asking && loaded.length === 0;
+  useReturnFocus(loaded, answers, skeleton);
   // The user's own pause and "off" only while something waits: with nothing
   // pending there is nothing paused to explain. AI credit that has run out,
   // and the whole app's pause (USE-100), are shown to every signed-in user,
@@ -426,9 +369,7 @@ function LoadedList({
 
   // An empty library has nothing to search, and no search box. Imported
   // images still waiting to be read are not nothing: they have their row.
-  // Home shown again does not show the guide before the server has
-  // answered, unless the last item was deleted in this visit.
-  if (items.length === 0 && !importBacklog) return asking && loaded.length === 0 ? <ListSkeleton /> : <EmptyState owner={owner} guide={guide} reviewAccount={reviewAccount} />;
+  if (items.length === 0 && !importBacklog) return skeleton ? <ListSkeleton /> : <EmptyState owner={owner} guide={guide} reviewAccount={reviewAccount} />;
 
   // The spacing of the design: 16px under the search box, 20px above
   // "Recent". The image allowance's notice comes first, because it explains
@@ -591,7 +532,7 @@ export function LoadError(props: LoadErrorProps) {
 function LoadErrorScreen({ owner, serverNow, search }: LoadErrorProps) {
   const saved = useAdded(owner);
   const added = useSeen(owner, saved);
-  useReturnFocus(owner, saved);
+  useReturnFocus(saved);
   useClearDeletedOnLeave();
   const { now, timeZone } = useClock(serverNow);
   return (
@@ -619,7 +560,8 @@ function LoadErrorBlock({ added, now, timeZone, searching }: { added: ListItem[]
           </ul>
         </section>
       ) : null}
-      <section className={added.length > 0 ? "px-6 pt-10 pb-24 md:px-0 md:pb-10" : "px-6 pt-[120px] md:px-0"} role="alert">
+      {/* The bottom space keeps the floating Save button off "Try again", with rows or without (USE-184). */}
+      <section className={added.length > 0 ? "px-6 pt-10 pb-24 md:px-0 md:pb-10" : "px-6 pt-[120px] pb-24 md:px-0 md:pb-0"} role="alert">
         <h2 className="font-serif text-heading font-medium">Couldn&apos;t load your items</h2>
         <p className="mt-3 text-body-sm text-muted">Check your connection and try again.</p>
         <Button variant="outlined" onClick={() => router.refresh()} className="mt-6">
