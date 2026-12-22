@@ -426,6 +426,123 @@ describe("one file per item id, whatever its type (USE-217)", () => {
   });
 });
 
+// A write into another account's folder, by a signed-in person or by a
+// caller who isn't signed in, is refused by the folder policy. Its answer,
+// status and body, is the same whatever that folder holds and however full it
+// is (USE-217). Answers are compared with each other, never printed. Each
+// test also shows the rule it is about still holding for the folder's owner,
+// so it cannot pass because the rule is off. Every other writer is still held
+// to both rules in another account's folder: the service key, and the
+// database's own roles.
+describe("a write into another account's folder (USE-217)", () => {
+  const writers = [
+    ["A's session", async () => (await a.client.auth.getSession()).data.session!.access_token],
+    ["a caller who isn't signed in", async () => local.anonKey],
+  ] as const;
+  const kinds = ["plain", "upsert"] as const;
+
+  /** Storage's answer to `bearer` writing `size` bytes at `name`, straight to storage, plain or as an upsert: its status and its body. */
+  async function writeAs(bearer: string, name: string, size: number, kind: (typeof kinds)[number]) {
+    const send = () =>
+      fetch(`${local.url}/storage/v1/object/items/${name}`, {
+        method: "POST",
+        headers: { apikey: local.anonKey, authorization: `Bearer ${bearer}`, "content-type": SEALED_LABEL, ...(kind === "upsert" ? { "x-upsert": "true" } : {}) },
+        body: new Uint8Array(bytes(size)),
+      });
+    // The local gateway can answer 502 on a connection storage closed after a refusal; one more try is a new connection.
+    let response = await send();
+    if (response.status === 502) response = await send();
+    return { status: response.status, body: await response.text() };
+  }
+
+  /** Each kind of write got one answer every time, and it is the folder policy's refusal, without printing any. */
+  function expectOneRefusal(answers: Record<(typeof kinds)[number], { status: number; body: string }[]>) {
+    for (const kind of kinds) {
+      expect(answers[kind].length).toBeGreaterThan(0);
+      expect(new Set(answers[kind].map((answer) => JSON.stringify(answer))).size === 1, `${kind}: one answer`).toBe(true);
+      expect(answers[kind][0].status === 403, `${kind}: the folder policy's refusal`).toBe(true);
+    }
+  }
+
+  const storedOf = async (names: string[]) => (await sql`select name from storage.objects where bucket_id = 'items' and name = any(${names}) order by name`).map((row) => row.name as string);
+
+  it.each(writers)(
+    "by %s, plain and as an upsert, gets one refusal whatever B's folder holds: an id with a file, as another type and as the same name, and an unused id",
+    async (_who, bearerOf) => {
+      const bearer = await bearerOf();
+      const [x, y] = [randomUUID(), randomUUID()];
+      const names = [`${b.id}/${x}.jpg`, `${b.id}/${x}.webp`, `${b.id}/${x}.png`, `${b.id}/${y}.jpg`];
+      const answers = { plain: [] as { status: number; body: string }[], upsert: [] as { status: number; body: string }[] };
+      const sendAll = async () => {
+        for (const name of names) for (const kind of kinds) answers[kind].push(await writeAs(bearer, name, 100, kind));
+      };
+      await sendAll();
+      // B stores X as a PNG, and the same writes are sent again.
+      expect((await directUpload(b, 100, `${b.id}/${x}.png`)).error).toBeNull();
+      await sendAll();
+      expectOneRefusal(answers);
+      // Nothing stored but B's own file, which B's own second name can't join.
+      expect((await directUpload(b, 100, `${b.id}/${x}.jpg`)).error).toMatchObject({ statusCode: "409" });
+      expect(await storedOf(names)).toEqual([`${b.id}/${x}.png`]);
+    },
+  );
+
+  it.each(writers)("by %s, plain and as an upsert, gets one refusal whatever space B's folder uses, at a size that fits and at one that doesn't", async (_who, bearerOf) => {
+    const bearer = await bearerOf();
+    const names: string[] = [];
+    const answers = { plain: [] as { status: number; body: string }[], upsert: [] as { status: number; body: string }[] };
+    const sendAll = async () => {
+      for (const size of [10, 100]) {
+        for (const kind of kinds) {
+          const name = `${b.id}/${randomUUID()}.png`;
+          names.push(name);
+          answers[kind].push(await writeAs(bearer, name, size, kind));
+        }
+      }
+    };
+    // B with room to spare, then B 50 bytes from its limit: 10 bytes fit there, and 100 don't.
+    await sendAll();
+    await standAt(b, max - 50);
+    await sendAll();
+    expectOneRefusal(answers);
+    expect(await storedOf(names)).toEqual([]);
+    expect(await used(b)).toBe(max - 50);
+    // B's own uploads are still held to the limit: 10 bytes fit, and 100 more don't.
+    expect((await directUpload(b, 10)).error).toBeNull();
+    refusedForSpace((await directUpload(b, 100)).error);
+  });
+
+  it("the service key writing into B's folder is still held to the one-file rule and to the 25 MB", async () => {
+    const x = randomUUID();
+    const store = (name: string, size: number) => once502(() => admin.storage.from("items").upload(name, bytes(size), { contentType: SEALED_LABEL })).then((result) => result.error);
+    expect(await store(`${b.id}/${x}.png`, 100)).toBeNull();
+    expect(await store(`${b.id}/${x}.jpg`, 100)).toMatchObject({ statusCode: "409" });
+    await standAt(b, max - 50);
+    refusedForSpace(await store(`${b.id}/${randomUUID()}.png`, 100));
+    expect(await store(`${b.id}/${randomUUID()}.png`, 10)).toBeNull();
+    expect(await rowExists(`${b.id}/${x}.jpg`)).toBe(false);
+    expect(await used(b)).toBe(max - 40);
+  });
+
+  it("a sized row the database owner writes straight into B's folder, with no claims and no role set, is still held to the one-file rule and to the 25 MB", async () => {
+    const [who] = await sql`select current_setting('role') as role, auth.jwt() as claims`;
+    expect({ ...who }).toEqual({ role: "none", claims: null });
+    const x = randomUUID();
+    const insert = (name: string, size: number) => {
+      // Removed after the test, should the row be kept.
+      ballast.push(name);
+      return sql`insert into storage.objects (bucket_id, name, metadata) values ('items', ${name}, ${sql.json({ size, mimetype: SEALED_LABEL })})`;
+    };
+    expect((await directUpload(b, 100, `${b.id}/${x}.png`)).error).toBeNull();
+    await expect(insert(`${b.id}/${x}.jpg`, 100)).rejects.toMatchObject({ code: "23505" });
+    await standAt(b, max - 50);
+    await expect(insert(`${b.id}/${randomUUID()}.png`, 100)).rejects.toMatchObject({ code: "TS001" });
+    await insert(`${b.id}/${randomUUID()}.png`, 10);
+    expect(await rowExists(`${b.id}/${x}.jpg`)).toBe(false);
+    expect(await used(b)).toBe(max - 40);
+  });
+});
+
 describe("what counts", () => {
   it("counts an upload that is never confirmed, and frees it once it is removed", async () => {
     const start = await used(a);

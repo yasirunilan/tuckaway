@@ -1,7 +1,9 @@
 -- One upload id holds one file, whatever image type is declared (USE-217,
 -- decision 200, threat 206).
 --
---   * file_limit_check: also refuses a second file for an item id
+--   * file_limit_check: also refuses a second file for an item id, and
+--     leaves a write into a folder that isn't the writer's own to the folder
+--     policy
 --
 -- An image's name is "<owner>/<item id>.<jpg|png|webp>", its extension taken
 -- from the type the upload declared. Until now one id sent as PNG and then as
@@ -23,6 +25,15 @@
 -- `upload_exists`, and before it stores anything, and after storage refuses
 -- the bytes, it looks for the id's file under all three names, so its answer
 -- doesn't rest on how storage words this one (src/lib/capture/capture.ts).
+--
+-- Only the writer's own folder. A write by a signed-in person or a visitor
+-- (the roles anon and authenticated) into a folder that isn't their own
+-- returns before the lock and before either rule, and the folder policy
+-- (items_files_insert_own) refuses it: the same refusal whatever that folder
+-- holds and however full it is, and it never waits on that folder's lock.
+-- The service key and the database's own roles store in any folder, and are
+-- held to both rules wherever they write. If a policy ever lets a visitor or
+-- a session write outside its own folder, this skip has to go.
 --
 -- Left alone:
 --   * a file replacing its own name: the worker's clean copy (USE-58), and a
@@ -48,10 +59,10 @@
 -- file_limit_check: refuse a file that would take its account past the limit,
 -- or that would be a second file for one item id
 --
--- As in 20261209070000_file_limit.sql, with the id rule added after the lock
--- and before the sum. Same name, arguments and result, so create or replace
--- keeps the trigger items_file_limit; the revoke is repeated so this file
--- reads alone.
+-- As in 20261209070000_file_limit.sql, with the folder check added before
+-- the lock and the id rule after it, before the sum. Same name, arguments
+-- and result, so create or replace keeps the trigger items_file_limit; the
+-- revoke is repeated so this file reads alone.
 -- ---------------------------------------------------------------------------
 create or replace function private.file_limit_check()
 returns trigger
@@ -78,6 +89,22 @@ begin
                   then pg_catalog.split_part(new.name, '/', 1)::uuid
              end;
   if v_owner is null then
+    return new;
+  end if;
+
+  -- Only the writer's own folder (USE-217). A signed-in person or a visitor
+  -- writing into a folder that isn't their own is left to the folder policy,
+  -- which refuses it: neither rule reads that folder for them, and they never
+  -- take its lock. The two roles are named, and the role is the one the write
+  -- runs as, because that is what row-level security goes by; this definer
+  -- function doesn't change it. The folder test is items_files_insert_own's
+  -- own, so every write skipped here is one that policy refuses, and a
+  -- visitor has no folder. Every other role, the service key's and the
+  -- database's own included, stores in any folder and is held to both rules.
+  -- If a policy ever lets a visitor or a session write outside its own
+  -- folder, this skip has to go.
+  if pg_catalog.current_setting('role') in ('anon', 'authenticated')
+     and (storage.foldername(new.name))[1] is distinct from auth.uid()::text then
     return new;
   end if;
 
