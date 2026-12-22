@@ -1281,8 +1281,9 @@ function countingDevice(served: Record<string, number>) {
   const counting: typeof fetch = async (input, init) => {
     const res = await fetch(input, init);
     if (String(input instanceof Request ? input.url : input).includes("grant_type=refresh_token")) {
-      const refused = res.ok ? undefined : ((await res.clone().json().catch(() => ({}))) as { error_code?: string });
-      tally(served, refused ? `${res.status}:${refused.error_code ?? "none"}` : String(res.status));
+      // The library asks for the service's 2024-01-01 answers, which name the error in `code`.
+      const refused = res.ok ? undefined : ((await res.clone().json().catch(() => ({}))) as { code?: unknown });
+      tally(served, refused ? `${res.status}:${typeof refused.code === "string" ? refused.code : "none"}` : String(res.status));
     }
     return res;
   };
@@ -1667,9 +1668,13 @@ describe("the sign-in log and Google sign-ins in progress, cleared after the acc
     console.info(`[race] refresh + deletion: ${JSON.stringify({ answered: seen, served })}`);
     // A renewal that came first has its session. One that came after the
     // deletion took the account was refused at once with a 500, which the
-    // library tried again; one that came later found no token.
-    expect(Object.keys(seen).filter((key) => !/^(session|error:400:refresh_token_not_found|error:500:.*)$/.test(key))).toEqual([]);
-    expect(Object.keys(served).filter((key) => !/^(200|400:refresh_token_not_found|500:.*)$/.test(key))).toEqual([]);
+    // library tried again. One that came later found no token, or found the
+    // token and the account but no longer the session, when the deletion
+    // committed between those reads: the library reports that
+    // `session_not_found` as a missing session, with status 400 and no code.
+    expect(Object.keys(served).filter((key) => !/^(200|400:refresh_token_not_found|400:session_not_found|500:.*)$/.test(key))).toEqual([]);
+    expect(Object.keys(seen).filter((key) => !/^(session|error:400:refresh_token_not_found|error:400:none|error:500:.*)$/.test(key))).toEqual([]);
+    expect(seen["error:400:none"] ?? 0).toBe(served["400:session_not_found"] ?? 0);
   }, 120_000);
 
   it("clears the sign-in records once, right after the account, and keeps every marker, its owner's rights and its pinned search path", async () => {
