@@ -1697,6 +1697,34 @@ describe("the sign-in log and Google sign-ins in progress, cleared after the acc
     }
   }, 60_000);
 
+  // The service's order, checked the same way every run. In v2.199.0 the old
+  // token's revoke is the renewal's first lock on the account's row, and the
+  // trigger takes it without waiting. A version that updated the account
+  // first would wait for the hold instead, and counter tokens, which never
+  // take the account's row, would renew at once: either way this fails.
+  it("R5. a real renewal while its own account's row is held `for update`: refused at once with a 500, and the same token renews once the hold ends", async () => {
+    const a = await logAccount();
+    const token = (await (await signInWithCode(a.email)).auth.getSession()).data.session?.refresh_token;
+    expect(token).toBeTruthy();
+    // The library's request without the library, which would try a 500 again.
+    const renew = () =>
+      fetch(`${local.url}/auth/v1/token?grant_type=refresh_token`, {
+        method: "POST",
+        headers: { apikey: local.anonKey, authorization: `Bearer ${local.anonKey}`, "content-type": "application/json", "x-supabase-api-version": "2024-01-01" },
+        body: JSON.stringify({ refresh_token: token }),
+        signal: AbortSignal.timeout(5_000),
+      }).then(async (res) => (res.ok ? `${res.status}` : `${res.status}:${((await res.json()) as { code?: string }).code ?? "none"}`));
+    const hold = await holdOpen(third, async (tx) => `held:${(await tx`select 1 from auth.users where id = ${a.id} for update`).length}`);
+    try {
+      expect(hold.value).toBe("held:1");
+      expect(await renew()).toBe("500:unexpected_failure");
+    } finally {
+      expect(await hold.commit()).toBe("held:1");
+    }
+    // The refused renewal rolled back, so its token still renews.
+    expect(await renew()).toBe("200");
+  }, 60_000);
+
   it("a code check and the account's deletion at the same moment, 25 times: always `deleted`, and no row names the account", async () => {
     const seen: Record<string, number> = {};
     for (let round = 0; round < ROUNDS; round += 1) {
