@@ -6,6 +6,7 @@ import { Decrypter } from "age-encryption";
 import type { BackupObjectPut, BackupObjectRow, BackupQueue, FileRead } from "../queue";
 
 import type { AccountRead, AccountState, BackupDatabase, CopyBlock } from "./dump";
+import { EXPECTED_TRIGGERS, type TriggerRow } from "./triggers";
 
 // For the backup's unit tests: a made-up deployment the run can back up,
 // with no database. `World` holds the accounts' rows and images, and the
@@ -39,6 +40,9 @@ export class FakeDatabase implements BackupDatabase {
   failNext: Error | null = null;
   /** Called after the fingerprints are read, as if the account changed meanwhile. */
   during: ((userId: string) => void) | null = null;
+  /** The catalog's rows for the listed triggers (USE-246): each as listed and on, unless a test changes them. */
+  triggerRows: TriggerRow[] = EXPECTED_TRIGGERS.map(({ schema, table, name, definition }) => ({ schema, table, name, definition, enabled: "O" }));
+  failTriggers: Error | null = null;
   constructor(private readonly world: World) {}
 
   async accounts(): Promise<AccountState[]> {
@@ -77,6 +81,12 @@ export class FakeDatabase implements BackupDatabase {
       itemBlocks,
       bytes: 100,
     };
+  }
+
+  async triggers(): Promise<TriggerRow[]> {
+    this.world.calls.push("triggers");
+    if (this.failTriggers) throw this.failTriggers;
+    return this.triggerRows.map((row) => ({ ...row }));
   }
 
   async close(): Promise<void> {}

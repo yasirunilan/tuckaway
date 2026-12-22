@@ -1,5 +1,7 @@
 import postgres from "postgres";
 
+import { EXPECTED_TRIGGERS, type TriggerRow } from "./triggers";
+
 // The backup's one way into the database (USE-47): the read-only role
 // tuckaway_backup, through Supabase's session pooler. The only module that
 // reads BACKUP_DATABASE_URL (dump.test.ts fails if another one names it).
@@ -8,7 +10,8 @@ import postgres from "postgres";
 // account's rows, its sign-in rows through backup.auth_user and its two
 // neighbours, its stored files through backup.files, and the fingerprints.
 // The one statement that is not tied to an account, backup.accounts(),
-// returns ids and times only.
+// returns ids and times only; the trigger check (USE-246) reads no account,
+// only the catalog's rows for the app's own triggers on Supabase's tables.
 //
 // Each account is read in one repeatable-read, read-only transaction with
 // row_security off: the fingerprints, then the rows of the objects whose
@@ -180,8 +183,29 @@ export type BackupDatabase = {
   newestMigration(withinMs?: number): Promise<string>;
   /** One account, in one transaction: the fingerprints, then the rows `pick` asks for. */
   readAccount(userId: string, pick: (found: { account: Buffer; items: Map<string, Buffer> }) => Pick, withinMs?: number): Promise<AccountRead>;
+  /**
+   * The listed triggers on the sign-in service's and storage's tables, as
+   * the catalog holds them (USE-246). Cut off at `withinMs`, it answers
+   * `deadline` and leaves the connection open, for the rest of the run.
+   */
+  triggers(withinMs?: number): Promise<TriggerRow[]>;
   close(): Promise<void>;
 };
+
+/**
+ * The trigger check's one statement. Its only parameter is the list's names.
+ * It joins the catalog by name and never turns a name into a table
+ * (`'auth.users'::regclass` needs a right on the schema), so it needs no
+ * right on `auth` or `storage`: Postgres lets every role read these rows.
+ * Run with an empty search path, `pg_get_triggerdef` names every table and
+ * function in full.
+ */
+export const TRIGGERS_STATEMENT = `select n.nspname as schema, c.relname as table, t.tgname as name,
+       pg_catalog.pg_get_triggerdef(t.oid) as definition, t.tgenabled::text as enabled
+  from pg_catalog.pg_trigger t
+  join pg_catalog.pg_class c on c.oid = t.tgrelid
+  join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+ where n.nspname in ('auth', 'storage') and not t.tgisinternal and t.tgname = any ($1::text[])`;
 
 /** The role's own limit on a statement (its `statement_timeout`), which a read given less time lowers. */
 const STATEMENT_LIMIT_MS = 120_000;
@@ -265,8 +289,14 @@ export function openBackupDatabase(setting: Extract<DatabaseSetting, { status: "
     debug: false,
   });
 
-  /** `read`, in a read-only transaction whose statements stop at `withinMs`, and cut off there itself. A refused login is `auth`, a cut-off `deadline`, any other failure `db`. */
-  async function bounded<T>(withinMs: number | undefined, read: () => Promise<T>): Promise<T> {
+  /**
+   * `read`, in a read-only transaction whose statements stop at `withinMs`,
+   * and cut off there itself. A refused login is `auth`, a cut-off
+   * `deadline`, any other failure `db`. A cut-off ends the connection, as the
+   * run is stopping, unless `keep`: the trigger check's own limit is not the
+   * run's, and its statement stops at the same time on the server.
+   */
+  async function bounded<T>(withinMs: number | undefined, read: () => Promise<T>, { keep = false } = {}): Promise<T> {
     if (withinMs !== undefined && withinMs <= 0) throw new DumpError("deadline");
     let timer: ReturnType<typeof setTimeout> | undefined;
     let cutOff = false;
@@ -277,7 +307,7 @@ export function openBackupDatabase(setting: Extract<DatabaseSetting, { status: "
             timer = setTimeout(() => {
               cutOff = true;
               // Ends the statement too, rather than leave it running for the role's 120 seconds.
-              sql.end({ timeout: 0 }).catch(() => {});
+              if (!keep) sql.end({ timeout: 0 }).catch(() => {});
               reject(new DumpError("deadline"));
             }, withinMs);
           });
@@ -393,6 +423,25 @@ export function openBackupDatabase(setting: Extract<DatabaseSetting, { status: "
           }
           return { ...read, bytes };
         }),
+      );
+    },
+
+    async triggers(withinMs) {
+      const names = EXPECTED_TRIGGERS.map((trigger) => trigger.name);
+      return bounded(
+        withinMs,
+        () =>
+          sql.begin("read only", async (tx) => {
+            await settle(tx, withinMs);
+            await tx`set local search_path = ''`;
+            const rows = await tx.unsafe<TriggerRow[]>(TRIGGERS_STATEMENT, [names]);
+            return rows.map((row) => {
+              const fields = [row.schema, row.table, row.name, row.definition, row.enabled];
+              if (!fields.every((field) => typeof field === "string")) throw new DumpError("db");
+              return { schema: row.schema, table: row.table, name: row.name, definition: row.definition, enabled: row.enabled };
+            });
+          }),
+        { keep: true },
       );
     },
 

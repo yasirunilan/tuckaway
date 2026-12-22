@@ -120,7 +120,12 @@ describe("a backup run", () => {
     expect(database.close).toHaveBeenCalledTimes(1);
 
     await deps.ping("fail", "store_error");
-    expect(sendBackupPing).toHaveBeenCalledWith(new URL(PING), "fail", "store_error");
+    expect(sendBackupPing).toHaveBeenLastCalledWith(new URL(PING), "fail", "store_error", { triggers: undefined });
+    // The trigger check's field goes with the backup's own outcome (USE-246).
+    await deps.ping("fail", "ok", "missing:one_authenticator");
+    expect(sendBackupPing).toHaveBeenLastCalledWith(new URL(PING), "fail", "ok", { triggers: "missing:one_authenticator" });
+    await deps.ping("success", "ok", "ok");
+    expect(sendBackupPing).toHaveBeenLastCalledWith(new URL(PING), "success", "ok", { triggers: "ok" });
   });
 
   it("closes the connection, and still answers, when closing fails", async () => {
@@ -212,7 +217,8 @@ describe("a backup run that can't log in to the database", () => {
 
     expect(server.startups).toEqual([expect.objectContaining({ user, application_name: "tuckaway-backup" })]);
     expect(result).toEqual({ outcome: "db_error", ...NONE });
-    expect(sendBackupPing).toHaveBeenCalledWith(new URL(PING), "fail", "db_error");
+    // The run never read the triggers: no field.
+    expect(sendBackupPing).toHaveBeenCalledWith(new URL(PING), "fail", "db_error", { triggers: undefined });
     expect(sendBackupPing).toHaveBeenCalledTimes(1);
     expect(lines).toHaveLength(1);
     expect(JSON.parse(lines[0])).toEqual({ source: "worker", event: "backup_run", outcome: "db_error", errorCode: "auth", ...NONE, ms: expect.any(Number) });

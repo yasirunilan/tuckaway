@@ -5,7 +5,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { poolerError, RECORDED, startFakePostgres, type FakePostgres, type Refusal } from "../../../../tests/fake-postgres";
-import { ACCOUNT_TABLES, AUTH_SOURCES, DATABASE_URL_SETTING, DumpError, EXCLUDED_TABLES, ITEM_TABLES, openBackupDatabase, readDatabaseSetting } from "./dump";
+import { ACCOUNT_TABLES, AUTH_SOURCES, DATABASE_URL_SETTING, DumpError, EXCLUDED_TABLES, ITEM_TABLES, openBackupDatabase, readDatabaseSetting, TRIGGERS_STATEMENT } from "./dump";
 
 // The backup's database settings and lists, and how it reads a refused
 // login. Reading the database itself, as the read-only role, and the real
@@ -186,5 +186,20 @@ describe("the tables backed up", () => {
 
   it("include the sign-in rows, read through the backup schema's functions only", () => {
     expect(AUTH_SOURCES.map((source) => source.reader)).toEqual(["backup.auth_user", "backup.auth_identities", "backup.auth_factors"]);
+  });
+});
+
+describe("the trigger check's statement (USE-246)", () => {
+  it("reads the catalog alone, by name, with the list's names as its only parameter", () => {
+    expect(TRIGGERS_STATEMENT).toBe(`select n.nspname as schema, c.relname as table, t.tgname as name,
+       pg_catalog.pg_get_triggerdef(t.oid) as definition, t.tgenabled::text as enabled
+  from pg_catalog.pg_trigger t
+  join pg_catalog.pg_class c on c.oid = t.tgrelid
+  join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+ where n.nspname in ('auth', 'storage') and not t.tgisinternal and t.tgname = any ($1::text[])`);
+    expect(TRIGGERS_STATEMENT.match(/\$\d+/g)).toEqual(["$1"]);
+    expect([...TRIGGERS_STATEMENT.matchAll(/\b(?:from|join) ([a-z_.]+)/g)].map(([, table]) => table)).toEqual(["pg_catalog.pg_trigger", "pg_catalog.pg_class", "pg_catalog.pg_namespace"]);
+    // No name turned into a table, which would need a right on its schema, and no table of auth or storage read.
+    expect(TRIGGERS_STATEMENT).not.toMatch(/regclass|auth\.|storage\./);
   });
 });
