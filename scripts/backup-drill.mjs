@@ -16,14 +16,17 @@
 // nothing, while it names the shared stack's id, as the CLI and Docker take
 // it, or one of its two ports. Then it runs the repository's own CLI from
 // this checkout, with the subcommand's own arguments only, and with no
-// SUPABASE_* variable, no NODE_ENV and no BUN_ENV. CLI 3.7.0 takes each
-// setting of the file from a SUPABASE_* variable too (SUPABASE_DB_PORT,
-// SUPABASE_PROJECT_ID), SUPABASE_WORKDIR points it at another file, and
-// SUPABASE_STACK at another stack: a port given that way took a reset to the
-// shared stack on 10 December. The CLI also reads those variables from .env
-// files, and the Bun it is built with picks more of them by NODE_ENV or
-// BUN_ENV, so a subcommand also stops while any .env file in the checkout's
-// folder or in supabase/, other than the committed .env.example, sets one.
+// SUPABASE_* variable, NODE_ENV, BUN_ENV, BUN_OPTIONS or NODE_OPTIONS
+// (LOADERS). CLI 3.7.0 takes each setting of the file from a SUPABASE_*
+// variable too (SUPABASE_DB_PORT, SUPABASE_PROJECT_ID), SUPABASE_WORKDIR
+// points it at another file, and SUPABASE_STACK at another stack: a port
+// given that way took a reset to the shared stack on 10 December. The CLI
+// also reads those variables from .env files, which this Mac's disk opens in
+// any letter case, the Bun it is built with picks more of them by NODE_ENV or
+// BUN_ENV, and that Bun runs the preload of a bunfig.toml in the folder it
+// runs in. So a subcommand also stops while any .env file in the checkout's
+// folder or in supabase/, other than the committed .env.example, sets one, or
+// while the checkout's folder holds a bunfig.toml.
 //
 //   check  the checks alone; prints the drill's project id and ports
 //   start  refuses while anything of an earlier drill is left, then starts
@@ -72,13 +75,43 @@ export const CLI = path.join(ROOT, "node_modules", ".bin", "supabase");
 export const DB_START = path.join(ROOT, "scripts", "db-start.mjs");
 
 /**
+ * Whether a file is there, through a symbolic link, as the CLI reads it. A
+ * folder, or a link that leads nowhere, is nothing the CLI can read.
+ * @param {string} file
+ * @returns {boolean}
+ */
+function readable(file) {
+  try {
+    return statSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A folder's names, or none when it can't be read.
+ * @param {(folder: string) => string[]} list
+ * @param {string} folder
+ * @returns {string[]}
+ */
+function namesIn(list, folder) {
+  try {
+    return list(folder);
+  } catch {
+    return [];
+  }
+}
+
+/**
  * The .env files, relative to the checkout, that could hand the CLI a
- * variable: every file whose name starts with `.env`, in the checkout's
- * folder and in `supabase/`, a symbolic link to one too, other than the
- * committed `.env.example`, which the CLI never reads. CLI 3.7.0 reads four
- * of these names in each folder (`v3` in its bundle), the Bun it is built with
- * picks more by NODE_ENV or BUN_ENV, and a later CLI may read others. Sorted,
- * so that a message names them in the same order every time.
+ * variable: every file whose name starts with `.env`, in any letter case, in
+ * the checkout's folder and in `supabase/`, a symbolic link to one too, other
+ * than the committed `.env.example`, which the CLI never reads. CLI 3.7.0
+ * reads four of these names in each folder (`v3` in its bundle), the Bun it is
+ * built with picks more by NODE_ENV or BUN_ENV, and a later CLI may read
+ * others. This Mac's disk ignores letter case, so `.ENV.LOCAL` is
+ * `.env.local` to the CLI. Sorted, so that a message names them in the same
+ * order every time.
  * @param {string} [root] the checkout
  * @param {(folder: string) => string[]} [list] a folder's names, in any order
  * @returns {string[]}
@@ -86,25 +119,27 @@ export const DB_START = path.join(ROOT, "scripts", "db-start.mjs");
 export function listEnvFiles(root = ROOT, list = (folder) => readdirSync(folder)) {
   const files = [];
   for (const folder of ["", "supabase"]) {
-    let names;
-    try {
-      names = list(path.join(root, folder));
-    } catch {
-      continue;
-    }
-    for (const name of names) {
+    for (const name of namesIn(list, path.join(root, folder))) {
+      const lower = name.toLowerCase();
+      if (!lower.startsWith(".env") || (folder === "" && lower === ".env.example")) continue;
       const file = folder === "" ? name : `${folder}/${name}`;
-      if (!name.startsWith(".env") || file === ".env.example") continue;
-      try {
-        // Through a symbolic link, as the CLI reads it. A folder, or a link
-        // that leads nowhere, is nothing the CLI can read.
-        if (statSync(path.join(root, file)).isFile()) files.push(file);
-      } catch {
-        continue;
-      }
+      if (readable(path.join(root, file))) files.push(file);
     }
   }
   return files.sort();
+}
+
+/**
+ * The checkout folder's bunfig.toml, in any letter case: the Bun the CLI is
+ * built with reads it in the folder the CLI runs in, and runs its `preload`
+ * inside the CLI, before the CLI reads its settings. CLI 3.7.0 reads none in
+ * `supabase/`, in a folder above or in the home folder.
+ * @param {string} [root] the checkout
+ * @param {(folder: string) => string[]} [list] a folder's names, in any order
+ * @returns {string[]}
+ */
+export function listBunConfigs(root = ROOT, list = (folder) => readdirSync(folder)) {
+  return namesIn(list, root).filter((name) => name.toLowerCase() === "bunfig.toml" && readable(path.join(root, name)));
 }
 
 const STOPS = "The drill stops here: nothing was run.";
@@ -223,7 +258,9 @@ export function stackCheck(config) {
 /**
  * The .env files that set a SUPABASE_* variable, which the CLI would take in
  * place of the file's setting: one line per file, naming the variables and
- * never their values.
+ * never their values. Before the name, and after `export`, any space that
+ * doesn't end a line counts: CLI 3.7.0 takes a no-break space or a vertical
+ * tab after `export`, and a byte-order mark can come first in a file.
  * @param {string[]} files relative to the checkout
  * @param {(file: string) => string | null} read
  * @returns {string[]}
@@ -233,20 +270,25 @@ export function envFileProblems(files, read) {
   for (const file of files) {
     const content = read(file);
     if (content === null) continue;
-    // A byte-order mark would hide a name on the first line.
-    const text = content.charCodeAt(0) === 0xfeff ? content.slice(1) : content;
-    const names = [...new Set(Array.from(text.matchAll(/^[ \t]*(?:export[ \t]+)?["']?(supabase_[A-Za-z0-9_]*)/gim), (match) => match[1]))];
+    const names = [...new Set(Array.from(content.matchAll(/^[^\S\r\n]*(?:export[^\S\r\n]+)?["']?(supabase_[A-Za-z0-9_]*)/gim), (match) => match[1]))];
     if (names.length > 0) problems.push(`${file} sets ${names.join(", ")}, which the CLI would take in place of supabase/config.toml's settings.`);
   }
   return problems;
 }
 
-/** The variables by which the Bun the CLI is built with picks more .env files. */
-const ENV_PICKERS = new Set(["NODE_ENV", "BUN_ENV"]);
+/**
+ * The variables, besides SUPABASE_*, by which the CLI would load settings from
+ * elsewhere than this checkout's file: NODE_ENV and BUN_ENV make the Bun it is
+ * built with pick more .env files; BUN_OPTIONS gives that Bun options, such as
+ * --env-file or --preload; and NODE_OPTIONS gives the CLI's Node launcher, and
+ * db-start.mjs, options such as --require or --import, which run code that
+ * can set a SUPABASE_* variable before the CLI starts.
+ */
+const LOADERS = new Set(["NODE_ENV", "BUN_ENV", "BUN_OPTIONS", "NODE_OPTIONS"]);
 
 /**
- * The CLI's environment: `env` without any SUPABASE_* variable, NODE_ENV or
- * BUN_ENV, and the names left out.
+ * The CLI's environment: `env` without any SUPABASE_* variable or any of
+ * LOADERS, in any letter case, and the names left out.
  * @param {Env} env
  * @returns {{ env: Record<string, string>, removed: string[] }}
  */
@@ -255,7 +297,7 @@ export function cliEnvironment(env) {
   const kept = {};
   const removed = [];
   for (const [name, value] of Object.entries(env)) {
-    if (/^supabase_/i.test(name) || ENV_PICKERS.has(name)) removed.push(name);
+    if (/^supabase_/i.test(name) || LOADERS.has(name.toUpperCase())) removed.push(name);
     else if (value !== undefined) kept[name] = value;
   }
   return { env: kept, removed: removed.sort() };
@@ -374,9 +416,8 @@ export function localTargetProblem({ db, api, local, config }) {
 
 /**
  * Runs the repository's CLI, or `pnpm db:start`'s script, which runs it, from
- * this checkout with `args` only, without any SUPABASE_* variable, NODE_ENV
- * or BUN_ENV, its output shown as it comes. Returns null when it succeeded,
- * or why not.
+ * this checkout with `args` only, in the environment cliEnvironment leaves,
+ * its output shown as it comes. Returns null when it succeeded, or why not.
  * @param {"cli" | "db:start"} what
  * @param {string[]} args
  * @param {{ env: Env, run: Run, log: (line: string) => void }} options
@@ -394,12 +435,22 @@ function runClean(what, args, { env, run, log }) {
 
 /**
  * @param {string[]} [argv]
- * @param {{ config?: () => string | null, envFiles?: () => string[], envFile?: (file: string) => string | null, env?: Env, run?: Run, exists?: (file: string) => boolean, log?: (line: string) => void, error?: (line: string) => void }} [options]
+ * @param {{ config?: () => string | null, envFiles?: () => string[], envFile?: (file: string) => string | null, bunConfigs?: () => string[], env?: Env, run?: Run, exists?: (file: string) => boolean, log?: (line: string) => void, error?: (line: string) => void }} [options]
  * @returns {number}
  */
 export function main(
   argv = process.argv.slice(2),
-  { config = readStackConfig, envFiles = listEnvFiles, envFile = readCheckoutFile, env = process.env, run = runCommand, exists = existsSync, log = console.log, error = console.error } = {},
+  {
+    config = readStackConfig,
+    envFiles = listEnvFiles,
+    envFile = readCheckoutFile,
+    bunConfigs = listBunConfigs,
+    env = process.env,
+    run = runCommand,
+    exists = existsSync,
+    log = console.log,
+    error = console.error,
+  } = {},
 ) {
   const [step, ...extra] = argv;
   if (!["check", "start", "reset", "stop"].includes(step) || extra.length > 0) {
@@ -412,7 +463,11 @@ export function main(
     return 1;
   }
   const stack = stackCheck(text);
-  const problems = [...stack.problems, ...envFileProblems(envFiles(), envFile)];
+  const problems = [
+    ...stack.problems,
+    ...envFileProblems(envFiles(), envFile),
+    ...bunConfigs().map((file) => `${file} is in this checkout's folder: the Bun the CLI is built with reads it, and its preload could set SUPABASE_* variables inside the CLI.`),
+  ];
   if (problems.length > 0) {
     error(["This checkout's local stack isn't one of its own (README, health check 42):", ...problems.map((problem) => `  ${problem}`), STOPS].join("\n"));
     return 1;

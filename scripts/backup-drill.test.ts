@@ -10,6 +10,7 @@ import {
   DB_START,
   dockerHolds,
   envFileProblems,
+  listBunConfigs,
   listEnvFiles,
   localTargetProblem,
   main,
@@ -111,7 +112,14 @@ const ENV = { PATH: "/usr/bin:/bin", HOME: "/home/made-up" };
 
 function drill(
   argv: string[],
-  { config = drillConfig() as string | null, files = {} as Record<string, string>, env = ENV as Record<string, string>, stand = machine(), installed = true } = {},
+  {
+    config = drillConfig() as string | null,
+    files = {} as Record<string, string>,
+    bunfigs = [] as string[],
+    env = ENV as Record<string, string>,
+    stand = machine(),
+    installed = true,
+  } = {},
 ) {
   const out: string[] = [];
   const errors: string[] = [];
@@ -119,6 +127,7 @@ function drill(
     config: () => config,
     envFiles: () => Object.keys(files).sort(),
     envFile: (file: string) => files[file] ?? null,
+    bunConfigs: () => bunfigs,
     env,
     run: stand.run,
     exists: (file: string) => {
@@ -277,6 +286,20 @@ describe("the .env files the CLI could read", () => {
     expect(listEnvFiles(made.root, (folder) => readdirSync(folder).reverse())).toEqual(listed);
   });
 
+  // On a disk that ignores letter case, as this Mac's does, the CLI opens
+  // .ENV.LOCAL as .env.local. On one that doesn't, refusing it costs nothing.
+  it("are found in any letter case, other than .env.example in any letter case", () => {
+    const made = checkout({
+      ".ENV.LOCAL": "SUPABASE_PROJECT_ID=made-up\n",
+      ".Env": "SUPABASE_DB_PORT=58322\n",
+      ".ENV.EXAMPLE": "SUPABASE_SECRET_KEY=\n",
+      "supabase/.ENV": "SUPABASE_API_PORT=58321\n",
+    });
+
+    expect(listEnvFiles(made.root)).toEqual([".ENV.LOCAL", ".Env", "supabase/.ENV"]);
+    expect(made.problems()).toEqual([refused(".ENV.LOCAL", "SUPABASE_PROJECT_ID"), refused(".Env", "SUPABASE_DB_PORT"), refused("supabase/.ENV", "SUPABASE_API_PORT")]);
+  });
+
   it("are none in a checkout without them", () => {
     expect(listEnvFiles(checkout({}).root)).toEqual([]);
     expect(envFileProblems([], () => null)).toEqual([]);
@@ -337,6 +360,13 @@ describe("the .env files the CLI could read", () => {
     ["Windows line ends", "CONTENT_KEY=made-up\r\nSUPABASE_PROJECT_ID=made-up\r\n", "SUPABASE_PROJECT_ID"],
     ["old Mac line ends, a lone CR", "CONTENT_KEY=made-up\rSUPABASE_PROJECT_ID=made-up\r", "SUPABASE_PROJECT_ID"],
     ["export and a tab", "export\tSUPABASE_DB_PORT=58322\n", "SUPABASE_DB_PORT"],
+    ["export and two spaces", "export  SUPABASE_DB_PORT=58322\n", "SUPABASE_DB_PORT"],
+    ["export and a no-break space", "export\u00a0SUPABASE_DB_PORT=58322\n", "SUPABASE_DB_PORT"],
+    ["export and a vertical tab", "export\vSUPABASE_DB_PORT=58322\n", "SUPABASE_DB_PORT"],
+    ["export and a form feed", "export\fSUPABASE_DB_PORT=58322\n", "SUPABASE_DB_PORT"],
+    ["export and an ideographic space", "export\u3000SUPABASE_DB_PORT=58322\n", "SUPABASE_DB_PORT"],
+    ["export and a byte-order mark", "export\ufeffSUPABASE_DB_PORT=58322\n", "SUPABASE_DB_PORT"],
+    ["a no-break space at the line's start, which CLI 3.7.0 stops on anyway", "\u00a0SUPABASE_DB_PORT=58322\n", "SUPABASE_DB_PORT"],
     ["a colon in place of =", "SUPABASE_DB_PORT: 1\n", "SUPABASE_DB_PORT"],
     ["a quoted name", '"SUPABASE_DB_PORT"=58322\n', "SUPABASE_DB_PORT"],
     ["a lower-case name", "supabase_db_port=58322\n", "supabase_db_port"],
@@ -347,13 +377,56 @@ describe("the .env files the CLI could read", () => {
   it.each([
     ["a comment", "# SUPABASE_PROJECT_ID=made-up\n"],
     ["a name that only holds SUPABASE_", "NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:58321\n"],
+    ["a name that only starts with export", "exportSUPABASE_DB_PORT=58322\n"],
   ])("passes %s", (_, text) => {
     expect(reads(text)).toEqual([]);
   });
 });
 
+describe("the checkout's bunfig.toml", () => {
+  const folders: string[] = [];
+  afterEach(() => {
+    for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
+  });
+
+  function checkout() {
+    const outside = mkdtempSync(path.join(tmpdir(), "tuckaway-drill-bunfig-"));
+    folders.push(outside);
+    const root = path.join(outside, "checkout");
+    mkdirSync(path.join(root, "supabase"), { recursive: true });
+    return { root, outside };
+  }
+
+  it("is found in the checkout's folder, in any letter case, and through a link", () => {
+    for (const name of ["bunfig.toml", "BUNFIG.TOML"]) {
+      const { root } = checkout();
+      writeFileSync(path.join(root, name), 'preload = ["./made-up.js"]\n');
+      expect(listBunConfigs(root)).toEqual([name]);
+    }
+    const { root, outside } = checkout();
+    writeFileSync(path.join(outside, "made-up-bunfig.toml"), "");
+    symlinkSync(path.join(outside, "made-up-bunfig.toml"), path.join(root, "bunfig.toml"));
+    expect(listBunConfigs(root)).toEqual(["bunfig.toml"]);
+  });
+
+  it("isn't looked for where CLI 3.7.0 reads none: supabase/, a dotted name, a folder, or a link that leads nowhere", () => {
+    const { root } = checkout();
+    writeFileSync(path.join(root, "supabase", "bunfig.toml"), "");
+    writeFileSync(path.join(root, ".bunfig.toml"), "");
+    expect(listBunConfigs(root)).toEqual([]);
+
+    const folder = checkout();
+    mkdirSync(path.join(folder.root, "bunfig.toml"));
+    expect(listBunConfigs(folder.root)).toEqual([]);
+
+    const dangling = checkout();
+    symlinkSync(path.join(dangling.outside, "gone.toml"), path.join(dangling.root, "bunfig.toml"));
+    expect(listBunConfigs(dangling.root)).toEqual([]);
+  });
+});
+
 describe("the CLI's environment", () => {
-  it("leaves out every SUPABASE_* variable, NODE_ENV and BUN_ENV, and keeps the rest", () => {
+  it("leaves out every SUPABASE_* variable, NODE_ENV, BUN_ENV, BUN_OPTIONS and NODE_OPTIONS, in any letter case, and keeps the rest", () => {
     const env = {
       ...ENV,
       SUPABASE_DB_PORT: "54322",
@@ -361,11 +434,14 @@ describe("the CLI's environment", () => {
       supabase_stack: "tuckaway",
       NODE_ENV: "test",
       BUN_ENV: "production",
+      BUN_OPTIONS: "--env-file=/made-up.env",
+      NODE_OPTIONS: "--require=/made-up.cjs",
+      node_options: "--import=/made-up.mjs",
       DOCKER_HOST: "unix:///made-up.sock",
     };
     expect(cliEnvironment(env)).toEqual({
       env: { ...ENV, DOCKER_HOST: "unix:///made-up.sock" },
-      removed: ["BUN_ENV", "NODE_ENV", "SUPABASE_DB_PORT", "SUPABASE_WORKDIR", "supabase_stack"],
+      removed: ["BUN_ENV", "BUN_OPTIONS", "NODE_ENV", "NODE_OPTIONS", "SUPABASE_DB_PORT", "SUPABASE_WORKDIR", "node_options", "supabase_stack"],
     });
   });
 });
@@ -425,6 +501,16 @@ describe("pnpm backup:drill", () => {
     expect(run.calls).toEqual([]);
   });
 
+  it.each(["check", "start", "reset", "stop"])("%s refuses a checkout with a bunfig.toml before it runs anything", (step) => {
+    const run = drill([step], { bunfigs: ["BUNFIG.TOML"] });
+
+    expect(run.code).toBe(1);
+    expect(run.errors).toContain(
+      "  BUNFIG.TOML is in this checkout's folder: the Bun the CLI is built with reads it, and its preload could set SUPABASE_* variables inside the CLI.",
+    );
+    expect(run.calls).toEqual([]);
+  });
+
   it.each(["check", "start", "reset", "stop"])("%s refuses a checkout with no supabase/config.toml", (step) => {
     const run = drill([step], { config: null });
     expect(run.code).toBe(1);
@@ -454,8 +540,17 @@ describe("pnpm backup:drill", () => {
   });
 
   describe("start", () => {
-    it("starts the stack with `pnpm db:start`'s script from this checkout, with no other argument and no SUPABASE_* variable, NODE_ENV or BUN_ENV", () => {
-      const env = { ...ENV, SUPABASE_DB_PORT: "made-up-port", SUPABASE_PROJECT_ID: "made-up-id", SUPABASE_WORKDIR: "/made-up", NODE_ENV: "test", BUN_ENV: "made-up-bun" };
+    it("starts the stack with `pnpm db:start`'s script from this checkout, with no other argument and no SUPABASE_* variable, NODE_ENV, BUN_ENV, BUN_OPTIONS or NODE_OPTIONS", () => {
+      const env = {
+        ...ENV,
+        SUPABASE_DB_PORT: "made-up-port",
+        SUPABASE_PROJECT_ID: "made-up-id",
+        SUPABASE_WORKDIR: "/made-up",
+        NODE_ENV: "test",
+        BUN_ENV: "made-up-bun",
+        BUN_OPTIONS: "--env-file=/made-up.env",
+        NODE_OPTIONS: "--require=/made-up.cjs",
+      };
 
       const run = drill(["start"], { env });
 
@@ -465,8 +560,10 @@ describe("pnpm backup:drill", () => {
       const [start] = startCalls(run.calls);
       expect(startCalls(run.calls)).toHaveLength(1);
       expect(start.args).toEqual([path.join(ROOT, "scripts", "db-start.mjs")]);
-      expect(start.options).toMatchObject({ cwd: ROOT, env: ENV, stdio: "inherit" });
-      expect(run.out).toContain("Left out of the CLI's environment: BUN_ENV, NODE_ENV, SUPABASE_DB_PORT, SUPABASE_PROJECT_ID, SUPABASE_WORKDIR.");
+      expect(start.options).toMatchObject({ cwd: ROOT, stdio: "inherit" });
+      // Exactly, since toMatchObject would pass an environment with more in it.
+      expect(start.options?.env).toEqual(ENV);
+      expect(run.out).toContain("Left out of the CLI's environment: BUN_ENV, BUN_OPTIONS, NODE_ENV, NODE_OPTIONS, SUPABASE_DB_PORT, SUPABASE_PROJECT_ID, SUPABASE_WORKDIR.");
       expect(run.out).not.toContain("made-up");
     });
 
@@ -522,11 +619,12 @@ describe("pnpm backup:drill", () => {
 
   describe("reset", () => {
     it("runs `db reset` only, with the same environment rules, and asks Docker nothing", () => {
-      const run = drill(["reset"], { env: { ...ENV, SUPABASE_STACK: "made-up" } });
+      const run = drill(["reset"], { env: { ...ENV, SUPABASE_STACK: "made-up", NODE_OPTIONS: "--require=/made-up.cjs" } });
 
       expect(run.code).toBe(0);
       expect(run.calls).toHaveLength(1);
-      expect(run.calls[0]).toMatchObject({ command: CLI, args: ["db", "reset"], options: { cwd: ROOT, env: ENV } });
+      expect(run.calls[0]).toMatchObject({ command: CLI, args: ["db", "reset"], options: { cwd: ROOT } });
+      expect(run.calls[0].options?.env).toEqual(ENV);
     });
 
     it("fails when the CLI does, and says to install when it isn't there", () => {
