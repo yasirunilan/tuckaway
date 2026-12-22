@@ -10,13 +10,16 @@ import {
   createFakeEmbeddingModel,
   createFakeLanguageModel,
   createFakeMeter,
+  FAKE_DECLINE_WORDS,
   FAKE_EMBED_MAX_TOKENS,
   fakeBilled,
   fakeEmbedding,
   fakeTokenCount,
+  type FakeDecline,
   type FakeEmbeddingOptions,
   type FakeLanguageOptions,
 } from "./fake";
+import type { DescribeInput } from "./item-message";
 import { reasoningFor } from "./models";
 import { sampleText, type SampleScript } from "./samples";
 
@@ -322,6 +325,25 @@ describe("every billed describe token", () => {
     const adapter = createAiAdapter({ describe: { model, id: "test/describe" }, embed: null });
     await expect(adapter.describe({ kind: "text", source: "note", text: "x" }, { onUsage: (tokens) => billed.push(tokens) })).rejects.toMatchObject({ failure: { kind: "transient" } });
     expect(billed).toEqual([{ inputTokens: 70, outputTokens: 9, embeddingTokens: 0 }]);
+  });
+
+  // Threat 132 and USE-257: the declined request is the only one, and it is
+  // counted, whichever shape the decline comes in.
+  it.each<[string, FakeDecline, DescribeInput]>([
+    ["a note", "silent", { kind: "text", source: "note", text: "a note about the garden" }],
+    ["a note", "words", { kind: "text", source: "note", text: "a note about the garden" }],
+    ["a page", "silent", { kind: "text", source: "page", text: "a page about the garden", url: "https://example.com/garden" }],
+    ["a page", "words", { kind: "text", source: "page", text: "a page about the garden", url: "https://example.com/garden" }],
+    ["an image", "silent", IMAGE],
+    ["an image", "words", IMAGE],
+  ])("is reported for a request the provider's safety system declined, the only one sent (%s, %s)", async (_name, decline, input) => {
+    const { adapter, meter, onUsage, total, billed } = fakeAdapter({ declines: [decline] });
+    expect(await adapter.describe(input, { onUsage })).toEqual({ status: "invalid", model: "fake/describe-v1", inputTokens: fakeBilled(meter).input, outputTokens: fakeBilled(meter).output });
+    expect(meter.describe.map((call) => call.finish)).toEqual(["content-filter"]);
+    expect(billed).toHaveLength(1);
+    expect(total()).toEqual(fakeBilled(meter));
+    expect(fakeBilled(meter).input).toBeGreaterThan(0);
+    expect(fakeBilled(meter).output).toBe(decline === "words" ? fakeTokenCount(FAKE_DECLINE_WORDS) : 0);
   });
 
   it("is reported once: a reply that is used is not counted a second time", async () => {
