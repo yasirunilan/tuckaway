@@ -390,6 +390,12 @@ A pending or failed item with no title shows its raw link or note as the title. 
 
 **Thumbnail placeholder.** 56px square, 6px radius, `sunken` fill, the kind icon centred in `muted`. Shown while an image is loading, when it fails to load, and when the item has no image.
 
+* **A picture that failed never shows the browser's broken-image icon,** not even before the page's script runs (USE-148). The server draws home's thumbnails, so one can fail before the script is running, for example on a quick 429 from the image route. Until now the browser then drew its broken-image icon and a grey border over the placeholder until the script removed the picture. That lasted 55 to 94 ms with Chrome's processor slowed 4×, and lasts longer while the script is still downloading.
+  * The picture's `::after` is a plain `sunken` layer over the whole picture, set in CSS alone: `content: ""`, `position: absolute`, `inset: 0`, `background: var(--sunken)`.
+  * Chromium, the engine of Chrome on Android, draws an image's `::after` only when the image has failed. A picture that is still loading, or has loaded, looks exactly as before ([the checks](#retry-states-use-148)).
+  * So a failed picture shows the plain `sunken` box, with no icon, until the script removes the picture. Then the kind icon shows, as today (or the pause circle while the image allowance is reached, USE-166).
+  * Every thumbnail gets it: home and search.
+
 **Empty state.** Left aligned, 24px side margins, about 120px below the top bar. Heading in `heading`, one paragraph in `body-sm` colour `muted`, then an optional quiet line with an icon in `meta`. No illustration. The empty home is the guide of USE-107, 40px below the top bar.
 
 **Sheet.** Slides up from the bottom over a `scrim`. `background` fill, 12px top radius, 1px `border` top line, 16px side padding, 20px top padding, bottom padding 16px plus the safe area. Height fits its content. Header row: heading on the left, a 44px close button on the right. Focus moves into the sheet when it opens and returns to the control that opened it. Escape, the close button and a tap on the scrim all close it.
@@ -1031,9 +1037,9 @@ Home is built to this section. These are the places where the build differs from
 
 - **Rows are links** to the item page since USE-21. A failed row has no button of its own.
 - **Pending and failed rows also show the time**, after the status: "Reading this page… · Just now". The row of an image that is still uploading shows no time.
-- **Thumbnails.** An image row shows the saved image itself, scaled down by the browser, over the placeholder. A link row always shows the placeholder, because link thumbnails are not built. An image that fails to load leaves the placeholder showing.
+- **Thumbnails.** An image row shows the saved image itself, scaled down by the browser, over the placeholder. A link row always shows the placeholder, because link thumbnails are not built. An image that fails to load leaves the placeholder showing, and never the browser's broken-image icon, even before the page's script runs (USE-148; see [Thumbnail placeholder](#components)).
 - **What counts as a link.** The field holds a link when its text is one address that starts with `http://` or `https://` and nothing else. An address typed without that start, such as `example.com`, is saved as a note, and the helper text says so and how to make it a link. That helper shows only for text that looks like a host: no spaces, labels separated by dots, the last label two or more letters, then perhaps a port and a path. `hello.`, `e.g.`, `3.14` and `a.b` get the plain note helper.
-- **Which error shows.** "Check your connection" shows only when no usable answer came back. A 5xx answer shows the "on our side" message. A 409 or 429 shows "Couldn't save. Try again.", except a 409 `id_conflict`: the item id is taken, and an unchanged retry sends the same id, so it shows "Couldn't save this." like any other 4xx, with no invitation to retry. A refused upload link (401 or 403 from storage) counts as "try again", since the next try gets a new link.
+- **Which error shows.** "Check your connection" shows only when no usable answer came back. A 5xx answer shows the "on our side" message. A 409 or 429 shows "Couldn't save. Try again.", except a 409 `id_conflict`: the item id is taken, and an unchanged retry sends the same id, so it shows "Couldn't save this." like any other 4xx, with no invitation to retry. An image's bytes go to the app's own upload endpoint, not to a storage link (USE-101), and its answers follow the same rules.
 - **"Sign in again" and "Reload" under a message** are text buttons in `accent`, `label` size, weight 500, at least 44px tall, left aligned, not underlined, directly below the message. "Sign in again" is a link to `/sign-in` that loads it as a new page.
 - **Kept draft.** Built as designed: closing by the scrim, Escape or the close button keeps a draft that has text, an image or the switch on, and Save opens with it. Leaving home while the sheet is open closes it the same way, and it stays closed when home is shown again (USE-149). The fallback (a scrim tap that does nothing) was not needed. The draft is held with the rest of the page's per-account state, so it goes on sign-out, on a change of account and on reload.
 - **Other tabs.** When the session changes in another tab (sign-out, or sign-in as someone else), a tab showing items checks with the server and, if it is no longer signed in as the account it was drawn for, loads itself again without being pressed: to the sign-in screen, or to the other account's home. An unsaved draft in that tab is lost. It checks again when the tab comes back to the front. The out-of-date notice above is what shows if a press gets there first.
@@ -1662,7 +1668,7 @@ Everything that came from a page, a picture or a model is shown as plain text. T
 - **Back returns to where the person was.** When they came from home in this visit, "Back" goes one step back in history, exactly like the browser's back button, and home shows what it showed before: the same rows, with every page loaded by "Show more"; or the same search query and results; at the same scroll position; with keyboard focus on the row that was opened. The list is then brought up to date in place (USE-154): what was saved meanwhile, and imported images read meanwhile, take their place in it, the rows on screen stay where they are when the list is scrolled down, and nothing says so. On the Back from the item, the row that was opened stays, with focus on it, even when the item is now counted in the import row, as an imported image is after "Analyze this" or "Try again". It also stays on a later Back to home made before home has been read once since then, as when the person goes to Settings and back while home is still being read. Otherwise it folds into the import row the next time home is read, on a later Back or by a link to home (USE-161). The one exception: after more than five pages (150 items) were saved meanwhile, the list starts over from the newest. Home that was empty shows the loading list until it knows, never the guide (USE-107) first. When the page was opened directly (a new tab, a reload, a bookmark), "Back" is a plain link to `/`.
 - Home's list, the search query and its results are kept in memory for this step only. Never in the address, never in storage. A reload of home starts fresh, as before.
 - If the item's status changed while it was open, its row shows the new status on return.
-- A thumbnail that cannot be loaded (the session ended, the account's image limit, a missing file) falls back to its placeholder. It never shows a broken image. Since USE-130 a thumbnail's address does not run out: the browser keeps the picture for a day and asks again after that.
+- A thumbnail that cannot be loaded (the session ended, the account's image limit, a missing file) falls back to its placeholder. It never shows a broken image, not even before the page's script runs (USE-148). Since USE-130 a thumbnail's address does not run out: the browser keeps the picture for a day and asks again after that.
 - The browser tab title is the fixed text "Saved item", in the app's usual title pattern. It never contains the item's title, so saved content does not go into browser history.
 
 ### Layout
@@ -1772,10 +1778,78 @@ For image items, in every status.
 
 - **The picture.** Full column width, 6px radius, the whole picture uncropped (`contain`) on a `sunken` box. The box takes the picture's own shape, at most 70% of the screen height and at least 120px tall. Alt text: "Saved image".
 - **While it loads.** The `sunken` box at 4:3 with a 24px image icon in `muted`, centred. No spinner. The box takes the picture's shape when it arrives.
-- **If it does not load.** The page asks the picture's address once, by itself, why it did not load, and shows the picture that answer brings, if any (USE-130). If that also fails: the placeholder box stays; 8px below, error icon and a message in `label` size, `danger`; then the text button "Try again", which asks the same way. While it asks, "Try again" stays where it is, marked busy (`aria-disabled`, `muted`), and keeps focus. When the picture then loads, focus moves to "View full size"; for any other answer it stays on "Try again", except for the day's limit, whose line takes it (section 7).
+- **If it does not load.** The page asks the picture's address once, by itself, why it did not load, and shows the picture that answer brings, if any (USE-130). If that also fails: the placeholder box stays; 8px below, error icon and a message in `label` size, `danger`; then the text button "Try again", which asks the same way. While it asks, the message's words go but its space stays, so "Try again" stays exactly where it is, marked busy (`aria-disabled`, `muted`), with focus on it. The answer then shows in that space and is announced. After the press, focus goes as follows. When the picture loads, it moves to "View full size". When the answer says the person is signed out, "Try again" goes, the signed-out message and "Sign in again" show, and focus moves to "Sign in again". For the day's limit (section 7) and the image allowance (USE-166), the line takes focus. Any other answer leaves it on "Try again". See [Retry states (USE-148)](#retry-states-use-148).
 - **While the page is open.** A picture already on screen stays. Since USE-130 its address does not run out, so nothing is asked again.
 - **"View full size."** A text button in `accent`, 4px below the picture, shown once the picture has loaded. It opens the picture over the whole screen in a dialog; it never opens a new tab and the picture's link is never shown as text. Not rendered.
 - **The full-size view.** `background` fill edge to edge. A 56px top row with a 44px close button on the right (cross icon, name "Close"). Below it the picture at its own pixel size, in an area that scrolls both ways, starting at the top left. A picture narrower than the screen is centred. Pinch zoom stays available. Escape and the close button close it, and focus returns to "View full size". While it is open the page behind does not scroll, and closing it leaves the page where it was. It uses the picture already loaded. Leaving the page closes it, without moving the page shown next, and it stays closed when the page is shown again (USE-149).
+
+#### Retry states (USE-148)
+
+*Designer, 22 December 2026* (the comment "Design: picture retry states (USE-148)" on USE-148), from the design re-review of USE-130 (comment 4c9820b8 on USE-130), against main at `31289a7`. Built in USE-148.
+
+* **No new words.** Every word here is already in the app.
+* **No Stitch screen.** None of these states is drawn in Stitch, and none adds anything to see.
+* **Checked by the designer:** the picture's states at 320px with 200% text, light and dark, in a throwaway mock built from this file's tokens, and the thumbnail cover in Chromium. Neither is in the repository.
+
+**1. While the page asks, nothing moves.**
+
+| Part | Spec |
+|---|---|
+| The message | Its words go, but its space stays, at the height it had. Nothing in that space is shown or read |
+| "Try again" | Stays exactly where it is, marked busy (`aria-disabled`, `muted`), with focus on it. A second press sends nothing |
+| How long | From the press until the answer shows, including drawing a picture that came back |
+| The answer | Shows in that space, in its own words and style. It is announced from the alert region, even when its words are the same as before. If it takes more or fewer lines than the message before it, what is below moves then, once |
+
+* **The words go** so that a press is seen to do something by more than colour. Until now, "Try again" turning `muted` was the only sign apart from the jump.
+* **The space stays** so that "Try again", and everything below it, doesn't jump up under the finger. Until now it moved up by the message's height and 8px: 28px for "Couldn't show this image." at 320px, and 86px with 200% text.
+* **A repeated answer is announced again,** because it is put in afresh, not left in place. Someone using a screen reader then hears that the press was answered.
+
+**2. Signed out after a press: only "Sign in again".**
+
+* The message becomes the item page's signed-out message, "You've been signed out. Sign in again to continue.", with the text link "Sign in again" below it, as for the page's other controls ([Other states](#other-states)).
+* "Try again" goes. No press can work until the person signs in.
+* Focus moves to "Sign in again". When the page asked by itself, without a press, focus stays where it was.
+
+**3. Where focus goes after a press.**
+
+| Answer | "Try again" | Focus |
+|---|---|---|
+| The picture | Goes. "View full size" shows | "View full size" |
+| Signed out | Goes. "Sign in again" shows | "Sign in again" |
+| The day's image limit (Limits, section 7), or the image allowance (USE-166) | Goes | The line (`tabindex="-1"`) |
+| The minute's limit, a missing picture, or no answer | Stays | "Try again" |
+
+A picture whose file won't open still turns the whole page into "This item can't be read" (USE-140), as today.
+
+**4. A thumbnail that failed before the script runs** shows the plain `sunken` box, never the browser's broken-image icon. The rule is under [Thumbnail placeholder](#components).
+
+| Variant | A failed thumbnail before the script runs | Verdict |
+|---|---|---|
+| A | A plain `sunken` cover over the whole picture: the box with no icon, until the script removes the picture | **Taken.** It hides whatever the browser draws for a failed picture, so it doesn't depend on how that looks |
+| B | A cover over only the browser's 16px icon and its 1px border, so the kind icon shows through | Not taken. In today's Chromium it looked exactly like the placeholder, but it depends on where the browser draws its icon. If that changes, part of the broken icon shows again |
+| C | No picture in the page the server draws: the script adds the thumbnails | Not taken. Every picture would wait for the script, even one that loads |
+
+**5. Checks**
+
+* **320px with 200% text, light and dark,** in the mock:
+  * While the page asks, "Try again" stays where it was: 382px from the top, as before the press. With the message removed, as built now, it moved up to 296px.
+  * The kept space is empty to a screen reader too. Chromium's accessibility tree had no text there when the message was only `visibility: hidden`.
+  * "Couldn't show this image." takes two lines. The signed-out message takes three, and "Sign in again" below it is at least 44px tall, with the 2px `accent` focus ring.
+  * Nothing scrolls sideways.
+* **The thumbnail cover in Chromium,** at 1×, 2× and 3×, with 100% and 200% text, light and dark, compared pixel by pixel:
+  * A failed picture matched the plain `sunken` box, apart from a few anti-aliased pixels in the rounded corners. In the dark theme they make, at most, a faint grey dot at each corner.
+  * A picture still loading, with the cover rule, matched the placeholder with its icon exactly.
+  * A loaded picture showed as before.
+  * Not checked: Safari, and a real phone.
+* **Contrast,** light then dark: the message in `danger`, 6.9 and 9.1 to 1; the busy "Try again" in `muted`, 5.6 and 6.9 to 1; "Sign in again" in `accent`, 7.0 and 9.4 to 1.
+
+**6. Do not approximate**
+
+* "Try again" never moves while the page asks.
+* The answer is always announced, even when it repeats the last one.
+* No "Try again" beside "Sign in again".
+* No broken-image icon and no grey border on a thumbnail, at any moment.
+* The cover never shows while a picture is loading or once it has loaded.
 
 ### Text sections
 
@@ -1802,7 +1876,7 @@ Every block of saved text sets its own reading direction from its content, and l
 | Could not load | Top bar with "Back". Heading in `heading`, paragraph in `body-sm` `muted`, outlined "Try again". Same layout as home's |
 | Not found | The app's existing "Page not found" screen, word for word, with one reply for every id and the top bar given under [Top bar per page](#top-bar-per-page). Used for an item that was deleted, an id that never existed, an id that is not well formed, and another account's item. Nothing tells these apart: no kind, no title, no different wording, no different top bar |
 | Signed out on arrival | The usual move to sign-in |
-| Signed out while pressing something | Under the control that was pressed: error icon and the message in `label` size, `danger`, then the text button "Sign in again", as on home |
+| Signed out while pressing something | Under the control that was pressed: error icon and the message in `label` size, `danger`, then the text button "Sign in again", as on home. The picture's "Try again" is the one exception: the signed-out message and "Sign in again" take the place of the picture's message, "Try again" goes, and focus moves to "Sign in again" ([Retry states (USE-148)](#retry-states-use-148)) |
 | Tab out of date | Home's notice, taking the place of everything below the top bar |
 
 ### Copy
@@ -1938,7 +2012,7 @@ The item page is built to this section. These are the places where the build dif
 - **The address line shows the address as the browser reads it**, taken from the same parse as the host line and the button: the host in lower case and in its `xn--` form, and characters such as quotes in their percent-encoded form. An address that cannot be opened (one with a space in it, for example) is shown exactly as saved. "Copy link" copies what the line shows, so the address shown, the one opened and the one copied are always the same.
 - **No "Try again" on a failed item.** [Trying again](#trying-again-separate-issue) was not built in USE-21. It is built since USE-33; see "Built in USE-33" there.
 - **"Check now" that gets no answer** shows, under the button, the error icon and "Couldn't check. Check your connection and try again." in `danger`. This line was written by the team. "Still reading" and "Ready" are announced to screen readers and not shown.
-- **The picture box is 4:3 until the picture arrives**, then takes the picture's shape, because the picture's size is not stored. A picture that cannot be shown keeps the 4:3 box with the placeholder icon, "Couldn't show this image." and a text button "Try again".
+- **The picture box is 4:3 until the picture arrives**, then takes the picture's shape, because the picture's size is not stored. A picture that cannot be shown keeps the 4:3 box with the placeholder icon, "Couldn't show this image." and a text button "Try again". When the answer says the person is signed out, the signed-out message and "Sign in again" show instead, with no "Try again" (USE-148).
 - **The page asks once without a press why a picture did not load** (USE-130: a picture's failure carries no reason), so the account's limits, a session that ended and a missing picture each show their designed state; a picture that loads now is drawn from that same answer's bytes (a `blob:` address), so it is not downloaded, or counted, twice. After that only "Try again" asks.
 - **Returning to a search.** Results are home rows and open their item. Going back shows the same query in the box, the same results, the scroll position and focus on the row that was opened, and a result whose item became ready while it was open shows that. Nothing new holds the query: home is the page Next.js keeps while an item is open, and the search is state inside it. It is never in the address or in storage, and nothing is sent on return. A search still in flight when a row is pressed is given up; on return the box holds the text and the rows that were on screen, and Enter searches again.
 - **Wordmark on an item page.** It opens home as a new history step, with the search cleared and at the top of the list, as the wordmark on home does. "Back" and the browser's back button keep the search. Home is the page Next.js keeps while an item is open, so the press is noted in memory and home clears its search when it shows. Going back past the item afterwards shows "Recent", not the old search, because the search was cleared. The search box is not on the item page and "/" does nothing there.
