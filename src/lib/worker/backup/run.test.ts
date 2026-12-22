@@ -650,7 +650,7 @@ describe("a copy after a deletion (USE-178, decision 196)", () => {
     expect(snapshot.createdAt).toBe(new Date(now).toISOString());
     const items = Object.fromEntries(snapshot.accounts.map((account) => [account.user, account.objects.filter((object) => object.kind === "item").map((object) => object.item)]));
     expect(items).toEqual({ [A]: [A2], [B]: [B1] });
-    expect(pings.at(-1)).toEqual({ kind: "success", outcome: "ok" });
+    expect(pings.at(-1)).toEqual({ kind: "success", outcome: "ok", triggers: "ok" });
   });
 
   it("copies an account whose item was deleted while a run copied it once more, and then no more", async () => {
@@ -676,7 +676,8 @@ describe("a copy after a deletion (USE-178, decision 196)", () => {
     world.calls.length = 0;
 
     expect((await runBackup(deps())).outcome).toBe("already_done");
-    expect(world.calls).toEqual(["accounts"]);
+    // The account list, and the triggers it reads at every run (USE-246).
+    expect(world.calls).toEqual(["accounts", "triggers"]);
   });
 
   it("runs as before the owner pushes the migration: with the list's older shape, a deletion waits for the daily copy, with the same log line", async () => {
@@ -690,9 +691,9 @@ describe("a copy after a deletion (USE-178, decision 196)", () => {
     const result = await runBackup(deps());
 
     expect(result.outcome).toBe("already_done");
-    expect(world.calls).toEqual(["accounts"]);
+    expect(world.calls).toEqual(["accounts", "triggers"]);
     expect(pings).toEqual([]);
-    expect(lines.at(-1)).toEqual({ event: "backup_run", outcome: "already_done", accounts: 0, departed: 0, left: 0, uploaded: 0, hidden: 0, strays: 0, repaired: 0, snapshot: false, ms: 0 });
+    expect(lines.at(-1)).toEqual({ event: "backup_run", outcome: "already_done", triggers: "ok", accounts: 0, departed: 0, left: 0, uploaded: 0, hidden: 0, strays: 0, repaired: 0, snapshot: false, ms: 0 });
 
     // The daily copy takes it, as before.
     now = T0 + 20 * HOUR;
