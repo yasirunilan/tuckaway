@@ -1022,6 +1022,55 @@ describe("the README's upgrade note for USE-217", () => {
   });
 });
 
+// USE-178's migration changes what backup.accounts() answers, and the run
+// reads it with select *, so the app on main works with either version. It is
+// merged first and pushed from main, as USE-99's is: never from a branch. It
+// sorts just after USE-181's and USE-195's, and neither needs the other
+// first: until that note is done, a push from main lists the two together.
+const BACKUP_DUE = "20261222170000_backup_due_after_deletion.sql";
+
+describe("the README's upgrade note for USE-178", () => {
+  const heading = "### USE-178: a restore keeps what was deleted before the last backup run";
+  const migration = BACKUP_DUE;
+  const note = section(heading);
+  const text = note.join("\n");
+
+  it("names its own migration, and USE-181's and USE-195's, the one before, which this checkout holds just before it", () => {
+    const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])];
+    expect(named).toEqual([migration, ROWS_FIRST]);
+    expect(nextToEachOther(ROWS_FIRST, migration)).toEqual([ROWS_FIRST, migration]);
+  });
+
+  it("says USE-181's and USE-195's migration may be listed before its own, that both can go in one push, and to answer no to any other", () => {
+    expect(text).toContain(
+      `lists the migrations to apply: \`${migration}\`, with the USE-181 and USE-195 note's \`${ROWS_FIRST}\` before it if that note below isn't done yet. Both can go in this one push. Then answer yes, and if that one was in the list, do step 3 of that note too.`,
+    );
+    expect(text).not.toContain("should list exactly one migration");
+    expect(text).toContain("If it lists any other migration, answer no.");
+  });
+
+  it("merges first, then pushes once from an up-to-date main, never from a branch", () => {
+    expect(text).toContain("**Merge first, then push from `main`.**");
+    const lines = shellBlocks(note).flat();
+    expect(lines).toEqual(["git fetch origin && git switch main && git pull --ff-only && pnpm install", "pnpm exec supabase db push --remote"]);
+    expect(text).not.toMatch(/origin\/use-\d+/);
+  });
+
+  it("tells the owner to run nothing the CLI suggests when the checkout lacks a migration the hosted project has", () => {
+    expect(text).toContain("Remote migration versions not found in local migrations directory");
+    expect(text).toContain("run none of the commands it suggests");
+    expect(text).toContain("supabase migration repair");
+    expect(text).toContain("never add `--include-all`");
+  });
+
+  it("checks it took by the column the migration adds to backup.accounts()", () => {
+    const sql = readFileSync(path.join(root, "supabase", "migrations", migration), "utf8");
+    expect(sql).toContain("returns table (user_id uuid, departed boolean, checked_at timestamptz, deleted_at timestamptz)");
+    expect(text).toContain("select 'deleted_at' = any (proargnames) as applied from pg_proc where oid = 'backup.accounts()'::regprocedure;");
+    expect(text).toContain("gives `true`.");
+  });
+});
+
 // A push-first pull request's note names its own branch, which the owner
 // pushes from before the merge, and every merged branch is deleted on GitHub.
 // Such a pull request lists its branch here. Once the owner has pushed from
