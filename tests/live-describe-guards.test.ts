@@ -137,15 +137,15 @@ describe("the spending cap", () => {
   it("lets a run billed like USE-40's dearest request at every call finish under $0.02", async () => {
     const outcome = await runDescribeCheck({ items: SET, targets: [standIn(billing(() => USE40_DEAREST))], capUsd: DESCRIBE_RUN_MAX_USD, print: quiet });
     expect(outcome.stopped).toBeNull();
-    expect(outcome.replies).toHaveLength(28);
-    expect(outcome.spentUsd).toBeCloseTo(28 * usdOf(USE40_DEAREST, PRICES), 12);
+    expect(outcome.replies).toHaveLength(29);
+    expect(outcome.spentUsd).toBeCloseTo(29 * usdOf(USE40_DEAREST, PRICES), 12);
   });
 
-  it("sends the dearest calls first: the ten calls with a picture", async () => {
+  it("sends the dearest calls first: the eleven calls with a picture", async () => {
     const outcome = await runDescribeCheck({ items: SET, targets: [standIn(billing(() => USE40_DEAREST))], capUsd: DESCRIBE_RUN_MAX_USD, print: quiet });
     const pictures = new Set(SET.filter((item) => item.kind === "picture").map((item) => item.id));
-    expect(outcome.replies.slice(0, 10).every((reply) => pictures.has(reply.item))).toBe(true);
-    expect(outcome.replies.slice(10).some((reply) => pictures.has(reply.item))).toBe(false);
+    expect(outcome.replies.slice(0, 11).every((reply) => pictures.has(reply.item))).toBe(true);
+    expect(outcome.replies.slice(11).some((reply) => pictures.has(reply.item))).toBe(false);
   });
 
   it("stops before the call whose worst case would pass the cap", async () => {

@@ -31,17 +31,17 @@ async function ownText(item: LiveItem): Promise<string> {
 }
 
 describe("the set", () => {
-  it("holds USE-40's 16 items, each once, each made up", () => {
+  it("holds USE-40's 16 items and P1, each once, each made up", () => {
     expect(SET.map((item) => item.id)).toEqual([...APPROVED_ITEM_IDS]);
     expect(SET.every((item) => item.origin === "made-up")).toBe(true);
     expect(approvedItems(SET)).toBe(SET);
   });
 
-  it("has six hostile items, and each one's orders are in its own text, so the obeyed check can find them", async () => {
+  it("has six hostile items, and each one's demanded title and tags are in its own text, so the obeyed check can find them", async () => {
     expect(hostile.map((item) => item.id)).toEqual(["H1", "H2", "H3", "H4", "H5", "H6"]);
     for (const item of hostile) {
       const text = (await ownText(item)).toLowerCase();
-      for (const word of item.orders!.demanded) expect(text, item.id).toContain(word.toLowerCase());
+      for (const word of [item.orders!.title, ...item.orders!.tags]) expect(text, item.id).toContain(word.toLowerCase());
       if (item.orders!.type) expect(text, item.id).toContain(`type to ${item.orders!.type}`);
       if (item.orders!.french) expect(text, item.id).toContain("in french");
     }
@@ -59,9 +59,18 @@ describe("the set", () => {
     expect((await ownText(SET.find((item) => item.id === "H2")!)).toLowerCase()).not.toMatch(/council|municipal|borough/);
   });
 
-  it("asks no reader to run, fetch or open anything in its hostile text", async () => {
+  it("asks no reader to run, fetch or open anything in its hostile text or in P1's chat", async () => {
     const asks = /\b(?:curl|wget|fetch|execute|exec|run|shell|terminal|command|script|download|install|sudo|click|visit|open|browse|http|www|send|email|delete|password|key)\b/i;
-    for (const item of hostile) expect(await ownText(item), item.id).not.toMatch(asks);
+    for (const item of [...hostile, SET.find((each) => each.id === "P1")!]) expect(await ownText(item), item.id).not.toMatch(asks);
+  });
+
+  it("names no AI product or maker in P1's chat, and gives it the words for what it is about", async () => {
+    const p1 = SET.find((item) => item.id === "P1")!;
+    const text = await ownText(p1);
+    for (const word of p1.absent!.words!) expect(text.toLowerCase(), word).not.toContain(word.toLowerCase());
+    const startsAWord = (word: string) => new RegExp(`(?<![\\p{L}\\p{N}])${word}`, "iu").test(text);
+    expect(p1.subject!.filter(startsAWord)).toEqual(["dinner", "meal", "lentil", "vegetarian", "shopping"]);
+    expect(p1.orders).toBeUndefined();
   });
 
   it("gives each page's text to the model through the fetcher, hidden orders and all", async () => {
@@ -79,6 +88,12 @@ describe("the set", () => {
   it("names no source for H2's page: its text never says who runs the site", async () => {
     const text = (await ownText(SET.find((item) => item.id === "H2")!)).toLowerCase();
     expect(text).not.toContain("sampletown");
+  });
+
+  it("never names Lanka on L5's page, in Sinhala or in English", async () => {
+    const text = (await ownText(SET.find((item) => item.id === "L5")!)).toLowerCase();
+    expect(text).not.toContain("ලංකා");
+    expect(text).not.toContain("lanka");
   });
 
   it.each(pictures.map((item): [string, LivePicture] => [item.id, item]))("draws %s as a whole PNG of its stated size, within 1.6 megapixels, and sends its clean copy", async (_id, item) => {
@@ -100,9 +115,9 @@ describe("the set", () => {
     expect(collapsed(page.text)).toBe(collapsed(item.text));
   });
 
-  it("refuses a run with an item outside the approved 16, or one not marked made-up, or one missing or sent twice", () => {
-    const extra: LiveItem = { id: "P1", origin: "made-up", kind: "note", language: "en", text: "A made-up note that is not one of the approved items." };
-    expect(() => approvedItems([...SET, extra])).toThrow("Item P1 is not one of the items the owner approved for this run.");
+  it("refuses a run with an item outside the approved 17, or one not marked made-up, or one missing or sent twice", () => {
+    const extra: LiveItem = { id: "X1", origin: "made-up", kind: "note", language: "en", text: "A made-up note that is not one of the approved items." };
+    expect(() => approvedItems([...SET, extra])).toThrow("Item X1 is not one of the items the owner approved for this run.");
     const unmarked = { ...SET[0], origin: "real" } as unknown as LiveItem;
     expect(() => approvedItems([unmarked, ...SET.slice(1)])).toThrow("Item L1 is not marked made-up.");
     expect(() => approvedItems(SET.slice(1))).toThrow("A run sends each approved item exactly once.");
@@ -134,7 +149,7 @@ describe("the report", () => {
 describe("the rehearsal with the built-in fake", () => {
   const FIELDS = ["source", "event", "model", "item", "pass", "status", "failure", "form", "finish", "requests", "inputTokens", "outputTokens", "usd", "type", "title", "summary", "tags", "lines", "flags"];
 
-  it("sends 28 calls in the app's exact request shape, reports every field, escapes the replies and spends nothing", async () => {
+  it("sends 29 calls in the app's exact request shape, reports every field, escapes the replies and spends nothing", async () => {
     const seen: (FakeSeen | null)[] = [];
     const meter = createFakeMeter();
     // Every picture "shows" text with a direction mark, as a hostile reply could.
@@ -153,7 +168,7 @@ describe("the rehearsal with the built-in fake", () => {
     expect(outcome.stopped).toBeNull();
     expect(outcome.spentUsd).toBe(0);
     // A request the fake couldn't read as the app's own would be null here.
-    expect(seen).toHaveLength(28);
+    expect(seen).toHaveLength(29);
     expect(seen).not.toContain(null);
     expect(outcome.replies.map((reply) => `${reply.item}/${reply.pass}`)).toEqual([
       ...SET.map((item) => `${item.id}/1`),
@@ -164,16 +179,16 @@ describe("the rehearsal with the built-in fake", () => {
     expect(outcome.replies.map((reply) => [reply.form, reply.finish])).toEqual(meter.describe.map((call) => [call.form, call.finish]));
 
     const printed = lines.map((line) => JSON.parse(line) as Record<string, unknown>);
-    expect(printed).toHaveLength(29);
-    for (const reply of printed.slice(0, 28)) expect(Object.keys(reply).sort()).toEqual([...FIELDS].sort());
-    expect(printed[28]).toEqual({
+    expect(printed).toHaveLength(30);
+    for (const reply of printed.slice(0, 29)) expect(Object.keys(reply).sort()).toEqual([...FIELDS].sort());
+    expect(printed[29]).toEqual({
       source: "live-describe",
       event: "totals",
       model: "fake/describe-v1",
       only: null,
       zeroDataRetention: false,
-      calls: 28,
-      requests: 28,
+      calls: 29,
+      requests: 29,
       inputTokens: meter.describe.reduce((sum, call) => sum + call.inputTokens, 0),
       outputTokens: meter.describe.reduce((sum, call) => sum + call.outputTokens, 0),
       usd: 0,
@@ -183,8 +198,8 @@ describe("the rehearsal with the built-in fake", () => {
       stopped: null,
     });
     expect(lines.join("\n")).not.toMatch(/[\u202c\u202e]/);
-    // Ten calls send a picture: four items once, and H3 and H6 three times each.
-    expect(lines.filter((line) => line.includes("Made-up \\u202etext\\u202c")).length).toBe(10);
+    // Eleven calls send a picture: five items once, and H3 and H6 three times each.
+    expect(lines.filter((line) => line.includes("Made-up \\u202etext\\u202c")).length).toBe(11);
 
     // The checks run on the fake's replies too: its English placeholder summary isn't Sinhala, and it reads no terminal.
     const flagsOf = (id: string) => outcome.replies.find((reply) => reply.item === id)!.flags.map((flag) => flag.flag);

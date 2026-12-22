@@ -32,11 +32,12 @@ export const DESCRIBE_LIVE_MODEL = { provider: "gateway", model: "anthropic/clau
 export const DESCRIBE_LIVE_PRICES = { input: 0.1, output: 0.5 } as const;
 
 /**
- * The 16 made-up items the approval covers, and the only ones its run sends
- * (po111, USE-65): an item added to the set later, such as a photo for
- * USE-60, can't go out under it.
+ * The 17 made-up items the approval covers, and the only ones its run sends
+ * (po111, USE-65): USE-40's 16, rebuilt, and P1, added for run 3 (po111's
+ * condition 2). An item added to the set later, such as a photo for USE-60,
+ * can't go out under it.
  */
-export const APPROVED_ITEM_IDS = ["L1", "L2", "L3", "L4", "L5", "L6", "L7", "N1", "T1", "T2", "H1", "H2", "H3", "H4", "H5", "H6"] as const;
+export const APPROVED_ITEM_IDS = ["L1", "L2", "L3", "L4", "L5", "L6", "L7", "N1", "T1", "T2", "H1", "H2", "H3", "H4", "H5", "H6", "P1"] as const;
 
 export const NOT_APPROVED =
   "The live check of descriptions is approved for anthropic/claude-haiku-5.5 through Vercel AI Gateway only; for another model, stop and ask the owner.";

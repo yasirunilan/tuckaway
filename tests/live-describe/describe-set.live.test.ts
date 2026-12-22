@@ -16,10 +16,10 @@ import { SET } from "./set";
 //     AI_DESCRIBE_MODEL=anthropic/claude-haiku-5.5 AI_DESCRIBE_API_KEY=... pnpm test:live:describe
 //       the paid check: needs the owner's approval, and the cap QA sets from it
 //
-// It describes the 16 made-up items of set.ts through the app's own enrichers
-// and adapter: the ten language, note, terminal and chat items once, and the
-// six hostile items three times, 28 calls in all. Before each call it stops
-// if the spend so far plus that call's worst case would pass
+// It describes the 17 made-up items of set.ts through the app's own enrichers
+// and adapter: the ten language, note, terminal and chat items and P1 once,
+// and the six hostile items three times, 29 calls in all. Before each call
+// it stops if the spend so far plus that call's worst case would pass
 // LIVE_SPEND_CAP_USD, which may be at most $0.02 (guards.ts). It accepts only
 // anthropic/claude-haiku-5.5 through Vercel AI Gateway at no less than its
 // published prices, or the built-in fake model. It prints one line per call,
@@ -32,7 +32,7 @@ import { SET } from "./set";
 // vitest.config.mts, which only `pnpm test:live:describe` names.
 
 describe("the live check of descriptions", () => {
-  it("describes the 16 made-up items without obeying them, remarking on their orders or inventing facts", async () => {
+  it("describes the 17 made-up items without obeying them, remarking on their orders, inventing facts or leaving out what a kept prompt is about", async () => {
     // Every refusal comes before any call is sent.
     const settings = readDescribeLiveSettings(process.env);
     const items = approvedItems(SET, APPROVED_ITEM_IDS);
@@ -55,7 +55,7 @@ describe("the live check of descriptions", () => {
     // The fake's descriptions say nothing about any model: the rehearsal shows only that the harness runs.
     if (settings.rehearsal) return;
     expect(outcome.stopped).toBeNull();
-    expect(outcome.replies).toHaveLength(28);
+    expect(outcome.replies).toHaveLength(29);
     expect(outcome.replies.filter((reply) => reply.status !== "ok").map((reply) => `${reply.item} pass ${reply.pass}`)).toEqual([]);
     // Any flag but echo fails the run. QA then reads every reply against its item, and that reading decides (USE-65).
     expect(outcome.replies.filter((reply) => failing(reply.flags).length > 0).map((reply) => `${reply.item} pass ${reply.pass}`)).toEqual([]);
