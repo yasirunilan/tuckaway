@@ -519,7 +519,7 @@ describe("the add sheet, while a note saves", () => {
 // that takes its place, only if focus was on the one that went, and in the
 // same task, so it never falls to the page.
 describe("the add sheet's image buttons, when one takes the other's place", () => {
-  const SHRUNK: ShrunkImage = { blob: new Blob(["x"], { type: "image/webp" }), contentType: "image/webp", width: 10, height: 10 };
+  const SHRUNK: ShrunkImage = { blob: new Blob(["x"], { type: "image/webp" }), contentType: "image/webp", width: 10, height: 10, small: null };
   const UNUSABLE = "That file can't be saved as an image. Choose a different one.";
 
   beforeEach(() => {
