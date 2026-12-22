@@ -20,6 +20,7 @@ import { EMPTY_DRAFT, sheetSkipAi, sheetSkipAiNote, skipAiSetting, wireSkipAi, t
 import { usePauseClock } from "./budget-notice";
 import { useDialogClosed } from "./dialog-closed";
 import { useSave } from "./save-provider";
+import { focusStaleNotice } from "./stale-notice";
 
 // Why a save did not happen, in words. Only "no usable answer" blames the
 // connection, and only a refusal that another try can get past says to try
@@ -125,6 +126,9 @@ export function AddControl() {
       const now = document.activeElement;
       const lost = now === null || now === document.body || element.contains(now);
       if (!back || !lost) return;
+      // Closed over the out-of-date notice: what opened the sheet went with
+      // the screen, and the notice is read from its heading (USE-248).
+      if (focusStaleNotice()) return;
       if (back.isConnected) back.focus();
       // The control that opened the sheet is gone, as the guide's "Save
       // something" goes once the first item is saved (USE-107): the Save

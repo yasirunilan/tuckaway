@@ -8,6 +8,7 @@ import { CHECK_WAITING_MESSAGE, DELETE_CHECK_UNAVAILABLE_MESSAGE, DELETE_CHECK_U
 import { INITIAL_SAVE_STATE } from "@/lib/save/state";
 
 import { installFakeTurnstile } from "../../../../tests/fake-turnstile";
+import { focusWhenGone } from "../../../../tests/focus-when-gone";
 import { SaveProvider } from "../save-provider";
 
 // The delete page (USE-105, docs/DESIGN.md "Delete your account"): the
@@ -687,5 +688,44 @@ describe("the security check", () => {
     expect(within(group).getByRole("status").textContent).toBe("");
     expect(document.activeElement).toBe(ask);
     vi.useRealTimers();
+  });
+});
+
+// The out-of-date notice in place of the page (USE-248, docs/DESIGN.md
+// "Out-of-date notice"): focus goes to its heading in the task that puts it
+// up, and the heading is read with the paragraph as its description, which
+// says that no account was deleted, so the notice is no alert as well.
+describe("the out-of-date notice in place of the page", () => {
+  /** Focused on its heading, described by the paragraph with the page's sentence at its end, and no alert besides. */
+  function expectReadFromHeading(focused: Element | null) {
+    const heading = screen.getByRole("heading", { name: "This tab is out of date" });
+    expect(focused).toBe(heading);
+    expect(document.activeElement).toBe(heading);
+    expect(
+      screen.getByRole("heading", {
+        name: "This tab is out of date",
+        description: "You're signed in to a different account now. Reload to see that account's items. No account was deleted.",
+      }),
+    ).toBe(heading);
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+  }
+
+  it('after "Email me a code": focus is on its heading from the task that puts it up', async () => {
+    sessionReply = () => new Response("{}", { status: 409 });
+    page();
+    const send = screen.getByRole("button", { name: "Email me a code" });
+    send.focus();
+    expectReadFromHeading(await focusWhenGone(send, () => send.click()));
+  });
+
+  it('after "Delete account" on the code view: focus is on its heading from the task that puts it up', async () => {
+    let finish!: (result: DeleteAccountResult) => void;
+    mocks.deleteAccount.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    const user = await toCodeView();
+    await user.type(screen.getByLabelText("10-digit code"), CODE);
+    await user.click(screen.getByRole("button", { name: "Delete account" }));
+    const busy = await screen.findByRole("button", { name: "Deleting…" });
+    expect(document.activeElement).toBe(busy);
+    expectReadFromHeading(await focusWhenGone(busy, () => finish({ ok: false, error: "account_changed" })));
   });
 });
