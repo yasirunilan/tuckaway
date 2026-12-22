@@ -1,17 +1,19 @@
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import {
   CLI,
   cliEnvironment,
   dockerHolds,
-  ENV_FILES,
   envFileProblems,
+  listEnvFiles,
   localTargetProblem,
   main,
   projectIdIn,
+  readCheckoutFile,
   readStackConfig,
   ROOT,
   sanitizeProjectId,
@@ -110,6 +112,7 @@ function drill(argv: string[], { config = drillConfig() as string | null, files 
   const errors: string[] = [];
   const code = main(argv, {
     config: () => config,
+    envFiles: () => Object.keys(files).sort(),
     envFile: (file: string) => files[file] ?? null,
     env,
     run: stand.run,
@@ -224,47 +227,135 @@ describe("the check: a stack of its own", () => {
   });
 });
 
-describe("the .env files the CLI reads", () => {
-  it("are the four the CLI reads in supabase/ and in the checkout, never the committed .env.example", () => {
-    expect(ENV_FILES).toEqual([
-      "supabase/.env.development.local",
-      "supabase/.env.local",
-      "supabase/.env.development",
-      "supabase/.env",
-      ".env.development.local",
-      ".env.local",
-      ".env.development",
-      ".env",
-    ]);
+describe("the .env files the CLI could read", () => {
+  const folders: string[] = [];
+  afterEach(() => {
+    for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
+  });
+
+  /** A made-up checkout holding `files`, with a supabase/ folder, and a folder beside it for what a link leads to. */
+  function checkout(files: Record<string, string>) {
+    const outside = mkdtempSync(path.join(tmpdir(), "tuckaway-drill-env-"));
+    folders.push(outside);
+    const root = path.join(outside, "checkout");
+    mkdirSync(path.join(root, "supabase", "functions"), { recursive: true });
+    for (const [file, text] of Object.entries(files)) writeFileSync(path.join(root, file), text);
+    return { root, outside, problems: () => envFileProblems(listEnvFiles(root), (file) => readCheckoutFile(file, root)) };
+  }
+
+  const reads = (text: string, file = ".env.local") => envFileProblems([file], () => text);
+  const refused = (file: string, names: string) => `${file} sets ${names}, which the CLI would take in place of supabase/config.toml's settings.`;
+
+  it("are every file whose name starts with .env, in the checkout's folder and in supabase/, sorted, other than .env.example", () => {
+    const made = checkout({
+      ".env": "",
+      ".env.local": "",
+      ".env.test": "",
+      ".env.production.local": "",
+      ".env.example": "",
+      ".envrc": "",
+      "env.local": "",
+      "supabase/.env.staging": "",
+      "supabase/.env": "",
+      "supabase/functions/.env": "",
+    });
+    mkdirSync(path.join(made.root, ".env.d"));
+
+    const listed = [".env", ".env.local", ".env.production.local", ".env.test", ".envrc", "supabase/.env", "supabase/.env.staging"];
+    expect(listEnvFiles(made.root)).toEqual(listed);
+    // Sorted, whatever order the file system gives.
+    expect(listEnvFiles(made.root, (folder) => readdirSync(folder).reverse())).toEqual(listed);
+  });
+
+  it("are none in a checkout without them", () => {
+    expect(listEnvFiles(checkout({}).root)).toEqual([]);
+    expect(envFileProblems([], () => null)).toEqual([]);
   });
 
   it("refuses each that sets a SUPABASE_* variable, naming the variables and never their values", () => {
-    const files: Record<string, string> = {
+    const made = checkout({
       ".env.local": "CONTENT_KEY=made-up\nSUPABASE_PROJECT_ID=made-up-value-one\nexport SUPABASE_DB_PORT=made-up-value-two\n",
       "supabase/.env": "supabase_stack=made-up-value-three\n",
       ".env": "# SUPABASE_DB_PORT=54322\nNEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:58321\n",
-    };
+    });
 
-    const problems = envFileProblems((file) => files[file] ?? null);
+    const problems = made.problems();
 
-    expect(problems).toEqual([
-      "supabase/.env sets supabase_stack, which the CLI would take in place of supabase/config.toml's settings.",
-      ".env.local sets SUPABASE_PROJECT_ID, SUPABASE_DB_PORT, which the CLI would take in place of supabase/config.toml's settings.",
-    ]);
+    expect(problems).toEqual([refused(".env.local", "SUPABASE_PROJECT_ID, SUPABASE_DB_PORT"), refused("supabase/.env", "supabase_stack")]);
     expect(problems.join("\n")).not.toContain("made-up-value");
   });
 
-  it("finds nothing in a checkout without them", () => {
-    expect(envFileProblems(() => null)).toEqual([]);
+  // NODE_ENV is unset while the tests run: these are read only with it, or with BUN_ENV, set.
+  it.each([".env.test", ".env.production.local"])("refuses %s, which the CLI reads only by NODE_ENV or BUN_ENV", (file) => {
+    expect(checkout({ [file]: "SUPABASE_PROJECT_ID=made-up\n" }).problems()).toEqual([refused(file, "SUPABASE_PROJECT_ID")]);
+  });
+
+  it("refuses supabase/.env.staging, a name CLI 3.7.0 doesn't read, in case a later one does", () => {
+    expect(checkout({ "supabase/.env.staging": "SUPABASE_DB_PORT=58322\n" }).problems()).toEqual([refused("supabase/.env.staging", "SUPABASE_DB_PORT")]);
+  });
+
+  it("refuses a symbolic link named .env.local, read through the link", () => {
+    const made = checkout({});
+    writeFileSync(path.join(made.outside, "another-checkout.env"), "SUPABASE_PROJECT_ID=made-up\n");
+    symlinkSync(path.join(made.outside, "another-checkout.env"), path.join(made.root, ".env.local"));
+
+    expect(listEnvFiles(made.root)).toEqual([".env.local"]);
+    expect(made.problems()).toEqual([refused(".env.local", "SUPABASE_PROJECT_ID")]);
+  });
+
+  it("passes over a link that leads nowhere, which the CLI can't read either", () => {
+    const made = checkout({});
+    symlinkSync(path.join(made.outside, "gone.env"), path.join(made.root, ".env.local"));
+    expect(listEnvFiles(made.root)).toEqual([]);
+  });
+
+  it("doesn't read supabase/functions/.env, which the CLI doesn't read, or a folder named .env.d", () => {
+    const made = checkout({ "supabase/functions/.env": "SUPABASE_PROJECT_ID=made-up\n" });
+    mkdirSync(path.join(made.root, ".env.d"));
+    writeFileSync(path.join(made.root, ".env.d", "local"), "SUPABASE_PROJECT_ID=made-up\n");
+
+    expect(made.problems()).toEqual([]);
+  });
+
+  it("leaves out the committed .env.example, which names the app's SUPABASE_* settings and which the CLI never reads", () => {
+    expect(readCheckoutFile(".env.example")).toMatch(/^SUPABASE_SECRET_KEY=/m);
+    expect(listEnvFiles()).not.toContain(".env.example");
+  });
+
+  it.each([
+    ["a byte-order mark before the first line", "\ufeff" + "SUPABASE_PROJECT_ID=made-up\n", "SUPABASE_PROJECT_ID"],
+    ["Windows line ends", "CONTENT_KEY=made-up\r\nSUPABASE_PROJECT_ID=made-up\r\n", "SUPABASE_PROJECT_ID"],
+    ["old Mac line ends, a lone CR", "CONTENT_KEY=made-up\rSUPABASE_PROJECT_ID=made-up\r", "SUPABASE_PROJECT_ID"],
+    ["export and a tab", "export\tSUPABASE_DB_PORT=58322\n", "SUPABASE_DB_PORT"],
+    ["a colon in place of =", "SUPABASE_DB_PORT: 1\n", "SUPABASE_DB_PORT"],
+    ["a quoted name", '"SUPABASE_DB_PORT"=58322\n', "SUPABASE_DB_PORT"],
+    ["a lower-case name", "supabase_db_port=58322\n", "supabase_db_port"],
+  ])("refuses a name after %s", (_, text, name) => {
+    expect(reads(text)).toEqual([refused(".env.local", name)]);
+  });
+
+  it.each([
+    ["a comment", "# SUPABASE_PROJECT_ID=made-up\n"],
+    ["a name that only holds SUPABASE_", "NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:58321\n"],
+  ])("passes %s", (_, text) => {
+    expect(reads(text)).toEqual([]);
   });
 });
 
 describe("the CLI's environment", () => {
-  it("leaves out every SUPABASE_* variable and NODE_ENV, and keeps the rest", () => {
-    const env = { ...ENV, SUPABASE_DB_PORT: "54322", SUPABASE_WORKDIR: "/elsewhere", supabase_stack: "tuckaway", NODE_ENV: "test", DOCKER_HOST: "unix:///made-up.sock" };
+  it("leaves out every SUPABASE_* variable, NODE_ENV and BUN_ENV, and keeps the rest", () => {
+    const env = {
+      ...ENV,
+      SUPABASE_DB_PORT: "54322",
+      SUPABASE_WORKDIR: "/elsewhere",
+      supabase_stack: "tuckaway",
+      NODE_ENV: "test",
+      BUN_ENV: "production",
+      DOCKER_HOST: "unix:///made-up.sock",
+    };
     expect(cliEnvironment(env)).toEqual({
       env: { ...ENV, DOCKER_HOST: "unix:///made-up.sock" },
-      removed: ["NODE_ENV", "SUPABASE_DB_PORT", "SUPABASE_WORKDIR", "supabase_stack"],
+      removed: ["BUN_ENV", "NODE_ENV", "SUPABASE_DB_PORT", "SUPABASE_WORKDIR", "supabase_stack"],
     });
   });
 });
@@ -353,8 +444,8 @@ describe("pnpm backup:drill", () => {
   });
 
   describe("start", () => {
-    it("runs the repository's CLI from this checkout with `start` only, and no SUPABASE_* variable or NODE_ENV", () => {
-      const env = { ...ENV, SUPABASE_DB_PORT: "made-up-port", SUPABASE_PROJECT_ID: "made-up-id", SUPABASE_WORKDIR: "/made-up", NODE_ENV: "test" };
+    it("runs the repository's CLI from this checkout with `start` only, and no SUPABASE_* variable, NODE_ENV or BUN_ENV", () => {
+      const env = { ...ENV, SUPABASE_DB_PORT: "made-up-port", SUPABASE_PROJECT_ID: "made-up-id", SUPABASE_WORKDIR: "/made-up", NODE_ENV: "test", BUN_ENV: "made-up-bun" };
 
       const run = drill(["start"], { env });
 
@@ -365,7 +456,7 @@ describe("pnpm backup:drill", () => {
       expect(cli.command).toBe(path.join(ROOT, "node_modules", ".bin", "supabase"));
       expect(cli.args).toEqual(["start"]);
       expect(cli.options).toMatchObject({ cwd: ROOT, env: ENV, stdio: "inherit" });
-      expect(run.out).toContain("Left out of the CLI's environment: NODE_ENV, SUPABASE_DB_PORT, SUPABASE_PROJECT_ID, SUPABASE_WORKDIR.");
+      expect(run.out).toContain("Left out of the CLI's environment: BUN_ENV, NODE_ENV, SUPABASE_DB_PORT, SUPABASE_PROJECT_ID, SUPABASE_WORKDIR.");
       expect(run.out).not.toContain("made-up");
     });
 

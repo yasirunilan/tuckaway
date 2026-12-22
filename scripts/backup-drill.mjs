@@ -16,13 +16,14 @@
 // nothing, while it names the shared stack's id, as the CLI and Docker take
 // it, or one of its two ports. Then it runs the repository's own CLI from
 // this checkout, with the subcommand's own arguments only, and with no
-// SUPABASE_* variable and no NODE_ENV. CLI 3.7.0 takes each setting of the
-// file from a SUPABASE_* variable too (SUPABASE_DB_PORT, SUPABASE_PROJECT_ID),
-// SUPABASE_WORKDIR points it at another file, and SUPABASE_STACK at another
-// stack: a port given that way took a reset to the shared stack on
-// 10 December. The CLI also reads those variables from the checkout's .env
-// files, as the Bun it is built with does, by NODE_ENV, so a subcommand also
-// stops while one of those files sets one.
+// SUPABASE_* variable, no NODE_ENV and no BUN_ENV. CLI 3.7.0 takes each
+// setting of the file from a SUPABASE_* variable too (SUPABASE_DB_PORT,
+// SUPABASE_PROJECT_ID), SUPABASE_WORKDIR points it at another file, and
+// SUPABASE_STACK at another stack: a port given that way took a reset to the
+// shared stack on 10 December. The CLI also reads those variables from .env
+// files, and the Bun it is built with picks more of them by NODE_ENV or
+// BUN_ENV, so a subcommand also stops while any .env file in the checkout's
+// folder or in supabase/, other than the committed .env.example, sets one.
 //
 //   check  the checks alone; prints the drill's project id and ports
 //   start  refuses while anything of an earlier drill is left, then starts
@@ -38,7 +39,7 @@
 // Node's standard library only.
 
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -59,14 +60,40 @@ export const ROOT = fileURLToPath(new URL("..", import.meta.url));
 export const CLI = path.join(ROOT, "node_modules", ".bin", "supabase");
 
 /**
- * The .env files, relative to the checkout, that can hand the CLI a variable:
- * the CLI reads these four names in `supabase/` and in the checkout when
- * SUPABASE_ENV is unset (`v3` in its bundle), and the Bun it is built with
- * reads some of them in the folder it runs in when NODE_ENV is unset.
+ * The .env files, relative to the checkout, that could hand the CLI a
+ * variable: every file whose name starts with `.env`, in the checkout's
+ * folder and in `supabase/`, a symbolic link to one too, other than the
+ * committed `.env.example`, which the CLI never reads. CLI 3.7.0 reads four
+ * of these names in each folder (`v3` in its bundle), the Bun it is built with
+ * picks more by NODE_ENV or BUN_ENV, and a later CLI may read others. Sorted,
+ * so that a message names them in the same order every time.
+ * @param {string} [root] the checkout
+ * @param {(folder: string) => string[]} [list] a folder's names, in any order
+ * @returns {string[]}
  */
-export const ENV_FILES = Object.freeze(
-  ["supabase/", ""].flatMap((folder) => [".env.development.local", ".env.local", ".env.development", ".env"].map((name) => `${folder}${name}`)),
-);
+export function listEnvFiles(root = ROOT, list = (folder) => readdirSync(folder)) {
+  const files = [];
+  for (const folder of ["", "supabase"]) {
+    let names;
+    try {
+      names = list(path.join(root, folder));
+    } catch {
+      continue;
+    }
+    for (const name of names) {
+      const file = folder === "" ? name : `${folder}/${name}`;
+      if (!name.startsWith(".env") || file === ".env.example") continue;
+      try {
+        // Through a symbolic link, as the CLI reads it. A folder, or a link
+        // that leads nowhere, is nothing the CLI can read.
+        if (statSync(path.join(root, file)).isFile()) files.push(file);
+      } catch {
+        continue;
+      }
+    }
+  }
+  return files.sort();
+}
 
 const STOPS = "The drill stops here: nothing was run.";
 const USAGE = "Usage: pnpm backup:drill <check|start|reset|stop> (README, health check 42)";
@@ -100,11 +127,12 @@ export function readStackConfig() {
 /**
  * A file of this checkout, or null when it has none.
  * @param {string} file relative to the checkout
+ * @param {string} [root] the checkout
  * @returns {string | null}
  */
-export function readCheckoutFile(file) {
+export function readCheckoutFile(file, root = ROOT) {
   try {
-    return readFileSync(path.join(ROOT, file), "utf8");
+    return readFileSync(path.join(root, file), "utf8");
   } catch {
     return null;
   }
@@ -191,25 +219,32 @@ export function stackCheck(config) {
 }
 
 /**
- * The checkout's .env files that set a SUPABASE_* variable, which the CLI
- * would take in place of the file's setting: one line per file.
+ * The .env files that set a SUPABASE_* variable, which the CLI would take in
+ * place of the file's setting: one line per file, naming the variables and
+ * never their values.
+ * @param {string[]} files relative to the checkout
  * @param {(file: string) => string | null} read
  * @returns {string[]}
  */
-export function envFileProblems(read) {
+export function envFileProblems(files, read) {
   const problems = [];
-  for (const file of ENV_FILES) {
-    const text = read(file);
-    if (text === null) continue;
+  for (const file of files) {
+    const content = read(file);
+    if (content === null) continue;
+    // A byte-order mark would hide a name on the first line.
+    const text = content.charCodeAt(0) === 0xfeff ? content.slice(1) : content;
     const names = [...new Set(Array.from(text.matchAll(/^[ \t]*(?:export[ \t]+)?["']?(supabase_[A-Za-z0-9_]*)/gim), (match) => match[1]))];
     if (names.length > 0) problems.push(`${file} sets ${names.join(", ")}, which the CLI would take in place of supabase/config.toml's settings.`);
   }
   return problems;
 }
 
+/** The variables by which the Bun the CLI is built with picks more .env files. */
+const ENV_PICKERS = new Set(["NODE_ENV", "BUN_ENV"]);
+
 /**
- * The CLI's environment: `env` without any SUPABASE_* variable or NODE_ENV,
- * and the names left out.
+ * The CLI's environment: `env` without any SUPABASE_* variable, NODE_ENV or
+ * BUN_ENV, and the names left out.
  * @param {Env} env
  * @returns {{ env: Record<string, string>, removed: string[] }}
  */
@@ -218,7 +253,7 @@ export function cliEnvironment(env) {
   const kept = {};
   const removed = [];
   for (const [name, value] of Object.entries(env)) {
-    if (/^supabase_/i.test(name) || name === "NODE_ENV") removed.push(name);
+    if (/^supabase_/i.test(name) || ENV_PICKERS.has(name)) removed.push(name);
     else if (value !== undefined) kept[name] = value;
   }
   return { env: kept, removed: removed.sort() };
@@ -337,8 +372,8 @@ export function localTargetProblem({ db, api, local, config }) {
 
 /**
  * Runs the repository's CLI from this checkout with `args` only, without any
- * SUPABASE_* variable or NODE_ENV, its output shown as it comes. Returns
- * null when it succeeded, or why not.
+ * SUPABASE_* variable, NODE_ENV or BUN_ENV, its output shown as it comes.
+ * Returns null when it succeeded, or why not.
  * @param {string[]} args
  * @param {{ env: Env, run: Run, log: (line: string) => void }} options
  * @returns {string | null}
@@ -354,12 +389,12 @@ function runCli(args, { env, run, log }) {
 
 /**
  * @param {string[]} [argv]
- * @param {{ config?: () => string | null, envFile?: (file: string) => string | null, env?: Env, run?: Run, log?: (line: string) => void, error?: (line: string) => void }} [options]
+ * @param {{ config?: () => string | null, envFiles?: () => string[], envFile?: (file: string) => string | null, env?: Env, run?: Run, log?: (line: string) => void, error?: (line: string) => void }} [options]
  * @returns {number}
  */
 export function main(
   argv = process.argv.slice(2),
-  { config = readStackConfig, envFile = readCheckoutFile, env = process.env, run = runCommand, log = console.log, error = console.error } = {},
+  { config = readStackConfig, envFiles = listEnvFiles, envFile = readCheckoutFile, env = process.env, run = runCommand, log = console.log, error = console.error } = {},
 ) {
   const [step, ...extra] = argv;
   if (!["check", "start", "reset", "stop"].includes(step) || extra.length > 0) {
@@ -372,7 +407,7 @@ export function main(
     return 1;
   }
   const stack = stackCheck(text);
-  const problems = [...stack.problems, ...envFileProblems(envFile)];
+  const problems = [...stack.problems, ...envFileProblems(envFiles(), envFile)];
   if (problems.length > 0) {
     error(["This checkout's local stack isn't one of its own (README, health check 42):", ...problems.map((problem) => `  ${problem}`), STOPS].join("\n"));
     return 1;
