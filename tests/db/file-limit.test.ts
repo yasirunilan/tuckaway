@@ -550,6 +550,89 @@ describe("a write into another account's folder (USE-217)", () => {
     expect(await rowExists(`${b.id}/${x}.jpg`)).toBe(false);
     expect(await used(b)).toBe(max - 40);
   });
+
+  // The folder policy refuses such a write without it taking that folder's
+  // lock. With the owner's lock held elsewhere, the write is answered at once;
+  // the owner's own write, held the same way, waits, so the lock is taken.
+  it("by A's session and by a caller who isn't signed in, is answered without waiting on B's lock, while A's own write waits for A's", async () => {
+    /** Holds `owner`'s file-limit lock in a transaction of its own until the returned function is called. */
+    const holdLock = async (owner: string) => {
+      let release!: () => void;
+      let ready!: () => void;
+      const released = new Promise<void>((resolve) => (release = resolve));
+      const held = new Promise<void>((resolve) => (ready = resolve));
+      const done = sql.begin(async (tx) => {
+        await tx`select pg_catalog.pg_advisory_xact_lock(private.file_limit_lock_key(${owner}::uuid))`;
+        ready();
+        await released;
+      });
+      await held;
+      return async () => {
+        release();
+        await done;
+      };
+    };
+    /** `{ done: true, value }` if `work` settles within `ms`, else `{ done: false }`; the work goes on either way. */
+    const within = <T,>(work: Promise<T>, ms: number) =>
+      Promise.race([work.then((value) => ({ done: true as const, value })), new Promise<{ done: false }>((resolve) => setTimeout(() => resolve({ done: false }), ms))]);
+
+    const id = randomUUID();
+    const names = [`${b.id}/${id}.jpg`, `${b.id}/${id}.png`];
+    const freeB = await holdLock(b.id);
+    const answers = [];
+    try {
+      for (const [index, [, bearer]] of writers.entries()) answers.push(await within(writeAs(await bearer(), names[index], 100, "plain"), 4000));
+    } finally {
+      // Always released, so a failure never leaves storage waiting.
+      await freeB();
+    }
+    for (const answer of answers) expect(answer.done && statusInBody(answer.value.body) === "403").toBe(true);
+    expect(await storedOf(names)).toEqual([]);
+
+    const freeA = await holdLock(a.id);
+    const own = directUpload(a, 100, `${a.id}/${id}.png`);
+    let ownEarly;
+    try {
+      ownEarly = await within(own, 2000);
+    } finally {
+      await freeA();
+    }
+    expect(ownEarly.done).toBe(false);
+    const ownLater = await within(own, 10_000);
+    expect(ownLater.done && ownLater.value.error).toBeNull();
+    expect(await rowExists(`${a.id}/${id}.png`)).toBe(true);
+  }, 60_000);
+
+  // Storage writes a file's last row under a role of its own, so no upload
+  // through storage shows what the trigger does with a signed-in person's
+  // write into their own folder. A row written straight in, as that role and
+  // with the session's own claims, does.
+  it("a sized row a session writes straight into its own folder, as its role and with its claims, is still held to the one-file rule and to the 25 MB", async () => {
+    const token = (await a.client.auth.getSession()).data.session!.access_token;
+    const claims = Buffer.from(token.split(".")[1], "base64url").toString();
+    const insert = (name: string, size: number) => {
+      // Removed after the test, should the row be kept.
+      ballast.push(name);
+      return sql.begin(async (tx) => {
+        await tx`select set_config('request.jwt.claims', ${claims}, true)`;
+        await tx`set local role authenticated`;
+        const [who] = await tx`select current_setting('role') as role, auth.uid()::text as uid`;
+        expect({ ...who }).toEqual({ role: "authenticated", uid: a.id });
+        await tx`insert into storage.objects (bucket_id, name, metadata) values ('items', ${name}, ${tx.json({ size, mimetype: SEALED_LABEL })})`;
+      });
+    };
+    // The same way into B's folder meets the folder policy, so the claims and the role are the ones it reads.
+    await expect(insert(`${b.id}/${randomUUID()}.png`, 100)).rejects.toMatchObject({ code: "42501" });
+    const x = randomUUID();
+    await insert(`${a.id}/${x}.png`, 100);
+    expect(await rowExists(`${a.id}/${x}.png`)).toBe(true);
+    await expect(insert(`${a.id}/${x}.jpg`, 100)).rejects.toMatchObject({ code: "23505" });
+    await standAt(a, max - 50);
+    await expect(insert(`${a.id}/${randomUUID()}.png`, 100)).rejects.toMatchObject({ code: "TS001" });
+    await insert(`${a.id}/${randomUUID()}.png`, 10);
+    expect(await rowExists(`${a.id}/${x}.jpg`)).toBe(false);
+    expect(await used(a)).toBe(max - 40);
+  });
 });
 
 describe("what counts", () => {
