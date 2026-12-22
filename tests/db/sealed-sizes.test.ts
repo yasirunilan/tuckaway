@@ -9,6 +9,7 @@ import { ITEMS_PAGE_BYTES, ITEMS_PAGE_ROWS } from "@/lib/export/limits";
 import { EXPORT_COLUMNS } from "@/lib/export/record";
 import { BACKEND_TIMEOUT_MS } from "@/lib/items/list";
 
+import { watchingLimit } from "../limit-cuts";
 import { madeUpAccountKey, scrambleVector, sealContent, sealTags, wrapAccountKey, type TestAccountKey } from "../sealed";
 import { cookieHeader, signIn, withJar, type SessionUser } from "./app-session";
 import { admin, createAccount, deleteAccount, type TestUser } from "./helpers";
@@ -133,37 +134,9 @@ async function readRawRows(user: Account): Promise<{ ms: number; reply: string }
   return { ms, reply };
 }
 
+// Every Data API call on the export page's path (the request count, the
+// account's key and the rows) carries the app's 5-second limit.
 const DATA_API = new URL("/rest/v1/", local.url);
-
-/**
- * Runs `work` with the Data API calls it makes watched, and gives the ones
- * that the app's own limit on a database call cut short, as "GET
- * /rest/v1/items" (USE-244). Every Data API call on the export page's path
- * (the request count, the account's key and the rows) carries a 5-second
- * `AbortSignal.timeout`, and a call it ends rejects with a TimeoutError. Only
- * the method and path are kept: the query names the account.
- */
-async function watchingLimit<T>(work: () => Promise<T>): Promise<{ value: T; cut: string[] }> {
-  const real = globalThis.fetch;
-  const cut: string[] = [];
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    try {
-      return await real(input, init);
-    } catch (error) {
-      const url = new URL(input instanceof Request ? input.url : String(input));
-      const timedOut = (error as { name?: unknown } | null)?.name === "TimeoutError";
-      if (timedOut && url.origin === DATA_API.origin && url.pathname.startsWith(DATA_API.pathname)) {
-        cut.push(`${init?.method ?? (input instanceof Request ? input.method : "GET")} ${url.pathname}`);
-      }
-      throw error;
-    }
-  }) as typeof fetch;
-  try {
-    return { value: await work(), cut };
-  } finally {
-    globalThis.fetch = real;
-  }
-}
 
 /** The `error` of a JSON reply, or null. */
 function errorOf(reply: string): unknown {
@@ -182,7 +155,7 @@ function errorOf(reply: string): unknown {
  */
 async function readFirstPage(user: Account, asOf: string): Promise<{ ms: number; reply: string } | { ms: number; cut: string[] }> {
   const started = performance.now();
-  const { value: response, cut } = await watchingLimit(() => send(user, "GET", `/api/export/items?asOf=${encodeURIComponent(asOf)}`, exportItemsRoute));
+  const { value: response, cut } = await watchingLimit(DATA_API, () => send(user, "GET", `/api/export/items?asOf=${encodeURIComponent(asOf)}`, exportItemsRoute));
   const reply = await response.text();
   const ms = performance.now() - started;
   if (cut.length > 0 && response.status === 500 && errorOf(reply) === "server_error") return { ms, cut };
@@ -332,8 +305,10 @@ describe("the largest reads of sealed content (USE-136)", () => {
   );
 
   // USE-244: on a busy machine the app's own limit can run out on one read
-  // of a good page. Here a lock makes one read wait, without loading the
-  // machine: the test names that read and goes on to the page's checks.
+  // of a good page. Here a lock makes the first read wait, without loading
+  // the machine: the test names that read and goes on to the page's checks.
+  // The other three reads are free, as in the test above, so a busy machine
+  // that cuts one of them short as well still leaves the checks a read.
   it(
     "goes on past a read of the page that the app's 5-second limit on a database call cuts short, and names it",
     async () => {
@@ -342,13 +317,14 @@ describe("the largest reads of sealed content (USE-136)", () => {
         lines.push(line);
         process.stdout.write(line);
       };
-      const ranOut = await measureExportPage({ rounds: 2, hold: 1, write });
-      expect(ranOut).toEqual([{ read: 1, of: 2, ms: expect.any(Number), cut: ["GET /rest/v1/items"] }]);
+      const ranOut = await measureExportPage({ rounds: 4, hold: 1, write });
+      const held = ranOut.find((named) => named.read === 1);
+      expect(held).toEqual({ read: 1, of: 4, ms: expect.any(Number), cut: ["GET /rest/v1/items"] });
       // The limit ran out: the read was not given up on any sooner.
-      expect(ranOut[0].ms).toBeGreaterThanOrEqual(BACKEND_TIMEOUT_MS);
+      expect(held?.ms).toBeGreaterThanOrEqual(BACKEND_TIMEOUT_MS);
       const written = lines.map((line) => JSON.parse(line));
-      expect(written).toContainEqual({ measured: "export items page", ranIntoLimit: ranOut[0] });
-      expect(written).toContainEqual(expect.objectContaining({ measured: "export items page", rows: ROWS, ranIntoLimit: [1] }));
+      expect(written).toContainEqual({ measured: "export items page", ranIntoLimit: held });
+      expect(written).toContainEqual(expect.objectContaining({ measured: "export items page", rows: ROWS, ranIntoLimit: expect.arrayContaining([1]) }));
     },
     120_000,
   );
