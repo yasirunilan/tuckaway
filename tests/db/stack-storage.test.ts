@@ -9,10 +9,13 @@ import { admin, anon, createAccount, deleteAccount, PNG, signInWithCode } from "
 // Test runs that share a stack must not fail each other's uploads through the
 // local Storage service (USE-68). It keeps files in folders, and after a
 // delete it removes each folder above the file that it finds empty, up to its
-// root, recursively: when the last object of the bucket went, the bucket's
-// folder went too, with any folder that another request had just made in it.
-// The global setup keeps one object at the top of the bucket, so that its
-// folder is never empty (tests/db/global-setup.ts).
+// root. Its version of 7 December did so recursively: when the last object of
+// the bucket went, the bucket's folder went too, with any folder that another
+// request had just made in it. The global setup keeps one object at the top
+// of the bucket, so that its folder is never empty (tests/db/global-setup.ts).
+// The version in Supabase CLI 3.7.0 no longer loses an upload this way
+// (USE-244), so the race test below and the kept object now guard against a
+// version that brings the old removal back.
 
 const bucket = admin.storage.from("items");
 
@@ -42,13 +45,15 @@ describe("the object every test run keeps in the items bucket", () => {
   });
 });
 
-// Without the kept object about 1 upload in 330 failed with "No such file or
-// directory". So the writers make enough rounds to catch that every time:
-// 3,000 miss it about once in 9,000 runs, where the 750 to 1,000 that a quiet
-// stack made in the 3 seconds this test once took miss it once in 10 to 20.
-// A quiet stack makes them in about 10 seconds. A busy machine makes fewer
-// rounds a second, and stops at the time limit instead: that only ends the
-// run, so however few rounds fit, a good head passes (USE-244).
+// Without the kept object, the Storage service of 7 December failed about 1
+// upload in 330 with "No such file or directory". So the writers make enough
+// rounds to catch that rate every time: 3,000 miss it about once in 9,000
+// runs, where the 750 to 1,000 that a quiet stack made in the 3 seconds this
+// test once took miss it once in 10 to 20. The service in Supabase CLI 3.7.0
+// failed none in 48,000 rounds without the kept object (USE-244). A quiet
+// stack makes the 3,000 rounds in about 10 seconds. A busy machine makes
+// fewer rounds a second, and stops at the time limit instead: that only ends
+// the run, so however few rounds fit, a good head passes (USE-244).
 const RACE_ROUNDS = 3000;
 const RACE_SECONDS = 30;
 
