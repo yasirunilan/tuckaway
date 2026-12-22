@@ -263,6 +263,31 @@ describe("a row whose save failed", () => {
     expect(within(row).getByRole("button", { name: "Discard" })).toBeTruthy();
   });
 
+  // Done when, line 6. The server lets exactly the room through when saves
+  // meet at the limit (tests/db/item-limits.test.ts, "saves sent at the same
+  // moment"); this is what home shows of it.
+  it("at one item below the library's limit, two saves sent back to back: one Saved, and one Not saved with the limit's words", async () => {
+    const user = userEvent.setup();
+    const network = server();
+    home();
+    await add(user, "a made-up first note");
+    // The sheet closed at the first press, so the second goes before the first is answered.
+    await add(user, "a made-up second note");
+    expect(network.sent).toHaveLength(2);
+    expect(network.sent.map((sent) => sent.body.note)).toEqual(["a made-up first note", "a made-up second note"]);
+
+    await network.answer(SAVED());
+    await network.answer(Response.json({ error: "item_limit", limit: 500, used: 500 }, { status: 429 }));
+    const first = rowOf("a made-up first note");
+    expect(within(first).getByText("Saved")).toBeTruthy();
+    expect(within(first).getByRole("link")).toBeTruthy();
+    const second = rowOf("a made-up second note");
+    expect(within(second).getByText("Not saved")).toBeTruthy();
+    expect(within(second).getByText("Your library has reached its limit of 500 items. Delete items you don't need to make room.")).toBeTruthy();
+    expect(within(second).queryByRole("link")).toBeNull();
+    expect(rowTitles()).toEqual(["a made-up second note", "a made-up first note", "Item 2", "Item 1"]);
+  });
+
   it("never opens the sheet by itself", async () => {
     const user = userEvent.setup();
     const network = server();
