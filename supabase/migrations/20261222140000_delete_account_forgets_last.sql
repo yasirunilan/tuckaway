@@ -216,7 +216,8 @@ revoke all on function private.delete_account_now(uuid) from public, anon, authe
 --     again; by then the session is gone.
 --   * The deletion's cascade holds the session or the token already. Step 2
 --     skips them, and the service tries again until the deletion commits,
---     then answers refresh_token_not_found. This never runs.
+--     then answers as step 1 does, or 409 if 5 s pass first. This never
+--     runs.
 --
 -- Why `nowait`: Postgres locks the token's row before it runs a
 -- before-update trigger for it, and the renewal holds its session already,
@@ -244,7 +245,8 @@ revoke all on function private.delete_account_now(uuid) from public, anon, authe
 --
 -- This rests on v2.199.0's order: a service that updated the account before
 -- the old token would bring the cycle back. tests/db/delete-account.test.ts
--- races the real service's renewal against a deletion, so a local version
+-- races the real service's renewal against a deletion and counts the
+-- database's deadlocks, whichever side Postgres aborts, so a local version
 -- with another order fails there.
 -- ---------------------------------------------------------------------------
 create function private.refresh_takes_account_first()
