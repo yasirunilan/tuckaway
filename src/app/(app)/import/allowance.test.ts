@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { BudgetStatus } from "@/lib/budget/status";
 import type { DataBudget } from "@/lib/limits/data-budget";
 
+import { SaveProvider } from "../save-provider";
 import { pauseSaid, Reading } from "./batch-view";
 import { ImportScreen } from "./import-screen";
 import { allowanceHold, StartNoteLine } from "./parts";
@@ -49,7 +50,7 @@ describe("which pause the import shows", () => {
 
 describe("the import start page's note about earlier imports", () => {
   const draw = (budget: BudgetStatus | null, dataBudget: DataBudget | null) =>
-    renderToStaticMarkup(createElement(ImportScreen, { owner: ALICE, skipAiByDefault: false, backlogWaiting: 292, budget, dataBudget, serverNow: NOW }));
+    renderToStaticMarkup(createElement(SaveProvider, null, createElement(ImportScreen, { owner: ALICE, skipAiByDefault: false, backlogWaiting: 292, budget, dataBudget, serverNow: NOW })));
 
   it("says reading them is paused, without the time in the server's render, with the pause-circle in place of the spinner", () => {
     const html = draw(user, reached);

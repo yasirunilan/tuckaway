@@ -9,6 +9,8 @@ import { entryFor, newBatch, type Batch } from "@/lib/import/state";
 import type { SaveResult } from "@/lib/save/client";
 import type { PreparedImage } from "@/lib/save/prepare";
 
+import { SaveProvider } from "../save-provider";
+import { WhenCurrent } from "../top-bar-actions";
 import { BatchView, type GoneWhy } from "./batch-view";
 
 // A running import on a page that is left and shown again (USE-149). The
@@ -83,7 +85,14 @@ function pressed(): UploadGate {
 }
 
 type Kept = { started?: ReturnType<typeof begun>; onGone?: (why: GoneWhy) => void; header?: boolean };
-const view = ({ started = three, onGone = () => {} }: Kept) => createElement(BatchView, { owner: OWNER, started, gate, onImportMore() {}, onOver() {}, onGone, budget: null, serverNow: NOW });
+// With a mark that shows while the tab is current, as the top bar's actions do.
+const view = ({ started = three, onGone = () => {} }: Kept) =>
+  createElement(
+    SaveProvider,
+    null,
+    createElement(WhenCurrent, null, createElement("span", { id: "tab-current" })),
+    createElement(BatchView, { owner: OWNER, started, gate, onImportMore() {}, onOver() {}, onGone, budget: null, serverNow: NOW }),
+  );
 /** The page as the router keeps it, with the app's header, whose links ask before leaving an import. */
 const kept = (mode: "visible" | "hidden", options: Kept = {}) =>
   createElement(Activity, { mode } as ActivityProps, options.header ? createElement("header", null, createElement("a", { href: "/" }, "Tuckaway")) : null, view(options));
@@ -674,9 +683,12 @@ describe("a kept import, shown again", () => {
     work.prepare = async () => ready;
     const shown = render(kept("visible", { onGone: gone }));
     await settle();
+    expect(document.getElementById("tab-current")).not.toBeNull();
     await act(async () => work.saves[0]({ outcome: "account_changed" }));
     await settle();
     expect(heading()).toBe("Import stopped");
+    // The whole tab is out of date (USE-172), so home brings back what isn't saved before any reload.
+    expect(document.getElementById("tab-current")).toBeNull();
     shown.rerender(kept("hidden", { onGone: gone }));
     await settle();
     // The other account's page cleared this account's record meanwhile.

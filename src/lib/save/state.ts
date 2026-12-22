@@ -427,6 +427,18 @@ export function isLastSheet(state: SaveState): boolean {
   return true;
 }
 
+/**
+ * Whether something added in this visit could still be lost unseen: a save
+ * on its way, a row that isn't saved, or a draft that came back to copy
+ * first and waits its turn, or is in the sheet, which only home shows.
+ * While one is, a "Reload" that another page offers because another account
+ * has signed in opens home instead, where each comes back in the sheet
+ * first (USE-172).
+ */
+export function holdsUnsaved(state: SaveState): boolean {
+  return state.attempts.size > 0 || state.waiting.length > 0 || (state.open && state.back);
+}
+
 /** The owner's "Don't analyze new items" for the sheet: null when it is not known for the account the page holds. */
 export function skipAiSetting(state: SaveState): boolean | null {
   if (!state.setting || (state.owner !== null && state.setting.owner !== state.owner)) return null;

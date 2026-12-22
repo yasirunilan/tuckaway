@@ -5,6 +5,7 @@ import { toListItem } from "@/lib/items/summary";
 import {
   addedFor,
   EMPTY_DRAFT,
+  holdsUnsaved,
   INITIAL_SAVE_STATE,
   isLastSheet,
   saveReducer,
@@ -576,6 +577,66 @@ describe("a sheet that came back to copy first saves in place", () => {
     const after = saveReducer(fresh, action);
     expect(after.open).toBe(false);
     expect(titles(after)[0]).toBe("new (saving)");
+  });
+});
+
+// A "Reload" offered on another page because another account signed in
+// opens home instead while something added there could be lost unseen
+// (USE-172, "Copy first"; docs/DESIGN.md, "No other "Reload" drops one
+// unseen").
+describe("whether something added in this visit could still be lost unseen", () => {
+  const claimed = () => run([{ type: "claim", owner: ALICE }]);
+
+  it("holds nothing at first, or once every row is saved", () => {
+    expect(holdsUnsaved(claimed())).toBe(false);
+    const one = sent("a made-up note", claimed());
+    expect(holdsUnsaved(saveReducer(one.state, saved(one.id)))).toBe(false);
+  });
+
+  it("holds a save on its way and a row that isn't saved, until it is saved or discarded", () => {
+    const one = sent("a made-up note", claimed());
+    expect(holdsUnsaved(one.state)).toBe(true);
+    const failedOnce = saveReducer(one.state, failed(one.id, "server"));
+    expect(holdsUnsaved(failedOnce)).toBe(true);
+    expect(holdsUnsaved(saveReducer(failedOnce, { type: "discard", id: one.id }))).toBe(false);
+    expect(holdsUnsaved(run([{ type: "retry", id: one.id }, saved(one.id)], failedOnce))).toBe(false);
+  });
+
+  it("holds what came back to copy first until each has been in the sheet, and a save still on its way", () => {
+    const one = sent("not saved", claimed());
+    const two = sent("on its way", saveReducer(one.state, failed(one.id, "server")));
+    // A press on another page finds another account: the sheet, which only home shows, holds the row that isn't saved.
+    const stale = saveReducer(two.state, { type: "account_changed" });
+    expect(stale).toMatchObject({ open: true, back: true, draft: one.draft, waiting: [] });
+    expect(holdsUnsaved(stale)).toBe(true);
+    // Seen and closed on home, it holds nothing more; the save on its way still does.
+    const closed = saveReducer(stale, { type: "close" });
+    expect(closed.open).toBe(false);
+    expect(holdsUnsaved(closed)).toBe(true);
+    // Saved: the page is out of date, so no row shows, and nothing is held.
+    expect(holdsUnsaved(saveReducer(closed, saved(two.id)))).toBe(false);
+    // Refused: it comes back in the sheet, and is held until it has been there.
+    const back = saveReducer(closed, failed(two.id, "server"));
+    expect(back).toMatchObject({ open: true, back: true, draft: two.draft });
+    expect(holdsUnsaved(back)).toBe(true);
+    expect(holdsUnsaved(saveReducer(back, { type: "close" }))).toBe(false);
+  });
+
+  it("holds a draft waiting its turn behind the sheet", () => {
+    const one = sent("older", claimed());
+    const two = sent("newer", saveReducer(one.state, failed(one.id, "server")));
+    const stale = run([failed(two.id, "server"), { type: "account_changed" }], two.state);
+    expect(stale.waiting).toHaveLength(1);
+    const closedOnce = saveReducer(stale, { type: "close" });
+    expect(closedOnce).toMatchObject({ open: true, back: true, waiting: [] });
+    expect(holdsUnsaved(closedOnce)).toBe(true);
+    expect(holdsUnsaved(saveReducer(closedOnce, { type: "close" }))).toBe(false);
+  });
+
+  it("doesn't hold a draft kept in a closed sheet that never came back: it was never sent", () => {
+    const kept = run([{ type: "open" }, { type: "close", draft: { ...EMPTY_DRAFT, text: "a made-up draft" } }], claimed());
+    expect(kept.draft.text).toBe("a made-up draft");
+    expect(holdsUnsaved(kept)).toBe(false);
   });
 });
 

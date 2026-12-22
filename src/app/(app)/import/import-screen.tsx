@@ -22,6 +22,8 @@ import { callServer } from "@/lib/tokens/call";
 
 import { usePauseClock } from "../budget-notice";
 import { useRegion } from "../live-region";
+import { ReloadOrHome } from "../reload-or-home";
+import { useSave } from "../save-provider";
 import { SignedOut } from "../settings/messages";
 import { BatchView, type GoneWhy, type Started } from "./batch-view";
 import { AnalyzeNote, BUTTON_WIDTH, BUTTONS, Confirm, Counts, ErrorLine, Heading, Note, Page, ProgressBar, START_NOTE_ID, StartNoteLine, StatusLine, type ImportNote } from "./parts";
@@ -189,6 +191,8 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
   // call, the React Compiler takes this component's press handlers for render.
   const hold = dataBudget?.reached && paused !== "off" && paused !== "credit" && Date.parse(dataBudget.resetsAt) > clock.now ? dataBudget : null;
   const router = useRouter();
+  // The shared state of saves made on home: another account puts the whole tab out of date (USE-172).
+  const { dispatch: tell } = useSave();
   const [view, setView] = useState<View>({ kind: "loading" });
   const [setting, setSetting] = useState<boolean | null>(skipAiByDefault);
   const [settingLoad, setSettingLoad] = useState<{ busy: boolean; error: CallError | null }>({ busy: false, error: null });
@@ -462,6 +466,7 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
     if (!created.ok) {
       if (created.error === "account_changed") {
         focusNext.current = "heading";
+        tell({ type: "account_changed" });
         setView({ kind: "account_changed" });
       }
       else setStartError(created.error);
@@ -526,6 +531,7 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
     }
     if (result.error === "account_changed") {
       focusNext.current = "heading";
+      tell({ type: "account_changed" });
       return setView({ kind: "account_changed" });
     }
     setSettingLoad({ busy: false, error: result.error === "signed_out" ? "signed_out" : "failed" });
@@ -584,9 +590,7 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
         </Heading>
         <p className="mt-3 text-body-sm text-muted">This tab is signed in to a different account now. Nothing more was uploaded. Reload to continue as that account.</p>
         <div className={BUTTONS}>
-          <Button variant="primary" onClick={() => window.location.reload()} className={BUTTON_WIDTH}>
-            Reload
-          </Button>
+          <ReloadOrHome variant="primary" className={BUTTON_WIDTH} />
         </div>
         <p role="alert" className="sr-only">
           Import stopped. This tab is signed in to a different account now.

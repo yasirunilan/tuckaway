@@ -7,8 +7,8 @@ import { resetOpened } from "@/lib/items/opened";
 import { toListItem, type ListItem } from "@/lib/items/summary";
 
 import { AddControl } from "./add-control";
-import { ItemList } from "./item-list";
-import { SaveProvider } from "./save-provider";
+import { ItemList, StaleNotice } from "./item-list";
+import { SaveProvider, useSave } from "./save-provider";
 
 // USE-172, N2 (docs/DESIGN.md, "Saving feels instant (USE-172)"): a save
 // whose row showed at the tap and then failed keeps its row, which says "Not
@@ -17,6 +17,9 @@ import { SaveProvider } from "./save-provider";
 // goes. How the row looks at 320px and 200% text is checked by hand.
 
 vi.mock("@/lib/save/warm", () => ({ warmSave: () => {} }));
+// A page's "Reload" may open home inside the app, through the router.
+const router = vi.hoisted(() => ({ push: (() => {}) as (href: string) => void }));
+vi.mock("next/navigation", () => ({ useRouter: () => router }));
 // Outside the App Router a Link has no router to talk to: a plain link, which
 // passes on its ref as next/link does.
 vi.mock("next/link", () => ({
@@ -335,6 +338,125 @@ describe("rows that aren't saved, when a save finds another account", () => {
     expect(alertWords()).toBe(WORDS);
     expect(within(dialog).getByRole("button", { name: "Reload" })).toBeTruthy();
     expect(network.sent).toHaveLength(2);
+  });
+});
+
+// No other "Reload" drops one unseen (docs/DESIGN.md, USE-172 section 6):
+// every "Reload" shown because another account signed in follows the
+// sheet's rule. Home's notice shows its "Reload" only once nothing can come
+// back; on any other page, "Reload" opens home inside the app while
+// something added there isn't saved, and reloads once nothing is.
+describe("a Reload offered because another account signed in", () => {
+  const ACCOUNT_CHANGED = () => Response.json({ error: "account_changed" }, { status: 409 });
+  const WORDS = "This tab is signed in to a different account now. Copy your text, then reload.";
+  const field = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Link or note" });
+  const alertWords = () => document.querySelector('dialog [role="alert"] p')?.textContent;
+  // The out-of-date notice, in place of the list or the page.
+  const notice = () => document.querySelector<HTMLElement>('main > section[role="alert"]')!;
+  const noticeReload = () => within(notice()).queryByRole("button", { name: "Reload" });
+
+  /** Another page of the app, such as an item's, where a press finds that another account has signed in. */
+  function OtherPage() {
+    const { state, dispatch } = useSave();
+    if (state.stale) return createElement(StaleNotice);
+    return createElement("button", { type: "button", onClick: () => dispatch({ type: "account_changed" }) }, "A press that finds another account");
+  }
+  /** The app with home shown, or another page: the shared state above them stays, as the layout keeps it. */
+  const app = (page: "home" | "other") =>
+    createElement(
+      SaveProvider,
+      null,
+      createElement(
+        "main",
+        null,
+        ...(page === "home"
+          ? [createElement(ItemList, { key: "list", owner: OWNER, initial: { items: [], nextCursor: null }, serverNow: NOW, importBacklog: null }), createElement(AddControl, { key: "add" })]
+          : [createElement(OtherPage, { key: "other" })]),
+      ),
+    );
+
+  it("on home, shows the notice without Reload while a save can come back, and Reload once none can, with nothing said", async () => {
+    const user = userEvent.setup();
+    const network = server();
+    home([]);
+    await add(user, "a made-up note still saving");
+    await add(user, "a made-up note that finds it");
+    await network.answerNewest(ACCOUNT_CHANGED());
+
+    const dialog = document.querySelector("dialog")!;
+    expect(field().value).toBe("a made-up note that finds it");
+    expect(noticeReload()).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    // Nothing waits, but the save still on its way could come back.
+    expect(dialog.open).toBe(false);
+    expect(notice().textContent).toContain("This tab is out of date");
+    expect(noticeReload()).toBeNull();
+
+    const before = said();
+    await network.answer(SAVED());
+    // Saved: it shows nowhere on a page out of date, and nothing can come back now.
+    expect(dialog.open).toBe(false);
+    expect(noticeReload()).toBeTruthy();
+    expect(said()).toBe(before);
+  });
+
+  it("on another page, opens home inside the app while a row isn't saved, where each comes back in the sheet first", async () => {
+    const user = userEvent.setup();
+    const network = server();
+    const push = vi.spyOn(router, "push");
+    const reload = vi.spyOn(window.location, "reload").mockImplementation(() => {});
+    const shown = render(app("home"));
+    await add(user, "a made-up note not saved");
+    await network.answer(SERVER());
+    await add(user, "a made-up note still saving");
+
+    // On another page, a press finds another account.
+    shown.rerender(app("other"));
+    await user.click(screen.getByRole("button", { name: "A press that finds another account" }));
+    expect(notice().textContent).toContain("This tab is out of date");
+    await user.click(within(notice()).getByRole("button", { name: "Reload" }));
+    expect(push).toHaveBeenCalledWith("/");
+    expect(reload).not.toHaveBeenCalled();
+
+    // Home: its notice, and the row that isn't saved back in the sheet.
+    shown.rerender(app("home"));
+    const dialog = document.querySelector("dialog")!;
+    expect(dialog.open).toBe(true);
+    expect(field().value).toBe("a made-up note not saved");
+    expect(alertWords()).toBe(WORDS);
+    expect(rowTitles()).toEqual([]);
+    // The save still on its way could come back after it: no Reload, in the sheet or under it.
+    expect(within(dialog).queryByRole("button", { name: "Reload" })).toBeNull();
+    expect(noticeReload()).toBeNull();
+
+    // It fails, and comes back next.
+    await network.answer(SERVER());
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(dialog.open).toBe(true);
+    expect(field().value).toBe("a made-up note still saving");
+    expect(within(dialog).getByRole("button", { name: "Reload" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(dialog.open).toBe(false);
+    expect(noticeReload()).toBeTruthy();
+    expect(reload).not.toHaveBeenCalled();
+    // Nothing was sent again.
+    expect(network.sent).toHaveLength(2);
+  });
+
+  it("on another page, reloads when nothing added is left unsaved", async () => {
+    const user = userEvent.setup();
+    const network = server();
+    const push = vi.spyOn(router, "push");
+    const reload = vi.spyOn(window.location, "reload").mockImplementation(() => {});
+    const shown = render(app("home"));
+    await add(user, "a made-up note");
+    await network.answer(SAVED());
+
+    shown.rerender(app("other"));
+    await user.click(screen.getByRole("button", { name: "A press that finds another account" }));
+    await user.click(within(notice()).getByRole("button", { name: "Reload" }));
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(push).not.toHaveBeenCalled();
   });
 });
 
