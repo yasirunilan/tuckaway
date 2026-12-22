@@ -1672,8 +1672,11 @@ describe("the sign-in log and Google sign-ins in progress, cleared after the acc
     // token and the account but no longer the session, when the deletion
     // committed between those reads: the library reports that
     // `session_not_found` as a missing session, with status 400 and no code.
-    expect(Object.keys(served).filter((key) => !/^(200|400:refresh_token_not_found|400:session_not_found|500:.*)$/.test(key))).toEqual([]);
-    expect(Object.keys(seen).filter((key) => !/^(session|error:400:refresh_token_not_found|error:400:none|error:500:.*)$/.test(key))).toEqual([]);
+    // One whose token or session the deletion's cascade held through the
+    // service's 5 s of retries gets 409 `conflict`, which needs a very loaded
+    // machine.
+    expect(Object.keys(served).filter((key) => !/^(200|400:refresh_token_not_found|400:session_not_found|409:conflict|500:.*)$/.test(key))).toEqual([]);
+    expect(Object.keys(seen).filter((key) => !/^(session|error:400:refresh_token_not_found|error:400:none|error:409:conflict|error:500:.*)$/.test(key))).toEqual([]);
     expect(seen["error:400:none"] ?? 0).toBe(served["400:session_not_found"] ?? 0);
   }, 120_000);
 
