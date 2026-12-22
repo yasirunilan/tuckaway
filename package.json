@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "typecheck": "next typegen && tsc --noEmit",
-    "test": "vitest run --project unit --project page",
+    "test": "vitest run --project unit --project page --project unit-utc-12 --project page-utc-12 --project unit-utc+14 --project page-utc+14",
     "test:db": "vitest run --project db",
     "test:built": "vitest run --project built",
     "test:live": "node --env-file-if-exists=.env.local node_modules/vitest/vitest.mjs run --project live",

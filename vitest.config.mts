@@ -1,6 +1,8 @@
 import { fileURLToPath } from "node:url";
 import { configDefaults, defineConfig } from "vitest/config";
 
+import { FAR_ZONES, farZoneTests, literalGlob } from "./tests/far-zones.mjs";
+
 const alias = {
   "@": fileURLToPath(new URL("./src", import.meta.url)),
   // `server-only` throws unless the bundler sets the "react-server" condition,
@@ -9,53 +11,62 @@ const alias = {
   "server-only": fileURLToPath(new URL("./node_modules/server-only/empty.js", import.meta.url)),
 };
 
+// scripts/: the rules that decide which CI checks a change runs.
+// android/: the example manifest of the Android app (USE-74).
+// tests/*.test.ts: checks of the test set-up itself that need no
+// stack. The folders below tests/ are not theirs: tests/db and
+// tests/built belong to the projects further down, and
+// tests/stack-runner-check is run only by tests/stack-runner.test.ts.
+// Setting `exclude` replaces vitest's own list, so that list is kept.
+const unit = {
+  name: "unit",
+  include: ["src/**/*.test.ts", "scripts/**/*.test.ts", "android/*.test.ts", "tests/*.test.ts"],
+  exclude: [...configDefaults.exclude, "src/**/*.page.test.ts"],
+  environment: "node",
+  // A made-up content main key (USE-134) for every file.
+  setupFiles: ["tests/next-globals.ts", "tests/content-key-setup.ts"],
+};
+
+// A simulated page: focus, presses, typing and live regions in one
+// component (USE-35). docs/ARCHITECTURE.md, "How behaviour is tested".
+const page = {
+  name: "page",
+  include: ["src/**/*.page.test.ts"],
+  environment: "happy-dom",
+  environmentOptions: {
+    happyDOM: {
+      url: "http://tuckaway.test/",
+      // Nothing in a test page runs, loads or navigates by itself.
+      // Components are mounted through React, which never inserts markup.
+      settings: {
+        disableJavaScriptEvaluation: true,
+        disableJavaScriptFileLoading: true,
+        disableCSSFileLoading: true,
+        disableIframePageLoading: true,
+        navigation: { disableMainFrameNavigation: true, disableChildFrameNavigation: true, disableChildPageNavigation: true },
+      },
+    },
+  },
+  setupFiles: ["tests/page-setup.ts"],
+};
+
+const root = fileURLToPath(new URL(".", import.meta.url));
+
 export default defineConfig({
   resolve: { alias },
   test: {
     projects: [
-      {
-        resolve: { alias },
-        // scripts/: the rules that decide which CI checks a change runs.
-        // android/: the example manifest of the Android app (USE-74).
-        // tests/*.test.ts: checks of the test set-up itself that need no
-        // stack. The folders below tests/ are not theirs: tests/db and
-        // tests/built belong to the projects further down, and
-        // tests/stack-runner-check is run only by tests/stack-runner.test.ts.
-        // Setting `exclude` replaces vitest's own list, so that list is kept.
-        test: {
-          name: "unit",
-          include: ["src/**/*.test.ts", "scripts/**/*.test.ts", "android/*.test.ts", "tests/*.test.ts"],
-          exclude: [...configDefaults.exclude, "src/**/*.page.test.ts"],
-          environment: "node",
-          // A made-up content main key (USE-134) for every file.
-          setupFiles: ["tests/next-globals.ts", "tests/content-key-setup.ts"],
-        },
-      },
-      {
-        resolve: { alias },
-        test: {
-          // A simulated page: focus, presses, typing and live regions in one
-          // component (USE-35). docs/ARCHITECTURE.md, "How behaviour is tested".
-          name: "page",
-          include: ["src/**/*.page.test.ts"],
-          environment: "happy-dom",
-          environmentOptions: {
-            happyDOM: {
-              url: "http://tuckaway.test/",
-              // Nothing in a test page runs, loads or navigates by itself.
-              // Components are mounted through React, which never inserts markup.
-              settings: {
-                disableJavaScriptEvaluation: true,
-                disableJavaScriptFileLoading: true,
-                disableCSSFileLoading: true,
-                disableIframePageLoading: true,
-                navigation: { disableMainFrameNavigation: true, disableChildFrameNavigation: true, disableChildPageNavigation: true },
-              },
-            },
-          },
-          setupFiles: ["tests/page-setup.ts"],
-        },
-      },
+      { resolve: { alias }, test: unit },
+      { resolve: { alias }, test: page },
+      // The unit and page tests that draw or check a date, again at UTC−12
+      // and at UTC+14, so that none passes only in the machine's own zone
+      // (USE-231). tests/far-zones.ts picks them, and `pnpm test` runs these.
+      ...FAR_ZONES.flatMap((zone) =>
+        [unit, page].map((project) => ({
+          resolve: { alias },
+          test: { ...project, name: `${project.name}-${zone.name}`, include: farZoneTests(root, project).map(literalGlob), env: { TZ: zone.timeZone } },
+        })),
+      ),
       {
         resolve: { alias },
         test: {
