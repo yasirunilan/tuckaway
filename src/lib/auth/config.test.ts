@@ -3,7 +3,7 @@ import { join, relative } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { CODE_LENGTH as SCRIPT_CODE_LENGTH, CODE_LIFETIME_S, CODE_MARKUP } from "../../../scripts/hosted-auth.mjs";
+import { CODE_LENGTH as SCRIPT_CODE_LENGTH, CODE_LIFETIME_S, CODE_MARKUP, CODE_STYLE, markupProblems } from "../../../scripts/hosted-auth.mjs";
 
 import { CODE_LENGTH, RESEND_WAIT_SECONDS } from "./sign-in-state";
 import { SIGN_UP_CODE_MESSAGE } from "./sign-up-state";
@@ -71,8 +71,10 @@ function withoutBareParagraphs(html: string): string {
 // The code's paragraph, exactly as designed (docs/DESIGN.md, "5. Sign-in
 // email"). Its style loads nothing and sets no colour, so the mail app's own
 // text colour works in light and dark. The code is printed digit by digit, in
-// the markup the hosted-settings script checks (USE-170, decision 147).
-const CODE_PARAGRAPH = `<p style="font-family: Menlo, Consolas, 'Courier New', monospace; font-size: 28px; line-height: 1.2; letter-spacing: 0.12em; word-break: break-all;">${CODE_MARKUP}</p>`;
+// the markup the hosted-settings script checks (USE-170, decision 147). The
+// style is the script's, the one attribute it lets an email hold (USE-171), so
+// the two checks agree.
+const CODE_PARAGRAPH = `<p style="${CODE_STYLE}">${CODE_MARKUP}</p>`;
 // The warning directly under the code, word for word as the owner approved
 // (USE-165). Its `<strong>` is the only markup a code email holds besides
 // bare paragraphs and the code's style, and only in this paragraph.
@@ -189,6 +191,36 @@ describe("sign-in settings in supabase/config.toml", () => {
       // the invisible character, which nobody reviewing the file could see.
       expect(html, name).not.toMatch(/\p{Cf}/u);
     }
+  });
+
+  // USE-171: what `pnpm hosted:auth` refuses, refused here first. No tag or
+  // attribute outside the set today's templates use, no tag left open, no
+  // character reference but the code's `&zwnj;`, and no text that looks like
+  // a web address or domain name, which a mail app may make a link.
+  it("holds every template to the hosted-settings script's markup checks", () => {
+    const directory = join(root, "supabase/templates");
+    const files = readdirSync(directory).filter((name) => name.endsWith(".html"));
+    expect(files).toHaveLength(10);
+    for (const name of files) expect(markupProblems(readFileSync(join(directory, name), "utf8")), name).toEqual([]);
+  });
+
+  it.each(["evil.example.com", "WWW.example.org"])("would refuse a template that names %s", (address) => {
+    expect(markupProblems(`${template("invite")}<p>Write to ${address} for help.</p>\n`)).toEqual([
+      "holds text that looks like a web address or domain name, which a mail app may make a link.",
+    ]);
+  });
+
+  // QA (PR #187): an address of numbers, bare or behind a scheme that markup
+  // splits, so the template never holds "http" for the check above to find.
+  it.each([
+    ["Go to ht&zwnj;tps://203.0.113.7/login to finish.", ['holds "http" in the text a mail app shows: no email may carry a link.', 'contains "://": no email may carry a link.']],
+    ["Go to ht<strong></strong>tps://203.0.113.7/login to finish.", ['holds "http" in the text a mail app shows: no email may carry a link.', 'contains "://": no email may carry a link.']],
+    ["Write to 203.0.113.7/help for help.", []],
+  ])("would refuse a template that says %s", (text, links) => {
+    expect(markupProblems(`${template("invite")}<p>${text}</p>\n`)).toEqual([
+      ...links,
+      "holds text that looks like a web address or domain name, which a mail app may make a link.",
+    ]);
   });
 
   // USE-31: a stranger's request for either email must put a working code in
