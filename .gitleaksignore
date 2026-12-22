@@ -2,8 +2,5 @@
 # by hand. One line each: <commit>:<file>:<rule>:<line>. Add a line only for
 # a value that was never a real secret; a real one is replaced, not ignored.
 
-# USE-47: a made-up age key in a test, removed by the commit that adds this file.
-720eaa6443799ffd26e65ec9721de6139c0f3a83:src/lib/worker/backup/config.test.ts:age-secret-key:75
-
 # USE-170, USE-165 (#151): the test's list of imported names, not a secret.
 47119dcf22e2cd4baf058da90d5593779a2446bd:scripts/hosted-auth.test.ts:generic-api-key:16

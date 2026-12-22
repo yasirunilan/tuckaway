@@ -6,6 +6,8 @@ import type { ExportPlan } from "@/lib/export/client";
 import type { ExportRun, ExportState } from "@/lib/export/run";
 import type { DataBudget } from "@/lib/limits/data-budget";
 
+import { defaultLocale } from "../../../../tests/default-locale";
+
 import { allowanceNeeded, Body, imagesHeld, PlanReady } from "./export-screen";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh() {}, push() {}, back() {}, replace() {} }) }));
@@ -14,6 +16,11 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh() {}, push() {},
 // "Image allowance (USE-166)", section 10): reached before starting (10a),
 // may not fit (10b), and reached part-way (10c). Every state the allowance
 // causes carries the pause-circle in `pending`, never `danger`.
+
+// Export draws all of this in the browser only: its plan and its parts
+// arrive after the page opens. The allowance's time is in the browser's own
+// clock style, which follows its language: these tests are a browser in en-GB.
+defaultLocale("en-GB");
 
 const NOW = Date.parse("2027-01-20T12:00:00Z");
 const RESETS = "2027-01-24T00:00:00.000Z";
