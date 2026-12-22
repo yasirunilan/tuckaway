@@ -594,11 +594,21 @@ describe("the README's upgrade note for USE-237", () => {
 
   it("checks for the marker the migration puts in delete_account_now, and for USE-168's, which it keeps", () => {
     const sql = readFileSync(path.join(root, "supabase", "migrations", migration), "utf8");
-    const body = sql.slice(sql.indexOf("as $$"), sql.lastIndexOf("$$;"));
+    // delete_account_now's body only: the trigger's function comes after it.
+    const start = sql.indexOf("as $$");
+    const body = sql.slice(start, sql.indexOf("$$;", start));
     expect(body).toContain("-- USE-237");
     expect(body).toContain("-- USE-168");
     expect(text).toContain("prosrc like '%USE-237%'");
     expect(text).toContain("prosrc like '%USE-168%'");
+  });
+
+  it("names the trigger the migration adds, checks that it took, and says to tell the team, not work round it, if the hosted project refuses it", () => {
+    const sql = readFileSync(path.join(root, "supabase", "migrations", migration), "utf8");
+    expect(sql).toContain("create trigger refresh_takes_account_first\n  before update of revoked on auth.refresh_tokens\n");
+    expect(text).toContain("`refresh_takes_account_first`");
+    expect(text).toContain("select count(*) from pg_trigger where tgrelid = 'auth.refresh_tokens'::regclass and tgname = 'refresh_takes_account_first' and tgenabled = 'O';");
+    expect(text).toContain("If the hosted project refuses the trigger, tell the team. Don't work round it.");
   });
 });
 

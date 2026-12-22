@@ -122,7 +122,10 @@
 -- Google sign-in's return for an account that exists, which writes the
 -- account's identity, then waits for auth.users, while (8)'s cascade waits
 -- for the identity (USE-243). The app's server function tries the deletion
--- once more after a deadlock.
+-- once more after a deadlock. A session's renewal takes the account's row
+-- first, without waiting (refresh_takes_account_first, in
+-- 20261222140000_delete_account_forgets_last.sql), so it meets no deletion
+-- in a cycle.
 --
 -- What the deletion cannot clear (threat 233): a sign-in service request
 -- that read the account before the deletion committed and writes only
