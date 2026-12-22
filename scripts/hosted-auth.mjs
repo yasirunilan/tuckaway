@@ -335,6 +335,14 @@ function shownText(html) {
   return shownPlain(html.replace(/<\/?strong>/g, "").replace(/<[^>]*>/g, " ").replaceAll(SEPARATOR, ""));
 }
 
+// A dot as a web address reads one: "." or the ideographic full stop "\u3002",
+// which UTS #46, and so a browser, makes a dot in a name (USE-268). The text
+// is NFKC by now, so the full-width "\uff0e" is "." and the half-width
+// "\uff61" is "\u3002".
+const DOT = "[.\u3002]";
+const NAME = new RegExp(`[\\p{L}\\p{N}\\p{M}]${DOT}\\p{L}`, "u");
+const NUMBERS = new RegExp(`\\p{N}+(?:${DOT}\\p{N}+){3}`, "u");
+
 /**
  * Whether text a mail app shows looks like a web address or domain name, which
  * the app may make a link: a dot between a letter, digit or mark and a
@@ -343,7 +351,7 @@ function shownText(html) {
  * @param {string} text
  */
 function addressIn(text) {
-  return /[\p{L}\p{N}\p{M}]\.\p{L}/u.test(text) || /\p{N}+(?:\.\p{N}+){3}/u.test(text);
+  return NAME.test(text) || NUMBERS.test(text);
 }
 
 /**
