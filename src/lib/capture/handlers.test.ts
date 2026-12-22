@@ -968,6 +968,14 @@ describe("logs and replies carry no content", () => {
     ]);
   });
 
+  it("keeps a file refused for its bytes out of the reply and the log, which names only the outcome (USE-131)", async () => {
+    const page = Buffer.from(`<!doctype html><title>${SENTINEL}</title><p>${SENTINEL}</p>`);
+    const response = await upload({ contentType: "image/png", id: ID }, { raw: new Uint8Array(page) });
+    expect(response.status).toBe(415);
+    expect(await response.text()).not.toContain(SENTINEL);
+    expect(lines.map((line) => JSON.parse(line))).toEqual([{ source: "capture", event: "upload_store", auth: "session", outcome: "unsupported_file_type", ms: 5 }]);
+  });
+
   it("answers a backend failure with a fixed 500 and logs no detail", async () => {
     backend.fail();
     const saved = await capture({ kind: "note", note: SENTINEL });
@@ -1440,6 +1448,64 @@ describe("the account's space for images (USE-101)", () => {
     backend.files.set(path, { size: 39, contentType: SEALED });
     backend.space.set(USER, { used: SPACE_MAX - 5, max: SPACE_MAX });
     await expectRefused(await upload({ contentType: "image/png", size: 10, id: ID }), 409, "upload_exists");
+  });
+
+  // USE-131, QA's finding: a retry sent while its first try was still being
+  // stored. The retry looked for the file just before the first try's file
+  // was stored, and that file then took the last of the space. The retry
+  // would add nothing, so it gets 409 upload_exists and the client confirms
+  // the item; the client takes storage_full as final.
+  describe("when another upload of the id stored its file after the look, and the space then has no room for a second copy (USE-131)", () => {
+    const copy = 10 + OVERHEAD;
+
+    beforeEach(() => {
+      // As storage stands once the other upload is stored: its file, and
+      // room left for 5 bytes.
+      backend.files.set(path, { size: copy, contentType: SEALED });
+      backend.space.set(USER, { used: SPACE_MAX - 5, max: SPACE_MAX });
+    });
+
+    /** The context, with the first look made before the other upload's file was stored. */
+    function lookedEarly(): CaptureContext {
+      const own = backend.context(USER);
+      let looks = 0;
+      return { ...own, fileInfo: async (at) => (looks++ === 0 ? null : own.fileInfo(at)) };
+    }
+
+    it("answers upload_exists, not storage_full, when the space read after the look counts that file", async () => {
+      deps = { ...deps, authenticate: async () => lookedEarly() };
+      await expectRefused(await upload({ contentType: "image/png", size: 10, id: ID }), 409, "upload_exists");
+      expect(backend.asked).not.toContain(`storeFile ${USER}`);
+      expect(JSON.parse(lines.at(-1)!)).toMatchObject({ event: "upload_store", outcome: "upload_exists" });
+    });
+
+    it("answers upload_exists, not storage_full, when storage refuses the bytes because that file took the room after the space was read", async () => {
+      let reads = 0;
+      deps = {
+        ...deps,
+        authenticate: async () => {
+          const early = lookedEarly();
+          return {
+            ...early,
+            // The first read, like the look, came before that file was stored.
+            fileSpace: async () => (reads++ === 0 ? { used: SPACE_MAX - 5 - copy, max: SPACE_MAX } : early.fileSpace()),
+            // Storage's trigger refuses the bytes, as storage holds that file now.
+            storeFile: async () => {
+              throw new CaptureBackendError("store");
+            },
+          };
+        },
+      };
+      await expectRefused(await upload({ contentType: "image/png", size: 10, id: ID }), 409, "upload_exists");
+      expect(reads).toBe(2);
+    });
+
+    it("still answers storage_full for another id, which has no file", async () => {
+      deps = { ...deps, authenticate: async () => lookedEarly() };
+      const response = await upload({ contentType: "image/png", size: 10, id: OTHER_ID });
+      expect(response.status).toBe(429);
+      expect(await response.json()).toMatchObject({ error: "storage_full", limitBytes: SPACE_MAX });
+    });
   });
 
   it("sends the image to storage when the space can't be read: storage's trigger decides", async () => {
