@@ -10,6 +10,7 @@ import { createWorkerLogger } from "@/lib/worker/log";
 import { runOrphanLane } from "@/lib/worker/orphans";
 import { createQueue } from "@/lib/worker/queue";
 
+import { linkGoogle, returnSteps, serviceRole, startGoogle, swapFindsAccount, WORKSPACE, type GoogleAccount } from "./google-return";
 import { admin, anon, blockedBy, createAccount, createUserWithData, deleteAccount, parkQueuedJobs, signInWithCode, waiterOf, type TestUser } from "./helpers";
 import { completeArgs, completeIn, SEALED_SHAPE, tokenSaveArgs } from "./queue-helpers";
 import { totp } from "./totp";
@@ -2800,4 +2801,138 @@ describe("removing an authenticator app during the deletion (USE-236, threat 92)
     expect(Object.keys(seen).filter((key) => key !== "removed" && !key.startsWith("error:"))).toEqual([]);
     expect(await settledDeadlocks()).toBe(before);
   }, 180_000);
+});
+
+// ---------------------------------------------------------------------------
+// USE-243 (threat 92, decision 213): a Google sign-in's return for an account
+// already linked updates the account's identity (api/external.go:411), then
+// the account's row (414, 417). A deletion took the account's row, then its
+// cascade the identity, so the two could meet in a cycle. The deletion now
+// locks the account's identities first, directly before it deletes the
+// account: a return that meets it waits at the identity, holding nothing the
+// deletion needs. The return is the stand-in in tests/db/google-return.ts, on
+// the service's own role: Google can't answer on the local stack.
+// ---------------------------------------------------------------------------
+
+/** The statement USE-243 added to private.delete_account_now, exactly as its body has it. */
+const IDENTITIES_LOCK = "  perform 1 from auth.identities i where i.user_id = p_user order by i.id for update;\n";
+
+type Linked = GoogleAccount & { flow: string };
+
+describe("a deletion takes the account's identities before the account, as a Google sign-in's return does (USE-243, threat 92)", () => {
+  const made: Linked[] = [];
+  const service = serviceRole(local.dbUrl);
+
+  afterAll(async () => {
+    // A control whose deletion was the side aborted leaves its account, and a case that failed may leave one.
+    const left = await sql`select id from auth.users where id = any(${made.map((a) => a.id)}::uuid[])`;
+    for (const row of left) await deleteAccount(row.id as string);
+    // What a return wrote after its account had gone (threat 233, until USE-242), and sign-ins never filled.
+    for (const a of made) await sql`select private.forget_sign_in_records(${a.id}::uuid, ${a.email})`;
+    await sql`delete from auth.flow_state where id = any(${made.map((a) => a.flow).filter(Boolean)}::uuid[])`;
+    await service.end();
+  });
+
+  /** An account at the made-up Workspace domain with a Google identity linked, as a first return links it, and a Google sign-in in progress. */
+  async function linked(): Promise<Linked> {
+    const email = `delete-google-${randomUUID()}@${WORKSPACE}`;
+    const a: Linked = { id: await createAccount(email), email, identityId: "", flow: "" };
+    made.push(a);
+    a.identityId = await linkGoogle(service, a.id, email);
+    a.flow = await startGoogle(service);
+    return a;
+  }
+
+  /** The return, on the service's role, in a transaction of its own, as startOn starts a call: "committed", or its error code. */
+  const startReturn = (a: Linked) => startOn(service, (tx) => returnSteps(tx, a, a.flow));
+
+  /**
+   * The account's request counts and settings row, made with the deletion's
+   * own statements, as an account that has used the app has them. The
+   * deletion then makes no row at its first statements, and takes no lock on
+   * the account's row before its delete.
+   */
+  async function used(a: Linked): Promise<void> {
+    for (const statement of [COUNTS_MADE, SETTINGS_MADE]) await sql.unsafe(statement.replaceAll("p_user", "$1::uuid"), [a.id]);
+    expect(await sql`select kind from private.request_counts where user_id = ${a.id}`).toHaveLength(6);
+  }
+
+  /**
+   * The architect's holds (plan 888076dc, section 3). H holds the account's
+   * row. A new account's deletion still takes its first statement's lock on
+   * that row, as it makes the missing request counts (USE-181), and its
+   * delete waits for H. The return is sent once it does, and waits behind
+   * the deletion; then H ends.
+   * Resolves with the return's answer and the deletion's.
+   */
+  async function heldAtAccount(a: Linked, control?: Control): Promise<[string, string]> {
+    const h = await holdLock((tx) => tx`select 1 from auth.users where id = ${a.id} for no key update`);
+    try {
+      const deleting = await startDeletion(a.id, control);
+      await blockedBy(third, deleting.pid, h.pid, deleting.answer, { what: "the deletion" });
+      const returning = await startReturn(a);
+      // With the change, at the identity (411), which the deletion holds. As on main, at the account (414), queued behind the deletion at the row's tuple lock, for a used account (the control).
+      await blockedBy(third, returning.pid, deleting.pid, returning.answer, { what: "the return" });
+      expect(await h.finish()).toBe("released");
+      return await Promise.all([returning.answer, deleting.answer]);
+    } finally {
+      await h.finish();
+    }
+  }
+
+  it.each([
+    ["new", false],
+    ["whose request counts and settings exist", true],
+  ] as const)("H1. a Google sign-in's return for a linked account (stand-in), %s, sent while the deletion waits at the account: it waits at the identity, the deletion ends `deleted`, and the return's code finds no account", async (_name, wasUsed) => {
+    const a = await linked();
+    if (wasUsed) await used(a);
+    expect(await heldAtAccount(a)).toEqual(["committed", "deleted"]);
+    expect(await swapFindsAccount(sql, a.flow)).toBe(false);
+    // Written after the deletion had cleared them, until USE-242 refuses them (threat 233).
+    expect(await leftOf(a.id)).toEqual({ "auth.flow_state": 1 });
+    expect(await auditActionsOf(a.id, a.email)).toEqual(["login"]);
+  }, 60_000);
+
+  // A new account's deletion as on main would hold a key-share lock on the
+  // account's row from its first statement, and so wait at its delete as a
+  // member of the row's lock, which Postgres lets skip the tuple lock that
+  // queues the waiters. The return would then wait for H beside it, not
+  // behind it, and the two would race for the row once H ends: a return that
+  // got there first would finish, with no deadlock to show. A used account's
+  // deletion takes the tuple lock, so it gets the row first every time.
+  it("H1 with the deletion as on main, for an account whose request counts and settings exist: the return holds the identity and waits for the account, the deletion holds the account and waits for the identity, and Postgres aborts one side", async () => {
+    const a = await linked();
+    await used(a);
+    const [returned, deleted] = await heldAtAccount(a, await withoutMade(IDENTITIES_LOCK, "delete_account_identities_later"));
+    oneAborted(returned, deleted, /^committed$/);
+  }, 60_000);
+
+  it("R1. a Google sign-in's return for a linked account (stand-in) and the account's deletion at the same moment, 25 times: always `deleted`, and no deadlock", async () => {
+    const before = await settledDeadlocks();
+    const seen: Record<string, number> = {};
+    for (let round = 0; round < ROUNDS; round += 1) {
+      const a = await linked();
+      const [returned, deleted] = await Promise.all([startReturn(a).then((r) => r.answer), deletion(a.id)]);
+      expect(deleted).toBe("deleted");
+      tally(seen, returned);
+      // A return that came second leaves its flow-state row, until USE-242 refuses it (threat 233); nothing else.
+      expect(Object.keys(await leftOf(a.id)).filter((table) => table !== "auth.flow_state")).toEqual([]);
+    }
+    // A return that came first finishes before the deletion; one that came second finds nothing of the account to write.
+    expect(seen).toEqual({ committed: ROUNDS });
+    expect(await settledDeadlocks()).toBe(before);
+  }, 180_000);
+
+  it("locks the identities once, after the app's rows and right before it deletes the account, waiting, and keeps every marker, its owner's rights and its pinned search path", async () => {
+    const [row] = await sql`select prosrc as body, prosecdef as definer, proconfig::text[] as config from pg_proc where oid = 'private.delete_account_now(uuid)'::regprocedure`;
+    const body = row.body as string;
+    for (const marker of ["-- USE-243", "-- USE-181", "-- USE-237", "-- USE-168"]) expect(body).toContain(marker);
+    expect(body.split(IDENTITIES_LOCK)).toHaveLength(2);
+    const lock = body.indexOf(IDENTITIES_LOCK);
+    expect(lock).toBeGreaterThan(body.indexOf("perform 1 from public.usage u where u.user_id = p_user order by u.day for update;"));
+    // Only comments between the lock and the delete.
+    const between = body.slice(lock + IDENTITIES_LOCK.length, body.indexOf(DELETE_RETURNING));
+    expect(between.split("\n").filter((line) => line.trim() !== "" && !line.trim().startsWith("--"))).toEqual([]);
+    expect({ definer: row.definer, config: row.config }).toEqual({ definer: true, config: ['search_path=""'] });
+  });
 });

@@ -812,6 +812,22 @@ describe("the rest of the schema", () => {
     expect(left).toBe(0);
   });
 
+  // USE-243 (decision 213): the deletion locks an account's rows in the
+  // sign-in service's auth.identities with its owner's rights. That owner
+  // must be postgres, whose SELECT and UPDATE there were checked on the
+  // hosted project (comment 74f5adf4 on USE-243); the README's note checks
+  // them again.
+  it("runs the deletion, which locks identities, as postgres, with its owner's rights and a pinned search path", async () => {
+    const [row] = await sql`
+      select pg_get_userbyid(p.proowner) as owner, p.prosecdef as definer, p.proconfig::text[] as config
+        from pg_proc p
+       where p.oid = 'private.delete_account_now(uuid)'::regprocedure`;
+    expect({ ...row }).toEqual({ owner: "postgres", definer: true, config: ['search_path=""'] });
+    const [grants] = await sql`
+      select has_table_privilege('postgres', 'auth.identities', 'SELECT') as can_read, has_table_privilege('postgres', 'auth.identities', 'UPDATE') as can_lock`;
+    expect({ ...grants }).toEqual({ can_read: true, can_lock: true });
+  });
+
   // USE-110: the review account can't have a capture token, however one is
   // added (tests/db/review-account.test.ts). Before insert, so it also stands
   // in front of create_capture_token's own count.
