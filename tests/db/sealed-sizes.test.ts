@@ -23,7 +23,8 @@ import { admin, createAccount, deleteAccount, type TestUser } from "./helpers";
 // straight from the Data API, unopened, in turns in the same run, not against
 // the clock alone: since USE-143 no row can be stored readable to compare
 // with. The pull request records the times. Values are made-up text sealed
-// with a made-up key.
+// with a made-up key. One test keeps the items table locked until the app's
+// own limit runs out, so this file runs alone (tests/db/stack-alone.json).
 
 vi.mock("next/headers", async () => (await import("./app-session")).nextHeaders);
 vi.mock("next/server", async (original) => ({ ...(await original<typeof import("next/server")>()), connection: async () => {} }));
@@ -166,9 +167,13 @@ async function readFirstPage(user: Account, asOf: string): Promise<{ ms: number;
 /**
  * Runs `read` while the items table is locked against every read, and lets
  * go once it has answered, so only the app's own limit can end it: a read
- * that runs into that limit without loading the machine (USE-244). The files
- * of `test:db` run one at a time, so no other file waits on this lock, and a
- * lock this test never let go of would be ended by the database itself.
+ * that runs into that limit without loading the machine (USE-244). No other
+ * file waits on this lock. A run's files run one at a time, and this file
+ * runs alone on a stack that other runs share (tests/db/stack-alone.json).
+ * Beside it, another run's reads of items would queue behind the lock, for
+ * up to the 10 seconds it may wait to be taken and then the read it holds,
+ * and the app's limit would cut them short. A lock this test never let go of
+ * would be ended by the database itself.
  */
 async function behindLock<T>(read: () => Promise<T>): Promise<T> {
   let letGo = () => {};
