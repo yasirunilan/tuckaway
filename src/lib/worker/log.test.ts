@@ -131,6 +131,22 @@ describe("the worker logger", () => {
     expect(lines.map((line) => JSON.parse(line).alarms)).toEqual(["runs_replaced,runs_hidden_early", undefined, undefined, undefined]);
   });
 
+  it("keeps the trigger check's field in its fixed form only, and drops anything else given in its place (USE-246)", () => {
+    const { lines, log } = capture();
+    const kept = ["ok", "missing:one_authenticator", "changed:google_identity_allowed,items_file_limit", "missing:sign_up_claim;changed:items_no_multipart", "unreadable"];
+    for (const triggers of kept) log({ event: "backup_run", outcome: "ok", triggers });
+    const dropped = ["missing:00000000-0000-4000-8000-00000000000a", "missing:a\nchanged:b", "changed:A", "OK", "connection refused", `missing:${"a".repeat(401)}`];
+    for (const triggers of dropped) log({ event: "backup_run", outcome: "ok", triggers });
+    expect(lines.map((line) => JSON.parse(line).triggers)).toEqual([...kept, ...dropped.map(() => undefined)]);
+  });
+
+  it("writes a backup run's own outcome straight after the event, and the trigger check's field straight after it", () => {
+    const { lines, log } = capture();
+    log({ event: "backup_run", accounts: 2, snapshot: true, errorCode: "cap_or_denied", alarms: "runs_replaced", triggers: "missing:google_identity_allowed", outcome: "store_error", ms: 5 });
+    expect(Object.keys(JSON.parse(lines[0]))).toEqual(["source", "event", "outcome", "triggers", "errorCode", "accounts", "snapshot", "alarms", "ms"]);
+    expect(lines[0]).toMatch(/^\{"source":"worker","event":"backup_run","outcome":"store_error","triggers":"missing:google_identity_allowed",/);
+  });
+
   it("drops every field that is not on the allow-list", () => {
     const { lines, log } = capture();
     const fields = {

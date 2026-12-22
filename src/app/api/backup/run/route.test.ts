@@ -82,4 +82,21 @@ describe.each([
     expect(response.status).toBe(500);
     expect(await response.json()).toMatchObject({ outcome });
   });
+
+  // USE-246: the trigger check's field rides along, and the status follows the backup alone.
+  it.each([
+    ["ok", "ok", 200],
+    ["ok", "missing:google_identity_allowed", 200],
+    ["partial", "unreadable", 200],
+    ["already_done", "changed:items_file_limit", 200],
+    ["store_error", "ok", 500],
+    ["store_error", "missing:google_identity_allowed", 500],
+    ["tampered", "ok", 500],
+  ])("answers %s with triggers %s as %i, with the field and the backup's counts", async (outcome, triggers, status) => {
+    const result = { outcome, triggers, ...COUNTS, accounts: 2, snapshot: outcome === "ok" };
+    startBackupRun.mockResolvedValue(result);
+    const response = await handler(request(method, `Bearer ${SECRET}`));
+    expect(response.status).toBe(status);
+    expect(await response.json()).toEqual(result);
+  });
 });

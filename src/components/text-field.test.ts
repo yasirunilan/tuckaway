@@ -2,6 +2,10 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
+import * as checkAnswers from "@/lib/auth/check-answers";
+import * as secondStep from "@/lib/auth/second-step-state";
+import * as signIn from "@/lib/auth/sign-in-state";
+
 import { classesOf, sideInset, TEXT_FIELD_INSET } from "../../tests/side-inset";
 
 import { InfoIcon } from "./icons";
@@ -42,9 +46,10 @@ describe("TextField", () => {
 
   // USE-103: "…allow challenges.cloudflare.com." at 320px with 200% text
   // widened the page by about 100px before the words could wrap mid-word.
+  // Since USE-164 the name is kept whole, and breaks before its dots first.
   it.each(["error", "refusal", "notice", "info"] as const)("lets a long word in its %s wrap instead of widening the page", (kind) => {
     const html = draw({ [kind]: "If a content blocker is on, allow challenges.cloudflare.com." });
-    expect(html).toContain('<span class="min-w-0 wrap-break-word">If a content blocker is on, allow challenges.cloudflare.com.</span>');
+    expect(html).toContain('<span class="min-w-0 wrap-break-word">If a content blocker is on, allow <span class="inline-block max-w-full">challenges<wbr/>.cloudflare<wbr/>.com.</span></span>');
   });
 
   // USE-106: no room for a new account is no error, but it is the answer to
@@ -101,6 +106,65 @@ describe("TextField", () => {
     const html = draw({ helper: "A helper" });
     expect(html).toContain('<div id="code-note" class="mt-2 empty:hidden"><p class="text-meta text-muted">A helper</p></div>');
     expect(html).not.toContain('role="alert"');
+  });
+});
+
+// USE-164 (docs/DESIGN.md, Text field): an email or web address in a message
+// is kept whole with the punctuation that ends it, and breaks only after its
+// "@" or before a "." inside it, never inside a word, when it is wider than a
+// line, as at 320px with 200% text. The words don't change.
+describe("an address in the field's message", () => {
+  // The message's own span: the last thing in its line, after the icon.
+  const span = (html: string) => html.match(/<span class="min-w-0 wrap-break-word">([\s\S]*?)<\/span><\/p>/)?.[1] ?? "";
+  const ADDRESS = '<span class="inline-block max-w-full">';
+  const text = (html: string) => html.replace(/<[^>]+>/g, "").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
+
+  it("the email error: the words exactly, the address kept whole with its closing dot, and a break point after the @ and before .com, and no other", () => {
+    const message = span(draw({ error: signIn.INVALID_EMAIL_MESSAGE }));
+    expect(text(message)).toBe(signIn.INVALID_EMAIL_MESSAGE);
+    expect(message).toBe(`Enter a valid email address, like ${ADDRESS}name@<wbr/>example<wbr/>.com.</span>`);
+    expect(message.match(/<wbr\/>/g)).toHaveLength(2);
+  });
+
+  it.each(["error", "refusal", "notice", "info"] as const)("the security check's refusal as %s: breaks before each dot of challenges.cloudflare.com", (kind) => {
+    const message = span(draw({ [kind]: checkAnswers.CHECK_UNAVAILABLE_MESSAGE }));
+    expect(text(message)).toBe(checkAnswers.CHECK_UNAVAILABLE_MESSAGE);
+    expect(message).toContain(`allow ${ADDRESS}challenges<wbr/>.cloudflare<wbr/>.com.</span>`);
+    expect(message.match(/<wbr\/>/g)).toHaveLength(2);
+  });
+
+  it.each([
+    ["a dot at the end of a sentence", "Try again.", "Try again."],
+    ["a dot before a space", "Wait. Then try again.", "Wait. Then try again."],
+    ["a dot with no letter before it", "Version .5 is out.", "Version .5 is out."],
+    ["an @ on its own", "Write to @ the address", "Write to @ the address"],
+    ["a subdomain and a digit", "Open b2.example.com now.", `Open ${ADDRESS}b2<wbr/>.example<wbr/>.com</span> now.`],
+    ["an address with the comma that ends it", "Write to name@example.com, then wait.", `Write to ${ADDRESS}name@<wbr/>example<wbr/>.com,</span> then wait.`],
+    ["an address in brackets", "Ask (help@example.com) first.", `Ask ${ADDRESS}(help@<wbr/>example<wbr/>.com)</span> first.`],
+    ["two addresses", "From a@b.co to c@d.co.", `From ${ADDRESS}a@<wbr/>b<wbr/>.co</span> to ${ADDRESS}c@<wbr/>d<wbr/>.co.</span>`],
+    ["a number with a dot, kept whole the same way", "Wait 1.5 seconds.", `Wait ${ADDRESS}1<wbr/>.5</span> seconds.`],
+    ["the spaces as they are", "Two  spaces\tand a tab: name@example.com", `Two  spaces\tand a tab: ${ADDRESS}name@<wbr/>example<wbr/>.com</span>`],
+  ])("%s", (_name, message, drawn) => {
+    const html = span(draw({ error: message }));
+    expect(html).toBe(drawn);
+    expect(text(html)).toBe(message);
+  });
+
+  // Every message the app's fields show today: break points only inside the two addresses they hold.
+  const MESSAGES = Object.entries({ ...signIn, ...checkAnswers, ...secondStep }).flatMap(([name, value]): [string, string][] =>
+    name.endsWith("_MESSAGE") && typeof value === "string" ? [[name, value]] : [],
+  );
+
+  it("covers the app's field messages", () => {
+    expect(MESSAGES.length).toBeGreaterThan(15);
+  });
+
+  it.each(MESSAGES)("%s: the words exactly, and break points only inside an address, which is kept whole", (_name, message) => {
+    const drawn = span(draw({ error: message }));
+    expect(text(drawn)).toBe(message);
+    const addresses = (message.match(/name@example\.com/g)?.length ?? 0) + (message.match(/challenges\.cloudflare\.com/g)?.length ?? 0);
+    expect(drawn.match(/<wbr\/>/g)?.length ?? 0).toBe(addresses * 2);
+    expect(drawn.split(ADDRESS).length - 1).toBe(addresses);
   });
 });
 

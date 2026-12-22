@@ -220,23 +220,26 @@ export const DEEP_TEXT = "a1@".repeat(3500);
  * Words at the lexeme length limit: "Ⱥ" is 2 bytes and its lower case "ⱥ"
  * 3, so these words of 1,364 and 1,365 bytes make lexemes of 2,046 and
  * 2,047 bytes, the longest a tsvector holds. One more "Ⱥ" makes a lexeme
- * Postgres 17.11 and later leave out, and on which 17.6 crashes, so that
- * case is in OVER_LIMIT_LEXEME_TEXTS below.
+ * that Postgres leaves out from REL_17_11 and REL_18_6, and on which earlier
+ * releases crash (seen on 17.6), so that case is in OVER_LIMIT_LEXEME_TEXTS
+ * below.
  */
 export const LIMIT_TEXTS: readonly string[] = ["Ⱥ".repeat(682), "Ⱥ".repeat(682) + "a later"];
 
 /**
  * Texts whose lexemes pass 2,047 bytes, because "Ⱥ" (2 bytes) lower-cases to
- * "ⱥ" (3): words, which are stemmed, and a number-word and a hyphenated
- * number-word with its part with digits, which are only lower-cased. Each
- * token is at most 2,047 bytes as written, so it takes a position, and
- * Postgres 17.11 and later leave its lexeme out whatever the dictionary
- * (ts_parse.c tests `lexeme_len > MAXSTRLEN` on what each one gives), as the
- * cutter does. Earlier releases crash on them (seen on 17.6), so the parity
- * test sends them only to a release that keeps a token of exactly 2,047
- * bytes (keeps2047ByteWord), as the second text needs: ts_parse.c leaves
- * such a lexeme out from REL_17_11 and REL_18_6, before the first releases
- * that keep that token, 17.12 and 18.7.
+ * "ⱥ" (3): words, a number-word, and a hyphenated number-word with its part
+ * with digits. None of them is stemmed: each takes more than 1,000 bytes as
+ * written, and a word that long is only lower-cased, so no stemmed word
+ * reaches 2,047 bytes. Each token is at most 2,047 bytes as written, so it
+ * takes a position, and Postgres leaves its lexeme out from REL_17_11 and
+ * REL_18_6, whichever dictionary the token goes to (ts_parse.c tests
+ * `lexeme_len > MAXSTRLEN` on what each one gives), as the cutter does.
+ * Earlier releases crash on them (seen on 17.6), so the parity test sends
+ * them only to a release that keeps a token of exactly 2,047 bytes
+ * (keeps2047ByteWord), as the second text needs: ts_parse.c leaves such a
+ * lexeme out from REL_17_11 and REL_18_6, before the first releases that keep
+ * that token, 17.12 and 18.7.
  */
 export const OVER_LIMIT_LEXEME_TEXTS: readonly string[] = [
   "Ⱥ".repeat(683) + " later",
@@ -244,6 +247,30 @@ export const OVER_LIMIT_LEXEME_TEXTS: readonly string[] = [
   "x " + "Ⱥ".repeat(700) + " hotels",
   "1" + "Ⱥ".repeat(700) + " hotels",
   "x-1" + "Ⱥ".repeat(700) + " hotels",
+];
+
+/**
+ * Pairs of spellings that lower-case alike, either side of a limit (USE-159).
+ * Postgres cuts each token on its own bytes, counted as written, so in each
+ * text the two spellings fall either side of the 1,000-byte limit on
+ * stemming or the 2,047-byte limit on tokens, and get different lexemes. A
+ * memo of tokens keyed by their lower case would give the second spelling
+ * the first one's. None has a token of exactly 2,047 bytes or a lexeme of
+ * more than 2,047, so the parity test sends them to any release. The set
+ * "case-pairs" in src/lib/search/words/version.test.ts holds their output,
+ * so they never change.
+ */
+export const CASE_PAIR_TEXTS: readonly string[] = [
+  // 1,000 bytes as written, which is stemmed, and 1,497, which is not.
+  "Ⱥ".repeat(497) + "ations " + "ⱥ".repeat(497) + "ations",
+  // 1,002 bytes, which is not stemmed, and 338, which is.
+  KELVIN.repeat(332) + "ations " + "k".repeat(332) + "ations",
+  // 2,049 bytes, which is dropped with no position, and 683, which is kept.
+  KELVIN.repeat(683) + " " + "k".repeat(683) + " hotels",
+  // 2,048 bytes and 1,024: "İ" is 2 bytes and lower-cases to "i".
+  "İ".repeat(1024) + " " + "i".repeat(1024) + " hotels",
+  // Number-words, which are only lower-cased: 2,050 bytes and 684.
+  "1" + KELVIN.repeat(683) + " 1" + "k".repeat(683) + " hotels",
 ];
 
 /**

@@ -93,13 +93,21 @@ function orFailed<T>(result: T | Slowed): T | "failed" {
   return isSlowed(result) ? "failed" : result;
 }
 
-/** Under the control that was pressed, when the reply says the session is gone. */
-function SignedOut() {
+/**
+ * Under the control that was pressed, when the reply says the session is
+ * gone. `takeFocus`: it replaces the button that was just pressed, so focus
+ * moves to "Sign in again" rather than being lost with the button.
+ */
+function SignedOut({ takeFocus = false }: { takeFocus?: boolean }) {
+  const link = useRef<HTMLAnchorElement>(null);
+  useEffect(() => {
+    if (takeFocus) link.current?.focus();
+  }, [takeFocus]);
   return (
     <>
       <ErrorLine>You&apos;ve been signed out. Sign in again to continue.</ErrorLine>
       {/* A plain link, so the sign-in page loads as a new document. */}
-      <a href={SIGN_IN_PATH} className={TEXT_LINK}>
+      <a ref={link} href={SIGN_IN_PATH} className={TEXT_LINK}>
         Sign in again
       </a>
     </>
@@ -1289,7 +1297,9 @@ function AddressPart({ address, part, announce }: { address: string; part: Addre
  */
 function AllowanceLine({ takeFocus, children }: { takeFocus: boolean; children: string }) {
   const line = useRef<HTMLParagraphElement>(null);
-  useEffect(() => {
+  // A layout effect, as in SlowDownLine: focus moves in the same task as the
+  // change that took "Try again" away, before anything is painted (USE-240).
+  useLayoutEffect(() => {
     if (takeFocus) line.current?.focus();
   }, [takeFocus]);
   return (
@@ -1340,8 +1350,15 @@ function Picture({ id, owner, initialUrl, settle, onUnreadable }: PictureProps) 
   // when it starts again, when that answer came, and whether a press asked.
   const [overAllowance, setOverAllowance] = useState<{ resetsAt: string; at: number; pressed: boolean } | null>(null);
   // "Try again" has been offered. From then on it stays in place, marked
-  // busy while the page asks, so focus never drops to the page (fix round 1).
+  // busy while the page asks, so focus never drops to the page (fix round 1),
+  // until the answer says the person is signed out (USE-148).
   const [offered, setOffered] = useState(!initialUrl);
+  // The answer being waited for was asked for by a press, under the line
+  // shown then: the minute's limit, or (null) that the picture couldn't be
+  // shown. Until the answer shows, that line keeps its space, so "Try again"
+  // doesn't move under the finger, and "Sign in again" then takes the focus
+  // of the button it removes (USE-148). Null for the check made by itself.
+  const [pressedUnder, setPressedUnder] = useState<{ slowDown: SlowDown | null } | null>(null);
   const [full, setFull] = useState(false);
   // One check is made without a press; after that, only "Try again" asks.
   const askedAlone = useRef(false);
@@ -1352,8 +1369,8 @@ function Picture({ id, owner, initialUrl, settle, onUnreadable }: PictureProps) 
   // Whether the page is shown: false while the router keeps it, hidden.
   const pageShown = useRef(false);
 
-  // A failure offers "Try again". Signed out does not, but a button already
-  // offered stays, with focus on it, beside the signed-out line.
+  // A failure offers "Try again". Signed out takes it away, since no press
+  // can work until the person signs in (USE-148).
   function fail(next: "failed" | "signed_out") {
     setPhase(next);
     if (next === "failed") setOffered(true);
@@ -1366,6 +1383,10 @@ function Picture({ id, owner, initialUrl, settle, onUnreadable }: PictureProps) 
   async function retry(pressed = false): Promise<void> {
     if (asking.current || (pressed && phase === "loading")) return;
     asking.current = true;
+    // A press only comes from the failed state, whose line is the minute's
+    // limit or "Couldn't show this image.": the day's limit, the image
+    // allowance and signed out offer no button.
+    setPressedUnder(pressed ? { slowDown: slowed?.slowDown ?? null } : null);
     // No <img> while the route is asked, so the picture is not requested twice.
     setPhase("checking");
     const result = await checkImage(browserFetch, id, owner);
@@ -1414,7 +1435,9 @@ function Picture({ id, owner, initialUrl, settle, onUnreadable }: PictureProps) 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(() => {
+  // A layout effect: the drawn picture takes "Try again" away, and focus moves
+  // in that same task, before anything is painted (USE-240).
+  useLayoutEffect(() => {
     if (phase !== "shown" || !focusView.current) return;
     focusView.current = false;
     viewButton.current?.focus();
@@ -1468,6 +1491,8 @@ function Picture({ id, owner, initialUrl, settle, onUnreadable }: PictureProps) 
 
   const shown = phase === "shown";
   const busy = phase === "checking" || phase === "loading";
+  // From the press until its answer shows, a picture that came back included.
+  const kept = busy ? pressedUnder : null;
   // Nothing a person can do ends the hold sooner, so no "Try again" (USE-166).
   const held = phase === "failed" ? overAllowance : null;
   return (
@@ -1506,6 +1531,15 @@ function Picture({ id, owner, initialUrl, settle, onUnreadable }: PictureProps) 
       ) : null}
       {/* Always present, so a screen reader announces a problem when it appears. */}
       <div role="alert" className="mt-2 empty:hidden">
+        {kept ? (
+          // While a press is answered the line's words go but its space
+          // stays, so "Try again" doesn't move (USE-148). Nothing here is
+          // shown or read, and the answer is put in afresh, so it is
+          // announced even when its words are the same.
+          <div aria-hidden="true" className="invisible">
+            {kept.slowDown ? <SlowDownLine slowDown={kept.slowDown}>{pictureText(kept.slowDown)}</SlowDownLine> : <ErrorLine>Couldn&apos;t show this image.</ErrorLine>}
+          </div>
+        ) : null}
         {phase === "failed" && slowed ? (
           <SlowDownLine slowDown={slowed.slowDown} takeFocus={slowed.pressed}>
             {pictureText(slowed.slowDown)}
@@ -1513,10 +1547,10 @@ function Picture({ id, owner, initialUrl, settle, onUnreadable }: PictureProps) 
         ) : null}
         {held ? <AllowanceLine takeFocus={held.pressed}>{itemImageLine(allowanceTime(held.resetsAt, held.at))}</AllowanceLine> : null}
         {phase === "failed" && !slowed && !held ? <ErrorLine>Couldn&apos;t show this image.</ErrorLine> : null}
-        {phase === "signed_out" ? <SignedOut /> : null}
+        {phase === "signed_out" ? <SignedOut takeFocus={pressedUnder !== null} /> : null}
       </div>
-      {/* Turned away for the day (USE-116): no button until it works again. */}
-      {offered && !shown && !held && !(phase === "failed" && slowed?.slowDown.forTheDay) ? (
+      {/* Turned away for the day (USE-116): no button until it works again. Signed out: none until the person signs in. */}
+      {offered && !shown && !held && phase !== "signed_out" && !(phase === "failed" && slowed?.slowDown.forTheDay) ? (
         <Button variant="text" onClick={() => void retry(true)} aria-disabled={busy || undefined} className={BUSY}>
           Try again<span className="sr-only"> to show the image</span>
         </Button>

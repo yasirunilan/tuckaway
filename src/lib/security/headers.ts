@@ -106,7 +106,8 @@ export function contentSecurityPolicy({ nonce, storageOrigin: storage, developme
     ["script-src", script],
     ["style-src", style],
     // blob: is the add sheet's preview and the row shown while a picture
-    // uploads, the second step's QR code, and an item page's picture drawn
+    // uploads, the share page's preview of a shared picture (on its saved
+    // row too), the second step's QR code, and an item page's picture drawn
     // from the bytes of its own check (USE-130). Development's badge draws a
     // data: image; production has none.
     // A saved picture comes from the app's own image route (USE-130), so

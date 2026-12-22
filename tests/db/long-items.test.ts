@@ -11,6 +11,7 @@ import {
   FAKE_EMBED_MAX_TOKENS,
   fakeBilled,
   fakeEmbedding,
+  type FakeDecline,
   type FakeEmbeddingOptions,
   type FakeLanguageOptions,
 } from "@/lib/ai/fake";
@@ -468,6 +469,46 @@ describe("every billed token", () => {
     // Park the retry at once: nothing of this file may wait in the shared queue.
     const parked = await admin.from("jobs").delete().eq("id", job.jobId);
     expect(parked.error).toBeNull();
+  });
+
+  // Threat 132 and USE-257: a request the provider's safety system declined
+  // is the only one. The item ends as it did after two unusable replies, and
+  // every token the request cost is counted. Later runs are the worker
+  // test's (src/lib/worker/provider-errors.test.ts): no test here starts one.
+  const NOTE = "bring the seed trays back to the shed\nand the twine";
+  it.each<[string, () => Saved, FakeDecline, string]>([
+    ["a note, declined with a few words", () => ({ kind: "note", note: NOTE }), "words", "bring the seed trays back to the shed"],
+    ["an image with no note, declined with no text", () => ({ kind: "image", bytes: uniquePng() }), "silent", FALLBACK_IMAGE_TITLE],
+  ])("of a declined request is counted, and the item is not asked about again (%s)", async (_name, save, decline, title) => {
+    const saved = save();
+    const job = await saveAndClaim(a, saved);
+    const { ai, meter } = fakeAi({ declines: [decline] });
+    const [before, beforeB] = [await counted(a), await counted(b)];
+
+    const { outcome, line } = await work(job, ai);
+
+    expect(outcome).toBe("done");
+    expect(line).toMatchObject({ description: "fallback", vector: saved.kind === "note" ? "stored" : "none" });
+    expect(await itemOf(job.itemId)).toEqual({ status: "ready" });
+    expect(await openedContent(job.itemId)).toMatchObject({ title, summary: null, tags: [] });
+    if (saved.kind === "note") {
+      // Found by its own words: the note is embedded, never the title made from it.
+      const vectors = await vectorsOf(job.itemId);
+      expect(vectors).toHaveLength(1);
+      expect(JSON.parse(vectors[0].embedding)).toEqual((await scrambledFor(a.id, fakeEmbedding(NOTE))).map((value) => expect.closeTo(value, 5)));
+      expect((await foundByWords(a, "seed trays")).map((hit) => hit.id)).toEqual([job.itemId]);
+    } else {
+      expect(meter.embed).toEqual([]);
+      expect(await vectorsOf(job.itemId)).toEqual([]);
+    }
+    // One request, and every token it cost is counted, for this account only.
+    expect(meter.describe.map((call) => [call.form, call.finish])).toEqual([["full", "content-filter"]]);
+    expect(added(await counted(a), before)).toEqual(fakeBilled(meter));
+    expect(fakeBilled(meter).input).toBeGreaterThan(0);
+    expect(await counted(b)).toEqual(beforeB);
+
+    // Nothing of it waits for a later run: its one job is done, after one attempt.
+    expect((await admin.from("jobs").select("status, attempts").eq("item_id", job.itemId)).data).toEqual([{ status: "done", attempts: 1 }]);
   });
 
   it("of one user never reaches the other's counters", async () => {
