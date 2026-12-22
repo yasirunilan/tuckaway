@@ -1310,6 +1310,24 @@ async function swapToken(tx: postgres.TransactionSql, a: LogAccount, t: Token): 
  * src/lib/fetch.ts), so its own answer never shows one. A successful
  * answer's body, which holds the session, is never read.
  */
+/**
+ * pg_stat_database's deadlock count for this database, once it has held still
+ * for 11 s. A backend reports its count when a transaction ends, at most once
+ * a second, and an idle one within 10 s, so a deadlock just before the call is
+ * in it by then, whichever side Postgres aborted. Database test files run one
+ * at a time, so only this file moves it.
+ */
+async function settledDeadlocks(): Promise<number> {
+  let seen = -1;
+  let since = 0;
+  for (;;) {
+    const [{ deadlocks }] = await sql<{ deadlocks: string }[]>`select deadlocks::text from pg_stat_database where datname = current_database()`;
+    if (Number(deadlocks) !== seen) [seen, since] = [Number(deadlocks), Date.now()];
+    else if (Date.now() - since >= 11_000) return seen;
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+  }
+}
+
 function countingDevice(served: Record<string, number>) {
   const counting: typeof fetch = async (input, init) => {
     const res = await fetch(input, init);
@@ -1697,6 +1715,10 @@ describe("the sign-in log and Google sign-ins in progress, cleared after the acc
   it("a refresh and the account's deletion at the same moment, 25 times: always `deleted`, and no row names the account", async () => {
     const seen: Record<string, number> = {};
     const served: Record<string, number> = {};
+    // A renewal that Postgres aborted in a deadlock answers 500, which is
+    // accepted below, and the deletion still ends `deleted`: only the count
+    // shows it.
+    const before = await settledDeadlocks();
     for (let round = 0; round < ROUNDS; round += 1) {
       const a = await logAccount();
       const client = countingDevice(served);
@@ -1708,7 +1730,9 @@ describe("the sign-in log and Google sign-ins in progress, cleared after the acc
       expect(await leftOf(a.id)).toEqual({});
       expect(await auditActionsOf(a.id, a.email)).toEqual([]);
     }
-    console.info(`[race] refresh + deletion: ${JSON.stringify({ answered: seen, served })}`);
+    const deadlocks = (await settledDeadlocks()) - before;
+    console.info(`[race] refresh + deletion: ${JSON.stringify({ answered: seen, served, deadlocks })}`);
+    expect(deadlocks).toBe(0);
     // A renewal that came first has its session. One that came after the
     // deletion took the account was refused at once with a 500, which the
     // library tried again. One that came later found no token, or found the
@@ -1721,7 +1745,7 @@ describe("the sign-in log and Google sign-ins in progress, cleared after the acc
     expect(Object.keys(served).filter((key) => !/^(200|400:refresh_token_not_found|400:session_not_found|409:conflict|500:.*)$/.test(key))).toEqual([]);
     expect(Object.keys(seen).filter((key) => !/^(session|error:400:refresh_token_not_found|error:400:none|error:409:conflict|error:500:.*)$/.test(key))).toEqual([]);
     expect(seen["error:400:none"] ?? 0).toBe(served["400:session_not_found"] ?? 0);
-  }, 120_000);
+  }, 180_000);
 
   it("clears the sign-in records once, right after the account, and keeps every marker, its owner's rights and its pinned search path", async () => {
     const [row] = await sql`select prosrc as body, prosecdef as definer, proconfig::text[] as config from pg_proc where oid = 'private.delete_account_now(uuid)'::regprocedure`;
