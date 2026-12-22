@@ -987,10 +987,18 @@ describe("the README's upgrade note for USE-217", () => {
   const note = section(heading);
   const text = note.join("\n");
 
-  it("names only its own migration, which this checkout holds", () => {
+  // USE-178's and USE-115's migrations sort before this one, and USE-115's is
+  // pushed from its own branch before it merges. Pushed after this one, it
+  // would be older than the newest applied, and refused.
+  const pushedBefore = ["20261222170000_backup_due_after_deletion.sql", "20261223000000_small_images.sql"];
+
+  it("names its own migration, which this checkout holds, and USE-178's and USE-115's, which sort before it and are pushed first", () => {
     const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])];
-    expect(named).toEqual([migration]);
+    expect(named).toEqual([migration, ...pushedBefore]);
     expect(readdirSync(path.join(root, "supabase", "migrations"))).toContain(migration);
+    for (const earlier of pushedBefore) expect(earlier < migration).toBe(true);
+    expect(text).toContain("**Push it after USE-178's and USE-115's migrations.**");
+    expect(text).toContain("The team merges this change only once USE-115's migration is on the hosted project.");
   });
 
   it("merges first, then pushes once from an up-to-date main, never from a branch", () => {
