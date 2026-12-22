@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { cpuMs } from "../../../../tests/cpu-time";
+import { cpuMs } from "../../../tests/cpu-time";
 import { checkImage, IMAGE_LIMITS } from "./image-bytes";
 import {
   exifSegment,

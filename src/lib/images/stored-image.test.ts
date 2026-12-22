@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { leastCpuMs, SIXTEENFOLD_LIMIT } from "../../../../tests/cpu-time";
+import { leastCpuMs, SIXTEENFOLD_LIMIT } from "../../../tests/cpu-time";
 import { checkImage, cleanStoredImage, IMAGE_LIMITS, verifyStoredCopy, type StoredImageClean } from "./image-bytes";
 import {
   CAMERA_LATITUDE,
