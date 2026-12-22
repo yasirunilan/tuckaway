@@ -65,13 +65,18 @@ export default async function setup(project: TestProject) {
 /**
  * Make sure the items bucket holds one object that no test deletes (USE-68).
  * The local Storage service keeps files in folders, and after each delete it
- * removes every folder above the file that is left empty, up to its root, as
- * a recursive removal. So when the last object of the bucket goes, the
- * bucket's folder goes with it, and so does a folder that another request
- * made in it meanwhile: two test runs that share a stack could fail each
- * other's uploads with "No such file or directory". This object keeps the
- * bucket's folder from ever being empty. It sits outside every account's
- * folder, where only the service role reaches it, and stays on the stack.
+ * removes every folder above the file that is left empty, up to its root.
+ * Its version of 7 December did so as a recursive removal. So when the last
+ * object of the bucket went, the bucket's folder went with it, and so did a
+ * folder that another request made in it meanwhile: two test runs that share
+ * a stack could fail each other's uploads with "No such file or directory".
+ * This object keeps the bucket's folder from ever being empty. The version in
+ * Supabase CLI 3.7.0 removes each folder with a plain rmdir, which refuses a
+ * folder that holds anything, and puts an upload's staged file in its folder
+ * before anything else. So it no longer loses an upload this way (USE-244),
+ * and the object stays for a version that brings the old removal back. It
+ * sits outside every account's folder, where only the service role reaches
+ * it, and stays on the stack.
  */
 async function keepBucketFolder(url: string, serviceRoleKey: string): Promise<void> {
   const admin = createClient(url, serviceRoleKey, { auth: { persistSession: false, autoRefreshToken: false } });
