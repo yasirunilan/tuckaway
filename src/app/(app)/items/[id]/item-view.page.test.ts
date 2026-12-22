@@ -5,7 +5,9 @@ import { flushSync } from "react-dom";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 
+import type { BudgetStatus } from "@/lib/budget/status";
 import type { ItemDetail } from "@/lib/items/detail";
+import { PENDING_PARAGRAPH } from "@/lib/items/detail-view";
 import { resetOpened, seenFor } from "@/lib/items/opened";
 import { allowanceTime } from "@/lib/limits/data-budget-words";
 
@@ -1632,5 +1634,50 @@ describe("an image while the image allowance is reached", () => {
       await network.answer(reply({ result: "queued", owner: OWNER }));
       expect(status.textContent).toBe("Reading this note…");
     });
+  });
+});
+
+// USE-126 (design review of PR #116, finding 2): no paid call holds back an
+// item saved "Don't analyze", so under any AI pause its page says nothing of
+// a pause and its clock keeps turning. The whole app's pause is the only one
+// the item page shows (USE-100); "user" and "credit" are here too, so a
+// notice for them later can't reach these items either.
+describe('a waiting item saved "Don\'t analyze" while an AI pause holds (USE-126)', () => {
+  const RESUMES = "2026-12-21T00:00:00.000Z";
+  const PAUSES: [BudgetStatus["paused"], BudgetStatus][] = [
+    ["app", { spentUsd: 0.02, ceilingUsd: 0.1, paused: "app", resumesAt: RESUMES }],
+    ["user", { spentUsd: 0.1, ceilingUsd: 0.1, paused: "user", resumesAt: RESUMES }],
+    ["credit", { spentUsd: 0, ceilingUsd: 0.1, paused: "credit", resumesAt: null }],
+  ];
+  const ITEMS = [
+    detail({ kind: "note", status: "pending", skipAi: true }),
+    detail({ kind: "link", status: "pending", skipAi: true, url: "https://example.com/", note: null }),
+    detail({ kind: "image", status: "pending", skipAi: true, note: null }),
+  ].map((item) => [item.kind, item] as const);
+
+  function drawWith(item: ItemDetail, budget: BudgetStatus) {
+    render(createElement(SaveProvider, null, createElement(ItemScreen, { owner: OWNER, initial: item, budget, serverNow: Date.now() })));
+  }
+
+  beforeEach(() => {
+    vi.setSystemTime(Date.parse("2026-12-20T10:00:00Z"));
+  });
+
+  describe.each(PAUSES)("under the %s pause", (_pause, budget) => {
+    it.each(ITEMS)("%s: no pause notice, the usual paragraph, and the clock turning", (_kind, item) => {
+      drawWith(item, budget);
+      expect(document.body.textContent).not.toMatch(/paused/i);
+      expect(screen.getByText(PENDING_PARAGRAPH)).toBeTruthy();
+      expect(document.querySelector(".animate-spin")).not.toBeNull();
+      expect(screen.getByRole("button", { name: "Check now" })).toBeTruthy();
+    });
+  });
+
+  it("while the same item, to be analyzed, shows the whole app's pause with the clock still", () => {
+    drawWith(detail({ kind: "note", status: "pending", skipAi: false }), PAUSES[0][1]);
+    // In the browser the line goes on to say until when.
+    expect(screen.getByText(/^Reading is paused for everyone/)).toBeTruthy();
+    expect(screen.queryByText(PENDING_PARAGRAPH)).toBeNull();
+    expect(document.querySelector(".animate-spin")).toBeNull();
   });
 });

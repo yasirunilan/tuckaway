@@ -30,6 +30,31 @@ function draw(initial?: SearchState) {
   return screen.getByRole<HTMLInputElement>("textbox", { name: "Search everything you've saved" });
 }
 
+// USE-185 (docs/DESIGN.md, Search box, "Placeholder"): at 320px the
+// placeholder showed "Search everything you've save". It is set a size below
+// the typed text, and ends in an ellipsis where it still doesn't fit, as at
+// 200% text. While the box has focus, where Chrome draws no ellipsis, a
+// placeholder that doesn't fit isn't shown. happy-dom draws nothing and has no
+// container queries, so the classes are what is checked here;
+// tests/built/field-fit.test.ts measures them in Chrome.
+describe("the search box's placeholder", () => {
+  it("keeps the words, a size below the typed text, and ends in an ellipsis rather than being cut", () => {
+    const box = draw();
+    expect(box.placeholder).toBe("Search everything you've saved");
+    const classes = box.className.split(/\s+/);
+    expect(classes).toEqual(expect.arrayContaining(["placeholder:text-body-sm", "text-ellipsis", "placeholder:text-muted", "text-body"]));
+    // What is typed stays `body`, so a phone doesn't zoom in when the box takes focus.
+    expect(classes.filter((name) => /^text-(body|body-sm|label|meta)$/.test(name))).toEqual(["text-body"]);
+  });
+
+  it("isn't shown while the box has focus and is narrower than the placeholder's 13.5rem, plus 66px of padding and border and 2px to spare", () => {
+    const box = draw();
+    expect(box.className.split(/\s+/)).toContain("@max-[calc(13.5rem+68px)]:focus:placeholder:text-transparent");
+    // The box's wrapper is the container that the query measures.
+    expect(box.parentElement!.className.split(/\s+/)).toEqual(expect.arrayContaining(["relative", "@container"]));
+  });
+});
+
 describe('"Try again" after a search failed', () => {
   it("moves focus to the search box at once, before any answer", async () => {
     const user = userEvent.setup();
