@@ -45,7 +45,10 @@ export type DescribeResult =
       inputTokens: number;
       outputTokens: number;
     }
-  /** No reply could be used after two requests. */
+  /**
+   * No reply could be used: after two requests, or after one that the
+   * provider's safety system declined (finish reason `content-filter`).
+   */
   | { status: "invalid"; model: string; inputTokens: number; outputTokens: number };
 
 export type EmbedResult = { embedding: number[]; dimensions: number; model: string; tokens: number };
@@ -319,6 +322,11 @@ type Attempt =
   | { outcome: "ok"; description: Description; cut: boolean }
   /** The reply reached the output limit and nothing in it can be used. */
   | { outcome: "cut" }
+  /**
+   * The provider's safety system declined the request, and nothing in the
+   * reply can be used. The same request would usually be declined again.
+   */
+  | { outcome: "declined" }
   | { outcome: "invalid" };
 
 /** Build an adapter from ready-made models. Tests pass fakes here. */
@@ -389,15 +397,19 @@ export function createAiAdapter(models: AdapterModels): AiAdapter {
         }
 
         const wasCut = finishReason === "length";
+        // The AI SDK's own name for a content or safety stop, whichever
+        // provider made it: Anthropic's `refusal` arrives as this (threat
+        // 132). Read only when the reply holds nothing usable.
+        const declined = finishReason === "content-filter";
         if (raw === undefined && wasCut && form === "full") raw = (await salvageCutReply(text)) ?? undefined;
-        if (raw === undefined) return { outcome: wasCut ? "cut" : "invalid" };
+        if (raw === undefined) return { outcome: wasCut ? "cut" : declined ? "declined" : "invalid" };
 
         const description = normalizeDescription({ extractedText: "", ...raw });
         // A title of nothing but spaces, invisible characters or ones that
         // cannot be stored is no title. Treated like any other invalid
         // reply: asked once more, then the caller falls back to what it
-        // knows itself.
-        if (!hasVisibleCharacter(description.title)) return { outcome: "invalid" };
+        // knows itself. In a declined reply it ends the call.
+        if (!hasVisibleCharacter(description.title)) return { outcome: declined ? "declined" : "invalid" };
         // The app knows a note is a note. The model's word on that is not
         // taken, however the note reads or what it asks for.
         const typed = input.kind === "text" && input.source === "note" ? { ...description, itemType: "note" as const } : description;
@@ -406,12 +418,18 @@ export function createAiAdapter(models: AdapterModels): AiAdapter {
 
       // At most two requests. A malformed reply is asked for once more as it
       // was. A reply cut at the output limit would be cut again, so it is
-      // followed by the short form instead. A failed call is thrown as an
-      // `AiCallError`, and the caller decides by its kind what happens next.
+      // followed by the short form instead. A reply the provider's safety
+      // system declined is not asked for again in either form: the same item
+      // would usually be declined again, and each request is paid for
+      // (USE-257). Nothing records the decline, which would say something
+      // about the item: the caller falls back as after two unusable replies.
+      // A failed call is thrown as an `AiCallError`, and the caller decides
+      // by its kind what happens next.
       let form: "full" | "short" = "full";
       for (let attempt = 0; attempt < 2; attempt++) {
         const answer = await ask(form);
         if (answer.outcome === "ok") return { status: "ok", description: answer.description, cut: answer.cut, model, ...spent };
+        if (answer.outcome === "declined") break;
         if (answer.outcome === "cut") form = "short";
       }
       return { status: "invalid", model, ...spent };

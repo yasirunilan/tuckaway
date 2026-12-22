@@ -304,8 +304,9 @@ describe("the could-not-load screen", () => {
     expect(html).toContain("Try again");
     expect(html).not.toContain("<ul");
     expect(html).not.toContain("Saved in this visit");
-    // On its own, the block sits where the empty state does.
-    expect(html).toContain('<section class="px-6 pt-[120px] md:px-0" role="alert">');
+    // On its own, the block sits where the empty state does, with 6rem below
+    // "Try again", so the floating Save button never covers it (USE-184).
+    expect(html).toContain('<section class="px-6 pt-[120px] pb-24 md:px-0 md:pb-0" role="alert">');
   });
 
   it("lists what is saved while it shows, so a save is not silent", () => {

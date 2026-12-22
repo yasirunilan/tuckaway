@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { FAR_CEILINGS } from "@/lib/ai/budget-testing";
 import { createAiAdapter, createAiAdapterFromConfig, type AiAdapter } from "@/lib/ai/adapter";
 import { readAiConfig } from "@/lib/ai/config";
-import { createFakeEmbeddingModel, createFakeLanguageModel, createFakeMeter, fakeBilled, fakeFingerprint, type FakeFailure, type FakeMeter, type FakeSeen } from "@/lib/ai/fake";
+import { createFakeEmbeddingModel, createFakeLanguageModel, createFakeMeter, fakeBilled, fakeFingerprint, type FakeDecline, type FakeFailure, type FakeMeter, type FakeSeen } from "@/lib/ai/fake";
 import { PROBE_NOTE, probeInput } from "@/lib/ai/probe";
 
 import type { EnricherRegistry } from "./enrichers/types";
@@ -168,10 +168,10 @@ function memoryQueue(count: number) {
  * An adapter on the fake models. `maxRetries: 0` keeps the SDK from waiting
  * between its own retries of a busy answer; the adapter tests cover those.
  */
-function fakeAi(options: { describe?: (FakeFailure | null)[]; embed?: (FakeFailure | null)[]; retryAfterSeconds?: number; meter?: FakeMeter; seen?: (FakeSeen | null)[] }) {
+function fakeAi(options: { describe?: (FakeFailure | null)[]; declines?: (FakeDecline | null)[]; embed?: (FakeFailure | null)[]; retryAfterSeconds?: number; meter?: FakeMeter; seen?: (FakeSeen | null)[] }) {
   const meter = options.meter ?? createFakeMeter();
   const adapter = createAiAdapter({
-    describe: { model: createFakeLanguageModel({ failures: options.describe, meter, retryAfterSeconds: options.retryAfterSeconds, seen: options.seen }), id: "fake/describe-v1" },
+    describe: { model: createFakeLanguageModel({ failures: options.describe, declines: options.declines, meter, retryAfterSeconds: options.retryAfterSeconds, seen: options.seen }), id: "fake/describe-v1" },
     embed: { model: createFakeEmbeddingModel({ failures: options.embed, meter, retryAfterSeconds: options.retryAfterSeconds }), id: "fake/embed-v2" },
   });
   const ai: AiAdapter = {
@@ -412,6 +412,41 @@ describe("a request refused because of the item", () => {
     expect(memory.jobs.slice(1).every((job) => job.status === "done")).toBe(true);
     expect(meter.failed).toHaveLength(1);
     expect(settingLines(lines)).toEqual([]);
+  });
+
+  // Threat 132: nothing documents a refusal as an error, but if a provider's
+  // safety system ever answered with a 400, the item would end here, and no
+  // later run would ask about it again.
+  it("is not asked about by a later run either", async () => {
+    const memory = memoryQueue(1);
+    const seen: (FakeSeen | null)[] = [];
+    const { ai, meter } = fakeAi({ describe: ["refused", null], seen });
+    expect(await run(memory, ai).result).toMatchObject({ status: "ok", claimed: 1, failed: 1, done: 0, retried: 0 });
+    expect(memory.jobs[0]).toMatchObject({ status: "failed", attempts: 1, lastError: "ai_refused" });
+    expect(seen).toHaveLength(1);
+
+    memory.advance(24 * 60 * 60 * 1000);
+    expect(await run(memory, ai).result).toMatchObject({ status: "ok", claimed: 0 });
+    expect(seen).toHaveLength(1);
+    expect(meter.failed).toHaveLength(1);
+    expect(meter.describe).toEqual([]);
+  });
+});
+
+// Threat 132 and USE-257: the way the installed packages report a decline.
+describe("a request the provider's safety system declined", () => {
+  it("is the only one: the item falls back to its own words, and no later run asks about it", async () => {
+    const memory = memoryQueue(1);
+    const { ai, meter } = fakeAi({ declines: ["words", null] });
+    expect(await run(memory, ai).result).toMatchObject({ status: "ok", claimed: 1, done: 1, failed: 0, retried: 0 });
+    expect(memory.jobs[0]).toMatchObject({ status: "done", attempts: 1 });
+    expect(memory.stored[memory.jobs[0].itemId]).toEqual({ title: "note number 0", vector: true });
+    expect(meter.describe.map((call) => call.finish)).toEqual(["content-filter"]);
+    expect(memory.usage).toEqual(fakeBilled(meter));
+
+    memory.advance(24 * 60 * 60 * 1000);
+    expect(await run(memory, ai).result).toMatchObject({ status: "ok", claimed: 0 });
+    expect(meter.describe).toHaveLength(1);
   });
 });
 

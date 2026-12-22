@@ -171,7 +171,8 @@ enable_refresh_token_rotation = true
 # Requires enable_refresh_token_rotation = true.
 refresh_token_reuse_interval = 10
 # Allow/disallow new user signups to your project.
-# Off on purpose: accounts are created by the deployer with `pnpm owner:create`, never by a visitor.
+# Off on purpose, also once sign-ups open (decision 135): accounts are made by `pnpm owner:create`,
+# or by the app's server on the create-account step (USE-106), never by the sign-in service for a visitor.
 enable_signup = false
 # Allow/disallow anonymous sign-ins to your project.
 enable_anonymous_sign_ins = false

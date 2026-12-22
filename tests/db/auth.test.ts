@@ -730,7 +730,7 @@ describe("the emails the app never asks for", () => {
   });
 });
 
-describe("the owner-creation script", () => {
+describe("the account script", () => {
   const script = "scripts/create-owner.mjs";
   // A bare environment, so nothing from the developer's shell or .env.local leaks in.
   const bare = { PATH: process.env.PATH, NODE_ENV: "test", NEXT_PUBLIC_SUPABASE_URL: local.url } as const;

@@ -75,10 +75,14 @@ jobs:
           fi
           node "$script"
       # Runs even when the plan failed, so that every run scans the history.
+      # One exact release, pinned by its digest (USE-202): with `latest`, a new
+      # release could fail main with no change in the repository. To move to a
+      # newer one, run this command with it over every branch first, and change
+      # the tag and the digest together.
       - name: Scan the full history with gitleaks
         if: ${{ !cancelled() }}
         run: |
-          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:latest \
+          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
             git /repo --redact --no-banner --exit-code 1
       # USE-135: search stores with each row the version of the word cutter
       # that cut it, so a version's line in versions.txt never changes once it
@@ -191,12 +195,15 @@ jobs:
       # the mail catcher (mailpit) that the tests read sign-in emails from.
       # Image transformation (imgproxy), realtime, Studio and postgres-meta,
       # edge functions, logs (logflare, vector) and the pooler (supavisor) are
-      # not used.
+      # not used. As `pnpm db:start` does, it starts them on a Docker network
+      # that publishes their ports on 127.0.0.1 only (USE-219). The script
+      # needs nothing but Node.js, so it runs before `pnpm install`, with
+      # setup-cli's CLI.
       - name: Start local Supabase and apply migrations (in the background)
         if: needs.secrets.outputs.database != 'false'
         background: true
         timeout-minutes: 10
-        run: supabase start --exclude imgproxy,realtime,studio,postgres-meta,edge-runtime,logflare,vector,supavisor
+        run: node scripts/db-start.mjs --exclude imgproxy,realtime,studio,postgres-meta,edge-runtime,logflare,vector,supavisor
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm typecheck
@@ -204,6 +211,12 @@ jobs:
       # Fails here if the start failed. Returns at once when there was none.
       - name: Wait for local Supabase
         wait-all:
+      # USE-219: fails while any of the stack's ports answers beyond the
+      # runner, which `pnpm db:ports` checks the same way on a developer's
+      # computer. This is the Linux result, with Docker Engine.
+      - name: Check that the local stack answers only on this computer
+        if: needs.secrets.outputs.database != 'false'
+        run: node scripts/db-ports.mjs
       # The security-header test reads the replies of a real build, signed in
       # as two accounts, so it needs the local stack's public settings at
       # build time. They belong to the throwaway local stack only.
