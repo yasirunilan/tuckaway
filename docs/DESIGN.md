@@ -6970,9 +6970,7 @@ Built to the sections above, with the words word for word. Where the build settl
 
 What a save looks like from the tap to the finished item: **saving**, **still being read**, **not saved** and **couldn't be read**, on home, on the item page and on the share page, for the add sheet, the share sheet and a capture token alike. "Couldn't be read" is USE-207's, as built. The words of every new or changed string wait for the owner's approval, word for word, on USE-172.
 
-The architect's plan (arch110, comment 9aeccb59 on USE-172) shows every kind's row before the server answers, as an image's row already does, and builds this design in three pull requests. Section 10 says which brings what.
-
-**Built so far: PR (a)** (see "Built in USE-172's PR (a)" below). **Not built yet:** sections 4 and 5 (PR b); in section 6, the "Signed out" row with "Sign in again", "Kept through a reload" and the line when a hold ends (PR c); and in section 7, home's line for a share whose 10 minutes ended. Until (b), the item page keeps "That can take a few minutes." and doesn't change by itself (Item page, "Pending, paragraph").
+The architect's plan (arch110, comment 9aeccb59 on USE-172) shows every kind's row before the server answers, as an image's row already does, and builds this design in three pull requests. Section 10 says which brings what. **PR (a) is built** (see [Built in USE-172's PR (a)](#built-in-use-172s-pr-a)). Parts marked "PR (b), not built yet" or "PR (c), not built yet" are designed but not built: until they are, the app does what the rest of this file says for them.
 
 Stitch, project 8161054487235058509:
 
@@ -6982,9 +6980,9 @@ Stitch, project 8161054487235058509:
 | Home - Saving, saved and being read | d617a6ec… | The same rows in variant R2 (not taken). Another screen has this title, 64ca4a9d…: a first draft, build nothing from it |
 | Home - Not saved, the row stays (recommended) | ad7af6bd… | An image not saved (no answer, with "Try again"), a note refused (no "Try again"), a link over the daily limit |
 | Home - Not saved, the sheet comes back (variant, not taken) | 9e4ad6f4… | Today's behaviour for a failed image, for comparison |
-| Home - Not saved after a reload, and a hold that ended | 78969eca… | A link not saved, shown again after a reload, with no reason line; the line for a note whose hold ended |
-| Item - Link, being read | 30b905b3… | The status block with the new paragraph and "Check now" |
-| Item - Link, being read, AI credit run out | 989db29b… | The credit notice in place of the paragraph, with the still clock |
+| Home - Not saved after a reload, and a hold that ended | 78969eca… | A link not saved, shown again after a reload, with no reason line; the line for a note whose hold ended. PR (c), not built yet |
+| Item - Link, being read | 30b905b3… | The status block with the new paragraph and "Check now". PR (b), not built yet |
+| Item - Link, being read, AI credit run out | 989db29b… | The credit notice in place of the paragraph, with the still clock. PR (b), not built yet |
 | Share - Saved, link, being read | e48a642e… | Its row in R1 |
 | Share - Saved, link, being read | 0890938e… | Its row in R2 (not taken) |
 
@@ -6993,8 +6991,8 @@ Stitch, project 8161054487235058509:
 | State | Home's list (and search results) | Item page | Share page | Add sheet | Capture token |
 |---|---|---|---|---|---|
 | Saving | Row: site or kind, then "Saving…" (section 2) | None: the item has no page yet | "Saving" state, as built | Closed at the tap for every kind, as for an image today. A sheet that came back to copy first stays open while it saves (section 6) | Nothing to show: the reply comes when it is saved |
-| Saved, still being read | Row: site or kind, "Saved {time}", then "Reading this page…" (section 3) | Status block with the new paragraph, or a pause notice; it changes by itself when done (sections 4 and 5) | "Saved" state, its row as on home | Closed; "Saved." is announced, as built | `201 {"id", "status": "saved"}`, as built; never waits for reading |
-| Not saved | Row: "Not saved", the reason, "Try again" where it could work, "Discard"; kept through a reload, and a line under the search box when its hold ends (section 6) | None | The "Not saved" states, as built; USE-208's kept states once that is built (section 7) | Closed: the row says it. It opens again with what was added, and today's words, when the next step would lose it: when a press finds that another account has signed in on this browser, and until PR (c) when a save is refused because the person was signed out (section 6, "Copy first") | The fixed `error` and `message`, as built (section 8) |
+| Saved, still being read | Row: site or kind, "Saved {time}", then "Reading this page…" (section 3) | Status block with the new paragraph, or a pause notice; it changes by itself when done (sections 4 and 5). PR (b), not built yet: until then as built | "Saved" state, its row as on home | Closed; "Saved." is announced, as built | `201 {"id", "status": "saved"}`, as built; never waits for reading |
+| Not saved | Row: "Not saved", the reason, "Try again" where it could work, "Discard" (section 6). Kept through a reload, and a line under the search box when its hold ends: PR (c), not built yet | None | The "Not saved" states, as built; USE-208's kept states once that is built (section 7) | Closed: the row says it. It opens again with what was added, and today's words, when the next step would lose it: when a press finds that another account has signed in on this browser, and until PR (c) when a save is refused because the person was signed out (section 6, "Copy first") | The fixed `error` and `message`, as built (section 8) |
 | Couldn't be read | USE-207's row, as built | USE-207's block, as built | Never shown: the page shows the row as the save's reply gives it | None | None |
 
 ### 2. The row while it is saving
@@ -7032,7 +7030,7 @@ R1 in detail:
 
 ### 4. The item page while it is read
 
-*Not built yet: PR (b).*
+**PR (b), not built yet.** Until then the item page's pending block is as built: today's paragraph, "The summary and tags will show here when it's done. That can take a few minutes.", and only the whole app's pause notice (USE-100).
 
 The status block stays where it is, and so does its status line. Under the status line, 8px below it, the first of these that applies:
 
@@ -7058,7 +7056,7 @@ The status block stays where it is, and so does its status line. Under the statu
 
 ### 5. Changing by itself while open
 
-*Not built yet: PR (b).*
+**PR (b), not built yet.** Until then a waiting item changes only as built: when the page loads, when its tab comes back to the front, and with the item page's "Check now".
 
 Line 2: while home or the item page is open, a waiting item changes to its finished form within 10 seconds of being read, without a reload. How the page learns it is the plan's (section 10).
 
@@ -7092,7 +7090,7 @@ Every kind's row shows before the server answers (the plan, PR a), so every kind
 | Title | As while saving: what is known, `title`, `muted`, two lines at most |
 | Status line | 4px below the title, `meta` weight 500: a 16px icon, 6px gap, **Not saved**. Icon and colour by cause, below |
 | Reason | 2px below, `meta`, `foreground`. Never cut: it wraps |
-| Buttons | 8px below the reason, left aligned, 8px apart, wrapping to a second line when they don't fit. Each at least 44px tall. "Try again": outlined, `label` weight 500, 16px side padding. "Discard": the text button, as "Check now". "Sign in again": the text-button link, as elsewhere |
+| Buttons | 8px below the reason, left aligned, 8px apart, wrapping to a second line when they don't fit. Each at least 44px tall. "Try again": outlined, `label` weight 500, 16px side padding. "Discard": the text button, as "Check now". "Sign in again" (PR (c), not built yet): the text-button link, as elsewhere |
 | Right side | As while saving: the picture from this device, the link placeholder, or none for a note |
 
 **Causes.** The causes are the add sheet's. Each reason is the share page's words, or the add sheet's without its opening "Couldn't save:" (marked changed), because the status line already says it. None is new.
@@ -7103,7 +7101,7 @@ Every kind's row shows before the server answers (the plan, PR a), so every kind
 | 5xx | error, `danger` | Something went wrong on our side. Try again. (both) | Try again, Discard |
 | Refused for now (a 409, or a 429 with no code of its own) | error, `danger` | Tuckaway couldn't save it just now. Try again. (the share page's) | Try again, Discard |
 | Refused (any other 4xx, and `id_conflict`) | error, `danger` | Tuckaway refused it, and trying again won't help. (the share page's) | Discard |
-| Signed out (PR c, not built yet: until then the sheet comes back, below) | padlock, `foreground`, as the share page | You've been signed out. Sign in again, then check it before saving. (the share page's) | Sign in again, Discard |
+| Signed out (PR (c), not built yet: until then the sheet comes back, "Copy first" below) | padlock, `foreground`, as the share page | You've been signed out. Sign in again, then check it before saving. (the share page's) | Sign in again, Discard |
 | `slow_down` for a minute | error, `danger` | **Changed:** Too many requests at once. Wait a minute, then try again. (the sheet's) | Try again, Discard |
 | Busy, once USE-162 is built | clock, `pending` (never `danger`, USE-162); "Not saved" in `foreground` | Tuckaway is busy right now. Wait a minute, then try again. (USE-162's line for "Show more", awaiting the owner's approval there) | Try again, Discard |
 | `daily_limit` | pause-circle, `pending`; "Not saved" in `foreground` | **Changed:** You've reached the daily limit of 50 new items. You can save again from 1:00 tomorrow. (the sheet's, without "Couldn't save:") | Discard; "Try again" too once that time has passed |
@@ -7115,7 +7113,7 @@ Every kind's row shows before the server answers (the plan, PR a), so every kind
 * The numbers and times follow Limits, section 0: from the reply, never written into code, left out when the reply doesn't carry them.
 * **"Try again"** sends the same save again, with the same id, so it saves once, never twice. The row goes back to "Saving…" in place. It shows only where another try could work (USE-207's rule), and the limits never try again by themselves.
 * **"Discard"** removes the row and what was added, with no confirmation, as the share page's Discard. Nothing was saved, so nothing is deleted.
-* **"Sign in again"** (from PR c) opens sign-in. A session that only ran out isn't "Sign out" (line 3): after signing in again to the same account, by any way of signing in, home shows the row again, as after a reload (below). Nothing is sent until "Try again" is pressed, so the person checks it first, as the reason said. Until PR (c), a failure because the person was signed out keeps today's sheet instead of this row (below, "Copy first").
+* **"Sign in again"** (PR (c), not built yet) opens sign-in. A session that only ran out isn't "Sign out" (line 3): after signing in again to the same account, by any way of signing in, home shows the row again, as after a reload (below). Nothing is sent until "Try again" is pressed, so the person checks it first, as the reason said. Until PR (c), a failure because the person was signed out keeps today's sheet instead of this row (below, "Copy first").
 * **Where it sits:** where the row was added, at the top of "Recent", newest first, above the saved items. It is not a search result: while the search box holds text it is not shown, and it is back when the box is cleared.
 * **While "Couldn't load your items" shows,** rows added in this visit are listed first, as built, under the label **Added in this visit** (**changed** from "Saved in this visit", which a row that isn't saved would contradict).
 * **The first save.** The guide gives way to the list as soon as the first row shows, as today. If that row is discarded and nothing else is saved, the guide comes back, as after deleting the last item.
@@ -7127,11 +7125,11 @@ Every kind's row shows before the server answers (the plan, PR a), so every kind
 * **What:** the sheet opens again with what was added, as it was sent, and the reason's words, as today when the sheet was still open: "This tab is signed in to a different account now. Copy your text, then reload." with "Reload", or "You've been signed out, so this wasn't saved. Signing in again clears this form, so copy your text first." with "Sign in again". Its row goes. For another account, the out-of-date notice replaces the list behind the sheet, as built.
 * **Its Save keeps it open,** for every kind. The button reads "Saving…" until the server answers, with the field and the controls held as [Add control](#add-control) describes for that state. Saved, the sheet closes, and the row shows at the top as saved (section 3), or the next sheet opens. Refused, the sheet shows that refusal in place, as built. The sheet is there so that nothing is lost unseen, so it doesn't close at the tap, and for another account the list behind it is replaced, so a row would have nowhere to show.
 * **Every other row that isn't saved comes back the same way,** one at a time, newest first, as a waiting draft does today: closing the sheet opens the next. A row still saving joins when its answer comes. "Reload" or "Sign in again" shows only in the last sheet, so neither drops one that hasn't been shown. An image comes back as chosen: it can't be copied, and the step loses it, as today.
-* **No other "Reload" drops one unseen** (the designer, for dev111, 22 December 2026). Every "Reload" the app shows because another account has signed in follows the sheet's rule. On home, the out-of-date notice shows without its "Reload" while a row is still saving, and the button appears once no row can come back; nothing is said when it appears. On any other page (an item, Settings, Delete account, and Import's and Export's stopped states), while a row isn't saved, whether still saving, not saved or waiting to come back, its "Reload" opens home instead, inside the app, since a new page would lose them. A press on any page that finds another account puts the whole tab out of date, so home then shows its notice and brings each row back through the sheet, as for a press made there. With none left, every "Reload" reloads, as built. No words change.
+* **No other "Reload" drops one unseen** (the designer, for dev111, 22 December 2026). Every "Reload" the app shows because another account has signed in, except the share page's own, follows the sheet's rule. On home, the out-of-date notice shows without its "Reload" while a row is still saving, and the button appears once no row can come back; nothing is said when it appears. On any other page (an item, Settings, Delete account, and Import's and Export's stopped states), while a row isn't saved, whether still saving, not saved or waiting to come back, its "Reload" opens home instead, inside the app, since a new page would lose them. A press on any page that finds another account puts the whole tab out of date, so home then shows its notice and brings each row back through the sheet, as for a press made there. With none left, every "Reload" reloads, as built. No words change. The share page's own "Reload" stays as built: it loads that page again to check its share, which a trip home would leave behind, and the page, opened as a new document from a share, holds a row added on home only if the person went home from it and came back with Back.
 * **When the page finds it by itself** (the other-tabs check, as built: when another tab signs in, when the tab comes back to the front, and every five minutes), it loads again, and what wasn't saved goes unseen, as an open sheet's draft does today. The person at the screen then may not be the one who added it, and the other account sees nothing (po111). From PR (c), the account that added it is told if it signs in here again within 7 days (below). po111 agreed (398a5391): "told first" is about a step the person takes, not a reload the page makes by itself. The same check finding the person signed out also loads again: after "Sign out" or a session ended from elsewhere, that is po111's rule (below); after a session that only ran out, the row is lost this way until PR (c), which keeps it; po111 accepts that as part of the interim, as today's app loses an open sheet's draft the same way.
 * **Not for the person's own steps:** "Discard", "Sign out", and, until PR (c), reloading or leaving the page (po111 accepted the last as an interim, f234cbd3).
 
-**Kept through a reload** (PR c, not built yet; line 3, as the product owner amended it on 22 December 2026, answer 7eb03c9a). Stitch: Home - Not saved after a reload, and a hold that ended.
+**Kept through a reload** (PR (c), not built yet; line 3, as the product owner amended it on 22 December 2026, answer 7eb03c9a). Stitch: Home - Not saved after a reload, and a hold that ended.
 
 * A row that isn't saved is kept with what was added, in this browser, for the account that added it. Only that account's home shows it.
 * **After a reload,** or after signing in again to the same account, home shows the row again at the top of "Recent": the error icon in `danger` and "Not saved", with no reason line, since the reason may no longer hold, then "Try again" and "Discard". Nothing is sent by itself.
@@ -7148,7 +7146,7 @@ Every kind's row shows before the server answers (the plan, PR a), so every kind
 * **Its hold** is the limit the owner sets for the shares USE-208 keeps ({wait}; the architect proposed 24 hours), counted from when the row was added. The row doesn't show it.
 * **If the device keeps only so many rows** (arch110's question; po111 agrees the shape: the owner's USE-208 number for kept shares, counted apart from them; the number is a security position, so it goes to the owner with (c)'s words): a row past that number, or one the device has no room for, stays in the page's memory as in PR (a). It says so in a line under its reason, `meta`, `foreground`, **new**, for the owner with the rest of (c)'s words: "It isn't kept on this device, so closing or reloading the page loses it." Home's status region says it after the reason, and it joins the buttons' description. When room frees up, the row is kept and the line goes. A kept row is never pushed out to make room.
 
-**When its hold ends** (PR c, not built yet), what was added is deleted from this browser at once and the row goes. Home says so in a line under the search box, the next time it opens, or straight away if it is open. It is USE-208's line for a share that ended, with "added" in place of "shared":
+**When its hold ends** (PR (c), not built yet), what was added is deleted from this browser at once and the row goes. Home says so in a line under the search box, the next time it opens, or straight away if it is open. It is USE-208's line for a share that ended, with "added" in place of "shared":
 
 | Part | Spec |
 |---|---|
@@ -7173,7 +7171,7 @@ Unchanged, but for its row and USE-208:
 * **Not saved:** the states as built, which already show "Not saved", the reason and "Try again" where it could work. Once USE-208 is built, a share kept on the phone shows its kept states instead of the offline and busy ones.
 * **Its hold (line 3).** A share is held for 10 minutes (threat 100) until USE-208 changes that, and a share USE-208 keeps is USE-208's. When the 10 minutes end without it being saved:
   * while the page is shown, "Try again" goes and the expired state shows, as built;
-  * otherwise (not built yet) home shows USE-208's line for a share that ended, W22 with W23, where {wait} is "10 minutes": "A link shared 2 hours ago wasn't saved" / "It was kept on this phone for 10 minutes without being saved. If you still want it, share it again." No new words. Once the page has shown the expired state, home shows no line for it, as in USE-208;
+  * otherwise (PR (c), not built yet) home shows USE-208's line for a share that ended, W22 with W23, where {wait} is "10 minutes": "A link shared 2 hours ago wasn't saved" / "It was kept on this phone for 10 minutes without being saved. If you still want it, share it again." No new words. Once the page has shown the expired state, home shows no line for it, as in USE-208;
   * this needs a record of the share, its kind and when it was shared and nothing of its content, as USE-208's records (section 10).
 
 ### 8. A capture token
@@ -7182,7 +7180,7 @@ Nothing on screen. The reply is as built: `201` with `"status": "saved"` as soon
 
 ### 9. Couldn't be read
 
-USE-207 as built, on the row and the item page. "Try again" goes back to section 3's row and section 4's block, with no new item. Nothing new.
+USE-207 as built, on the row and the item page. "Try again" goes back to section 3's row and section 4's block (from PR (b), not built yet; until then the block as built), with no new item. Nothing new.
 
 ### 10. The architect's plan
 
@@ -7190,9 +7188,9 @@ The plan is arch110's comment 9aeccb59 on USE-172 (22 December 2026). It builds 
 
 | PR | What it brings to the screen |
 |---|---|
-| (a) | Every kind's row at the tap ("Saving…"); "Saved" only once the server has the item; the row once saved, with section 3's words, which are what says "Saved" on home (line 1); N2 with "Try again" on the same id and "Discard"; the share page's row; "Added in this visit"; the sheet that comes back first when a press finds another account, or the person signed out (section 6, "Copy first"). Warm-up requests, and a text save that finishes after the app closes, change nothing on screen |
-| (b) | Live refresh (section 5); the item page's paragraph and pause notices (section 4) |
-| (c) | After USE-208 merges: rows kept through a reload and signing in again, "Sign in again" and the signed-out reason on a row, and the line when a hold ends or another account's sign-in ended a row (section 6) |
+| (a), built | Every kind's row at the tap ("Saving…"); "Saved" only once the server has the item; the row once saved, with section 3's words, which are what says "Saved" on home (line 1); N2 with "Try again" on the same id and "Discard"; the share page's row; "Added in this visit"; the sheet that comes back first when a press finds another account, or the person signed out (section 6, "Copy first"). Warm-up requests, and a text save that finishes after the app closes, change nothing on screen |
+| (b), not built yet | Live refresh (section 5); the item page's paragraph and pause notices (section 4) |
+| (c), not built yet | After USE-208 merges: rows kept through a reload and signing in again, "Sign in again" and the signed-out reason on a row, and the line when a hold ends or another account's sign-in ended a row (section 6) |
 
 1. **The row comes first for every kind** (PR a).
 2. **Keeping a row that isn't saved** (line 3; po111, 7eb03c9a) comes in PR (c), in USE-208's store and under its one limit: for its own account only, through a reload, a session that only ran out, and signing in again as the same person; gone at "Sign out" and "Sign out everywhere", when the session was ended from elsewhere, when the account is deleted here, and at once when another account signs in, and nothing else removes it; ended when its hold ends; with a record holding no content for home's line. A kept row is never sent by itself: only "Try again" sends it, with the same id.
@@ -7201,7 +7199,7 @@ The plan is arch110's comment 9aeccb59 on USE-172 (22 December 2026). It builds 
    * **A session ended from elsewhere** removes the rows as soon as this browser finds out, and a session that only ran out leaves them (po111, 278f63f6). The plan carries it (arch110, 9aeccb59, as changed after 00:30 UTC on 22 December 2026): every mark lives 10 minutes, as the privacy page promises; the browser is emptied at once wherever the page's script reads the reply that ended the session, and the share worker empties at once on its own request. Its one stated case is a reply that is read but whose page never runs its script within 10 minutes: the rows then stay until their hold ends, never reach another account, and come back if the same account signs in again.
 3. **The share page's 10 minutes** are unchanged (po111): 10 minutes, then USE-208's limit for the shares it keeps. A record of a share whose 10 minutes end while its page isn't shown, so home can show W22 and W23 (section 7), was asked of the plan on 22 December 2026.
 4. **Asking whether items are done** (PR b) uses a request kind of its own, `status`, with its own limits (the plan's owner question 3), so it never uses the item page's. Pages ask every 8 seconds, only while visible and only about waiting items on screen; once a minute while reading is paused or turned off; and, with the plan's option B, once a minute after the first 10 minutes of a wait (section 5).
-5. **The item page learns of a pause while it waits:** the status reply carries the reading pauses.
+5. **The item page learns of a pause while it waits** (PR b): the status reply carries the reading pauses.
 6. **A repeated id** is already answered as saved, for every kind and both steps of a picture.
 
 ### 11. Phone, 320px, 200% text, desktop and dark
@@ -7215,7 +7213,7 @@ The plan is arch110's comment 9aeccb59 on USE-172 (22 December 2026). It builds 
 * Every state is words with an icon; colour never carries it alone. "Saved" is always in words.
 * Text contrast as the colour table: `pending` 6.7, `danger` 6.9, `muted` 5.6 to 1 in light.
 * Every button is at least 44px tall, with the visible focus style.
-* Live changes don't move focus or scroll, and announce only on the item page (section 5). The one exception is a hold that ends while home is shown: line 1 is said once, and focus moves only if it was in the row that went (section 6).
+* Live changes (PR (b), not built yet) don't move focus or scroll, and announce only on the item page (section 5). The one exception is a hold that ends while home is shown (PR (c), not built yet): line 1 is said once, and focus moves only if it was in the row that went (section 6).
 * Announcements hold fixed words only.
 
 ### 13. Do not approximate
@@ -7224,17 +7222,16 @@ The plan is arch110's comment 9aeccb59 on USE-172 (22 December 2026). It builds 
 * No time, and no "usually", anywhere in the waiting state: row, item page or share page.
 * A row that isn't saved never looks saved: `muted` title, no time, "Not saved" in words, not a link.
 * "Try again" only where another try could work, and always with the same id. Nothing on home sends by itself.
-* Every pause that holds an item back is named on its page.
+* Every pause that holds an item back is named on its page (from PR (b), not built yet).
 * Changes made by themselves never move focus or the page, except to keep focus when its row goes (section 6).
 * What was added never just disappears. When a press would drop it for a reason the person didn't choose, the sheet shows it first, where it can be copied, and no "Reload" for another account, on any page, goes before that (section 6). From PR (c), a hold that ends, or another account's sign-in, leaves a line on home, and the line holds nothing that was added. The exceptions are po111's: "Sign out" and a session ended from elsewhere, without a word, and a reload the page makes by itself (section 6, "Copy first").
 * A row that isn't saved shows only to the account that added it, in the browser it was added in.
 
 ### Built in USE-172's PR (a)
 
-Sections 1 to 3, section 6 but for what PR (c) brings, and section 7's row, with the words word for word. Where the build settles something those sections leave open, for the designer's review:
+Sections 1 to 3, section 6 but for what PR (c) brings, and section 7's row, with the words word for word. Where the build settles something those sections leave open (reviewed by the designer, 22 December 2026):
 
 * **A sheet that came back, closed while it saves** (its close button, Escape, or leaving home): saved, its row shows at the top as saved and the kept draft goes; refused, it comes back next with the refusal's words, before any draft already waiting, as a failed save that waited did before.
-* **The share page's "Reload"** stays as built, as section 6's list leaves it out. The share page opens as a new document, from a share, so it holds a row added on home only if the person went home from it and came back with Back.
 * **The warm-ups** (decision 209) change nothing on screen. The sheet warms the save when it opens, and the upload when a picture is chosen or the sheet opens with one; the share page's worker warms them at a share.
 
 ### Decisions (USE-172)
@@ -7296,9 +7293,9 @@ Sections 1 to 3, section 6 but for what PR (c) brings, and section 7's row, with
 - A control that sends to an AI provider something the owner kept from it says so in words above it, before it is pressed. Every refusal starts "Not started.", so the owner knows nothing was sent.
 - A third-party check that most people never see takes no space and says nothing until it is needed. When it shows, it sits just before the one button it gates, is named in our words ("Security check"), and never disables that button (USE-103).
 - An invitation to do something outside the app says, before each of its links, what that step takes and who will see what (USE-174). Its steps come in order, each with its own link. Only the last step's link and "No thanks" end it, for good on every device, and after the last link every step stays on screen until home is next loaded.
-- A wait whose end isn't known names no time and no "usually". It says what happens when the wait ends, and that nothing has to stay open (USE-172).
-- A save that fails after its row showed keeps the row where it was. It says "Not saved" and why in words, keeps what was added in that browser for that account until it is saved, discarded or signed out, or its hold ends, and never sends again by itself. When the hold ends, a line says so (USE-172).
-- A row that changes by itself as its item is read says nothing and leaves focus and scroll where they are (USE-172).
+- A wait whose end isn't known names no time and no "usually". It says what happens when the wait ends, and that nothing has to stay open (USE-172; on the item page from its PR (b), not built yet).
+- A save that fails after its row showed keeps the row where it was. It says "Not saved" and why in words, keeps what was added until it is saved or discarded, and never sends again by itself (USE-172). Until its PR (c), not built yet, a reload loses it; from (c) it is kept in that browser for that account until it is saved, discarded or signed out, or its hold ends, and when the hold ends, a line says so.
+- A row that changes by itself as its item is read says nothing and leaves focus and scroll where they are (USE-172, PR (b), not built yet).
 
 ## Stitch drift
 
