@@ -155,7 +155,7 @@ const NOTES: { issue: string; heading: string; migration: string; applied: strin
   },
   {
     issue: "USE-168",
-    heading: "### USE-168: deleting an account no longer meets a picture request or a token capture in a deadlock",
+    heading: "### USE-168: deleting an account no longer meets a picture request in a deadlock",
     migration: "20261219100000_delete_account_counts_first.sql",
     applied: "19 Dec 2026",
   },
@@ -688,7 +688,7 @@ function nextToEachOther(first: string, second: string): string[] {
 // USE-168's migration changes nothing the app calls either, so it was merged
 // first and pushed from main, as USE-99's was.
 describe("the README's upgrade note for USE-168", () => {
-  const heading = "### USE-168: deleting an account no longer meets a picture request or a token capture in a deadlock";
+  const heading = "### USE-168: deleting an account no longer meets a picture request in a deadlock";
   const migration = COUNTS_FIRST;
   const text = section(heading).join("\n");
 
@@ -838,10 +838,14 @@ describe("the README's upgrade note for USE-47", () => {
 
 // USE-237's migration changes nothing the app calls either, so it is merged
 // first and pushed from main, as USE-168's is: never from a branch. It sorts
-// just after USE-203's (see USE-203's note above): until both notes are done,
-// a push from main lists the two together. A migration sorted between the
-// two would be listed too: the test fails then. The check names USE-168's
-// marker as well as its own, since the function keeps both.
+// just after USE-203's (see USE-203's note above), and just before USE-181's
+// and USE-195's, which builds on it: until those notes are done, a push from
+// main lists them together, and each note says which of the others may come
+// with it. A migration sorted between them would be listed too: the test
+// fails then. The check names USE-168's marker as well as its own, since the
+// function keeps both.
+const ROWS_FIRST = "20261222150000_deletion_rows_first.sql";
+
 describe("the README's upgrade note for USE-237", () => {
   const heading = "### USE-237: an account's deletion clears the sign-in log after the account, not before";
   const migration = FORGETS_LAST;
@@ -849,15 +853,15 @@ describe("the README's upgrade note for USE-237", () => {
   const note = section(heading);
   const text = note.join("\n");
 
-  it("names its own migration, and USE-203's, the one before, which this checkout holds just before it", () => {
+  it("names its own migration, USE-203's, the one before, and USE-181's and USE-195's, the next, which this checkout holds in that order", () => {
     const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])];
-    expect(named).toEqual([migration, before]);
-    expect(nextToEachOther(before, migration)).toEqual([before, migration]);
+    expect(named).toEqual([migration, before, ROWS_FIRST]);
+    expect(nextToEachOther(before, ROWS_FIRST)).toEqual([before, migration, ROWS_FIRST]);
   });
 
-  it("says USE-203's migration may be listed before its own, that both can go in one push, and to answer no to any other", () => {
+  it("says USE-203's migration may be listed before its own and the next one after it, that they can go in one push, and to answer no to any other", () => {
     expect(text).toContain(
-      `lists the migrations to apply: \`${migration}\`, with USE-203's \`${before}\` before it if USE-203's note below isn't done yet. Both can go in this one push. Then answer yes, and if USE-203's was in the list, do step 3 of its note too.`,
+      `lists the migrations to apply: \`${migration}\`, with USE-203's \`${before}\` before it if USE-203's note below isn't done yet. Both can go in this one push. Then answer yes, and if USE-203's was in the list, do step 3 of its note too. If the USE-181 and USE-195 note above isn't done yet, its \`${ROWS_FIRST}\` is listed after this one: it can go in the same push too, and then do step 3 of that note as well.`,
     );
     expect(text).toContain("If it lists any other migration, answer no.");
   });
@@ -912,6 +916,65 @@ describe("the README's upgrade note for USE-237", () => {
     );
     expect(blocks.slice(-2)).toEqual(removal.map((line) => [line]));
     expect(text).toContain("every backup run pings `/fail` with `triggers=missing:refresh_takes_account_first` until the team's fix.");
+  });
+});
+
+/** The body of `fn` as a migration's text writes it, between its `as $$` and the `$$;` that ends it. */
+function functionBody(sql: string, fn: string): string {
+  const start = sql.indexOf(`function ${fn}(`);
+  expect(start).toBeGreaterThan(-1);
+  const open = sql.indexOf("as $$", start);
+  return sql.slice(open, sql.indexOf("$$;", open));
+}
+
+// USE-181's and USE-195's migration replaces two functions the app calls
+// nothing new of, so it is merged first and pushed from main, as USE-237's
+// is. The check names USE-237's marker as well as its own two, since the
+// deletion keeps it.
+describe("the README's upgrade note for USE-181 and USE-195", () => {
+  const heading = "### USE-181 and USE-195: deleting an account no longer meets a token capture, a first setting change or stopping the account in a deadlock";
+  const migration = ROWS_FIRST;
+  const note = section(heading);
+  const text = note.join("\n");
+
+  it("names its own migration, and USE-237's, the one before, which this checkout holds just before it", () => {
+    const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])];
+    expect(named).toEqual([migration, FORGETS_LAST]);
+    expect(nextToEachOther(FORGETS_LAST, migration)).toEqual([FORGETS_LAST, migration]);
+  });
+
+  it("says USE-237's migration may be listed before its own, that both can go in one push, and sends the owner to USE-237's check", () => {
+    expect(text).toContain(
+      `lists the migrations to apply: \`${migration}\`, with USE-237's \`${FORGETS_LAST}\` before it if USE-237's note below isn't done yet. Both can go in this one push. Then answer yes, and if USE-237's was in the list, do step 3 of its note too.`,
+    );
+    expect(text).toContain("If it lists any other migration, answer no.");
+  });
+
+  it("merges first, then pushes once from an up-to-date main, never from a branch", () => {
+    expect(text).toContain("**Merge first, then push from `main`.**");
+    const lines = shellBlocks(note).flat();
+    expect(lines).toEqual(["git fetch origin && git switch main && git pull --ff-only && pnpm install", "pnpm exec supabase db push --remote"]);
+    expect(text).not.toMatch(/origin\/use-\d+/);
+  });
+
+  it("tells the owner to run nothing the CLI suggests when the checkout lacks a migration the hosted project has", () => {
+    expect(text).toContain("Remote migration versions not found in local migrations directory");
+    expect(text).toContain("run none of the commands it suggests");
+    expect(text).toContain("supabase migration repair");
+  });
+
+  it("checks for the markers the migration puts in both functions, and for USE-237's, which the deletion keeps", () => {
+    const sql = readFileSync(path.join(root, "supabase", "migrations", migration), "utf8");
+    const deletion = functionBody(sql, "private.delete_account_now");
+    const stop = functionBody(sql, "private.stop_account");
+    expect(deletion).toContain("-- USE-181");
+    expect(deletion).toContain("-- USE-237");
+    expect(deletion).toContain("-- USE-168");
+    expect(stop).toContain("-- USE-195");
+    expect(text).toContain("d.prosrc like '%USE-181%'");
+    expect(text).toContain("d.prosrc like '%USE-237%'");
+    expect(text).toContain("s.prosrc like '%USE-195%'");
+    expect(text).toContain("d.oid = 'private.delete_account_now(uuid)'::regprocedure and s.oid = 'private.stop_account(text)'::regprocedure");
   });
 });
 

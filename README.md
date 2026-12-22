@@ -2063,6 +2063,28 @@ Newest first.
 
 **Catching up an older copy.** If your copy is several versions behind, apply the notes oldest first, from the bottom of this section up. A push from `main` lists every migration your project lacks at once, and deploying `main` brings the newest version, which needs all of them. So read each note before you push, and do what it asks before its push. Then push, then deploy `main` straight after, whatever order a note gives for its own version: a note's order is for a copy one version behind. Then run each note's checks.
 
+### USE-181 and USE-195: deleting an account no longer meets a token capture, a first setting change or stopping the account in a deadlock
+
+The migration is `20261222150000_deletion_rows_first.sql`. It replaces two functions, each with the same arguments, answers and rights as before, and no grant: `private.delete_account_now`, the one account deletion behind Settings and `private.delete_account`, which now makes the account's missing request-count rows and settings row before it locks them, and `private.stop_account`, which now locks the account's tokens and settings row before it bans the account. It adds no table, column or grant, and nothing in the app changes, so both orders work. **Merge first, then push from `main`.** Until the push, an account's first capture with a token or its first setting change, made while the account is being deleted, or stopping the account while it is being deleted, can still meet the deletion in a deadlock, as before.
+
+1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
+2. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. Run the first line, then the second:
+   ```sh
+   git fetch origin && git switch main && git pull --ff-only && pnpm install
+   pnpm exec supabase db push --remote
+   ```
+   It asks for the database password and lists the migrations to apply: `20261222150000_deletion_rows_first.sql`, with USE-237's `20261222140000_delete_account_forgets_last.sql` before it if USE-237's note below isn't done yet. Both can go in this one push. Then answer yes, and if USE-237's was in the list, do step 3 of its note too.
+   - If it lists any other migration, answer no. If that one belongs to another change that has merged and whose note you haven't done yet, do that note first, then start this one again; otherwise tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
+   - If it stops with anything else, tell the team.
+3. **Check it took,** in the SQL Editor:
+   ```sql
+   select d.prosrc like '%USE-181%' as rows_first, d.prosrc like '%USE-237%' as log_cleared_last, s.prosrc like '%USE-195%' as stop_in_order from pg_proc d, pg_proc s where d.oid = 'private.delete_account_now(uuid)'::regprocedure and s.oid = 'private.stop_account(text)'::regprocedure;
+   ```
+   gives `true`, `true` and `true`. Tell the team it is applied.
+
+- **What changes now.** Nothing anyone sees. An account's first capture with a token or its first setting change, made on another device while the account is being deleted, and stopping an account while it is being deleted, no longer meet the deletion in a deadlock. A deletion in the Supabase dashboard, which takes the account first, can still meet any of them in a deadlock, and Postgres then stops one side, as before (threat 92).
+
 ### USE-237: an account's deletion clears the sign-in log after the account, not before
 
 The migration is `20261222140000_delete_account_forgets_last.sql`. It replaces `private.delete_account_now`, the one account deletion behind Settings and `private.delete_account`, with the same argument, answer and owner's rights, and no grant, and moves one step: it clears the account's entries in the sign-in log and its Google sign-ins in progress right after it deletes the account, instead of before. It also adds one trigger on the sign-in service's refresh tokens, `refresh_takes_account_first`, with its function, which only the sign-in service may run: a session's renewal then takes its account's row first, without waiting, so it never meets the account's deletion in a deadlock, whoever deletes. It adds no table or column and no grant to the app's roles, and nothing in the app changes, so the app works before and after the push. **Merge first, then push from `main`.** Until the push, a sign-in or refresh on another device at the moment an account is deleted can still leave log entries holding the address, as before.
@@ -2073,7 +2095,7 @@ The migration is `20261222140000_delete_account_forgets_last.sql`. It replaces `
    git fetch origin && git switch main && git pull --ff-only && pnpm install
    pnpm exec supabase db push --remote
    ```
-   It asks for the database password and lists the migrations to apply: `20261222140000_delete_account_forgets_last.sql`, with USE-203's `20261221200000_sign_in_emails_bounded.sql` before it if USE-203's note below isn't done yet. Both can go in this one push. Then answer yes, and if USE-203's was in the list, do step 3 of its note too.
+   It asks for the database password and lists the migrations to apply: `20261222140000_delete_account_forgets_last.sql`, with USE-203's `20261221200000_sign_in_emails_bounded.sql` before it if USE-203's note below isn't done yet. Both can go in this one push. Then answer yes, and if USE-203's was in the list, do step 3 of its note too. If the USE-181 and USE-195 note above isn't done yet, its `20261222150000_deletion_rows_first.sql` is listed after this one: it can go in the same push too, and then do step 3 of that note as well.
    - If it lists any other migration, answer no. If that one belongs to another change that has merged and whose note you haven't done yet, do that note first, then start this one again; otherwise tell the team.
    - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
    - If it stops at `refresh_takes_account_first` or `auth.refresh_tokens`, for example with `permission denied` or `must be owner`, nothing of this migration was applied. If the hosted project refuses the trigger, tell the team. Don't work round it.
@@ -2289,7 +2311,7 @@ Nothing to set. After deploying, run health check 50 on an Android phone that ha
 
 - **What changes now.** Nothing anyone sees until you set `PLAY_TEST_OPT_IN_URL`.
 
-### USE-168: deleting an account no longer meets a picture request or a token capture in a deadlock
+### USE-168: deleting an account no longer meets a picture request in a deadlock
 
 **The owner applied `20261219100000_delete_account_counts_first.sql` to the hosted project on 19 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. It replaces `private.delete_account_now`, the one account deletion behind Settings and `private.delete_account`, with the same argument, answer and owner's rights, and no grant, and adds one step at its start: it locks the account's request counts before anything else. It adds no table, column or grant, and nothing in the app changes, so both orders work: deploy this version before or after the push. Until the push, a deletion can still meet a picture request in a deadlock, and the app tries it once more, as before.
 
@@ -2307,7 +2329,7 @@ Nothing to set. After deploying, run health check 50 on an Android phone that ha
    ```
    gives `true` and `true`.
 
-- **What changes now.** Nothing anyone sees. Deleting an account while the same account's pictures load on another device no longer fails now and then. An account's very first capture with a token, made while the account is being deleted, can still meet the deletion in a deadlock, as before (threat 92).
+- **What changes now.** Nothing anyone sees. Deleting an account while the same account's pictures load on another device no longer fails now and then. An account's very first capture with a token, made while the account is being deleted, can still meet the deletion in a deadlock, as before (threat 92). The note for USE-181 and USE-195, above, ends that.
 
 ### USE-123: the sign-in service's limit on session refreshes is set and checked
 
