@@ -1239,10 +1239,18 @@ describe("a valid token is refused everywhere else", () => {
     expect([await snapshot(a), await snapshot(b)]).toEqual(before);
   });
 
-  it("can only POST to the two capture routes", async () => {
-    for (const file of routeFiles.filter((found) => CAPTURE_ROUTES.includes(routePathOf(found)))) {
+  // Each capture route also answers GET since USE-172 (decision 209): the
+  // warm-up, which is handed no request, so nothing a token sends reaches it.
+  // What it answers a real token, and that it neither counts the token's use
+  // nor marks it used, is checked against the built app, because it waits for
+  // a real request (tests/built/warm-up.test.ts).
+  it("can only save through the two capture routes: POST, and the warm-up's GET, which is handed nothing", async () => {
+    const found = routeFiles.filter((file) => CAPTURE_ROUTES.includes(routePathOf(file)));
+    expect(found.map(routePathOf).sort()).toEqual(CAPTURE_ROUTES);
+    for (const file of found) {
       const handlers = (await import(/* @vite-ignore */ file)) as Record<string, unknown>;
-      expect(METHODS.filter((method) => typeof handlers[method] === "function"), file).toEqual(["POST"]);
+      expect(METHODS.filter((method) => typeof handlers[method] === "function"), file).toEqual(["GET", "POST"]);
+      expect((handlers.GET as () => Promise<Response>).length, file).toBe(0);
     }
   });
 
