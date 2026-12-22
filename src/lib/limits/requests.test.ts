@@ -10,6 +10,8 @@ import {
   DEFAULT_REQUEST_LIMITS,
   IMAGE_UNIT_BYTES,
   imageUnits,
+  importCaptureLimit,
+  IMPORT_MINUTE_SHARE,
   MAX_IMAGE_UNITS,
   MAX_IMAGE_FILE_BYTES,
   readRequestLimit,
@@ -87,6 +89,38 @@ describe("the deployment's request limits (USE-116)", () => {
     expect(logged).toHaveBeenCalledOnce();
     expect(String(logged.mock.calls[0][0])).toContain("REQUEST_LIMIT_ITEM");
     expect(String(logged.mock.calls[0][0])).not.toContain(SENTINEL);
+  });
+});
+
+// USE-194, decision 203: an import's capture requests are counted against
+// four fifths of the minute, on the same count as every other save, so the
+// rest of the minute stays open to them. The day is not shared out.
+describe("the import's part of the capture minute (USE-194)", () => {
+  it("is four fifths, 48 of the default 60: the owner's number, morning item 20", () => {
+    expect(IMPORT_MINUTE_SHARE).toEqual({ numerator: 4, denominator: 5 });
+    expect(importCaptureLimit(DEFAULT_REQUEST_LIMITS.capture)).toEqual({ perMinute: 48, perDay: 300 });
+  });
+
+  it.each([
+    [{ perMinute: 100, perDay: 500 }, 80],
+    [{ perMinute: 30, perDay: 300 }, 24],
+    [{ perMinute: 10, perDay: 100 }, 8],
+    [{ perMinute: 5, perDay: 50 }, 4],
+    [{ perMinute: 2, perDay: 20 }, 1],
+    [{ perMinute: 1, perDay: 1 }, 1],
+  ])("follows the setting: %j gives %i a minute, rounded down and at least 1, with the same day", (limit, perMinute) => {
+    expect(importCaptureLimit(limit)).toEqual({ perMinute, perDay: limit.perDay });
+  });
+
+  it("is never above the whole minute, so the mark can only refuse a request", () => {
+    const samples = [1, 2, 3, 4, 5, 6, 7, 9, 11, 59, 60, 61, 99, 101, 999, 1001, 65_537, 1_000_003, 9_999_998, 9_999_999];
+    for (const perMinute of samples) {
+      const part = importCaptureLimit({ perMinute, perDay: 9_999_999 });
+      expect(part.perMinute, `${perMinute}`).toBeLessThanOrEqual(perMinute);
+      expect(part.perMinute, `${perMinute}`).toBeGreaterThanOrEqual(1);
+      expect(Number.isInteger(part.perMinute), `${perMinute}`).toBe(true);
+      expect(part.perDay).toBe(9_999_999);
+    }
   });
 });
 

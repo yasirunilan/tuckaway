@@ -5,7 +5,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { poolerError, RECORDED, startFakePostgres, type FakePostgres, type Refusal } from "../../../../tests/fake-postgres";
-import { ACCOUNT_TABLES, AUTH_SOURCES, DATABASE_URL_SETTING, DumpError, EXCLUDED_TABLES, ITEM_TABLES, openBackupDatabase, readDatabaseSetting, TRIGGERS_STATEMENT } from "./dump";
+import { accountStates, ACCOUNT_TABLES, AUTH_SOURCES, DATABASE_URL_SETTING, DumpError, EXCLUDED_TABLES, ITEM_TABLES, openBackupDatabase, readDatabaseSetting, TRIGGERS_STATEMENT } from "./dump";
 
 // The backup's database settings and lists, and how it reads a refused
 // login. Reading the database itself, as the read-only role, and the real
@@ -186,6 +186,56 @@ describe("the tables backed up", () => {
 
   it("include the sign-in rows, read through the backup schema's functions only", () => {
     expect(AUTH_SOURCES.map((source) => source.reader)).toEqual(["backup.auth_user", "backup.auth_identities", "backup.auth_factors"]);
+  });
+});
+
+describe("the account list (USE-178)", () => {
+  const A = "00000000-0000-4000-8000-00000000000a";
+  const B = "00000000-0000-4000-8000-00000000000b";
+  const checked = new Date(Date.UTC(2026, 11, 18, 1, 20));
+  const deleted = new Date(Date.UTC(2026, 11, 18, 3, 5));
+
+  it("reads when one of an account's items was last deleted into deletedAt", () => {
+    expect(
+      accountStates([
+        { user_id: A, departed: false, checked_at: checked, deleted_at: deleted },
+        { user_id: B, departed: true, checked_at: null, deleted_at: null },
+      ]),
+    ).toEqual([
+      { userId: A, departed: false, checkedAt: checked.getTime(), deletedAt: deleted.getTime() },
+      { userId: B, departed: true, checkedAt: null, deletedAt: null },
+    ]);
+  });
+
+  it("reads the list from before USE-178's migration, which has no deleted_at, as no deletion", () => {
+    // From the deploy until the owner pushes the migration, the run meets this shape.
+    expect(accountStates([{ user_id: A, departed: false, checked_at: checked }])).toEqual([{ userId: A, departed: false, checkedAt: checked.getTime(), deletedAt: null }]);
+    expect(accountStates([{ user_id: A, departed: false, checked_at: null, deleted_at: null }])).toEqual([{ userId: A, departed: false, checkedAt: null, deletedAt: null }]);
+  });
+
+  it.each([
+    ["an id that is not one", { user_id: "not-an-id", departed: false, checked_at: null }],
+    ["no id", { departed: false, checked_at: null }],
+    ["no flag", { user_id: A, checked_at: null }],
+    ["a time that is not a date", { user_id: A, departed: false, checked_at: "2026-12-18" }],
+    ["a deletion time that is not a date", { user_id: A, departed: false, checked_at: null, deleted_at: 5 }],
+  ])("fails with db on a row with %s", (_what, row) => {
+    expect(() => accountStates([row])).toThrow(DumpError);
+    try {
+      accountStates([row]);
+    } catch (error) {
+      expect((error as DumpError).code).toBe("db");
+    }
+  });
+
+  it("is read with select *, unprepared, and no statement names deleted_at, so either shape of backup.accounts() works", () => {
+    const text = readFileSync(path.join(SRC, "lib/worker/backup/dump.ts"), "utf8");
+    const statements = text.match(/`[^`]*`/g) ?? [];
+    expect(statements.filter((statement) => statement.includes("backup.accounts()"))).toEqual(["`select * from backup.accounts()`"]);
+    // Prepared, a run going on at the push would fail its second read (tests/db/backup.test.ts shows it).
+    expect(text).toContain("`select * from backup.accounts()`.simple()");
+    // Named, it would fail with 42703 on the list from before the migration, and so would every run until the push.
+    expect(statements.filter((statement) => statement.includes("deleted_at"))).toEqual([]);
   });
 });
 

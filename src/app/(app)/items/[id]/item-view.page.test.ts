@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Activity, createElement, Fragment, StrictMode, type ActivityProps } from "react";
 import { flushSync } from "react-dom";
@@ -1957,5 +1957,52 @@ describe('a waiting item saved "Don\'t analyze" while an AI pause holds (USE-126
     expect(screen.getByText(/^Reading is paused for everyone/)).toBeTruthy();
     expect(screen.queryByText(PENDING_PARAGRAPH)).toBeNull();
     expect(document.querySelector(".animate-spin")).toBeNull();
+  });
+});
+
+// The out-of-date notice in place of the item (USE-248, docs/DESIGN.md
+// "Out-of-date notice"). A press in a sheet takes the sheet down with the
+// page, and focus goes to the notice's heading in the task that puts the
+// notice up. The heading is read with the paragraph as its description, which
+// says what the press didn't do, so the notice is no alert as well.
+describe("the out-of-date notice in place of the item", () => {
+  const PARAGRAPH = "You're signed in to a different account now. Reload to see that account's items.";
+  const accountChanged = () => Response.json({ error: "account_changed" }, { status: 409 });
+
+  /** Focused on its heading, described by the paragraph with `added` at its end, and no alert besides. */
+  function expectReadFromHeading(focused: Element | null, added: string) {
+    const heading = screen.getByRole("heading", { name: "This tab is out of date" });
+    expect(focused).toBe(heading);
+    expect(document.activeElement).toBe(heading);
+    expect(screen.getByRole("heading", { name: "This tab is out of date", description: `${PARAGRAPH}${added}` })).toBe(heading);
+    expect(document.querySelector("dialog[open]")).toBeNull();
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+  }
+
+  it("after Save in the edit sheet: focus is on its heading from the task that puts it up, and it says the item wasn't changed", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const network = heldFetch();
+    draw(detail({ status: "ready" }));
+    await user.click(screen.getByRole("button", { name: "Edit title and tags" }));
+    const title = screen.getByLabelText("Title");
+    await user.clear(title);
+    await user.type(title, "A made-up new title");
+    const save = screen.getByRole("button", { name: "Save" });
+    await user.click(save);
+    expect(network.stub.mock.calls[0][1]?.method).toBe("PATCH");
+    expect(document.activeElement).toBe(save);
+    expectReadFromHeading(await focusWhenGone(save, () => network.release(accountChanged())), " This item wasn't changed.");
+  });
+
+  it("after Delete in the confirmation: focus is on its heading from the task that puts it up, and it says the item wasn't deleted", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const network = heldFetch();
+    draw(detail({ status: "ready" }));
+    await user.click(screen.getByRole("button", { name: "Delete item" }));
+    const remove = within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete" });
+    await user.click(remove);
+    expect(network.stub.mock.calls[0][1]?.method).toBe("DELETE");
+    expect(document.activeElement).toBe(remove);
+    expectReadFromHeading(await focusWhenGone(remove, () => network.release(accountChanged())), " This item wasn't deleted.");
   });
 });

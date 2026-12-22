@@ -663,21 +663,24 @@ describe("the README's upgrade note for USE-115, the push before the merge", () 
     expect(text).not.toContain("count_small_image_sent");
   });
 
-  // Main's three newest migrations, USE-203's, USE-237's and USE-181 and
-  // USE-195's, sort just before it: the note names each one's note, and a
+  // Main's four newest migrations, USE-203's, USE-237's, USE-181 and USE-195's,
+  // and USE-178's, sort just before it: the note names each one's note, and a
   // migration merged between them and this one fails here until it does too.
-  it("is pushed only once the three migrations just before it are on the hosted project, so that the push lists it alone", () => {
-    expect(text).toContain("Push it only once the migrations of USE-203, USE-237, and USE-181 and USE-195 are on the hosted project (their notes below), so that the push lists this one alone.");
+  it("is pushed only once the four migrations just before it are on the hosted project, so that the push lists it alone", () => {
+    expect(text).toContain(
+      "Push it only once the four migrations just before it are on the hosted project: USE-203's, USE-237's, USE-181 and USE-195's, and USE-178's (their notes below). The push then lists this one alone.",
+    );
     const migrations = readdirSync(path.join(root, "supabase", "migrations")).filter((file) => file.endsWith(".sql")).sort();
-    expect(migrations.slice(-4)).toEqual([
+    expect(migrations.slice(-5)).toEqual([
       "20261221200000_sign_in_emails_bounded.sql",
       "20261222140000_delete_account_forgets_last.sql",
       "20261222150000_deletion_rows_first.sql",
+      BACKUP_DUE,
       migration,
     ]);
     // It is the newest note, and each note it names is there, below it.
     expect(UPGRADE_NOTES[0].heading).toBe(heading);
-    for (const below of ["### USE-203: ", "### USE-237: ", "### USE-181 and USE-195: "]) {
+    for (const below of ["### USE-203: ", "### USE-237: ", "### USE-181 and USE-195: ", "### USE-178: "]) {
       expect(readme.findIndex((line) => line.startsWith(below))).toBeGreaterThan(readme.indexOf(heading));
     }
   });
@@ -1059,6 +1062,55 @@ describe("the README's upgrade note for USE-181 and USE-195", () => {
     expect(text).toContain("d.prosrc like '%USE-237%'");
     expect(text).toContain("s.prosrc like '%USE-195%'");
     expect(text).toContain("d.oid = 'private.delete_account_now(uuid)'::regprocedure and s.oid = 'private.stop_account(text)'::regprocedure");
+  });
+});
+
+// USE-178's migration changes what backup.accounts() answers, and the run
+// reads it with select *, so the app on main works with either version. It is
+// merged first and pushed from main, as USE-99's is: never from a branch. It
+// sorts just after USE-181's and USE-195's, and neither needs the other
+// first: until that note is done, a push from main lists the two together.
+const BACKUP_DUE = "20261222170000_backup_due_after_deletion.sql";
+
+describe("the README's upgrade note for USE-178", () => {
+  const heading = "### USE-178: a restore keeps what was deleted before the last backup run";
+  const migration = BACKUP_DUE;
+  const note = section(heading);
+  const text = note.join("\n");
+
+  it("names its own migration, and USE-181's and USE-195's, the one before, which this checkout holds just before it", () => {
+    const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])];
+    expect(named).toEqual([migration, ROWS_FIRST]);
+    expect(nextToEachOther(ROWS_FIRST, migration)).toEqual([ROWS_FIRST, migration]);
+  });
+
+  it("says USE-181's and USE-195's migration may be listed before its own, that both can go in one push, and to answer no to any other", () => {
+    expect(text).toContain(
+      `lists the migrations to apply: \`${migration}\`, with the USE-181 and USE-195 note's \`${ROWS_FIRST}\` before it if that note below isn't done yet. Both can go in this one push. Then answer yes, and if that one was in the list, do step 3 of that note too.`,
+    );
+    expect(text).not.toContain("should list exactly one migration");
+    expect(text).toContain("If it lists any other migration, answer no.");
+  });
+
+  it("merges first, then pushes once from an up-to-date main, never from a branch", () => {
+    expect(text).toContain("**Merge first, then push from `main`.**");
+    const lines = shellBlocks(note).flat();
+    expect(lines).toEqual(["git fetch origin && git switch main && git pull --ff-only && pnpm install", "pnpm exec supabase db push --remote"]);
+    expect(text).not.toMatch(/origin\/use-\d+/);
+  });
+
+  it("tells the owner to run nothing the CLI suggests when the checkout lacks a migration the hosted project has", () => {
+    expect(text).toContain("Remote migration versions not found in local migrations directory");
+    expect(text).toContain("run none of the commands it suggests");
+    expect(text).toContain("supabase migration repair");
+    expect(text).toContain("never add `--include-all`");
+  });
+
+  it("checks it took by the column the migration adds to backup.accounts()", () => {
+    const sql = readFileSync(path.join(root, "supabase", "migrations", migration), "utf8");
+    expect(sql).toContain("returns table (user_id uuid, departed boolean, checked_at timestamptz, deleted_at timestamptz)");
+    expect(text).toContain("select 'deleted_at' = any (proargnames) as applied from pg_proc where oid = 'backup.accounts()'::regprocedure;");
+    expect(text).toContain("gives `true`.");
   });
 });
 

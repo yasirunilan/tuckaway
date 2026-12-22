@@ -10,8 +10,11 @@ import { EXPECTED_TRIGGERS, type TriggerRow } from "./triggers";
 // account's rows, its sign-in rows through backup.auth_user and its two
 // neighbours, its stored files through backup.files, and the fingerprints.
 // The one statement that is not tied to an account, backup.accounts(),
-// returns ids and times only; the trigger check (USE-246) reads no account,
-// only the catalog's rows for the app's own triggers on Supabase's tables.
+// returns ids and times only. It is read with `select *`, naming no column,
+// so the run takes the list from before USE-178's migration as well as the
+// one after it (accountStates): the app is deployed before the owner pushes
+// the migration. The trigger check (USE-246) reads no account, only the
+// catalog's rows for the app's own triggers on Supabase's tables.
 //
 // Each account is read in one repeatable-read, read-only transaction with
 // row_security off: the fingerprints, then the rows of the objects whose
@@ -148,7 +151,33 @@ export function readDatabaseSetting(env: Record<string, string | undefined>, onV
   return { status: "ok", host: url.hostname, port, database, username, password, ca: caText === "" ? null : caText.replace(/\r\n/g, "\n") };
 }
 
-export type AccountState = { userId: string; departed: boolean; checkedAt: number | null };
+/**
+ * One row of the account list. `deletedAt` is when one of the account's
+ * items was last deleted (USE-178): null when none was, for a departed
+ * account, and for every account while the database still has the list from
+ * before USE-178's migration.
+ */
+export type AccountState = { userId: string; departed: boolean; checkedAt: number | null; deletedAt: number | null };
+
+/** A time from the account list: null or left out as null, a date as its milliseconds. */
+function timeOf(value: unknown): number | null {
+  if (value === undefined || value === null) return null;
+  if (value instanceof Date && !Number.isNaN(value.getTime())) return value.getTime();
+  throw new DumpError("db");
+}
+
+/**
+ * The account list's rows, from either shape of backup.accounts(): the one
+ * before USE-178's migration has no deleted_at, and then every account's
+ * `deletedAt` is null, so the run's due rule is exactly the one before it. A
+ * row with an id that is not one, or without its flag, is `db`.
+ */
+export function accountStates(rows: readonly Record<string, unknown>[]): AccountState[] {
+  return rows.map((row) => {
+    if (typeof row.user_id !== "string" || !UUID.test(row.user_id) || typeof row.departed !== "boolean") throw new DumpError("db");
+    return { userId: row.user_id, departed: row.departed, checkedAt: timeOf(row.checked_at), deletedAt: timeOf(row.deleted_at) };
+  });
+}
 
 export type FileRow = { itemId: string; path: string; size: number; fingerprint: Buffer };
 
@@ -177,7 +206,7 @@ export type AccountRead = {
 // and it answers `deadline`. The connection is then gone for good: the run is
 // stopping. With none, the role's own 120-second limit applies.
 export type BackupDatabase = {
-  /** Every live account with when a run last finished it, and every departed one. */
+  /** Every live account with when a run last finished it and when one of its items was last deleted, and every departed one. */
   accounts(withinMs?: number): Promise<AccountState[]>;
   /** The newest migration applied, for the snapshot. */
   newestMigration(withinMs?: number): Promise<string>;
@@ -330,12 +359,11 @@ export function openBackupDatabase(setting: Extract<DatabaseSetting, { status: "
       return bounded(withinMs, () =>
         sql.begin("read only", async (tx) => {
           await settle(tx, withinMs);
-          const rows = await tx<{ user_id: string; departed: boolean; checked_at: Date | null }[]>`
-            select user_id, departed, checked_at from backup.accounts()`;
-          return rows.map((row) => {
-            if (!UUID.test(row.user_id)) throw new DumpError("db");
-            return { userId: row.user_id, departed: row.departed, checkedAt: row.checked_at ? row.checked_at.getTime() : null };
-          });
+          // Every column, so the list from before USE-178's migration is read too.
+          // Unprepared: a run reads the list twice on one connection, and
+          // Postgres refuses a prepared statement whose columns changed (0A000),
+          // so a run going on at the owner's push would fail its second read.
+          return accountStates(await tx<Record<string, unknown>[]>`select * from backup.accounts()`.simple());
         }),
       );
     },

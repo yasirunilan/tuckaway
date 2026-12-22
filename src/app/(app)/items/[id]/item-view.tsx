@@ -37,10 +37,10 @@ import { smallCopyOfShown } from "@/lib/save/shrink";
 import { useBlobAddress } from "../../blob-address";
 import { PausedNotice, usePauseClock } from "../../budget-notice";
 import { useDialogClosed } from "../../dialog-closed";
-import { StaleNotice } from "../../item-list";
 import { MetaPart, useDeleted } from "../../item-row";
 import { useSave } from "../../save-provider";
 import { SlowDownLine } from "../../slow-down-line";
+import { StaleNotice } from "../../stale-notice";
 import { DeleteItem } from "./delete-item";
 import { EditTitleAndTags } from "./edit-sheet";
 

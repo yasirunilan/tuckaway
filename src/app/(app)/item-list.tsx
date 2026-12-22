@@ -30,6 +30,7 @@ import { ReviewNotice } from "./review-notice";
 import { useSave } from "./save-provider";
 import { SearchArea } from "./search";
 import { SlowDownLine } from "./slow-down-line";
+import { StaleNotice } from "./stale-notice";
 import { WaysToSave } from "./ways-to-save";
 
 // The times on screen are refreshed twice a minute. The first render in the
@@ -65,50 +66,6 @@ function useAdded(owner: string): ListItem[] {
   const { state, dispatch } = useSave();
   useEffect(() => dispatch({ type: "claim", owner }), [dispatch, owner]);
   return addedFor(state, owner);
-}
-
-/**
- * Shown in place of every item once the server has said that the session
- * belongs to another account than this page was drawn for. Nothing held for
- * either account is drawn beside it. The button loads the page again, as a
- * new document, for whoever is signed in now.
- */
-export function StaleNotice({
-  notDeleted = false,
-  notChanged = false,
-  notSignedOut = false,
-  authenticator = null,
-  accountNotDeleted = false,
-}: {
-  notDeleted?: boolean;
-  /** When saving a correction was what found out (USE-50). */
-  notChanged?: boolean;
-  notSignedOut?: boolean;
-  /** When turning the authenticator app on or off was what found out (USE-49). */
-  authenticator?: "not_turned_on" | "not_turned_off" | null;
-  /** When "Email me a code" or "Delete account" was what found out (USE-105). */
-  accountNotDeleted?: boolean;
-}) {
-  return (
-    <section className="px-6 pt-[120px] md:px-0" role="alert">
-      <h2 className="font-serif text-heading font-medium">This tab is out of date</h2>
-      <p className="mt-3 text-body-sm text-muted">
-        You&apos;re signed in to a different account now. Reload to see that account&apos;s items.
-        {/* When a delete was what found out: it must never look like it worked. */}
-        {notDeleted ? " This item wasn't deleted." : null}
-        {/* When saving a correction was what found out (USE-50). */}
-        {notChanged ? " This item wasn't changed." : null}
-        {/* When "Sign out everywhere" was what found out. */}
-        {notSignedOut ? " No device was signed out." : null}
-        {authenticator === "not_turned_on" ? " The authenticator app wasn't turned on." : null}
-        {authenticator === "not_turned_off" ? " The authenticator app wasn't turned off." : null}
-        {accountNotDeleted ? " No account was deleted." : null}
-      </p>
-      <Button variant="outlined" onClick={() => window.location.reload()} className="mt-6">
-        Reload
-      </Button>
-    </section>
-  );
 }
 
 /** What the guide's AI note says when the server sent nothing for it, as in tests: the setting not known, no policy link. */

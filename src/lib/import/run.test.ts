@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { ImageSave, SaveResult } from "@/lib/save/client";
+import { saveImage, type Fetcher, type ImageSave, type SaveResult } from "@/lib/save/client";
 import type { PreparedImage } from "@/lib/save/prepare";
 
 import { createDriver, createImportStore, RETRY_WAITS_MS, type DriverDeps } from "./run";
@@ -403,5 +403,194 @@ describe("the import driver and the upload gate", () => {
     await drain(h, store);
     expect(store.get().phase).toBe("finished");
     expect(h.saves.map((save) => save.id).sort()).toEqual(["item-0", "item-1", "item-2", "item-3", "item-4"]);
+  });
+});
+
+// USE-194, decision 203: the import with the account's count in front of it.
+// The stand-in answers the two capture endpoints and counts every request as
+// the database does: one count for the account, a minute that starts at its
+// first request and lasts 60 seconds of a fake clock, refused requests
+// counted too. A request with the import's mark is let in while the count,
+// itself included, is at most 48; any other while it is at most 60. The real
+// `saveImage` sends the requests, so the marks are the app's own. A saved
+// image's small copy (USE-115) goes to the item's own route, which counts it
+// as a request for the item, apart from saves: the stand-in answers it as that
+// route does and leaves it out of the minute and the day.
+describe("the import driver leaving room in each minute (USE-194)", () => {
+  /** Each request takes this long on the fake clock. */
+  const REQUEST_MS = 250;
+
+  function account({ perDay = 300 } = {}) {
+    const clock = { now: 0 };
+    let start = Number.NEGATIVE_INFINITY;
+    let minutes = 0;
+    let minute = 0;
+    let day = 0;
+    const uploaded = new Set<string>();
+    const saved = new Set<string>();
+    /** Every request, in order. */
+    const log: { marked: boolean; minute: number; count: number; allowed: boolean }[] = [];
+    /** The wait in milliseconds of each refusal for the minute, in order. */
+    const given: number[] = [];
+    /** Each small copy sent (USE-115), in order. */
+    const smalls: { marked: boolean }[] = [];
+    /** Lanes waiting out a refusal, each until its time on the clock. */
+    const sleepers = new Set<{ wake: number; resolve: () => void }>();
+    const wakeDue = () => {
+      for (const sleeper of [...sleepers]) {
+        if (sleeper.wake > clock.now) continue;
+        sleepers.delete(sleeper);
+        sleeper.resolve();
+      }
+    };
+
+    /** One request counted, as `take_request` counts it: the wait in seconds, or 0 when let in. */
+    function count(marked: boolean): number {
+      if (clock.now >= start + 60_000) {
+        start = clock.now;
+        minutes += 1;
+        minute = 0;
+      }
+      minute += 1;
+      day += 1;
+      const allowed = day <= perDay && minute <= (marked ? 48 : 60);
+      log.push({ marked, minute: minutes, count: minute, allowed });
+      if (day > perDay) return 7200;
+      return allowed ? 0 : Math.max(1, Math.ceil((start + 60_000 - clock.now) / 1000));
+    }
+
+    const fetcher: Fetcher = async (url, init) => {
+      clock.now += REQUEST_MS;
+      wakeDue();
+      const marked = new Headers(init.headers).get("x-tuckaway-import") === "1";
+      if (/^\/api\/items\/[^/]+\/small-image$/.test(url)) {
+        smalls.push({ marked });
+        return Response.json({ result: "attached" }, { status: 201 });
+      }
+      const wait = count(marked);
+      if (wait > 0 && wait <= 60) given.push(wait * 1000);
+      if (wait > 0) return Response.json({ error: "slow_down", message: "m", retryAfter: wait }, { status: 429, headers: { "retry-after": String(wait) } });
+      if (url.startsWith("/api/capture/upload")) {
+        const id = new URL(url, "https://tuckaway.example").searchParams.get("id")!;
+        if (uploaded.has(id)) return Response.json({ error: "upload_exists", message: "m" }, { status: 409 });
+        uploaded.add(id);
+        return Response.json({ id, status: "uploaded" }, { status: 201 });
+      }
+      const { id } = JSON.parse(String(init.body)) as { id: string };
+      const first = !saved.has(id);
+      saved.add(id);
+      return Response.json({ id, status: "saved", skipAi: true }, { status: first ? 201 : 200 });
+    };
+
+    /** The driver's sleep: until the clock reaches the wake time, or, when no lane moves it first, the clock jumps there. */
+    const sleep = (ms: number) =>
+      new Promise<void>((resolve) => {
+        const sleeper = { wake: clock.now + ms, resolve };
+        sleepers.add(sleeper);
+        setTimeout(() => {
+          if (!sleepers.has(sleeper)) return;
+          clock.now = Math.max(clock.now, sleeper.wake);
+          wakeDue();
+        }, 0);
+      });
+
+    return {
+      clock,
+      fetcher,
+      sleep,
+      saved,
+      log,
+      given,
+      smalls,
+      /** The minutes in which the import was turned away: each is one wait by itself. */
+      waits: () => new Set(log.filter((request) => request.marked && !request.allowed).map((request) => request.minute)).size,
+      /** A save from the add sheet, the share sheet or a token at this moment: one request without the mark. True when let in. */
+      otherSave: () => count(false) === 0,
+    };
+  }
+
+  /** An import of `count` images, sent by the driver once, through the stand-in. `onRefused` runs at each refusal. */
+  function run(count: number, stood: ReturnType<typeof account>, onRefused: () => void = () => {}) {
+    const store = createImportStore(batchOf(count));
+    const files = chosen(count);
+    const sleeps: number[] = [];
+    const deps: DriverDeps = {
+      mayUpload: () => true,
+      prepare: async (file) => ({ ok: true, image: shrunk(files.indexOf(file as Blob)) }),
+      save: async (input) => {
+        const result = await saveImage(stood.fetcher, input);
+        if (result.outcome === "slow_down") onRefused();
+        return result;
+      },
+      sleep: (ms) => {
+        sleeps.push(ms);
+        return stood.sleep(ms);
+      },
+    };
+    createDriver(store, files, deps).start();
+    return { store, sleeps };
+  }
+
+  async function finish(store: ReturnType<typeof createImportStore>) {
+    for (let round = 0; round < 2000 && store.get().phase === "running"; round++) await settle();
+  }
+
+  it("imports 50 images with room in the day for all of them by itself, waiting twice, while the minute never holds more than 50", async () => {
+    const stood = account();
+    const { store, sleeps } = run(50, stood);
+    await finish(store);
+    expect(store.get().phase).toBe("finished");
+    expect(countsOf(store.get().entries)).toMatchObject({ saved: 50, failed: 0 });
+    expect(stood.saved.size).toBe(50);
+    // Each one's small copy once, after its save, without the import's mark.
+    expect(stood.smalls).toEqual(Array.from({ length: 50 }, () => ({ marked: false })));
+    // Two waits by itself, each a minute's at most: every sleep is a refusal's own
+    // Retry-After, once each, so no try was spent (a try's wait is RETRY_WAITS_MS).
+    expect(stood.waits()).toBe(2);
+    expect(sleeps.length).toBeGreaterThanOrEqual(2);
+    expect([...sleeps].sort()).toEqual([...stood.given].sort());
+    for (const ms of sleeps) {
+      expect(ms).toBeGreaterThanOrEqual(1000);
+      expect(ms).toBeLessThanOrEqual(60_000);
+    }
+    expect(store.get().waiting).toBe(0);
+    // 48 let in a minute, and at most one refusal for each of the two lanes:
+    // at most 50, so a save from the add sheet is let in at any moment.
+    expect(Math.max(...stood.log.map((request) => request.count))).toBeLessThanOrEqual(50);
+    expect(stood.log.filter((request) => request.allowed && request.count > 48)).toEqual([]);
+    expect(stood.otherSave()).toBe(true);
+    // Three minutes of requests: about two minutes and a bit.
+    expect(stood.clock.now).toBeGreaterThan(120_000);
+    expect(stood.clock.now).toBeLessThan(180_000);
+  });
+
+  it("imports 28 images with one wait, while saves from the add sheet, the share sheet and tokens go in at the first press, also in the minute after it ends", async () => {
+    const stood = account();
+    const others: boolean[] = [];
+    // Another save at the fullest moment of each minute: just after the import was turned away.
+    const { store, sleeps } = run(28, stood, () => others.push(stood.otherSave()));
+    await finish(store);
+    expect(store.get().phase).toBe("finished");
+    expect(countsOf(store.get().entries)).toMatchObject({ saved: 28, failed: 0 });
+    expect(stood.waits()).toBe(1);
+    expect([...sleeps].sort()).toEqual([...stood.given].sort());
+    expect(store.get().waiting).toBe(0);
+    expect(others.length).toBeGreaterThan(0);
+    expect(others.every(Boolean)).toBe(true);
+    // Straight after it ends, in the same minute.
+    stood.clock.now += 1000;
+    expect(stood.otherSave()).toBe(true);
+    expect(stood.log.filter((request) => !request.marked && !request.allowed)).toEqual([]);
+  });
+
+  it("still stops for the day at a refusal for the day, keeping the rest to carry on", async () => {
+    const stood = account({ perDay: 30 });
+    const { store, sleeps } = run(28, stood);
+    await finish(store);
+    const batch = store.get();
+    expect(batch.phase).toBe("limited");
+    expect(batch.limit).toMatchObject({ outcome: "slow_down" });
+    expect(sleeps).toEqual([]);
+    expect(countsOf(batch.entries)).toMatchObject({ saved: 15, failed: 0 });
   });
 });
