@@ -10,7 +10,7 @@ import { createWorkerLogger } from "@/lib/worker/log";
 import { runOrphanLane } from "@/lib/worker/orphans";
 import { createQueue } from "@/lib/worker/queue";
 
-import { admin, anon, createAccount, createUserWithData, deleteAccount, parkQueuedJobs, signInWithCode, type TestUser } from "./helpers";
+import { admin, anon, blockedBy, createAccount, createUserWithData, deleteAccount, parkQueuedJobs, signInWithCode, type TestUser } from "./helpers";
 import { completeArgs, completeIn, SEALED_SHAPE, tokenSaveArgs } from "./queue-helpers";
 import { totp } from "./totp";
 
@@ -935,24 +935,6 @@ async function startDeletion(id: string, control?: Control) {
 }
 
 /**
- * Wait until `waiter` waits for a lock `holder` holds, or is queued behind
- * it, asking every 25 ms on `third`. The 15 s only bounds the wait: nothing
- * depends on how long it takes.
- */
-async function blockedBy(waiter: number, holder: number, ended: Promise<string>) {
-  let end: string | undefined;
-  void ended.then((value) => (end = value));
-  const deadline = Date.now() + 15_000;
-  for (;;) {
-    const [row] = await third`select ${holder}::int = any(pg_blocking_pids(${waiter}::int)) as blocked`;
-    if (row.blocked) return;
-    if (end !== undefined) throw new Error(`the waiting call ended without waiting for the other: ${end}`);
-    if (Date.now() > deadline) throw new Error("the waiting call never waited for the other");
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-}
-
-/**
  * The held call's first write on `other`; a deletion on `sql`, once it waits
  * for that call; then the call's second write and commit. Resolves with the
  * call's answer and the deletion's, each an error code when it failed.
@@ -962,7 +944,7 @@ async function heldThroughDeletion(call: CountsCall, r: Counted, control?: Contr
   try {
     expect(held.first).toMatch(/^(allowed:true|wait:0)$/);
     const deleting = await startDeletion(r.id, control);
-    await blockedBy(deleting.pid, held.pid, deleting.answer);
+    await blockedBy(third, deleting.pid, held.pid, deleting.answer, { what: "the deletion" });
     return await Promise.all([held.finish(), deleting.answer]);
   } finally {
     // Ends the held call when a step above failed too, so that the next case finds `other` free.
@@ -1386,7 +1368,7 @@ describe("the sign-in log and Google sign-ins in progress, cleared after the acc
     try {
       expect(service.first).toBe(steps.held);
       const deleting = await startDeletion(a.id, control);
-      await blockedBy(deleting.pid, service.pid, deleting.answer);
+      await blockedBy(third, deleting.pid, service.pid, deleting.answer, { what: "the deletion" });
       return await Promise.all([service.finish(), deleting.answer]);
     } finally {
       // Ends the held steps when a step above failed too, so that the next case finds `other` free.
@@ -1420,7 +1402,7 @@ describe("the sign-in log and Google sign-ins in progress, cleared after the acc
           const signingIn = answered(device().auth.verifyOtp({ email: a.email, token: code, type: "email" }));
           const service = await serviceBlockedBy(lock.pid, signingIn);
           const deleting = await startDeletion(a.id, control);
-          await blockedBy(deleting.pid, service, deleting.answer);
+          await blockedBy(third, deleting.pid, service, deleting.answer, { what: "the deletion" });
           expect(await lock.finish()).toBe("committed");
           return await Promise.all([signingIn, deleting.answer]);
         } finally {
@@ -1699,7 +1681,7 @@ describe("the sign-in log and Google sign-ins in progress, cleared after the acc
 
   // The service's order, checked the same way every run. In v2.199.0 the old
   // token's revoke is the renewal's first lock on the account's row, and the
-  // trigger takes it without waiting. A version that updated the account
+  // trigger asks for it without waiting. A version that updated the account
   // first would wait for the hold instead, and counter tokens, which never
   // take the account's row, would renew at once: either way this fails.
   it("R5. a real renewal while its own account's row is held `for update`: refused at once with a 500, and the same token renews once the hold ends", async () => {
@@ -1707,12 +1689,14 @@ describe("the sign-in log and Google sign-ins in progress, cleared after the acc
     const token = (await (await signInWithCode(a.email)).auth.getSession()).data.session?.refresh_token;
     expect(token).toBeTruthy();
     // The library's request without the library, which would try a 500 again.
+    // The limit only bounds a failure: a service that waited for the hold
+    // would wait until renew() gave up, since the hold ends after it.
     const renew = () =>
       fetch(`${local.url}/auth/v1/token?grant_type=refresh_token`, {
         method: "POST",
         headers: { apikey: local.anonKey, authorization: `Bearer ${local.anonKey}`, "content-type": "application/json", "x-supabase-api-version": "2024-01-01" },
         body: JSON.stringify({ refresh_token: token }),
-        signal: AbortSignal.timeout(5_000),
+        signal: AbortSignal.timeout(15_000),
       }).then(async (res) => (res.ok ? `${res.status}` : `${res.status}:${((await res.json()) as { code?: string }).code ?? "none"}`));
     const hold = await holdOpen(third, async (tx) => `held:${(await tx`select 1 from auth.users where id = ${a.id} for update`).length}`);
     try {
@@ -1921,11 +1905,11 @@ describe("a deletion makes the rows it locks, and stopping an account takes the 
     const h = await holdLock((tx) => tx`select pg_advisory_xact_lock(private.skip_ai_lock_key(${r.id}::uuid))`);
     try {
       const deleting = await startDeletion(r.id, control);
-      await blockedBy(deleting.pid, h.pid, deleting.answer);
+      await blockedBy(third, deleting.pid, h.pid, deleting.answer, { what: "the deletion" });
       const changing = await startOn(other, firstSettingChange(r));
       // With the fix it waits for the deletion's new settings row; with the
       // old order its trigger waits for (3), queued behind the deletion.
-      await blockedBy(changing.pid, deleting.pid, changing.answer);
+      await blockedBy(third, changing.pid, deleting.pid, changing.answer, { what: "the setting change" });
       expect(await h.finish()).toBe("released");
       return await Promise.all([changing.answer, deleting.answer]);
     } finally {
@@ -1942,10 +1926,10 @@ describe("a deletion makes the rows it locks, and stopping an account takes the 
     const h = await holdLock((tx) => tx`select 1 from auth.sessions where user_id = ${r.id} for update`);
     try {
       const stopping = await startStop(r.email, stop);
-      await blockedBy(stopping.pid, h.pid, stopping.answer);
+      await blockedBy(third, stopping.pid, h.pid, stopping.answer, { what: "the stop" });
       const deleting = await startDeletion(r.id);
       // With the fix at its first token; against the stop that bans first, at auth.users (8).
-      await blockedBy(deleting.pid, stopping.pid, deleting.answer);
+      await blockedBy(third, deleting.pid, stopping.pid, deleting.answer, { what: "the deletion" });
       expect(await h.finish()).toBe("released");
       return await Promise.all([stopping.answer, deleting.answer]);
     } finally {
@@ -1962,9 +1946,9 @@ describe("a deletion makes the rows it locks, and stopping an account takes the 
     const h = await holdLock((tx) => tx`select pg_advisory_xact_lock(hashtext('tuckaway.ai_admit_job'))`);
     try {
       const deleting = await startDeletion(r.id, controls.deletion);
-      await blockedBy(deleting.pid, h.pid, deleting.answer);
+      await blockedBy(third, deleting.pid, h.pid, deleting.answer, { what: "the deletion" });
       const stopping = await startStop(r.email, controls.stop);
-      await blockedBy(stopping.pid, deleting.pid, stopping.answer);
+      await blockedBy(third, stopping.pid, deleting.pid, stopping.answer, { what: "the stop" });
       expect(await h.finish()).toBe("released");
       return await Promise.all([stopping.answer, deleting.answer]);
     } finally {
@@ -2060,7 +2044,7 @@ describe("a deletion makes the rows it locks, and stopping an account takes the 
         const [row] = await tx`select private.delete_account_now(${r.id}::uuid) as answer`;
         return row.answer as string;
       });
-      await blockedBy(second.pid, first.pid, second.answer);
+      await blockedBy(third, second.pid, first.pid, second.answer, { what: "the second deletion" });
       expect(await first.commit()).toBe("deleted");
       expect(await second.answer).toBe("not_found");
     } finally {

@@ -10,7 +10,7 @@ import { ShareWorker } from "./share-worker";
 // deliberately no `layout.tsx` beside this file. Next.js loads a new document
 // whenever a navigation crosses from one root layout to another, so signing
 // in and signing out both throw away everything the browser held for the
-// page before: rows, drafts, signed image links and the router's own cache
+// page before: rows, drafts and the router's own cache
 // (threat 53). A single layout here would turn both back into in-page
 // navigations that keep them.
 
