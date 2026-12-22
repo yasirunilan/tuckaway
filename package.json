@@ -23,6 +23,7 @@
     "worker:run": "node --env-file=.env.local scripts/worker-run.mjs",
     "check:live": "node scripts/check-live.mjs",
     "backup:restore": "node scripts/backup-restore.mjs",
+    "backup:drill": "node scripts/backup-drill.mjs",
     "hosted:auth": "node scripts/hosted-auth.mjs",
     "check": "pnpm lint && pnpm typecheck && pnpm test"
   },
