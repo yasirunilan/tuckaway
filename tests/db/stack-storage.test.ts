@@ -42,41 +42,59 @@ describe("the object every test run keeps in the items bucket", () => {
   });
 });
 
+// Without the kept object about 1 upload in 330 failed with "No such file or
+// directory". So the writers make enough rounds to catch that every time:
+// 3,000 miss it about once in 9,000 runs, where the 750 to 1,000 that a quiet
+// stack made in the 3 seconds this test once took miss it once in 10 to 20.
+// A quiet stack makes them in about 10 seconds. A busy machine makes fewer
+// rounds a second, and stops at the time limit instead: that only ends the
+// run, so however few rounds fit, a good head passes (USE-244).
+const RACE_ROUNDS = 3000;
+const RACE_SECONDS = 30;
+
 describe("one run's last delete and another run's upload, at the same moment", () => {
-  it("do not fail the upload", async () => {
-    // Each writer stands for a run, in a folder of its own; every delete
-    // empties that folder, as a file's last delete in a run does.
-    const folders = Array.from({ length: 4 }, () => randomUUID());
-    const failures: string[] = [];
-    let rounds = 0;
-    const end = Date.now() + 3000;
-    try {
-      await Promise.all(
-        folders.map(async (folder) => {
-          for (let n = 0; Date.now() < end; n++) {
-            const name = `${folder}/${n}.png`;
-            const uploaded = await bucket.upload(name, PNG, { contentType: "application/octet-stream" });
-            if (uploaded.error) {
-              failures.push(`upload: ${uploaded.error.message}`);
-              continue;
+  it(
+    "do not fail the upload",
+    async () => {
+      // Each writer stands for a run, in a folder of its own; every delete
+      // empties that folder, as a file's last delete in a run does.
+      const folders = Array.from({ length: 4 }, () => randomUUID());
+      const failures: string[] = [];
+      const rounds = folders.map(() => 0);
+      let started = 0;
+      const startedAt = performance.now();
+      const end = startedAt + RACE_SECONDS * 1000;
+      try {
+        await Promise.all(
+          folders.map(async (folder, writer) => {
+            for (let n = 0; started < RACE_ROUNDS && performance.now() < end; n++) {
+              started++;
+              const name = `${folder}/${n}.png`;
+              const uploaded = await bucket.upload(name, PNG, { contentType: "application/octet-stream" });
+              if (uploaded.error) {
+                failures.push(`upload: ${uploaded.error.message}`);
+                continue;
+              }
+              const removed = await bucket.remove([name]);
+              if (removed.error) failures.push(`remove: ${removed.error.message}`);
+              rounds[writer]++;
             }
-            const removed = await bucket.remove([name]);
-            if (removed.error) failures.push(`remove: ${removed.error.message}`);
-            rounds++;
-          }
-        }),
-      );
-    } finally {
-      // Nothing of this test stays on the stack.
-      for (const folder of folders) {
-        const left = (await bucket.list(folder, { limit: 1000 })).data ?? [];
-        if (left.length > 0) await bucket.remove(left.map((entry) => `${folder}/${entry.name}`));
+          }),
+        );
+      } finally {
+        // Nothing of this test stays on the stack.
+        for (const folder of folders) {
+          const left = (await bucket.list(folder, { limit: 1000 })).data ?? [];
+          if (left.length > 0) await bucket.remove(left.map((entry) => `${folder}/${entry.name}`));
+        }
       }
-    }
-    expect(failures).toEqual([]);
-    // The writers did run. On a local stack they make 750 to 1,000 rounds in
-    // these 3 seconds, and without the kept object about 1 upload in 330
-    // failed with "No such file or directory".
-    expect(rounds).toBeGreaterThan(100);
-  });
+      const total = rounds.reduce((sum, count) => sum + count, 0);
+      // Straight to the run's output, so a passing run records how far it got.
+      process.stdout.write(`${JSON.stringify({ measured: "upload race", rounds: total, of: RACE_ROUNDS, seconds: Number(((performance.now() - startedAt) / 1000).toFixed(1)) })}\n`);
+      expect(failures).toEqual([]);
+      // Every writer did run, whatever the pace.
+      expect(rounds.every((count) => count > 0)).toBe(true);
+    },
+    (RACE_SECONDS + 60) * 1000,
+  );
 });
