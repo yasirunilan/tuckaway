@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { createElement, type ReactNode } from "react";
+import { Activity, createElement, type ActivityProps, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { resetOpened } from "@/lib/items/opened";
@@ -463,5 +463,32 @@ describe("the out-of-date notice on home", () => {
       const reload = within(dialog).getByRole("button", { name: "Reload" });
       expectReadFromHeading(await focusWhenGone(reload, () => within(dialog).getByRole("button", { name: "Close" }).click()));
     });
+  });
+  // A page the router keeps hidden after Back can show the notice too.
+  it("after the add sheet closes, focus goes to the heading that can be seen, not to one on a page the router keeps hidden", async () => {
+    const network = server(ACCOUNT_CHANGED);
+    const user = userEvent.setup();
+    // The hidden page comes before home in the document, so its notice is found first.
+    render(
+      createElement(
+        SaveProvider,
+        null,
+        createElement(HomeTopBar),
+        createElement(Activity, { mode: "hidden" } as ActivityProps, createElement("main", null, createElement(ItemList, { owner: OWNER, initial: pageOf([1], null), serverNow: LOADED_AT, importBacklog: null }))),
+        createElement("main", null, createElement(ItemList, { owner: OWNER, initial: pageOf([9, 8, 7], "after-7"), serverNow: LOADED_AT, importBacklog: null }), createElement(AddControl)),
+      ),
+    );
+    await user.click(document.querySelector<HTMLButtonElement>("main > button")!);
+    const dialog = document.querySelector("dialog")!;
+    await user.keyboard("a made-up note");
+    await user.click(dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!);
+    await network.answer();
+    const headings = [...document.querySelectorAll<HTMLElement>("main [data-stale-heading]")];
+    expect(headings.map((heading) => heading.checkVisibility())).toEqual([false, true]);
+    const reload = within(dialog).getByRole("button", { name: "Reload" });
+    const focused = await focusWhenGone(reload, () => within(dialog).getByRole("button", { name: "Close" }).click());
+    expect(dialog.open).toBe(false);
+    expect(focused).toBe(headings[1]);
+    expect(document.activeElement).toBe(headings[1]);
   });
 });

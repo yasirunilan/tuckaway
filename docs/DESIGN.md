@@ -4894,7 +4894,7 @@ Header row; 12px; paragraph, `body-sm` `foreground`; 12px; two lines as in 2a (1
 | A failure after the other devices were asked to sign out (`failed_after_signout`) | Error area: "Couldn't turn off the authenticator app: it's still on. Your other devices may have been signed out. Try again with the newest code from your app." |
 | No usable answer | The page asks for the state once. Still on: "Couldn't turn off the authenticator app: it's still on. Your other devices may have been signed out. Check your connection, then try the newest code from your app." Now off: as Done. Still not known: "Couldn't reach Tuckaway, so it isn't known whether the authenticator app was turned off. When you're back online, reload this page to see." |
 
-- **Each error is said as an alert,** in the same words. Not 6 digits, wrong, wrong again, busy, signed out, account changed and already off are unchanged: the code is checked before anything changes.
+- **Each error is said as an alert,** in the same words, except account changed, which is read from the out-of-date notice's heading ([Components](#components)). Not 6 digits, wrong, wrong again, busy, signed out, account changed and already off are unchanged: the code is checked before anything changes.
 - **When it works,** "Turned off. Your other devices are signed out. Each one needs only a new code from your email to get back in. You can delete the Tuckaway entry from your authenticator app." is said politely, once.
 - **A primary button, not a danger button:** it can be undone by turning the authenticator app on again. The code is what keeps it from happening by accident.
 - **Focus goes to the field** when the sheet opens. The dialog is named by its heading and described by its paragraph and its two lines, in order.
@@ -5079,7 +5079,7 @@ No other new components. The sheets are the Sheet, the fields are the Text field
 | The token line | `tokenLine` in `src/lib/auth/sign-out-everywhere.ts`, reused, not copied |
 | "Sign out everywhere": the paragraphs and the new line | `src/app/(app)/settings/sign-out-everywhere.tsx` and `src/lib/auth/sign-out-everywhere.ts` |
 | The ended line | `src/app/sign-in/sign-in-notice.tsx` |
-| "The authenticator app wasn't turned on." and "The authenticator app wasn't turned off." | `StaleNotice` in `src/app/(app)/item-list.tsx`, beside its other two sentences |
+| "The authenticator app wasn't turned on." and "The authenticator app wasn't turned off." | `StaleNotice` in `src/app/(app)/stale-notice.tsx`, beside its other sentences |
 | The two notice emails | `supabase/templates/`, subjects in `supabase/config.toml` |
 | "If you lose your authenticator app" | The README heading |
 
@@ -5509,7 +5509,7 @@ No other new components. The sheet is the Sheet; the add field is the Text field
 | The failed and not-analyzed paragraphs | `src/lib/items/detail-view.ts`, beside `FAILED_PARAGRAPH` and `NOT_ANALYZED_PARAGRAPH` |
 | The checks behind the messages | `src/lib/items/corrections.ts`, the plan's shared rules |
 | "your tags" | `src/lib/search/reason.ts` |
-| "This item wasn't changed." | `StaleNotice` in `src/app/(app)/item-list.tsx`, beside its other sentences |
+| "This item wasn't changed." | `StaleNotice` in `src/app/(app)/stale-notice.tsx`, beside its other sentences |
 | The pencil icon | `src/components/icons.tsx` |
 
 ### For the architect and developer (USE-50)
