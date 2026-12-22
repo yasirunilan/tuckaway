@@ -41,6 +41,12 @@ export const EXPECTED_TRIGGERS: readonly ExpectedTrigger[] = [
   },
   {
     schema: "auth",
+    table: "refresh_tokens",
+    name: "refresh_takes_account_first",
+    definition: "CREATE TRIGGER refresh_takes_account_first BEFORE UPDATE OF revoked ON auth.refresh_tokens FOR EACH ROW EXECUTE FUNCTION private.refresh_takes_account_first()",
+  },
+  {
+    schema: "auth",
     table: "sessions",
     name: "second_step_in_time",
     definition: "CREATE TRIGGER second_step_in_time BEFORE UPDATE OF aal ON auth.sessions FOR EACH ROW EXECUTE FUNCTION private.second_step_in_time()",

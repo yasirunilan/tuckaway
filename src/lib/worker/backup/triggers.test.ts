@@ -34,11 +34,12 @@ describe("the list of triggers", () => {
     }
   });
 
-  it("holds the sign-in service's eight and storage's two", () => {
+  it("holds the sign-in service's nine and storage's two", () => {
     expect(EXPECTED_TRIGGERS.map(({ schema, table, name }) => `${schema}.${table}.${name}`)).toEqual([
       "auth.users.count_sign_in_email",
       "auth.users.refuse_account_password",
       "auth.users.sign_up_claim",
+      "auth.refresh_tokens.refresh_takes_account_first",
       "auth.sessions.second_step_in_time",
       "auth.mfa_factors.one_authenticator",
       "auth.mfa_factors.removal_needs_code",
