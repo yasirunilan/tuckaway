@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { cpuTimed } from "../../../tests/cpu-time";
 
@@ -290,12 +290,6 @@ async function run(memory: Memory, ai: AiAdapter, options: Partial<WorkerOptions
   return { result, lines, written };
 }
 
-/** How many milliseconds late a timer of `ms`, set now, fires. */
-function lateness(ms: number): Promise<number> {
-  const set = Date.now();
-  return new Promise((resolve) => setTimeout(() => resolve(Math.max(0, Date.now() - set - ms)), ms));
-}
-
 const probeLines = (lines: LogFields[]) => lines.filter((line) => line.event === "config_probe").map(({ input, outcome }) => ({ input, outcome }));
 const countedIds = (lines: LogFields[]) => lines.filter((line) => line.event === "job_finished" && line.counted === true).map((line) => line.jobId);
 const settingLines = (lines: LogFields[]) => lines.filter((line) => line.event === "ai_settings_wrong");
@@ -521,25 +515,34 @@ describe("what a probe can answer", () => {
     // The probe's time ends a tenth of a shorter job's time before its deadline.
     const jobTimeoutMs = 400;
     const probeEnds = jobTimeoutMs - jobTimeoutMs / 10;
-    // A busy machine runs timers late, the probe's among them (USE-158). A
-    // timer of our own, set before the run and due just before the probe's
-    // deadline, is late by as much as the machine makes it, and that is
-    // allowed for. It fires before the probe is stopped, so it does not
-    // allow for a job that holds the thread after that; and the thread's
-    // CPU time, which a busy machine does not add to, is bounded too, for a
-    // job that holds it before.
-    const late = lateness(probeEnds - 5);
+    // On a clock the test moves on itself (USE-200): a busy machine runs
+    // timers late, the probe's among them, by more than a timer of our own
+    // can measure (USE-158). So the times below are the ones the worker set,
+    // whatever the load. The thread's CPU time, which a busy machine does not
+    // add to, is bounded too, for a job that holds the thread.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     const started = Date.now();
-    const [{ result, lines }, cpuMs] = await cpuTimed(() => run(memory, ai, { jobTimeoutMs }));
-    const took = Date.now() - started;
-    const slack = await late;
+    let finished = NaN;
+    const running = cpuTimed(() => run(memory, ai, { jobTimeoutMs })).finally(() => {
+      finished = Date.now();
+    });
+    try {
+      // Ten milliseconds at a time: each timer fires at its own time, and
+      // the work between them runs.
+      while (Number.isNaN(finished)) await vi.advanceTimersByTimeAsync(10);
+    } finally {
+      vi.useRealTimers();
+    }
+    const [{ result, lines }, cpuMs] = await running;
+    const took = finished - started;
 
-    expect(took).toBeLessThan(jobTimeoutMs + 200 + slack);
+    // Released, by the probe's end, before the job's own deadline.
+    expect(took).toBeLessThan(jobTimeoutMs);
     expect(result).toMatchObject({ status: "ai_config", released: 1, retried: 0 });
     expect(lines.find((line) => line.event === "job_finished")).toMatchObject({ outcome: "released", errorCode: "ai_config" });
     const probe = lines.find((line) => line.event === "config_probe")!;
     expect(probe).toMatchObject({ input: "text", outcome: "unknown" });
-    expect(probe.ms).toBeLessThanOrEqual(probeEnds + 20 + slack);
+    expect(probe.ms).toBeLessThanOrEqual(probeEnds);
     // Measured 4 to 6 ms of CPU time; a job that holds the thread longer than
     // 100 ms fails, whenever it does.
     expect(cpuMs).toBeLessThan(100);
