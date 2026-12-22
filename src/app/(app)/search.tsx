@@ -241,7 +241,8 @@ export function SearchArea({ owner, now, timeZone, children, initial, notice, in
         <label htmlFor={BOX_ID} className="sr-only">
           {LABEL}
         </label>
-        <div className="relative">
+        {/* A container, so the box can tell when its placeholder fits (USE-185). */}
+        <div className="relative @container">
           <SearchIcon size={20} className="pointer-events-none absolute top-1/2 left-[16px] -translate-y-1/2 text-muted" />
           <input
             ref={box}
@@ -262,7 +263,15 @@ export function SearchArea({ owner, now, timeZone, children, initial, notice, in
             // The side padding is in px, like the icons it makes room for,
             // so the room for typing does not shrink at a larger text size.
             // One pixel less with the 2px focus border, so the text does not move.
-            className={`min-h-[3.25rem] w-full rounded-control border border-border-strong bg-surface pl-[48px] text-body text-foreground outline-none placeholder:text-muted focus:border-2 focus:border-accent focus:pl-[47px] ${hasText ? "pr-[48px] focus:pr-[47px]" : "pr-[16px] focus:pr-[15px]"}`}
+            // The placeholder a size below the typed text, so it shows whole at
+            // 320px; where it still doesn't fit it ends in an ellipsis (USE-185).
+            // Chrome draws no ellipsis while the box has focus, so then a
+            // placeholder that doesn't fit isn't shown: a container query
+            // hides it while the box is narrower than the placeholder's
+            // 13.5rem in `body-sm`, plus the box's 66px of padding and border
+            // and 2px to spare. 13.5rem changes if the words do.
+            // What is typed stays `body`, so phones don't zoom in on focus.
+            className={`min-h-[3.25rem] w-full rounded-control border border-border-strong bg-surface pl-[48px] text-body text-ellipsis text-foreground outline-none placeholder:text-body-sm placeholder:text-muted focus:border-2 focus:border-accent focus:pl-[47px] @max-[calc(13.5rem+68px)]:focus:placeholder:text-transparent ${hasText ? "pr-[48px] focus:pr-[47px]" : "pr-[16px] focus:pr-[15px]"}`}
           />
           {hasText ? (
             <button
