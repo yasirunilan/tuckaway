@@ -38,8 +38,8 @@ function section(heading: string): string[] {
   return found;
 }
 
-/** The lines of each shell block in `lines`, trimmed. */
-function shellBlocks(lines: string[]): string[][] {
+/** The lines of each block in `lines` whose language matches, trimmed. */
+function fencedBlocks(lines: string[], language: RegExp): string[][] {
   const blocks: string[][] = [];
   let block: string[] | null = null;
   let fenced = false;
@@ -47,7 +47,7 @@ function shellBlocks(lines: string[]): string[][] {
     const marker = fence(line);
     if (marker && !fenced) {
       fenced = true;
-      block = /^(sh|bash|shell|zsh)$/.test(marker[1]) ? [] : null;
+      block = language.test(marker[1]) ? [] : null;
       if (block) blocks.push(block);
     } else if (marker) {
       fenced = false;
@@ -58,6 +58,12 @@ function shellBlocks(lines: string[]): string[][] {
   }
   return blocks;
 }
+
+/** The lines of each shell block in `lines`, trimmed. */
+const shellBlocks = (lines: string[]) => fencedBlocks(lines, /^(sh|bash|shell|zsh)$/);
+
+/** The lines of each SQL block in `lines`, trimmed. */
+const sqlBlocks = (lines: string[]) => fencedBlocks(lines, /^sql$/);
 
 /** Every note under "Upgrade notes": its heading, and its text outside the next note. */
 const UPGRADE_NOTES = (() => {
@@ -149,7 +155,7 @@ const NOTES: { issue: string; heading: string; migration: string; applied: strin
   },
   {
     issue: "USE-168",
-    heading: "### USE-168: deleting an account no longer meets a picture request or a token capture in a deadlock",
+    heading: "### USE-168: deleting an account no longer meets a picture request in a deadlock",
     migration: "20261219100000_delete_account_counts_first.sql",
     applied: "19 Dec 2026",
   },
@@ -537,7 +543,7 @@ describe("the README's trigger check under step A3", () => {
     const left = new Set<string>();
     for (const file of readdirSync(dir).filter((name) => name.endsWith(".sql")).sort()) {
       const sql = readFileSync(path.join(dir, file), "utf8");
-      const statements = /\bcreate (?:or replace )?(?:constraint )?trigger (\w+)\s+(?:before|after|instead of)\b[^;]*?\bon auth\.(?:users|sessions|mfa_factors|identities)\b|\bdrop trigger (?:if exists )?(\w+) on auth\.(?:users|sessions|mfa_factors|identities)\b/gi;
+      const statements = /\bcreate (?:or replace )?(?:constraint )?trigger (\w+)\s+(?:before|after|instead of)\b[^;]*?\bon auth\.(?:users|refresh_tokens|sessions|mfa_factors|identities)\b|\bdrop trigger (?:if exists )?(\w+) on auth\.(?:users|refresh_tokens|sessions|mfa_factors|identities)\b/gi;
       for (const [, created, dropped] of sql.matchAll(statements)) {
         if (created) left.add(created);
         else left.delete(dropped);
@@ -610,21 +616,30 @@ describe("the README's upgrade note for USE-99", () => {
 });
 
 // USE-203's migration changes nothing the app calls either, so it is merged
-// first and pushed from main, as USE-99's is: never from a branch.
+// first and pushed from main, as USE-99's is: never from a branch. USE-237's
+// sorts just after it, and neither needs the other first: until both notes
+// are done, a push from main lists the two together, and both notes say that
+// both can go, as USE-168's and USE-174's do.
+const SIGN_IN_EMAILS_BOUNDED = "20261221200000_sign_in_emails_bounded.sql";
+const FORGETS_LAST = "20261222140000_delete_account_forgets_last.sql";
+
 describe("the README's upgrade note for USE-203", () => {
   const heading = "### USE-203: old sign-in email records go at most 1,000 a run and 100 with each email, whatever plan the database picks";
-  const migration = "20261221200000_sign_in_emails_bounded.sql";
+  const migration = SIGN_IN_EMAILS_BOUNDED;
   const note = section(heading);
   const text = note.join("\n");
 
-  it("names only its own migration, which this checkout holds", () => {
+  it("names its own migration, and USE-237's, the next, which this checkout holds too", () => {
     const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])];
-    expect(named).toEqual([migration]);
-    expect(readdirSync(path.join(root, "supabase", "migrations"))).toContain(migration);
+    expect(named).toEqual([migration, FORGETS_LAST]);
+    expect(nextToEachOther(migration, FORGETS_LAST)).toEqual([migration, FORGETS_LAST]);
   });
 
-  it("says the push lists its own migration alone, and to answer no to any other", () => {
-    expect(text).toContain(`should list exactly one migration to apply, \`${migration}\`. Then answer yes.`);
+  it("says USE-237's migration may be listed after its own, that both can go in one push, and to answer no to any other", () => {
+    expect(text).toContain(
+      `lists the migrations to apply: \`${migration}\`, with USE-237's \`${FORGETS_LAST}\` after it if USE-237's note above isn't done yet. Both can go in this one push. Then answer yes, and if USE-237's was in the list, do step 3 of its note too.`,
+    );
+    expect(text).not.toContain("should list exactly one migration");
     expect(text).toContain("If it lists any other migration, answer no and tell the team.");
   });
 
@@ -673,7 +688,7 @@ function nextToEachOther(first: string, second: string): string[] {
 // USE-168's migration changes nothing the app calls either, so it was merged
 // first and pushed from main, as USE-99's was.
 describe("the README's upgrade note for USE-168", () => {
-  const heading = "### USE-168: deleting an account no longer meets a picture request or a token capture in a deadlock";
+  const heading = "### USE-168: deleting an account no longer meets a picture request in a deadlock";
   const migration = COUNTS_FIRST;
   const text = section(heading).join("\n");
 
@@ -818,6 +833,148 @@ describe("the README's upgrade note for USE-47", () => {
     const made = sql.match(/^create function backup\.\w+\(/gm) ?? [];
     expect(made.length).toBeGreaterThan(0);
     expect(text).toContain(`gives \`false\` and \`${made.length}\`.`);
+  });
+});
+
+// USE-237's migration changes nothing the app calls either, so it is merged
+// first and pushed from main, as USE-168's is: never from a branch. It sorts
+// just after USE-203's (see USE-203's note above), and just before USE-181's
+// and USE-195's, which builds on it: until those notes are done, a push from
+// main lists them together, and each note says which of the others may come
+// with it. A migration sorted between them would be listed too: the test
+// fails then. The check names USE-168's marker as well as its own, since the
+// function keeps both.
+const ROWS_FIRST = "20261222150000_deletion_rows_first.sql";
+
+describe("the README's upgrade note for USE-237", () => {
+  const heading = "### USE-237: an account's deletion clears the sign-in log after the account, not before";
+  const migration = FORGETS_LAST;
+  const before = SIGN_IN_EMAILS_BOUNDED;
+  const note = section(heading);
+  const text = note.join("\n");
+
+  it("names its own migration, USE-203's, the one before, and USE-181's and USE-195's, the next, which this checkout holds in that order", () => {
+    const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])];
+    expect(named).toEqual([migration, before, ROWS_FIRST]);
+    expect(nextToEachOther(before, ROWS_FIRST)).toEqual([before, migration, ROWS_FIRST]);
+  });
+
+  it("says USE-203's migration may be listed before its own and the next one after it, that they can go in one push, and to answer no to any other", () => {
+    expect(text).toContain(
+      `lists the migrations to apply: \`${migration}\`, with USE-203's \`${before}\` before it if USE-203's note below isn't done yet. Both can go in this one push. Then answer yes, and if USE-203's was in the list, do step 3 of its note too. If the USE-181 and USE-195 note above isn't done yet, its \`${ROWS_FIRST}\` is listed after this one: it can go in the same push too, and then do step 3 of that note as well.`,
+    );
+    expect(text).toContain("If it lists any other migration, answer no.");
+  });
+
+  it("merges first, then pushes once from an up-to-date main, never from a branch", () => {
+    expect(text).toContain("**Merge first, then push from `main`.**");
+    const lines = shellBlocks(note).flat();
+    expect(lines).toEqual(["git fetch origin && git switch main && git pull --ff-only && pnpm install", "pnpm exec supabase db push --remote"]);
+    expect(text).not.toMatch(/origin\/use-\d+/);
+  });
+
+  it("tells the owner to run nothing the CLI suggests when the checkout lacks a migration the hosted project has", () => {
+    expect(text).toContain("Remote migration versions not found in local migrations directory");
+    expect(text).toContain("run none of the commands it suggests");
+    expect(text).toContain("supabase migration repair");
+  });
+
+  it("checks for the marker the migration puts in delete_account_now, and for USE-168's, which it keeps", () => {
+    const sql = readFileSync(path.join(root, "supabase", "migrations", migration), "utf8");
+    // delete_account_now's body only: the trigger's function comes after it.
+    const start = sql.indexOf("as $$");
+    const body = sql.slice(start, sql.indexOf("$$;", start));
+    expect(body).toContain("-- USE-237");
+    expect(body).toContain("-- USE-168");
+    expect(text).toContain("prosrc like '%USE-237%'");
+    expect(text).toContain("prosrc like '%USE-168%'");
+  });
+
+  it("names the trigger the migration adds, checks that it took, and says to tell the team, not work round it, if the hosted project refuses it", () => {
+    const sql = readFileSync(path.join(root, "supabase", "migrations", migration), "utf8");
+    expect(sql).toContain("create trigger refresh_takes_account_first\n  before update of revoked on auth.refresh_tokens\n");
+    expect(text).toContain("`refresh_takes_account_first`");
+    expect(text).toContain("select count(*) from pg_trigger where tgrelid = 'auth.refresh_tokens'::regclass and tgname = 'refresh_takes_account_first' and tgenabled = 'O';");
+    expect(text).toContain("If the hosted project refuses the trigger, tell the team. Don't work round it.");
+  });
+
+  // The trigger runs on every renewal, so the owner checks after the push
+  // that a session on the live app still renews (Done when, line 4). The way
+  // back is the exact opposite of the pass, and is the migration's own
+  // rollback for the trigger. Each statement is a block of its own.
+  it("says how the owner sees after the push that sessions still renew, and to drop the trigger and its function at once if not", () => {
+    const sql = readFileSync(path.join(root, "supabase", "migrations", migration), "utf8");
+    const removal = ["drop trigger refresh_takes_account_first on auth.refresh_tokens;", "drop function private.refresh_takes_account_first();"];
+    for (const line of removal) expect(sql).toContain(`--   ${line}`);
+    expect(text).toContain("4. **Check that sessions still renew.**");
+    expect(text).toContain("More than an hour after you last used it, open it again. It opens signed in, without asking for a code.");
+    const blocks = sqlBlocks(note);
+    expect(blocks).toContainEqual(["select count(*) from auth.sessions where refreshed_at > (now() at time zone 'utc') - interval '10 minutes';"]);
+    expect(text).toContain("It gives at least `1`: your phone's renewal.");
+    expect(text).toContain(
+      "If the app doesn't open signed in (it asks you to sign in, or shows an error), or the count is `0`, remove the trigger at once with",
+    );
+    expect(blocks.slice(-2)).toEqual(removal.map((line) => [line]));
+    expect(text).toContain("every backup run pings `/fail` with `triggers=missing:refresh_takes_account_first` until the team's fix.");
+  });
+});
+
+/** The body of `fn` as a migration's text writes it, between its `as $$` and the `$$;` that ends it. */
+function functionBody(sql: string, fn: string): string {
+  const start = sql.indexOf(`function ${fn}(`);
+  expect(start).toBeGreaterThan(-1);
+  const open = sql.indexOf("as $$", start);
+  return sql.slice(open, sql.indexOf("$$;", open));
+}
+
+// USE-181's and USE-195's migration replaces two functions the app calls
+// nothing new of, so it is merged first and pushed from main, as USE-237's
+// is. The check names USE-237's marker as well as its own two, since the
+// deletion keeps it.
+describe("the README's upgrade note for USE-181 and USE-195", () => {
+  const heading = "### USE-181 and USE-195: deleting an account no longer meets a token capture, a first setting change or stopping the account in a deadlock";
+  const migration = ROWS_FIRST;
+  const note = section(heading);
+  const text = note.join("\n");
+
+  it("names its own migration, and USE-237's, the one before, which this checkout holds just before it", () => {
+    const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])];
+    expect(named).toEqual([migration, FORGETS_LAST]);
+    expect(nextToEachOther(FORGETS_LAST, migration)).toEqual([FORGETS_LAST, migration]);
+  });
+
+  it("says USE-237's migration may be listed before its own, that both can go in one push, and sends the owner to USE-237's check", () => {
+    expect(text).toContain(
+      `lists the migrations to apply: \`${migration}\`, with USE-237's \`${FORGETS_LAST}\` before it if USE-237's note below isn't done yet. Both can go in this one push. Then answer yes, and if USE-237's was in the list, do step 3 of its note too.`,
+    );
+    expect(text).toContain("If it lists any other migration, answer no.");
+  });
+
+  it("merges first, then pushes once from an up-to-date main, never from a branch", () => {
+    expect(text).toContain("**Merge first, then push from `main`.**");
+    const lines = shellBlocks(note).flat();
+    expect(lines).toEqual(["git fetch origin && git switch main && git pull --ff-only && pnpm install", "pnpm exec supabase db push --remote"]);
+    expect(text).not.toMatch(/origin\/use-\d+/);
+  });
+
+  it("tells the owner to run nothing the CLI suggests when the checkout lacks a migration the hosted project has", () => {
+    expect(text).toContain("Remote migration versions not found in local migrations directory");
+    expect(text).toContain("run none of the commands it suggests");
+    expect(text).toContain("supabase migration repair");
+  });
+
+  it("checks for the markers the migration puts in both functions, and for USE-237's, which the deletion keeps", () => {
+    const sql = readFileSync(path.join(root, "supabase", "migrations", migration), "utf8");
+    const deletion = functionBody(sql, "private.delete_account_now");
+    const stop = functionBody(sql, "private.stop_account");
+    expect(deletion).toContain("-- USE-181");
+    expect(deletion).toContain("-- USE-237");
+    expect(deletion).toContain("-- USE-168");
+    expect(stop).toContain("-- USE-195");
+    expect(text).toContain("d.prosrc like '%USE-181%'");
+    expect(text).toContain("d.prosrc like '%USE-237%'");
+    expect(text).toContain("s.prosrc like '%USE-195%'");
+    expect(text).toContain("d.oid = 'private.delete_account_now(uuid)'::regprocedure and s.oid = 'private.stop_account(text)'::regprocedure");
   });
 });
 
