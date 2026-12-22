@@ -1533,7 +1533,7 @@ describe("an image while the image allowance is reached", () => {
       expect(icon?.getAttribute("class")).toContain("scale-[1.2]");
     });
 
-    it("takes the pressed Try again's place, with focus on the line", async () => {
+    it("takes the pressed Try again's place, with focus on the line from the task that takes the button away", async () => {
       const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
       const network = heldFetch();
       drawWith(image());
@@ -1542,9 +1542,10 @@ describe("an image while the image allowance is reached", () => {
       const again = screen.getByRole("button", { name: "Try again to show the image" });
       again.focus();
       await user.keyboard("{Enter}");
-      await network.answer(overAllowance());
+      const focused = await focusWhenGone(again, () => network.release(overAllowance()));
       expect(again.isConnected).toBe(false);
       const line = screen.getByText(/^Your image allowance for this month is reached\. This image loads again from /).closest("p");
+      expect(focused).toBe(line);
       expect(document.activeElement).toBe(line);
       expect(line?.getAttribute("tabindex")).toBe("-1");
     });

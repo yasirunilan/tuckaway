@@ -1289,7 +1289,9 @@ function AddressPart({ address, part, announce }: { address: string; part: Addre
  */
 function AllowanceLine({ takeFocus, children }: { takeFocus: boolean; children: string }) {
   const line = useRef<HTMLParagraphElement>(null);
-  useEffect(() => {
+  // A layout effect, as in SlowDownLine: focus moves in the same task as the
+  // change that took "Try again" away, before anything is painted (USE-240).
+  useLayoutEffect(() => {
     if (takeFocus) line.current?.focus();
   }, [takeFocus]);
   return (
