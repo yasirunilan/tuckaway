@@ -7,19 +7,20 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   CLI,
   cliEnvironment,
+  DB_START,
   dockerHolds,
   envFileProblems,
   listEnvFiles,
   localTargetProblem,
   main,
-  projectIdIn,
   readCheckoutFile,
   readStackConfig,
   ROOT,
-  sanitizeProjectId,
   stackCheck,
   tablePort,
+  writtenProjectId,
 } from "./backup-drill.mjs";
+import { sanitizeProjectId } from "./db-ports.mjs";
 
 // No test here starts, stops or reaches a stack, or runs Docker or the CLI:
 // both are a stand-in that records what it was asked. Every config is made
@@ -61,9 +62,9 @@ type Call = { command: string; args: string[]; options?: { cwd?: string; env?: R
 const answered = (lines: string[]): Ran => ({ status: 0, stdout: lines.map((line) => `${line}\n`).join(""), stderr: "" });
 
 /**
- * Docker and the CLI, made up. The CLI's stop removes what carries the
- * stopped project's label, unless `stopLeaves`; `docker network rm` removes
- * a network by name.
+ * Docker, the CLI and `pnpm db:start`'s script, made up. The CLI's stop
+ * removes what carries the stopped project's label, unless `stopLeaves`;
+ * `docker network rm` removes a network by name.
  */
 function machine({
   containers = [] as Row[],
@@ -88,6 +89,7 @@ function machine({
       }
       return { status: cliStatus, stdout: "", stderr: "" };
     }
+    if (command === process.execPath && args[0] === DB_START) return { status: cliStatus, stdout: "", stderr: "" };
     if (command !== "docker") throw new Error(`unexpected command ${command}`);
     if (dockerDown) return { status: 1, stdout: "", stderr: "Cannot connect to the Docker daemon at unix:///var/run/docker.sock.\n" };
     const what = args.slice(0, 2).join(" ");
@@ -107,7 +109,10 @@ function machine({
 
 const ENV = { PATH: "/usr/bin:/bin", HOME: "/home/made-up" };
 
-function drill(argv: string[], { config = drillConfig() as string | null, files = {} as Record<string, string>, env = ENV as Record<string, string>, stand = machine() } = {}) {
+function drill(
+  argv: string[],
+  { config = drillConfig() as string | null, files = {} as Record<string, string>, env = ENV as Record<string, string>, stand = machine(), installed = true } = {},
+) {
   const out: string[] = [];
   const errors: string[] = [];
   const code = main(argv, {
@@ -116,6 +121,10 @@ function drill(argv: string[], { config = drillConfig() as string | null, files 
     envFile: (file: string) => files[file] ?? null,
     env,
     run: stand.run,
+    exists: (file: string) => {
+      if (file !== CLI) throw new Error(`unexpected file ${file}`);
+      return installed;
+    },
     log: (line: string) => out.push(line),
     error: (line: string) => errors.push(line),
   });
@@ -123,6 +132,7 @@ function drill(argv: string[], { config = drillConfig() as string | null, files 
 }
 
 const cliCalls = (calls: Call[]) => calls.filter((call) => call.command === CLI);
+const startCalls = (calls: Call[]) => calls.filter((call) => call.command === process.execPath);
 const dockerCalls = (calls: Call[]) => calls.filter((call) => call.command === "docker").map((call) => call.args.slice(0, 2).join(" "));
 const LISTINGS = ["ps --all", "volume ls", "network ls"];
 
@@ -146,7 +156,7 @@ describe("the project id, as Supabase CLI 3.7.0 reads it", () => {
     ['  project_id   =   "restore-drill"  # the drill', "restore-drill"],
     ['project_id = "-tuckaway"', "-tuckaway"],
   ])("reads %s as written", (line, written) => {
-    expect(projectIdIn(`${line}\n\n[api]\nport = 1\n`)).toBe(written);
+    expect(writtenProjectId(`${line}\n\n[api]\nport = 1\n`)).toBe(written);
   });
 
   it.each([
@@ -155,7 +165,7 @@ describe("the project id, as Supabase CLI 3.7.0 reads it", () => {
     ["one commented out", '# project_id = "restore-drill"\n'],
     ["a quoted key, which the check doesn't read", '"project_id" = "restore-drill"\n'],
   ])("finds no project id in %s", (_, config) => {
-    expect(projectIdIn(config)).toBeNull();
+    expect(writtenProjectId(config)).toBeNull();
   });
 });
 
@@ -444,18 +454,18 @@ describe("pnpm backup:drill", () => {
   });
 
   describe("start", () => {
-    it("runs the repository's CLI from this checkout with `start` only, and no SUPABASE_* variable, NODE_ENV or BUN_ENV", () => {
+    it("starts the stack with `pnpm db:start`'s script from this checkout, with no other argument and no SUPABASE_* variable, NODE_ENV or BUN_ENV", () => {
       const env = { ...ENV, SUPABASE_DB_PORT: "made-up-port", SUPABASE_PROJECT_ID: "made-up-id", SUPABASE_WORKDIR: "/made-up", NODE_ENV: "test", BUN_ENV: "made-up-bun" };
 
       const run = drill(["start"], { env });
 
       expect(run.code).toBe(0);
       expect(dockerCalls(run.calls)).toEqual(LISTINGS);
-      const [cli] = cliCalls(run.calls);
-      expect(cliCalls(run.calls)).toHaveLength(1);
-      expect(cli.command).toBe(path.join(ROOT, "node_modules", ".bin", "supabase"));
-      expect(cli.args).toEqual(["start"]);
-      expect(cli.options).toMatchObject({ cwd: ROOT, env: ENV, stdio: "inherit" });
+      expect(cliCalls(run.calls)).toEqual([]);
+      const [start] = startCalls(run.calls);
+      expect(startCalls(run.calls)).toHaveLength(1);
+      expect(start.args).toEqual([path.join(ROOT, "scripts", "db-start.mjs")]);
+      expect(start.options).toMatchObject({ cwd: ROOT, env: ENV, stdio: "inherit" });
       expect(run.out).toContain("Left out of the CLI's environment: BUN_ENV, NODE_ENV, SUPABASE_DB_PORT, SUPABASE_PROJECT_ID, SUPABASE_WORKDIR.");
       expect(run.out).not.toContain("made-up");
     });
@@ -477,31 +487,36 @@ describe("pnpm backup:drill", () => {
           "`docker ps -a --filter label=com.supabase.cli.project=restore-drill` and `docker volume ls --filter label=com.supabase.cli.project=restore-drill` list them. " +
           STOPS,
       );
-      expect(cliCalls(run.calls)).toEqual([]);
+      expect(startCalls(run.calls)).toEqual([]);
     });
 
     it("refuses when Docker doesn't answer, before it starts anything", () => {
       const run = drill(["start"], { stand: machine({ dockerDown: true }) });
       expect(run.code).toBe(1);
       expect(run.errors).toBe(`Docker didn't answer, so this can't check that nothing of an earlier drill is left. Start Docker, then run this again. ${STOPS}`);
-      expect(cliCalls(run.calls)).toEqual([]);
+      expect(startCalls(run.calls)).toEqual([]);
     });
 
     it("only warns about other running stacks, and starts", () => {
       const run = drill(["start"], { stand: machine({ containers: [{ name: "supabase_db_tuckaway", project: "tuckaway" }] }) });
       expect(run.code).toBe(0);
       expect(run.errors).toContain("Warning: other local stacks are running: tuckaway.");
-      expect(cliCalls(run.calls).map((call) => call.args)).toEqual([["start"]]);
+      expect(startCalls(run.calls).map((call) => call.args)).toEqual([[DB_START]]);
     });
 
-    it("says to stop the drill's stack when the start fails, and to install when the CLI isn't there", () => {
+    it("says to stop the drill's stack when the start fails", () => {
       const failed = drill(["start"], { stand: machine({ cliStatus: 1 }) });
       expect(failed.code).toBe(1);
-      expect(failed.errors).toBe("`supabase start` failed. Run `pnpm backup:drill stop` before anything else.");
+      expect(failed.errors).toBe("`pnpm db:start` failed. Run `pnpm backup:drill stop` before anything else.");
+    });
 
-      const missing = drill(["start"], { stand: machine({ cliMissing: true }) });
+    // `pnpm db:start`'s script runs any `supabase` on PATH when the
+    // repository's isn't installed, which CI needs and the drill must not use.
+    it("starts nothing while the repository's CLI isn't installed", () => {
+      const missing = drill(["start"], { installed: false });
       expect(missing.code).toBe(1);
-      expect(missing.errors).toBe("The repository's Supabase CLI isn't installed in this checkout: run `pnpm install` first. Run `pnpm backup:drill stop` before anything else.");
+      expect(missing.errors).toBe(`The repository's Supabase CLI isn't installed in this checkout: run \`pnpm install\` first. ${STOPS}`);
+      expect(startCalls(missing.calls)).toEqual([]);
     });
   });
 
@@ -514,10 +529,14 @@ describe("pnpm backup:drill", () => {
       expect(run.calls[0]).toMatchObject({ command: CLI, args: ["db", "reset"], options: { cwd: ROOT, env: ENV } });
     });
 
-    it("fails when the CLI does", () => {
+    it("fails when the CLI does, and says to install when it isn't there", () => {
       const run = drill(["reset"], { stand: machine({ cliStatus: 1 }) });
       expect(run.code).toBe(1);
       expect(run.errors).toBe("`supabase db reset` failed.");
+
+      const missing = drill(["reset"], { stand: machine({ cliMissing: true }) });
+      expect(missing.code).toBe(1);
+      expect(missing.errors).toBe("The repository's Supabase CLI isn't installed in this checkout: run `pnpm install` first.");
     });
   });
 
@@ -586,9 +605,10 @@ describe("pnpm backup:drill", () => {
 
   it("never gives the CLI an argument that names another target", () => {
     const calls = ["check", "start", "reset", "stop"].flatMap((step) => drill([step]).calls);
-    const args = cliCalls(calls).flatMap((call) => call.args);
+    const args = [...cliCalls(calls), ...startCalls(calls)].flatMap((call) => call.args);
 
-    expect(cliCalls(calls).map((call) => call.args[0])).toEqual(["start", "db", "stop"]);
+    expect(cliCalls(calls).map((call) => call.args[0])).toEqual(["db", "stop"]);
+    expect(startCalls(calls).map((call) => call.args)).toEqual([[DB_START]]);
     for (const flag of ["--db-url", "--linked", "--remote", "--stack", "--workdir", "--all"]) expect(args.some((arg) => arg.startsWith(flag))).toBe(false);
   });
 });

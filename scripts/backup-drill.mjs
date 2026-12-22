@@ -27,6 +27,9 @@
 //
 //   check  the checks alone; prints the drill's project id and ports
 //   start  refuses while anything of an earlier drill is left, then starts
+//          the stack as `pnpm db:start` does (scripts/db-start.mjs, USE-219),
+//          on a Docker network of its own that publishes its ports on
+//          127.0.0.1, with the same environment as the CLI
 //   reset  empties the drill's database and applies the migrations
 //   stop   deletes the drill's stack, its data and its network, then shows
 //          that nothing of it is left
@@ -39,9 +42,11 @@
 // Node's standard library only.
 
 import { spawnSync } from "node:child_process";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+
+import { sanitizeProjectId } from "./db-ports.mjs";
 
 /** The project id every checkout's supabase/config.toml names. */
 export const SHARED_PROJECT_ID = "tuckaway";
@@ -58,6 +63,13 @@ export const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 /** The repository's own CLI (USE-146), never one installed some other way. */
 export const CLI = path.join(ROOT, "node_modules", ".bin", "supabase");
+
+/**
+ * `pnpm db:start`'s script (USE-219). It runs the CLI above when it is
+ * installed, and otherwise any `supabase` on PATH, for CI, so `start` checks
+ * first that it is.
+ */
+export const DB_START = path.join(ROOT, "scripts", "db-start.mjs");
 
 /**
  * The .env files, relative to the checkout, that could hand the CLI a
@@ -96,6 +108,7 @@ export function listEnvFiles(root = ROOT, list = (folder) => readdirSync(folder)
 }
 
 const STOPS = "The drill stops here: nothing was run.";
+const NOT_INSTALLED = "The repository's Supabase CLI isn't installed in this checkout: run `pnpm install` first.";
 const USAGE = "Usage: pnpm backup:drill <check|start|reset|stop> (README, health check 42)";
 
 /**
@@ -139,23 +152,12 @@ export function readCheckoutFile(file, root = ROOT) {
 }
 
 /**
- * A project id as Supabase CLI 3.7.0 uses it in its container, volume and
- * network names (`M_` in its bundle): each run of other characters becomes
- * `_`, leading `_`, `.` and `-` go, and it is cut at 40 characters.
- * @param {string} id
- * @returns {string}
- */
-export function sanitizeProjectId(id) {
-  return id.replaceAll(/[^a-zA-Z0-9_.-]+/g, "_").replace(/^[_.-]+/, "").slice(0, 40);
-}
-
-/**
  * The project_id at the top of a supabase/config.toml, before its first
  * table, as written between its quotes. Null when there is none.
  * @param {string} config
  * @returns {string | null}
  */
-export function projectIdIn(config) {
+export function writtenProjectId(config) {
   const top = config.split(/^[ \t]*\[/m)[0];
   const match = /^[ \t]*project_id[ \t]*=[ \t]*(?:"([^"\n]*)"|'([^'\n]*)')/m.exec(top);
   return match ? (match[1] ?? match[2]) : null;
@@ -192,7 +194,7 @@ export function tablePort(config, table) {
  */
 export function stackCheck(config) {
   const problems = [];
-  const written = projectIdIn(config);
+  const written = writtenProjectId(config);
   const id = written === null ? null : sanitizeProjectId(written) || null;
   if (written === null || id === null) {
     problems.push("supabase/config.toml names no project_id, so the CLI would choose one.");
@@ -371,30 +373,33 @@ export function localTargetProblem({ db, api, local, config }) {
 }
 
 /**
- * Runs the repository's CLI from this checkout with `args` only, without any
- * SUPABASE_* variable, NODE_ENV or BUN_ENV, its output shown as it comes.
- * Returns null when it succeeded, or why not.
+ * Runs the repository's CLI, or `pnpm db:start`'s script, which runs it, from
+ * this checkout with `args` only, without any SUPABASE_* variable, NODE_ENV
+ * or BUN_ENV, its output shown as it comes. Returns null when it succeeded,
+ * or why not.
+ * @param {"cli" | "db:start"} what
  * @param {string[]} args
  * @param {{ env: Env, run: Run, log: (line: string) => void }} options
  * @returns {string | null}
  */
-function runCli(args, { env, run, log }) {
+function runClean(what, args, { env, run, log }) {
   const { env: cliEnv, removed } = cliEnvironment(env);
   if (removed.length > 0) log(`Left out of the CLI's environment: ${removed.join(", ")}.`);
-  const ran = run(CLI, args, { cwd: ROOT, env: cliEnv, stdio: "inherit", timeout: undefined });
-  if (ran.error?.code === "ENOENT") return "The repository's Supabase CLI isn't installed in this checkout: run `pnpm install` first.";
-  if (ran.error || ran.status !== 0) return `\`supabase ${args.join(" ")}\` failed.`;
+  const [command, all, name] = what === "cli" ? [CLI, args, `supabase ${args.join(" ")}`] : [process.execPath, [DB_START, ...args], "pnpm db:start"];
+  const ran = run(command, all, { cwd: ROOT, env: cliEnv, stdio: "inherit", timeout: undefined });
+  if (ran.error?.code === "ENOENT") return NOT_INSTALLED;
+  if (ran.error || ran.status !== 0) return `\`${name}\` failed.`;
   return null;
 }
 
 /**
  * @param {string[]} [argv]
- * @param {{ config?: () => string | null, envFiles?: () => string[], envFile?: (file: string) => string | null, env?: Env, run?: Run, log?: (line: string) => void, error?: (line: string) => void }} [options]
+ * @param {{ config?: () => string | null, envFiles?: () => string[], envFile?: (file: string) => string | null, env?: Env, run?: Run, exists?: (file: string) => boolean, log?: (line: string) => void, error?: (line: string) => void }} [options]
  * @returns {number}
  */
 export function main(
   argv = process.argv.slice(2),
-  { config = readStackConfig, envFiles = listEnvFiles, envFile = readCheckoutFile, env = process.env, run = runCommand, log = console.log, error = console.error } = {},
+  { config = readStackConfig, envFiles = listEnvFiles, envFile = readCheckoutFile, env = process.env, run = runCommand, exists = existsSync, log = console.log, error = console.error } = {},
 ) {
   const [step, ...extra] = argv;
   if (!["check", "start", "reset", "stop"].includes(step) || extra.length > 0) {
@@ -437,7 +442,11 @@ export function main(
     }
     warnOthers(holds.others);
     if (step === "check") return 0;
-    const failed = runCli(["start"], { env, run, log });
+    if (!exists(CLI)) {
+      error(`${NOT_INSTALLED} ${STOPS}`);
+      return 1;
+    }
+    const failed = runClean("db:start", [], { env, run, log });
     if (failed) {
       error(`${failed} Run \`pnpm backup:drill stop\` before anything else.`);
       return 1;
@@ -446,7 +455,7 @@ export function main(
   }
 
   if (step === "reset") {
-    const failed = runCli(["db", "reset"], { env, run, log });
+    const failed = runClean("cli", ["db", "reset"], { env, run, log });
     if (failed) {
       error(failed);
       return 1;
@@ -456,7 +465,7 @@ export function main(
 
   // stop: by the checked id, whatever the CLI would read, then the network,
   // which a stop leaves when it isn't the CLI's own (USE-219's).
-  const failed = runCli(["stop", "--no-backup", "--project-id", id], { env, run, log });
+  const failed = runClean("cli", ["stop", "--no-backup", "--project-id", id], { env, run, log });
   if (failed) error(failed);
   // "No such network" counts as removed: the check below says what is left.
   run("docker", ["network", "rm", `supabase_network_${id}`]);
