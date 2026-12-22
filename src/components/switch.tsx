@@ -17,6 +17,12 @@ type SwitchProps = {
    */
   busy?: boolean;
   /**
+   * The screen is waiting on something else, such as a save: presses are
+   * ignored and the switch is marked unavailable, but not busy, since no
+   * change of its own is on its way. Like `busy`, it keeps focus.
+   */
+  locked?: boolean;
+  /**
    * The settings-row layout: the switch is top-aligned with the label's first
    * line, and moves above the label, left-aligned, when the text would be
    * narrower than 160px (320px screens at 200% text).
@@ -30,7 +36,7 @@ type SwitchProps = {
  * free; position and a check mark show the state, not colour alone. The
  * track and thumb are sized in px so they keep their shape at any text size.
  */
-export function Switch({ id, label, helper, checked, onChange, disabled, note, noteDescribes, busy, settingsRow }: SwitchProps) {
+export function Switch({ id, label, helper, checked, onChange, disabled, note, noteDescribes, busy, locked, settingsRow }: SwitchProps) {
   const describedBy = note && noteDescribes ? `${id}-helper ${id}-note` : `${id}-helper`;
   // In the settings row the lines wrap in reverse, so a switch that no
   // longer fits beside the text goes above it; `items-end` is the top there.
@@ -53,11 +59,11 @@ export function Switch({ id, label, helper, checked, onChange, disabled, note, n
         type="checkbox"
         role="switch"
         aria-describedby={describedBy}
-        aria-disabled={busy || undefined}
+        aria-disabled={busy || locked || undefined}
         checked={checked}
         disabled={disabled}
         onChange={(event) => {
-          if (!busy) onChange(event.target.checked);
+          if (!busy && !locked) onChange(event.target.checked);
         }}
         className="peer sr-only"
       />
