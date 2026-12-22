@@ -37,6 +37,10 @@ describe("the rule that picks the tests run far from UTC", () => {
     ["toLocaleString", 'count.toLocaleString("en-GB")'],
     ["getTimezoneOffset", "date.getTimezoneOffset()"],
     ...TIME_HELPERS.map((name) => [`${name}()`, `const words = ${name}(instant);`]),
+    ["an ISO date-time", 'resetsAt: "2027-01-24T00:00:00.000Z"'],
+    ["an ISO date", 'day: "2026-12-06",'],
+    ["milliseconds since 1970", "now: 1800446400000,"],
+    ["milliseconds since 1970, with separators", "now: 1_800_446_400_000,"],
   ])("picks code that uses %s", (_what, code) => {
     expect(DATE_CODE.test(code)).toBe(true);
   });
@@ -45,6 +49,10 @@ describe("the rule that picks the tests run far from UTC", () => {
     ["no date", "expect(total).toBe(3);"],
     ["a name that only holds the word", "validateDates(rows); const updatedAt = row.updated;"],
     ["a helper's name as a field, not a call", "const record = { savedAt: 0, shortDate: null };"],
+    ["a count with separators", "usedBytes: 302_000_000, budgetBytes: 300_000_000,"],
+    ["a number of 12 or 14 digits", "const id = 180044640000; const big = 18004464000000;"],
+    ["a UUID", 'id: "00000000-0000-4000-8000-000000000000"'],
+    ["a version with dots", 'version: "2026.12.06"'],
   ])("leaves out %s", (_what, code) => {
     expect(DATE_CODE.test(code)).toBe(false);
   });
@@ -96,6 +104,17 @@ describe("the far-zone runs", () => {
       });
     }
   }
+
+  it("are UTC−12 and UTC+14, as far from UTC as zones go on each side, by their names as well", () => {
+    expect(FAR_ZONES.map((zone) => zone.offsetMinutes)).toEqual([-12 * 60, 14 * 60]);
+    // What the zone's name means wherever this runs, in January and in July.
+    const named = (timeZone: string, at: number) =>
+      new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "longOffset" }).formatToParts(at).find((part) => part.type === "timeZoneName")?.value;
+    for (const zone of FAR_ZONES) {
+      const gmt = `GMT${zone.offsetMinutes < 0 ? "-" : "+"}${String(Math.abs(zone.offsetMinutes) / 60).padStart(2, "0")}:00`;
+      for (const at of [Date.UTC(2026, 0, 1), Date.UTC(2026, 6, 1)]) expect(named(zone.timeZone, at), zone.timeZone).toBe(gmt);
+    }
+  });
 
   it("picks the four files whose nine tests passed only near UTC before USE-231", () => {
     const unit = farZoneTests(root, project("unit"));

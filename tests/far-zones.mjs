@@ -20,8 +20,23 @@ export const FAR_ZONES = [
 /** The app's own date and time helpers (docs/ARCHITECTURE.md, "Dates and times"). */
 export const TIME_HELPERS = ["clockTime", "dayAndMonth", "localTime", "localDateTime", "untilText", "relativeTime", "savedAt", "shortDay", "shortDate"];
 
-/** Code that draws or checks a date: `Date`, `Intl`, `toLocale…`, `getTimezoneOffset`, or a call to one of the app's time helpers. */
-export const DATE_CODE = new RegExp(String.raw`\b(?:Date|Intl|getTimezoneOffset)\b|\btoLocale\w*|\b(?:${TIME_HELPERS.join("|")})\(`);
+/**
+ * Code that draws or checks a date: `Date`, `Intl`, `toLocale…`,
+ * `getTimezoneOffset`, a call to one of the app's time helpers, or an
+ * instant written out, so that a test which only hands one to the code it
+ * tests is picked too: an ISO date or date-time ("2027-01-24",
+ * "2027-01-24T00:00…"), or 13 digits of milliseconds since 1970, the years
+ * 2001 to 2286 (`1800446400000`, or `1_800_446_400_000`).
+ */
+export const DATE_CODE = new RegExp(
+  [
+    String.raw`\b(?:Date|Intl|getTimezoneOffset)\b`,
+    String.raw`\btoLocale\w*`,
+    String.raw`\b(?:${TIME_HELPERS.join("|")})\(`,
+    String.raw`\b\d{4}-\d\d-\d\d(?:T\d\d:\d\d|\b)`,
+    String.raw`\b1(?:_?\d){12}\b`,
+  ].join("|"),
+);
 
 /**
  * The module a test file tests: the file of the same name next to it, `x.ts`

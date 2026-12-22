@@ -141,8 +141,11 @@ describe("pnpm content-key:new", () => {
   // there: in CI that is this one alone, on an agent's computer also the
   // main checkout and the other worktrees. Each path is a folder that is
   // there, so nothing can be written even with the check gone: the test then
-  // fails on the message alone.
-  it("refuses the real repository and each of its checkouts, which it finds from where it is", () => {
+  // fails on the message alone. Each refusal asks git for the checkouts
+  // again, so the test takes longer the more there are: about 2 s for 87 on
+  // an agent's computer, and more while the far-zone copies of this file
+  // (USE-231) run beside it. Hence 30 s, not the default 5.
+  it("refuses the real repository and each of its checkouts, which it finds from where it is", { timeout: 30_000 }, () => {
     const targets = [repository, path.join(repository, "scripts"), ...checkouts().filter((checkout) => existsSync(checkout))];
     for (const file of targets) expect(run(["new", "--out", file]), file).toBe(1);
     expect(errors).toHaveLength(targets.length);

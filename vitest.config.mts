@@ -60,7 +60,7 @@ export default defineConfig({
       { resolve: { alias }, test: page },
       // The unit and page tests that draw or check a date, again at UTC−12
       // and at UTC+14, so that none passes only in the machine's own zone
-      // (USE-231). tests/far-zones.ts picks them, and `pnpm test` runs these.
+      // (USE-231). tests/far-zones.mjs picks them, and `pnpm test` runs these.
       ...FAR_ZONES.flatMap((zone) =>
         [unit, page].map((project) => ({
           resolve: { alias },
