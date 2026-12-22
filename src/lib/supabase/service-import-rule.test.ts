@@ -224,7 +224,8 @@ describe("the service-key client", () => {
   });
 
   it("is not loaded anywhere in the real source tree outside the allowed files", async () => {
-    const results = await eslint.lintFiles(["src", "tests", "scripts"]);
+    // With this rule alone: the project's other rules are what made it slow (USE-200).
+    const results = await new ESLint({ cwd: root, ruleFilter: ({ ruleId }) => ruleId === RULE }).lintFiles(["src", "tests", "scripts"]);
     const found = results.flatMap((result) => result.messages.filter((message) => message.ruleId === RULE).map(() => result.filePath));
     expect(found).toEqual([]);
     // Outside the worker, exactly the two token modules, the sign-up module,
@@ -237,7 +238,8 @@ describe("the service-key client", () => {
     expect(users.sort()).toEqual(["src/lib/auth/review-sign-in.ts", "src/lib/auth/sign-up.ts", "src/lib/capture/token-context.ts", "src/lib/storage/read-own-image.ts", "src/lib/tokens/manage.ts"]);
     // And the tree does include a legitimate use, so the check above looked at something.
     expect(results.some((result) => result.filePath.endsWith(path.join("src", "lib", "worker", "queue.ts")))).toBe(true);
-    // Lints the whole tree, which takes longer than the default 5 seconds on
-    // a slow machine. The same allowance as the fetcher's lint tests.
-  }, 60_000);
+    // Lints the whole tree. With every rule it took 11 s at a load of 16 and
+    // went past 60 s at a load of about 57 (USE-200); with this rule alone it
+    // takes 4 s at a load of 25, and the limit allows for a machine far busier.
+  }, 120_000);
 });

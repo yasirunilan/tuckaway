@@ -882,7 +882,9 @@ Leave these settings blank on Vercel, or set them to the values above. A value s
 
 `WORKER_URL` is for `pnpm worker:run` on your own computer and does not go on Vercel.
 
-A preview deployment (every branch other than `main`) gets none of the secrets, and no security check: once Supabase's CAPTCHA is on, a preview cannot send email codes (the owner accepted this on 17 December 2026; QA tests on local stacks). It still talks to the same hosted database with the signed-in visitor's own session, but its worker refuses to run and saving with a capture token fails. Since USE-134 saving from a preview's own pages fails too, with a server error: `CONTENT_KEY` is set for Production only, so a preview makes no account key and saves nothing (the owner's decision of 10 December 2026). It can't read an encrypted item either, so since USE-137 its pages show "This item can't be shown" for every item saved since, and search fails. Since USE-133 it shows no pictures either: the image route reads them with the secret key (the owner's decision of 17 December 2026). That is on purpose.
+Only `main` deploys (USE-127): `vercel.json` turns off Vercel's deployments for every other branch, so pushing a branch or opening a pull request makes no preview. A preview made another way, by hand or before USE-127, gets none of the secrets, and no security check: once Supabase's CAPTCHA is on, a preview cannot send email codes (the owner accepted this on 17 December 2026; QA tests on local stacks). It still talks to the same hosted database with the signed-in visitor's own session, but its worker refuses to run and saving with a capture token fails. Since USE-134 saving from a preview's own pages fails too, with a server error: `CONTENT_KEY` is set for Production only, so a preview makes no account key and saves nothing (the owner's decision of 10 December 2026). It can't read an encrypted item either, so since USE-137 its pages show "This item can't be shown" for every item saved since, and search fails. Since USE-133 it shows no pictures either: the image route reads them with the secret key (the owner's decision of 17 December 2026). That is on purpose.
+
+**Turning previews back on.** Remove the `git` entry from `vercel.json`, or add a rule set to `true` for the branches you want, such as `"preview/**": true` (`*` stops at a `/`, `**` doesn't), and change `tests/vercel-config.test.ts` to match. Each push to such a branch then makes one deployment. Vercel's Hobby plan allows 100 deployments a day for the whole account, production's and your other projects' included. Past that, Vercel refuses every new deployment, production's too, marks the commit "Deployment rate limited" on GitHub, and doesn't try again: the live app keeps its code until `main` deploys again. A pull request pushed several times uses several, and so does each of Dependabot's. Previews still get none of the secrets.
 
 ### Your own address (optional)
 
@@ -1134,6 +1136,7 @@ Tuckaway runs on free plans with tight caps, and scales only if people use it (t
 | Supabase monthly active users, 50,000 | The same restriction | 30 accounts | Far away: none |
 | Supabase: a free project with no activity for 7 days | The project is paused until you restore it | The scheduled run calls the database 96 times a day | None: see "What can pause the deployment" |
 | Vercel Hobby: active CPU 4 hours, provisioned memory 360 GB-hours, function invocations 1 million, fast origin transfer 10 GB, fast data transfer 100 GB, a month | Vercel can pause the whole Hobby team: every deployment answers `503 DEPLOYMENT_PAUSED`, usually for 30 days, and it doesn't resume by itself (threat 94) | Each account's request limits (USE-116), the worker's caps, the 15-minute schedule. **Not measured by the app**: check the Usage page (below) | Active CPU, memory or invocations over half the allowance by the 15th of a month |
+| Vercel Hobby: 100 deployments a day, for the whole account (read 22 December 2026) | Vercel refuses every new deployment, production's included, and doesn't try again: a merge to `main` doesn't reach the live app until `main` deploys again (threat 287) | Only `main` deploys (USE-127): one deployment a merge | None, while only `main` deploys |
 | Vercel Schedules (Beta): at most every 15 minutes, 5,000 runs a month | Past 5,000 runs, scheduled runs are skipped until the next period (threat 96) | The worker every 15 minutes and the backup four times a day (USE-47): about 3,100 runs a month | Never, unless a schedule is changed |
 | Resend Free: 100 emails a day, 3,000 a month | Sign-in emails stop: nobody can get a code until the next day or month | At most 20 sign-in emails an hour for the whole app (decision 115); new accounts' share: 10 in any hour, 50 a UTC day, and none once the month reaches 2,400 (USE-104) | More than 60 sign-in emails a day on 3 days in a week, or more than 1,500 by the 15th of a month |
 | Healthchecks.io Hobbyist: 20 checks, free | Not a limit the app reaches: it uses one check, and the backup another (USE-47) | One ping a run | None |
@@ -1746,7 +1749,20 @@ Do these after the first deployment and after any change to the settings. Use on
     ```
     The first prints a number; the second fails with `permission denied for schema auth`. If the login fails with a certificate error, stop and report it on USE-47: don't turn the check off.
 41. **The first backup** (decisions 151 and 153). After the deployment with the settings, wait for the next scheduled time (01:20, 07:20, 13:20 or 19:20 UTC), or run one: `curl -s -X POST -H "authorization: Bearer <cron secret>" https://<app>/api/backup/run`, which can take up to 5 minutes. It answers `"outcome":"ok"` and `"snapshot":true`, and Vercel's Logs show the same in a `backup_run` line; a second call at once answers `already_done`. The Schedules tab shows `backup`, and Healthchecks shows a ping on the `backup` check. In the B2 web console, Browse Files shows `runs/` with one snapshot and `o/` with the objects; open one file under `o/`: its details show Object Lock `governance` until about 30 days from now. That proves the bucket's default lock applies to the run's uploads, which send no lock of their own. On the day this passes, and not before, the site changes to the version that says backups are running (see the start of "Backups (USE-47)"). If the first backup fails, the site waits.
-42. **The restore drill, with the real backup** (decision 71, threat 142). Within a week of the first backup, and then every 3 months: on your computer, in a fresh checkout of the deployed commit with its own local stack (`pnpm db:start`, then `pnpm db:reset`), check that `pnpm db:ports` passes, because the stack is about to hold every account, run step 3 of "Restoring from a backup" with the restore key, your age key and one of the main key's offline copies, with `--db postgresql://postgres:postgres@127.0.0.1:54322/postgres --api http://127.0.0.1:54321` and the local stack's service role key as `SUPABASE_SECRET_KEY`. It must print `Main-key check passed.` and `Result: complete.`, with the snapshot's counts. Record the date and the counts on USE-47, and alternate the main key's copy each time, so both are proven. Don't start the app on that stack with the live main key. Then `pnpm exec supabase stop --no-backup`, which deletes the local copy.
+42. **The restore drill, with the real backup** (decision 71, threats 142 and 286). Within a week of the first backup, and then every 3 months, on your computer, in a local stack of its own (USE-233).
+    1. Run it only when no coding agent is working on the computer and `docker ps` shows no other local stack: stop each one from its own checkout with `pnpm db:stop`, which keeps its data. Every checkout's `supabase/config.toml` names the same stack, `project_id` `tuckaway` with the API on 54321 and the database on 54322, and on this computer that is the stack the coding agents share. From a checkout that still names it, starting a stack would join that one, emptying it would wipe it, the restore would put every account where the agents' tests reach it, and stopping it without its data would delete it. Even in a stack of its own, every account is open to whatever runs on the computer until step 10 deletes it.
+    2. Make a fresh checkout of the deployed commit. Don't copy `.env.local`, any other `.env` file or a `bunfig.toml` into it: the CLI can take `SUPABASE_*` settings from those, so `pnpm backup:drill` refuses an `.env` file that sets a `SUPABASE_*` variable, and any `bunfig.toml`, and names the file.
+    3. In its `supabase/config.toml`, set `project_id = "restore-drill"`, change each port from 54320 to 54329 to the same number from 58320 to 58329, and change 8083 to 58083, as the made-up drill's step 1 does.
+    4. `pnpm install`.
+    5. `pnpm backup:drill check`. It must print `The drill's stack: project_id restore-drill, the API on 58321 and the database on 58322.` It stops, and says why, while the file still names the shared stack's `project_id` or one of its two ports, while an `.env` file sets a `SUPABASE_*` variable, or while anything of an earlier drill is left. It warns if another local stack is running: then go back to step 1.
+    6. `pnpm backup:drill start`, which starts the stack as `pnpm db:start` does, on a Docker network of its own that publishes its ports on 127.0.0.1. Then `pnpm db:ports` must pass, because the stack is about to hold every account.
+    7. `pnpm backup:drill reset`, which empties the drill's database and applies the migrations.
+    8. Run step 3 of "Restoring from a backup" with the restore key, your age key and one of the main key's offline copies, with `--db postgresql://postgres:postgres@127.0.0.1:58322/postgres --api http://127.0.0.1:58321` and the drill stack's service role key (`pnpm exec supabase status` shows it) as `SUPABASE_SECRET_KEY`. Before it reads a key, the tool refuses with `local_target_refused` a target on this computer that isn't this checkout's own stack, and the shared stack's ports on any host. It must print `Main-key check passed.` and `Result: complete.`, with the snapshot's counts. Don't start the app on that stack with the live main key.
+    9. Record the date and the counts on USE-47, and alternate the main key's copy each time, so both are proven.
+    10. `pnpm backup:drill stop`, even if a step failed. It deletes the drill's stack with its data, and its Docker network, then shows that nothing is left: it must end with `Nothing of the drill's stack is left`.
+    11. Start the stacks you stopped in step 1 again, each from its own checkout with `pnpm db:start`.
+
+    If the drill stops partway, run `pnpm backup:drill stop` before anything else.
 
 <!-- Health check 43 is kept for work in progress elsewhere; this one is 44 so that the references to it hold. -->
 
@@ -1891,8 +1907,32 @@ The migration is `20261222140000_delete_account_forgets_last.sql`. It replaces `
    select count(*) from pg_trigger where tgrelid = 'auth.refresh_tokens'::regclass and tgname = 'refresh_takes_account_first' and tgenabled = 'O';
    ```
    gives `1`. Tell the team it is applied.
+4. **Check that sessions still renew.** The trigger runs every time a session renews. If it failed there, every session on the live app would end within the hour. After the push:
+   1. Use the live app on your phone, signed in.
+   2. More than an hour after you last used it, open it again. It opens signed in, without asking for a code.
+   3. Then run this in the SQL Editor:
+      ```sql
+      select count(*) from auth.sessions where refreshed_at > (now() at time zone 'utc') - interval '10 minutes';
+      ```
+      It gives at least `1`: your phone's renewal.
+
+   If the app doesn't open signed in (it asks you to sign in, or shows an error), or the count is `0`, remove the trigger at once with
+   ```sql
+   drop trigger refresh_takes_account_first on auth.refresh_tokens;
+   ```
+   and then
+   ```sql
+   drop function private.refresh_takes_account_first();
+   ```
+   They put renewals back as they were before the push. Then tell the team.
+
+   You're asked to make this drop, so the backup check's "Don't drop or create anything unless you're asked to" allows it. After it, every backup run pings `/fail` with `triggers=missing:refresh_takes_account_first` until the team's fix. That is expected, and telling the team is the report the backup check asks for. Until the fix, read each backup's own result in Vercel's log, as "While the backup check is down for a trigger" says.
 
 - **What changes now.** Nothing anyone sees. A sign-in or refresh on another device at the moment an account is deleted no longer leaves log entries holding the address, and deleting an account no longer meets a Google sign-in's last step in a deadlock. A session renewed at the moment its account is deleted is refused at once, instead of meeting the deletion in a deadlock, whoever deletes. A sign-out, an authenticator app's removal or a Google sign-in sent from another device in the deletion's last milliseconds can still leave its one entry, as before (threat 233).
+
+### USE-127: only `main` deploys, and branches make no previews
+
+Nothing to do if your Vercel project deploys production from `main`. From this version `vercel.json` turns off Vercel's deployments for every other branch: pushing a branch or opening a pull request makes no preview, which keeps the Hobby plan's 100 deployments a day for production. If your production branch has another name, change `main` to that name in `vercel.json` and in `tests/vercel-config.test.ts` as you bring this version in, or nothing will deploy. To keep previews, see "Turning previews back on" under "Settings on Vercel".
 
 ### USE-203: old sign-in email records go at most 1,000 a run and 100 with each email, whatever plan the database picks
 
