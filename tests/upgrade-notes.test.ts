@@ -663,11 +663,23 @@ describe("the README's upgrade note for USE-115, the push before the merge", () 
     expect(text).not.toContain("count_small_image_sent");
   });
 
-  it("is pushed only once USE-203's migration is on the hosted project, so that the push lists it alone", () => {
-    expect(text).toContain("Push it only once USE-203's migration is on the hosted project (its note below), so that the push lists this one alone.");
+  // Main's three newest migrations, USE-203's, USE-237's and USE-181 and
+  // USE-195's, sort just before it: the note names each one's note, and a
+  // migration merged between them and this one fails here until it does too.
+  it("is pushed only once the three migrations just before it are on the hosted project, so that the push lists it alone", () => {
+    expect(text).toContain("Push it only once the migrations of USE-203, USE-237, and USE-181 and USE-195 are on the hosted project (their notes below), so that the push lists this one alone.");
     const migrations = readdirSync(path.join(root, "supabase", "migrations")).filter((file) => file.endsWith(".sql")).sort();
-    expect(migrations.at(-1)).toBe(migration);
-    expect(migrations.at(-2)).toBe("20261221200000_sign_in_emails_bounded.sql");
+    expect(migrations.slice(-4)).toEqual([
+      "20261221200000_sign_in_emails_bounded.sql",
+      "20261222140000_delete_account_forgets_last.sql",
+      "20261222150000_deletion_rows_first.sql",
+      migration,
+    ]);
+    // It is the newest note, and each note it names is there, below it.
+    expect(UPGRADE_NOTES[0].heading).toBe(heading);
+    for (const below of ["### USE-203: ", "### USE-237: ", "### USE-181 and USE-195: "]) {
+      expect(readme.findIndex((line) => line.startsWith(below))).toBeGreaterThan(readme.indexOf(heading));
+    }
   });
 
   it("names the functions the app on main uses that it changes, check_capacity as USE-203 left it and the backup's wait among them", () => {
@@ -1057,7 +1069,7 @@ describe("the README's upgrade note for USE-181 and USE-195", () => {
 // main, and its branch leaves this list, before the merge. USE-207's,
 // USE-183's, USE-145's, USE-130's and USE-116's notes went on naming their
 // branches after the merge (USE-160).
-const OPEN_PUSH_FIRST: string[] = [];
+const OPEN_PUSH_FIRST: string[] = ["use-115-small-images"];
 
 /** A branch named for an issue, as `use-145-bounded-search-words` or `origin/use-145-…`, and never a link to a heading. */
 const BRANCH = /(?<![\w#-])use-\d+-[a-z0-9][a-z0-9-]*/g;

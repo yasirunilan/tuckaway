@@ -2070,6 +2070,40 @@ Newest first.
 
 **Catching up an older copy.** If your copy is several versions behind, apply the notes oldest first, from the bottom of this section up. A push from `main` lists every migration your project lacks at once, and deploying `main` brings the newest version, which needs all of them. So read each note before you push, and do what it asks before its push. Then push, then deploy `main` straight after, whatever order a note gives for its own version: a note's order is for a copy one version behind. Then run each note's checks.
 
+### USE-115: the home list shows small copies of pictures
+
+**Push first, from the pull request's branch, then merge.** The migration is `20261223000000_small_images.sql`, and the new app needs it: **push it before you deploy this version.** Push it only once the migrations of USE-203, USE-237, and USE-181 and USE-195 are on the hosted project (their notes below), so that the push lists this one alone.
+
+**Why the app on `main` keeps working on the new database.** The migration adds a column to `items` and three to a `private` table the app never reads, adds four functions, and changes nine the app on `main` uses, each with the same name, arguments, answers and grants:
+
+- `delete_item`: it also waits while an item's small copy is stored. The app on `main` stores none.
+- `list_orphan_files` and `orphan_file_owners`, the sweep's: a small copy an item records is in use. There are none until the new app makes them.
+- `search_sealed_items`: one more result column, `small_file_path`, which the app on `main` leaves out. A search during the switch may fail once.
+- `check_capacity` (as USE-203 left it), `count_backup_read`, `private.data_budget_used` and `private.capacity_keep_departed`, behind the estimate, the backup's wait and the allowance: they add the small copies' bytes, which are 0 until the new app sends any.
+- `private.count_image_sent`, behind `take_image_units` and `take_image_request`: the day's ceiling on what an account's pictures count is now in bytes, shared with small copies. With none sent it counts exactly as before.
+
+The two triggers it recreates, and the storage rule that now also takes a small copy's name, behave the same for everything the app on `main` does. The new app reads `small_file_path` and calls the new functions, so it does not work against the old database: never merge first.
+
+1. **Push only when the pull request says its branch is up to date with `main`,** from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
+   ```sh
+   git fetch origin && git switch --detach origin/use-115-small-images && pnpm install && pnpm exec supabase db push --remote
+   git switch main && pnpm install
+   ```
+   It asks for the database password and should list exactly one migration to apply, `20261223000000_small_images.sql`. Then answer yes.
+   - If it lists any other migration, answer no and tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, the branch lacks a migration the hosted project has. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
+   - If it stops with anything else, tell the team.
+2. **Until this pull request merges, push nothing from `main`.** The hosted project then holds a migration that `main` lacks, so `db push` from `main` stops with the same message.
+3. **Check it took,** in the SQL Editor:
+   ```sql
+   select proname from pg_proc where proname in ('attach_small_image', 'capacity_served', 'image_sent_room', 'take_small_image_file') order by proname;
+   ```
+   gives the four names. Tell the team it is applied; the team merges, and Vercel deploys within a few minutes.
+4. **After the deploy, run health check 43.**
+
+- **What changes now.** A picture saved with the add button, by share or by screenshot import shows a small copy in the home list and search. One saved with a capture token, or before this version, shows the placeholder until its page is opened once, and its small copy from then on. A small copy counts its real size in Settings' "Image allowance".
+- **If you roll the app back** to a version before this one and keep the migration, deleting a picture that has a small copy fails ("Couldn't delete this item"). The older app removes the full-size file first, so the item stays without its picture. Deploy this version again and delete it once more. Everything else works on the older app.
+
 ### USE-181 and USE-195: deleting an account no longer meets a token capture, a first setting change or stopping the account in a deadlock
 
 The migration is `20261222150000_deletion_rows_first.sql`. It replaces two functions, each with the same arguments, answers and rights as before, and no grant: `private.delete_account_now`, the one account deletion behind Settings and `private.delete_account`, which now makes the account's missing request-count rows and settings row before it locks them, and `private.stop_account`, which now locks the account's tokens and settings row before it bans the account. It adds no table, column or grant, and nothing in the app changes, so both orders work. **Merge first, then push from `main`.** Until the push, an account's first capture with a token or its first setting change, made while the account is being deleted, or stopping the account while it is being deleted, can still meet the deletion in a deadlock, as before.
@@ -2155,40 +2189,6 @@ Nothing to push, and nothing changes in the app: the README and the threat model
      and query !~* 'password\s*''scram-sha-256\$';
    ```
    It answers 0. It counts the statements about the role that hold a password in quotes, leaves out the hash that `\password` sends, and shows no statement's text. Anything else: tell the team.
-
-### USE-115: the home list shows small copies of pictures
-
-**Push first, from the pull request's branch, then merge.** The migration is `20261223000000_small_images.sql`, and the new app needs it: **push it before you deploy this version.** Push it only once USE-203's migration is on the hosted project (its note below), so that the push lists this one alone.
-
-**Why the app on `main` keeps working on the new database.** The migration adds a column to `items` and three to a `private` table the app never reads, adds four functions, and changes nine the app on `main` uses, each with the same name, arguments, answers and grants:
-
-- `delete_item`: it also waits while an item's small copy is stored. The app on `main` stores none.
-- `list_orphan_files` and `orphan_file_owners`, the sweep's: a small copy an item records is in use. There are none until the new app makes them.
-- `search_sealed_items`: one more result column, `small_file_path`, which the app on `main` leaves out. A search during the switch may fail once.
-- `check_capacity` (as USE-203 left it), `count_backup_read`, `private.data_budget_used` and `private.capacity_keep_departed`, behind the estimate, the backup's wait and the allowance: they add the small copies' bytes, which are 0 until the new app sends any.
-- `private.count_image_sent`, behind `take_image_units` and `take_image_request`: the day's ceiling on what an account's pictures count is now in bytes, shared with small copies. With none sent it counts exactly as before.
-
-The two triggers it recreates, and the storage rule that now also takes a small copy's name, behave the same for everything the app on `main` does. The new app reads `small_file_path` and calls the new functions, so it does not work against the old database: never merge first.
-
-1. **Push only when the pull request says its branch is up to date with `main`,** from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
-   ```sh
-   git fetch origin && git switch --detach origin/use-115-small-images && pnpm install && pnpm exec supabase db push --remote
-   git switch main && pnpm install
-   ```
-   It asks for the database password and should list exactly one migration to apply, `20261223000000_small_images.sql`. Then answer yes.
-   - If it lists any other migration, answer no and tell the team.
-   - If it stops with `Remote migration versions not found in local migrations directory`, the branch lacks a migration the hosted project has. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
-   - If it stops with anything else, tell the team.
-2. **Until this pull request merges, push nothing from `main`.** The hosted project then holds a migration that `main` lacks, so `db push` from `main` stops with the same message.
-3. **Check it took,** in the SQL Editor:
-   ```sql
-   select proname from pg_proc where proname in ('attach_small_image', 'capacity_served', 'image_sent_room', 'take_small_image_file') order by proname;
-   ```
-   gives the four names. Tell the team it is applied; the team merges, and Vercel deploys within a few minutes.
-4. **After the deploy, run health check 43.**
-
-- **What changes now.** A picture saved with the add button, by share or by screenshot import shows a small copy in the home list and search. One saved with a capture token, or before this version, shows the placeholder until its page is opened once, and its small copy from then on. A small copy counts its real size in Settings' "Image allowance".
-- **If you roll the app back** to a version before this one and keep the migration, deleting a picture that has a small copy fails ("Couldn't delete this item"). The older app removes the full-size file first, so the item stays without its picture. Deploy this version again and delete it once more. Everything else works on the older app.
 
 ### USE-127: only `main` deploys, and branches make no previews
 
