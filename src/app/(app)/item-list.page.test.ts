@@ -7,6 +7,7 @@ import { resetOpened } from "@/lib/items/opened";
 import { toListItem, type ItemsPage, type ListItem } from "@/lib/items/summary";
 import { MINUTE_TEXT } from "@/lib/limits/slow-down";
 
+import { focusWhenGone } from "../../../tests/focus-when-gone";
 import { ItemList } from "./item-list";
 import { SaveProvider } from "./save-provider";
 
@@ -41,6 +42,8 @@ function item(n: number): ListItem {
 const pageOf = (ns: number[], nextCursor: string | null): ItemsPage => ({ items: ns.map(item), nextCursor });
 
 const FAILED = () => new Response(null, { status: 500 });
+const SIGNED_OUT = () => new Response(null, { status: 401 });
+const DAY = () => Response.json({ error: "slow_down" }, { status: 429, headers: { "retry-after": "3600" } });
 const MINUTE = () => Response.json({ error: "slow_down" }, { status: 429, headers: { "retry-after": "60" } });
 const PAGE = (ns: number[], nextCursor: string | null) => () => Response.json({ ...pageOf(ns, nextCursor), owner: OWNER });
 
@@ -61,6 +64,10 @@ function server(...answers: (() => Response)[]) {
       waiting.shift()?.();
       await settle();
     },
+    /** The next answer, sent outside `act`, for `focusWhenGone`. */
+    release() {
+      waiting.shift()?.();
+    },
   };
 }
 
@@ -69,6 +76,7 @@ function home() {
 }
 
 const titles = () => [...document.querySelectorAll("main li p > a")].map((link) => link.textContent?.replace("Note: ", ""));
+const rowLink = (n: number) => document.querySelector<HTMLAnchorElement>(`main li a[href="/items/${item(n).id}"]`)!;
 const button = () => document.querySelector<HTMLButtonElement>("main section button")!;
 const alert = () => screen.getByRole("alert");
 /** The alert's lines that are drawn: everything in it that is not kept unseen. */
@@ -201,5 +209,72 @@ describe("home's Show more, while it loads", () => {
     expect(document.activeElement).toBe(day[0]);
     expect(alert().querySelector(".invisible")).toBeNull();
     expect(document.querySelector("main section button")).toBeNull();
+  });
+});
+
+// Where focus goes when "Show more" goes (USE-240, docs/DESIGN.md, "Where
+// focus goes when Show more goes"): to what took its place, only if focus was
+// on it, and in the same task, so it never falls to the page.
+describe("home's Show more, when its answer takes it away", () => {
+  beforeEach(() => {
+    resetOpened();
+  });
+
+  /** Home with "Show more" pressed and its answer waiting. */
+  async function pressed(...answers: (() => Response)[]) {
+    const network = server(...answers);
+    const user = userEvent.setup();
+    home();
+    const more = button();
+    await user.click(more);
+    expect(document.activeElement).toBe(more);
+    return { network, user, more };
+  }
+
+  it("moves focus to the first new row in the task that draws the last page, and announces nothing new", async () => {
+    const { network, more } = await pressed(PAGE([6, 5], null));
+    const focused = await focusWhenGone(more, network.release);
+    expect(titles()).toEqual(["Item 9", "Item 8", "Item 7", "Item 6", "Item 5"]);
+    expect(focused).toBe(rowLink(6));
+    expect(document.activeElement).toBe(rowLink(6));
+    expect(document.querySelector('main [role="alert"]')).toBeNull();
+  });
+
+  it("moves focus to the last row when the last page brings none", async () => {
+    const { network, more } = await pressed(PAGE([], null));
+    const focused = await focusWhenGone(more, network.release);
+    expect(titles()).toEqual(["Item 9", "Item 8", "Item 7"]);
+    expect(focused).toBe(rowLink(7));
+    expect(document.activeElement).toBe(rowLink(7));
+  });
+
+  it("moves focus to Sign in again in the task that draws it when the answer is signed out, and the message is read out", async () => {
+    const { network, more } = await pressed(SIGNED_OUT);
+    const focused = await focusWhenGone(more, network.release);
+    const signIn = screen.getByRole("link", { name: "Sign in again" });
+    expect(focused).toBe(signIn);
+    expect(document.activeElement).toBe(signIn);
+    expect(shownLines().map((line) => line.textContent)).toEqual(["You've been signed out. Sign in again to see more."]);
+  });
+
+  it("moves focus to the day's line in the task that takes it away, when the answer is a slow-down for the day", async () => {
+    const { network, more } = await pressed(DAY);
+    const focused = await focusWhenGone(more, network.release);
+    const day = shownLines();
+    expect(day.map((line) => line.textContent)).toEqual([expect.stringMatching(/^You've reached today's limit for loading items\./)]);
+    expect(focused).toBe(day[0]);
+    expect(document.activeElement).toBe(day[0]);
+  });
+
+  it.each([
+    ["the last page", PAGE([6, 5], null)],
+    ["signed out", SIGNED_OUT],
+  ])("leaves focus where it was moved while it loaded, when the answer is %s", async (_name, answer) => {
+    const { network, user, more } = await pressed(answer);
+    await user.tab({ shift: true });
+    expect(document.activeElement).toBe(rowLink(7));
+    const focused = await focusWhenGone(more, network.release);
+    expect(focused).toBe(rowLink(7));
+    expect(document.activeElement).toBe(rowLink(7));
   });
 });
