@@ -1260,7 +1260,7 @@ People write to the contact address about their account: a lost authenticator ap
    - A lost authenticator app, and `has_authenticator` is false: there is nothing to remove. Send email 5 in a new email to that address, never with Reply, and do nothing else.
 3. **The confirming email.** Don't trust the request's "From" line: it can be forged. Write a **new** email to the account's address, not a reply, because a forged request can name another address for replies. Use email 2, with a fresh reference: three random words from your password manager's passphrase generator, for this request only. Send it from the contact address the privacy policy names, never from a personal address; the policy names only that mailbox's host (threat 241).
 4. **The answer.** Act only on an answer from that address, within 7 days, that keeps the reference. A forged answer can't know the reference. After a "stop", or both a "yes" and a "stop", do nothing more.
-5. **The wait,** for an account with an authenticator app (`has_authenticator` is true). Wait 3 days after the answer before acting, and honour a "stop" that comes before then (threat 272; awaiting the owner's answer, USE-118). A deletion still happens within the 7 days the policy promises.
+5. **The wait,** for an account with an authenticator app (`has_authenticator` is true). Wait 3 days after the answer before acting, and honour a "stop" that comes before then (threat 272; the owner's decision of 22 December 2026, USE-118). A deletion still happens within the 7 days the policy promises.
 6. **Act,** as below for the request, then send email 4.
 7. **Keep the emails** no longer than the privacy policy says: 12 months after the last message.
 
@@ -1306,7 +1306,7 @@ Of the first braces, keep the request that was made. The sentence in the second 
 
 > Hello,
 >
-> We can't change the email address of a Tuckaway account. To use another address:
+> We received a request from this address to change the email address of your Tuckaway account. We can't change an account's email address. To use another address:
 >
 > 1. Sign in with your current address, and download everything you saved: Settings, "Download everything".
 > 2. Delete the account: Settings, "Delete account".
@@ -1314,7 +1314,7 @@ Of the first braces, keep the request that was made. The sentence in the second 
 >
 > Your items can't be moved into the new account. The download is your own copy of them.
 >
-> If you can no longer read your current address, we can't change or delete the account: that address is how we know a request comes from whoever holds it.
+> If you didn't send the request, you don't need to do anything. Nothing has changed.
 >
 > Tuckaway
 
