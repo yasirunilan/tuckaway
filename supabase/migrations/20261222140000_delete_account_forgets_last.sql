@@ -174,13 +174,16 @@ revoke all on function private.delete_account_now(uuid) from public, anon, authe
 -- session that uses its older refresh tokens, as this project's do, in this
 -- order (internal/tokens/service.go, and models/):
 --
---   1. Outside any transaction, an unlocked lookup of the token (213).
+--   1. Outside any transaction, an unlocked lookup of the token, then of its
+--      account and its session (213).
 --   2. In one transaction (280–281): the token, `for update skip locked`
 --      (models/user.go:846), then the session, `for update skip locked`
 --      (models/sessions.go:288). A row that is locked is skipped: the lookup
 --      finds nothing, the transaction rolls back, and the service tries again
 --      after 10–30 ms (282–290, 649) for up to 5 s, then answers 409 (667).
---      Once the token is gone, step 1 answers refresh_token_not_found.
+--      Once the token is gone, step 1 answers refresh_token_not_found (216),
+--      or session_not_found (234) if the deletion commits between its reads
+--      of the account and the session.
 --   3. An audit row (412), then the swap (417; models/refresh_token.go:67–84):
 --      another audit row (71), the old token's revoked (76), the new token
 --      (201), whose foreign keys name the session and the old token, both
