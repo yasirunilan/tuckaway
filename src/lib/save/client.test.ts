@@ -5,7 +5,7 @@ import { fitWithin } from "./shrink";
 
 const ID = "3f2b8c1e-5d4a-4b6f-9a7e-0c1d2e3f4a5b";
 
-type Call = { url: string; method?: string; type: string | null; body: unknown; account?: string | null };
+type Call = { url: string; method?: string; type: string | null; body: unknown; account?: string | null; imported?: string };
 
 const OWNER = "11111111-1111-4111-8111-111111111111";
 
@@ -18,6 +18,9 @@ function fakeFetch(replies: (Response | Error)[]): { fetcher: Fetcher; calls: Ca
     // Recorded only when sent, so the older expectations below also show that nothing is sent without an owner.
     const account = new Headers(init.headers).get("x-tuckaway-account");
     if (account !== null) call.account = account;
+    // The import's mark (USE-194), recorded the same way.
+    const imported = new Headers(init.headers).get("x-tuckaway-import");
+    if (imported !== null) call.imported = imported;
     calls.push(call);
     const reply = replies.shift();
     if (!reply) throw new Error("no reply left");
@@ -316,6 +319,44 @@ describe("a save turned away for the account's request limits (USE-116)", () => 
     const { fetcher, calls } = fakeFetch([uploaded(), slowDown(30)]);
     expect(await outcome(saveImage(fetcher, image))).toBe("slow_down");
     expect(calls).toHaveLength(2);
+  });
+});
+
+// USE-194: an import's two requests per image carry its mark, so the server
+// counts them against the import's part of the minute. Nothing else does.
+describe("the import's mark", () => {
+  const IMPORT = "5b4e3c76-1d3a-4e9c-8f4b-8c7d6e5f4a3b";
+  const slowDown = (wait: number) => Response.json({ error: "slow_down", message: "m", retryAfter: wait }, { status: 429, headers: { "retry-after": String(wait) } });
+
+  it("is on both requests of an imported image, with the page's account", async () => {
+    const { fetcher, calls } = fakeFetch([uploaded(), json(201, { id: ID, status: "saved", skipAi: true })]);
+    expect(await outcome(saveImage(fetcher, { ...image, importId: IMPORT }, OWNER))).toBe("saved");
+    expect(calls.map((call) => [call.url, call.imported, call.account])).toEqual([
+      [`/api/capture/upload?id=${ID}`, "1", OWNER],
+      ["/api/capture", "1", OWNER],
+    ]);
+  });
+
+  it("is on the next try after a minute's refusal, and on an upload already stored", async () => {
+    const { fetcher, calls } = fakeFetch([uploaded(), slowDown(30), json(409, { error: "upload_exists" }), json(201, {})]);
+    expect(await outcome(saveImage(fetcher, { ...image, importId: IMPORT }))).toBe("slow_down");
+    expect(await outcome(saveImage(fetcher, { ...image, importId: IMPORT }))).toBe("saved");
+    expect(calls.map((call) => call.imported)).toEqual(["1", "1", "1", "1"]);
+  });
+
+  it("is on no request of an image saved from the add sheet or the share page", async () => {
+    const { fetcher, calls } = fakeFetch([uploaded(), json(201, {}), uploaded(), json(201, {})]);
+    await saveImage(fetcher, image, OWNER);
+    await saveImage(fetcher, { ...image, skipAi: undefined }, null);
+    expect(calls).toHaveLength(4);
+    for (const call of calls) expect(call).not.toHaveProperty("imported");
+  });
+
+  it("is never on a link or a note", async () => {
+    const { fetcher, calls } = fakeFetch([json(201, {}), json(201, {})]);
+    await saveText(fetcher, { kind: "link", id: ID, url: "https://example.com/" }, OWNER);
+    await saveText(fetcher, { kind: "note", id: ID, note: "n" });
+    for (const call of calls) expect(call).not.toHaveProperty("imported");
   });
 });
 

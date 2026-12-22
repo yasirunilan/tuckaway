@@ -10,6 +10,7 @@ import { createWorkerLogger } from "@/lib/worker/log";
 import { createQueue } from "@/lib/worker/queue";
 
 import { PAGE_HEADERS, signIn, withJar, type SessionUser } from "./app-session";
+import { differentImages, expectOneStored, repeatWhileStoring } from "./held-uploads";
 import { admin, anon, createUserWithData, deleteUser, parkQueuedJobs, PNG, type TestUser } from "./helpers";
 import { SEALED_SHAPE } from "./queue-helpers";
 import { openStoredImage, SEALED_LABEL, SEALED_OVERHEAD, sealImage } from "./sealed-files";
@@ -42,6 +43,8 @@ delete process.env.CAPTURE_TOKEN_DAILY_CAP;
 const { POST: uploadRoute } = await import("@/app/api/capture/upload/route");
 const { POST: captureRoute } = await import("@/app/api/capture/route");
 const { DELETE: deleteRoute } = await import("@/app/api/items/[id]/route");
+const { handleUpload } = await import("@/lib/capture/handlers");
+const { captureDeps } = await import("@/lib/capture/deps");
 const { createToken } = await import("@/lib/tokens/manage");
 
 const sql = postgres(local.dbUrl, { max: 4, onnotice: () => {} });
@@ -218,6 +221,59 @@ describe("uploads sent at the same moment", () => {
       expect(await rowExists(refused.path)).toBe(false);
     }
     expect(await used(a)).toBe(max);
+  });
+});
+
+describe("a repeat of one upload sent while the first is being stored, with room for one copy (USE-131)", () => {
+  // QA's finding on #185: a retry sent while its first try was still being
+  // stored. The repeat gets past the route's look for the file before the
+  // first try's file is stored. The space it reads after that, or storage's
+  // trigger, counts that file, and there is no room for a second copy. The
+  // repeat would add nothing, so the route answers it 409 upload_exists, and
+  // the client confirms the item. storage_full would be final: no item would
+  // be made, and the sweep would remove the stored file a day later. The
+  // order is held, never timed (held-uploads.ts).
+  const images = differentImages(2);
+  const copy = images[0].length + SEALED_OVERHEAD;
+  let token: string;
+
+  beforeAll(async () => {
+    const issued = await withJar(a.jar, () => createToken(a.id, "repeat"));
+    if (!issued.ok) throw new Error(`issue: ${issued.error}`);
+    token = issued.token;
+  });
+
+  /** `image` at `id` to the app's upload route, with A's session or A's capture token. */
+  const requestFor = (by: "session" | "token", id: string, image: Buffer): Request =>
+    new Request(`http://localhost:3000/api/capture/upload?id=${id}`, {
+      method: "POST",
+      headers:
+        by === "session"
+          ? { ...PAGE_HEADERS, "content-type": "image/png", "x-tuckaway-account": a.id }
+          : { host: "localhost:3000", "content-type": "image/png", authorization: `Bearer ${token}` },
+      body: new Uint8Array(image),
+    });
+
+  it.each([
+    { by: "session", gap: "look", step: "look for the file" },
+    { by: "session", gap: "space", step: "read of the space" },
+    { by: "token", gap: "look", step: "look for the file" },
+    { by: "token", gap: "space", step: "read of the space" },
+  ] as const)("by $by: a repeat held after its $step until the first is stored gets 409 upload_exists, never storage_full", async ({ by, gap }) => {
+    // Room for one copy, and half of another.
+    await standAt(a, max - copy - Math.floor(copy / 2));
+    const id = randomUUID();
+    const order = repeatWhileStoring(captureDeps, gap);
+    const run = (call: () => Promise<Response>) => (by === "session" ? withJar(a.jar, call) : call());
+    const replies = await Promise.all([
+      run(() => order.first(requestFor(by, id, images[0]), handleUpload)),
+      run(() => order.second(requestFor(by, id, images[1]), handleUpload)),
+    ]);
+    order.expectOrderKept();
+    expect(replies.map((reply) => reply.status)).toEqual([201, 409]);
+    await expectOneStored(a.id, id, images, replies);
+    // One copy was added, and no more.
+    expect(await used(a)).toBe(max - Math.floor(copy / 2));
   });
 });
 
