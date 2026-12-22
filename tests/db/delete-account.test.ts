@@ -10,7 +10,7 @@ import { createWorkerLogger } from "@/lib/worker/log";
 import { runOrphanLane } from "@/lib/worker/orphans";
 import { createQueue } from "@/lib/worker/queue";
 
-import { admin, anon, blockedBy, createAccount, createUserWithData, deleteAccount, parkQueuedJobs, signInWithCode, type TestUser } from "./helpers";
+import { admin, anon, blockedBy, createAccount, createUserWithData, deleteAccount, parkQueuedJobs, signInWithCode, waiterOf, type TestUser } from "./helpers";
 import { completeArgs, completeIn, SEALED_SHAPE, tokenSaveArgs } from "./queue-helpers";
 import { totp } from "./totp";
 
@@ -1192,22 +1192,10 @@ async function serviceLog(tx: postgres.TransactionSql, a: LogAccount, action: st
 
 /**
  * The sign-in service's request that waits for a lock `holder` holds: the
- * service connects as supabase_auth_admin, these tests as postgres. Asked
- * every 25 ms on `third`; the 15 s only bounds the wait.
+ * service connects as supabase_auth_admin, these tests as postgres. Asked on
+ * `third` (helpers.ts, since USE-228).
  */
-async function serviceBlockedBy(holder: number, ended: Promise<string>): Promise<number> {
-  let end: string | undefined;
-  void ended.then((value) => (end = value));
-  const deadline = Date.now() + 15_000;
-  for (;;) {
-    const rows = await third`select pid from pg_stat_activity where usename = 'supabase_auth_admin' and ${holder}::int = any(pg_blocking_pids(pid))`;
-    if (rows.length > 1) throw new Error(`${rows.length} of the sign-in service's requests waited for the held lock`);
-    if (rows.length === 1) return rows[0].pid as number;
-    if (end !== undefined) throw new Error(`the sign-in service's request ended without waiting for the held lock: ${end}`);
-    if (Date.now() > deadline) throw new Error("the sign-in service never waited for the held lock");
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-}
+const serviceBlockedBy = (holder: number, ended: Promise<string>): Promise<number> => waiterOf(third, holder, ended);
 
 /** What a call to the sign-in service answered: "session", or its error's status and code; never the session itself. */
 const answered = (call: Promise<AuthResponse>) =>
@@ -2199,4 +2187,296 @@ describe("a deletion makes the rows it locks, and stopping an account takes the 
     expect(body).toMatch(/exception\s+when\s+foreign_key_violation\s+then\s+return\s+'not_found';\s+end;/i);
     expect(body).not.toMatch(/when\s+others/i);
   });
+});
+
+// ---------------------------------------------------------------------------
+// Threat 92, USE-228 (decision 204): the sign-in service's confirmation of an
+// authenticator app's code takes the account's auth.users row first, at its
+// challenge's verified_at, without waiting (confirm_takes_account_first on
+// auth.mfa_challenges). The held cases follow QA's method (USE-168 comment
+// acd3afcb). A1, A3r, A4, X1 and the races run the real sign-in service; A2,
+// A3 and A5 run its statements in its order (T, on `other`), as postgres,
+// with the real triggers. Their controls run T's first statement with every
+// trigger off, as main has no trigger on auth.mfa_challenges and the
+// statement changes no key, and end with exactly one side aborted.
+// ---------------------------------------------------------------------------
+
+/** An account with an authenticator app being set up through the real sign-in service: its session, the factor, its setup key and a challenge from that session. */
+type AppAccount = { id: string; email: string; client: SupabaseClient; sessionId: string; factorId: string; key: string; challengeId: string };
+
+/** What the sign-in service answered a code's confirmation: "verified", or its error's status and code; never the session itself. */
+const verifyAnswer = (a: AppAccount, code = totp(a.key)) =>
+  a.client.auth.mfa.verify({ factorId: a.factorId, challengeId: a.challengeId, code }).then(
+    ({ error }) => (error ? `error:${error.status ?? "none"}:${error.code ?? "none"}` : "verified"),
+    (error: Error) => `threw:${error.name}`,
+  );
+
+/** The answer, or "no answer in N s": a call that answers in time never waited for a lock timeout (20 s). */
+const within = (ms: number, answer: Promise<string>) =>
+  Promise.race([answer, new Promise<string>((resolve) => setTimeout(() => resolve(`no answer in ${ms / 1000} s`), ms))]);
+
+/**
+ * T's first statement, as the service's (models/challenge.go:85–89): the
+ * challenge's verified_at. With `control`, every trigger is off for it, as
+ * on main, and back on for the statements after it.
+ */
+const confirmChallenge =
+  (a: AppAccount, control = false): Step =>
+  async (tx) => {
+    if (control) await tx`set local session_replication_role = replica`;
+    await tx`update auth.mfa_challenges set verified_at = now() where id = ${a.challengeId}`;
+    if (control) await tx`set local session_replication_role = origin`;
+    return "challenge";
+  };
+
+/**
+ * T's statements 2 to 7, as the service's, in its order: for a new app the
+ * factor's status (models/factor.go:427–430); the session's app-code claim
+ * (models/amr.go:28–36); the session, its level and factor
+ * (api/token.go:395–450); the account's other sessions below `aal2`
+ * (models/sessions.go:359); and its unconfirmed factors
+ * (models/factor.go:375). It leaves out the refresh token's writes, which a
+ * deletion reaches only through the session that statement 4 holds.
+ */
+const confirmRest =
+  (a: AppAccount, newApp: boolean): Step =>
+  async (tx) => {
+    if (newApp) await tx`update auth.mfa_factors set status = 'verified', updated_at = now() where id = ${a.factorId}`;
+    await tx`insert into auth.mfa_amr_claims (id, session_id, created_at, updated_at, authentication_method)
+             values (${randomUUID()}, ${a.sessionId}, now(), now(), 'totp')
+             on conflict on constraint mfa_amr_claims_session_id_authentication_method_pkey do update set updated_at = excluded.updated_at`;
+    await tx`select id from auth.sessions where id = ${a.sessionId} for update skip locked`;
+    await tx`update auth.sessions set aal = 'aal2', factor_id = ${a.factorId}, updated_at = now() where id = ${a.sessionId}`;
+    await tx`delete from auth.sessions where user_id = ${a.id} and aal < 'aal2'`;
+    await tx`delete from auth.mfa_factors where user_id = ${a.id} and factor_type = 'totp' and status = 'unverified'`;
+    return "confirmed";
+  };
+
+/**
+ * H holds a Google sign-in's flow-state row of the account, which a deletion
+ * clears only after auth.users and all of its cascade (USE-237). So a
+ * deletion of the account waits there with every row the cascade deletes
+ * already deleted. A row of a table that cascades would not do: the cascade
+ * deletes the rows that name the account table by table, and only then the
+ * rows those cascade to, such as the factors' challenges, so a deletion held
+ * at the account's content key (account_keys) has deleted the factors but
+ * not yet their challenges.
+ */
+async function holdPastCascade(userId: string) {
+  const flow = randomUUID();
+  await sql`insert into auth.flow_state (id, user_id, provider_type, authentication_method, auth_code, code_challenge_method, code_challenge, created_at, updated_at)
+            values (${flow}, ${userId}, 'google', 'oauth', ${randomUUID()}, 's256', ${randomUUID()}, now(), now())`;
+  return holdLock((tx) => tx`select 1 from auth.flow_state where id = ${flow} for update`);
+}
+
+describe("confirming an authenticator app's code takes the account first, without waiting (USE-228, threat 92)", () => {
+  const made: string[] = [];
+
+  afterAll(async () => {
+    // A control whose deletion was the side aborted leaves its account, and a case that failed may leave one.
+    const left = await sql`select id from auth.users where id = any(${made}::uuid[])`;
+    for (const row of left) await deleteAccount(row.id as string);
+  });
+
+  /** An account signed in with an email code, with a new app enrolled and challenged through the real sign-in service. */
+  async function appAccount(): Promise<AppAccount> {
+    const email = `delete-app-${randomUUID()}@example.test`;
+    const id = await createAccount(email);
+    made.push(id);
+    const client = await signInWithCode(email);
+    const enrolled = await client.auth.mfa.enroll({ factorType: "totp", friendlyName: "Authenticator app", issuer: "Tuckaway" });
+    if (enrolled.error) throw new Error(`enroll: ${enrolled.error.code}`);
+    const challenged = await client.auth.mfa.challenge({ factorId: enrolled.data.id });
+    if (challenged.error) throw new Error(`challenge: ${challenged.error.code}`);
+    return { id, email, client, sessionId: (await claimsOf(client)).session_id, factorId: enrolled.data.id, key: enrolled.data.totp.secret, challengeId: challenged.data.id };
+  }
+
+  /** An account whose app is set up, signed in again with an email code, with a challenge from that new session: the code at sign-in. */
+  async function appAtSignIn(): Promise<AppAccount> {
+    const a = await appAccount();
+    const set = await verifyAnswer(a);
+    if (set !== "verified") throw new Error(`set up: ${set}`);
+    const client = await signInWithCode(a.email);
+    const challenged = await client.auth.mfa.challenge({ factorId: a.factorId });
+    if (challenged.error) throw new Error(`challenge: ${challenged.error.code}`);
+    return { ...a, client, sessionId: (await claimsOf(client)).session_id, challengeId: challenged.data.id };
+  }
+
+  /** H holds the account's other session, a second email-code sign-in, so a deletion deletes auth.users and then waits in its cascade, at the sessions, which it reaches before the factors on the local stack. */
+  async function holdOtherSession(a: AppAccount) {
+    const elsewhere = (await claimsOf(await signInWithCode(a.email))).session_id;
+    expect(elsewhere).not.toBe(a.sessionId);
+    return holdLock((tx) => tx`select 1 from auth.sessions where id = ${elsewhere} for update`);
+  }
+
+  /** A2's and A5's steps: T's first statement, held; a deletion, once it waits for T; then T's other statements and commit. Resolves with T's answer and the deletion's. */
+  async function confirmationFirst(a: AppAccount, newApp: boolean, control = false): Promise<[string, string]> {
+    const t = await holdSteps(other, confirmChallenge(a, control), confirmRest(a, newApp));
+    try {
+      const deleting = await startDeletion(a.id);
+      // With the trigger at auth.users; on main at the challenge, past the sessions and the factor.
+      await blockedBy(third, deleting.pid, t.pid, deleting.answer, { what: "the deletion" });
+      return await Promise.all([t.finish(), deleting.answer]);
+    } finally {
+      await t.finish();
+    }
+  }
+
+  it("A1. a new app's confirmation through the real service, held at its factor until the deletion waits for it: the confirmation succeeds, the deletion ends `deleted`, and nothing of the account is left", async () => {
+    const a = await appAccount();
+    const h = await holdLock((tx) => tx`select 1 from auth.mfa_factors where id = ${a.factorId} for update`);
+    try {
+      const verifying = verifyAnswer(a);
+      const service = await serviceBlockedBy(h.pid, verifying);
+      const deleting = await startDeletion(a.id);
+      // The service holds the key share from its challenge, so the deletion waits at auth.users.
+      await blockedBy(third, deleting.pid, service, deleting.answer, { what: "the deletion" });
+      expect(await h.finish()).toBe("released");
+      expect(await verifying).toBe("verified");
+      expect(await deleting.answer).toBe("deleted");
+    } finally {
+      await h.finish();
+    }
+    expect(await leftOf(a.id)).toEqual({});
+  }, 60_000);
+
+  it("A2. a new app's confirmation (T), held after its challenge until the deletion waits for it: both finish, and nothing of the account is left", async () => {
+    const a = await appAccount();
+    expect(await confirmationFirst(a, true)).toEqual(["confirmed", "deleted"]);
+    expect(await leftOf(a.id)).toEqual({});
+  }, 60_000);
+
+  it("A2 with the challenge's statement as on main: they deadlock, and Postgres aborts one side", async () => {
+    const a = await appAccount();
+    const [confirmed, deleted] = await confirmationFirst(a, true, true);
+    oneAborted(confirmed, deleted, /^confirmed$/);
+  }, 60_000);
+
+  it("A3. a new app's confirmation (T) after the deletion has deleted auth.users: it fails at once with 55P03, and the deletion ends `deleted`", async () => {
+    const a = await appAccount();
+    const h = await holdOtherSession(a);
+    try {
+      const deleting = await startDeletion(a.id);
+      await blockedBy(third, deleting.pid, h.pid, deleting.answer, { what: "the deletion" });
+      const confirming = await startOn(other, async (tx) => (await confirmChallenge(a)(tx)) + (await confirmRest(a, true)(tx)));
+      // Answered while H still holds the deletion, well inside the 20 s lock timeout: it never waited.
+      expect(await within(10_000, confirming.answer)).toBe("error:55P03");
+      expect(await h.finish()).toBe("released");
+      expect(await deleting.answer).toBe("deleted");
+    } finally {
+      await h.finish();
+    }
+    expect(await leftOf(a.id)).toEqual({});
+  }, 60_000);
+
+  it("A3 with the challenge's statement as on main: the factor's trigger waits for the deletion, whose cascade then waits for the factor, and Postgres aborts one side", async () => {
+    const a = await appAccount();
+    const h = await holdOtherSession(a);
+    try {
+      const deleting = await startDeletion(a.id);
+      await blockedBy(third, deleting.pid, h.pid, deleting.answer, { what: "the deletion" });
+      const t = await holdSteps(other, confirmChallenge(a, true), confirmRest(a, true));
+      const finishing = t.finish();
+      // review_account_no_factor's key share on auth.users, which the deletion has deleted.
+      await blockedBy(third, t.pid, deleting.pid, finishing, { what: "the confirmation" });
+      expect(await h.finish()).toBe("released");
+      const [confirmed, deleted] = await Promise.all([finishing, deleting.answer]);
+      oneAborted(confirmed, deleted, /^confirmed$/);
+    } finally {
+      await h.finish();
+    }
+  }, 60_000);
+
+  it("A3r. a new app's confirmation through the real service after the deletion has deleted auth.users: it fails at once, and the deletion ends `deleted`", async () => {
+    const a = await appAccount();
+    const h = await holdOtherSession(a);
+    try {
+      const deleting = await startDeletion(a.id);
+      await blockedBy(third, deleting.pid, h.pid, deleting.answer, { what: "the deletion" });
+      // The service answers any database refusal with 500; this one comes while H still holds the deletion.
+      expect(await within(10_000, verifyAnswer(a))).toMatch(/^error:500:/);
+      expect(await h.finish()).toBe("released");
+      expect(await deleting.answer).toBe("deleted");
+    } finally {
+      await h.finish();
+    }
+    expect(await leftOf(a.id)).toEqual({});
+  }, 60_000);
+
+  it("A4. a new app's confirmation through the real service after the deletion's cascade has passed its challenge: it waits for the deletion, which ends `deleted`, and then fails", async () => {
+    const a = await appAccount();
+    const h = await holdPastCascade(a.id);
+    try {
+      const deleting = await startDeletion(a.id);
+      await blockedBy(third, deleting.pid, h.pid, deleting.answer, { what: "the deletion" });
+      const verifying = verifyAnswer(a);
+      // At its challenge, which the deletion has deleted.
+      await serviceBlockedBy(deleting.pid, verifying);
+      expect(await h.finish()).toBe("released");
+      expect(await deleting.answer).toBe("deleted");
+      expect(await verifying).toMatch(/^error:/);
+    } finally {
+      await h.finish();
+    }
+    expect(await leftOf(a.id)).toEqual({});
+  }, 60_000);
+
+  it("A5. the code at sign-in (T), held after its challenge until the deletion waits for it: both finish, and nothing of the account is left", async () => {
+    const a = await appAtSignIn();
+    expect(await confirmationFirst(a, false)).toEqual(["confirmed", "deleted"]);
+    expect(await leftOf(a.id)).toEqual({});
+  }, 60_000);
+
+  it("A5 with the challenge's statement as on main: the claim waits for the deleted session, the deletion for the challenge, and Postgres aborts one side", async () => {
+    const a = await appAtSignIn();
+    const [confirmed, deleted] = await confirmationFirst(a, false, true);
+    oneAborted(confirmed, deleted, /^confirmed$/);
+  }, 60_000);
+
+  it("X1. another account's confirmation through the real service while an account's deletion is held past auth.users: it succeeds at once, and the deletion is untouched", async () => {
+    const a = await appAccount();
+    const b = await appAccount();
+    const h = await holdOtherSession(a);
+    try {
+      const deleting = await startDeletion(a.id);
+      await blockedBy(third, deleting.pid, h.pid, deleting.answer, { what: "the deletion" });
+      expect(await within(10_000, verifyAnswer(b))).toBe("verified");
+      await blockedBy(third, deleting.pid, h.pid, deleting.answer, { what: "the deletion" });
+      expect(await h.finish()).toBe("released");
+      expect(await deleting.answer).toBe("deleted");
+    } finally {
+      await h.finish();
+    }
+    const [factor] = await sql`select status::text as status from auth.mfa_factors where id = ${b.factorId}`;
+    expect(factor.status).toBe("verified");
+  }, 60_000);
+
+  it("R1. a new app's confirmation through the real service and the account's deletion at the same moment, 25 times: always `deleted`, and no deadlock", async () => {
+    const before = await settledDeadlocks();
+    const seen: Record<string, number> = {};
+    for (let round = 0; round < ROUNDS; round += 1) {
+      const a = await appAccount();
+      const [verified, deleted] = await Promise.all([verifyAnswer(a), deletion(a.id)]);
+      expect(deleted).toBe("deleted");
+      tally(seen, verified);
+      expect(await leftOf(a.id)).toEqual({});
+    }
+    // A confirmation that came first succeeds; one that came later fails, with whatever error.
+    expect(Object.keys(seen).filter((key) => key !== "verified" && !key.startsWith("error:"))).toEqual([]);
+    expect(await settledDeadlocks()).toBe(before);
+  }, 180_000);
+
+  it("R2. the code at sign-in through the real service and the account's deletion at the same moment, 10 times: always `deleted`, and no deadlock", async () => {
+    const before = await settledDeadlocks();
+    const seen: Record<string, number> = {};
+    for (let round = 0; round < 10; round += 1) {
+      const a = await appAtSignIn();
+      const [verified, deleted] = await Promise.all([verifyAnswer(a), deletion(a.id)]);
+      expect(deleted).toBe("deleted");
+      tally(seen, verified);
+      expect(await leftOf(a.id)).toEqual({});
+    }
+    expect(Object.keys(seen).filter((key) => key !== "verified" && !key.startsWith("error:"))).toEqual([]);
+    expect(await settledDeadlocks()).toBe(before);
+  }, 120_000);
 });
