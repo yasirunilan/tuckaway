@@ -455,12 +455,21 @@ describe("a write into another account's folder (USE-217)", () => {
     return { status: response.status, body: await response.text() };
   }
 
+  /** The status storage puts in its body, which for a row-level security refusal is "403" on an HTTP 400. */
+  const statusInBody = (body: string) => {
+    try {
+      return String((JSON.parse(body) as { statusCode?: unknown }).statusCode);
+    } catch {
+      return "";
+    }
+  };
+
   /** Each kind of write got one answer every time, and it is the folder policy's refusal, without printing any. */
   function expectOneRefusal(answers: Record<(typeof kinds)[number], { status: number; body: string }[]>) {
     for (const kind of kinds) {
       expect(answers[kind].length).toBeGreaterThan(0);
       expect(new Set(answers[kind].map((answer) => JSON.stringify(answer))).size === 1, `${kind}: one answer`).toBe(true);
-      expect(answers[kind][0].status === 403, `${kind}: the folder policy's refusal`).toBe(true);
+      expect(statusInBody(answers[kind][0].body) === "403", `${kind}: the folder policy's refusal`).toBe(true);
     }
   }
 
