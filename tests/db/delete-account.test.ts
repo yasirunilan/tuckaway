@@ -1845,6 +1845,28 @@ const firstSettingChange =
     return "changed";
   };
 
+/**
+ * firstSettingChange in a savepoint, for a change that may come after the
+ * deletion. When the session guard refuses it (42501), the answer says
+ * whether the account's session still existed right after the refusal. A
+ * session is never made again, so one that exists then existed when the
+ * change was made, and the guard refused a live session: its mistake. One
+ * that is gone was ended by the deletion, and the refusal is the guard's
+ * right answer.
+ */
+const firstSettingChangeAfter =
+  (r: Racer): Step =>
+  async (tx) => {
+    try {
+      return await tx.savepoint((inner) => firstSettingChange(r)(inner));
+    } catch (error) {
+      if ((error as { code?: string }).code !== "42501") throw error;
+      // Rolling back to the savepoint undid its role and claims: this reads as the owner.
+      const [row] = await tx`select exists (select 1 from auth.sessions where id = ${r.claims.session_id}::uuid) as live`;
+      return row.live ? "error:42501 while its session existed" : "error:42501";
+    }
+  };
+
 /** A lock held on `fourth` until `finish` is called. */
 const holdLock = (lock: (tx: postgres.TransactionSql) => Promise<unknown>) =>
   holdSteps(
@@ -2055,6 +2077,19 @@ describe("a deletion makes the rows it locks, and stopping an account takes the 
     expect(await leftOf(r.id)).toEqual({});
   }, 60_000);
 
+  // The order R3 meets now and then: the deletion has committed before the
+  // change begins, so the account's session is gone, and the session guard
+  // refuses the change before its foreign key is asked (USE-285).
+  it("T7. a deletion that has committed, then the account's first-ever setting change: the session guard refuses it (42501), and nothing of the account is left", async () => {
+    const r = await unset();
+    // The same change while the account and its session exist is let in, then undone.
+    expect(await outcome(other.begin(firstSettingChange(r)))).toBe("changed");
+    await sql`delete from public.user_settings where user_id = ${r.id}`;
+    expect(await deletion(r.id)).toBe("deleted");
+    expect(await outcome(other.begin(firstSettingChangeAfter(r)))).toBe("error:42501");
+    expect(await leftOf(r.id)).toEqual({});
+  }, 60_000);
+
   it("R1. a deletion and the account's first counted capture with a token at the same moment, 25 times: always `deleted`, and never a deadlock", async () => {
     const seen: Record<string, number> = {};
     for (let round = 0; round < ROUNDS; round += 1) {
@@ -2107,7 +2142,7 @@ describe("a deletion makes the rows it locks, and stopping an account takes the 
         outcome(
           other.begin(async (tx) => {
             await tx`set local lock_timeout = '20s'`;
-            return firstSettingChange(r)(tx);
+            return firstSettingChangeAfter(r)(tx);
           }),
         ),
       ]);
@@ -2115,7 +2150,13 @@ describe("a deletion makes the rows it locks, and stopping an account takes the 
       tally(seen, changed);
       expect(await leftOf(r.id)).toEqual({});
     }
-    expect(Object.keys(seen).filter((key) => !/^(changed|error:23503)$/.test(key))).toEqual([]);
+    // The change commits first, meets the deletion's settings row and fails
+    // its foreign key, or begins after the deletion has committed, when the
+    // session guard refuses it because the session is gone (T7). A refusal
+    // while the session existed is never let in.
+    expect(Object.keys(seen).filter((key) => !/^(changed|error:23503|error:42501)$/.test(key))).toEqual([]);
+    // Nearly every round reaches the table; a guard that refused every change would let none in.
+    expect((seen.changed ?? 0) + (seen["error:23503"] ?? 0)).toBeGreaterThan(0);
   }, 120_000);
 
   // A new kind fails this test until the deletion makes its row too.
