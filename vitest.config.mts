@@ -148,7 +148,7 @@ export default defineConfig({
           include: ["tests/live-describe/**/*.test.ts"],
           environment: "node",
           setupFiles: ["tests/next-globals.ts", "tests/content-key-setup.ts"],
-          // 28 calls, one at a time, each with its own deadline of a minute.
+          // 29 calls, one at a time, each with its own deadline of a minute.
           testTimeout: 900_000,
         },
       },
