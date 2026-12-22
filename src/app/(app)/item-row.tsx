@@ -270,8 +270,8 @@ export function ItemRow({ item, now, timeZone, reason }: ItemRowProps) {
           {href ? (
             // The title is the link, and its hit area is stretched over the
             // whole row, above the thumbnail. Not prefetched: no item is read
-            // and no picture link is signed until the row is pressed. The
-            // same in the home list and in search results.
+            // until the row is pressed. The same in the home list and in
+            // search results.
             <Link href={href} prefetch={false} onNavigate={() => noteOpened(item.id)} className="outline-none after:absolute after:inset-0 after:z-1">
               {title}
             </Link>
