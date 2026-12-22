@@ -33,6 +33,7 @@
   "tests/db/scrambled-vectors.test.ts": "runs the worker, which claims from both queues, and queues embed-only work for every account with a candidate item",
   "tests/db/sealed-descriptions.test.ts": "runs the worker, which claims from both queues",
   "tests/db/sealed-images.test.ts": "runs the worker, which claims from both queues, and takes clean-ups' leases by hand",
+  "tests/db/sealed-sizes.test.ts": "locks the items table, which every account's reads wait on, until the app's 5-second limit on a database call runs out, and times the export page and a search",
   "tests/db/search-route.test.ts": "times searches against 1,000 items",
   "tests/db/second-step.test.ts": "runs the worker, which claims from both queues",
   "tests/db/sign-in-emails.test.ts": "counts every sign-in email on the stack, changes new accounts' share of them, the cap on accounts and USE-108's latch, which every sign-up reads, and breaks the count's table on purpose",
