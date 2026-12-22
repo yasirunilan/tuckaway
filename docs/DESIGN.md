@@ -1068,7 +1068,7 @@ Stitch: no new screen, because nothing new is drawn. What shows is Search - Resu
 3. **Nothing is sent on return.** The text isn't searched again, so nothing more goes to the AI provider and nothing more counts against search's limits. A search is sent when the person asks for one, by Enter, by "Try again" or by changing the text, as on a kept home. With no connection, the search comes back the same, because it needs nothing from the server.
    * **A search still on its way when home was left** comes back given up, as "Returning to a search" says. The box holds its text. Below it is what was on screen while it was on its way: the earlier matches with their label, or the list. "Searching…" doesn't show, and Enter searches again. An answer that came after home was left isn't shown.
    * For the developer: on return, the typing pause sends nothing, even when the text in the box isn't the query whose matches are on screen.
-   * **The one search that can follow by itself** is the one a kept home sends too. When search was turned away for a minute (USE-116) and the minute ended while the person was away, the text in the box is searched once, after the usual pause, as USE-116 designed. The search that was turned away never reached the AI provider: the limits are checked before anything is asked of it. For the product owner to confirm against Done when 4 (see below).
+   * **The one search that can follow by itself** is the one a kept home sends too. When search was turned away for a minute (USE-116) and the minute ended while the person was away, the text in the box is searched once, after the usual pause, as USE-116 designed. The search that was turned away never reached the AI provider: the limits are checked before anything is asked of it. Done when 4 names this as its one exception (the product owner, 22 December 2026).
 4. **Then up to date, as a kept home is.** The matches are not searched again (the issue's "Out of scope"). What this tab saw in this visit shows on them, as on a kept home:
    * A result whose item was opened shows what its page last showed: its status, title and site, "Not analyzed", or "This item can't be shown". Its reason line keeps saying what a new title doesn't show (USE-50).
    * A result deleted in this visit is left out, and the label counts one fewer. If it was the only match, "No matches" shows.
@@ -1081,10 +1081,10 @@ Stitch: no new screen, because nothing new is drawn. What shows is Search - Resu
 9. **Nothing new is announced:** not the count, and not "Search cleared". The screen reader reads the control that takes focus (USE-188, rule 5).
    * For the developer: the hidden status region starts empty on home made again. What it said before home was left isn't written to it again.
 
-For the product owner (Done when 4): the minute's search in rule 3 is the only search that can follow a return, and only after search was turned away for a minute that has since ended. It reads Done when 4 as "nothing is sent again". The alternative is to send nothing until the person presses "Try again" or Enter. That would differ from a kept home, which sends it, and it needs no new words either way. Recommended: as a kept home, as written.
+Decided by the product owner on 22 December 2026: the minute's search in rule 3 is sent as a kept home sends it, and Done when 4 names it as its one exception. Sending nothing until "Try again" or Enter was the alternative; it would have made home made again differ from a kept home.
 
 Not part of this:
-* Links to home once the router has let it go, such as Settings' "Back" (rule 7). A kept home reached by that link can still show the search.
+* Links to home once the router has let it go, such as Settings' "Back" (rule 7). A kept home reached by that link can still show the search. The product owner accepted this, with no follow-up (22 December 2026).
 * A search history, saved searches, a search kept across a reload, a new tab or another visit, and searching again on return to bring the matches up to date (the issue's "Out of scope").
 
 | Variant | Home made again after a search | Verdict |
