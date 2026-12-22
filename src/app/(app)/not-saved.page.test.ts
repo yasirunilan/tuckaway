@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetOpened } from "@/lib/items/opened";
 import { toListItem, type ListItem } from "@/lib/items/summary";
 
+import { focusWhenGone } from "../../../tests/focus-when-gone";
+
 import { AddControl } from "./add-control";
 import { ItemList } from "./item-list";
 import { SaveProvider, useSave } from "./save-provider";
@@ -66,6 +68,10 @@ function server() {
         waiting.shift()?.(response);
         await new Promise((resolve) => setTimeout(resolve, 0));
       });
+    },
+    /** Answers the oldest request still waiting, outside `act`, for `focusWhenGone`. */
+    release(response: Response) {
+      waiting.shift()?.(response);
     },
     /** Answers the newest request still waiting, before the others. */
     async answerNewest(response: Response) {
@@ -329,7 +335,11 @@ describe("rows that aren't saved, when a save finds another account", () => {
       expect(alertWords()).toBe(WORDS);
       // The sheet's own: the out-of-date notice under it has one of its own, which the modal sheet keeps out of reach.
       expect(within(dialog).queryByRole("button", { name: "Reload" })).toBeNull();
-      await user.click(screen.getByRole("button", { name: "Close" }));
+      // The next opens in place: focus moves to its field, in the task that
+      // takes the close button away, and never falls to the page (USE-240).
+      const close = screen.getByRole("button", { name: "Close" });
+      const focused = await focusWhenGone(close, () => close.click());
+      expect(focused).toBe(field());
     }
     expect(dialog.open).toBe(true);
     expect(field().value).toBe("a made-up first note");
@@ -540,7 +550,12 @@ describe("rows that aren't saved, when a save finds the person signed out", () =
     expect(network.sent[2]).toEqual(network.sent[1]);
     expect(rowTitles()).toEqual(["Item 2", "Item 1"]);
 
-    await network.answer(SAVED());
+    // The next opens in place of this one: focus moves to its field, in the
+    // task that takes the busy Save away, and never falls to the page (USE-240).
+    const busy = submit();
+    const focused = await focusWhenGone(busy, () => network.release(SAVED()));
+    expect(focused).toBe(field());
+    expect(field().value).toBe("a made-up first note");
     expect(rowTitles()).toEqual(["a made-up second note", "Item 2", "Item 1"]);
     expect(within(rowOf("a made-up second note")).getByText("Saved")).toBeTruthy();
     expect(within(rowOf("a made-up second note")).getByRole("link")).toBeTruthy();

@@ -161,6 +161,23 @@ export function AddControl() {
     }
   }, [sheet.open, sheet.key]);
 
+  // The next sheet that copy first brings back opens in place of one that
+  // closed or saved: the dialog stays open, the form is drawn again, and the
+  // control that had focus goes with the old one. Focus moves to the new
+  // sheet's field, as when the sheet opens, in the task that drew it (USE-240).
+  // The effect above leaves this case alone, and as a passive effect it could
+  // let the page be painted first. Focus that is still somewhere stays.
+  const drawnKey = useRef(sheet.key);
+  useLayoutEffect(() => {
+    const before = drawnKey.current;
+    drawnKey.current = sheet.key;
+    const element = dialog.current;
+    if (!element?.open || !sheet.open || before === sheet.key) return;
+    const now = document.activeElement;
+    if (now !== null && now !== document.body && now !== element) return;
+    element.querySelector("textarea")?.focus();
+  }, [sheet.open, sheet.key]);
+
   // A save is likely once the sheet is open: the function that takes it
   // starts while the person types or picks (USE-172). With a picture already
   // chosen, the upload's too.
