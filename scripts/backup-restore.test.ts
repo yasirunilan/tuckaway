@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { Writable } from "node:stream";
 
 import { armor, Encrypter, generateX25519Identity, identityToRecipient } from "age-encryption";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -36,7 +37,9 @@ import {
   SNAPSHOT_LIMITS,
   snapshotProofTag,
   unwrapsAccountKey,
+  withoutSmallCopy,
 } from "./backup-restore.mjs";
+import { readStackConfig } from "./backup-drill.mjs";
 import { makeContentKey } from "./content-key.mjs";
 
 // The restore tool (USE-47) against a backup the app's own modules wrote into
@@ -299,8 +302,10 @@ async function writeBackup(options: BackupOptions = {}): Promise<Fixture> {
 type LoadedBlock = { table: string; columns: string[]; rows: string[][] };
 type Loaded = { accounts: { user: string; blocks: LoadedBlock[]; items: { id: string; blocks: LoadedBlock[] }[]; deleted: number }[]; bad: string[] };
 
-/** A stand-in for the new project: what was checked, loaded and uploaded. */
-function project({ notEmpty = false } = {}) {
+type LoadCounts = { tokens: number; jobs: number; cleanups: number };
+
+/** A stand-in for the new project: what was checked, loaded and uploaded. `load` runs in place of the stand-in's own answer. */
+function project({ notEmpty = false, load }: { notEmpty?: boolean; load?: (prepared: Loaded) => Promise<LoadCounts> } = {}) {
   const calls: string[] = [];
   const uploads: { target: string; bytes: Uint8Array }[] = [];
   let loaded: Loaded | null = null;
@@ -313,7 +318,7 @@ function project({ notEmpty = false } = {}) {
     load: async (prepared: Loaded) => {
       calls.push("load");
       loaded = prepared;
-      return { tokens: 2, jobs: 3, cleanups: 0 };
+      return load ? load(prepared) : { tokens: 2, jobs: 3, cleanups: 0 };
     },
     end: async () => {
       calls.push("end");
@@ -326,10 +331,25 @@ function project({ notEmpty = false } = {}) {
   return { calls, uploads, loaded: () => loaded, target, uploader };
 }
 
-type MainKeyFile = { key: string; check: string };
-type RunOptions = { mainKeys?: MainKeyFile[]; ageKey?: string; extra?: string[]; dir: string; project?: ReturnType<typeof project>; limits?: { textBytes: number; storedBytes: number } };
+// The drill's checkout: a local stack of its own, at its own ports (USE-233).
+const OWN_CONFIG = 'project_id = "restore-test"\n\n[api]\nport = 56721\n\n[db]\nport = 56722\nshadow_port = 56720\n';
+const OWN_DB = "postgresql://postgres:postgres@127.0.0.1:56722/postgres";
+const OWN_API = "http://127.0.0.1:56721";
 
-async function restore({ mainKeys = [mainKeySettings() as MainKeyFile], ageKey, extra = [], dir, project: stand = project(), limits }: RunOptions) {
+type MainKeyFile = { key: string; check: string };
+type RunOptions = {
+  mainKeys?: MainKeyFile[];
+  ageKey?: string;
+  extra?: string[];
+  dir: string;
+  project?: ReturnType<typeof project>;
+  limits?: { textBytes: number; storedBytes: number };
+  stackConfig?: () => string | null;
+  db?: string;
+  api?: string;
+};
+
+async function restore({ mainKeys = [mainKeySettings() as MainKeyFile], ageKey, extra = [], dir, project: stand = project(), limits, stackConfig = () => OWN_CONFIG, db = OWN_DB, api = OWN_API }: RunOptions) {
   const files = folder();
   const keyArgs = mainKeys.flatMap((mainKey, at) => {
     const file = path.join(files, `main-key-${at}.txt`);
@@ -340,7 +360,7 @@ async function restore({ mainKeys = [mainKeySettings() as MainKeyFile], ageKey, 
   const out: string[] = [];
   const errors: string[] = [];
   const code = await main(
-    ["--age-key", path.join(files, "age-key.txt"), ...keyArgs, "--db", "postgresql://postgres:postgres@127.0.0.1:54322/postgres", "--api", "http://127.0.0.1:54321", "--from-dir", dir, ...extra],
+    ["--age-key", path.join(files, "age-key.txt"), ...keyArgs, "--db", db, "--api", api, "--from-dir", dir, ...extra],
     {
       env: { SUPABASE_SECRET_KEY: "made-up-secret-key" },
       log: (line: string) => out.push(line),
@@ -348,10 +368,42 @@ async function restore({ mainKeys = [mainKeySettings() as MainKeyFile], ageKey, 
       askPassphrase: async () => "made-up passphrase",
       target: stand.target,
       uploader: stand.uploader,
+      stackConfig,
       ...(limits ? { limits } : {}),
     },
   );
   return { code, out: out.join("\n"), errors: errors.join("\n"), project: stand };
+}
+
+/**
+ * postgres.js as loadRows uses it, with no database: what each COPY sends,
+ * kept by table, and every other statement answered with no rows.
+ */
+function recordingSql() {
+  const copied = new Map<string, string>();
+  const tx = Object.assign(async () => Object.assign([], { count: 0 }), {
+    unsafe: (text: string) => ({
+      writable: async () => {
+        const table = /^copy "([a-z_]+)"\."([a-z_]+)"/.exec(text)!.slice(1).join(".");
+        return new Writable({
+          write(chunk, _encoding, done) {
+            copied.set(table, (copied.get(table) ?? "") + String(chunk));
+            done();
+          },
+        });
+      },
+    }),
+  });
+  return { sql: { begin: async (run: (inner: typeof tx) => Promise<unknown>) => run(tx) }, copied };
+}
+
+/** Every column the prepared blocks name, as a target that has them all would list them. */
+function columnsIn(prepared: Loaded) {
+  const columns = new Map<string, string[]>();
+  for (const account of prepared.accounts) {
+    for (const block of [...account.blocks, ...account.items.flatMap((item) => item.blocks)]) columns.set(block.table, [...new Set([...(columns.get(block.table) ?? []), ...block.columns])]);
+  }
+  return columns;
 }
 
 /** A refusal that loaded and uploaded nothing. */
@@ -385,6 +437,32 @@ describe("a restore from the drill's folder", () => {
     ]);
     expect(run.project.uploads).toEqual([{ target: `${A}/${A2}.png`, bytes: IMAGE }]);
     expect(run.project.calls).toEqual(["check", "load", "end"]);
+  });
+
+  it("loads a picture's small copy as none, since no backup holds it, uploads the original only, and reports complete (USE-115)", async () => {
+    const small = `${A}/${A2}.small.webp`;
+    const { dir } = await writeBackup({
+      change: (kind, _user, item, text) =>
+        kind === "item" && item === A2 ? text.replace('"file_path") FROM stdin;', '"file_path", "small_file_path") FROM stdin;').replace(`\t${A}/${A2}.png\n`, `\t${A}/${A2}.png\t${small}\n`) : text,
+    });
+    const database = recordingSql();
+
+    const run = await restore({ dir, project: project({ load: (prepared) => loadRows(database.sql, prepared, columnsIn(prepared)) }) });
+
+    expect(run.errors).toBe("");
+    expect(run.code).toBe(0);
+    expect(run.out).toContain("Images: 1 of 1 restored.");
+    expect(run.out).toContain("Result: complete.");
+    expect(run.project.uploads).toEqual([{ target: `${A}/${A2}.png`, bytes: IMAGE }]);
+    // The snapshot records the name, which passed every check...
+    const picture = run.project.loaded()!.accounts[0].items.find((item) => item.id === A2)!.blocks.find((block) => block.table === "public.items")!;
+    expect(picture.columns).toEqual(["id", "user_id", "file_path", "small_file_path"]);
+    expect(picture.rows).toEqual([[A2, A, `${A}/${A2}.png`, small]]);
+    // ... and the load sends none in its place; the note, from before the column, goes as it was.
+    const items = database.copied.get("public.items")!.split("\n").filter(Boolean);
+    expect(items).toContain(`${A2}\t${A}\t${A}/${A2}.png\t\\N`);
+    expect(items).toContain(`${A1}\t${A}\t\\N`);
+    expect(database.copied.get("public.items")).not.toContain(".small.");
   });
 
   it("prints counts and opaque names only: no account, address or key", async () => {
@@ -937,6 +1015,18 @@ describe("its parts", () => {
     expect(SNAPSHOT_LIMITS).toEqual(RUN_LIMITS);
   });
 
+  it("load a small copy's name as none, and every other block, or one from before USE-115, as it is (USE-115)", () => {
+    const items = { table: "public.items", columns: ["id", "small_file_path", "file_path"], rows: [[A2, `${A}/${A2}.small.webp`, `${A}/${A2}.png`], [A1, "\\N", "\\N"]] };
+    expect(withoutSmallCopy(items)).toEqual({ ...items, rows: [[A2, "\\N", `${A}/${A2}.png`], [A1, "\\N", "\\N"]] });
+    expect(decodeCopyField(withoutSmallCopy(items).rows[0][1])).toBeNull();
+    // A copy: the rows the checks read are left as they were.
+    expect(items.rows[0][1]).toBe(`${A}/${A2}.small.webp`);
+    const before = { table: "public.items", columns: ["id", "file_path"], rows: [[A2, `${A}/${A2}.png`]] };
+    expect(withoutSmallCopy(before)).toBe(before);
+    const other = { table: "public.jobs", columns: ["item_id", "small_file_path"], rows: [[A2, "kept"]] };
+    expect(withoutSmallCopy(other)).toBe(other);
+  });
+
   it("read the header and the tables the run writes", () => {
     expect(PAYLOAD_HEADER).toBe(WRITTEN_HEADER);
     expect(Object.keys(ACCOUNT_OBJECT_TABLES).sort()).toEqual([...AUTH_SOURCES.map((source) => `auth.${source.table}`), ...ACCOUNT_TABLES.map((table) => `public.${table}`)].sort());
@@ -1202,5 +1292,135 @@ describe("the target's schema checks", () => {
       message: "The target's public.items has no column small_file_path. Nothing was loaded.",
     });
     expect(asked).toEqual([]);
+  });
+});
+
+describe("a target on this computer (USE-233)", () => {
+  // Only ever refused here: no test reaches a stack.
+  const SHARED_DB = "postgresql://postgres:postgres@127.0.0.1:54322/postgres";
+  const SHARED_API = "http://127.0.0.1:54321";
+  const DRILL_DB = "postgresql://postgres:postgres@127.0.0.1:58322/postgres";
+  const DRILL_API = "http://127.0.0.1:58321";
+  const SHARED_PORT = "--db is at port 54322, a port of the shared local stack, which a restore never loads into, whatever the host.";
+  const MISMATCH = "--db and --api must be this checkout's own local stack, at the ports its supabase/config.toml names: the database on 56722 and the API on 56721.";
+  const config = (id: string, api: number | string, db: number | string) => () => `project_id = "${id}"\n\n[api]\nport = ${api}\n\n[db]\nport = ${db}\n`;
+
+  /** Refused before the snapshot was opened, a key file read or the target opened, saying why. */
+  function expectRefusedFirst(run: Awaited<ReturnType<typeof restore>>, why: string) {
+    expect(run.code).toBe(1);
+    expect(run.errors).toBe(`local_target_refused: ${why} Nothing was loaded.`);
+    expect(run.out).toBe("");
+    expect(run.project.calls).toEqual([]);
+    expect(run.project.uploads).toEqual([]);
+  }
+
+  it("restores into the checkout's own stack, at the ports its supabase/config.toml names", async () => {
+    const { dir } = await writeBackup();
+
+    const run = await restore({ dir });
+
+    expect(run.errors).toBe("");
+    expect(run.code).toBe(0);
+    expect(run.project.calls).toEqual(["check", "load", "end"]);
+  });
+
+  it("refuses the shared stack's addresses with the committed supabase/config.toml, before the store, a key, a passphrase, a fetch or the target", async () => {
+    const missing = path.join(folder(), "not-there");
+    const called: string[] = [];
+    const stand = project();
+    // Without --from-dir and the B2 settings, and with it on a folder that isn't there.
+    for (const store of [[], ["--from-dir", missing]]) {
+      const errors: string[] = [];
+      const code = await main(["--age-key", path.join(missing, "age-key.txt"), "--main-key", path.join(missing, "main-key.txt"), "--db", SHARED_DB, "--api", SHARED_API, ...store], {
+        env: {},
+        log: () => {},
+        error: (line: string) => errors.push(line),
+        fetchImpl: (async () => {
+          called.push("fetch");
+          throw new Error("no fetch in this test");
+        }) as typeof fetch,
+        askPassphrase: async () => {
+          called.push("passphrase");
+          return "made-up passphrase";
+        },
+        target: () => {
+          called.push("target");
+          return stand.target();
+        },
+        uploader: stand.uploader,
+      });
+
+      expect(code).toBe(1);
+      expect(errors).toEqual([`local_target_refused: ${SHARED_PORT} Nothing was loaded.`]);
+    }
+    expect(called).toEqual([]);
+    expect(stand.calls).toEqual([]);
+  });
+
+  it("refuses the drill's addresses with the committed supabase/config.toml, naming its project id and ports", async () => {
+    const { dir } = await writeBackup();
+
+    const run = await restore({ dir, stackConfig: readStackConfig, db: DRILL_DB, api: DRILL_API });
+
+    expectRefusedFirst(
+      run,
+      "--db and --api are on this computer, and this checkout's local stack isn't one of its own: " +
+        'supabase/config.toml still has the project_id every checkout has, "tuckaway". ' +
+        "supabase/config.toml still has port = 54321 in [api], a port of the shared stack (the API on 54321, the database on 54322). " +
+        "supabase/config.toml still has port = 54322 in [db], a port of the shared stack (the API on 54321, the database on 54322).",
+    );
+  });
+
+  it.each([
+    ["the shared project id", config("tuckaway", 56721, 56722), 'supabase/config.toml still has the project_id every checkout has, "tuckaway".'],
+    ["the shared project id as the CLI reads it", config("-tuckaway", 56721, 56722), 'supabase/config.toml has project_id "-tuckaway", the same stack as "tuckaway", the project_id every checkout has.'],
+    ["the shared project id in capitals", config("Tuckaway", 56721, 56722), 'supabase/config.toml has project_id "Tuckaway", the same stack as "tuckaway", the project_id every checkout has.'],
+    ["the shared API port", config("restore-test", 54321, 56722), "supabase/config.toml still has port = 54321 in [api], a port of the shared stack (the API on 54321, the database on 54322)."],
+    ["the shared database port", config("restore-test", 56721, 54322), "supabase/config.toml still has port = 54322 in [db], a port of the shared stack (the API on 54321, the database on 54322)."],
+  ])("refuses a checkout whose file keeps %s, though --db and --api are elsewhere on this computer", async (_, stackConfig, why) => {
+    const { dir } = await writeBackup();
+    expectRefusedFirst(await restore({ dir, stackConfig }), `--db and --api are on this computer, and this checkout's local stack isn't one of its own: ${why}`);
+  });
+
+  it.each([
+    ["--db at 54322 on another host", "postgresql://postgres@db.example.com:54322/postgres", "https://new-ref.example.com", SHARED_PORT],
+    ["--db at 54322 on this computer written another way", "postgresql://postgres:postgres@127.1:54322/postgres", OWN_API, SHARED_PORT],
+    ["--api at 54321 on another host", OWN_DB, "https://new-ref.example.com:54321", "--api is at port 54321, a port of the shared local stack, which a restore never loads into, whatever the host."],
+    ["--db here and --api hosted", OWN_DB, "https://new-ref.example.com", "--db is on this computer and --api isn't. A restore goes either to this checkout's own local stack, with both on this computer, or to a hosted project, with neither."],
+    ["--db hosted and --api here", "postgresql://postgres@db.example.com:5432/postgres", OWN_API, "--api is on this computer and --db isn't. A restore goes either to this checkout's own local stack, with both on this computer, or to a hosted project, with neither."],
+    ["--db at another port on this computer", "postgresql://postgres:postgres@localhost:56799/postgres", OWN_API, MISMATCH],
+    ["--api at the database's port", OWN_DB, "http://[::1]:56722", MISMATCH],
+  ])("refuses %s, with the checkout's own stack named in its file", async (_, db, api, why) => {
+    const { dir } = await writeBackup();
+    expectRefusedFirst(await restore({ dir, db, api }), why);
+  });
+
+  it("refuses a target on this computer when the checkout has no supabase/config.toml", async () => {
+    const { dir } = await writeBackup();
+    expectRefusedFirst(await restore({ dir, stackConfig: () => null }), "--db and --api are on this computer, and this checkout has no supabase/config.toml to say which local stack is its own.");
+  });
+
+  it("leaves a hosted target to the other checks, without reading supabase/config.toml", async () => {
+    const { dir } = await writeBackup();
+    const stackConfig = () => {
+      throw new Error("supabase/config.toml was read");
+    };
+
+    const run = await restore({ dir, stackConfig, db: "postgresql://postgres@db.example.com:5432/postgres", api: "https://new-ref.example.com" });
+
+    expect(run.errors).toBe("");
+    expect(run.code).toBe(0);
+    expect(run.project.calls).toEqual(["check", "load", "end"]);
+  });
+
+  it("lists snapshots as before: --list has no target", async () => {
+    const { dir } = await writeBackup();
+    const out: string[] = [];
+    const stackConfig = () => {
+      throw new Error("supabase/config.toml was read");
+    };
+
+    expect(await main(["--list", "--from-dir", dir], { env: {}, log: (line: string) => out.push(line), error: () => {}, stackConfig })).toBe(0);
+    expect(out.join("\n")).toContain("Snapshots, oldest first");
   });
 });

@@ -24,6 +24,14 @@
 // main key (decision 162): B2, or anyone with the writer key and the public
 // recipient, can put a snapshot there that decrypts.
 //
+// A target on this computer must be this checkout's own local stack, at the
+// ports its supabase/config.toml names, never the stack every checkout names:
+// on a computer where coding agents work, that one is theirs (USE-233, threat
+// 286; README, health check 42). That stack's ports are refused on any host.
+// The check comes straight after the arguments are read, before the snapshot
+// store is opened or a key read, and refuses with `local_target_refused`
+// (`localTargetProblem` in scripts/backup-drill.mjs).
+//
 // What it does, in this order, stopping before anything is written at the
 // first refusal:
 //   1. Takes the newest snapshot under runs/ (or --at): every stored version
@@ -78,6 +86,7 @@ import postgres from "postgres";
 import { z } from "zod";
 
 import { keyMatchesCheck } from "./content-key.mjs";
+import { localTargetProblem, readStackConfig } from "./backup-drill.mjs";
 
 export const USAGE = [
   "Usage: pnpm backup:restore --age-key <file> --main-key <file> --db <postgres address> --api <project address> [--db-ca <file>] [--at <stamp>] [--from-dir <folder>]",
@@ -996,6 +1005,22 @@ export function loadRefusal(error, table) {
   return new Refused("snapshot_rejected", `snapshot_rejected: ${table}, ${broken}. The load was rolled back, so nothing was loaded.`);
 }
 
+/**
+ * A block as it is loaded. Only an item's original is backed up
+ * (`backup.files` reads `file_path`), so a small copy's name (USE-115) would
+ * name a file the new project never gets: the list would ask for it and get
+ * `file_missing`, and neither the item page nor the upload makes one while a
+ * name is recorded. It is loaded as none, with its row, so the row's
+ * `updated_at` stays as backed up, and the item page makes the copy again the
+ * first time it is opened. A snapshot from before USE-115 has no such column,
+ * and its blocks are loaded as they are.
+ */
+export function withoutSmallCopy(block) {
+  const at = block.table === "public.items" ? block.columns.indexOf("small_file_path") : -1;
+  if (at === -1) return block;
+  return { ...block, rows: block.rows.map((row) => row.map((field, column) => (column === at ? "\\N" : field))) };
+}
+
 /** Steps 5 and 6. */
 export async function loadRows(sql, prepared, columns) {
   for (const account of prepared.accounts) {
@@ -1014,7 +1039,7 @@ export async function loadRows(sql, prepared, columns) {
       for (const block of [...account.blocks, ...account.items.flatMap((item) => item.blocks)]) {
         if (block.rows.length === 0) continue;
         try {
-          await copyIn(tx, block);
+          await copyIn(tx, withoutSmallCopy(block));
         } catch (error) {
           throw loadRefusal(error, block.table) ?? error;
         }
@@ -1134,11 +1159,14 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     target = postgresTarget,
     uploader = storageUploader,
     limits = SNAPSHOT_LIMITS,
+    stackConfig = readStackConfig,
   } = deps;
   let opened = null;
   let loading = false;
   try {
     const options = parseArgs(argv);
+    const local = localTargetProblem({ db: options.db, api: options.api, local: LOOPBACK, config: stackConfig });
+    if (local) throw new Refused("local_target_refused", `local_target_refused: ${local} Nothing was loaded.`);
     if (!options.fromDir && !(env.BACKUP_B2_KEY_ID && env.BACKUP_B2_KEY && env.BACKUP_B2_BUCKET)) throw new Refused("usage", USAGE);
     const reader = options.fromDir
       ? createDirReader(options.fromDir)
