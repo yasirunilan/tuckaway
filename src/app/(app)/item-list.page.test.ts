@@ -586,6 +586,36 @@ describe("the out-of-date notice on home", () => {
     expectReadFromHeading(focused);
   });
 
+  // The sheet that was opened again by its Save button, which goes with the
+  // screen, has nothing to give focus back to when the last sheet closes.
+  it("after a save still on its way finds it while the sheet is open again: focus stays in the sheet, moves to the next sheet's field, and to the heading as the last closes", async () => {
+    const network = server(ACCOUNT_CHANGED);
+    const user = userEvent.setup();
+    wholeHome();
+    const { dialog } = await saveNote(user);
+    await user.click(document.querySelector<HTMLButtonElement>("main > button")!);
+    const field = () => within(dialog).getByRole<HTMLTextAreaElement>("textbox", { name: "Link or note" });
+    expect(dialog.open).toBe(true);
+    expect(document.activeElement).toBe(field());
+
+    await network.answer();
+    // The notice is up behind the sheet, and the Save button that opened it has gone.
+    expect(document.querySelector("main > button")).toBeNull();
+    expect(document.activeElement).toBe(field());
+    expect(heading().closest("section")?.hasAttribute("role")).toBe(false);
+
+    const close = within(dialog).getByRole("button", { name: "Close" });
+    expect(await focusWhenGone(close, () => close.click())).toBe(field());
+    expect(dialog.open).toBe(true);
+    expect(field().value).toBe("a made-up note");
+
+    // "Reload" is in the last sheet only. Its controls stay while it slides away (USE-311), so what counts is the sheet closing.
+    expect(within(dialog).queryByRole("button", { name: "Reload" })).not.toBeNull();
+    const focused = await focusWhenClosed(dialog, () => within(dialog).getByRole("button", { name: "Close" }).click());
+    expect(dialog.open).toBe(false);
+    expectReadFromHeading(focused);
+  });
+
   describe("after an image's save, answered once the sheet has closed", () => {
     beforeEach(() => {
       shrink.waiting.length = 0;
