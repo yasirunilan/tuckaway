@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -7,7 +7,7 @@ import { platformOf } from "@/lib/share/install";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { ANDROID_USER_AGENT, APP_WINDOW, chromeArguments, chromeEnvironment, findChrome, NO_CHROME, reaperCommand, usualPlaces } from "./built/chrome";
+import { afterLoad, ANDROID_USER_AGENT, APP_WINDOW, chromeArguments, chromeEnvironment, findChrome, NO_CHROME, reaperCommand, usualPlaces } from "./built/chrome";
 
 // Which Chrome the page check runs, and how (USE-167). It never runs one
 // with the person's own profile or with a debugging port, and it fails rather
@@ -132,7 +132,13 @@ describe("Chrome's environment", () => {
   });
 });
 
-describe("the reaper", () => {
+// A run that hangs is ended at RUN_MS, and fails. Upper bounds, not
+// measurements: a run takes well under a second, and on a busy machine, about
+// a load of 57 on 10 cores, the first one went past the old 3 seconds
+// (USE-200).
+const RUN_MS = 15_000;
+
+describe("the reaper", { timeout: RUN_MS + 15_000 }, () => {
   // Stand-ins named pgrep, pkill, rm and sleep, alone on the reaper's PATH,
   // that only write down how they were called: nothing is killed or removed.
   let bin = "";
@@ -144,13 +150,16 @@ describe("the reaper", () => {
       // pgrep finds nothing, as when Chrome has gone.
       writeFileSync(path.join(bin, name), `#!/bin/sh\necho "${name} $*" >> '${calls}'\nexit ${name === "pgrep" ? 1 : 0}\n`, { mode: 0o755 });
     }
-  });
+    // Each is run once here, not first inside a case's time: macOS checks a
+    // newly written program the first time it runs (USE-200).
+    for (const name of ["pgrep", "pkill", "rm", "sleep"]) spawnSync(path.join(bin, name), { timeout: RUN_MS });
+  }, RUN_MS * 4 + 15_000);
   afterAll(() => rmSync(bin, { recursive: true, force: true }));
 
   function run(profile: string, watched: number, temp: string) {
     rmSync(calls, { force: true });
     const { file, args, env } = reaperCommand(profile, watched, temp, { NODE_ENV: "test", PATH: bin });
-    const ran = spawnSync(file, args, { env, timeout: 3_000 });
+    const ran = spawnSync(file, args, { env, timeout: RUN_MS });
     return { status: ran.status, calls: existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n") : [] };
   }
 
@@ -236,5 +245,24 @@ describe("the installed app's window on Android", () => {
 
   it("has a user agent the app reads as Android", () => {
     expect(platformOf(ANDROID_USER_AGENT, 5)).toBe("android");
+  });
+});
+
+// USE-200, Done when 3: only the page check waits for late reports. Every
+// other built test opens its pages as it did before, with the half second's
+// settle, so a slow machine doesn't push them toward their limits.
+describe("what a page open waits for once the page has loaded", () => {
+  it("is the half second's settle by default, and the watch for a late violation only when asked", () => {
+    expect(afterLoad({})).toEqual({ watch: false, ms: 500 });
+    expect(afterLoad({ watchLate: false })).toEqual({ watch: false, ms: 500 });
+    expect(afterLoad({ watchLate: true })).toEqual({ watch: true, ms: 5_000 });
+  });
+
+  it("is asked for the watch by the page check alone", () => {
+    const built = path.join(import.meta.dirname, "built");
+    const asking = readdirSync(built)
+      .filter((file) => file.endsWith(".ts") && file !== "chrome.ts")
+      .filter((file) => readFileSync(path.join(built, file), "utf8").includes("watchLate"));
+    expect(asking).toEqual(["page-policy.test.ts"]);
   });
 });
