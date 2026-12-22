@@ -9,7 +9,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, inject, i
 import { cookieOptions } from "@/lib/supabase/cookie-options";
 import { JPEG_SAMPLE, WEBP_LOSSLESS_SAMPLE } from "@/lib/worker/enrichers/image-samples";
 
-import { differentImages, expectOneStored, holdUploads } from "./held-uploads";
+import { differentImages, expectOneStored, holdUploads, mixedImages } from "./held-uploads";
 import { admin, createUserWithData, deleteUser, PNG, type TestUser } from "./helpers";
 import { accountKeyOf, openedItemRow } from "./opened";
 import { SEALED_SHAPE } from "./queue-helpers";
@@ -46,7 +46,7 @@ const { proxy } = await import("@/proxy");
 const { POST: captureRoute } = await import("@/app/api/capture/route");
 const { POST: uploadRoute } = await import("@/app/api/capture/upload/route");
 const { captureItem, storeUpload } = await import("@/lib/capture/capture");
-const { MAX_FILE_BYTES } = await import("@/lib/capture/schema");
+const { IMAGE_TYPES, MAX_FILE_BYTES } = await import("@/lib/capture/schema");
 const { CaptureBackendError, sessionContext } = await import("@/lib/capture/context");
 const { handleUpload } = await import("@/lib/capture/handlers");
 const { captureDeps } = await import("@/lib/capture/deps");
@@ -444,6 +444,50 @@ describe("saving an image", () => {
     await expectOneStored(a.id, id, images, replies);
   });
 
+  // USE-217: one id holds one file, whatever type it is sent as.
+  it("stores one file for an id sent as PNG, then JPEG, then WebP: 201, then 409 upload_exists twice, and the PNG's confirm saves it", async () => {
+    const id = randomUUID();
+    const replies: Response[] = [];
+    for (const contentType of ["image/png", "image/jpeg", "image/webp"]) replies.push(await upload(a, IMAGES[contentType], contentType, { id }));
+    expect(replies.map((reply) => reply.status)).toEqual([201, 409, 409]);
+    for (const reply of replies.slice(1)) expect((await reply.json()).error).toBe("upload_exists");
+    expect((await filesOf(a)).filter((file) => file.startsWith(`${a.id}/${id}.`))).toEqual([`${a.id}/${id}.png`]);
+    const kept = await admin.storage.from("items").download(`${a.id}/${id}.png`);
+    expect((await openStoredImage(a.id, id, Buffer.from(await kept.data!.arrayBuffer()))).equals(PNG)).toBe(true);
+    expect((await capture(a, { kind: "image", id, contentType: "image/png" })).status).toBe(201);
+    expect(await itemById(id)).toMatchObject({ kind: "image", file_path: `${a.id}/${id}.png` });
+  });
+
+  // USE-217, line 2: uploads of one new id at the same moment, declared as
+  // JPEG, PNG and WebP in turn. Held after the route's look under all three
+  // names until all have looked, storage decides each one (held-uploads.ts);
+  // sent as they are, the look may decide some.
+  describe.each([6, 12, 20])("%i uploads of one new id at the same moment, as JPEG, PNG and WebP in turn (USE-217)", (count) => {
+    it("store one file when all get past the route's look: one 201, every other upload_exists, none overwritten", async () => {
+      const id = randomUUID();
+      const images = mixedImages(count);
+      const held = holdUploads(captureDeps, count);
+      const replies = await Promise.all(images.map(({ contentType, bytes }) => upload(a, bytes, contentType, { id, via: (request) => held.handle(request, handleUpload) })));
+      held.expectStorageDecided();
+      await expectOneStored(a.id, id, images, replies);
+    });
+
+    it("store one file when sent to the route as it is", async () => {
+      const id = randomUUID();
+      const images = mixedImages(count);
+      const replies = await Promise.all(images.map(({ contentType, bytes }) => upload(a, bytes, contentType, { id })));
+      await expectOneStored(a.id, id, images, replies);
+    });
+  });
+
+  it("goes on to save after a retry whose first answer was lost: the retry gets 409 upload_exists, and its confirm saves the item (USE-217, line 3)", async () => {
+    const id = await stored(a, "image/jpeg");
+    const retry = await upload(a, JPEG_SAMPLE, "image/jpeg", { id });
+    expect([retry.status, (await retry.json()).error]).toEqual([409, "upload_exists"]);
+    expect((await capture(a, { kind: "image", id, contentType: "image/jpeg" })).status).toBe(201);
+    expect(await itemById(id)).toMatchObject({ kind: "image", file_path: `${a.id}/${id}.jpg` });
+  });
+
   it("hands out no upload link, so nothing but the app can write the bytes", async () => {
     const response = await upload(a, PNG, "image/png");
     const body = await response.json();
@@ -717,6 +761,22 @@ describe("cross-account", () => {
     expect(await stored(a, "image/png", PNG, b.imageItemId)).toBe(b.imageItemId);
     expect(await filesOf(a)).toEqual([a.filePath, `${a.id}/${b.imageItemId}.png`].sort());
     expect(await snapshot(b)).toBe(before);
+  });
+
+  // USE-217: the look and storage's trigger read only the uploader's own
+  // folder, so another account's file of the same id refuses nothing.
+  it("stores B's upload of an id whatever A stored under it, as any type: answered as an unused id is", async () => {
+    for (const contentType of ["image/jpeg", "image/png", "image/webp"] as const) {
+      const id = await stored(a, "image/png");
+      const before = await snapshot(a);
+      const sameId = await upload(b, IMAGES[contentType], contentType, { id });
+      const unused = await upload(b, IMAGES[contentType], contentType, { id: randomUUID() });
+      expect([sameId.status, unused.status], contentType).toEqual([201, 201]);
+      expect(await sameId.json()).toEqual({ id, status: "uploaded" });
+      expect(Object.keys(await unused.json()).sort()).toEqual(["id", "status"]);
+      expect(await filesOf(b)).toContain(`${b.id}/${id}.${IMAGE_TYPES[contentType]}`);
+      expect(await snapshot(a)).toBe(before);
+    }
   });
 
   it("cannot attach another user's file or confirm another user's upload", async () => {

@@ -10,7 +10,7 @@ import { createWorkerLogger } from "@/lib/worker/log";
 import { createQueue } from "@/lib/worker/queue";
 
 import { PAGE_HEADERS, signIn, withJar, type SessionUser } from "./app-session";
-import { differentImages, expectOneStored, repeatWhileStoring } from "./held-uploads";
+import { differentImages, expectOneStored, holdUploads, mixedImages, repeatWhileStoring, type SentImage } from "./held-uploads";
 import { admin, anon, createUserWithData, deleteUser, parkQueuedJobs, PNG, type TestUser } from "./helpers";
 import { SEALED_SHAPE } from "./queue-helpers";
 import { openStoredImage, SEALED_LABEL, SEALED_OVERHEAD, sealImage } from "./sealed-files";
@@ -274,6 +274,155 @@ describe("a repeat of one upload sent while the first is being stored, with room
     await expectOneStored(a.id, id, images, replies);
     // One copy was added, and no more.
     expect(await used(a)).toBe(max - Math.floor(copy / 2));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// One file per item id, whatever its type (USE-217, decision 200). The trigger
+// that holds the space also refuses a new file at one of an id's three names,
+// <owner>/<item id>.<jpg|png|webp>, while another of them is stored, under the
+// same lock and before the sum. Storage answers that 409, as for a second file
+// of the same name.
+// ---------------------------------------------------------------------------
+
+describe("one file per item id, whatever its type (USE-217)", () => {
+  const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
+  let token: string;
+
+  beforeAll(async () => {
+    const issued = await withJar(a.jar, () => createToken(a.id, "one file per id"));
+    if (!issued.ok) throw new Error(`issue: ${issued.error}`);
+    token = issued.token;
+  });
+
+  /** The names stored for `id` in `user`'s folder, from the database. */
+  const namesFor = async (user: TestUser, id: string) =>
+    (await sql`select name from storage.objects where bucket_id = 'items' and starts_with(name, ${`${user.id}/${id}.`}) order by name`).map((row) => row.name as string);
+
+  /** The status storage answered a refused upload with. */
+  const statusOf = (error: unknown) => String((error as { statusCode?: unknown } | null)?.statusCode);
+
+  /** `image` at `id` to the app's upload route, with A's session or A's capture token. */
+  const requestFor = (by: "session" | "token", id: string, image: SentImage): Request =>
+    new Request(`http://localhost:3000/api/capture/upload?id=${id}`, {
+      method: "POST",
+      headers:
+        by === "session"
+          ? { ...PAGE_HEADERS, "content-type": image.contentType, "x-tuckaway-account": a.id }
+          : { host: "localhost:3000", "content-type": image.contentType, authorization: `Bearer ${token}` },
+      body: new Uint8Array(image.bytes),
+    });
+  const run = (by: "session" | "token", call: () => Promise<Response>) => (by === "session" ? withJar(a.jar, call) : call());
+
+  it.each([
+    ["A's own session", () => a.client],
+    ["the service key", () => admin],
+  ])("refuses a second name for an id straight through storage with %s, with 409, keeping no row and taking no space", async (_who, client) => {
+    const id = randomUUID();
+    const png = `${a.id}/${id}.png`;
+    const store = (path: string) => once502(() => client().storage.from("items").upload(path, bytes(4000), { contentType: SEALED_LABEL }));
+    expect((await store(png)).error).toBeNull();
+    const start = await used(a);
+    for (const other of [`${a.id}/${id}.jpg`, `${a.id}/${id}.webp`]) {
+      const refused = await store(other);
+      expect(statusOf(refused.error), JSON.stringify(refused.error)).toBe("409");
+      expect(await rowExists(other)).toBe(false);
+    }
+    // The same name again is storage's own 409, as before USE-217.
+    expect(statusOf((await store(png)).error)).toBe("409");
+    expect(await namesFor(a, id)).toEqual([png]);
+    expect(await used(a)).toBe(start);
+    // Positive case: a new id takes its file, as any type.
+    expect((await store(`${a.id}/${randomUUID()}.jpg`)).error).toBeNull();
+  });
+
+  it("reads only the uploader's own folder: A's file of an id never refuses B's, and B's own second name is refused", async () => {
+    const id = randomUUID();
+    expect((await directUpload(a, 100, `${a.id}/${id}.png`)).error).toBeNull();
+    expect((await directUpload(b, 100, `${b.id}/${id}.jpg`)).error).toBeNull();
+    expect(statusOf((await directUpload(b, 100, `${b.id}/${id}.webp`)).error)).toBe("409");
+    expect(await namesFor(a, id)).toEqual([`${a.id}/${id}.png`]);
+    expect(await namesFor(b, id)).toEqual([`${b.id}/${id}.jpg`]);
+  });
+
+  it("still lets the clean copy replace a file at the limit, at +0 and +1 byte, while another name of its id is stored, and refuses a third name", async () => {
+    const id = randomUUID();
+    const path = `${a.id}/${id}.png`;
+    expect((await directUpload(a, 4000, path)).error).toBeNull();
+    // A second name for the id, as one stored before USE-217 can have: a row
+    // that records no size, which the trigger lets in without its checks.
+    await sql`insert into storage.objects (bucket_id, name) values ('items', ${`${a.id}/${id}.jpg`})`;
+    ballast.push(`${a.id}/${id}.jpg`);
+    await standAt(a, max);
+    const replace = (size: number) => once502(() => admin.storage.from("items").update(path, bytes(size), { contentType: SEALED_LABEL })).then((result) => result.error);
+    expect(await replace(4000)).toBeNull();
+    expect(await replace(4001)).toBeNull();
+    expect(await used(a)).toBe(max + 1);
+    const third = await once502(() => admin.storage.from("items").upload(`${a.id}/${id}.webp`, bytes(10), { contentType: SEALED_LABEL }));
+    expect(statusOf(third.error)).toBe("409");
+    expect(await rowExists(`${a.id}/${id}.webp`)).toBe(false);
+  });
+
+  it("lets a file move to another name of its own id, and refuses a move onto an id that has a file", async () => {
+    const [id, other] = [randomUUID(), randomUUID()];
+    expect((await directUpload(a, 100, `${a.id}/${id}.png`)).error).toBeNull();
+    expect((await directUpload(a, 100, `${a.id}/${other}.png`)).error).toBeNull();
+    // Storage's own move, with the service key: the app never moves a file.
+    const move = (from: string, to: string) => once502(() => admin.storage.from("items").move(from, to)).then((result) => result.error);
+    expect(await move(`${a.id}/${id}.png`, `${a.id}/${id}.jpg`)).toBeNull();
+    expect(await namesFor(a, id)).toEqual([`${a.id}/${id}.jpg`]);
+    expect(statusOf(await move(`${a.id}/${id}.jpg`, `${a.id}/${other}.webp`))).toBe("409");
+    expect(await namesFor(a, id)).toEqual([`${a.id}/${id}.jpg`]);
+    expect(await namesFor(a, other)).toEqual([`${a.id}/${other}.png`]);
+  });
+
+  it.each(["session", "token"] as const)(
+    "by %s, with room for one copy: uploads of one id as JPEG, PNG and WebP at once store one, the rest are told upload_exists, never storage_full, and the space counts one copy",
+    async (by) => {
+      const images = mixedImages(6, 4096);
+      await standAt(a, max - (4096 + SEALED_OVERHEAD));
+      const id = randomUUID();
+      const held = holdUploads(captureDeps, images.length);
+      const replies = await Promise.all(images.map((image) => run(by, () => held.handle(requestFor(by, id, image), handleUpload))));
+      await expectOneStored(a.id, id, images, replies);
+      expect(await used(a)).toBe(max);
+      const mine = await a.client.rpc("my_limits");
+      expect(Number(mine.data[0].files_bytes)).toBe(max);
+      const space = await admin.rpc("capture_token_space", { p_token_hash: sha256(token) });
+      expect(Number(space.data[0].files_bytes)).toBe(max);
+    },
+  );
+
+  it.each([
+    { by: "session", gap: "look", step: "look for the file" },
+    { by: "session", gap: "space", step: "read of the space" },
+    { by: "token", gap: "look", step: "look for the file" },
+    { by: "token", gap: "space", step: "read of the space" },
+  ] as const)("by $by: a repeat as another type, held after its $step until the first is stored, gets 409 upload_exists, never storage_full", async ({ by, gap }) => {
+    // The first as a JPEG, the repeat as a PNG. Room for one copy, and half of another.
+    const images = mixedImages(2, 4096);
+    const copy = 4096 + SEALED_OVERHEAD;
+    await standAt(a, max - copy - Math.floor(copy / 2));
+    const id = randomUUID();
+    const order = repeatWhileStoring(captureDeps, gap);
+    const replies = await Promise.all([
+      run(by, () => order.first(requestFor(by, id, images[0]), handleUpload)),
+      run(by, () => order.second(requestFor(by, id, images[1]), handleUpload)),
+    ]);
+    order.expectOrderKept();
+    expect(replies.map((reply) => reply.status)).toEqual([201, 409]);
+    await expectOneStored(a.id, id, images, replies);
+    expect(await used(a)).toBe(max - Math.floor(copy / 2));
+  });
+
+  it("keeps file_limit_check a function with its owner's rights and an empty search path, which no API role can call", async () => {
+    const [check] = await sql`
+      select p.prosecdef as definer, p.proconfig as config,
+             has_function_privilege('anon', p.oid, 'execute') as anon,
+             has_function_privilege('authenticated', p.oid, 'execute') as authenticated,
+             has_function_privilege('service_role', p.oid, 'execute') as service_role
+        from pg_proc p where p.oid = 'private.file_limit_check()'::regprocedure`;
+    expect({ ...check }).toEqual({ definer: true, config: ['search_path=""'], anon: false, authenticated: false, service_role: false });
   });
 });
 
