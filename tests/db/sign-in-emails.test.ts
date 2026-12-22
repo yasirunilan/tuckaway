@@ -46,7 +46,7 @@ const offHostBotCheck = (token: string | undefined, hostname: string) =>
 
 const VERSION = "2026-12-01";
 const OPEN: SignUpSettings = { open: true, termsUrl: "https://example.com/terms", privacyUrl: "https://example.com/privacy", termsVersion: VERSION };
-const SAME_ORIGIN = new Headers({ origin: "http://app.example.test", host: "app.example.test", "sec-fetch-site": "same-origin" });
+const SAME_ORIGIN = new Headers({ origin: "http://app.example.test", host: "app.example.test", "x-forwarded-proto": "http", "sec-fetch-site": "same-origin" });
 
 const made: string[] = [];
 let share: EmailShare;
@@ -114,6 +114,36 @@ async function insertRows(n: number, at: string, newAccount = true) {
      select gen_random_uuid(), ${at}, 'code', $1 from generate_series(1, $2)`,
     [newAccount, n],
   );
+}
+
+/**
+ * Planner settings that leave Postgres one way to plan a removal of old rows
+ * chosen by `ctid in (select ... limit n for update skip locked)`: a nested
+ * loop that chooses the rows again for each row of the table, keeping
+ * nothing between, and each time skips the rows already removed, so the
+ * limit reaches further and every old row goes. Postgres chose that plan by
+ * itself in full test runs, when the table was small and its last vacuum had
+ * seen one row, and kept it for the session (USE-203). These make every
+ * plan that keeps to the limit cost more, so the limits are tested under
+ * the plan that broke them, every time.
+ */
+const NESTED_LOOP = {
+  enable_hashjoin: "off",
+  enable_mergejoin: "off",
+  enable_material: "off",
+  enable_tidscan: "off",
+  enable_hashagg: "off",
+  enable_sort: "off",
+};
+
+/** Runs `work` in a new session with NESTED_LOOP, so every plan it uses is made there. */
+async function inNestedLoopSession(work: (db: postgres.Sql) => Promise<unknown>) {
+  const db = postgres(local.dbUrl, { max: 1, onnotice: () => {}, connection: NESTED_LOOP });
+  try {
+    await work(db);
+  } finally {
+    await db.end();
+  }
 }
 
 const MONTH_START = "date_trunc('month', now() at time zone 'utc') at time zone 'utc'";
@@ -480,6 +510,16 @@ describe("keeping 40 days", () => {
       await holder;
     }
   });
+
+  it("removes at most 100 with each email, also when the plan chooses its rows again for each row", async () => {
+    await insertRows(101, "now() - interval '41 days'");
+    const { id } = await tester("prune-nested-loop");
+    // The sign-in service's own write when it sends a code, which fires the count.
+    await inNestedLoopSession((db) => db`update auth.users set recovery_sent_at = now() where id = ${id}`);
+    expect(await rowsOf(id)).toEqual([{ kind: "code", new_account: true }]);
+    const [row] = await sql`select count(*)::int as n from private.sign_in_emails where sent_at < now() - interval '40 days'`;
+    expect(row.n).toBe(1);
+  });
 });
 
 // USE-99: the policy says a record goes 40 days after its email, so every
@@ -514,6 +554,14 @@ describe("keeping 40 days, on every scheduled run", () => {
     expect(await ages()).toEqual({ old: 1, kept: 1 });
     await scheduledRun();
     expect(await ages()).toEqual({ old: 0, kept: 1 });
+  });
+
+  it("removes at most 1,000 a run, also when the plan chooses its rows again for each row", async () => {
+    await insertRows(1_001, "now() - interval '41 days'");
+    await insertRows(1, "now() - interval '39 days'");
+    // Called directly, not through the queue: only a session of its own can be given NESTED_LOOP.
+    await inNestedLoopSession((db) => db`select * from public.check_capacity(80, ${HUGE}::bigint, ${HUGE}::bigint, ${HUGE}::bigint, 25)`);
+    expect(await ages()).toEqual({ old: 1, kept: 1 });
   });
 
   it("skips an old row another transaction holds, and never waits for it", async () => {
@@ -647,5 +695,65 @@ describe("who can reach the count", () => {
       const [everyone] = await sql`select exists (select 1 from aclexplode((select coalesce(proacl, acldefault('f', proowner)) from pg_proc where oid = ${fn}::regprocedure)) acl where acl.grantee = 0) as public`;
       expect(everyone.public, fn).toBe(false);
     }
+  });
+});
+
+// USE-203 replaced both functions that remove old records, to change one
+// statement in each. Everything else about them is pinned here as the
+// migrations before it made them (20261216170000_capacity.sql and
+// 20261216180000_sign_in_emails.sql), so a copy that drifts fails: its
+// arguments and answer, whose rights it runs with, its search path, its
+// owner, who may run it, and the trigger that fires the count.
+describe("the two functions that remove old records, as before USE-203", () => {
+  const about = async (fn: string) => {
+    const [row] = await sql`
+      select pg_get_function_identity_arguments(p.oid) as args, pg_get_function_result(p.oid) as result,
+             p.prosecdef as definer, p.proconfig as config, pg_get_userbyid(p.proowner) as owner,
+             array(select a::text from unnest(p.proacl) a order by 1) as acl, l.lanname as language, p.provolatile as volatility,
+             (select count(*)::int from pg_proc o where o.proname = p.proname and o.pronamespace = p.pronamespace) as named
+        from pg_proc p join pg_language l on l.oid = p.prolang
+       where p.oid = ${fn}::regprocedure`;
+    return { ...row };
+  };
+
+  it("keeps check_capacity's arguments, answer, owner's rights, empty search path, owner and one grant, to the service role", async () => {
+    expect(await about("public.check_capacity(integer, bigint, bigint, bigint, integer)")).toEqual({
+      args: "p_share integer, p_db_limit bigint, p_storage_limit bigint, p_egress_limit bigint, p_other_percent integer",
+      result: "TABLE(db_percent integer, storage_percent integer, egress_percent integer, closed boolean)",
+      definer: true,
+      config: ['search_path=""'],
+      owner: "postgres",
+      acl: ["postgres=X/postgres", "service_role=X/postgres"],
+      language: "plpgsql",
+      volatility: "v",
+      named: 1,
+    });
+  });
+
+  it("keeps count_sign_in_email's owner's rights, empty search path and owner, with no grant, fired by the same trigger", async () => {
+    expect(await about("private.count_sign_in_email()")).toEqual({
+      args: "",
+      result: "trigger",
+      definer: true,
+      config: ['search_path=""'],
+      owner: "postgres",
+      acl: ["postgres=X/postgres"],
+      language: "plpgsql",
+      volatility: "v",
+      named: 1,
+    });
+    const triggers = await sql`select t.tgenabled as enabled, pg_get_triggerdef(t.oid) as def from pg_trigger t
+                                where t.tgfoid = 'private.count_sign_in_email()'::regprocedure`;
+    expect(triggers.map((row) => ({ ...row }))).toEqual([
+      {
+        enabled: "O",
+        def:
+          "CREATE TRIGGER count_sign_in_email AFTER UPDATE OF recovery_sent_at, email_change_sent_at, reauthentication_sent_at ON auth.users FOR EACH ROW" +
+          " WHEN ((((new.recovery_sent_at IS NOT NULL) AND (new.recovery_sent_at IS DISTINCT FROM old.recovery_sent_at))" +
+          " OR ((new.email_change_sent_at IS NOT NULL) AND (new.email_change_sent_at IS DISTINCT FROM old.email_change_sent_at))" +
+          " OR ((new.reauthentication_sent_at IS NOT NULL) AND (new.reauthentication_sent_at IS DISTINCT FROM old.reauthentication_sent_at))))" +
+          " EXECUTE FUNCTION private.count_sign_in_email()",
+      },
+    ]);
   });
 });

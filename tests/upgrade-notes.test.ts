@@ -285,6 +285,60 @@ describe("the README's upgrade note for USE-99", () => {
   });
 });
 
+// USE-203's migration changes nothing the app calls either, so it is merged
+// first and pushed from main, as USE-99's is: never from a branch. USE-237's
+// sorts just after it, and neither needs the other first: until both notes
+// are done, a push from main lists the two together, and both notes say that
+// both can go, as USE-168's and USE-174's do.
+const SIGN_IN_EMAILS_BOUNDED = "20261221200000_sign_in_emails_bounded.sql";
+const FORGETS_LAST = "20261222140000_delete_account_forgets_last.sql";
+
+describe("the README's upgrade note for USE-203", () => {
+  const heading = "### USE-203: old sign-in email records go at most 1,000 a run and 100 with each email, whatever plan the database picks";
+  const migration = SIGN_IN_EMAILS_BOUNDED;
+  const note = section(heading);
+  const text = note.join("\n");
+
+  it("names its own migration, and USE-237's, the next, which this checkout holds too", () => {
+    const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])];
+    expect(named).toEqual([migration, FORGETS_LAST]);
+    expect(nextToEachOther(migration, FORGETS_LAST)).toEqual([migration, FORGETS_LAST]);
+  });
+
+  it("says USE-237's migration may be listed after its own, that both can go in one push, and to answer no to any other", () => {
+    expect(text).toContain(
+      `lists the migrations to apply: \`${migration}\`, with USE-237's \`${FORGETS_LAST}\` after it if USE-237's note above isn't done yet. Both can go in this one push. Then answer yes, and if USE-237's was in the list, do step 3 of its note too.`,
+    );
+    expect(text).not.toContain("should list exactly one migration");
+    expect(text).toContain("If it lists any other migration, answer no and tell the team.");
+  });
+
+  it("merges first, then pushes once from an up-to-date main, never from a branch", () => {
+    expect(text).toContain("**Merge first, then push from `main`.**");
+    const lines = shellBlocks(note).flat();
+    expect(lines).toEqual(["git fetch origin && git switch main && git pull --ff-only && pnpm install", "pnpm exec supabase db push --remote"]);
+    expect(text).not.toMatch(/origin\/use-\d+/);
+  });
+
+  it("tells the owner to run nothing the CLI suggests when the checkout lacks a migration the hosted project has", () => {
+    expect(text).toContain("Remote migration versions not found in local migrations directory");
+    expect(text).toContain("run none of the commands it suggests");
+    expect(text).toContain("supabase migration repair");
+    expect(text).toContain("never add `--include-all`");
+  });
+
+  it("checks for the marker the migration puts in both functions it replaces", () => {
+    const sql = readFileSync(path.join(root, "supabase", "migrations", migration), "utf8");
+    const bodies = sql.split("as $$").slice(1).map((rest) => rest.slice(0, rest.indexOf("$$;")));
+    expect(bodies).toHaveLength(2);
+    for (const body of bodies) expect(body).toContain("USE-203");
+    expect(sql).toContain("create or replace function public.check_capacity(");
+    expect(sql).toContain("create or replace function private.count_sign_in_email()");
+    expect(text).toContain("prosrc like '%USE-203%'");
+    expect(text).toContain("gives `2`.");
+  });
+});
+
 // USE-168's and USE-174's migrations sort next to each other, and neither
 // needs the other first. Until both notes are done, a push from main lists
 // the two together, and whichever note the owner reads first, the oldest
@@ -497,25 +551,27 @@ describe("the README's upgrade note for USE-47", () => {
 
 // USE-237's migration changes nothing the app calls either, so it is merged
 // first and pushed from main, as USE-168's is: never from a branch. It sorts
-// just after USE-207's, whose note pushes it before that change merges, so a
-// push from main lists this one alone. A migration sorted between the two
-// would be listed too: the test fails then. The check names USE-168's marker
-// as well as its own, since the function keeps both.
+// just after USE-203's (see USE-203's note above): until both notes are done,
+// a push from main lists the two together. A migration sorted between the
+// two would be listed too: the test fails then. The check names USE-168's
+// marker as well as its own, since the function keeps both.
 describe("the README's upgrade note for USE-237", () => {
   const heading = "### USE-237: an account's deletion clears the sign-in log after the account, not before";
-  const migration = "20261222140000_delete_account_forgets_last.sql";
-  const before = "20261220130000_read_failure.sql";
+  const migration = FORGETS_LAST;
+  const before = SIGN_IN_EMAILS_BOUNDED;
   const note = section(heading);
   const text = note.join("\n");
 
-  it("names only its own migration, which this checkout holds just after USE-207's", () => {
+  it("names its own migration, and USE-203's, the one before, which this checkout holds just before it", () => {
     const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])];
-    expect(named).toEqual([migration]);
+    expect(named).toEqual([migration, before]);
     expect(nextToEachOther(before, migration)).toEqual([before, migration]);
   });
 
-  it("says the push lists its own migration, and to answer no to any other", () => {
-    expect(text).toContain(`lists the migrations to apply: \`${migration}\`. Then answer yes.`);
+  it("says USE-203's migration may be listed before its own, that both can go in one push, and to answer no to any other", () => {
+    expect(text).toContain(
+      `lists the migrations to apply: \`${migration}\`, with USE-203's \`${before}\` before it if USE-203's note below isn't done yet. Both can go in this one push. Then answer yes, and if USE-203's was in the list, do step 3 of its note too.`,
+    );
     expect(text).toContain("If it lists any other migration, answer no.");
   });
 
