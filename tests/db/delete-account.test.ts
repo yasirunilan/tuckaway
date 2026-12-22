@@ -8,7 +8,7 @@ import { createWorkerLogger } from "@/lib/worker/log";
 import { runOrphanLane } from "@/lib/worker/orphans";
 import { createQueue } from "@/lib/worker/queue";
 
-import { admin, anon, createAccount, createUserWithData, deleteAccount, parkQueuedJobs, signInWithCode, type TestUser } from "./helpers";
+import { admin, anon, blockedBy, createAccount, createUserWithData, deleteAccount, parkQueuedJobs, signInWithCode, type TestUser } from "./helpers";
 import { completeArgs, completeIn, SEALED_SHAPE, tokenSaveArgs } from "./queue-helpers";
 import { totp } from "./totp";
 
@@ -906,23 +906,6 @@ async function startDeletion(id: string, control?: Control) {
 }
 
 /**
- * Wait until `waiter` waits for a lock `holder` holds, asking every 25 ms on
- * `third`. The 15 s only bounds the wait: nothing depends on how long it takes.
- */
-async function blockedBy(waiter: number, holder: number, ended: Promise<string>) {
-  let end: string | undefined;
-  void ended.then((value) => (end = value));
-  const deadline = Date.now() + 15_000;
-  for (;;) {
-    const [row] = await third`select ${holder}::int = any(pg_blocking_pids(${waiter}::int)) as blocked`;
-    if (row.blocked) return;
-    if (end !== undefined) throw new Error(`the deletion ended without waiting for the open call: ${end}`);
-    if (Date.now() > deadline) throw new Error("the deletion never waited for the open call");
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-}
-
-/**
  * The held call's first write on `other`; a deletion on `sql`, once it waits
  * for that call; then the call's second write and commit. Resolves with the
  * call's answer and the deletion's, each an error code when it failed.
@@ -932,7 +915,7 @@ async function heldThroughDeletion(call: CountsCall, r: Counted, control?: Contr
   try {
     expect(held.first).toMatch(/^(allowed:true|wait:0)$/);
     const deleting = await startDeletion(r.id, control);
-    await blockedBy(deleting.pid, held.pid, deleting.answer);
+    await blockedBy(third, deleting.pid, held.pid, deleting.answer, { what: "the deletion" });
     return await Promise.all([held.finish(), deleting.answer]);
   } finally {
     // Ends the held call when a step above failed too, so that the next case finds `other` free.
@@ -1353,7 +1336,7 @@ describe("the sign-in log and Google sign-ins in progress, cleared after the acc
     try {
       expect(service.first).toBe(steps.held);
       const deleting = await startDeletion(a.id, control);
-      await blockedBy(deleting.pid, service.pid, deleting.answer);
+      await blockedBy(third, deleting.pid, service.pid, deleting.answer, { what: "the deletion" });
       return await Promise.all([service.finish(), deleting.answer]);
     } finally {
       // Ends the held steps when a step above failed too, so that the next case finds `other` free.
@@ -1387,7 +1370,7 @@ describe("the sign-in log and Google sign-ins in progress, cleared after the acc
           const signingIn = answered(device().auth.verifyOtp({ email: a.email, token: code, type: "email" }));
           const service = await serviceBlockedBy(lock.pid, signingIn);
           const deleting = await startDeletion(a.id, control);
-          await blockedBy(deleting.pid, service, deleting.answer);
+          await blockedBy(third, deleting.pid, service, deleting.answer, { what: "the deletion" });
           expect(await lock.finish()).toBe("committed");
           return await Promise.all([signingIn, deleting.answer]);
         } finally {

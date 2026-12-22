@@ -7,7 +7,9 @@ import { parseEnv } from "node:util";
 // the build for the key's value, so it runs only on a build made with a
 // made-up key, and never shows a key it finds (USE-153): an env file in a
 // checkout could hold the owner's real one, and a failed assertion prints
-// what it compared.
+// what it compared. Every env file is read (USE-160): one that sets anything
+// but a made-up key stops the test, even after the file the build took its
+// key from.
 
 /** A key one of the env files sets: which file, and the value as written there. */
 export type FoundKey = { file: string; value: string };
@@ -27,27 +29,33 @@ const ID = /^(k[0-9]{1,3})\./;
 
 export const NO_KEY = "Build with a made-up content key: `pnpm content-key:new --made-up --out .env.local`, then `pnpm build`";
 
-/** The first env file under `cwd` that sets CONTENT_KEY, and its value; nothing when none does. */
-export function findBuildKey(cwd: string = process.cwd()): FoundKey | undefined {
-  for (const file of ENV_FILES) {
+/** Every env file under `cwd` that sets CONTENT_KEY, with its value, in the order Next.js reads them. */
+export function findBuildKeys(cwd: string = process.cwd()): FoundKey[] {
+  return ENV_FILES.flatMap((file) => {
     const at = path.join(cwd, file);
     const value = existsSync(at) ? parseEnv(readFileSync(at, "utf8")).CONTENT_KEY : undefined;
-    if (value !== undefined) return { file, value };
-  }
-  return undefined;
+    return value === undefined ? [] : [{ file, value }];
+  });
 }
 
-/** A made-up key to search for, or a message that names the file and, at most, the key's id. */
-export function describeBuildKey(found: FoundKey | undefined): BuildKey {
-  if (!found) return { ok: false, message: NO_KEY };
-  const value = found.value.trim();
-  if (MADE_UP.test(value)) return { ok: true, key: value };
-  const id = ID.exec(value)?.[1];
-  return {
-    ok: false,
-    message:
-      `${found.file} sets CONTENT_KEY, and it is not a made-up key (${id ? `id ${id}` : "not in the key's form"}). ` +
-      "This test runs only on a build made with a made-up key, and never shows the key. " +
-      "Move that key out of the repository's env files, then run pnpm content-key:new --made-up --out .env.local and pnpm build.",
-  };
+/**
+ * The made-up key to search for, the first file's, which the build read. Any
+ * file that sets anything else gives a message instead, naming the file and,
+ * at most, the key's id.
+ */
+export function describeBuildKey(found: FoundKey[]): BuildKey {
+  if (found.length === 0) return { ok: false, message: NO_KEY };
+  for (const { file, value } of found) {
+    const text = value.trim();
+    if (MADE_UP.test(text)) continue;
+    const id = ID.exec(text)?.[1];
+    return {
+      ok: false,
+      message:
+        `${file} sets CONTENT_KEY, and it is not a made-up key (${id ? `id ${id}` : "not in the key's form"}). ` +
+        "This test runs only on a build made with a made-up key, and never shows the key. " +
+        "Move that key out of the repository's env files, then run pnpm content-key:new --made-up --out .env.local and pnpm build.",
+    };
+  }
+  return { ok: true, key: found[0].value.trim() };
 }

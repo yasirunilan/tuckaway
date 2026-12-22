@@ -1,11 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { createCipheriv, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
+import { pairUnder } from "../tests/content-key-env";
 import { checkouts, fillIn, insideRepository, keyMatchesCheck, main, makeContentKey, paperBlocks } from "./content-key.mjs";
 
 // The owner's tool that makes the content main key (USE-134). Every key here
@@ -141,8 +141,11 @@ describe("pnpm content-key:new", () => {
   // there: in CI that is this one alone, on an agent's computer also the
   // main checkout and the other worktrees. Each path is a folder that is
   // there, so nothing can be written even with the check gone: the test then
-  // fails on the message alone.
-  it("refuses the real repository and each of its checkouts, which it finds from where it is", () => {
+  // fails on the message alone. Each refusal asks git for the checkouts
+  // again, so the test takes longer the more there are: about 2 s for 87 on
+  // an agent's computer, and more while the far-zone copies of this file
+  // (USE-231) run beside it. Hence 30 s, not the default 5.
+  it("refuses the real repository and each of its checkouts, which it finds from where it is", { timeout: 30_000 }, () => {
     const targets = [repository, path.join(repository, "scripts"), ...checkouts().filter((checkout) => existsSync(checkout))];
     for (const file of targets) expect(run(["new", "--out", file]), file).toBe(1);
     expect(errors).toHaveLength(targets.length);
@@ -305,6 +308,32 @@ describe("pnpm content-key:new, in a repository with other checkouts", () => {
     expect(out).toEqual([]);
   });
 
+  // USE-160: a .git that cannot be looked for is not the same as none. Taking
+  // the folder as the only checkout then would let a key into the others.
+  it("refuses everything, with the same message and nothing written, when it cannot look for .git", ({ skip }) => {
+    skip(process.getuid?.() === 0, "root can look into any folder, so the refusal cannot be shown this way");
+    const blocked = path.join(folder, "blocked");
+    mkdirSync(blocked);
+    // Its owner may not look inside it: .git gives EACCES, not ENOENT.
+    chmodSync(blocked, 0o600);
+    try {
+      const target = path.join(folder, "content-key.txt");
+      expect(run(["new", "--out", target], { root: blocked })).toBe(1);
+      expect(run(["new", "--made-up", "--out", path.join(folder, "made-up.env")], { root: blocked })).toBe(1);
+      expect(errors).toEqual(Array(2).fill("git could not list this repository's checkouts, so nothing was written. Run this where `git worktree list` works."));
+      expect(existsSync(target)).toBe(false);
+      expect(existsSync(path.join(folder, "made-up.env"))).toBe(false);
+      expect(out).toEqual([]);
+    } finally {
+      chmodSync(blocked, 0o700);
+    }
+  });
+
+  it("refuses on any other failure to look for .git, whoever runs it", () => {
+    // A folder name longer than any disk allows gives ENAMETOOLONG.
+    expect(() => checkouts(path.join(folder, "x".repeat(300)))).toThrow("git could not list this repository's checkouts, so nothing was written.");
+  });
+
   it("takes a folder with no .git as the only checkout", () => {
     expect(checkouts(fakeRepository)).toEqual([fakeRepository]);
     expect(run(["new", "--out", path.join(fakeRepository, "content-key.txt")], { root: fakeRepository })).toBe(1);
@@ -366,20 +395,6 @@ describe("pnpm content-key:new --made-up", () => {
   });
 });
 
-/**
- * A key and its check value under any id, sealed here from the documented
- * format: the script refuses to make one whose id is in another form.
- */
-function pairUnder(id: string) {
-  const bytes = randomBytes(32);
-  const nonce = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", bytes, nonce, { authTagLength: 16 });
-  cipher.setAAD(Buffer.from(`tuckaway:1:content-key-check:${id}`, "utf8"));
-  const body = Buffer.concat([cipher.update("tuckaway content key check 1", "utf8"), cipher.final()]);
-  const sealed = Buffer.concat([Buffer.of(1), nonce, cipher.getAuthTag(), body]);
-  return { key: `${id}.${bytes.toString("base64url")}`, check: `${id}.${sealed.toString("base64url")}` };
-}
-
 describe("pnpm content-key:check", () => {
   const made = makeContentKey("k1");
 
@@ -405,7 +420,7 @@ describe("pnpm content-key:check", () => {
     expect(errors).toEqual([]);
   });
 
-  it("matches a pair sealed by this file's own helper, so the refusals below that use it are about the id", () => {
+  it("matches a pair sealed by the tests' own helper, so the refusals below that use it are about the id", () => {
     const pair = pairUnder("k1");
     expect(keyMatchesCheck(pair.key, pair.check)).toBe(true);
   });
@@ -524,16 +539,20 @@ describe("the README's upgrade notes for the content key, followed from main", (
 
   const keyAndPush = (runs: Run[]) => runs.filter(({ script, command }) => script === "content-key:new" || command.startsWith("pnpm exec supabase db push"));
 
-  it("names no deleted branch, and never says that main lacks the script that makes the key", () => {
+  // Every other branch: tests/upgrade-notes.test.ts (USE-160).
+  it("names USE-134's deleted branch nowhere, and never says that main lacks the script that makes the key", () => {
     expect(readme.filter((line) => line.includes("use-134-content-keys"))).toEqual([]);
     expect(readme.filter((line) => /\bmain`? (has no|lacks|does not have|doesn't have)\b[^.]*content-key:new/.test(line))).toEqual([]);
   });
 
-  it.each(Object.entries(NOTES))("runs, for %s, only scripts that main's package.json has, and never switches branch", (_note, heading) => {
+  // Applied, each note pushes from main as tests/upgrade-notes.test.ts holds it
+  // to (USE-160): onto origin/main for the push, then back to main, and to no
+  // other branch.
+  it.each(Object.entries(NOTES))("runs, for %s, only scripts that main's package.json has, and switches only to main and back", (_note, heading) => {
     const followed = follow(heading);
     expect(followed.runs.length).toBeGreaterThan(0);
     expect(followed.runs.filter(({ script }) => script !== null && !scripts.includes(script))).toEqual([]);
-    expect(followed.switches).toEqual([]);
+    expect(followed.switches).toEqual(["step 2: git switch --detach origin/main", "step 2: git switch main"]);
   });
 
   it("makes the key once and pushes the migration once, for USE-134", () => {

@@ -49,7 +49,10 @@ describe("CPU time", () => {
       busy(10_000);
     });
     expect(runs).toBeGreaterThan(1);
-    expect(runs * ms).toBeGreaterThanOrEqual(trustedMs());
+    // Divided, not multiplied back: the share times the runs can come out a
+    // rounding short of the time they filled (49.99999999999999 for 50), and
+    // dividing both by the same number keeps their order exactly.
+    expect(ms).toBeGreaterThanOrEqual(trustedMs() / runs);
   });
 
   it("gives up on work that waits, which it cannot time", () => {
