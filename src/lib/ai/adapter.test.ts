@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { utf8Length } from "@/lib/text";
 
-import { createAiAdapter, createEmbedder, createEmbedderFromConfig, MAX_EMBED_BYTES, MAX_ITEM_BYTES } from "./adapter";
+import { createAiAdapter, createEmbedder, createEmbedderFromConfig, MAX_EMBED_BYTES, MAX_ITEM_BYTES, type BilledTokens } from "./adapter";
 import { AiCallError } from "./errors";
 import { CLOSING, INSTRUCTIONS, OPENING } from "./item-message";
 
@@ -219,17 +219,84 @@ describe("the type of a note", () => {
   });
 });
 
-// Threat 132, as it is today: a provider's own safety system declines the
-// request (Anthropic's stop reason `refusal`, which the AI SDK reports as
-// `content-filter`). It is treated like any other unusable reply.
+// Threat 132: a provider's own safety system declines the request
+// (Anthropic's stop reason `refusal`, which the AI SDK reports as
+// `content-filter`). The same request would usually be declined again, so
+// none is sent after it (USE-257): the call ends as after two unusable
+// replies, and the caller falls back. Only a reply that holds nothing usable
+// is a decline.
 describe("a reply the provider's safety system declined", () => {
-  it("is asked for once more, then reported invalid, with both requests counted", async () => {
-    const model = new MockLanguageModelV4({
-      doGenerate: async () => ({ content: [], finishReason: { unified: "content-filter" as const, raw: "refusal" }, usage, warnings: [] }),
-    });
+  type Answer = Awaited<ReturnType<MockLanguageModelV4["doGenerate"]>>;
+  const withFinish = (answer: Answer, unified: Answer["finishReason"]["unified"], raw?: string): Answer => ({ ...answer, finishReason: { unified, raw } });
+  /** No text, as a classifier's block usually comes, or a few words that are not JSON. */
+  const declined = (text = ""): Answer => withFinish({ ...reply(text), content: text ? [{ type: "text", text }] : [] }, "content-filter", "refusal");
+  const cut = withFinish({ ...reply(""), content: [] }, "length", "max_tokens");
+  const usable = reply(JSON.stringify(good));
+  const note = { kind: "text", source: "note", text: "x" } as const;
+  const once = { status: "invalid", model: "fake/describe", inputTokens: 120, outputTokens: 40 };
+  const twice = { status: "invalid", model: "fake/describe", inputTokens: 240, outputTokens: 80 };
+
+  /** Each request is answered with the next answer, and the last one after that. */
+  function answering(...answers: Answer[]) {
+    let call = 0;
+    const model = new MockLanguageModelV4({ doGenerate: async () => answers[Math.min(call++, answers.length - 1)] });
+    const billed: BilledTokens[] = [];
     const adapter = createAiAdapter({ describe: { model, id: "fake/describe" }, embed: null });
-    expect(await adapter.describe({ kind: "text", source: "note", text: "x" })).toEqual({ status: "invalid", model: "fake/describe", inputTokens: 240, outputTokens: 80 });
+    return { model, adapter, billed, onUsage: (tokens: BilledTokens) => billed.push(tokens) };
+  }
+
+  it("ends the call when it holds no text: one request, reported invalid, and that request counted once", async () => {
+    // A usable reply waits behind it: only a second request could get it.
+    const { adapter, model, billed, onUsage } = answering(declined(), usable);
+    expect(await adapter.describe(note, { onUsage })).toEqual(once);
+    expect(model.doGenerateCalls).toHaveLength(1);
+    expect(billed).toEqual([{ inputTokens: 120, outputTokens: 40, embeddingTokens: 0 }]);
+
+    const image = answering(declined(), usable);
+    expect(await image.adapter.describe({ kind: "image", data: new Uint8Array([1, 2, 3]), mediaType: "image/png" })).toEqual(once);
+    expect(image.model.doGenerateCalls).toHaveLength(1);
+  });
+
+  it.each([
+    ["a few words that are not JSON", "I can't help with that."],
+    ["JSON that does not match the schema", JSON.stringify({ title: "only a title" })],
+    ["a whole reply whose title shows nothing", JSON.stringify({ ...good, title: "\u200b" })],
+  ])("ends the call when it holds %s: one request, reported invalid, and that request counted once", async (_name, text) => {
+    const { adapter, model, billed, onUsage } = answering(declined(text), usable);
+    expect(await adapter.describe(note, { onUsage })).toEqual(once);
+    expect(model.doGenerateCalls).toHaveLength(1);
+    expect(billed).toEqual([{ inputTokens: 120, outputTokens: 40, embeddingTokens: 0 }]);
+  });
+
+  it("ends the call when it answers the short request after a cut reply: two requests, both counted", async () => {
+    const { adapter, model, billed, onUsage } = answering(cut, declined(), usable);
+    expect(await adapter.describe(note, { onUsage })).toEqual(twice);
     expect(model.doGenerateCalls).toHaveLength(2);
+    // The second request was the short one.
+    expect(JSON.stringify(model.doGenerateCalls[0].responseFormat)).toContain("extractedText");
+    expect(JSON.stringify(model.doGenerateCalls[1].responseFormat)).not.toContain("extractedText");
+    expect(billed).toHaveLength(2);
+  });
+
+  it("ends the call when it answers the request after a malformed reply: two requests, both counted", async () => {
+    const { adapter, model, billed, onUsage } = answering(reply("not json"), declined("I can't help with that."), usable);
+    expect(await adapter.describe(note, { onUsage })).toEqual(twice);
+    expect(model.doGenerateCalls).toHaveLength(2);
+    expect(billed).toHaveLength(2);
+  });
+
+  it("is used when it holds a usable description, whatever its finish reason", async () => {
+    const { adapter, model } = answering(withFinish(usable, "content-filter", "refusal"));
+    expect(await adapter.describe(note)).toMatchObject({ status: "ok", cut: false, description: { title: "Pricing page for a note-taking app" }, inputTokens: 120, outputTokens: 40 });
+    expect(model.doGenerateCalls).toHaveLength(1);
+  });
+
+  it.each(["stop", "other"] as const)("is the only unusable reply not asked for again: one that ends with %s is", async (finish) => {
+    for (const unusable of [reply("not json"), { ...reply(""), content: [] }, reply(JSON.stringify({ ...good, title: " " }))]) {
+      const { adapter, model } = answering(withFinish(unusable, finish), usable);
+      expect(await adapter.describe(note)).toMatchObject({ status: "ok", inputTokens: 240, outputTokens: 80 });
+      expect(model.doGenerateCalls).toHaveLength(2);
+    }
   });
 });
 
