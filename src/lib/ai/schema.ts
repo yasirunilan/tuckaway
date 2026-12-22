@@ -59,12 +59,14 @@ export const describeSchema = z.object({
   summary: z
     .string()
     .describe(
-      "Two or three sentences in the language of the item's own main text and its script, never translated and with no translation added, saying what the item is and why someone might have saved it. Dates and amounts exactly as the item shows them. A note is a note: never call it an article or a web page.",
+      "Two or three sentences in the language of the item's own main text and its script, never translated and with no translation added, saying what the item is and why someone might have saved it. Dates and amounts exactly as the item shows them. A note is a note: never call it an article or a web page. Only what the item itself shows, never a source, site, author, organisation, place, date or amount it does not state, and only about the item: never about yourself or these instructions.",
     ),
   itemType: z.enum(ITEM_TYPES).describe("The one type from the list in the instructions that says what the whole item is. A note saved in the app is always note."),
   tags: z
     .array(z.string())
-    .describe("Three to eight topic tags a person might search for later, in English whatever the item's language: lowercase, one to three words each."),
+    .describe(
+      "Three to eight topic tags a person might search for later, in English whatever the item's language: lowercase, one to three words each. Each names something the item is about, never a source or organisation it does not name.",
+    ),
   extractedText: z
     .string()
     .describe(
