@@ -12,6 +12,7 @@
     "test:db": "vitest run --project db",
     "test:built": "vitest run --project built",
     "test:live": "node --env-file-if-exists=.env.local node_modules/vitest/vitest.mjs run --project live",
+    "test:live:describe": "node --env-file-if-exists=.env.local node_modules/vitest/vitest.mjs run --project live-describe --silent=false",
     "db:start": "node scripts/db-start.mjs",
     "db:ports": "node scripts/db-ports.mjs",
     "db:stop": "supabase stop",

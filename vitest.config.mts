@@ -18,9 +18,10 @@ export default defineConfig({
         // scripts/: the rules that decide which CI checks a change runs.
         // android/: the example manifest of the Android app (USE-74).
         // tests/*.test.ts: checks of the test set-up itself that need no
-        // stack. The folders below tests/ are not theirs: tests/db and
-        // tests/built belong to the projects further down, and
-        // tests/stack-runner-check is run only by tests/stack-runner.test.ts.
+        // stack. The folders below tests/ are not theirs: tests/db,
+        // tests/built, tests/live and tests/live-describe belong to the
+        // projects further down, and tests/stack-runner-check is run only by
+        // tests/stack-runner.test.ts.
         // Setting `exclude` replaces vitest's own list, so that list is kept.
         test: {
           name: "unit",
@@ -121,6 +122,23 @@ export default defineConfig({
           fileParallelism: false,
           testTimeout: 30_000,
           hookTimeout: 120_000,
+        },
+      },
+      {
+        resolve: { alias },
+        test: {
+          // The live check of descriptions (`pnpm test:live:describe`,
+          // USE-65): the describe model on a fixed set of made-up items, run
+          // by hand once the owner approves its spend. No other script names
+          // this project. It needs no stack, so it has no global setup and no
+          // stack runner. Its free parts run in the unit project, as
+          // tests/live-describe-*.test.ts.
+          name: "live-describe",
+          include: ["tests/live-describe/**/*.test.ts"],
+          environment: "node",
+          setupFiles: ["tests/next-globals.ts", "tests/content-key-setup.ts"],
+          // 28 calls, one at a time, each with its own deadline of a minute.
+          testTimeout: 900_000,
         },
       },
     ],
