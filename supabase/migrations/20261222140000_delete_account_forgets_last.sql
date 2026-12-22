@@ -245,9 +245,10 @@ revoke all on function private.delete_account_now(uuid) from public, anon, authe
 --
 -- This rests on v2.199.0's order: a service that updated the account before
 -- the old token would bring the cycle back. tests/db/delete-account.test.ts
--- races the real service's renewal against a deletion and counts the
--- database's deadlocks, whichever side Postgres aborts, so a local version
--- with another order fails there.
+-- holds an account's row and sends the real service's renewal for it, which
+-- must be refused at once (R5), so a local version with another order fails
+-- there every run. Its race of renewals against deletions also counts the
+-- database's deadlocks, whichever side Postgres aborts.
 -- ---------------------------------------------------------------------------
 create function private.refresh_takes_account_first()
 returns trigger
