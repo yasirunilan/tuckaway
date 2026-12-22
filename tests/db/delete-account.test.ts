@@ -1656,7 +1656,7 @@ describe("the sign-in log and Google sign-ins in progress, cleared after the acc
 
   // The service's order, checked the same way every run. In v2.199.0 the old
   // token's revoke is the renewal's first lock on the account's row, and the
-  // trigger takes it without waiting. A version that updated the account
+  // trigger asks for it without waiting. A version that updated the account
   // first would wait for the hold instead, and counter tokens, which never
   // take the account's row, would renew at once: either way this fails.
   it("R5. a real renewal while its own account's row is held `for update`: refused at once with a 500, and the same token renews once the hold ends", async () => {
