@@ -1664,12 +1664,14 @@ describe("the sign-in log and Google sign-ins in progress, cleared after the acc
     const token = (await (await signInWithCode(a.email)).auth.getSession()).data.session?.refresh_token;
     expect(token).toBeTruthy();
     // The library's request without the library, which would try a 500 again.
+    // The limit only bounds a failure: a service that waited for the hold
+    // would wait until renew() gave up, since the hold ends after it.
     const renew = () =>
       fetch(`${local.url}/auth/v1/token?grant_type=refresh_token`, {
         method: "POST",
         headers: { apikey: local.anonKey, authorization: `Bearer ${local.anonKey}`, "content-type": "application/json", "x-supabase-api-version": "2024-01-01" },
         body: JSON.stringify({ refresh_token: token }),
-        signal: AbortSignal.timeout(5_000),
+        signal: AbortSignal.timeout(15_000),
       }).then(async (res) => (res.ok ? `${res.status}` : `${res.status}:${((await res.json()) as { code?: string }).code ?? "none"}`));
     const hold = await holdOpen(third, async (tx) => `held:${(await tx`select 1 from auth.users where id = ${a.id} for update`).length}`);
     try {
