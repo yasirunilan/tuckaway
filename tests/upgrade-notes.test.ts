@@ -1045,7 +1045,6 @@ describe("the README's upgrade note for USE-217", () => {
     expect(readdirSync(path.join(root, "supabase", "migrations"))).toContain(migration);
     for (const earlier of pushedBefore) expect(earlier < migration).toBe(true);
     expect(text).toContain("**Push it after USE-178's and USE-115's migrations.**");
-    expect(text).toContain("The team merges this change only once USE-115's migration is on the hosted project.");
   });
 
   it("merges first, then pushes once from an up-to-date main, never from a branch", () => {

@@ -120,8 +120,10 @@ begin
 
   perform pg_catalog.pg_advisory_xact_lock(private.file_limit_lock_key(v_owner));
 
-  -- One file per item id (USE-217, decision 200). Only an original's name,
-  -- the one the app makes and items_files_app_names lets a session store.
+  -- One file per item id (USE-217, decision 200). Only an original's three
+  -- names (.jpg, .png, .webp). A small copy's two names (USE-115) are not
+  -- checked here: attach_small_image records only one, and the sweep removes
+  -- an unrecorded one after 24 hours, like any unconfirmed file.
   -- Read after the lock, so another upload of the id that held it is seen
   -- once it has committed. A row already stored under this name is this
   -- file being replaced, not a second one; on an update, the row as it was
