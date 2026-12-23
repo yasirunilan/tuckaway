@@ -2097,8 +2097,8 @@ The migration is `20261223060000_stopped_account_checks.sql`. It adds two functi
    git fetch origin && git switch main && git pull --ff-only && pnpm install
    pnpm exec supabase db push --remote
    ```
-   It asks for the database password and should list exactly one migration to apply, `20261223060000_stopped_account_checks.sql`. Then answer yes.
-   - If it lists any other migration, answer no and tell the team.
+   It asks for the database password and lists the migrations to apply: `20261223060000_stopped_account_checks.sql`, with the USE-228 note's `20261223050000_confirm_takes_account_first.sql` before it if that note below isn't done yet. Both can go in this one push. Then answer yes, and if that one was in the list, do step 3 of that note too.
+   - If it lists any other migration, answer no. If that one belongs to another change that has merged and whose note you haven't done yet, do that note first, then start this one again; otherwise tell the team.
    - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
    - If it stops with anything else, tell the team.
 3. **Check it took,** in the SQL Editor. Both should be `true`:
