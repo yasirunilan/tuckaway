@@ -114,6 +114,12 @@ function ownerEra(text: string): string[] {
 
 const NOTES: { issue: string; heading: string; migration: string; applied: string; appliedWhat?: string; alsoListed?: string }[] = [
   {
+    issue: "USE-115",
+    heading: "### USE-115: the home list shows small copies of pictures",
+    migration: "20261223000000_small_images.sql",
+    applied: "23 Dec 2026",
+  },
+  {
     issue: "USE-207",
     heading: "### USE-207: a link whose page can't be read shows as saved, and Try again shows only when it could work",
     migration: "20261220130000_read_failure.sql",
@@ -615,46 +621,22 @@ describe("the README's upgrade note for USE-99", () => {
   });
 });
 
-// USE-115's push is still the owner's to do, from its branch before the merge,
-// as USE-166's was: the rules every such note keeps, and the branch's own.
-describe("the README's upgrade note for USE-115, the push before the merge", () => {
-  const heading = "### USE-115: the home list shows small copies of pictures";
-  const migration = "20261223000000_small_images.sql";
-  const note = section(heading);
-  const text = note.join("\n");
+// USE-115's push is done (23 Dec 2026), from its branch before the merge, as
+// USE-166's was. Its migration goes after USE-178's, and the note names it.
+describe("the README's upgrade note for USE-115", () => {
+  const { heading, migration } = NOTES.find((note) => note.issue === "USE-115")!;
+  const text = section(heading).join("\n");
 
-  it("names only its own migration, which this checkout holds, and has the push list it alone", () => {
-    const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])];
-    expect(named).toEqual([migration]);
-    expect(readdirSync(path.join(root, "supabase", "migrations"))).toContain(migration);
-    expect(text).toContain(`should list exactly one migration to apply, \`${migration}\``);
-    expect(text).toContain("If it lists any other migration, answer no and tell the team.");
-  });
-
-  it("pushes once, runs nothing after the push on its line, and puts the checkout back on main on a line of its own", () => {
-    const blocks = shellBlocks(note);
-    const pushes = blocks.flatMap((block) => block.filter((line) => /\bsupabase db push\b/.test(line)));
-    expect(pushes).toHaveLength(1);
-    expect(pushes[0].split(/&&|\|\||;/).at(-1)?.trim()).toBe("pnpm exec supabase db push --remote");
-    const block = blocks.find((lines) => lines.includes(pushes[0]))!;
-    expect(block.slice(block.indexOf(pushes[0]) + 1).filter((line) => /^git switch main\b/.test(line))).toHaveLength(1);
-  });
-
-  it("pushes from its own branch, only once that is up to date with main, and nothing from main until the merge", () => {
-    expect(shellBlocks(note).flat()[0]).toContain("git switch --detach origin/use-115-small-images &&");
-    expect(text).toContain("Push only when the pull request says its branch is up to date with `main`,");
-    expect(text).toContain("Until this pull request merges, push nothing from `main`.");
-  });
-
-  it("tells the owner to run nothing the CLI suggests when the branch lacks a migration the hosted project has", () => {
-    expect(text).toContain("Remote migration versions not found in local migrations directory");
-    expect(text).toContain("Run none of the commands it suggests");
-    expect(text).toContain("supabase migration repair");
+  it("names its own migration with USE-178's, which goes first, and nothing lies between them", () => {
+    const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])].sort();
+    expect(named).toEqual([BACKUP_DUE, migration]);
+    const migrations = readdirSync(path.join(root, "supabase", "migrations")).filter((file) => file.endsWith(".sql")).sort();
+    expect(migrations.slice(migrations.indexOf(BACKUP_DUE) + 1, migrations.indexOf(migration) + 1)).toEqual([migration]);
   });
 
   it("says to push before deploying, because the new app needs the migration", () => {
     expect(text).toContain("**push it before you deploy this version.**");
-    expect(text).toContain("never merge first");
+    expect(text).toContain("so it does not work against the old database: never deploy it first.");
   });
 
   it("checks the four new functions by name, the image route's count among them", () => {
@@ -663,30 +645,8 @@ describe("the README's upgrade note for USE-115, the push before the merge", () 
     expect(text).not.toContain("count_small_image_sent");
   });
 
-  // Main's four newest migrations, USE-203's, USE-237's, USE-181 and USE-195's,
-  // and USE-178's, sort just before it: the note names each one's note, and a
-  // migration merged between them and this one fails here until it does too.
-  it("is pushed only once the four migrations just before it are on the hosted project, so that the push lists it alone", () => {
-    expect(text).toContain(
-      "Push it only once the four migrations just before it are on the hosted project: USE-203's, USE-237's, USE-181 and USE-195's, and USE-178's (their notes below). The push then lists this one alone.",
-    );
-    const migrations = readdirSync(path.join(root, "supabase", "migrations")).filter((file) => file.endsWith(".sql")).sort();
-    expect(migrations.slice(-5)).toEqual([
-      "20261221200000_sign_in_emails_bounded.sql",
-      "20261222140000_delete_account_forgets_last.sql",
-      "20261222150000_deletion_rows_first.sql",
-      BACKUP_DUE,
-      migration,
-    ]);
-    // It is the newest note, and each note it names is there, below it.
-    expect(UPGRADE_NOTES[0].heading).toBe(heading);
-    for (const below of ["### USE-203: ", "### USE-237: ", "### USE-181 and USE-195: ", "### USE-178: "]) {
-      expect(readme.findIndex((line) => line.startsWith(below))).toBeGreaterThan(readme.indexOf(heading));
-    }
-  });
-
-  it("names the functions the app on main uses that it changes, check_capacity as USE-203 left it and the backup's wait among them", () => {
-    expect(text).toContain("adds four functions, and changes nine the app on `main` uses");
+  it("names the functions the app before it uses that it changes, check_capacity as USE-203 left it and the backup's wait among them", () => {
+    expect(text).toContain("adds four functions, and changes nine the app before it uses");
     expect(text).toContain("- `check_capacity` (as USE-203 left it), `count_backup_read`, `private.data_budget_used` and `private.capacity_keep_departed`,");
   });
 
@@ -1121,7 +1081,7 @@ describe("the README's upgrade note for USE-178", () => {
 // main, and its branch leaves this list, before the merge. USE-207's,
 // USE-183's, USE-145's, USE-130's and USE-116's notes went on naming their
 // branches after the merge (USE-160).
-const OPEN_PUSH_FIRST: string[] = ["use-115-small-images"];
+const OPEN_PUSH_FIRST: string[] = [];
 
 /** A branch named for an issue, as `use-145-bounded-search-words` or `origin/use-145-…`, and never a link to a heading. */
 const BRANCH = /(?<![\w#-])use-\d+-[a-z0-9][a-z0-9-]*/g;
