@@ -71,6 +71,12 @@ export const EXPECTED_TRIGGERS: readonly ExpectedTrigger[] = [
   },
   {
     schema: "auth",
+    table: "mfa_challenges",
+    name: "confirm_takes_account_first",
+    definition: "CREATE TRIGGER confirm_takes_account_first BEFORE UPDATE OF verified_at ON auth.mfa_challenges FOR EACH ROW EXECUTE FUNCTION private.confirm_takes_account_first()",
+  },
+  {
+    schema: "auth",
     table: "identities",
     name: "google_identity_allowed",
     definition:

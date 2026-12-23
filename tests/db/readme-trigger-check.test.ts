@@ -37,7 +37,7 @@ describe("the README's hosted trigger check", () => {
     expect(rows.map((row) => row.tgname as string).sort()).toEqual([...listed].sort());
   });
 
-  // A trigger on a table the check doesn't read, such as auth.mfa_challenges,
+  // A trigger on a table the check doesn't read, such as auth.flow_state,
   // would be missing from both the check and the list.
   it("names every trigger the app has on the sign-in service's tables", async () => {
     const triggers = await sql`
