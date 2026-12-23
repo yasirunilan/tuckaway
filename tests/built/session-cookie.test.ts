@@ -1,3 +1,4 @@
+import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 
 import { legacySessionCookieName, sessionCookieOptions } from "@/lib/supabase/cookie-options";
@@ -17,6 +18,7 @@ import { totp } from "../db/totp";
 // Needs `pnpm build` and the local Supabase stack.
 
 const BASE = inject("builtApp");
+const sql = postgres(inject("supabase").dbUrl, { max: 1, onnotice: () => {} });
 const PRODUCTION = sessionCookieOptions(true);
 const SESSION = PRODUCTION.name!;
 const UNPREFIXED = sessionCookieOptions(false).name!;
@@ -47,6 +49,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await deleteUser(owner);
   await deleteUser(other);
+  await sql.end();
 });
 
 /** The session the jar holds, as one value, its chunks joined in order. */
@@ -164,6 +167,41 @@ describe("a session ended on the server", () => {
     expect(cleared.length).toBeGreaterThan(0);
     for (const line of cleared) expect(line.value, line.name).toBe("");
     expect(lines.find((line) => line.name === "__Host-tuckaway-session-ended")?.value).toBe("1");
+  });
+});
+
+// USE-265: a session of a stopped account, in a production build. The account
+// is one of its own, stopped directly without ending the session, and the
+// stop is lifted afterwards.
+describe("a session of a stopped account", () => {
+  it("is cleared under the __Host- name at its next page, with the __Host- marker's stopped value, all Secure, Path=/ and no Domain", async () => {
+    const stopped = await createUserWithData("cookie-stopped");
+    try {
+      await parkQueuedJobs(stopped);
+      const session = await signIn(stopped, { secure: true });
+      // The positive case: before the stop, the same cookies are served.
+      expect((await get("/", cookieHeader(session.jar))).status).toBe(200);
+      await sql`update auth.users set banned_until = now() + interval '100 years' where id = ${stopped.id}`;
+      try {
+        const reply = await get("/", cookieHeader(session.jar));
+        expect(reply.status).toBe(307);
+        expect(signInPath(reply)).toBe("/sign-in");
+        const lines = setCookies(reply);
+        expect(lines.length).toBeGreaterThanOrEqual(2);
+        for (const line of lines) expect(line.name.startsWith("__Host-"), line.name).toBe(true);
+        expectHostOnlySecure(reply);
+        const cleared = lines.filter((line) => line.name === SESSION || line.name.startsWith(`${SESSION}.`));
+        expect(cleared.length).toBeGreaterThan(0);
+        for (const line of cleared) expect(line.value, line.name).toBe("");
+        const marker = lines.find((line) => line.name === "__Host-tuckaway-session-ended");
+        expect(marker?.value).toBe("stopped");
+        expect(marker?.attributes).toEqual(expect.arrayContaining(["max-age=600", "path=/", "secure", "samesite=lax"]));
+      } finally {
+        await sql`update auth.users set banned_until = null where id = ${stopped.id}`;
+      }
+    } finally {
+      await deleteUser(stopped);
+    }
   });
 });
 

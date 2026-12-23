@@ -1373,7 +1373,7 @@ To stop an abusive account at once, open SQL Editor in the Supabase dashboard an
 select * from private.stop_account('someone@example.com');
 ```
 
-In one step it bans the account from signing in, ends every session it has, revokes its capture tokens and turns on its "Don't analyze new items", which also stops its items still waiting to be read, so no more AI is spent for it. It answers with how many sessions it ended and tokens it revoked. Nothing is deleted. Its next request is refused by the session check alone: the proxy finds its session gone and signs the browser out, and the database refuses the session before anything else runs. Signing in again shows "This account can't sign in. If you think this is a mistake, ask whoever runs this Tuckaway." A ban lasts 100 years, the sign-in service's own form; it is not "infinity", which the sign-in service cannot read and which would break its account list.
+In one step it bans the account from signing in, ends every session it has, revokes its capture tokens and turns on its "Don't analyze new items", which also stops its items still waiting to be read, so no more AI is spent for it. It answers with how many sessions it ended and tokens it revoked. If it answers "deadlock detected" instead, nothing was changed. Run it again. Nothing is deleted. While it is stopped, the database refuses the account at every request and every capture, whatever session or capture token it comes with (USE-265), and nothing can turn "Don't analyze new items" off. Its browser is signed out at its next click. The sign-in page then shows "This account can't sign in. If you think this is a mistake, ask whoever runs this Tuckaway." If the browser comes back only after its sign-in has run out, the page shows it once a new code is entered. A new sign-in gets the same words. A ban lasts 100 years, the sign-in service's own form; it is not "infinity", which the sign-in service cannot read and which would break its account list.
 
 A request about a stopped account, the "ask whoever runs this Tuckaway" of that message, goes through "Requests about an account" before you act on it.
 
@@ -1383,7 +1383,7 @@ To let the account sign in again:
 select private.restart_account('someone@example.com');
 ```
 
-That lifts the ban only. Its tokens stay revoked, and "Don't analyze new items" stays on until its owner turns it off in Settings. Both functions can be run only from the SQL Editor (the database owner); no signed-in person and not the app's secret key can call them. To delete the account instead, see "Deleting an account".
+That lifts the stop. It also ends every session and revokes every capture token the account has, so it starts again with a new code and new tokens. "Don't analyze new items" stays on until its owner turns it off in Settings. Run on an account that isn't stopped, it changes nothing. Both functions can be run only from the SQL Editor (the database owner); no signed-in person and not the app's secret key can call them. To delete the account instead, see "Deleting an account".
 
 ### Deleting an account
 
@@ -1785,7 +1785,15 @@ Do these after the first deployment and after any change to the settings. Use on
     **(d) The image route wants a session.** Run `curl -sI https://<app>/api/items/<item id>/image` with no cookie, using the item id from `IMAGE_PATH`: it should answer `401`.
 
     Finally, save an image in the app's add sheet: it should save as before, since the app sends the image's bytes itself.
-21. **Stopping an account works at the hosted sign-in service** (USE-116, threats 94 and 207). It rests on the sign-in service refusing a banned account, which was checked on the local stack only. Use a test account, never your own: make one for a second address you own with `pnpm owner:create`, as in step A8, sign in with it in a private window, and save a note. In SQL Editor run `select * from private.stop_account('<the test address>');`. It should show at least 1 session ended. At its next click the private window should go to the sign-in page, and a new code for the test address should get "This account can't sign in. If you think this is a mistake, ask whoever runs this Tuckaway.". Then run `select private.restart_account('<the test address>');` and sign in again with a new code: it should work, with "Don't analyze new items" on in Settings. Delete the test account afterwards (see "Deleting an account"). If the stopped account can still sign in, tell the team: the hosted sign-in service then does not read the ban the way the local one does.
+21. **Stopping an account works on the hosted project** (USE-116 and USE-265, threats 94 and 207). It rests on the sign-in service refusing a banned account, and on the database refusing a stopped account at every request.
+
+    Use a test account, never your own: make one for a second address you own with `pnpm owner:create`, as in step A8. Sign in with it in a private window, and save a note. In SQL Editor run `select * from private.stop_account('<the test address>');`. It should show at least 1 session ended.
+
+    At its next click, the private window should go to the sign-in page and say "This account can't sign in. If you think this is a mistake, ask whoever runs this Tuckaway." A new code for the test address should get the same words.
+
+    Then run `select private.restart_account('<the test address>');` and sign in again with a new code. It should work, with "Don't analyze new items" on in Settings. Delete the test account afterwards (see "Deleting an account").
+
+    If the stopped account can still sign in, or the private window doesn't show those words at its next click, tell the team.
 22. **Retired by USE-143: no longer needed.** Since USE-143 the database cuts no words, and the app's cutter carries its own character tables. Kept for the record. **The hosted database cuts words as the local stack does** (USE-135). Nothing waits for it: since USE-137 the app's word cutter cuts saved text and queries alike, whatever the hosted database does. The app's cutter copies, from the local stack, which characters outside ASCII the database takes for letters and how it lower-cases them; they come from the database's locale. This query prints the hosted database's Postgres version, its locale, a fingerprint of those tables, and whether it keeps a word of exactly 2,047 bytes. It reads only Postgres's own text-search functions and the database's settings, no saved content, and changes nothing. It took 7.9 seconds on a laptop's local stack; its time on the hosted project is not known. If SQL Editor stops it with a timeout, tell the team and don't run it again. Paste it into SQL Editor and run it:
     ```sql
     with cps as (
@@ -2077,6 +2085,30 @@ Do these after the first deployment and after any change to the settings. Use on
 Newest first.
 
 **Catching up an older copy.** If your copy is several versions behind, apply the notes oldest first, from the bottom of this section up. A push from `main` lists every migration your project lacks at once, and deploying `main` brings the newest version, which needs all of them. So read each note before you push, and do what it asks before its push. Then push, then deploy `main` straight after, whatever order a note gives for its own version: a note's order is for a copy one version behind. Then run each note's checks.
+
+### USE-265: a stopped account is refused at every request and every capture
+
+The migration is `20261223060000_stopped_account_checks.sql`. It adds two functions, and has the request guard, the app's session check, the capture-token checks and the review sign-in ask them. It also changes `restart_account`, so a restart starts the account afresh. It adds no table, column or setting, and changes no data. **Merge first, then push from `main`.** Pushing first does no harm, but until the new app is deployed a stopped account sees an error instead of the stopped words.
+
+1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
+2. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. Run the first line, then the second:
+   ```sh
+   git fetch origin && git switch main && git pull --ff-only && pnpm install
+   pnpm exec supabase db push --remote
+   ```
+   It asks for the database password and should list exactly one migration to apply, `20261223060000_stopped_account_checks.sql`. Then answer yes.
+   - If it lists any other migration, answer no and tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
+   - If it stops with anything else, tell the team.
+3. **Check it took,** in the SQL Editor. Both should be `true`:
+   ```sql
+   select to_regprocedure('guard.session_status()') is not null as status_added,
+          v.prosrc like '%account_stopped%' as tokens_checked
+     from pg_proc v where v.oid = 'public.verify_capture_token(text,integer,integer)'::regprocedure;
+   ```
+   Then run health check 21, and tell the team it is applied.
+
+**What changes now.** Nothing for an account that isn't stopped. A stopped account is refused at every request and every capture, and its browser shows the stopped words at its next click. A restart ends every session and revokes every capture token the account has, and lifts the stop, so the account starts afresh.
 
 ### USE-115: the home list shows small copies of pictures
 

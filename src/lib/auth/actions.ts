@@ -182,7 +182,8 @@ export async function verifyAppCode(_previous: VerifyAppCodeState, formData: For
       return { answer: !claimError || isSessionGone(claimError) ? "ended" : "failed" };
     }
     const state = await sessionState(supabase);
-    if (state === "ended") return { answer: "ended" };
+    // A stopped account's session (USE-265) is over too; sign-in then says why.
+    if (state === "ended" || state === "stopped") return { answer: "ended" };
     if (state === null) return { answer: "failed" };
     if (state === "live") {
       // Complete already (another tab), or the authenticator was removed.

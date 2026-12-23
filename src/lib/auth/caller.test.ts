@@ -71,6 +71,14 @@ describe("checkCaller", () => {
     expect(await checkCaller(OWNER)).toEqual({ refused: "signed_out" });
   });
 
+  // USE-265: a stopped account's session, whatever it is, is signed out to every server function.
+  it("says signed out for a stopped account's session, by the rule's answer or by the pre-request's refusal", async () => {
+    probe.answer = { data: "stopped", error: null };
+    expect(await checkCaller(OWNER)).toEqual({ refused: "signed_out" });
+    probe.answer = { data: null, error: { code: "account_stopped", message: "This account can't sign in. If you think this is a mistake, ask whoever runs this Tuckaway." } };
+    expect(await checkCaller(OWNER)).toEqual({ refused: "signed_out" });
+  });
+
   it("lets a session through on no usable answer, and says so, so a function that uses the service key can refuse", async () => {
     for (const answer of [{ data: null, error: { code: "PGRST000", message: "down" } }, { data: "yes", error: null }, { data: true, error: null }, { data: null, error: null }]) {
       probe.answer = answer;

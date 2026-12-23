@@ -147,7 +147,7 @@ describe("takeRequest", () => {
     expect(await takeRequest(client({ data: [{ allowed: false, retry_after_seconds: 7200 }], error: null }), "item", { perMinute: 1, perDay: 1 })).toEqual({ outcome: "slow_down", retryAfter: 7200 });
   });
 
-  it.each(["session_ended", "second_factor_required"])("answers signed out when the database refused the session (%s)", async (code) => {
+  it.each(["session_ended", "second_factor_required", "account_stopped"])("answers signed out when the database refused the session (%s)", async (code) => {
     expect(await takeRequest(client({ data: null, error: { code, message: SENTINEL } }), "export", { perMinute: 1, perDay: 1 })).toEqual({ outcome: "signed_out" });
   });
 
@@ -213,6 +213,7 @@ describe("image units (USE-130)", () => {
       retryAfter: 30,
     });
     expect(await takeImageRequest(client({ data: null, error: { code: "session_ended", message: SENTINEL } }), { rate: 1, sent: 0 }, { perMinute: 1, perDay: 1 })).toEqual({ outcome: "signed_out" });
+    expect(await takeImageRequest(client({ data: null, error: { code: "account_stopped", message: SENTINEL } }), { rate: 1, sent: 0 }, { perMinute: 1, perDay: 1 })).toEqual({ outcome: "signed_out" });
   });
 
   // USE-166: the account is at its image allowance until the turnover.
@@ -296,7 +297,7 @@ describe("the file's count (USE-183)", () => {
     expect(await takeImageFile(client({ data, error: null }), ITEM, null, LIMIT)).toEqual(verdict);
   });
 
-  it.each(["session_ended", "second_factor_required"])("answers signed out when the database refused the session (%s)", async (code) => {
+  it.each(["session_ended", "second_factor_required", "account_stopped"])("answers signed out when the database refused the session (%s)", async (code) => {
     expect(await takeImageFile(client({ data: null, error: { code, message: SENTINEL } }), ITEM, null, LIMIT)).toEqual({ outcome: "signed_out" });
   });
 

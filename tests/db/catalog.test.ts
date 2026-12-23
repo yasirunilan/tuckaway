@@ -1020,7 +1020,8 @@ describe("the session check (USE-48)", () => {
     expect(rolconfig).toContain("pgrst.db_pre_request=guard.check_request");
   });
 
-  it("keeps guard to exactly its four functions, with owner's rights and a pinned search path", async () => {
+  // USE-265 added session_status, the one copy of the session test, which the others answer from.
+  it("keeps guard to exactly its five functions, with owner's rights and a pinned search path", async () => {
     const functions = await sql`
       select p.proname as name, pg_get_function_identity_arguments(p.oid) as arguments, p.prosecdef as definer,
              exists (select 1 from unnest(coalesce(p.proconfig, '{}')) setting where setting = 'search_path=""') as pinned
@@ -1031,6 +1032,7 @@ describe("the session check (USE-48)", () => {
       { name: "request_allowed", arguments: "", definer: true, pinned: true },
       { name: "second_factor_given", arguments: "", definer: true, pinned: true },
       { name: "session_live", arguments: "", definer: true, pinned: true },
+      { name: "session_status", arguments: "", definer: true, pinned: true },
     ]);
   });
 
@@ -1041,14 +1043,15 @@ describe("the session check (USE-48)", () => {
              has_schema_privilege(r.role, 'guard', 'create') as create,
              has_function_privilege(r.role, 'guard.check_request()', 'execute') as check_request,
              has_function_privilege(r.role, 'guard.session_live()', 'execute') as session_live,
+             has_function_privilege(r.role, 'guard.session_status()', 'execute') as session_status,
              has_function_privilege(r.role, 'guard.second_factor_given()', 'execute') as second_factor_given,
              has_function_privilege(r.role, 'guard.request_allowed()', 'execute') as request_allowed,
              has_function_privilege(r.role, 'public.session_state()', 'execute') as probe
       from (values ('anon'), ('authenticated'), ('service_role')) as r(role) order by r.role`;
     expect(rows.map((row) => ({ ...row }))).toEqual([
-      { role: "anon", usage: true, create: false, check_request: true, session_live: false, second_factor_given: false, request_allowed: false, probe: false },
-      { role: "authenticated", usage: true, create: false, check_request: true, session_live: true, second_factor_given: true, request_allowed: true, probe: true },
-      { role: "service_role", usage: true, create: false, check_request: true, session_live: false, second_factor_given: false, request_allowed: false, probe: false },
+      { role: "anon", usage: true, create: false, check_request: true, session_live: false, session_status: false, second_factor_given: false, request_allowed: false, probe: false },
+      { role: "authenticated", usage: true, create: false, check_request: true, session_live: true, session_status: true, second_factor_given: true, request_allowed: true, probe: true },
+      { role: "service_role", usage: true, create: false, check_request: true, session_live: false, session_status: false, second_factor_given: false, request_allowed: false, probe: false },
     ]);
     // The old probe is gone, not left beside the new one with its grants.
     const [{ old }] = await sql`select count(*)::int as old from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = 'session_is_live'`;
@@ -1058,6 +1061,50 @@ describe("the session check (USE-48)", () => {
       where n.nspname = 'guard'
         and exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) acl where acl.grantee = 0 and acl.privilege_type = 'EXECUTE')`;
     expect(open.map((row) => row.proname)).toEqual([]);
+  });
+
+  // USE-265, decision 226: the one answer to whether an account is stopped.
+  // The guard's functions and review_sign_in ask it with their owner's
+  // rights; verify_capture_token and create_capture_token run as the service
+  // role, which alone may run it; restart_account runs as the database
+  // owner, in the SQL Editor. The Data API reaches neither schema
+  // (tests/db/sessions.test.ts, "a stopped account").
+  it("keeps the answer to whether an account is stopped in one function, with owner's rights and a pinned search path, for the service role only", async () => {
+    const rows = await sql`
+      select pg_get_function_identity_arguments(p.oid) as arguments, pg_get_function_result(p.oid) as result, p.prosecdef as definer, p.provolatile as volatility,
+             exists (select 1 from unnest(coalesce(p.proconfig, '{}')) setting where setting = 'search_path=""') as pinned,
+             has_function_privilege('anon', p.oid, 'execute') as anon,
+             has_function_privilege('authenticated', p.oid, 'execute') as authenticated,
+             has_function_privilege('service_role', p.oid, 'execute') as service_role,
+             exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) acl where acl.grantee = 0) as everyone
+        from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+       where n.nspname = 'private' and p.proname = 'account_stopped'`;
+    expect(rows.map((row) => ({ ...row }))).toEqual([
+      { arguments: "p_user_id uuid", result: "boolean", definer: true, volatility: "s", pinned: true, anon: false, authenticated: false, service_role: true, everyone: false },
+    ]);
+  });
+
+  it("has every check of a stopped account ask that one function", async () => {
+    const rows = await sql`
+      select p.oid::regprocedure::text as name, position('private.account_stopped(' in p.prosrc) > 0 as asks
+        from pg_proc p
+       where p.oid in ('guard.session_status()'::regprocedure, 'public.verify_capture_token(text,integer,integer)'::regprocedure,
+                       'public.create_capture_token(uuid,text,text)'::regprocedure, 'public.review_sign_in(text)'::regprocedure,
+                       'private.restart_account(text)'::regprocedure)
+       order by 1`;
+    expect(rows.map((row) => ({ ...row }))).toEqual([
+      { name: "create_capture_token(uuid,text,text)", asks: true },
+      { name: "guard.session_status()", asks: true },
+      { name: "private.restart_account(text)", asks: true },
+      { name: "review_sign_in(text)", asks: true },
+      { name: "verify_capture_token(text,integer,integer)", asks: true },
+    ]);
+    // The others answer from session_status. Only account_stopped reads the ban; stop_account sets it and restart_account clears it.
+    const banReaders = await sql`
+      select n.nspname || '.' || p.proname as name from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+       where n.nspname in ('public', 'private', 'guard') and regexp_replace(p.prosrc, '--[^\n]*', '', 'g') ~ 'banned_until'
+       order by 1`;
+    expect(banReaders.map((row) => row.name)).toEqual(["private.account_stopped", "private.restart_account", "private.stop_account"]);
   });
 });
 

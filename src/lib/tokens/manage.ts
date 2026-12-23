@@ -43,6 +43,12 @@ export type RevokeTokenResult = { ok: true } | { ok: false; error: CallerRefusal
 const labelSchema = z.string().trim().refine(isPlainLabel);
 /** The database's code for a token of the review account (review_account_no_token, USE-110). */
 const REVIEW_ACCOUNT_REFUSED = "TA002";
+/**
+ * The database's code for a token of a stopped account (USE-265). The caller
+ * check refuses such a session first; this is its backstop, and it is signed
+ * out, as everything else a stopped account asks for is.
+ */
+const STOPPED_ACCOUNT_REFUSED = "TA003";
 const idSchema = z.uuid().transform((value) => value.toLowerCase());
 
 /**
@@ -71,6 +77,7 @@ export async function createToken(owner: unknown, label: unknown): Promise<Creat
     });
     if (error) {
       logTokenFailure("Capture token create", error);
+      if (error.code === STOPPED_ACCOUNT_REFUSED) return { ok: false, error: "signed_out" };
       return { ok: false, error: error.code === REVIEW_ACCOUNT_REFUSED ? "review_account" : "failed" };
     }
     // Null: the owner already has as many live tokens as are allowed.
