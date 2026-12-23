@@ -519,7 +519,7 @@ describe("the add sheet, while a note saves", () => {
 // that takes its place, only if focus was on the one that went, and in the
 // same task, so it never falls to the page.
 describe("the add sheet's image buttons, when one takes the other's place", () => {
-  const SHRUNK: ShrunkImage = { blob: new Blob(["x"], { type: "image/webp" }), contentType: "image/webp", width: 10, height: 10 };
+  const SHRUNK: ShrunkImage = { blob: new Blob(["x"], { type: "image/webp" }), contentType: "image/webp", width: 10, height: 10, small: null };
   const UNUSABLE = "That file can't be saved as an image. Choose a different one.";
 
   beforeEach(() => {
@@ -629,6 +629,65 @@ describe("the add sheet's image buttons, when one takes the other's place", () =
     expect(screen.getByRole("button", { name: "Choose an image" })).toBeTruthy();
     expect(focused).toBe(field);
     expect(document.activeElement).toBe(field);
+  });
+});
+
+// USE-115: the add sheet hands the chosen image's small copy to the save,
+// which sends it once the item is saved. Nothing on screen shows it missing:
+// the row would keep its placeholder until the item's page was opened.
+describe("the add sheet's image save, with its small copy (USE-115)", () => {
+  const SMALL = new Blob([new Uint8Array(500)], { type: "image/webp" });
+  const SHRUNK: ShrunkImage = {
+    blob: new Blob(["x"], { type: "image/webp" }),
+    contentType: "image/webp",
+    width: 10,
+    height: 10,
+    small: { blob: SMALL, contentType: "image/webp" },
+  };
+
+  beforeEach(() => {
+    shrink.waiting.length = 0;
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:made-for-this-draft");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("posts the upload, then the confirm, then the small copy with its own bytes", async () => {
+    const calls: { address: string; method?: string; body?: unknown }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const address = String(input);
+        calls.push({ address, method: init?.method, body: init?.body });
+        if (address.startsWith("/api/capture/upload")) return new Response(null, { status: 201 });
+        if (address === "/api/capture") return Response.json({ skipAi: false }, { status: 201 });
+        return Response.json({ result: "attached" }, { status: 201 });
+      }),
+    );
+    const user = userEvent.setup();
+    const page = draw();
+    await user.click(page.floating);
+    const picker = page.dialog.querySelector<HTMLInputElement>('input[type="file"]')!;
+    vi.spyOn(picker, "click").mockImplementation(() => {});
+    await user.click(screen.getByRole("button", { name: "Choose an image" }));
+    fireEvent.change(picker, { target: { files: [new File(["x"], "photo.jpg", { type: "image/jpeg" })] } });
+    await act(async () => {
+      shrink.waiting.shift()?.(SHRUNK);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const save = page.dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    expect(save.disabled).toBe(false);
+    await user.click(save);
+
+    await vi.waitFor(() => expect(calls.some((call) => call.address.endsWith("/small-image"))).toBe(true), { timeout: 3000 });
+    const order = calls.map((call) => call.address.replace(/\?.*$/, "").replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/, "<id>"));
+    expect(order).toEqual(["/api/capture/upload", "/api/capture", "/api/items/<id>/small-image"]);
+    const sent = calls.find((call) => call.address.endsWith("/small-image"))!;
+    expect(sent.method).toBe("POST");
+    expect(sent.body).toBe(SMALL);
   });
 });
 

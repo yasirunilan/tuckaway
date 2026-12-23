@@ -95,7 +95,7 @@ describe("the add form", () => {
   });
 
   it("lets go of the image's preview when the image is removed", () => {
-    const image: ChosenImage = { blob: new Blob(["x"]), contentType: "image/webp", width: 10, height: 10, previewUrl: PREVIEW };
+    const image: ChosenImage = { blob: new Blob(["x"]), contentType: "image/webp", width: 10, height: 10, small: null, previewUrl: PREVIEW };
     save.state = { ...save.state, draft: { ...EMPTY_DRAFT, image } };
     const remove = find(form(), (element) => element.props.children === "Remove");
     expect(remove).not.toBeNull();

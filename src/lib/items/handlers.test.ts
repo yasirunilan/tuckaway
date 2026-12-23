@@ -55,6 +55,7 @@ const row = (n: number) =>
     skip_ai: true,
     created_at: `2026-12-05T09:00:${String(59 - n).padStart(2, "0")}.000000+00:00`,
     file_path: null,
+    small_file_path: null,
     item_content: null,
   });
 
@@ -78,6 +79,32 @@ describe("GET /api/items", () => {
     expect(body.items.map((item: { title: string }) => item.title)).toEqual(["note 1", "note 2"]);
     expect(body.nextCursor).toBeNull();
     expect(seen.filters).toEqual([`user_id=${USER}`, FOLDED]);
+  });
+
+  // USE-115: the list asks for small copies only, so looking at it does not
+  // use up the free egress. No small copy, no address: the row's placeholder.
+  it("gives an image row its small copy's address when it has one, and none otherwise: never the original's", async () => {
+    const picture = (n: number, small: (id: string) => string | null) => {
+      const id = `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+      return { ...row(n), id, kind: "image", user_note_sealed: null, file_path: `${USER}/${id}.webp`, small_file_path: small(id) };
+    };
+    const rows = [
+      picture(1, (id) => `${USER}/${id}.small.webp`),
+      picture(2, (id) => `${USER}/${id}.small.jpg`),
+      picture(3, () => null),
+      // Not the name the app gives this item's copy: never asked for.
+      picture(4, () => `${USER}/00000000-0000-4000-8000-000000000001.small.webp`),
+      picture(5, (id) => `22222222-2222-4222-8222-222222222222/${id}.small.webp`),
+    ];
+    const body = await (await handleList(get(), fakeDeps(rows).deps)).json();
+    expect(body.items.map((item: { thumbUrl: string | null }) => item.thumbUrl)).toEqual([
+      "/api/items/00000000-0000-4000-8000-000000000001/image?size=small",
+      "/api/items/00000000-0000-4000-8000-000000000002/image?size=small",
+      null,
+      null,
+      null,
+    ]);
+    expect(JSON.stringify(body)).not.toMatch(/file_path|\.small\.|\.webp/);
   });
 
   it("sends the caller's AI ceiling status with a later page only while a row on it waits to be read (USE-38)", async () => {
@@ -337,12 +364,15 @@ describe("fetchMore", () => {
     expect(truthy).toEqual({ items: [item], nextCursor: null });
   });
 
-  it("keeps a picture's address only when it is the row's own image route (USE-130)", async () => {
-    const own = `/api/items/${ID}/image`;
+  // Since USE-115 a row's picture is its small copy only, never the original.
+  it("keeps a picture's address only when it is the row's own small copy's route (USE-130, USE-115)", async () => {
+    const own = `/api/items/${ID}/image?size=small`;
     for (const [thumbUrl, kept] of [
       [own, own],
-      [`/api/items/${USER}/image`, null],
-      [`${own}?size=big`, null],
+      [`/api/items/${ID}/image`, null],
+      [`/api/items/${USER}/image?size=small`, null],
+      [`/api/items/${ID}/image?size=big`, null],
+      [`${own}&x=1`, null],
       ["http://127.0.0.1:54321/storage/v1/object/sign/items/u/i.webp?token=t", null],
       ["https://evil.example/pixel.gif", null],
       ["javascript:alert(1)", null],

@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
 
+import { SMALL_IMAGE_MAX_BYTES, SMALL_IMAGE_STORED_MAX_BYTES, SMALL_IMAGE_STORED_MIN_BYTES } from "@/lib/images/small-size";
+
 import {
   badSettingMessage,
   DEFAULT_REQUEST_LIMITS,
@@ -26,6 +28,7 @@ import {
   takeSessionImageFile,
   takeSessionImageRequest,
   takeSessionRequest,
+  takeSmallImageFile,
   verdictOfWait,
 } from "./requests";
 
@@ -351,6 +354,87 @@ describe("the file's count (USE-183)", () => {
   it("covers the bucket's largest file in one count: 40 units", () => {
     expect(MAX_IMAGE_FILE_BYTES).toBe(10 * 1024 * 1024);
     expect(imageUnits(MAX_IMAGE_FILE_BYTES)).toBe(MAX_IMAGE_UNITS);
+  });
+});
+
+describe("a small copy's count (USE-115)", () => {
+  const ITEM = "5b3c43f2-6d2c-4c1e-9b7a-1f2e3d4c5b6a";
+  const TAG = '"a71e249086ead21c0daca1cbd69a4ec0"';
+  const ALLOWED = { outcome: "allowed", retry_after_seconds: 0, budget_resets_at: null, file_bytes: 30_123, etag: TAG };
+  const NOTHING = { retry_after_seconds: null, budget_resets_at: null, file_bytes: null, etag: null };
+
+  it("holds the sizes the database takes: 30 to 61,469 bytes, a 60 KiB copy sealed", () => {
+    expect([SMALL_IMAGE_STORED_MIN_BYTES, SMALL_IMAGE_MAX_BYTES, SMALL_IMAGE_STORED_MAX_BYTES]).toEqual([30, 61_440, 61_469]);
+  });
+
+  it("asks take_small_image_file for the item and the browser's tag, and names no user, no path, no size and no limit", async () => {
+    const asked: unknown[] = [];
+    expect(await takeSmallImageFile(client({ data: [ALLOWED], error: null }, asked), ITEM, TAG)).toEqual({ outcome: "allowed", bytes: 30_123 });
+    expect(asked).toEqual([{ name: "take_small_image_file", args: { p_item_id: ITEM, p_if_none_match: TAG } }]);
+    await takeSmallImageFile(client({ data: ALLOWED, error: null }, asked), ITEM, null);
+    expect(asked[1]).toEqual({ name: "take_small_image_file", args: { p_item_id: ITEM, p_if_none_match: null } });
+  });
+
+  it.each([
+    ["the stored copy, as the browser has it", { ...NOTHING, outcome: "not_modified", etag: TAG }, { outcome: "not_modified", etag: TAG }],
+    ["no such copy", { ...NOTHING, outcome: "missing" }, { outcome: "missing" }],
+    ["a size outside 30 to 61,469", { ...NOTHING, outcome: "unusable" }, { outcome: "unusable" }],
+    [
+      "a refusal at the allowance",
+      { ...NOTHING, outcome: "data_budget", retry_after_seconds: 3600, budget_resets_at: "2027-01-24T00:00:00+00:00" },
+      { outcome: "data_budget", retryAfter: 3600, resetsAt: "2027-01-24T00:00:00.000Z" },
+    ],
+    ["the smallest copy", { ...ALLOWED, file_bytes: 30 }, { outcome: "allowed", bytes: 30 }],
+    ["the largest copy, with no tag", { ...ALLOWED, file_bytes: 61_469, etag: null }, { outcome: "allowed", bytes: 61_469 }],
+  ])("reads %s", async (_what, data, verdict) => {
+    expect(await takeSmallImageFile(client({ data, error: null }), ITEM, null)).toEqual(verdict);
+  });
+
+  it.each(["session_ended", "second_factor_required"])("answers signed out when the database refused the session (%s)", async (code) => {
+    expect(await takeSmallImageFile(client({ data: null, error: { code, message: SENTINEL } }), ITEM, null)).toEqual({ outcome: "signed_out" });
+  });
+
+  it.each([
+    ["an error", { data: null, error: { code: "42501", message: SENTINEL } }],
+    ["no row", { data: null, error: null }],
+    ["an outcome it does not know", { data: { ...ALLOWED, outcome: SENTINEL }, error: null }],
+    // A small copy is one unit at most, which the route's first count took: there is no rate to refuse.
+    ["a refusal for the rate", { data: { ...NOTHING, outcome: "slow_down", retry_after_seconds: 30 }, error: null }],
+    ["let in with no size", { data: { ...ALLOWED, file_bytes: null }, error: null }],
+    ["let in with 29 bytes", { data: { ...ALLOWED, file_bytes: 29 }, error: null }],
+    ["let in with 61,470 bytes", { data: { ...ALLOWED, file_bytes: 61_470 }, error: null }],
+    ["let in with a unit of 256 KiB", { data: { ...ALLOWED, file_bytes: 262_144 }, error: null }],
+    ["let in with a part of a byte", { data: { ...ALLOWED, file_bytes: 30.5 }, error: null }],
+    ["let in with a wait", { data: { ...ALLOWED, retry_after_seconds: 5 }, error: null }],
+    ["let in with a time", { data: { ...ALLOWED, budget_resets_at: "2027-01-24T00:00:00Z" }, error: null }],
+    ["refused at the allowance with no time", { data: { ...NOTHING, outcome: "data_budget", retry_after_seconds: 5 }, error: null }],
+    ["refused at the allowance with a size", { data: { ...NOTHING, outcome: "data_budget", retry_after_seconds: 5, budget_resets_at: "2027-01-24T00:00:00Z", file_bytes: 30 }, error: null }],
+    ["no such copy, with a size", { data: { ...NOTHING, outcome: "missing", file_bytes: 30 }, error: null }],
+    ["the stored copy, with no tag", { data: { ...NOTHING, outcome: "not_modified" }, error: null }],
+    ["the stored copy, with a wait", { data: { ...NOTHING, outcome: "not_modified", retry_after_seconds: 0, etag: TAG }, error: null }],
+  ])("fails, carrying nothing from the answer, on %s", async (_what, answer) => {
+    const failure = await takeSmallImageFile(client(answer), ITEM, null).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(RequestCountError);
+    expect(String((failure as Error).message)).not.toContain(SENTINEL);
+  });
+
+  it.each(["", "NOT-AN-ID", ITEM.toUpperCase(), `${ITEM}0`, ITEM.slice(1)])("asks nothing, and fails, for the item id %j", async (itemId) => {
+    const asked: unknown[] = [];
+    await expect(takeSmallImageFile(client({ data: ALLOWED, error: null }, asked), itemId, null)).rejects.toBeInstanceOf(RequestCountError);
+    expect(asked).toEqual([]);
+  });
+
+  it("fails when the call itself throws, and gives up on a database that does not answer in time", async () => {
+    const throwing = () => {
+      throw new Error(SENTINEL);
+    };
+    await expect(takeSmallImageFile(client(throwing), ITEM, null)).rejects.toBeInstanceOf(RequestCountError);
+    const hanging = {
+      rpc: () => ({
+        abortSignal: (signal: AbortSignal) => new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(new Error("aborted")))),
+      }),
+    } as unknown as SupabaseClient;
+    await expect(takeSmallImageFile(hanging, ITEM, null, 20)).rejects.toBeInstanceOf(RequestCountError);
   });
 });
 

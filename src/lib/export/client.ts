@@ -8,7 +8,7 @@ import { isUuid } from "@/lib/items/cursor";
 import { imageRoute } from "@/lib/items/image-url";
 import { parseDataBudget, parseDataBudgetReply, type DataBudget } from "@/lib/limits/data-budget";
 import { readSlowDown, type SlowDown } from "@/lib/limits/slow-down";
-import { cleanStoredImage, WEBP_PADDING } from "@/lib/worker/enrichers/image-bytes";
+import { cleanStoredImage, WEBP_PADDING } from "@/lib/images/image-bytes";
 
 import type { DayCount } from "./allowance";
 import { exportRowReply, type ExportRow } from "./record";

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { SEALED_FILE_OVERHEAD } from "@/lib/capture/file-size";
-import { cleanStoredImage } from "@/lib/worker/enrichers/image-bytes";
+import { cleanStoredImage } from "@/lib/images/image-bytes";
 import { cameraJpeg, cameraWebp, NOT_IMAGES, PNG_SAMPLE, WEBP_LOSSLESS_SAMPLE, webpChunk, webpFile } from "@/lib/worker/enrichers/image-samples";
 
 import { checkExportSession, downloadImage, fetchItems, fetchLinks, fetchPlan, type Fetcher } from "./client";

@@ -1791,6 +1791,130 @@ describe("an image while the image allowance is reached", () => {
   });
 });
 
+// USE-115: a picture saved without a small copy gets one from its page, drawn
+// from the picture on screen. The canvas is the browser's; here it is a
+// stand-in that records what it was given.
+describe("the picture's small copy", () => {
+  const ROUTE = `/api/items/${ID}/image`;
+  const SMALL_ROUTE = `/api/items/${ID}/small-image`;
+  const imageItem = (small: boolean | undefined) => detail({ kind: "image", status: "ready", image: small === undefined ? { url: ROUTE } : { url: ROUTE, small } });
+  const settle = () => act(async () => void (await vi.advanceTimersByTimeAsync(10)));
+
+  let bitmaps: { source: unknown; options: unknown }[];
+  beforeEach(() => {
+    bitmaps = [];
+    vi.stubGlobal(
+      "createImageBitmap",
+      vi.fn(async (source: unknown, options: unknown) => {
+        bitmaps.push({ source, options });
+        return { width: 1200, height: 900, close() {} };
+      }),
+    );
+    const context = { globalCompositeOperation: "source-over", fillStyle: "#000000", drawImage() {}, fillRect() {} };
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(context as never);
+    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((callback, type) => callback(new Blob([new Uint8Array(24_000)], { type })));
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  /** The picture as a browser has it once drawn: there before the page's script ran. */
+  const pictureDrawn = () => vi.spyOn(HTMLImageElement.prototype, "naturalWidth", "get").mockReturnValue(1200);
+
+  function network(answers: Record<string, () => Response> = {}) {
+    const stub = vi.fn<typeof fetch>(async (input) => {
+      const address = String(input);
+      if (address === SMALL_ROUTE) return Response.json({ result: "attached" }, { status: 201 });
+      const answer = answers[address];
+      if (!answer) throw new Error(`not expected: ${address}`);
+      return answer();
+    });
+    vi.stubGlobal("fetch", stub);
+    return stub;
+  }
+  const smallPosts = (stub: ReturnType<typeof network>) => stub.mock.calls.filter(([address]) => address === SMALL_ROUTE);
+
+  it("is sent once, after the picture is shown, drawn from the picture on screen; the picture is not fetched again", async () => {
+    pictureDrawn();
+    const stub = network();
+    draw(imageItem(false));
+    await settle();
+    // The page's own picture, turned as it is shown.
+    expect(bitmaps).toEqual([{ source: document.querySelector('img[alt="Saved image"]'), options: { imageOrientation: "from-image" } }]);
+    expect(stub).toHaveBeenCalledTimes(1);
+    const [address, init] = stub.mock.calls[0];
+    expect(address).toBe(SMALL_ROUTE);
+    expect(init?.method).toBe("POST");
+    const headers = new Headers(init?.headers);
+    expect(headers.get("content-type")).toBe("image/webp");
+    expect(headers.get("x-tuckaway-account")).toBe(OWNER);
+    expect((init?.body as Blob).size).toBe(24_000);
+    // Nothing is said about it, whatever the answer.
+    expect(screen.queryByText("Couldn't show this image.")).toBeNull();
+  });
+
+  it("is sent once in Strict Mode too, which runs the page's effects twice", async () => {
+    pictureDrawn();
+    const stub = network();
+    render(createElement(StrictMode, null, createElement(SaveProvider, null, createElement(ItemScreen, { owner: OWNER, initial: imageItem(false) }))));
+    await settle();
+    expect(smallPosts(stub)).toHaveLength(1);
+  });
+
+  it.each([
+    ["has one", true],
+    ["comes from a reply that doesn't say", undefined],
+  ])("is not made when the picture %s", async (_what, small) => {
+    pictureDrawn();
+    const stub = network();
+    draw(imageItem(small));
+    await settle();
+    expect(bitmaps).toEqual([]);
+    expect(stub).not.toHaveBeenCalled();
+  });
+
+  it("is made from the picture the page's check brought, once it is drawn, with no second download", async () => {
+    // The simulated page loads no picture, so the page checks once by itself.
+    const stub = network({ [ROUTE]: () => new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), { status: 200, headers: { "content-type": "image/png" } }) });
+    draw(imageItem(false));
+    await settle();
+    expect(smallPosts(stub)).toHaveLength(0);
+    pictureDrawn();
+    const picture = document.querySelector<HTMLImageElement>('img[alt="Saved image"]');
+    expect(picture?.getAttribute("src")).toMatch(/^blob:/);
+    await act(async () => void picture!.dispatchEvent(new Event("load")));
+    await settle();
+    expect(stub.mock.calls.map(([address]) => address)).toEqual([ROUTE, SMALL_ROUTE]);
+    expect(bitmaps.map(({ source }) => source)).toEqual([picture]);
+  });
+
+  it.each([
+    ["has failed", () => new Response("down", { status: 500 })],
+    ["is held at the image allowance", () => Response.json({ error: "data_budget", message: "m", resetsAt: "2027-01-24T00:00:00.000Z" }, { status: 429, headers: { "retry-after": "86400" } })],
+    ["is turned away for a minute", () => Response.json({ error: "slow_down", message: "m", retryAfter: 30 }, { status: 429, headers: { "retry-after": "30" } })],
+    ["can't be read", () => Response.json({ error: "unreadable", message: "m" }, { status: 404 })],
+    ["needs a session that has ended", () => Response.json({ error: "unauthorized", message: "Sign in first." }, { status: 401 })],
+  ])("is not made while the picture %s", async (_what, answer) => {
+    const stub = network({ [ROUTE]: answer });
+    draw(imageItem(false));
+    await settle();
+    expect(stub.mock.calls.map(([address]) => address)).toEqual([ROUTE]);
+    expect(bitmaps).toEqual([]);
+  });
+
+  it("is given up on quietly when it can't be drawn", async () => {
+    pictureDrawn();
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+    const stub = network();
+    draw(imageItem(false));
+    await settle();
+    expect(stub).not.toHaveBeenCalled();
+    expect(screen.queryByText("Couldn't show this image.")).toBeNull();
+    expect(screen.getByRole("button", { name: "View full size" })).toBeTruthy();
+  });
+});
+
 // USE-126 (design review of PR #116, finding 2): no paid call holds back an
 // item saved "Don't analyze", so under any AI pause its page says nothing of
 // a pause and its clock keeps turning. The whole app's pause is the only one
