@@ -2103,6 +2103,31 @@ The migration is `20261223050000_confirm_takes_account_first.sql`. It adds one t
 - **What changes now.** Nothing anyone sees. An app code that is checked at the moment its account is deleted is refused at once, and trying again works. Deleting an account no longer meets the confirmation of its authenticator app in a deadlock, whoever deletes, the Supabase dashboard included. Removing an authenticator app at the moment its account is deleted still can, and Postgres then stops one side, as before (threat 92).
 - **Rolling the app back** in Vercel after the push: keep the migration. The older app calls nothing it changed.
 
+### USE-217: one upload id holds one file, whatever image type is sent
+
+The migration is `20261223040000_one_file_per_upload_id.sql`. It replaces `private.file_limit_check()`, the function behind the trigger that holds each account to its 25 MB, with the same name, arguments and grants. It now also refuses a new file at one of an item id's three names, `<user id>/<item id>.jpg`, `.png` or `.webp`, while another of them is stored, and storage answers that 409, as it answers a second upload of the same name. It leaves a write into a folder that isn't the writer's own, by a signed-in person or a caller who isn't signed in, to the folder's policy, which refuses it. It adds no table, column, policy or trigger, and changes no data: an id that already has two files keeps them until the sweep removes the one no item names. **Merge first, then push from `main`.** Until the push, the app's look already turns away an upload of an id that has a file of another type, but uploads of one id as different types at the same moment can still store two files, as before.
+
+**Push it after USE-178's and USE-115's migrations.** Do the notes "USE-178: a restore keeps what was deleted before the last backup run" (`20261222170000_backup_due_after_deletion.sql`) and "USE-115: the home list shows small copies of pictures" (`20261223000000_small_images.sql`) first, and this one after both. This migration sorts after theirs, so pushed before them it would leave USE-115's older migration refused.
+
+1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
+2. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. Run the first line, then the second:
+   ```sh
+   git fetch origin && git switch main && git pull --ff-only && pnpm install
+   pnpm exec supabase db push --remote
+   ```
+   It asks for the database password and lists the migrations to apply: `20261223040000_one_file_per_upload_id.sql`. Then answer yes.
+   - If it lists any other migration, answer no. If that one belongs to another change that has merged and whose note you haven't done yet, do that note first, then start this one again; otherwise tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
+   - If it stops with anything else, tell the team.
+3. **Check it took,** in the SQL Editor:
+   ```sql
+   select prosrc like '%USE-217%' from pg_proc where oid = 'private.file_limit_check()'::regprocedure;
+   ```
+   gives `true`. Tell the team it is applied.
+
+- **What changes now.** Nothing anyone sees: the app's own ways of saving an image send each id as one type, and a retry as the same type.
+- **Rolling the app back** in Vercel after the push: keep the migration. The app before it answers storage's 409 for a second name of an id as `upload_exists`, as it answers a second upload of the same name.
+
 ### USE-115: the home list shows small copies of pictures
 
 **The owner applied `20261223000000_small_images.sql` to the hosted project on 23 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. It goes after USE-178's `20261222170000_backup_due_after_deletion.sql`, and the new app needs it: **push it before you deploy this version.**

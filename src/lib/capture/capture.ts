@@ -32,6 +32,15 @@ export function imagePath(userId: string, id: string, contentType: ImageType): s
 }
 
 /**
+ * Every path an item's image can have, one for each accepted type. An id
+ * holds one file whichever type it was sent as (USE-217): storage's trigger
+ * refuses a second of these names while one is stored.
+ */
+export function uploadPaths(userId: string, id: string): string[] {
+  return (Object.keys(IMAGE_TYPES) as ImageType[]).map((contentType) => imagePath(userId, id, contentType));
+}
+
+/**
  * Save one item. This is a single insert: the database chooses the status,
  * queues the job and counts the capture in the same transaction. Nothing here
  * fetches the link or calls a model.
@@ -115,8 +124,11 @@ export async function storeUpload(
 
   const path = imagePath(ctx.userId, id, input.contentType);
   // A file already stored for this id: an earlier try whose confirm was lost,
-  // or another upload of the id. Only an id the client chose can have one.
-  const found = async () => input.id !== undefined && (await ctx.fileInfo(path)) !== null;
+  // or another upload of the id. Looked for under all three names, since one
+  // sent as another type holds the id too (USE-217). Only an id the client
+  // chose can have one.
+  const found = async () =>
+    input.id !== undefined && (await Promise.all(uploadPaths(ctx.userId, id).map((at) => ctx.fileInfo(at)))).some((file) => file !== null);
   // Before the space is looked at: such a file is counted in the space used,
   // and its confirm must still go through.
   if (await found()) return { outcome: "upload_exists" };
@@ -147,10 +159,16 @@ export async function storeUpload(
     if (error instanceof CaptureBackendError) {
       const late = await full();
       if (late) return late;
+      // The trigger also refuses a second file for this id (USE-217), which
+      // storage answers 409 as for the same name. Looked for here too, so
+      // the answer doesn't rest on how storage words that refusal.
+      if (await found()) return { outcome: "upload_exists" };
     }
     throw error;
   }
-  // The same id sent twice at the same moment: the first stored it.
+  // Another upload of this id, sent at the same moment, stored its file
+  // first: under this name, or under another, which storage's trigger then
+  // refuses this one for (USE-217).
   if (stored === "exists") return { outcome: "upload_exists" };
   return { outcome: "stored", id };
 }
