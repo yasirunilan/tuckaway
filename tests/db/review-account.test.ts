@@ -6,7 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from "v
 
 import { reviewSignIn } from "@/lib/auth/review-sign-in";
 
-import { admin, anon, createAccount, createUserWithData, deleteAccount, deleteUser, parkQueuedJobs, sealedItem, signInWithCode, type TestUser } from "./helpers";
+import { admin, anon, blockedBy, createAccount, createUserWithData, deleteAccount, deleteUser, parkQueuedJobs, sealedItem, signInWithCode, waiterOf, type TestUser } from "./helpers";
 import { codeIn, mailAfter, waitForMail } from "./mail";
 import { totp } from "./totp";
 
@@ -692,5 +692,197 @@ describe("deleting an account", () => {
     }
     // A sign-in that came after the deletion finds no mark, or fails its count's foreign key; none deadlocks.
     expect([...seen].filter((answer) => !/^(ok|not_review|error:23503)$/.test(answer))).toEqual([]);
+  }, 60_000);
+});
+
+// USE-228 (threat 262, decision 204): a confirmation of an app code takes the
+// account's auth.users row at its challenge, without waiting, and
+// mark_review_account takes it `for update` before it looks for a factor.
+// So a factor and a mark made at the same moment never both stand: whichever
+// comes second is refused. Held by QA's method (USE-168 comment acd3afcb), H
+// on `holder` and T, the sign-in service's statements as postgres, on
+// `writer`; the pool's `sql` asks pg_blocking_pids.
+describe("a mark and an authenticator app at the same moment (USE-228)", () => {
+  const holder = postgres(local.dbUrl, { max: 1, onnotice: () => {} });
+  const writer = postgres(local.dbUrl, { max: 1, onnotice: () => {} });
+  const HAS_APP = "That account has an authenticator app. The review account can't have one: remove it first.";
+
+  afterAll(async () => {
+    await Promise.all([holder.end(), writer.end()]);
+  });
+
+  type Step = (tx: postgres.TransactionSql) => Promise<string>;
+  type App = { factorId: string; key: string; challengeId: string };
+
+  /** A call's answer, or its error's code and message: the mark's refusals are known by their words. */
+  const answerOf = (run: Promise<string>) => run.catch((error: { code?: string; message?: string }) => `error:${error.code ?? "unknown"}:${error.message ?? ""}`);
+
+  /** The answer, or "no answer in N s": a call that answers in time never waited for a lock timeout (20 s). */
+  const within = (ms: number, answer: Promise<string>) =>
+    Promise.race([answer, new Promise<string>((resolve) => setTimeout(() => resolve(`no answer in ${ms / 1000} s`), ms))]);
+
+  /** `first` in a transaction on `conn`, kept open; `finish` runs `second` and commits. Resolves once `first` has run, with the transaction's process id. */
+  async function held(conn: postgres.Sql, first: Step, second: Step) {
+    let go!: () => void;
+    const gate = new Promise<void>((resolve) => (go = resolve));
+    let ready!: (pid: number) => void;
+    const opened = new Promise<number>((resolve) => (ready = resolve));
+    const done = answerOf(
+      conn.begin(async (tx) => {
+        await tx`set local lock_timeout = '20s'`;
+        const [{ pid }] = await tx`select pg_backend_pid() as pid`;
+        await first(tx);
+        ready(pid as number);
+        await gate;
+        return second(tx);
+      }),
+    );
+    const pid = await Promise.race([opened, done]);
+    if (typeof pid === "string") throw new Error(`the held call ended before it was held: ${pid}`);
+    return { pid, finish: () => (go(), done) };
+  }
+
+  /** `run` in a transaction of its own on `conn`. Resolves with its process id just before `run` is sent; `answer` is its answer. */
+  async function started(conn: postgres.Sql, run: Step) {
+    let ready!: (pid: number) => void;
+    const opened = new Promise<number>((resolve) => (ready = resolve));
+    const answer = answerOf(
+      conn.begin(async (tx) => {
+        await tx`set local lock_timeout = '20s'`;
+        const [{ pid }] = await tx`select pg_backend_pid() as pid`;
+        ready(pid as number);
+        return run(tx);
+      }),
+    );
+    const pid = await Promise.race([opened, answer]);
+    if (typeof pid === "string") throw new Error(`the call ended before it was sent: ${pid}`);
+    return { pid, answer };
+  }
+
+  const markIn = (email: string): Step => async (tx) => (await tx`select private.mark_review_account(${email}) as id`)[0].id as string;
+  const factorsOf = async (id: string) => (await sql`select status::text as status from auth.mfa_factors where user_id = ${id}`).map((row) => row.status as string);
+
+  /** A new app enrolled and challenged through the real sign-in service. */
+  async function enrolled(client: SupabaseClient): Promise<App> {
+    const app = await client.auth.mfa.enroll({ factorType: "totp", friendlyName: "Authenticator app", issuer: "Tuckaway" });
+    if (app.error) throw new Error(`enroll: ${app.error.code}`);
+    const challenged = await client.auth.mfa.challenge({ factorId: app.data.id });
+    if (challenged.error) throw new Error(`challenge: ${challenged.error.code}`);
+    return { factorId: app.data.id, key: app.data.totp.secret, challengeId: challenged.data.id };
+  }
+
+  /** What the sign-in service answered a code's confirmation: "verified", or its error's status and code. */
+  const verified = (client: SupabaseClient, app: App) =>
+    client.auth.mfa.verify({ factorId: app.factorId, challengeId: app.challengeId, code: totp(app.key) }).then(
+      ({ error }) => (error ? `error:${error.status ?? "none"}:${error.code ?? "none"}` : "verified"),
+      (error: Error) => `threw:${error.name}`,
+    );
+
+  it("M1. a factor added through the real service while a mark is open waits for the mark, then is refused: the account has no factor, and it is marked", async () => {
+    const a = await account("review-m1");
+    const client = await signInWithCode(a.email);
+    await unmark();
+    try {
+      const h = await held(holder, markIn(a.email), async () => "committed");
+      try {
+        const enrolling = client.auth.mfa
+          .enroll({ factorType: "totp", friendlyName: "Authenticator app", issuer: "Tuckaway" })
+          .then(({ error }) => (error ? `error:${error.status ?? "none"}:${error.code ?? "none"}` : "enrolled"));
+        // review_account_no_factor's key share on the row the mark holds `for update`.
+        await waiterOf(sql, h.pid, enrolling);
+        expect(await h.finish()).toBe("committed");
+        expect(await enrolling).toMatch(/^error:500:/);
+      } finally {
+        await h.finish();
+      }
+      expect(await factorsOf(a.id)).toEqual([]);
+      expect(await marked()).toEqual([a.id]);
+    } finally {
+      await markReviewAgain();
+    }
+  }, 60_000);
+
+  it("M2. a mark while a factor is being added (T): the mark waits for the factor, then is refused in its own words", async () => {
+    const a = await account("review-m2");
+    await unmark();
+    try {
+      // The service's insert (models/factor.go), with review_account_no_factor's key share on auth.users.
+      const t = await held(
+        writer,
+        async (tx) =>
+          (await tx`insert into auth.mfa_factors (id, user_id, friendly_name, factor_type, status, created_at, updated_at, secret)
+                    values (${randomUUID()}, ${a.id}, 'Authenticator app', 'totp', 'unverified', now(), now(), 'made-up') returning 'added' as answer`)[0].answer as string,
+        async () => "committed",
+      );
+      try {
+        const marking = await started(holder, markIn(a.email));
+        await blockedBy(sql, marking.pid, t.pid, marking.answer, { what: "the mark" });
+        expect(await t.finish()).toBe("committed");
+        expect(await marking.answer).toBe(`error:P0001:${HAS_APP}`);
+      } finally {
+        await t.finish();
+      }
+      expect(await factorsOf(a.id)).toEqual(["unverified"]);
+      expect(await marked()).toEqual([]);
+    } finally {
+      await markReviewAgain();
+    }
+  }, 60_000);
+
+  it("M3. a mark while a factor is being confirmed (T, its challenge and its factor): the mark waits for the confirmation, then is refused in its own words, and the factor is confirmed", async () => {
+    const a = await account("review-m3");
+    const app = await enrolled(await signInWithCode(a.email));
+    await unmark();
+    try {
+      const t = await held(
+        writer,
+        async (tx) => {
+          await tx`update auth.mfa_challenges set verified_at = now() where id = ${app.challengeId}`;
+          await tx`update auth.mfa_factors set status = 'verified', updated_at = now() where id = ${app.factorId}`;
+          return "confirming";
+        },
+        async () => "committed",
+      );
+      try {
+        const marking = await started(holder, markIn(a.email));
+        await blockedBy(sql, marking.pid, t.pid, marking.answer, { what: "the mark" });
+        expect(await t.finish()).toBe("committed");
+        expect(await marking.answer).toBe(`error:P0001:${HAS_APP}`);
+      } finally {
+        await t.finish();
+      }
+      expect(await factorsOf(a.id)).toEqual(["verified"]);
+      expect(await marked()).toEqual([]);
+    } finally {
+      await markReviewAgain();
+    }
+  }, 60_000);
+
+  it("M4. a confirmation through the real service while a mark holds the account fails at once; the mark is refused, as the factor exists; once it lets go, a new confirmation succeeds and nothing is marked", async () => {
+    const a = await account("review-m4");
+    const client = await signInWithCode(a.email);
+    const app = await enrolled(client);
+    await unmark();
+    try {
+      // As mark_review_account starts: the account's row `for update`; then the mark itself.
+      const h = await held(holder, async (tx) => (await tx`select 'held' as answer from auth.users where id = ${a.id} for update`)[0].answer as string, markIn(a.email));
+      try {
+        // Answered while H still holds the row, well inside the 20 s lock timeout: it never waited.
+        expect(await within(10_000, verified(client, app))).toMatch(/^error:500:/);
+        expect(await h.finish()).toBe(`error:P0001:${HAS_APP}`);
+      } finally {
+        await h.finish();
+      }
+      expect(await marked()).toEqual([]);
+      expect(await factorsOf(a.id)).toEqual(["unverified"]);
+      // Positive case: once H has rolled back, a new challenge's code is confirmed.
+      const challenged = await client.auth.mfa.challenge({ factorId: app.factorId });
+      if (challenged.error) throw new Error(`challenge: ${challenged.error.code}`);
+      expect(await verified(client, { ...app, challengeId: challenged.data.id })).toBe("verified");
+      expect(await factorsOf(a.id)).toEqual(["verified"]);
+      expect(await marked()).toEqual([]);
+    } finally {
+      await markReviewAgain();
+    }
   }, 60_000);
 });

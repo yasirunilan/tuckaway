@@ -541,7 +541,7 @@ describe("the README's upgrade note for USE-166", () => {
 });
 
 // The trigger check that the USE-104, USE-106 and USE-119 notes send the reader
-// to names each trigger on the four sign-in tables it reads. USE-110 added one,
+// to names each trigger on the six sign-in tables it reads. USE-110 added one,
 // and the check still said 7 rows until USE-160.
 describe("the README's trigger check under step A3", () => {
   it("names every trigger the migrations leave on the sign-in tables, and counts them right", () => {
@@ -549,7 +549,7 @@ describe("the README's trigger check under step A3", () => {
     const left = new Set<string>();
     for (const file of readdirSync(dir).filter((name) => name.endsWith(".sql")).sort()) {
       const sql = readFileSync(path.join(dir, file), "utf8");
-      const statements = /\bcreate (?:or replace )?(?:constraint )?trigger (\w+)\s+(?:before|after|instead of)\b[^;]*?\bon auth\.(?:users|refresh_tokens|sessions|mfa_factors|identities)\b|\bdrop trigger (?:if exists )?(\w+) on auth\.(?:users|refresh_tokens|sessions|mfa_factors|identities)\b/gi;
+      const statements = /\bcreate (?:or replace )?(?:constraint )?trigger (\w+)\s+(?:before|after|instead of)\b[^;]*?\bon auth\.(?:users|refresh_tokens|sessions|mfa_factors|mfa_challenges|identities)\b|\bdrop trigger (?:if exists )?(\w+) on auth\.(?:users|refresh_tokens|sessions|mfa_factors|mfa_challenges|identities)\b/gi;
       for (const [, created, dropped] of sql.matchAll(statements)) {
         if (created) left.add(created);
         else left.delete(dropped);
@@ -1025,6 +1025,49 @@ describe("the README's upgrade note for USE-181 and USE-195", () => {
   });
 });
 
+// USE-217's migration is merged first and pushed from main, never from a
+// branch: the app it ships with looks for an id's file under all three names
+// before the database starts refusing a second one.
+describe("the README's upgrade note for USE-217", () => {
+  const heading = "### USE-217: one upload id holds one file, whatever image type is sent";
+  const migration = "20261223040000_one_file_per_upload_id.sql";
+  const note = section(heading);
+  const text = note.join("\n");
+
+  // USE-178's and USE-115's migrations sort before this one, and USE-115's is
+  // pushed from its own branch before it merges. Pushed after this one, it
+  // would be older than the newest applied, and refused.
+  const pushedBefore = ["20261222170000_backup_due_after_deletion.sql", "20261223000000_small_images.sql"];
+
+  it("names its own migration, which this checkout holds, and USE-178's and USE-115's, which sort before it and are pushed first", () => {
+    const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])];
+    expect(named).toEqual([migration, ...pushedBefore]);
+    expect(readdirSync(path.join(root, "supabase", "migrations"))).toContain(migration);
+    for (const earlier of pushedBefore) expect(earlier < migration).toBe(true);
+    expect(text).toContain("**Push it after USE-178's and USE-115's migrations.**");
+  });
+
+  it("merges first, then pushes once from an up-to-date main, never from a branch", () => {
+    expect(text).toContain("**Merge first, then push from `main`.**");
+    const lines = shellBlocks(note).flat();
+    expect(lines).toEqual(["git fetch origin && git switch main && git pull --ff-only && pnpm install", "pnpm exec supabase db push --remote"]);
+    expect(text).not.toMatch(/origin\/use-\d+/);
+  });
+
+  it("tells the owner to run nothing the CLI suggests when the checkout lacks a migration the hosted project has", () => {
+    expect(text).toContain("Remote migration versions not found in local migrations directory");
+    expect(text).toContain("run none of the commands it suggests");
+    expect(text).toContain("never add `--include-all`");
+  });
+
+  it("checks for the marker the migration puts in file_limit_check", () => {
+    const sql = readFileSync(path.join(root, "supabase", "migrations", migration), "utf8");
+    const body = sql.slice(sql.indexOf("as $$"), sql.lastIndexOf("$$;"));
+    expect(body).toContain("USE-217");
+    expect(text).toContain("select prosrc like '%USE-217%' from pg_proc where oid = 'private.file_limit_check()'::regprocedure;");
+  });
+});
+
 // USE-178's migration changes what backup.accounts() answers, and the run
 // reads it with select *, so the app on main works with either version. It is
 // merged first and pushed from main, as USE-99's is: never from a branch. It
@@ -1071,6 +1114,58 @@ describe("the README's upgrade note for USE-178", () => {
     expect(sql).toContain("returns table (user_id uuid, departed boolean, checked_at timestamptz, deleted_at timestamptz)");
     expect(text).toContain("select 'deleted_at' = any (proargnames) as applied from pg_proc where oid = 'backup.accounts()'::regprocedure;");
     expect(text).toContain("gives `true`.");
+  });
+});
+
+// USE-228's migration adds a trigger on the sign-in service's own table and
+// changes nothing the app calls, so it is merged first and pushed from main,
+// as USE-178's is. It sorts just after USE-217's, and neither needs the other
+// first: until that note is done, a push from main lists the two together. The
+// check reads the trigger itself, enabled as a migration makes it.
+const ONE_FILE_PER_ID = "20261223040000_one_file_per_upload_id.sql";
+const TAKES_ACCOUNT_FIRST = "20261223050000_confirm_takes_account_first.sql";
+
+describe("the README's upgrade note for USE-228", () => {
+  const heading = "### USE-228: deleting an account and confirming an authenticator app at the same moment no longer deadlock";
+  const migration = TAKES_ACCOUNT_FIRST;
+  const note = section(heading);
+  const text = note.join("\n");
+
+  it("names its own migration, and USE-217's, the one before, which this checkout holds just before it", () => {
+    const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])];
+    expect(named).toEqual([migration, ONE_FILE_PER_ID]);
+    expect(nextToEachOther(ONE_FILE_PER_ID, migration)).toEqual([ONE_FILE_PER_ID, migration]);
+  });
+
+  it("says the migration before may be listed with its own, that both can go in one push, and to answer no to any other", () => {
+    expect(text).toContain(
+      `lists the migrations to apply: \`${migration}\`, with the USE-217 note's \`${ONE_FILE_PER_ID}\` before it if that note below isn't done yet. Both can go in this one push. Then answer yes, and if that one was in the list, do step 3 of that note too.`,
+    );
+    expect(text).toContain("If it lists any other migration, answer no.");
+  });
+
+  it("merges first, then pushes once from an up-to-date main, never from a branch, and stops if the trigger is refused", () => {
+    expect(text).toContain("**Merge first, then push from `main`.**");
+    const lines = shellBlocks(note).flat();
+    expect(lines).toEqual(["git fetch origin && git switch main && git pull --ff-only && pnpm install", "pnpm exec supabase db push --remote"]);
+    expect(text).not.toMatch(/origin\/use-\d+/);
+    expect(text).toContain("If the hosted project refuses the trigger, tell the team.");
+  });
+
+  it("tells the owner to run nothing the CLI suggests when the checkout lacks a migration the hosted project has", () => {
+    expect(text).toContain("Remote migration versions not found in local migrations directory");
+    expect(text).toContain("run none of the commands it suggests");
+    expect(text).toContain("supabase migration repair");
+    expect(text).toContain("never add `--include-all`");
+  });
+
+  it("checks for the trigger the migration makes, on the table it names, enabled", () => {
+    const sql = readFileSync(path.join(root, "supabase", "migrations", migration), "utf8");
+    expect(sql).toContain("create trigger confirm_takes_account_first\n  before update of verified_at on auth.mfa_challenges\n");
+    expect(text).toContain(
+      "select count(*) from pg_trigger where tgrelid = 'auth.mfa_challenges'::regclass and tgname = 'confirm_takes_account_first' and tgenabled = 'O';",
+    );
+    expect(text).toContain("gives `1`.");
   });
 });
 
