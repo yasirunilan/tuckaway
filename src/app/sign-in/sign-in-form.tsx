@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useActionState, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { Button } from "@/components/button";
 import { PadlockIcon } from "@/components/icons";
@@ -110,6 +110,15 @@ export function SignInForm({
   const [noticeGone, setNoticeGone] = useState(false);
 
   const emailField = useRef<HTMLInputElement>(null);
+  // Set at the press, before React draws "Sending…". The button is only
+  // marked busy, so a click on it or Enter in the field would still send the
+  // form: this stops each of them until the answer (USE-278).
+  const pressed = useRef(false);
+
+  // Before the answer is painted, so a press as soon as it shows is heard.
+  useLayoutEffect(() => {
+    if (!requesting) pressed.current = false;
+  }, [requesting, request]);
 
   const onCodeStep = request.step === "code" && changing !== request;
   // Reached on the way to a share: one more line says why.
@@ -173,7 +182,8 @@ export function SignInForm({
           action={requestAction}
           onSubmit={(event) => {
             // Busy: a second press sends nothing.
-            if (requesting) return event.preventDefault();
+            if (pressed.current || requesting) return event.preventDefault();
+            pressed.current = true;
             setNoticeGone(true);
             setAnswerGone(request);
           }}

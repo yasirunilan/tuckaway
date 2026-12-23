@@ -1,7 +1,7 @@
 "use client";
 
 import { unstable_rethrow } from "next/navigation";
-import { useActionState, useEffect, useRef, useState } from "react";
+import { useActionState, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/button";
 import { TextField } from "@/components/text-field";
@@ -75,6 +75,15 @@ export function AppCodeForm({ next, email, timedOut }: { next: string; email: st
   const field = useRef<HTMLInputElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const viewHeading = useRef<HTMLHeadingElement>(null);
+  // Set at the press, before React draws "Signing in…". The button is only
+  // marked busy, so a click on it or Enter in the field would still send the
+  // form: this stops each of them until the answer (USE-278).
+  const pressed = useRef(false);
+
+  // Before the answer is painted, so a press as soon as it shows is heard.
+  useLayoutEffect(() => {
+    if (!checking) pressed.current = false;
+  }, [checking, state]);
 
   const answer = state.answer;
   const view = timedOut && state.presses === 0 ? "too_late" : answer === "too_late" || answer === "ended" ? answer : null;
@@ -134,9 +143,10 @@ export function AppCodeForm({ next, email, timedOut }: { next: string; email: st
 
       <form
         action={action}
-        // A second press while "Signing in…" shows sends nothing.
+        // Busy: a second press sends nothing.
         onSubmit={(event) => {
-          if (checking) event.preventDefault();
+          if (pressed.current || checking) event.preventDefault();
+          else pressed.current = true;
         }}
         noValidate
         className="mt-4"
