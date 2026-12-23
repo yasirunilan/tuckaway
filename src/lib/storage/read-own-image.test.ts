@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { A, B, FILE, REFUSED_PATHS } from "../../../tests/storage-path-cases";
+import { A, B, FILE, REFUSED_PATHS, REFUSED_SMALL_PATHS, SMALL } from "../../../tests/storage-path-cases";
+import { SMALL_IMAGE_STORED_MAX_BYTES } from "@/lib/images/small-size";
+
 import { checkedEtag, MAX_READ_BYTES, readOwnImage, type ReadOwnImageInput } from "./read-own-image";
 
 const STORAGE = "http://127.0.0.1:54321";
@@ -209,6 +211,51 @@ describe("readOwnImage (USE-130, USE-133, USE-183)", () => {
     const { fetcher, seen } = answering(() => partial("bytes 0-3/4"));
     expect(await readOwnImage(input(fetcher, { path }))).toBe("refused");
     expect(seen).toEqual([]);
+  });
+
+  // USE-115: a small copy's own name is read too, still only in the caller's own folder.
+  it("reads an app-made small copy in the caller's own folder, as it reads a picture, for the bytes counted", async () => {
+    const { fetcher, seen } = answering(() => partial("bytes 0-3/4"));
+    expect(await readOwnImage(input(fetcher, { path: `${A}/${SMALL}` }))).toMatchObject({ etag: ETAG, length: 4, rangeIgnored: false });
+    expect(seen[0].url).toBe(`${STORAGE}/storage/v1/object/authenticated/items/${A}/${SMALL}`);
+    const headers = new Headers(seen[0].init.headers);
+    expect(headers.get("range")).toBe("bytes=0-3");
+    expect([...headers.keys()].sort()).toEqual(["apikey", "authorization", "range"]);
+  });
+
+  // The largest small copy stored is 61,469 bytes (attach_small_image,
+  // take_small_image_file): a count of more for one is never read.
+  it("asks for up to 61,469 bytes of a small copy, and for more answers failed, reading no key and asking storage nothing", async () => {
+    const most = SMALL_IMAGE_STORED_MAX_BYTES;
+    expect(most).toBe(61_469);
+    const asked = answering(() => partial(`bytes 0-${most - 1}/${most}`, new Uint8Array(0), {}));
+    await readOwnImage(input(asked.fetcher, { path: `${A}/${SMALL}`, bytes: most }));
+    expect(new Headers(asked.seen[0].init.headers).get("range")).toBe(`bytes=0-${most - 1}`);
+    for (const bytes of [most + 1, 262_144, MAX_READ_BYTES]) {
+      const read: string[] = [];
+      const env = new Proxy(ENV, {
+        get: (target, name: string) => (read.push(name), target[name as keyof typeof ENV]),
+      });
+      const { fetcher, seen } = answering(() => partial("bytes 0-3/4"));
+      expect(await readOwnImage(input(fetcher, { path: `${A}/${SMALL}`, bytes, env })), String(bytes)).toBe("failed");
+      expect(read, String(bytes)).toEqual([]);
+      expect(seen, String(bytes)).toEqual([]);
+    }
+    // An original of that size is still read.
+    const original = answering(() => partial(`bytes 0-${most}/${most + 1}`, new Uint8Array(0), {}));
+    await readOwnImage(input(original.fetcher, { bytes: most + 1 }));
+    expect(new Headers(original.seen[0].init.headers).get("range")).toBe(`bytes=0-${most}`);
+  });
+
+  it.each(REFUSED_SMALL_PATHS.filter(([name]) => name !== "the original's name"))("asks storage nothing, nor reads the key, when a small copy's path is %s", async (_name, path) => {
+    const read: string[] = [];
+    const env = new Proxy(ENV, {
+      get: (target, name: string) => (read.push(name), target[name as keyof typeof ENV]),
+    });
+    const { fetcher, seen } = answering(() => partial("bytes 0-3/4"));
+    expect(await readOwnImage(input(fetcher, { path, env }))).toBe("refused");
+    expect(seen).toEqual([]);
+    expect(read).toEqual([]);
   });
 
   it("asks storage nothing for another user's file, or a name the app does not give", async () => {

@@ -15,7 +15,14 @@ function batchOf(count: number): Batch {
 }
 
 const chosen = (count: number) => Array.from({ length: count }, (_, index) => new Blob([`original ${index}`], { type: "image/png" }));
-const shrunk = (index: number) => ({ blob: new Blob([`small ${index}`], { type: "image/webp" }), contentType: "image/webp" as const, width: 1, height: 1 });
+const shrunk = (index: number) => ({
+  blob: new Blob([`small ${index}`], { type: "image/webp" }),
+  contentType: "image/webp" as const,
+  width: 1,
+  height: 1,
+  // The list's small copy, from the same decode (USE-115).
+  small: { blob: new Blob([`list copy ${index}`], { type: "image/webp" }), contentType: "image/webp" as const },
+});
 
 /** Resolves once every queued microtask and timer-free promise has run. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -119,6 +126,21 @@ describe("the import driver", () => {
       expect(files).not.toContain(save.blob);
       expect(await save.blob.text()).toMatch(/^small /);
     }
+  });
+
+  it("passes each file's small copy on with its save, and saves a file whose small copy couldn't be made all the same (USE-115)", async () => {
+    const store = createImportStore(batchOf(3));
+    // Files are prepared one at a time, in order.
+    let prepared = 0;
+    const h = harness(undefined, () => {
+      const index = prepared++;
+      return { ok: true, image: index === 1 ? { ...shrunk(index), small: null } : shrunk(index) };
+    });
+    createDriver(store, chosen(3), h.deps).start();
+    await drain(h, store);
+    expect(countsOf(store.get().entries).saved).toBe(3);
+    const smalls = await Promise.all(h.saves.map(async (save) => [save.id, save.small ? await save.small.blob.text() : null]));
+    expect(Object.fromEntries(smalls)).toEqual({ "item-0": expect.stringMatching(/^list copy /), "item-1": null, "item-2": expect.stringMatching(/^list copy /) });
   });
 
   it("decodes one file at a time and uploads at most two at once", async () => {
@@ -393,7 +415,10 @@ describe("the import driver and the upload gate", () => {
 // itself included, is at most the import's part of the minute, worked out
 // from `IMPORT_MINUTE_SHARE` by the app's own `importCaptureLimit`; any other
 // while it is at most 60. So the cases follow a change to the share. The real
-// `saveImage` sends the requests, so the marks are the app's own.
+// `saveImage` sends the requests, so the marks are the app's own. A saved
+// image's small copy (USE-115) goes to the item's own route, which counts it
+// as a request for the item, apart from saves: the stand-in answers it as that
+// route does and leaves it out of the minute and the day.
 describe("the import driver leaving room in each minute (USE-194)", () => {
   /** Each request takes this long on the fake clock. */
   const REQUEST_MS = 250;
@@ -414,6 +439,8 @@ describe("the import driver leaving room in each minute (USE-194)", () => {
     const log: { marked: boolean; minute: number; count: number; allowed: boolean }[] = [];
     /** The wait in milliseconds of each refusal for the minute, in order. */
     const given: number[] = [];
+    /** Each small copy sent (USE-115), in order. */
+    const smalls: { marked: boolean }[] = [];
     /** Lanes waiting out a refusal, each until its time on the clock. */
     const sleepers = new Set<{ wake: number; resolve: () => void }>();
     const wakeDue = () => {
@@ -442,7 +469,12 @@ describe("the import driver leaving room in each minute (USE-194)", () => {
     const fetcher: Fetcher = async (url, init) => {
       clock.now += REQUEST_MS;
       wakeDue();
-      const wait = count(new Headers(init.headers).get("x-tuckaway-import") === "1");
+      const marked = new Headers(init.headers).get("x-tuckaway-import") === "1";
+      if (/^\/api\/items\/[^/]+\/small-image$/.test(url)) {
+        smalls.push({ marked });
+        return Response.json({ result: "attached" }, { status: 201 });
+      }
+      const wait = count(marked);
       if (wait > 0 && wait <= 60) given.push(wait * 1000);
       if (wait > 0) return Response.json({ error: "slow_down", message: "m", retryAfter: wait }, { status: 429, headers: { "retry-after": String(wait) } });
       if (url.startsWith("/api/capture/upload")) {
@@ -476,6 +508,7 @@ describe("the import driver leaving room in each minute (USE-194)", () => {
       saved,
       log,
       given,
+      smalls,
       /** The minutes in which the import was turned away: each is one wait by itself. */
       waits: () => new Set(log.filter((request) => request.marked && !request.allowed).map((request) => request.minute)).size,
       /** A save from the add sheet, the share sheet or a token at this moment: one request without the mark. True when let in. */
@@ -516,6 +549,8 @@ describe("the import driver leaving room in each minute (USE-194)", () => {
     expect(store.get().phase).toBe("finished");
     expect(countsOf(store.get().entries)).toMatchObject({ saved: 50, failed: 0 });
     expect(stood.saved.size).toBe(50);
+    // Each one's small copy once, after its save, without the import's mark.
+    expect(stood.smalls).toEqual(Array.from({ length: 50 }, () => ({ marked: false })));
     // Each image is two requests, its upload and its save. A lane turned away
     // at a save sends the upload again too, so a refusal can add one more.
     const marked = stood.log.filter((request) => request.marked);
