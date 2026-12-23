@@ -107,6 +107,7 @@ describe("the item endpoints", () => {
       authenticate: async () => ({ userId: USER, supabase: refusedClient() }),
       takeImage: allowEveryImageRequest,
       takeImageFile,
+      takeSmallImageFile: async () => ({ outcome: "missing" as const }),
       readImage,
       accountKey: async () => "account_key" as const,
       log: () => {},

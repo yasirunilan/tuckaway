@@ -130,6 +130,8 @@ describe("search_sealed_items", () => {
           "matched",
           "owner_title_sealed",
           "skip_ai",
+          // USE-115: the small copy's name, derived from the ids, never content.
+          "small_file_path",
           "source_url_sealed",
           "status",
           "title_sealed",

@@ -1118,6 +1118,8 @@ describe("a deletion and the account's request counts (USE-168, threat 92)", () 
       "public.take_image_request",
       "public.take_image_units",
       "public.take_request",
+      // USE-115: its reads lock nothing; its first lock is the account's image row, made if there is none.
+      "public.take_small_image_file",
       "public.verify_capture_token",
     ]);
   });

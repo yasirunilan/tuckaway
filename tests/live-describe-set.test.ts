@@ -6,7 +6,7 @@ import type { Description } from "@/lib/ai/schema";
 import { FETCH_LIMITS } from "@/lib/fetcher";
 import { extractPage } from "@/lib/fetcher/extract";
 import { MAX_IMAGE_BYTES } from "@/lib/worker/enrichers/image";
-import { checkImage } from "@/lib/worker/enrichers/image-bytes";
+import { checkImage } from "@/lib/images/image-bytes";
 
 import { flagsFor } from "./live-describe/checks";
 import { APPROVED_ITEM_IDS, approvedItems, readDescribeLiveSettings } from "./live-describe/guards";

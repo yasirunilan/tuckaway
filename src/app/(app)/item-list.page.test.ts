@@ -444,7 +444,7 @@ describe("the out-of-date notice on home", () => {
       await user.click(screen.getByRole("button", { name: "Choose an image" }));
       fireEvent.change(picker, { target: { files: [new File(["x"], "photo.jpg", { type: "image/jpeg" })] } });
       await act(async () => {
-        shrink.waiting.shift()?.({ blob: new Blob(["x"], { type: "image/webp" }), contentType: "image/webp", width: 10, height: 10 });
+        shrink.waiting.shift()?.({ blob: new Blob(["x"], { type: "image/webp" }), contentType: "image/webp", width: 10, height: 10, small: null });
         await new Promise((resolve) => setTimeout(resolve, 0));
       });
       await user.click(dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!);

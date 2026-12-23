@@ -164,16 +164,18 @@ describe("every table, including ones added in future", () => {
     );
   });
 
+  // small_file_path (USE-115) is a name the database makes from the item's own
+  // ids, like file_path: never content, and its check holds it to that.
   // items.read_failure (USE-207) is not content: like status, it is one of a
   // few fixed words chosen by Tuckaway's code, and holds nothing the person
   // saved and nothing a site sent (rule 8). The next test holds it to them.
-  it("has no text, text list or tsvector column on items, item_content or item_embeddings but kind, status, read_failure, file_path and model (USE-143, USE-207)", async () => {
+  it("has no text, text list or tsvector column on items, item_content or item_embeddings but kind, status, read_failure, file_path, small_file_path and model (USE-143, USE-207)", async () => {
     const columns = await sql`
       select table_name || '.' || column_name as name from information_schema.columns
        where table_schema = 'public' and table_name in ('items', 'item_content', 'item_embeddings')
          and (data_type in ('text', 'character varying', 'character', 'tsvector', 'json', 'jsonb') or (data_type = 'ARRAY' and udt_name not in ('_int4')))
        order by 1`;
-    expect(columns.map((row) => row.name)).toEqual(["item_content.model", "item_embeddings.model", "items.file_path", "items.kind", "items.read_failure", "items.status"]);
+    expect(columns.map((row) => row.name)).toEqual(["item_content.model", "item_embeddings.model", "items.file_path", "items.kind", "items.read_failure", "items.small_file_path", "items.status"]);
     // The positive side: the sealed columns are there to be found by the same read.
     const [{ count }] = await sql`
       select count(*)::int as count from information_schema.columns
@@ -205,6 +207,53 @@ describe("every table, including ones added in future", () => {
     expect(trigger.definition).toBe(
       "CREATE TRIGGER item_content_touch_updated_at BEFORE UPDATE OF title_sealed, summary_sealed, item_type_sealed, tags_sealed, extracted_text_sealed, model ON public.item_content FOR EACH ROW EXECUTE FUNCTION private.touch_updated_at()",
     );
+  });
+
+  it("holds an item's small copy's name to the two its own ids make, on an image with an original, found by an index of its own (USE-115)", async () => {
+    const [shape] = await sql`select pg_get_constraintdef(oid) as definition from pg_constraint where conrelid = 'public.items'::regclass and conname = 'items_small_file_path_shape'`;
+    expect(shape.definition).toBe(
+      "CHECK (((small_file_path IS NULL) OR ((kind = 'image'::text) AND (file_path IS NOT NULL) AND ((small_file_path = ((((user_id)::text || '/'::text) || (id)::text) || '.small.jpg'::text)) OR (small_file_path = ((((user_id)::text || '/'::text) || (id)::text) || '.small.webp'::text))))))",
+    );
+    const [index] = await sql`select indexdef from pg_indexes where schemaname = 'public' and indexname = 'items_user_small_file_idx'`;
+    expect(index.indexdef).toBe("CREATE INDEX items_user_small_file_idx ON public.items USING btree (user_id, small_file_path) WHERE (small_file_path IS NOT NULL)");
+    // No role writes it but attach_small_image.
+    const [grants] = await sql`
+      select has_column_privilege('authenticated', 'public.items', 'small_file_path', 'insert') as insert,
+             has_column_privilege('authenticated', 'public.items', 'small_file_path', 'update') as update,
+             has_column_privilege('authenticated', 'public.items', 'small_file_path', 'select') as select`;
+    expect({ ...grants }).toEqual({ insert: false, update: false, select: true });
+  });
+
+  it("moves an item's updated_at on every change but the small copy's name (USE-115)", async () => {
+    const [trigger] = await sql`
+      select pg_get_triggerdef(t.oid) as definition from pg_trigger t
+       where t.tgrelid = 'public.items'::regclass and t.tgname = 'items_touch_updated_at'`;
+    expect(trigger.definition).toBe(
+      "CREATE TRIGGER items_touch_updated_at BEFORE UPDATE ON public.items FOR EACH ROW WHEN ((NOT (old.small_file_path IS DISTINCT FROM new.small_file_path))) EXECUTE FUNCTION private.touch_updated_at()",
+    );
+  });
+
+  it("keeps the small copies' sent bytes on the image count with their own cycle, both or neither, and the day's with sent_day (USE-115)", async () => {
+    const checks = await sql`
+      select pg_get_constraintdef(oid) as definition from pg_constraint
+       where conrelid = 'private.request_counts'::regclass
+         and (pg_get_constraintdef(oid) like '%month_sent%' or pg_get_constraintdef(oid) like '%sent_day_small%')
+       order by pg_get_constraintdef(oid) collate "C"`;
+    expect(checks.map((row) => row.definition)).toEqual([
+      "CHECK (((month_sent_start IS NULL) = (month_sent_bytes IS NULL)))",
+      "CHECK (((sent_day IS NULL) = (sent_day_small_bytes IS NULL)))",
+      "CHECK ((month_sent_bytes >= 0))",
+      "CHECK ((sent_day_small_bytes >= 0))",
+    ]);
+    const columns = await sql`
+      select column_name, data_type, is_nullable from information_schema.columns
+       where table_schema = 'private' and table_name = 'request_counts' and (column_name like 'month_sent%' or column_name = 'sent_day_small_bytes')
+       order by 1`;
+    expect(columns.map((row) => ({ ...row }))).toEqual([
+      { column_name: "month_sent_bytes", data_type: "bigint", is_nullable: "YES" },
+      { column_name: "month_sent_start", data_type: "date", is_nullable: "YES" },
+      { column_name: "sent_day_small_bytes", data_type: "integer", is_nullable: "YES" },
+    ]);
   });
 
   it("lets the items bucket take only the sealed label (USE-143, threat 217)", async () => {
@@ -239,7 +288,7 @@ describe("every table, including ones added in future", () => {
       select pg_get_function_result(p.oid) as result from pg_proc p join pg_namespace n on n.oid = p.pronamespace
       where n.nspname = 'public' and p.proname = 'search_sealed_items'`;
     expect(row.result).toBe(
-      "TABLE(id uuid, kind text, status text, skip_ai boolean, created_at timestamp with time zone, file_path text, matched text[], " +
+      "TABLE(id uuid, kind text, status text, skip_ai boolean, created_at timestamp with time zone, file_path text, small_file_path text, matched text[], " +
         "source_url_sealed bytea, user_note_sealed bytea, owner_title_sealed bytea, title_sealed bytea)",
     );
   });
@@ -329,6 +378,8 @@ describe("the rest of the schema", () => {
   const API_FUNCTIONS = [
     { name: "ai_budget_for_me", arguments: "", definer: true },
     { name: "analyze_item", arguments: "p_item_id uuid", definer: true },
+    // USE-115: records the caller's own item's small copy, once its file is checked (tests/db/small-images.test.ts).
+    { name: "attach_small_image", arguments: "p_item_id uuid, p_extension text", definer: true },
     { name: "check_import", arguments: "p_import_id uuid", definer: true },
     { name: "correct_item", arguments: "p_item_id uuid, p_owner_title_sealed bytea, p_owner_tags_added_sealed bytea, p_owner_tags_removed_sealed bytea, p_head_words integer[], p_words_version smallint, p_expected_updated_at timestamp with time zone, p_expected_owner_changed_at timestamp with time zone", definer: true },
     // USE-134: the account's own content key, made once, for auth.uid() only (tests/db/account-keys.test.ts).
@@ -356,18 +407,24 @@ describe("the rest of the schema", () => {
     // USE-166: the image route's count since then, rate and sent units, for auth.uid() only (tests/db/data-budget.test.ts).
     { name: "take_image_units", arguments: "p_units integer, p_sent_units integer, p_per_minute integer, p_per_day integer, OUT allowed boolean, OUT retry_after_seconds integer, OUT budget_resets_at timestamp with time zone", definer: true },
     { name: "take_request", arguments: "p_kind text, p_per_minute integer, p_per_day integer, OUT allowed boolean, OUT retry_after_seconds integer", definer: true },
+    // USE-115: the image route's count of the caller's own small copy, by its stored length, before storage is asked for it, for auth.uid() only (tests/db/small-image-count.test.ts, tests/db/data-budget.test.ts).
+    { name: "take_small_image_file", arguments: "p_item_id uuid, p_if_none_match text, OUT outcome text, OUT retry_after_seconds integer, OUT budget_resets_at timestamp with time zone, OUT file_bytes integer, OUT etag text", definer: true },
   ];
   // The uuid parameters a user may pass: an item id and an import id, each
   // checked against auth.uid() inside its function (tests/db/retry.test.ts,
   // tests/db/imports.test.ts, tests/db/delete.test.ts, tests/db/correct.test.ts,
-  // tests/db/analyze.test.ts, tests/db/image-file-count.test.ts). Never a user.
+  // tests/db/analyze.test.ts, tests/db/image-file-count.test.ts,
+  // tests/db/small-images.test.ts, tests/db/small-image-count.test.ts).
+  // Never a user.
   const UUID_PARAMETERS: Record<string, string[]> = {
     retry_item: ["p_item_id"],
     analyze_item: ["p_item_id"],
+    attach_small_image: ["p_item_id"],
     check_import: ["p_import_id"],
     delete_item: ["p_item_id"],
     correct_item: ["p_item_id"],
     take_image_file: ["p_item_id"],
+    take_small_image_file: ["p_item_id"],
   };
 
   it("exposes exactly the reviewed functions to signed-in users", async () => {
@@ -390,6 +447,19 @@ describe("the rest of the schema", () => {
       }
       expect(source, proname).toMatch(/\b(tags|owner_title|user_note)_sealed\b/);
     }
+  });
+
+  // USE-203 (20261221200000) made check_capacity choose the old sign-in
+  // email rows once, in an array, so no plan removes more than 1,000 a run.
+  // USE-115 replaces check_capacity again, for its egress sum alone, from
+  // that copy: a replacement made from an older copy would quietly undo the
+  // fix, and fails here (arch110, USE-115).
+  it("keeps USE-203's one choice of old sign-in email rows in check_capacity", async () => {
+    const [row] = await sql`select regexp_replace(prosrc, '--[^\n]*', '', 'g') as source from pg_proc where oid = 'public.check_capacity(integer, bigint, bigint, bigint, integer)'::regprocedure`;
+    expect(row.source).toContain("= any (array(");
+    expect(row.source).not.toMatch(/\bctid\s+in\s*\(/);
+    // And the egress sum is USE-115's, with the small copies' real bytes.
+    expect(row.source).toContain("private.capacity_served(v_cycle)");
   });
 
   // USE-106: sign_up_state, the one function a signed-out visitor may call.
@@ -918,8 +988,9 @@ describe("the rest of the schema", () => {
         cmd: "INSERT",
         roles: ["authenticated"],
         qual: null,
+        // USE-115: and the small copy's name beside the original's.
         with_check:
-          "((bucket_id <> 'items'::text) OR (name ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.(jpg|png|webp)$'::text))",
+          "((bucket_id <> 'items'::text) OR (name ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.(jpg|png|webp)$'::text) OR (name ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.small\\.(jpg|webp)$'::text))",
       },
       { policyname: "items_files_guard", cmd: "ALL", roles: ["authenticated"], qual: "( SELECT guard.request_allowed() AS request_allowed)", with_check: "( SELECT guard.request_allowed() AS request_allowed)" },
       // USE-133: a session sees a row of the items bucket only to upload, look up,

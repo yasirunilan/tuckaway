@@ -114,6 +114,12 @@ function ownerEra(text: string): string[] {
 
 const NOTES: { issue: string; heading: string; migration: string; applied: string; appliedWhat?: string; alsoListed?: string }[] = [
   {
+    issue: "USE-115",
+    heading: "### USE-115: the home list shows small copies of pictures",
+    migration: "20261223000000_small_images.sql",
+    applied: "23 Dec 2026",
+  },
+  {
     issue: "USE-207",
     heading: "### USE-207: a link whose page can't be read shows as saved, and Try again shows only when it could work",
     migration: "20261220130000_read_failure.sql",
@@ -612,6 +618,47 @@ describe("the README's upgrade note for USE-99", () => {
     const start = checks.findIndex((line) => line.startsWith("34. **"));
     expect(start).toBeGreaterThan(0);
     expect(checks.slice(start, start + 4).map((line) => line.trim())).toContain(query);
+  });
+});
+
+// USE-115's push is done (23 Dec 2026), from its branch before the merge, as
+// USE-166's was. Its migration goes after USE-178's, and the note names it.
+describe("the README's upgrade note for USE-115", () => {
+  const { heading, migration } = NOTES.find((note) => note.issue === "USE-115")!;
+  const text = section(heading).join("\n");
+
+  it("names its own migration with USE-178's, which goes first, and nothing lies between them", () => {
+    const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])].sort();
+    expect(named).toEqual([BACKUP_DUE, migration]);
+    const migrations = readdirSync(path.join(root, "supabase", "migrations")).filter((file) => file.endsWith(".sql")).sort();
+    expect(migrations.slice(migrations.indexOf(BACKUP_DUE) + 1, migrations.indexOf(migration) + 1)).toEqual([migration]);
+  });
+
+  it("says to push before deploying, because the new app needs the migration", () => {
+    expect(text).toContain("**push it before you deploy this version.**");
+    expect(text).toContain("so it does not work against the old database: never deploy it first.");
+  });
+
+  it("checks the four new functions by name, the image route's count among them", () => {
+    expect(text).toContain("('attach_small_image', 'capacity_served', 'image_sent_room', 'take_small_image_file')");
+    expect(text).toContain("gives the four names.");
+    expect(text).not.toContain("count_small_image_sent");
+  });
+
+  it("names the functions the app before it uses that it changes, check_capacity as USE-203 left it and the backup's wait among them", () => {
+    expect(text).toContain("adds four functions, and changes nine the app before it uses");
+    expect(text).toContain("- `check_capacity` (as USE-203 left it), `count_backup_read`, `private.data_budget_used` and `private.capacity_keep_departed`,");
+  });
+
+  it("says what rolling the app back does to deleting a picture with a small copy (QA on PR #161)", () => {
+    expect(text).toContain("**If you roll the app back**");
+    expect(text).toContain("Deploy this version again and delete it once more.");
+  });
+
+  it("points to health check 43, which counts the small copies and any missing", () => {
+    expect(text).toContain("health check 43");
+    const checks = readme.slice(readme.indexOf("### After deploying: health checks"), readme.indexOf("## Upgrade notes"));
+    expect(checks.some((line) => line.startsWith("43. **Small copies of pictures are in place**"))).toBe(true);
   });
 });
 
