@@ -1025,6 +1025,49 @@ describe("the README's upgrade note for USE-181 and USE-195", () => {
   });
 });
 
+// USE-217's migration is merged first and pushed from main, never from a
+// branch: the app it ships with looks for an id's file under all three names
+// before the database starts refusing a second one.
+describe("the README's upgrade note for USE-217", () => {
+  const heading = "### USE-217: one upload id holds one file, whatever image type is sent";
+  const migration = "20261223040000_one_file_per_upload_id.sql";
+  const note = section(heading);
+  const text = note.join("\n");
+
+  // USE-178's and USE-115's migrations sort before this one, and USE-115's is
+  // pushed from its own branch before it merges. Pushed after this one, it
+  // would be older than the newest applied, and refused.
+  const pushedBefore = ["20261222170000_backup_due_after_deletion.sql", "20261223000000_small_images.sql"];
+
+  it("names its own migration, which this checkout holds, and USE-178's and USE-115's, which sort before it and are pushed first", () => {
+    const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])];
+    expect(named).toEqual([migration, ...pushedBefore]);
+    expect(readdirSync(path.join(root, "supabase", "migrations"))).toContain(migration);
+    for (const earlier of pushedBefore) expect(earlier < migration).toBe(true);
+    expect(text).toContain("**Push it after USE-178's and USE-115's migrations.**");
+  });
+
+  it("merges first, then pushes once from an up-to-date main, never from a branch", () => {
+    expect(text).toContain("**Merge first, then push from `main`.**");
+    const lines = shellBlocks(note).flat();
+    expect(lines).toEqual(["git fetch origin && git switch main && git pull --ff-only && pnpm install", "pnpm exec supabase db push --remote"]);
+    expect(text).not.toMatch(/origin\/use-\d+/);
+  });
+
+  it("tells the owner to run nothing the CLI suggests when the checkout lacks a migration the hosted project has", () => {
+    expect(text).toContain("Remote migration versions not found in local migrations directory");
+    expect(text).toContain("run none of the commands it suggests");
+    expect(text).toContain("never add `--include-all`");
+  });
+
+  it("checks for the marker the migration puts in file_limit_check", () => {
+    const sql = readFileSync(path.join(root, "supabase", "migrations", migration), "utf8");
+    const body = sql.slice(sql.indexOf("as $$"), sql.lastIndexOf("$$;"));
+    expect(body).toContain("USE-217");
+    expect(text).toContain("select prosrc like '%USE-217%' from pg_proc where oid = 'private.file_limit_check()'::regprocedure;");
+  });
+});
+
 // USE-178's migration changes what backup.accounts() answers, and the run
 // reads it with select *, so the app on main works with either version. It is
 // merged first and pushed from main, as USE-99's is: never from a branch. It

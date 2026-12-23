@@ -2,6 +2,8 @@ import { expect } from "vitest";
 
 import type { CaptureContext } from "@/lib/capture/context";
 import type { CaptureDeps } from "@/lib/capture/handlers";
+import { IMAGE_TYPES, type ImageType } from "@/lib/capture/schema";
+import { JPEG_SAMPLE, WEBP_LOSSLESS_SAMPLE } from "@/lib/worker/enrichers/image-samples";
 
 import { admin, PNG } from "./helpers";
 import { openStoredImage } from "./sealed-files";
@@ -16,9 +18,47 @@ import { openStoredImage } from "./sealed-files";
 // the rest away and storage decides nothing. So each upload is held just
 // after its look until every one has looked: none is stored before all have
 // looked, and nothing here waits on a clock.
+//
+// Since USE-217 the look is one call for each of the id's three names, sent
+// together. An upload counts as having looked once all three have answered,
+// and none of them returns before then, so no name is looked at after
+// another upload has been let go to store its file.
 
 type Handler = (request: Request, deps: CaptureDeps) => Promise<Response>;
 type StorageAnswer = Awaited<ReturnType<CaptureContext["storeFile"]>>;
+
+/** The calls one look makes: one for each name an id's file can have. */
+const LOOK_CALLS = Object.keys(IMAGE_TYPES).length;
+
+/**
+ * `fileInfo` whose first look returns only once each of its calls has
+ * answered and `then` has run. A call that fails counts as answered, so the
+ * others never wait for it.
+ */
+function holdFirstLook(fileInfo: CaptureContext["fileInfo"], then: () => Promise<void>): CaptureContext["fileInfo"] {
+  let calls = 0;
+  let answered = 0;
+  let lookDone!: () => void;
+  const whole = new Promise<void>((resolve) => {
+    lookDone = resolve;
+  });
+  return async (path) => {
+    const inFirstLook = calls++ < LOOK_CALLS;
+    try {
+      return await fileInfo(path);
+    } finally {
+      if (inFirstLook) {
+        answered += 1;
+        if (answered === LOOK_CALLS) {
+          await then();
+          lookDone();
+        } else {
+          await whole;
+        }
+      }
+    }
+  };
+}
 
 /** `deps` with each upload held after its look for the file until `count` uploads have looked. Send each through `handle`. */
 export function holdUploads(deps: CaptureDeps, count: number) {
@@ -42,15 +82,16 @@ export function holdUploads(deps: CaptureDeps, count: number) {
       if (!ctx) return ctx;
       return {
         ...ctx,
-        async fileInfo(path) {
-          const found = await ctx.fileInfo(path);
-          if (!arrived.has(request)) {
+        fileInfo: holdFirstLook(
+          (path) => ctx.fileInfo(path),
+          async () => {
+            // Counted once, even if `handle` already counted it as ended.
+            if (arrived.has(request)) return;
             arrived.add(request);
             arrive();
             await together;
-          }
-          return found;
-        },
+          },
+        ),
         async storeFile(path, sealed) {
           const answer = await ctx.storeFile(path, sealed);
           answers.push(answer);
@@ -135,11 +176,8 @@ export function repeatWhileStoring(deps: CaptureDeps, gap: "look" | "space") {
       };
       return {
         ...ctx,
-        async fileInfo(path) {
-          const found = await ctx.fileInfo(path);
-          if (gap === "look") await wait();
-          return found;
-        },
+        // At the look: once every name has been looked at (USE-217).
+        fileInfo: gap === "look" ? holdFirstLook((path) => ctx.fileInfo(path), wait) : (path) => ctx.fileInfo(path),
         async fileSpace() {
           const space = await ctx.fileSpace();
           if (gap === "space") await wait();
@@ -177,12 +215,36 @@ export function repeatWhileStoring(deps: CaptureDeps, gap: "look" | "space") {
 /** `count` PNG images that differ, so the stored file shows whose bytes it holds. */
 export const differentImages = (count: number): Buffer[] => Array.from({ length: count }, (_unused, n) => Buffer.concat([PNG, Buffer.from(`copy ${n}`)]));
 
+/** An image as an upload sends it: the type it is declared as, and its bytes. */
+export type SentImage = { contentType: ImageType; bytes: Buffer };
+
+const SAMPLES: Readonly<Record<ImageType, Uint8Array>> = { "image/jpeg": JPEG_SAMPLE, "image/png": PNG, "image/webp": WEBP_LOSSLESS_SAMPLE };
+const IN_TURN: readonly ImageType[] = ["image/jpeg", "image/png", "image/webp"];
+
+/**
+ * `count` images that differ, declared as JPEG, PNG and WebP in turn, each
+ * beginning as an image of its type does (USE-217). With `size`, each is
+ * that many bytes long, so any one of them takes the same space.
+ */
+export function mixedImages(count: number, size?: number): SentImage[] {
+  return Array.from({ length: count }, (_unused, n) => {
+    const contentType = IN_TURN[n % IN_TURN.length];
+    const bytes = Buffer.concat([SAMPLES[contentType], Buffer.from(`copy ${n}`)]);
+    if (size === undefined) return { contentType, bytes };
+    if (bytes.length > size) throw new Error(`an image of ${size} bytes cannot hold copy ${n}`);
+    return { contentType, bytes: Buffer.concat([bytes, Buffer.alloc(size - bytes.length)]) };
+  });
+}
+
 /**
  * Exactly one of `replies` stored its image at `id` and was told so with 201;
  * every other was told 409 `upload_exists`. The owner's folder holds one file
- * for the id, and it opens to that one upload's bytes: none was overwritten.
+ * for the id, under the name of that upload's type, and it opens to that
+ * upload's bytes: none was overwritten, and no other type's file was kept
+ * (USE-217). A plain image was sent as a PNG.
  */
-export async function expectOneStored(userId: string, id: string, images: readonly Buffer[], replies: readonly Response[]): Promise<void> {
+export async function expectOneStored(userId: string, id: string, images: readonly (Buffer | SentImage)[], replies: readonly Response[]): Promise<void> {
+  const sent = images.map((image): SentImage => (Buffer.isBuffer(image) ? { contentType: "image/png", bytes: image } : image));
   const answers = await Promise.all(replies.map(async (response) => ({ status: response.status, body: (await response.json()) as Record<string, unknown> })));
   const stored = answers.flatMap((answer, n) => (answer.status === 201 ? [n] : []));
   expect(stored, JSON.stringify(answers)).toHaveLength(1);
@@ -191,10 +253,11 @@ export async function expectOneStored(userId: string, id: string, images: readon
   for (const [n, answer] of answers.entries()) {
     if (n !== winner) expect([answer.status, answer.body.error]).toEqual([409, "upload_exists"]);
   }
+  const name = `${id}.${IMAGE_TYPES[sent[winner].contentType]}`;
   const { data, error } = await admin.storage.from("items").list(userId, { limit: 100, search: id });
   if (error) throw new Error(`files: ${error.message}`);
-  expect(data.map((file) => file.name)).toEqual([`${id}.png`]);
-  const kept = await admin.storage.from("items").download(`${userId}/${id}.png`);
+  expect(data.map((file) => file.name)).toEqual([name]);
+  const kept = await admin.storage.from("items").download(`${userId}/${name}`);
   if (!kept.data) throw new Error("the stored file could not be read");
-  expect((await openStoredImage(userId, id, Buffer.from(await kept.data.arrayBuffer()))).equals(images[winner])).toBe(true);
+  expect((await openStoredImage(userId, id, Buffer.from(await kept.data.arrayBuffer()))).equals(sent[winner].bytes)).toBe(true);
 }
