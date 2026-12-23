@@ -1126,6 +1126,22 @@ export function loadRefusal(error, table) {
   return new Refused("snapshot_rejected", `snapshot_rejected: ${table}, ${broken}. The load was rolled back, so nothing was loaded.`);
 }
 
+/**
+ * A block as it is loaded. Only an item's original is backed up
+ * (`backup.files` reads `file_path`), so a small copy's name (USE-115) would
+ * name a file the new project never gets: the list would ask for it and get
+ * `file_missing`, and neither the item page nor the upload makes one while a
+ * name is recorded. It is loaded as none, with its row, so the row's
+ * `updated_at` stays as backed up, and the item page makes the copy again the
+ * first time it is opened. A snapshot from before USE-115 has no such column,
+ * and its blocks are loaded as they are.
+ */
+export function withoutSmallCopy(block) {
+  const at = block.table === "public.items" ? block.columns.indexOf("small_file_path") : -1;
+  if (at === -1) return block;
+  return { ...block, rows: block.rows.map((row) => row.map((field, column) => (column === at ? "\\N" : field))) };
+}
+
 /** Every column the rows name is one the target has, or `columns_differ` before anything is loaded. */
 export function checkColumns(prepared, columns) {
   for (const account of prepared.accounts) {
@@ -1149,7 +1165,7 @@ export async function loadRows(sql, prepared, columns) {
       for (const block of [...account.blocks, ...account.items.flatMap((item) => item.blocks)]) {
         if (block.rows.length === 0) continue;
         try {
-          await copyIn(tx, block);
+          await copyIn(tx, withoutSmallCopy(block));
         } catch (error) {
           throw loadRefusal(error, block.table) ?? error;
         }

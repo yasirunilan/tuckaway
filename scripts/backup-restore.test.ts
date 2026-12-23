@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { Writable } from "node:stream";
 
 import { armor, Encrypter, generateX25519Identity, identityToRecipient } from "age-encryption";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -36,6 +37,7 @@ import {
   SNAPSHOT_LIMITS,
   snapshotProofTag,
   unwrapsAccountKey,
+  withoutSmallCopy,
 } from "./backup-restore.mjs";
 import { readStackConfig } from "./backup-drill.mjs";
 import { makeContentKey } from "./content-key.mjs";
@@ -329,8 +331,10 @@ type Loaded = {
   goneAt: string;
 };
 
-/** A stand-in for the new project: what was checked, loaded and uploaded. */
-function project({ notEmpty = false } = {}) {
+type LoadCounts = { tokens: number; jobs: number; cleanups: number };
+
+/** A stand-in for the new project: what was checked, loaded and uploaded. `load` runs in place of the stand-in's own answer. */
+function project({ notEmpty = false, load }: { notEmpty?: boolean; load?: (prepared: Loaded) => Promise<LoadCounts> } = {}) {
   const calls: string[] = [];
   const uploads: { target: string; bytes: Uint8Array }[] = [];
   let loaded: Loaded | null = null;
@@ -346,7 +350,7 @@ function project({ notEmpty = false } = {}) {
     load: async (prepared: Loaded) => {
       calls.push("load");
       loaded = prepared;
-      return { tokens: 2, jobs: 3, cleanups: 0 };
+      return load ? load(prepared) : { tokens: 2, jobs: 3, cleanups: 0 };
     },
     end: async () => {
       calls.push("end");
@@ -403,6 +407,37 @@ async function restore({ mainKeys = [mainKeySettings() as MainKeyFile], ageKey, 
   return { code, out: out.join("\n"), errors: errors.join("\n"), project: stand };
 }
 
+/**
+ * postgres.js as loadRows uses it, with no database: what each COPY sends,
+ * kept by table, and every other statement answered with no rows.
+ */
+function recordingSql() {
+  const copied = new Map<string, string>();
+  const tx = Object.assign(async () => Object.assign([], { count: 0 }), {
+    unsafe: (text: string) => ({
+      writable: async () => {
+        const table = /^copy "([a-z_]+)"\."([a-z_]+)"/.exec(text)!.slice(1).join(".");
+        return new Writable({
+          write(chunk, _encoding, done) {
+            copied.set(table, (copied.get(table) ?? "") + String(chunk));
+            done();
+          },
+        });
+      },
+    }),
+  });
+  return { sql: { begin: async (run: (inner: typeof tx) => Promise<unknown>) => run(tx) }, copied };
+}
+
+/** Every column the prepared blocks name, as a target that has them all would list them. */
+function columnsIn(prepared: Loaded) {
+  const columns = new Map<string, string[]>();
+  for (const account of prepared.accounts) {
+    for (const block of [...account.blocks, ...account.items.flatMap((item) => item.blocks)]) columns.set(block.table, [...new Set([...(columns.get(block.table) ?? []), ...block.columns])]);
+  }
+  return columns;
+}
+
 /** A refusal that loaded and uploaded nothing. */
 function expectNothingLoaded(run: Awaited<ReturnType<typeof restore>>) {
   expect(run.code).toBe(1);
@@ -436,6 +471,32 @@ describe("a restore from the drill's folder", () => {
     ]);
     expect(run.project.uploads).toEqual([{ target: `${A}/${A2}.png`, bytes: IMAGE }]);
     expect(run.project.calls).toEqual(["check", "fits", "load", "end"]);
+  });
+
+  it("loads a picture's small copy as none, since no backup holds it, uploads the original only, and reports complete (USE-115)", async () => {
+    const small = `${A}/${A2}.small.webp`;
+    const { dir } = await writeBackup({
+      change: (kind, _user, item, text) =>
+        kind === "item" && item === A2 ? text.replace('"file_path") FROM stdin;', '"file_path", "small_file_path") FROM stdin;').replace(`\t${A}/${A2}.png\n`, `\t${A}/${A2}.png\t${small}\n`) : text,
+    });
+    const database = recordingSql();
+
+    const run = await restore({ dir, project: project({ load: (prepared) => loadRows(database.sql, prepared, columnsIn(prepared)) }) });
+
+    expect(run.errors).toBe("");
+    expect(run.code).toBe(0);
+    expect(run.out).toContain("Images: 1 of 1 restored.");
+    expect(run.out).toContain("Result: complete.");
+    expect(run.project.uploads).toEqual([{ target: `${A}/${A2}.png`, bytes: IMAGE }]);
+    // The snapshot records the name, which passed every check...
+    const picture = run.project.loaded()!.accounts[0].items.find((item) => item.id === A2)!.blocks.find((block) => block.table === "public.items")!;
+    expect(picture.columns).toEqual(["id", "user_id", "file_path", "small_file_path"]);
+    expect(picture.rows).toEqual([[A2, A, `${A}/${A2}.png`, small]]);
+    // ... and the load sends none in its place; the note, from before the column, goes as it was.
+    const items = database.copied.get("public.items")!.split("\n").filter(Boolean);
+    expect(items).toContain(`${A2}\t${A}\t${A}/${A2}.png\t\\N`);
+    expect(items).toContain(`${A1}\t${A}\t\\N`);
+    expect(database.copied.get("public.items")).not.toContain(".small.");
   });
 
   it("prints counts and opaque names only: no account, address or key", async () => {
@@ -1306,6 +1367,18 @@ describe("its parts", () => {
     const key = Buffer.from(Array.from({ length: 32 }, (_, index) => index));
     expect(snapshotProofTag(key, "k1", "runs/20261218T030000Z.age", Buffer.from('{"x":1}')).toString("base64url")).toBe("wSH6leOygN6Kvm5Zou7heYh3oZ8cIU_wXJ5o-g0xPEM");
     expect(SNAPSHOT_LIMITS).toEqual(RUN_LIMITS);
+  });
+
+  it("load a small copy's name as none, and every other block, or one from before USE-115, as it is (USE-115)", () => {
+    const items = { table: "public.items", columns: ["id", "small_file_path", "file_path"], rows: [[A2, `${A}/${A2}.small.webp`, `${A}/${A2}.png`], [A1, "\\N", "\\N"]] };
+    expect(withoutSmallCopy(items)).toEqual({ ...items, rows: [[A2, "\\N", `${A}/${A2}.png`], [A1, "\\N", "\\N"]] });
+    expect(decodeCopyField(withoutSmallCopy(items).rows[0][1])).toBeNull();
+    // A copy: the rows the checks read are left as they were.
+    expect(items.rows[0][1]).toBe(`${A}/${A2}.small.webp`);
+    const before = { table: "public.items", columns: ["id", "file_path"], rows: [[A2, `${A}/${A2}.png`]] };
+    expect(withoutSmallCopy(before)).toBe(before);
+    const other = { table: "public.jobs", columns: ["item_id", "small_file_path"], rows: [[A2, "kept"]] };
+    expect(withoutSmallCopy(other)).toBe(other);
   });
 
   it("read the header and the tables the run writes", () => {

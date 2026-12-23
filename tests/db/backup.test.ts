@@ -786,6 +786,43 @@ describe("as the backup role", () => {
     expect(checked).toBe(true);
   });
 
+  it("loads a picture's small copy as none, the rest of its row as backed up, which the real shape check takes either way (USE-115)", async () => {
+    const prepared = await prepare(a!);
+    const picture = prepared.accounts[0].items.find((item) => item.id === a!.imageItemId)!;
+    const items = picture.blocks.find((block) => block.table === "public.items")!;
+    // The run reads every column, so a snapshot from USE-115 on records the name.
+    const at = items.columns.indexOf("small_file_path");
+    expect(at).toBeGreaterThan(-1);
+    const small = `${a!.id}/${a!.imageItemId}.small.webp`;
+    items.rows[0][at] = small;
+    expect(brokenRule(prepared.accounts[0])).toBeNull();
+
+    const rollback = new Error("rollback");
+    let checked = false;
+    await expect(
+      sql.begin(async (tx) => {
+        const [before] = await tx`select file_path, updated_at from public.items where id = ${a!.imageItemId}`;
+        await remove(tx, a!.id);
+        await loadRows(within(tx), prepared, await columnsOf(tx));
+
+        const [after] = await tx`select small_file_path, file_path, updated_at from public.items where id = ${a!.imageItemId}`;
+        expect(after.small_file_path).toBeNull();
+        expect(after.file_path).toBe(before.file_path);
+        expect(after.updated_at).toEqual(before.updated_at);
+        // The name itself is one items_small_file_path_shape takes: none is the tool's doing, not the check's.
+        await tx.savepoint(async (inner) => {
+          await inner`update public.items set small_file_path = ${small} where id = ${a!.imageItemId}`;
+          expect((await inner`select small_file_path from public.items where id = ${a!.imageItemId}`)[0].small_file_path).toBe(small);
+        });
+        checked = true;
+        throw rollback;
+      }),
+    ).rejects.toBe(rollback);
+    expect(checked).toBe(true);
+    // Rolled back: the picture is as it was.
+    expect((await sql`select small_file_path from public.items where id = ${a!.imageItemId}`)[0].small_file_path).toBeNull();
+  });
+
   // Last here: a read cut off ends the reader's connection.
   it("cuts a read off at the time it is given (deadline), and its statement with it", async () => {
     await expect(reader!.accounts(0)).rejects.toMatchObject({ code: "deadline" });

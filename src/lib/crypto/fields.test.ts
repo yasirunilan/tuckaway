@@ -26,6 +26,7 @@ describe("what a sealed value is bound to (USE-134)", () => {
       "item_content.owner_tags_added",
       "item_content.owner_tags_removed",
       "storage.items",
+      "storage.items.small",
     ]);
     // No field holds the separator, so no two bindings can read the same.
     for (const field of CONTENT_FIELDS) expect(field).not.toContain(":");

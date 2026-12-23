@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { checkImage } from "@/lib/worker/enrichers/image-bytes";
+import { checkImage } from "@/lib/images/image-bytes";
 
 import { createAiAdapter, type AiAdapter, type BilledTokens, type CallOptions } from "./adapter";
 import { AiCallError } from "./errors";
