@@ -8,7 +8,7 @@ import { CODE_SENT_MESSAGE, INVALID_EMAIL_MESSAGE, REQUEST_FAILED_MESSAGE, REQUE
 import { AGREE_LABEL, CLOSED_HEADING, CLOSED_PARAGRAPH, FULL_HEADING, fullParagraph, MUST_AGREE_MESSAGE, PRIVACY_LINE, SIGN_UP_CODE_MESSAGE, SIGN_UP_SPAM_LINE } from "@/lib/auth/sign-up-state";
 
 import { installFakeTurnstile } from "../../../../tests/fake-turnstile";
-import { clickTwiceAtOnce, enterTwiceAtOnce, holdReplies } from "../../../../tests/quick-second-press";
+import { clickTwiceAtOnce, enterTwiceAtOnce, holdReplies, keyTwiceAtOnce } from "../../../../tests/quick-second-press";
 import { wholeText } from "../../../../tests/whole-text";
 
 import { CreateAccountForm } from "./create-account-form";
@@ -440,5 +440,95 @@ describe("the create-account step, a quick second press on Send code", () => {
     expect(auth.startSignUp).toHaveBeenCalledTimes(1);
     expect(auth.requestCode).toHaveBeenCalledTimes(2);
     expect(screen.getByRole("textbox", { name: "10-digit code" })).toBeTruthy();
+  });
+});
+
+// USE-288: "Send a new code" is a busy button too (docs/DESIGN.md, "Busy
+// button"). A second press that comes before "Sending…" is drawn sends
+// nothing: it would spend another code request, and its answer could replace
+// the first one's.
+describe("the create-account step, a quick second press on Send a new code", () => {
+  let signUp: ReturnType<typeof holdReplies>;
+  let code: ReturnType<typeof holdReplies>;
+  let clock: number;
+  beforeEach(() => {
+    signUp = holdReplies(auth.startSignUp);
+    code = holdReplies(auth.requestCode);
+    clock = Date.now();
+    vi.spyOn(Date, "now").mockImplementation(() => clock);
+  });
+  afterEach(async () => {
+    while (signUp.waiting > 0 || code.waiting > 0) {
+      if (code.waiting > 0) await code.answer({ step: "email", notice: REQUEST_LATER_MESSAGE });
+      else await signUp.answer({ step: "refused", reason: "later" });
+    }
+    vi.restoreAllMocks();
+  });
+
+  /** The code step, once the wait for a new code is over. */
+  async function toResend() {
+    const user = draw();
+    await user.type(emailField(), EMAIL);
+    await user.click(box());
+    await user.click(screen.getByRole("button", { name: "Send code" }));
+    await signUp.answer({ step: "code", email: EMAIL });
+    await code.answer({ step: "code", email: EMAIL, message: CODE_SENT_MESSAGE });
+    clock += 61_000;
+    const resend = (await screen.findByRole("button", { name: "Send a new code" })) as HTMLButtonElement;
+    expect(auth.requestCode).toHaveBeenCalledTimes(1);
+    return { user, resend };
+  }
+
+  it("asks once for two clicks, and asks again for a press once the new code's wait is over", async () => {
+    const { user, resend } = await toResend();
+    resend.focus();
+    await clickTwiceAtOnce(resend);
+    expect(auth.requestCode).toHaveBeenCalledTimes(2);
+    expect(resend.textContent).toBe("Sending…");
+    expect(resend.getAttribute("aria-disabled")).toBe("true");
+
+    // React would have queued a request behind the new code's: none was.
+    await code.answer({ step: "code", email: EMAIL, message: CODE_SENT_MESSAGE });
+    expect(auth.requestCode).toHaveBeenCalledTimes(2);
+    // As before: the new code's field takes focus, and the wait starts again.
+    const field = screen.getByRole("textbox", { name: "10-digit code" });
+    await waitFor(() => expect(document.activeElement).toBe(field));
+    await waitFor(() => expect(resend.textContent).toMatch(/^Send a new code in (1:00|0:59)$/));
+    await user.click(resend);
+    expect(auth.requestCode).toHaveBeenCalledTimes(2);
+
+    clock += 61_000;
+    await waitFor(() => expect(resend.textContent).toBe("Send a new code"));
+    await user.click(resend);
+    expect(auth.requestCode).toHaveBeenCalledTimes(3);
+    expect(auth.startSignUp).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["Enter", "Space"] as const)("asks once for %s twice on the button, and asks again for it once the wait after the answer is over", async (key) => {
+    const { user, resend } = await toResend();
+    const press = () => user.keyboard(key === "Enter" ? "{Enter}" : " ");
+    resend.focus();
+    await keyTwiceAtOnce(resend, key);
+    expect(auth.requestCode).toHaveBeenCalledTimes(2);
+    expect(resend.textContent).toBe("Sending…");
+    expect(resend.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(resend);
+
+    // React would have queued a request behind the refused one: none was.
+    await code.answer({ step: "email", notice: REQUEST_LATER_MESSAGE });
+    expect(auth.requestCode).toHaveBeenCalledTimes(2);
+    // As before: the answer under the button, focus kept on it, and "later" starts the wait again.
+    const line = await screen.findByText(REQUEST_LATER_MESSAGE);
+    expect(resend.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(document.activeElement).toBe(resend);
+    await waitFor(() => expect(resend.textContent).toMatch(/^Send a new code in (1:00|0:59)$/));
+    await press();
+    expect(auth.requestCode).toHaveBeenCalledTimes(2);
+
+    clock += 61_000;
+    await waitFor(() => expect(resend.textContent).toBe("Send a new code"));
+    await press();
+    expect(auth.requestCode).toHaveBeenCalledTimes(3);
+    expect(auth.startSignUp).toHaveBeenCalledTimes(1);
   });
 });
