@@ -828,6 +828,17 @@ describe("the rest of the schema", () => {
     expect({ ...grants }).toEqual({ can_read: true, can_lock: true });
   });
 
+  // USE-245 (decision 213): the scheduled removal of sign-ups nobody claimed
+  // locks a sign-up's rows in auth.identities with its owner's rights too,
+  // so that owner must be postgres as well, with the grants above.
+  it("runs the removal of sign-ups nobody claimed, which locks identities, as postgres, with its owner's rights and a pinned search path", async () => {
+    const [row] = await sql`
+      select pg_get_userbyid(p.proowner) as owner, p.prosecdef as definer, p.proconfig::text[] as config
+        from pg_proc p
+       where p.oid = 'public.remove_unclaimed_sign_up(uuid)'::regprocedure`;
+    expect({ ...row }).toEqual({ owner: "postgres", definer: true, config: ['search_path=""'] });
+  });
+
   // USE-110: the review account can't have a capture token, however one is
   // added (tests/db/review-account.test.ts). Before insert, so it also stands
   // in front of create_capture_token's own count.
