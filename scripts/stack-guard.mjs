@@ -1,0 +1,279 @@
+// The check `pnpm db:start` and `pnpm db:reset` run first (USE-247, threat
+// 291, decision 230): no setting in the checkout's .env files or in the shell
+// may point the Supabase CLI at another stack, or at another Docker.
+//
+//   node scripts/stack-guard.mjs    the check alone; runs nothing else
+//
+// Supabase CLI 3.7.0 takes a SUPABASE_* variable in place of the setting in
+// supabase/config.toml, and other SUPABASE_* names move it too, such as
+// SUPABASE_WORKDIR. On 10 December one given in the environment sent a reset
+// to the shared local stack. The CLI is a Bun executable, and Bun loads every
+// name in the .env files of the folder it runs in into it, past whatever
+// environment a script passes. The CLI also reads those files, and the ones in
+// supabase/, itself. So the check reads each such file and refuses:
+//
+// - any SUPABASE_* name, in any letter case, other than exactly the app's own
+//   SUPABASE_SECRET_KEY, which CLI 3.7.0 doesn't take as a setting (its local
+//   key is SUPABASE_AUTH_SECRET_KEY);
+// - Docker's six own names, the CLI's own list of them: the CLI would use the
+//   Docker they name, while db-start.mjs's network step, run by Node, which
+//   loads no .env file, would use the shell's (threat 276).
+//
+// It also refuses a bunfig.toml in the checkout's folder, whose preload Bun
+// runs inside the CLI, and, in the shell, any SUPABASE_* name other than
+// SUPABASE_SECRET_KEY and SUPABASE_ACCESS_TOKEN, which only hosted commands
+// use, and a BUN_OPTIONS. A shell's setting is refused, never dropped: dropped,
+// a command meant for another stack would run on the one this checkout's
+// config names, which can be the shared one. Docker's names in the shell are a
+// developer's own choice, as for any `docker` command, and pass.
+//
+// Messages name files and variables, never a value: .env.local holds the
+// local secret key and the content key.
+//
+// Node's standard library only: CI starts the stack before `pnpm install`.
+
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+/** This checkout. */
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
+
+/**
+ * Whether a file is there, through a symbolic link, as the CLI reads it. A
+ * folder, or a link that leads nowhere, is nothing the CLI can read.
+ * @param {string} file
+ * @returns {boolean}
+ */
+function readable(file) {
+  try {
+    return statSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A folder's names, or none when it can't be read.
+ * @param {(folder: string) => string[]} list
+ * @param {string} folder
+ * @returns {string[]}
+ */
+function namesIn(list, folder) {
+  try {
+    return list(folder);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The .env files, relative to the checkout, that could hand the CLI a
+ * variable: every file whose name starts with `.env`, in any letter case, in
+ * the checkout's folder and in `supabase/`, a symbolic link to one too, other
+ * than the committed `.env.example`, which the CLI never reads. CLI 3.7.0
+ * reads four of these names in each folder (`v3` in its bundle), the Bun it is
+ * built with picks more by NODE_ENV or BUN_ENV, and a later CLI may read
+ * others. This Mac's disk ignores letter case, so `.ENV.LOCAL` is
+ * `.env.local` to the CLI. Sorted, so that a message names them in the same
+ * order every time.
+ * @param {string} [root] the checkout
+ * @param {(folder: string) => string[]} [list] a folder's names, in any order
+ * @returns {string[]}
+ */
+export function listEnvFiles(root = ROOT, list = (folder) => readdirSync(folder)) {
+  const files = [];
+  for (const folder of ["", "supabase"]) {
+    for (const name of namesIn(list, path.join(root, folder))) {
+      const lower = name.toLowerCase();
+      if (!lower.startsWith(".env") || (folder === "" && lower === ".env.example")) continue;
+      const file = folder === "" ? name : `${folder}/${name}`;
+      if (readable(path.join(root, file))) files.push(file);
+    }
+  }
+  return files.sort();
+}
+
+/**
+ * The checkout folder's bunfig.toml, in any letter case: the Bun the CLI is
+ * built with reads it in the folder the CLI runs in, and runs its `preload`
+ * inside the CLI, before the CLI reads its settings. CLI 3.7.0 reads none in
+ * `supabase/`, in a folder above or in the home folder.
+ * @param {string} [root] the checkout
+ * @param {(folder: string) => string[]} [list] a folder's names, in any order
+ * @returns {string[]}
+ */
+export function listBunConfigs(root = ROOT, list = (folder) => readdirSync(folder)) {
+  return namesIn(list, root).filter((name) => name.toLowerCase() === "bunfig.toml" && readable(path.join(root, name)));
+}
+
+/** The one SUPABASE_* name a checkout's file may set: the app's own, exactly. */
+export const APP_SECRET = "SUPABASE_SECRET_KEY";
+
+/** The SUPABASE_* names the shell may set, exactly: the app's key, and the hosted commands' token. */
+export const SHELL_ALLOWED = Object.freeze([APP_SECRET, "SUPABASE_ACCESS_TOKEN"]);
+
+/** Docker's own client variables, as CLI 3.7.0 lists them (docker-create-args.ts). */
+export const DOCKER_NAMES = Object.freeze(["DOCKER_HOST", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH", "DOCKER_CONTEXT", "DOCKER_API_VERSION", "DOCKER_CONFIG"]);
+
+/**
+ * What the CLI runs without, in any letter case. It needs neither key for a
+ * local start or reset; NODE_ENV and BUN_ENV choose which .env files Bun
+ * loads, and with NODE_ENV=example it would load the .env.example this check
+ * skips; and the CLI's Node launcher would run NODE_OPTIONS's options again.
+ */
+export const LEFT_OUT = Object.freeze([...SHELL_ALLOWED, "NODE_ENV", "BUN_ENV", "NODE_OPTIONS"]);
+
+/**
+ * The names an .env file sets, once each, in order. A line counts when it
+ * starts with a name: after any space, a byte-order mark, an `export` and a
+ * quote. CLI 3.7.0 takes a no-break space or a vertical tab after `export`.
+ * A line inside a quoted value that looks like one counts too, which is the
+ * safe side.
+ * @param {string} text
+ * @returns {string[]}
+ */
+export function namesSet(text) {
+  return [...new Set(Array.from(text.matchAll(/^[^\S\r\n]*(?:export[^\S\r\n]+)?["']?([A-Za-z_][A-Za-z0-9_]*)/gm), (match) => match[1]))];
+}
+
+/**
+ * Whether a file may not set a name.
+ * @param {string} name
+ */
+const refusedInFile = (name) => {
+  const upper = name.toUpperCase();
+  return (upper.startsWith("SUPABASE_") && name !== APP_SECRET) || DOCKER_NAMES.includes(upper);
+};
+
+/**
+ * "A", "A and B", "A, B and C".
+ * @param {readonly string[]} names
+ */
+const andList = (names) => (names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0]);
+
+/**
+ * One line for each .env file that sets a name the CLI would take to another
+ * stack or another Docker, naming the names and never a value, and for each
+ * one that can't be read.
+ * @param {string[]} files relative to the checkout
+ * @param {(file: string) => string | null} read the text, or null when it can't be read
+ * @returns {string[]}
+ */
+export function fileProblems(files, read) {
+  const problems = [];
+  for (const file of files) {
+    const text = read(file);
+    if (text === null) {
+      problems.push(`${file} can't be read, so this can't tell what it sets, and the Supabase CLI may read it. Make it readable, or move it out of this checkout.`);
+      continue;
+    }
+    const names = namesSet(text).filter(refusedInFile);
+    if (names.length > 0) {
+      problems.push(
+        `${file} sets ${andList(names)}. The Supabase CLI takes every name in this file, so ${names.length > 1 ? "these" : "this"} could point it at another stack or another Docker. Remove ${names.length > 1 ? "them" : "it"} from the file.`,
+      );
+    }
+  }
+  return problems;
+}
+
+/**
+ * One line for each bunfig.toml in the checkout's folder.
+ * @param {string[]} configs
+ * @returns {string[]}
+ */
+export function bunConfigProblems(configs) {
+  return configs.map(
+    (file) => `${file} is in this checkout's folder: the Bun the Supabase CLI is built with reads it, and its preload could set variables inside the CLI. Move it out of this checkout.`,
+  );
+}
+
+/**
+ * The shell's settings that would send the CLI elsewhere, by name only.
+ * @param {{ [name: string]: string | undefined }} env
+ * @returns {string[]}
+ */
+export function shellProblems(env) {
+  const set = Object.keys(env)
+    .filter((name) => typeof env[name] === "string")
+    .sort();
+  const problems = [];
+  const supabase = set.filter((name) => /^supabase_/i.test(name) && !SHELL_ALLOWED.includes(name));
+  if (supabase.length > 0) {
+    const it = supabase.length > 1 ? "them" : "it";
+    problems.push(
+      `Your shell sets ${andList(supabase)}. Unset ${it}, then run this again. The Supabase CLI would take ${it} in place of supabase/config.toml's settings, and this never drops ${it} and carries on: a command meant for another stack would then run on the one this checkout names.`,
+    );
+  }
+  if (env.BUN_OPTIONS !== undefined && env.BUN_OPTIONS !== "") {
+    problems.push("Your shell sets BUN_OPTIONS. Unset it, then run this again: the Bun the Supabase CLI is built with would take its options, such as another .env file or a preload.");
+  }
+  return problems;
+}
+
+/**
+ * The CLI's environment: the shell's, without LEFT_OUT's names in any letter
+ * case, and the names left out, sorted.
+ * @param {{ [name: string]: string | undefined }} env
+ * @returns {{ env: Record<string, string>, removed: string[] }}
+ */
+export function cliEnvironment(env) {
+  /** @type {Record<string, string>} */
+  const kept = {};
+  const removed = [];
+  for (const [name, value] of Object.entries(env)) {
+    if (value === undefined) continue;
+    if (LEFT_OUT.includes(name.toUpperCase())) removed.push(name);
+    else kept[name] = value;
+  }
+  return { env: kept, removed: removed.sort() };
+}
+
+/**
+ * A file of a checkout, or null when it can't be read.
+ * @param {string} root
+ * @returns {(file: string) => string | null}
+ */
+const reader = (root) => (file) => {
+  try {
+    return readFileSync(path.join(root, file), "utf8");
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * The whole check, for a checkout and a shell: why the CLI must not run, one
+ * line each, and the environment it runs with when it may.
+ * @param {string} [root] the checkout
+ * @param {{ [name: string]: string | undefined }} [env] the shell's
+ * @param {{ read?: (file: string) => string | null }} [options]
+ * @returns {{ problems: string[], env: Record<string, string>, removed: string[] }}
+ */
+export function checkStack(root = ROOT, env = process.env, { read = reader(root) } = {}) {
+  const problems = [...fileProblems(listEnvFiles(root), read), ...bunConfigProblems(listBunConfigs(root)), ...shellProblems(env)];
+  return { problems, ...cliEnvironment(env) };
+}
+
+/** The first line of a refusal. */
+export const REFUSED = "A setting could point the Supabase CLI at another stack or another Docker (README, \"Running locally\"):";
+
+/** The line naming what the CLI runs without. */
+export const leftOutLine = (/** @type {string[]} */ removed) => `Left out of the Supabase CLI's environment, which doesn't need them: ${removed.join(", ")}.`;
+
+/**
+ * @param {{ root?: string, env?: { [name: string]: string | undefined }, log?: (line: string) => void, error?: (line: string) => void }} [options]
+ * @returns {number}
+ */
+export function main({ root = process.cwd(), env = process.env, log = console.log, error = console.error } = {}) {
+  const { problems } = checkStack(root, env);
+  if (problems.length === 0) {
+    log("No setting in this checkout or shell would point the Supabase CLI at another stack.");
+    return 0;
+  }
+  error([REFUSED, ...problems.map((problem) => `  ${problem}`)].join("\n"));
+  return 1;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) process.exitCode = main();

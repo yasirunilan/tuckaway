@@ -1,0 +1,338 @@
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import { afterEach, describe, expect, it } from "vitest";
+
+import { envFileProblems, listBunConfigs as drillBunConfigs, listEnvFiles as drillEnvFiles } from "./backup-drill.mjs";
+import {
+  bunConfigProblems,
+  checkStack,
+  cliEnvironment,
+  DOCKER_NAMES,
+  fileProblems,
+  LEFT_OUT,
+  leftOutLine,
+  listBunConfigs,
+  listEnvFiles,
+  main,
+  namesSet,
+  REFUSED,
+  shellProblems,
+} from "./stack-guard.mjs";
+
+// `pnpm db:start` and `pnpm db:reset`'s check (USE-247). Every checkout here
+// is made up, in a temporary folder, and every value holds a marker that must
+// never reach a message. Nothing starts a stack, runs Docker or runs the CLI.
+
+const read = (file: string) => readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
+const MARKER = "made-up-marker";
+const SHELL = { PATH: "/usr/bin:/bin", HOME: "/home/made-up" };
+
+const folders: string[] = [];
+afterEach(() => {
+  for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
+});
+
+/** A made-up checkout holding `files`, with supabase/ and supabase/functions/, and a folder beside it for what a link leads to. */
+function checkout(files: Record<string, string> = {}) {
+  const outside = mkdtempSync(path.join(tmpdir(), "tuckaway-stack-guard-"));
+  folders.push(outside);
+  const root = path.join(outside, "checkout");
+  mkdirSync(path.join(root, "supabase", "functions"), { recursive: true });
+  for (const [file, text] of Object.entries(files)) writeFileSync(path.join(root, file), text);
+  return { root, outside };
+}
+
+/** Every problem the check finds in a checkout, for a shell with nothing else in it. */
+const problems = (root: string, env: Record<string, string> = SHELL) => checkStack(root, env).problems;
+
+const inFile = (file: string, names: string) =>
+  `${file} sets ${names}. The Supabase CLI takes every name in this file, so ${names.includes(" and ") ? "these" : "this"} could point it at another stack or another Docker. Remove ${names.includes(" and ") ? "them" : "it"} from the file.`;
+
+/** Every line set with a made-up value that holds the marker. */
+const withValues = (names: string[]) => names.map((name) => `${name}=${MARKER}-${name.toLowerCase()}\n`).join("");
+
+describe("what the check allows (line 3)", () => {
+  it("passes a fresh checkout, with no .env file", () => {
+    expect(problems(checkout().root)).toEqual([]);
+  });
+
+  it("passes the committed .env.example, copied in, which the CLI never reads", () => {
+    const { root } = checkout();
+    copyFileSync(new URL("../.env.example", import.meta.url), path.join(root, ".env.example"));
+    expect(listEnvFiles(root)).toEqual([]);
+    expect(problems(root)).toEqual([]);
+  });
+
+  // The names a working checkout has: every name .env.example documents, the
+  // README's local setup fills in, and the local Google pair.
+  it("passes a working checkout's .env.local, with every name .env.example documents, and supabase/.env with the local Google pair", () => {
+    const documented = namesSet(read(".env.example"));
+    // The content key's two names are in it too; only main-key.ts may spell them out.
+    expect(documented).toEqual(expect.arrayContaining(["SUPABASE_SECRET_KEY", "NEXT_PUBLIC_SUPABASE_URL", "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY"]));
+    expect(documented.length).toBeGreaterThan(40);
+    const { root } = checkout({
+      ".env.local": withValues(documented),
+      "supabase/.env": withValues(["LOCAL_GOOGLE_CLIENT_ID", "LOCAL_GOOGLE_SECRET"]),
+    });
+
+    expect(problems(root)).toEqual([]);
+    expect(main({ root, env: SHELL, log: (line) => expect(line).toBe("No setting in this checkout or shell would point the Supabase CLI at another stack."), error: () => expect.fail() })).toBe(0);
+  });
+
+  it("passes a comment that names a refused variable, and a refused name used as a value", () => {
+    const { root } = checkout({ ".env.local": `# SUPABASE_PROJECT_ID=${MARKER}\nNOTE=SUPABASE_PROJECT_ID\nOTHER="DOCKER_HOST"\n` });
+    expect(problems(root)).toEqual([]);
+  });
+});
+
+describe("a refused name in a file (line 1)", () => {
+  const REFUSED_NAMES = [
+    "SUPABASE_PROJECT_ID",
+    "SUPABASE_DB_PORT",
+    "SUPABASE_AUTH_SECRET_KEY",
+    "SUPABASE_WORKDIR",
+    "SUPABASE_SERVICES_HOSTNAME",
+    "SUPABASE_NETWORK_ID",
+    "SUPABASE_ENV",
+    "SUPABASE_AUTH_EXTERNAL_GOOGLE_SECRET",
+    // The exception is exact.
+    "supabase_secret_key",
+    "Supabase_Secret_Key",
+    "SUPABASE_SECRET_KEYS",
+    "DOCKER_HOST",
+    "DOCKER_TLS_VERIFY",
+    "DOCKER_CERT_PATH",
+    "DOCKER_CONTEXT",
+    "DOCKER_API_VERSION",
+    "DOCKER_CONFIG",
+    "docker_host",
+  ];
+
+  it("is every name of Docker's own, the CLI's list of six", () => {
+    expect([...DOCKER_NAMES].sort()).toEqual(["DOCKER_API_VERSION", "DOCKER_CERT_PATH", "DOCKER_CONFIG", "DOCKER_CONTEXT", "DOCKER_HOST", "DOCKER_TLS_VERIFY"]);
+  });
+
+  it.each(REFUSED_NAMES.flatMap((name) => [".env.local", "supabase/.env"].map((file) => [name, file])))("refuses %s in %s, naming both and never the value", (name, file) => {
+    const { root } = checkout({ [file]: `SUPABASE_SECRET_KEY=${MARKER}-key\n${name}=${MARKER}-value\n` });
+    const found = problems(root);
+
+    expect(found).toEqual([inFile(file, name)]);
+    expect(found.join("\n")).not.toContain(MARKER);
+  });
+
+  it("names every refused name in a file once, in the file's order", () => {
+    const { root } = checkout({ ".env": `SUPABASE_DB_PORT=1\nDOCKER_HOST=2\nSUPABASE_DB_PORT=3\nDOCKER_CONTEXT=4\n` });
+    expect(problems(root)).toEqual([inFile(".env", "SUPABASE_DB_PORT, DOCKER_HOST and DOCKER_CONTEXT")]);
+  });
+
+  it.each([
+    ["export and a space", `export SUPABASE_PROJECT_ID=${MARKER}\n`],
+    ["export and a tab", `export\tSUPABASE_PROJECT_ID=${MARKER}\n`],
+    ["leading spaces", `   SUPABASE_PROJECT_ID=${MARKER}\n`],
+    ["a quoted name", `"SUPABASE_PROJECT_ID"=${MARKER}\n`],
+    ["a byte-order mark first", `\ufeffSUPABASE_PROJECT_ID=${MARKER}\n`],
+    ["a no-break space after export", `export\u00a0SUPABASE_PROJECT_ID=${MARKER}\n`],
+    ["a vertical tab after export", `export\vSUPABASE_PROJECT_ID=${MARKER}\n`],
+    ["Windows line ends", `CONTENT_KEY=${MARKER}\r\nSUPABASE_PROJECT_ID=${MARKER}\r\n`],
+    ["old Mac line ends, a lone CR", `CONTENT_KEY=${MARKER}\rSUPABASE_PROJECT_ID=${MARKER}\r`],
+    ["a colon in place of =", `SUPABASE_PROJECT_ID: ${MARKER}\n`],
+  ])("refuses a name after %s", (_, text) => {
+    const { root } = checkout({ ".env.local": text });
+    expect(problems(root)).toEqual([inFile(".env.local", "SUPABASE_PROJECT_ID")]);
+  });
+
+  it("passes a name that only starts with export", () => {
+    expect(namesSet(`exportSUPABASE_DB_PORT=${MARKER}\n`)).toEqual(["exportSUPABASE_DB_PORT"]);
+    expect(problems(checkout({ ".env.local": `exportSUPABASE_DB_PORT=${MARKER}\n` }).root)).toEqual([]);
+  });
+});
+
+describe("the files the check reads", () => {
+  it.each([".env", ".env.development", ".env.test", ".env.production.local", ".ENV.LOCAL", "supabase/.env.example", "supabase/.env.staging"])("reads %s", (file) => {
+    const { root } = checkout({ [file]: `SUPABASE_PROJECT_ID=${MARKER}\n` });
+    expect(listEnvFiles(root)).toEqual([file]);
+    expect(problems(root)).toEqual([inFile(file, "SUPABASE_PROJECT_ID")]);
+  });
+
+  // Only the committed one in the checkout's folder is left out (po111,
+  // USE-260's acceptance): the CLI reads supabase/'s files itself.
+  it("lists every .env file in both folders, sorted, supabase/.env.example included, and leaves out only the checkout folder's .env.example", () => {
+    const { root } = checkout({ ".env.example": "", ".env.local": "", ".envrc": "", "env.local": "", "supabase/.env.example": "", "supabase/.env": "", "supabase/functions/.env": "" });
+    mkdirSync(path.join(root, ".env.d"));
+    expect(listEnvFiles(root)).toEqual([".env.local", ".envrc", "supabase/.env", "supabase/.env.example"]);
+  });
+
+  // .env.example reaches the CLI only as .env.<NODE_ENV> with NODE_ENV=example,
+  // or as the CLI's .env.<SUPABASE_ENV>; the CLI runs without NODE_ENV, and a
+  // shell or file that sets SUPABASE_ENV is refused.
+  it("doesn't read the checkout folder's .env.example, which neither NODE_ENV nor SUPABASE_ENV can make the CLI load", () => {
+    const { root } = checkout({ ".env.example": `SUPABASE_PROJECT_ID=${MARKER}\n` });
+    expect(problems(root)).toEqual([]);
+    expect(cliEnvironment({ ...SHELL, NODE_ENV: "example" }).env).not.toHaveProperty("NODE_ENV");
+    expect(shellProblems({ ...SHELL, SUPABASE_ENV: "example" })).toHaveLength(1);
+  });
+
+  it("reads a symbolic link to a file that sets a refused name, and passes one that leads nowhere", () => {
+    const { root, outside } = checkout();
+    writeFileSync(path.join(outside, "another-checkout.env"), `SUPABASE_DB_PORT=${MARKER}\n`);
+    symlinkSync(path.join(outside, "another-checkout.env"), path.join(root, ".env.local"));
+    symlinkSync(path.join(outside, "gone.env"), path.join(root, "supabase", ".env"));
+
+    expect(problems(root)).toEqual([inFile(".env.local", "SUPABASE_DB_PORT")]);
+  });
+
+  it("refuses a listed file that can't be read, naming it", () => {
+    const { root } = checkout({ ".env.local": `SUPABASE_PROJECT_ID=${MARKER}\n` });
+    const unread = `.env.local can't be read, so this can't tell what it sets, and the Supabase CLI may read it. Make it readable, or move it out of this checkout.`;
+
+    expect(checkStack(root, SHELL, { read: () => null }).problems).toEqual([unread]);
+    expect(fileProblems(["supabase/.env"], () => null)).toEqual([unread.replace(".env.local", "supabase/.env")]);
+    // On disk too, where the account running the tests can be refused a file.
+    if (process.getuid?.() !== 0) {
+      chmodSync(path.join(root, ".env.local"), 0o000);
+      expect(problems(root)).toEqual([unread]);
+    }
+  });
+});
+
+describe("a bunfig.toml", () => {
+  const refused = (file: string) =>
+    `${file} is in this checkout's folder: the Bun the Supabase CLI is built with reads it, and its preload could set variables inside the CLI. Move it out of this checkout.`;
+
+  it.each(["bunfig.toml", "BUNFIG.TOML"])("is refused as %s in the checkout's folder", (file) => {
+    const { root } = checkout({ [file]: `preload = ["./${MARKER}.js"]\n` });
+    expect(listBunConfigs(root)).toEqual([file]);
+    expect(problems(root)).toEqual([refused(file)]);
+    expect(bunConfigProblems([file])).toEqual([refused(file)]);
+  });
+
+  it("isn't refused in supabase/, where the CLI reads none", () => {
+    expect(problems(checkout({ "supabase/bunfig.toml": "" }).root)).toEqual([]);
+  });
+});
+
+describe("the shell (line 2)", () => {
+  const supabase = (names: string) =>
+    `Your shell sets ${names}. Unset ${names.includes(" and ") ? "them" : "it"}, then run this again. The Supabase CLI would take ${names.includes(" and ") ? "them" : "it"} in place of supabase/config.toml's settings, and this never drops ${names.includes(" and ") ? "them" : "it"} and carries on: a command meant for another stack would then run on the one this checkout names.`;
+  const BUN = "Your shell sets BUN_OPTIONS. Unset it, then run this again: the Bun the Supabase CLI is built with would take its options, such as another .env file or a preload.";
+
+  it.each(["SUPABASE_PROJECT_ID", "supabase_project_id", "SUPABASE_CLI_BINARY_OVERRIDE", "SUPABASE_DB_PASSWORD", "supabase_access_token"])("refuses %s, naming it and never its value", (name) => {
+    const found = shellProblems({ ...SHELL, [name]: MARKER });
+    expect(found).toEqual([supabase(name)]);
+    expect(found.join("\n")).not.toContain(MARKER);
+  });
+
+  it("names every refused name together, sorted", () => {
+    expect(shellProblems({ ...SHELL, SUPABASE_WORKDIR: MARKER, SUPABASE_DB_PORT: MARKER })).toEqual([supabase("SUPABASE_DB_PORT and SUPABASE_WORKDIR")]);
+  });
+
+  it("refuses a BUN_OPTIONS that isn't empty", () => {
+    expect(shellProblems({ ...SHELL, BUN_OPTIONS: `--env-file=/${MARKER}.env` })).toEqual([BUN]);
+  });
+
+  it("passes SUPABASE_SECRET_KEY, SUPABASE_ACCESS_TOKEN, the app's own names, Docker's names and an empty BUN_OPTIONS", () => {
+    const env = {
+      ...SHELL,
+      SUPABASE_SECRET_KEY: MARKER,
+      SUPABASE_ACCESS_TOKEN: MARKER,
+      NEXT_PUBLIC_SUPABASE_URL: MARKER,
+      DOCKER_HOST: `unix:///${MARKER}.sock`,
+      DOCKER_CONTEXT: MARKER,
+      BUN_OPTIONS: "",
+      NODE_OPTIONS: "--no-warnings",
+    };
+    expect(shellProblems(env)).toEqual([]);
+  });
+
+  it("refuses a shell's setting with the checkout's own problems, in one list", () => {
+    const { root } = checkout({ ".env.local": `SUPABASE_DB_PORT=${MARKER}\n`, "bunfig.toml": "" });
+    expect(problems(root, { ...SHELL, SUPABASE_PROJECT_ID: MARKER, BUN_OPTIONS: MARKER })).toEqual([
+      inFile(".env.local", "SUPABASE_DB_PORT"),
+      `bunfig.toml is in this checkout's folder: the Bun the Supabase CLI is built with reads it, and its preload could set variables inside the CLI. Move it out of this checkout.`,
+      supabase("SUPABASE_PROJECT_ID"),
+      BUN,
+    ]);
+  });
+
+  it("is printed under one heading when run on its own, and exits 1", () => {
+    const { root } = checkout({ ".env.local": `DOCKER_HOST=${MARKER}\n` });
+    const said: string[] = [];
+    expect(main({ root, env: SHELL, log: () => expect.fail(), error: (line) => said.push(line) })).toBe(1);
+    expect(said.join("\n")).toBe(`${REFUSED}\n  ${inFile(".env.local", "DOCKER_HOST")}`);
+  });
+});
+
+describe("the CLI's environment", () => {
+  it("is the shell's without the five names, in any letter case, which it lists sorted", () => {
+    expect([...LEFT_OUT]).toEqual(["SUPABASE_SECRET_KEY", "SUPABASE_ACCESS_TOKEN", "NODE_ENV", "BUN_ENV", "NODE_OPTIONS"]);
+    const env = {
+      ...SHELL,
+      DOCKER_HOST: "unix:///made-up/docker.sock",
+      DO_NOT_TRACK: "1",
+      HTTPS_PROXY: "http://proxy.example.com:3128",
+      SUPABASE_SECRET_KEY: MARKER,
+      SUPABASE_ACCESS_TOKEN: MARKER,
+      NODE_ENV: "test",
+      bun_env: "production",
+      NODE_OPTIONS: "--no-warnings",
+    };
+    expect(cliEnvironment(env)).toEqual({
+      env: { ...SHELL, DOCKER_HOST: "unix:///made-up/docker.sock", DO_NOT_TRACK: "1", HTTPS_PROXY: "http://proxy.example.com:3128" },
+      removed: ["NODE_ENV", "NODE_OPTIONS", "SUPABASE_ACCESS_TOKEN", "SUPABASE_SECRET_KEY", "bun_env"],
+    });
+    expect(leftOutLine(["NODE_ENV"])).toBe("Left out of the Supabase CLI's environment, which doesn't need them: NODE_ENV.");
+  });
+
+  it("is what checkStack gives, with nothing left out under the drill's four names", () => {
+    const drill = { ...SHELL, DO_NOT_TRACK: "1", DOCKER_HOST: "unix:///made-up/docker.sock" };
+    expect(checkStack(checkout().root, drill)).toEqual({ problems: [], env: drill, removed: [] });
+  });
+});
+
+// The exception SUPABASE_SECRET_KEY is safe only while the CLI doesn't take
+// that name as a setting (USE-247, 84a6ed37 on the issue).
+describe("what the exception rests on", () => {
+  it("is Supabase CLI 3.7.0 exactly", () => {
+    const pinned = JSON.parse(read("package.json")).devDependencies.supabase;
+    expect(
+      pinned,
+      "Before changing the CLI's version, re-read its list of SUPABASE_* names that aren't settings, the .env files it and Bun load, and Docker's own names, then update scripts/stack-guard.mjs (USE-247).",
+    ).toBe("3.7.0");
+  });
+
+  it("is a supabase/config.toml that never reads SUPABASE_SECRET_KEY, in any letter case", () => {
+    const config = read("supabase/config.toml");
+    expect(config).toMatch(/env\(/);
+    expect(config).not.toMatch(/env\(\s*supabase_secret_key\s*\)/i);
+  });
+
+  it("is both commands going through the check", () => {
+    const { scripts } = JSON.parse(read("package.json"));
+    expect(scripts["db:start"]).toBe("node scripts/db-start.mjs");
+    expect(scripts["db:reset"]).toBe("node scripts/db-reset.mjs");
+  });
+});
+
+// Line 4: the drill refuses every .env file and any bunfig.toml (USE-260), so
+// it refuses at least what these commands refuse in files.
+describe("the restore drill's own check", () => {
+  it.each([
+    [".env.local", `SUPABASE_PROJECT_ID=${MARKER}\n`],
+    ["supabase/.env", `DOCKER_HOST=${MARKER}\n`],
+    [".ENV.LOCAL", `export\tSUPABASE_DB_PORT=${MARKER}\n`],
+    ["supabase/.env.example", `SUPABASE_WORKDIR=${MARKER}\n`],
+    [".env", `SUPABASE_SECRET_KEY=${MARKER}\n`],
+    ["bunfig.toml", ""],
+  ])("refuses %s too", (file, text) => {
+    const { root } = checkout({ [file]: text });
+    const drill = [...envFileProblems(drillEnvFiles(root)), ...drillBunConfigs(root)];
+    expect(drill.length).toBeGreaterThan(0);
+  });
+
+  it("lists the same files as this check, from the one module", () => {
+    expect(drillEnvFiles).toBe(listEnvFiles);
+    expect(drillBunConfigs).toBe(listBunConfigs);
+  });
+});

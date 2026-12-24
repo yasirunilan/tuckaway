@@ -7,6 +7,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 
 import { PROJECT_LABEL } from "./db-ports.mjs";
 import { BINDING_OPTION, networkName } from "./db-start.mjs";
+import { REFUSED } from "./stack-guard.mjs";
 
 // `pnpm db:start` (USE-219), run as a developer runs it, in a process of its
 // own, in a made-up checkout whose PATH holds only stand-ins for docker,
@@ -20,6 +21,8 @@ const NETWORK = "supabase_network_tuckaway-qa9";
 // Each test starts Node.js and a few shell scripts, which can take more than
 // vitest's 5 seconds on a busy computer.
 const SLOW = 30_000;
+// In made-up values, which no output may show (USE-247).
+const MARKER = "made-up-marker";
 
 // The stand-in, a shell script. It records its arguments, each followed by
 // \037, and its environment, then answers from the first of its tool's
@@ -304,16 +307,36 @@ describe("the start", () => {
   );
 
   // `pnpm backup:drill start` gives this script only its listed variables,
-  // and relies on the script passing them on as they are (USE-260).
+  // and relies on the CLI and Docker getting all four (USE-260). The CLI runs
+  // without the app's key, the hosted token and the names that steer Bun and
+  // Node (USE-247); this script's own Docker commands get everything.
   it(
-    "gives the CLI, and its own Docker commands, the script's environment unchanged",
+    "gives the CLI the script's environment less the names it leaves out, and its own Docker commands the whole of it",
     () => {
-      const variables = { DO_NOT_TRACK: "1", DOCKER_HOST: "unix:///made-up/docker.sock", TUCKAWAY_MADE_UP_SETTING: "made-up-value" };
-      const run = dbStart([missing, created, started(), ...portsOn("127.0.0.1")], [], variables);
+      writeFileSync(path.join(folder, ".env.local"), `SUPABASE_SECRET_KEY=${MARKER}\nCONTENT_KEY=${MARKER}\n`);
+      writeFileSync(path.join(folder, "supabase", ".env"), `LOCAL_GOOGLE_CLIENT_ID=${MARKER}\nLOCAL_GOOGLE_SECRET=${MARKER}\n`);
+      const kept = { DO_NOT_TRACK: "1", DOCKER_HOST: "unix:///made-up/docker.sock", TUCKAWAY_MADE_UP_SETTING: "made-up-value" };
+      const left = { SUPABASE_SECRET_KEY: MARKER, SUPABASE_ACCESS_TOKEN: MARKER, bun_env: "production", NODE_OPTIONS: "--no-deprecation" };
+      const run = dbStart([missing, created, started(), ...portsOn("127.0.0.1")], [], { ...kept, ...left });
       expect(run.status).toBe(0);
-      for (const tool of ["supabase", "docker"]) {
-        for (const [name, value] of Object.entries(variables)) expect(run.seen(tool)).toContain(`${name}=${value}`);
-      }
+
+      const cli = run.seen("supabase");
+      for (const [name, value] of Object.entries(kept)) expect(cli).toContain(`${name}=${value}`);
+      expect(cli.filter((line) => /^(supabase_|node_env=|bun_env=|node_options=)/i.test(line))).toEqual([]);
+      const docker = run.seen("docker");
+      for (const [name, value] of Object.entries({ ...kept, ...left, NODE_ENV: "test" })) expect(docker).toContain(`${name}=${value}`);
+    },
+    SLOW,
+  );
+
+  it(
+    "names the variables it leaves out, and never their values",
+    () => {
+      const run = dbStart([missing, created, started(), ...portsOn("127.0.0.1")], [], { SUPABASE_SECRET_KEY: MARKER, NODE_OPTIONS: "--no-deprecation" });
+      expect(run.status).toBe(0);
+      // The harness gives every run NODE_ENV.
+      expect(run.out.split("\n")[0]).toBe("Left out of the Supabase CLI's environment, which doesn't need them: NODE_ENV, NODE_OPTIONS, SUPABASE_SECRET_KEY.");
+      expect(run.out + run.err).not.toContain(MARKER);
     },
     SLOW,
   );
@@ -324,6 +347,51 @@ describe("the start", () => {
       const run = dbStart([missing, created, started([], 3)]);
       expect(run.status).toBe(3);
       expect(run.calls).toEqual([INSPECT, CREATE, START]);
+    },
+    SLOW,
+  );
+});
+
+// USE-247: the check comes first, so a refusal runs no command at all.
+describe("a setting that could point the CLI elsewhere", () => {
+  it(
+    "in an .env file stops the start before any command, naming the file and the variable",
+    () => {
+      writeFileSync(path.join(folder, "supabase", ".env"), `SUPABASE_PROJECT_ID=${MARKER}\n`);
+      const run = dbStart([missing, created, started(), ...portsOn("127.0.0.1")]);
+      expect(run.status).toBe(1);
+      expect(run.calls).toEqual([]);
+      expect(run.err).toContain(REFUSED);
+      expect(run.err).toContain("supabase/.env sets SUPABASE_PROJECT_ID.");
+      expect(run.err.trimEnd().split("\n").at(-1)).toBe("Nothing was run.");
+      expect(run.out + run.err).not.toContain(MARKER);
+    },
+    SLOW,
+  );
+
+  it(
+    "in the shell stops the start before any command, and isn't dropped",
+    () => {
+      const run = dbStart([missing, created, started(), ...portsOn("127.0.0.1")], [], { SUPABASE_PROJECT_ID: MARKER });
+      expect(run.status).toBe(1);
+      expect(run.calls).toEqual([]);
+      expect(run.err).toContain("Your shell sets SUPABASE_PROJECT_ID. Unset it, then run this again.");
+      expect(run.err.trimEnd().split("\n").at(-1)).toBe("Nothing was run.");
+      expect(run.out + run.err).not.toContain(MARKER);
+    },
+    SLOW,
+  );
+
+  it(
+    "in Docker's names stops the start, though the script's own Docker commands would use the shell's",
+    () => {
+      writeFileSync(path.join(folder, ".env"), `export DOCKER_HOST=${MARKER}\n`);
+      writeFileSync(path.join(folder, "bunfig.toml"), "");
+      const run = dbStart([missing, created, started(), ...portsOn("127.0.0.1")]);
+      expect(run.status).toBe(1);
+      expect(run.calls).toEqual([]);
+      expect(run.err).toContain(".env sets DOCKER_HOST.");
+      expect(run.err).toContain("bunfig.toml is in this checkout's folder");
     },
     SLOW,
   );
