@@ -31,6 +31,7 @@ const { GET: itemsRoute } = await import("@/app/api/items/route");
 const { GET: exportRoute } = await import("@/app/api/export/route");
 const { POST: captureRoute } = await import("@/app/api/capture/route");
 const { createToken } = await import("@/lib/tokens/manage");
+const { generateToken } = await import("@/lib/tokens/format");
 
 const HOST = "tuckaway.example";
 const SITE = `https://${HOST}`;
@@ -386,6 +387,11 @@ describe("stopping an account", () => {
     return found.data.user!.email!;
   }
 
+  const sessionCount = async (user: { id: string }) => (await sql`select count(*)::int as n from auth.sessions where user_id = ${user.id}`)[0].n as number;
+  const liveTokens = async (user: { id: string }) => (await sql`select id from public.capture_tokens where user_id = ${user.id} and revoked_at is null order by id`).map((row) => row.id as string);
+  /** The owner verify_capture_token finds for a token, as the capture endpoint asks. */
+  const ownerOf = async (token: string) => (await admin.rpc("verify_capture_token", { p_token_hash: sha256(token), p_per_minute: 100, p_per_day: 1000 })).data;
+
   async function signInCode(email: string) {
     const link = await admin.auth.admin.generateLink({ type: "magiclink", email });
     const code = link.data.properties?.email_otp;
@@ -413,9 +419,11 @@ describe("stopping an account", () => {
     expect((await admin.from("capture_tokens").select("id").eq("user_id", a.id).is("revoked_at", null)).data).toEqual([]);
     expect((await admin.from("capture_tokens").select("id").eq("user_id", b.id).is("revoked_at", null)).data?.length).toBeGreaterThan(0);
 
-    // The next request is refused by the session check, before anything is counted.
+    // The next request is refused by the session check, before anything is
+    // counted, as a stopped account's: its own answer first (USE-265), so the
+    // app can show why.
     const asked = await take(stopped, "search", 100, 100);
-    expect(asked.error?.code).toBe("session_ended");
+    expect(asked.error?.code).toBe("account_stopped");
     expect((await search(stopped)).status).toBe(401);
     expect((await saveWithToken(tokenA)).status).toBe(401);
     expect(await counts(a)).toEqual([]);
@@ -434,13 +442,84 @@ describe("stopping an account", () => {
     const stillB = await admin.from("items").select("status").in("id", pendingB.data!.map((row) => row.id));
     expect(stillB.data?.every((row) => row.status === "pending")).toBe(true);
 
-    // Restarting lifts the ban only: tokens stay revoked, the setting stays on.
+    // Restarting lets it sign in again with a new code. Its tokens stay
+    // revoked, and the setting stays on until its owner turns it off. What a
+    // restart ends is the next test's (USE-265).
     await sql`select private.restart_account(${email})`;
     expect((await signInCode(email)).error).toBeNull();
     expect((await saveWithToken(tokenA)).status).toBe(401);
     expect((await admin.from("user_settings").select("skip_ai_by_default").eq("user_id", a.id).single()).data).toEqual({ skip_ai_by_default: true });
     // A can be signed in again for the tests after this one.
     a = await signIn(a);
+  });
+
+  // USE-265, decision 226: a restart starts a stopped account afresh. The
+  // stop is set directly here, without ending the account's sessions or
+  // revoking its tokens, so the restart is seen to end and revoke them, as in
+  // tests/db/sessions.test.ts, "a stopped account".
+  it("a restart ends every session and revokes every capture token the account has, and it signs in again with a new code and makes new tokens", async () => {
+    const user = await createUserWithData("restart");
+    try {
+      await parkQueuedJobs(user);
+      const kept = await signIn(user);
+      const early = await issue(kept);
+      // Positive case first: before the stop, the session reaches its data and the token saves.
+      expect((await search(kept)).status).toBe(200);
+      expect((await saveWithToken(early)).status).toBe(201);
+      const theirs = { sessions: await sessionCount(b), tokens: await liveTokens(b) };
+
+      await sql`update auth.users set banned_until = now() + interval '100 years' where id = ${user.id}`;
+      // A token added straight to the table while it is stopped, as the database's owner can.
+      const late = generateToken();
+      await sql`insert into public.capture_tokens (user_id, token_hash, label) values (${user.id}, ${sha256(late)}, 'tablet')`;
+      expect(await sessionCount(user)).toBeGreaterThan(0);
+      // The seeded token, the early one and the late one.
+      expect((await liveTokens(user)).length).toBeGreaterThanOrEqual(3);
+
+      await sql`select private.restart_account(${await emailOf(user)})`;
+
+      // Nothing it had before the restart works again.
+      expect(await sessionCount(user)).toBe(0);
+      expect(await liveTokens(user)).toEqual([]);
+      expect((await sql`select banned_until from auth.users where id = ${user.id}`)[0].banned_until).toBeNull();
+      expect((await take(kept, "search", 100, 100)).error?.code).toBe("session_ended");
+      expect((await search(kept)).status).toBe(401);
+      for (const token of [early, late]) {
+        expect(await ownerOf(token)).toEqual({ user_id: null, retry_after_seconds: null });
+        expect((await saveWithToken(token)).status).toBe(401);
+      }
+      // It starts again: a new code, its data, and a new token that saves.
+      const again = await signIn(user);
+      expect((await search(again)).status).toBe(200);
+      const fresh = await issue(again);
+      expect((await saveWithToken(fresh)).status).toBe(201);
+      // The other account is untouched.
+      expect({ sessions: await sessionCount(b), tokens: await liveTokens(b) }).toEqual(theirs);
+      expect((await saveWithToken(tokenB)).status).toBe(201);
+    } finally {
+      await sql`update auth.users set banned_until = null where id = ${user.id}`;
+      await deleteUser(user);
+    }
+  });
+
+  it("a restart of an account that isn't stopped changes nothing: its sessions and tokens stay", async () => {
+    const running = await signIn(b);
+    const email = await emailOf(b);
+    const before = { sessions: await sessionCount(b), tokens: await liveTokens(b) };
+    expect(before.sessions).toBeGreaterThan(0);
+    expect(before.tokens.length).toBeGreaterThan(0);
+
+    await sql`select private.restart_account(${email})`;
+    expect({ sessions: await sessionCount(b), tokens: await liveTokens(b) }).toEqual(before);
+    expect((await search(running)).status).toBe(200);
+    expect((await saveWithToken(tokenB)).status).toBe(201);
+
+    // A ban that has run out is no stop: it is cleared, as before, and nothing else changes.
+    await sql`update auth.users set banned_until = now() - interval '1 minute' where id = ${b.id}`;
+    await sql`select private.restart_account(${email})`;
+    expect((await sql`select banned_until from auth.users where id = ${b.id}`)[0].banned_until).toBeNull();
+    expect({ sessions: await sessionCount(b), tokens: await liveTokens(b) }).toEqual(before);
+    expect((await search(running)).status).toBe(200);
   });
 
   it("names no account for an address that has none", async () => {

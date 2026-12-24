@@ -2,7 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 
 import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
-import { isSecondFactorRequired, isSessionEnded } from "@/lib/auth/session-ended";
+import { isSessionRefused } from "@/lib/auth/session-ended";
 import { SMALL_IMAGE_STORED_MAX_BYTES, SMALL_IMAGE_STORED_MIN_BYTES } from "@/lib/images/small-size";
 
 import { dataBudgetResponse } from "./data-budget";
@@ -191,7 +191,7 @@ async function answerOf(ask: () => PromiseLike<{ data: unknown; error: unknown }
     throw new RequestCountError();
   }
   if (answer.error) {
-    if (isSessionEnded(answer.error) || isSecondFactorRequired(answer.error)) return SIGNED_OUT;
+    if (isSessionRefused(answer.error)) return SIGNED_OUT;
     throw new RequestCountError();
   }
   return Array.isArray(answer.data) ? answer.data[0] : answer.data;

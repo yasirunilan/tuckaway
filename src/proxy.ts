@@ -1,7 +1,7 @@
 import { createServerClient, isChunkLike } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
-import { SESSION_ENDED_COOKIE, SESSION_ENDED_COOKIE_OPTIONS } from "@/lib/auth/ended-marker";
+import { ENDED_MARKER_VALUES, SESSION_ENDED_COOKIE, SESSION_ENDED_COOKIE_OPTIONS, type EndedReason } from "@/lib/auth/ended-marker";
 import { APP_CODE_PATH, decideRoute, NOT_FOUND_BODY, NOT_FOUND_PATH, trailingSlashTarget, UNAUTHORIZED_BODY, type SessionKind } from "@/lib/auth/routes";
 import { sessionState } from "@/lib/auth/session-ended";
 import { SECURE_COOKIES } from "@/lib/security/cookie-mode";
@@ -64,14 +64,19 @@ export async function proxy(request: NextRequest) {
   });
 
   let signedIn = false;
-  let ended = false;
+  // Why this device's session was found refused, if it was: the ended marker's value.
+  let ended: EndedReason | null = null;
   try {
     // getClaims() checks the token's signature and refreshes an expired session.
     const { data, error } = await supabase.auth.getClaims();
     signedIn = !error && typeof data?.claims.sub === "string" && data.claims.sub.length > 0;
     // The refresh token is gone: the session was ended, here or elsewhere,
     // and this device is coming back after its access token ran out.
-    ended = !signedIn && error?.code === "refresh_token_not_found";
+    if (!signedIn && error?.code === "refresh_token_not_found") ended = "ended";
+    // The account is stopped (USE-265), so its session wasn't renewed. The
+    // sign-in library has already removed the session, so its cookies are
+    // cleared on this reply.
+    if (!signedIn && error?.code === "user_banned") ended = "stopped";
   } catch {
     // If the session cannot be checked, the visitor is treated as signed out.
     signedIn = false;
@@ -80,13 +85,13 @@ export async function proxy(request: NextRequest) {
   let session: SessionKind = "none";
   if (signedIn) {
     const state = await sessionState(supabase);
-    if (state === "ended") {
+    if (state === "ended" || state === "stopped") {
       // A good signature on a session the database says has ended ("Sign out
-      // everywhere" on another device, the account deleted). The visitor is
-      // signed out from here on: this browser's session cookies are cleared,
-      // on the reply and on the request, so no page or endpoint behind this
-      // proxy sees them.
-      ended = true;
+      // everywhere" on another device, the account deleted), or whose account
+      // the owner has stopped (USE-265). The visitor is signed out from here
+      // on: this browser's session cookies are cleared, on the reply and on
+      // the request, so no page or endpoint behind this proxy sees them.
+      ended = state;
       try {
         // "local": the service has nothing left to end. Never without a scope.
         await supabase.auth.signOut({ scope: "local" });
@@ -157,9 +162,10 @@ export async function proxy(request: NextRequest) {
       if (isChunkLike(name, legacy)) response.cookies.set(name, "", { path: "/", maxAge: 0, secure: true, httpOnly: true, sameSite: "lax" });
     }
   }
-  // Tells the sign-in page that this device's session was ended, so it can
-  // say so and clear this device's import records (see session-signal.tsx).
-  if (ended) response.cookies.set(SESSION_ENDED_COOKIE, "1", SESSION_ENDED_COOKIE_OPTIONS);
+  // Tells the sign-in page that this device's session was ended, or its
+  // account stopped, so it can say which and clear this device's import
+  // records (see session-signal.tsx).
+  if (ended !== null) response.cookies.set(SESSION_ENDED_COOKIE, ENDED_MARKER_VALUES[ended], SESSION_ENDED_COOKIE_OPTIONS);
   // A picture passed on to the image route (USE-130, threat 208). A header
   // set here replaces the route handler's own of the same name (seen on the
   // built app), so this one reply gets the picture's policy instead of the
