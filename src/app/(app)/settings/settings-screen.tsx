@@ -234,6 +234,8 @@ type SettingsScreenProps = {
   dataBudget?: DataBudget | null;
   /** The policy pages' addresses (USE-169), from the deployment's settings. Nothing about the account. */
   policyLinks?: PolicyLinks;
+  /** This Tuckaway's contact address for "Lost your authenticator app?" (USE-221), from the deployment's settings; null when it has none. */
+  contactEmail?: string | null;
   /** Whether this is the shared review account (USE-110): a line takes the place of each control the database refuses it. */
   reviewAccount?: boolean;
   /** For tests: the state to start from. In the app it always starts from `initial`. */
@@ -278,6 +280,7 @@ function Settings({
   budget = null,
   dataBudget = null,
   policyLinks = NO_POLICY_LINKS,
+  contactEmail = null,
   reviewAccount = false,
   state,
   skipAiState,
@@ -449,6 +452,7 @@ function Settings({
         onSeeTokens={showTokens}
         phone={phone}
         reviewAccount={reviewAccount}
+        contactEmail={contactEmail}
       />
 
       <Account
