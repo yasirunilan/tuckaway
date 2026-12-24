@@ -400,18 +400,24 @@ describe("a setting that could point the CLI elsewhere", () => {
 // Podman's two names, which CLI 3.7.0 uses when Docker doesn't answer
 // (USE-247, 6f5e8e9e).
 // USE-298: --workdir makes the CLI read another folder's config and .env
-// files, and --stack opens another stack. Both are refused before Docker is
-// asked anything; every other flag goes on to `supabase start`.
+// files, --stack opens another stack, and a --network-id of the caller's
+// could put the stack on a network without the 127.0.0.1 address (po111,
+// cc565544). Each is refused before Docker is asked anything; every other
+// flag goes on to `supabase start`.
 describe("a flag that could point the CLI elsewhere", () => {
   const line = (flags: string) =>
-    `\`pnpm db:start\` starts only this checkout's local stack, so it doesn't take ${flags}. Its other flags, such as --exclude, go on to \`supabase start\`.`;
+    `\`pnpm db:start\` starts only this checkout's local stack, on the network it makes for it, so it doesn't take ${flags}. Its other flags, such as --exclude, go on to \`supabase start\`.`;
 
   it.each([
     [["--workdir", MARKER], "--workdir"],
     [[`--workdir=${MARKER}`], "--workdir"],
     [["--stack", MARKER], "--stack"],
     [[`--stack=${MARKER}`], "--stack"],
+    [["--network-id", MARKER], "--network-id"],
+    [[`--network-id=${MARKER}`], "--network-id"],
     [["--exclude", "studio", "--workdir", MARKER, "--stack", MARKER, "--workdir=x"], "--stack or --workdir"],
+    [["--network-id=x", "--exclude", "studio", "--workdir", MARKER, "--network-id", MARKER], "--network-id or --workdir"],
+    [["--stack", MARKER, "--workdir", MARKER, "--network-id", MARKER], "--network-id, --stack or --workdir"],
     [["--", "--workdir", MARKER], "--workdir"],
   ])(
     "stops the start for %j before any command, naming only the flag",
@@ -444,7 +450,7 @@ describe("a flag that could point the CLI elsewhere", () => {
   it(
     "passes on a flag that only looks like one of them",
     () => {
-      const flags = ["--exclude=--workdir", "--workdirs", "--stacks"];
+      const flags = ["--exclude=--workdir", "--workdirs", "--stacks", "--network-ids", "--exclude=--network-id"];
       const run = dbStart([missing, created, started(flags), ...portsOn("127.0.0.1")], flags);
       expect(run.status).toBe(0);
       expect(run.calls[2]).toEqual([...START, ...flags]);

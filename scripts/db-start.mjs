@@ -36,16 +36,18 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { checkPorts, runCommand, sanitizeProjectId, stackProjectId } from "./db-ports.mjs";
-import { checkStack, flagName, leftOutLine, refusal } from "./stack-guard.mjs";
+import { checkStack, flagName, leftOutLine, orList, refusal } from "./stack-guard.mjs";
 
 /**
  * The flags `pnpm db:start` refuses, in any position and either form,
- * `--flag value` or `--flag=value`. With `--workdir`, CLI 3.7.0 reads
- * another folder's config and .env files, which the check never reads. Its
- * `start` takes `--stack`, which opens another stack, once the config turns
- * on its experimental stacks. Every other flag goes on to `supabase start`.
+ * `--flag value` or `--flag=value`. A `--network-id` of the caller's would
+ * stand beside this script's own, and could put the stack on a network
+ * without the 127.0.0.1 address (threat 276). With `--workdir`, CLI 3.7.0
+ * reads another folder's config and .env files, which the check never reads.
+ * Its `start` takes `--stack`, which opens another stack, once the config
+ * turns on its experimental stacks. Every other flag goes on to `supabase start`.
  */
-export const NOT_TAKEN = Object.freeze(["--workdir", "--stack"]);
+export const NOT_TAKEN = Object.freeze(["--network-id", "--workdir", "--stack"]);
 
 /**
  * The line refusing NOT_TAKEN's flags, or null when none was given.
@@ -55,7 +57,7 @@ export const NOT_TAKEN = Object.freeze(["--workdir", "--stack"]);
 export function notTakenLine(argv) {
   const given = [...new Set(argv.map(flagName).filter((name) => name !== null && NOT_TAKEN.includes(name)))].sort();
   if (given.length === 0) return null;
-  return `\`pnpm db:start\` starts only this checkout's local stack, so it doesn't take ${given.join(" or ")}. Its other flags, such as --exclude, go on to \`supabase start\`.`;
+  return `\`pnpm db:start\` starts only this checkout's local stack, on the network it makes for it, so it doesn't take ${orList(given)}. Its other flags, such as --exclude, go on to \`supabase start\`.`;
 }
 
 /** The network option that sets the default address of the network's published ports. */

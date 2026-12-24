@@ -333,7 +333,7 @@ export function untakenWords(argv, takes) {
  * "A", "A or B", "A, B or C".
  * @param {readonly string[]} names
  */
-const orList = (names) => (names.length > 1 ? `${names.slice(0, -1).join(", ")} or ${names.at(-1)}` : names[0]);
+export const orList = (/** @type {string[]} */ names) => (names.length > 1 ? `${names.slice(0, -1).join(", ")} or ${names.at(-1)}` : names[0]);
 
 /**
  * The line refusing a command's arguments, or null when it takes them all.
