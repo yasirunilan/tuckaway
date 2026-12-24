@@ -3,6 +3,7 @@
 // note text, links, AI replies and error messages cannot get into a line even
 // if a caller passes them by mistake.
 
+import { isSignInVersionField } from "./backup/sign-in-version";
 import { isTriggersField } from "./backup/triggers";
 
 const CODE = /^[a-z_]{1,40}$/;
@@ -25,6 +26,8 @@ const ALLOWED = {
   outcome: isCode,
   // Straight after the outcome: a backup run's line gives its own result first, then the trigger check's (USE-246).
   triggers: isTriggersField,
+  // Then the sign-in service's version (USE-290).
+  signInVersion: isSignInVersionField,
   errorCode: isCode,
   description: isCode,
   vector: isCode,
@@ -98,11 +101,15 @@ export type LogFields = {
    * backup's own; `triggers`, straight after it, is the trigger check's own
    * result, which never changes it: `ok`, the app's triggers on Supabase's
    * tables found missing or changed, from the code's own list, or
-   * `unreadable` (./backup/triggers.ts, USE-246); `setting` names a wrong
-   * setting by its code; `errorCode` is the store's, database's or main
-   * key's fixed code; `alarms` lists, comma-separated, what the check under
-   * runs/ found (./backup/runs-check.ts). Never an account, a name of an
-   * object, a version, a size or an address.
+   * `unreadable` (./backup/triggers.ts, USE-246); `signInVersion`, straight
+   * after that, is the sign-in service's version compared with the one the
+   * team last read, which never changes it either: `ok`, `moved:` with the
+   * two versions, `unreadable` or `not_a_version` (./backup/sign-in-version.ts,
+   * USE-290); `setting` names a wrong setting by its code; `errorCode` is the
+   * store's, database's or main key's fixed code; `alarms` lists,
+   * comma-separated, what the check under runs/ found
+   * (./backup/runs-check.ts). Never an account, a name of an object, a B2
+   * version id, a size or an address.
    */
   accounts?: number;
   departed?: number;
@@ -114,6 +121,7 @@ export type LogFields = {
   snapshot?: boolean;
   alarms?: string;
   triggers?: string;
+  signInVersion?: string;
   /**
    * The sweep of unconfirmed uploads (USE-28), counts only: files storage
    * removed, files sent and not removed, names the path rule refused, and
