@@ -7,7 +7,7 @@ import { platformOf } from "@/lib/share/install";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { afterLoad, ANDROID_USER_AGENT, APP_WINDOW, chromeArguments, chromeEnvironment, findChrome, NO_CHROME, reaperCommand, usualPlaces } from "./built/chrome";
+import { afterLoad, ANDROID_USER_AGENT, APP_WINDOW, chromeArguments, chromeEnvironment, findChrome, hostAllowed, NO_CHROME, reaperCommand, usualPlaces } from "./built/chrome";
 
 // Which Chrome the page check runs, and how (USE-167). It never runs one
 // with the person's own profile or with a debugging port, and it fails rather
@@ -87,6 +87,36 @@ describe("Chrome's arguments", () => {
   it("let no host name but this computer's own resolve (the app's, and the share check's other site), and turn autofill's queries off", () => {
     expect(args.filter((arg) => arg.startsWith("--host-resolver-rules"))).toEqual(["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost"]);
     expect(args).toContain("--disable-features=AutofillServerCommunication");
+  });
+
+  // USE-186: check:live's load of the deployed sign-in page.
+  it("let the host names given resolve too, each once, and no other", () => {
+    const rules = chromeArguments("/tmp/tuckaway-chrome-abc123", ["app.example", "challenges.cloudflare.com", "app.example", "127.0.0.1", "localhost"]).filter((arg) => arg.startsWith("--host-resolver-rules"));
+    expect(rules).toEqual(["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost, EXCLUDE app.example, EXCLUDE challenges.cloudflare.com"]);
+  });
+
+  it.each([
+    ["a wildcard", "*.example.com"],
+    ["every host", "*"],
+    ["a comma, which would start another rule", "app.example, MAP * 127.0.0.1"],
+    ["a space", "app.example EXCLUDE"],
+    ["a port", "app.example:443"],
+    ["a scheme", "https://app.example"],
+    ["upper case, which a host name in the rules never has", "App.example"],
+    ["nothing", ""],
+    ["google.com", "google.com"],
+    ["a name under google.com", "accounts.google.com"],
+    ["Google in another country", "www.google.co.uk"],
+    ["a name under .google", "dns.google"],
+    ["Google's fonts", "fonts.gstatic.com"],
+    ["Google's APIs", "www.googleapis.com"],
+  ])("refuse a host given as %s, before anything starts", (_name, host) => {
+    expect(() => chromeArguments("/tmp/tuckaway-chrome-abc123", ["app.example", host])).toThrow("Chrome may be let reach only plain host names that aren't Google's.");
+    expect(hostAllowed(host)).toBe(false);
+  });
+
+  it.each(["app.example", "challenges.cloudflare.com", "abcdefghijklmnop.supabase.co", "127.0.0.1", "localhost", "googlefans.example"])("let a plain host name through: %s", (host) => {
+    expect(hostAllowed(host)).toBe(true);
   });
 });
 
