@@ -15,7 +15,7 @@
     "test:live:describe": "node --env-file-if-exists=.env.local node_modules/vitest/vitest.mjs run --project live-describe --silent=false",
     "db:start": "node scripts/db-start.mjs",
     "db:ports": "node scripts/db-ports.mjs",
-    "db:stop": "supabase stop",
+    "db:stop": "node scripts/db-stop.mjs",
     "db:reset": "node scripts/db-reset.mjs",
     "owner:create": "node --env-file-if-exists=.env.local scripts/create-owner.mjs",
     "content-key:new": "node scripts/content-key.mjs new",
