@@ -324,4 +324,21 @@ describe("in CI", () => {
     expect(check).toBeGreaterThan(wait);
     expect(steps[check]).toMatch(/^ {8}if: needs\.secrets\.outputs\.database != 'false'$/m);
   });
+
+  // USE-294: the database tests' job starts a stack of its own on its own
+  // runner, so it runs the check too.
+  it("runs the check in every job that starts a stack", () => {
+    const workflow = readFileSync(path.join(process.cwd(), ".github", "workflows", "ci.yml"), "utf8");
+    const jobs = workflow.slice(workflow.indexOf("\njobs:\n")).split(/\n(?= {2}[\w-]+:\n)/).slice(1);
+    const starting = jobs.filter((job) => /^ {8}run: node scripts\/db-start\.mjs /m.test(job));
+    expect(starting.map((job) => job.slice(2, job.indexOf(":")))).toEqual(["checks", "database-tests"]);
+    for (const job of starting) {
+      const steps = job.split(/\n(?= {6}- )/);
+      const start = steps.findIndex((step) => /^ {8}run: node scripts\/db-start\.mjs /m.test(step));
+      const wait = steps.findIndex((step) => /^ {6}- name: Wait for local Supabase$/m.test(step));
+      const check = steps.findIndex((step) => /^ {8}run: node scripts\/db-ports\.mjs$/m.test(step));
+      expect(wait).toBeGreaterThan(start);
+      expect(check).toBeGreaterThan(wait);
+    }
+  });
 });

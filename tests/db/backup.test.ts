@@ -1034,10 +1034,10 @@ describe("the trigger check, as the backup role", () => {
     await authOwner.unsafe(`alter table auth.identities enable trigger ${GOOGLE}`);
   }
 
-  it("reports ok on a fresh stack, reading all twelve as listed, with no right on auth or storage", async () => {
+  it("reports ok on a fresh stack, reading all fourteen as listed, with no right on auth or storage", async () => {
     for (const name of [GOOGLE, MULTIPART]) expect(before.get(name), name).toBe(EXPECTED_TRIGGERS.find((trigger) => trigger.name === name)!.definition);
     const rows = await reader!.triggers();
-    // A positive case: the check reads the real rows, all twelve.
+    // A positive case: the check reads the real rows, all fourteen.
     expect(rows.map((row) => `${row.schema}.${row.table}.${row.name}`).sort()).toEqual(EXPECTED_TRIGGERS.map((trigger) => `${trigger.schema}.${trigger.table}.${trigger.name}`).sort());
     expect(triggersField(triggerAlarms(rows))).toBe("ok");
     const [rights] = await sql`

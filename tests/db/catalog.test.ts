@@ -696,6 +696,8 @@ describe("the rest of the schema", () => {
   // account has one authenticator, and removing it through the sign-in
   // service needs a code from the last 5 minutes (tests/db/second-step.test.ts).
   // USE-110: the review account can't have one (tests/db/review-account.test.ts).
+  // USE-228 and USE-236: confirming and removing an app take the account's
+  // row first (tests/db/delete-account.test.ts).
   it("has exactly the reviewed triggers on the sign-in service's sessions and authenticators, each for the service only", async () => {
     const triggers = await sql`
       select t.tgrelid::regclass::text as "table", t.tgname as name, p.oid::regprocedure::text as function,
@@ -708,6 +710,7 @@ describe("the rest of the schema", () => {
       { table: "auth.mfa_challenges", name: "confirm_takes_account_first", function: "private.confirm_takes_account_first()" },
       { table: "auth.mfa_factors", name: "one_authenticator", function: "private.one_authenticator()" },
       { table: "auth.mfa_factors", name: "removal_needs_code", function: "private.removal_needs_code()" },
+      { table: "auth.mfa_factors", name: "removal_takes_account_first", function: "private.removal_takes_account_first()" },
       { table: "auth.mfa_factors", name: "review_account_no_factor", function: "private.review_account_no_factor()" },
       { table: "auth.sessions", name: "second_step_in_time", function: "private.second_step_in_time()" },
     ]);
@@ -715,17 +718,18 @@ describe("the rest of the schema", () => {
     expect(definitions[0]).toMatch(/BEFORE UPDATE OF verified_at ON auth\.mfa_challenges FOR EACH ROW/);
     expect(definitions[1]).toMatch(/BEFORE UPDATE OF status ON auth\.mfa_factors FOR EACH ROW/);
     expect(definitions[2]).toMatch(/BEFORE DELETE ON auth\.mfa_factors FOR EACH ROW/);
-    expect(definitions[3]).toMatch(/BEFORE INSERT OR UPDATE OF status ON auth\.mfa_factors FOR EACH ROW/);
-    expect(definitions[4]).toMatch(/BEFORE UPDATE OF aal ON auth\.sessions FOR EACH ROW/);
+    expect(definitions[3]).toMatch(/BEFORE DELETE ON auth\.mfa_factors FOR EACH ROW/);
+    expect(definitions[4]).toMatch(/BEFORE INSERT OR UPDATE OF status ON auth\.mfa_factors FOR EACH ROW/);
+    expect(definitions[5]).toMatch(/BEFORE UPDATE OF aal ON auth\.sessions FOR EACH ROW/);
 
     const runners = await sql`
       select f.name, r.rolname, has_function_privilege(r.rolname, f.name::regprocedure, 'execute') as allowed
-      from unnest(array['private.second_step_in_time()', 'private.one_authenticator()', 'private.removal_needs_code()', 'private.review_account_no_factor()', 'private.confirm_takes_account_first()']) as f(name)
+      from unnest(array['private.second_step_in_time()', 'private.one_authenticator()', 'private.removal_needs_code()', 'private.review_account_no_factor()', 'private.confirm_takes_account_first()', 'private.removal_takes_account_first()']) as f(name)
       cross join pg_roles r
       where r.rolname in ('anon', 'authenticated', 'service_role', 'supabase_auth_admin')
       order by 1, 2`;
     for (const row of runners) expect(row.allowed, `${row.name} ${row.rolname}`).toBe(row.rolname === "supabase_auth_admin");
-    expect(runners).toHaveLength(20);
+    expect(runners).toHaveLength(24);
   });
 
   // USE-228 (decision 204): the confirmation's lock on the account never
@@ -736,6 +740,22 @@ describe("the rest of the schema", () => {
     const body = (row.body as string).replace(/--[^\n]*/g, "");
     expect(body).toMatch(/\bfrom\s+auth\.users\s+u\s+where\s+u\.id\s*=\s*v_user\s+for\s+key\s+share\s+nowait\s*;/);
     expect(body.match(/\bfor\s+(key\s+share|share|no\s+key\s+update|update)\b/g)).toEqual(["for key share"]);
+    expect(body).not.toMatch(/\b(insert|delete|raise)\b|\bupdate\s+(auth|public|private)\./);
+    expect({ definer: row.definer, config: row.config }).toEqual({ definer: false, config: ['search_path=""'] });
+  });
+
+  // USE-236 (decision 211): a removal's lock on the account never waits, or
+  // the removal would wait for a deletion while it holds the factor, which the
+  // deletion's cascade then waits for. Only a confirmed app's: every setup
+  // sweeps all accounts' old unconfirmed apps, and a lock there would let one
+  // account's deletion fail another's setup.
+  it("takes only a key share on the account at a confirmed app's removal, without waiting, with the caller's rights and its pinned search path", async () => {
+    const [row] = await sql`select prosrc as body, prosecdef as definer, proconfig::text[] as config from pg_proc where oid = 'private.removal_takes_account_first()'::regprocedure`;
+    const body = (row.body as string).replace(/--[^\n]*/g, "");
+    expect(body).toMatch(/\bif\s+old\.status::text\s*<>\s*'verified'\s+then\s+return\s+old\s*;\s*end\s+if\s*;/);
+    expect(body).toMatch(/\bfrom\s+auth\.users\s+u\s+where\s+u\.id\s*=\s*old\.user_id\s+for\s+key\s+share\s+nowait\s*;/);
+    expect(body.match(/\bfor\s+(key\s+share|share|no\s+key\s+update|update)\b/g)).toEqual(["for key share"]);
+    expect(body.match(/\bnowait\b/g)).toEqual(["nowait"]);
     expect(body).not.toMatch(/\b(insert|delete|raise)\b|\bupdate\s+(auth|public|private)\./);
     expect({ definer: row.definer, config: row.config }).toEqual({ definer: false, config: ['search_path=""'] });
   });
@@ -790,6 +810,71 @@ describe("the rest of the schema", () => {
     expect(listed).toHaveLength(EXPECTED_TRIGGERS.length + 2);
     const [{ left }] = await sql`select count(*)::int as left from pg_catalog.pg_proc where proname = 'catalog_probe'`;
     expect(left).toBe(0);
+  });
+
+  // USE-243 (decision 213): the deletion locks an account's rows in the
+  // sign-in service's auth.identities with its owner's rights. That owner
+  // must be postgres, whose SELECT and UPDATE there were checked on the
+  // hosted project (comment 74f5adf4 on USE-243); the README's note checks
+  // them again.
+  it("runs the deletion, which locks identities, as postgres, with its owner's rights and a pinned search path", async () => {
+    const [row] = await sql`
+      select pg_get_userbyid(p.proowner) as owner, p.prosecdef as definer, p.proconfig::text[] as config
+        from pg_proc p
+       where p.oid = 'private.delete_account_now(uuid)'::regprocedure`;
+    expect({ ...row }).toEqual({ owner: "postgres", definer: true, config: ['search_path=""'] });
+    const [grants] = await sql`
+      select has_table_privilege('postgres', 'auth.identities', 'SELECT') as can_read, has_table_privilege('postgres', 'auth.identities', 'UPDATE') as can_lock`;
+    expect({ ...grants }).toEqual({ can_read: true, can_lock: true });
+  });
+
+  // USE-245 (decision 213): the scheduled removal of sign-ups nobody claimed
+  // locks a sign-up's rows in auth.identities with its owner's rights too,
+  // so that owner must be postgres as well, with the grants above.
+  it("runs the removal of sign-ups nobody claimed, which locks identities, as postgres, with its owner's rights and a pinned search path", async () => {
+    const [row] = await sql`
+      select pg_get_userbyid(p.proowner) as owner, p.prosecdef as definer, p.proconfig::text[] as config
+        from pg_proc p
+       where p.oid = 'public.remove_unclaimed_sign_up(uuid)'::regprocedure`;
+    expect({ ...row }).toEqual({ owner: "postgres", definer: true, config: ['search_path=""'] });
+  });
+
+  // USE-242 (decision 208): a sign-in in progress may get an account only
+  // while that account exists (tests/db/flow-state-guard.test.ts). No column
+  // list and no `when`, or Postgres would refuse the sign-in service's own
+  // migrations a change of the column's type; the column read through
+  // to_jsonb, so a renamed or dropped one lets every row through; and only
+  // the lock a foreign key's check takes.
+  it("has exactly the reviewed trigger on the sign-in service's sign-ins in progress, which fails open and takes only a foreign key's lock, for the service only", async () => {
+    const triggers = await sql`
+      select t.tgname as name, p.oid::regprocedure::text as function, pg_get_triggerdef(t.oid) as definition
+      from pg_trigger t join pg_proc p on p.oid = t.tgfoid
+      where t.tgrelid = 'auth.flow_state'::regclass and not t.tgisinternal order by 1`;
+    expect(triggers.map((row) => ({ ...row }))).toEqual([
+      {
+        name: "flow_state_account_exists",
+        function: "private.flow_state_account_exists()",
+        definition: "CREATE TRIGGER flow_state_account_exists BEFORE INSERT OR UPDATE ON auth.flow_state FOR EACH ROW EXECUTE FUNCTION private.flow_state_account_exists()",
+      },
+    ]);
+    const [row] = await sql`select prosrc as body, prosecdef as definer, proconfig::text[] as config from pg_proc where oid = 'private.flow_state_account_exists()'::regprocedure`;
+    const body = (row.body as string).replace(/--[^\n]*/g, "");
+    expect(body).toMatch(/\bv_user\s+text\s*:=\s*pg_catalog\.to_jsonb\(new\)\s*->>\s*'user_id'\s*;/);
+    expect(body).not.toMatch(/\b(new|old)\.user_id\b/);
+    expect(body).toMatch(/\bfrom\s+auth\.users\s+u\s+where\s+u\.id\s*=\s*v_user::uuid\s+for\s+key\s+share\s*;/);
+    expect(body.match(/\bfor\s+(key\s+share|share|no\s+key\s+update|update)\b/g)).toEqual(["for key share"]);
+    expect(body).not.toMatch(/\b(insert|delete|nowait|skip\s+locked)\b|\bupdate\s+(auth|public|private)\./);
+    expect(body).toContain("raise exception 'flow_state_account_missing' using errcode = 'foreign_key_violation';");
+    expect({ definer: row.definer, config: row.config }).toEqual({ definer: false, config: ['search_path=""'] });
+    const runners = await sql`
+      select r.rolname, has_function_privilege(r.rolname, 'private.flow_state_account_exists()'::regprocedure, 'execute') as allowed
+      from pg_roles r where r.rolname in ('anon', 'authenticated', 'service_role', 'supabase_auth_admin') order by 1`;
+    expect(runners.map((row) => ({ ...row }))).toEqual([
+      { rolname: "anon", allowed: false },
+      { rolname: "authenticated", allowed: false },
+      { rolname: "service_role", allowed: false },
+      { rolname: "supabase_auth_admin", allowed: true },
+    ]);
   });
 
   // USE-110: the review account can't have a capture token, however one is
