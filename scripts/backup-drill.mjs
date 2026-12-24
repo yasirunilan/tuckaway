@@ -12,21 +12,24 @@
 // needs an id of its own, and ports of its own, so that nothing aimed at the
 // shared stack reaches it.
 //
-// Each subcommand first checks this checkout's file, and stops, running
-// nothing, while it names the shared stack's id, as the CLI and Docker take
-// it, or one of its two ports. Then it runs the repository's own CLI from
-// this checkout, with the subcommand's own arguments only, and with no
-// SUPABASE_* variable, NODE_ENV, BUN_ENV, BUN_OPTIONS or NODE_OPTIONS
-// (LOADERS). CLI 3.7.0 takes each setting of the file from a SUPABASE_*
-// variable too (SUPABASE_DB_PORT, SUPABASE_PROJECT_ID), SUPABASE_WORKDIR
-// points it at another file, and SUPABASE_STACK at another stack: a port
-// given that way took a reset to the shared stack on 10 December. The CLI
-// also reads those variables from .env files, which this Mac's disk opens in
-// any letter case, the Bun it is built with picks more of them by NODE_ENV or
-// BUN_ENV, and that Bun runs the preload of a bunfig.toml in the folder it
-// runs in. So a subcommand also stops while any .env file in the checkout's
-// folder or in supabase/, other than the committed .env.example, sets one, or
-// while the checkout's folder holds a bunfig.toml.
+// Each subcommand first checks this checkout, and stops, running nothing:
+// while its file names the shared stack's id, as the CLI and Docker take it,
+// or one of its two ports; while it holds an .env file, in its folder or in
+// supabase/, other than the committed .env.example, whatever the file sets;
+// and while its folder holds a bunfig.toml. The Bun the CLI is built with
+// loads every variable in such an .env file into the CLI, and runs a
+// bunfig.toml's preload, whatever the drill passes it, and the CLI reads
+// those .env files itself for its file's env(…) values. It also stops while
+// the shell sets DOCKER_HOST, DOCKER_CONTEXT or DOCKER_CONFIG, and unless
+// Docker's current context reaches its daemon through a socket on this
+// computer (`dockerAddress`).
+//
+// Then it runs the repository's own CLI from this checkout, with the
+// subcommand's own arguments only. The CLI, `pnpm db:start`'s script and
+// every Docker command the drill runs get only the variables of
+// `childEnvironment`: PATH and HOME from the shell, DO_NOT_TRACK=1, and
+// DOCKER_HOST set to the socket just checked (USE-260, decision 224). The
+// reasons for each are beside FROM_SHELL, below.
 //
 //   check  the checks alone; prints the drill's project id and ports
 //   start  refuses while anything of an earlier drill is left, then starts
@@ -143,6 +146,12 @@ export function listBunConfigs(root = ROOT, list = (folder) => readdirSync(folde
 }
 
 const STOPS = "The drill stops here: nothing was run.";
+// After a restore, the drill's stack holds every account, so a refusal on
+// `stop` says it is still there.
+const LEFT_IN_PLACE =
+  "The drill's stack, if one is running, is left as it is, with any accounts restored into it: fix this, then run `pnpm backup:drill stop` again at once.";
+const LIST_LINE =
+  "The CLI and Docker get only PATH and HOME from this shell, DO_NOT_TRACK=1, and DOCKER_HOST set to the socket checked above (the reasons are in scripts/backup-drill.mjs).";
 const NOT_INSTALLED = "The repository's Supabase CLI isn't installed in this checkout: run `pnpm install` first.";
 const USAGE = "Usage: pnpm backup:drill <check|start|reset|stop> (README, health check 42)";
 
@@ -167,20 +176,6 @@ export function runCommand(command, args, options = {}) {
 export function readStackConfig() {
   try {
     return readFileSync(new URL("../supabase/config.toml", import.meta.url), "utf8");
-  } catch {
-    return null;
-  }
-}
-
-/**
- * A file of this checkout, or null when it has none.
- * @param {string} file relative to the checkout
- * @param {string} [root] the checkout
- * @returns {string | null}
- */
-export function readCheckoutFile(file, root = ROOT) {
-  try {
-    return readFileSync(path.join(root, file), "utf8");
   } catch {
     return null;
   }
@@ -256,52 +251,188 @@ export function stackCheck(config) {
 }
 
 /**
- * The .env files that set a SUPABASE_* variable, which the CLI would take in
- * place of the file's setting: one line per file, naming the variables and
- * never their values. Before the name, and after `export`, any space that
- * doesn't end a line counts: CLI 3.7.0 takes a no-break space or a vertical
- * tab after `export`, and a byte-order mark can come first in a file.
+ * One line for each .env file in the checkout, by its name alone. The file
+ * isn't read: whatever it sets, the Bun the CLI is built with loads every
+ * variable in it into the CLI, past the drill's list, and the CLI reads it
+ * for its file's env(…) values.
  * @param {string[]} files relative to the checkout
- * @param {(file: string) => string | null} read
  * @returns {string[]}
  */
-export function envFileProblems(files, read) {
-  const problems = [];
-  for (const file of files) {
-    const content = read(file);
-    if (content === null) continue;
-    const names = [...new Set(Array.from(content.matchAll(/^[^\S\r\n]*(?:export[^\S\r\n]+)?["']?(supabase_[A-Za-z0-9_]*)/gim), (match) => match[1]))];
-    if (names.length > 0) problems.push(`${file} sets ${names.join(", ")}, which the CLI would take in place of supabase/config.toml's settings.`);
-  }
-  return problems;
+export function envFileProblems(files) {
+  return files.map((file) => `\`${file}\` is an \`.env\` file. The CLI takes settings from it, whatever the drill passes. Move it out of this checkout.`);
 }
 
-/**
- * The variables, besides SUPABASE_*, by which the CLI would load settings from
- * elsewhere than this checkout's file: NODE_ENV and BUN_ENV make the Bun it is
- * built with pick more .env files; BUN_OPTIONS gives that Bun options, such as
- * --env-file or --preload; and NODE_OPTIONS gives the CLI's Node launcher, and
- * db-start.mjs, options such as --require or --import, which run code that
- * can set a SUPABASE_* variable before the CLI starts.
- */
-const LOADERS = new Set(["NODE_ENV", "BUN_ENV", "BUN_OPTIONS", "NODE_OPTIONS"]);
+// What the drill starts gets only the variables below, built from nothing:
+// the repository's CLI, `pnpm db:start`'s script, which passes them on
+// unchanged to its own Docker commands, port check and CLI, and every Docker
+// command the drill runs. So no other variable in the shell reaches them,
+// whatever its name. Beside each one: why the CLI or Docker needs it, and why
+// it can't point the drill at another stack, another Docker, another settings
+// file or other .env files (USE-260, decision 224). Sources are Supabase CLI
+// 3.7.0's own files, at its v3.7.0 tag.
+//
+// From the shell (FROM_SHELL):
+//
+// - PATH. The CLI runs Docker by its name, `docker`, and Podman by name when
+//   `docker` can't be started (container-cli.ts). db-start.mjs and the drill
+//   run `docker`, the port check runs `lsof` on a Mac or `ss` on Linux, and
+//   Docker runs Docker Desktop's credential helper by name when it pulls an
+//   image. PATH picks programs: it holds no setting, and names no file the
+//   CLI reads. The CLI, the Node its launcher runs on and db-start.mjs start
+//   from full paths: the launcher prefers the checkout's own
+//   node_modules/.bin/node, and `start` refuses before db-start.mjs would take
+//   `supabase` from PATH. Whichever `docker` PATH finds, the drill asks that
+//   same program where its daemon is, and runs only on a socket on this
+//   computer. The CLI finds the same `docker`, so it never falls back to
+//   Podman.
+//
+// - HOME. Docker reads its current context, and its credential settings, under
+//   ~/.docker, and the address check needs it. The CLI keeps its telemetry
+//   choice and its sign-in for hosted projects in ~/.supabase. The context can
+//   name another machine's Docker, so the drill first asks
+//   `docker context inspect` for its address, stops unless it is a unix:///
+//   socket, and hands every later process that socket as DOCKER_HOST, which
+//   Docker and the CLI read before any context. Nothing else HOME leads to can
+//   move the drill:
+//   - the CLI finds supabase/config.toml from the folder it runs in, never
+//     from HOME;
+//   - ~/.supabase reaches a hosted project only through --linked, --db-url or
+//     --remote, and the drill passes none of them;
+//   - ~/.pgpass and ~/.pg_service.conf only fill what a connection string
+//     leaves out, the CLI's string for the local stack names its host, port,
+//     user, password and database (local-config-values.ts), and PGSERVICE,
+//     which would choose a service, isn't passed;
+//   - Bun reads .env files and bunfig.toml only in the folder the CLI runs
+//     in, never in HOME.
+//
+// Set by the drill (SET_BY_DRILL, and DOCKER_HOST):
+//
+// - DO_NOT_TRACK=1. CLI 3.7.0 reports usage to Supabase, with the commands run
+//   and some variables, unless SUPABASE_TELEMETRY_DISABLED=1 or
+//   DO_NOT_TRACK=1 is set, or ~/.supabase/telemetry.json says no
+//   (consent.ts). Without it, the list would turn the reports back on for
+//   anyone who turned them off with a variable. It also keeps Bun from
+//   uploading a crash report. It is a fixed value, whatever the shell says,
+//   and it only turns reports off.
+//
+// - DOCKER_HOST. Only the answer that has just passed the address check,
+//   never the shell's, and never printed, since it holds the home folder's
+//   path. The check itself runs without it. The CLI works out Docker's
+//   address itself, as well as running `docker` (hostname.ts), and takes from
+//   it the host it connects to for the stack's database and services: a
+//   tcp:// address's host, and 127.0.0.1 for a socket. With the checked socket
+//   here, the CLI and every `docker` command use that one socket, even if a
+//   later Docker stored its contexts in a way the CLI read differently.
+//   `docker create` keeps the CLI's own DOCKER_HOST (container-lifecycle.ts).
+//
+// Left out, with what each would do:
+//
+// - TMPDIR: the CLI's few temporary files, its own setup SQL, go to /tmp, in
+//   folders only the owner can open.
+// - TERM, COLORTERM, LANG: only the look of the output. The CLI prints no
+//   colours without them.
+// - SUPABASE_*: each setting of the file (SUPABASE_DB_PORT,
+//   SUPABASE_PROJECT_ID), another file (SUPABASE_WORKDIR) or another stack
+//   (SUPABASE_STACK). A port given that way took a reset to the shared stack
+//   on 10 December.
+// - NODE_ENV, BUN_ENV: make Bun load more .env files.
+// - BUN_OPTIONS: gives Bun an --env-file or a --preload.
+// - NODE_OPTIONS: runs code in the CLI's Node launcher and in db-start.mjs,
+//   with --require or --import.
+// - The shell's DOCKER_HOST, DOCKER_CONTEXT, DOCKER_CONFIG: refused while set
+//   (DOCKER_SELECTORS).
+// - DOCKER_TLS_VERIFY, DOCKER_CERT_PATH: only for a Docker reached over the
+//   network, which the drill refuses.
+// - DOCKER_API_VERSION: only pins the version of Docker's API.
+// - PGHOST, PGPORT, PGSERVICE, PGSSLMODE and the other libpq names: the CLI
+//   fills the parts of a connection it leaves out from them
+//   (db-config.parse.ts).
+// - OPENAI_API_KEY: the committed config gives it to the stack's Studio
+//   container.
+// - S3_HOST, S3_REGION, S3_ACCESS_KEY, S3_SECRET_KEY: the committed config's
+//   [experimental] settings, which would keep the database in an S3 bucket
+//   with OrioleDB turned on.
+// - HTTP_PROXY, HTTPS_PROXY, NO_PROXY, NODE_TLS_REJECT_UNAUTHORIZED,
+//   NODE_EXTRA_CA_CERTS, SSL_CERT_FILE: they govern the CLI's and Bun's own
+//   requests. Docker's daemon pulls the images with Docker Desktop's own proxy
+//   setting.
+// - NODE_PATH: the pnpm shim sets its own.
+// - CI: changes how the CLI treats its version lock.
+//
+// Below the drill, the pnpm shim's shell adds its own PWD, SHLVL and _, the
+// shim sets NODE_PATH from the checkout's paths, and the CLI adds the loopback
+// addresses to NO_PROXY for itself. None of these comes from the shell.
+//
+// Add a name only with both reasons written beside it, and a test. A CLI
+// upgrade re-reads this list.
+
+/** The variables copied from the shell, by their exact names. */
+export const FROM_SHELL = Object.freeze(["PATH", "HOME"]);
+
+/** The variables the drill sets itself, whatever the shell says. */
+export const SET_BY_DRILL = Object.freeze({ DO_NOT_TRACK: "1" });
 
 /**
- * The CLI's environment: `env` without any SUPABASE_* variable or any of
- * LOADERS, in any letter case, and the names left out.
- * @param {Env} env
- * @returns {{ env: Record<string, string>, removed: string[] }}
+ * The whole environment of what the drill starts: FROM_SHELL's names that the
+ * shell sets, SET_BY_DRILL, and DOCKER_HOST when the checked socket is given.
+ * A name the shell doesn't set is left out, never written as "undefined".
+ * @param {Env} env the shell's
+ * @param {string} [dockerHost] the socket that passed `dockerAddress`
+ * @returns {Record<string, string>}
  */
-export function cliEnvironment(env) {
+export function childEnvironment(env, dockerHost) {
   /** @type {Record<string, string>} */
-  const kept = {};
-  const removed = [];
-  for (const [name, value] of Object.entries(env)) {
-    if (/^supabase_/i.test(name) || LOADERS.has(name.toUpperCase())) removed.push(name);
-    else if (value !== undefined) kept[name] = value;
+  const listed = {};
+  for (const name of FROM_SHELL) {
+    const value = env[name];
+    if (typeof value === "string") listed[name] = value;
   }
-  return { env: kept, removed: removed.sort() };
+  Object.assign(listed, SET_BY_DRILL);
+  if (dockerHost !== undefined) listed.DOCKER_HOST = dockerHost;
+  return listed;
 }
+
+/**
+ * The shell's variables that choose another Docker than the current
+ * context's. The drill refuses while any is set, rather than drop it, so that
+ * it runs on the same Docker as the commands the owner types during health
+ * check 42. Exact names, as Docker reads them.
+ */
+export const DOCKER_SELECTORS = Object.freeze(["DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG"]);
+
+/** The question CLI 3.7.0 asks too (vector.service.ts). It reads files, and connects to nothing. */
+export const ADDRESS_QUESTION = Object.freeze(["context", "inspect", "--format", "{{ .Endpoints.docker.Host }}"]);
+
+/**
+ * Where Docker's current context reaches its daemon, whatever the context is
+ * called: the address when it is one socket path on this computer, one line
+ * with no space that starts with unix:///, or why the drill stops. A refusal
+ * names the address's scheme only: the rest can hold the home folder's path,
+ * and an ssh:// address can hold a password.
+ * @param {Run} run without DOCKER_HOST in its environment
+ * @returns {{ socket: string, problem?: undefined } | { socket?: undefined, problem: string }}
+ */
+export function dockerAddress(run) {
+  const ran = run("docker", [...ADDRESS_QUESTION]);
+  if (ran.error || ran.status !== 0) {
+    return {
+      problem:
+        "Docker didn't answer, so this can't check that its current context is a socket on this computer. Check that Docker Desktop is running, and that `docker context ls` marks its context with `*`, then run this again.",
+    };
+  }
+  const answer = ran.stdout.trim();
+  if (/^unix:\/\/\/\S+$/.test(answer)) return { socket: answer };
+  const scheme = /^([A-Za-z][A-Za-z0-9+.-]*):\/\//.exec(answer)?.[1];
+  const tail = "The drill runs only on this computer's Docker (README, health check 42).";
+  if (scheme === "unix") return { problem: `Docker's current context gives a \`unix\` address that isn't one path to a socket on this computer. ${tail}` };
+  return { problem: `Docker's current context reaches its daemon through ${scheme ? `\`${scheme}\`` : "an address with no scheme"}, not a socket on this computer. ${tail}` };
+}
+
+/**
+ * "A", "A and B", "A, B and C".
+ * @param {readonly string[]} names
+ */
+const andList = (names) => (names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0]);
 
 /**
  * What Docker holds of one project id: each container, volume and network
@@ -416,18 +547,16 @@ export function localTargetProblem({ db, api, local, config }) {
 
 /**
  * Runs the repository's CLI, or `pnpm db:start`'s script, which runs it, from
- * this checkout with `args` only, in the environment cliEnvironment leaves,
- * its output shown as it comes. Returns null when it succeeded, or why not.
+ * this checkout with `args` only, its output shown as it comes. Returns null
+ * when it succeeded, or why not.
  * @param {"cli" | "db:start"} what
  * @param {string[]} args
- * @param {{ env: Env, run: Run, log: (line: string) => void }} options
+ * @param {Run} run one that gives `childEnvironment`'s, with the checked socket
  * @returns {string | null}
  */
-function runClean(what, args, { env, run, log }) {
-  const { env: cliEnv, removed } = cliEnvironment(env);
-  if (removed.length > 0) log(`Left out of the CLI's environment: ${removed.join(", ")}.`);
+function runClean(what, args, run) {
   const [command, all, name] = what === "cli" ? [CLI, args, `supabase ${args.join(" ")}`] : [process.execPath, [DB_START, ...args], "pnpm db:start"];
-  const ran = run(command, all, { cwd: ROOT, env: cliEnv, stdio: "inherit", timeout: undefined });
+  const ran = run(command, all, { cwd: ROOT, stdio: "inherit", timeout: undefined });
   if (ran.error?.code === "ENOENT") return NOT_INSTALLED;
   if (ran.error || ran.status !== 0) return `\`${name}\` failed.`;
   return null;
@@ -435,7 +564,7 @@ function runClean(what, args, { env, run, log }) {
 
 /**
  * @param {string[]} [argv]
- * @param {{ config?: () => string | null, envFiles?: () => string[], envFile?: (file: string) => string | null, bunConfigs?: () => string[], env?: Env, run?: Run, exists?: (file: string) => boolean, log?: (line: string) => void, error?: (line: string) => void }} [options]
+ * @param {{ config?: () => string | null, envFiles?: () => string[], bunConfigs?: () => string[], env?: Env, run?: Run, exists?: (file: string) => boolean, log?: (line: string) => void, error?: (line: string) => void }} [options]
  * @returns {number}
  */
 export function main(
@@ -443,7 +572,6 @@ export function main(
   {
     config = readStackConfig,
     envFiles = listEnvFiles,
-    envFile = readCheckoutFile,
     bunConfigs = listBunConfigs,
     env = process.env,
     run = runCommand,
@@ -457,22 +585,51 @@ export function main(
     error(USAGE);
     return 1;
   }
+  const stops = step === "stop" ? `${STOPS} ${LEFT_IN_PLACE}` : STOPS;
   const text = config();
   if (text === null) {
-    error(`This checkout has no supabase/config.toml. ${STOPS}`);
+    error(`This checkout has no supabase/config.toml. ${stops}`);
     return 1;
   }
   const stack = stackCheck(text);
   const problems = [
     ...stack.problems,
-    ...envFileProblems(envFiles(), envFile),
-    ...bunConfigs().map((file) => `${file} is in this checkout's folder: the Bun the CLI is built with reads it, and its preload could set SUPABASE_* variables inside the CLI.`),
+    ...envFileProblems(envFiles()),
+    ...bunConfigs().map(
+      (file) => `${file} is in this checkout's folder: the Bun the CLI is built with reads it, and its preload could set SUPABASE_* variables inside the CLI. Move it out of this checkout.`,
+    ),
   ];
-  if (problems.length > 0) {
-    error(["This checkout's local stack isn't one of its own (README, health check 42):", ...problems.map((problem) => `  ${problem}`), STOPS].join("\n"));
+  const refusals = problems.length > 0 ? ["This checkout's local stack isn't one of its own (README, health check 42):", ...problems.map((problem) => `  ${problem}`)] : [];
+  // Named, never shown: a value can hold a path or a password.
+  const selectors = DOCKER_SELECTORS.filter((name) => typeof env[name] === "string" && env[name] !== "");
+  if (selectors.length > 0) {
+    refusals.push(
+      `This shell sets ${andList(selectors)}. Unset ${selectors.length > 1 ? "them" : "it"}, then run this again. The drill uses Docker's current context, and checks that it's a socket on this computer.`,
+    );
+  }
+  if (refusals.length > 0) {
+    error([...refusals, stops].join("\n"));
     return 1;
   }
+
+  // The first process the drill starts, and the only one without the socket.
+  const bare = childEnvironment(env);
+  const address = dockerAddress((command, args, options = {}) => run(command, args, { ...options, env: bare }));
+  if (address.socket === undefined) {
+    error(`${address.problem} ${stops}`);
+    return 1;
+  }
+  const listed = childEnvironment(env, address.socket);
+  // Every later process, the drill's own Docker commands included: spawnSync
+  // without `env` would pass the whole shell.
+  /** @type {Run} */
+  const runListed = (command, args, options = {}) => run(command, args, { ...options, env: listed });
   const { id } = stack;
+  if (step === "check") {
+    log(`The drill's stack: project_id ${id}, the API on ${stack.api} and the database on ${stack.db}.`);
+    log("Docker's current context is a socket on this computer.");
+  }
+  log(LIST_LINE);
   const warnOthers = (others) => {
     if (others.length === 0) log("No other local stack is running.");
     else {
@@ -483,8 +640,7 @@ export function main(
   };
 
   if (step === "check" || step === "start") {
-    if (step === "check") log(`The drill's stack: project_id ${id}, the API on ${stack.api} and the database on ${stack.db}.`);
-    const holds = dockerHolds(id, run);
+    const holds = dockerHolds(id, runListed);
     if (holds === null) {
       error(`Docker didn't answer, so this can't check that nothing of an earlier drill is left. Start Docker, then run this again. ${STOPS}`);
       return 1;
@@ -501,7 +657,7 @@ export function main(
       error(`${NOT_INSTALLED} ${STOPS}`);
       return 1;
     }
-    const failed = runClean("db:start", [], { env, run, log });
+    const failed = runClean("db:start", [], runListed);
     if (failed) {
       error(`${failed} Run \`pnpm backup:drill stop\` before anything else.`);
       return 1;
@@ -510,7 +666,7 @@ export function main(
   }
 
   if (step === "reset") {
-    const failed = runClean("cli", ["db", "reset"], { env, run, log });
+    const failed = runClean("cli", ["db", "reset"], runListed);
     if (failed) {
       error(failed);
       return 1;
@@ -520,11 +676,11 @@ export function main(
 
   // stop: by the checked id, whatever the CLI would read, then the network,
   // which a stop leaves when it isn't the CLI's own (USE-219's).
-  const failed = runClean("cli", ["stop", "--no-backup", "--project-id", id], { env, run, log });
+  const failed = runClean("cli", ["stop", "--no-backup", "--project-id", id], runListed);
   if (failed) error(failed);
   // "No such network" counts as removed: the check below says what is left.
-  run("docker", ["network", "rm", `supabase_network_${id}`]);
-  const after = dockerHolds(id, run);
+  runListed("docker", ["network", "rm", `supabase_network_${id}`]);
+  const after = dockerHolds(id, runListed);
   if (after === null) {
     error("Docker didn't answer, so this can't show that nothing of the drill's stack is left. Run `pnpm backup:drill stop` again.");
     return 1;
