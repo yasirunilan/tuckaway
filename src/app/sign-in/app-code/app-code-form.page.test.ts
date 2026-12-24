@@ -31,7 +31,7 @@ describe("the app-code step, a quick second press on Sign in", () => {
 
   async function draw() {
     const user = userEvent.setup();
-    render(createElement(AppCodeForm, { next: "/", email: "someone@example.com", timedOut: false }));
+    render(createElement(AppCodeForm, { next: "/", email: "someone@example.com", timedOut: false, contactEmail: null }));
     const field = screen.getByRole("textbox", { name: "6-digit code" }) as HTMLInputElement;
     await user.type(field, "123456");
     return { user, field };

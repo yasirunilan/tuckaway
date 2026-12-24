@@ -66,7 +66,7 @@ function StartAgain({ next, children, className }: { next: string; children: Rea
   );
 }
 
-export function AppCodeForm({ next, email, timedOut }: { next: string; email: string | null; timedOut: boolean }) {
+export function AppCodeForm({ next, email, timedOut, contactEmail }: { next: string; email: string | null; timedOut: boolean; contactEmail: string | null }) {
   const [state, action, checking] = useActionState(check, INITIAL);
   const [code, setCode] = useState("");
   // After busy or a failed request the code stays, and is selected the next
@@ -189,7 +189,7 @@ export function AppCodeForm({ next, email, timedOut }: { next: string; email: st
         </div>
       </form>
 
-      <LostAuthenticatorApp className="mt-3" />
+      <LostAuthenticatorApp contactEmail={contactEmail} className="mt-3" />
     </div>
   );
 }

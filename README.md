@@ -851,6 +851,7 @@ While a new key is set as `CONTENT_KEY_NEXT`, every new account's key is wrapped
 | `AI_DAILY_CEILING_PER_USER_USD`, `AI_DAILY_CEILING_APP_USD`, `AI_DESCRIBE_INPUT_PRICE_PER_MTOK`, `AI_DESCRIBE_OUTPUT_PRICE_PER_MTOK`, `AI_EMBED_PRICE_PER_MTOK` | No | Production | Blank for $0.10 a user a day, $1.00 a day for the whole app, and the default prices of the default models. The ceilings take up to 4 decimal places. Another model needs its prices. See "The daily AI ceiling" |
 | `SIGN_UPS` | No | Production, optional | Blank keeps sign-ups closed. Exactly `open` opens them, together with the three below; anything else stays closed. Redeploy after a change. See "Opening and closing sign-ups" (USE-106) |
 | `TERMS_URL`, `PRIVACY_URL`, `TERMS_VERSION` | No | Production | The `https` addresses of the terms of use and the privacy policy, and the date of their versions as `YYYY-MM-DD`, which each new account records. The two addresses are linked on the sign-in page and in Settings whatever `SIGN_UPS` says, each only when set (USE-169). `SIGN_UPS=open` also needs all three valid, or sign-ups stay closed. Redeploy after a change. See "The privacy policy and terms links (USE-169)" |
+| `CONTACT_EMAIL` | No: shown to anyone who opens "Lost your authenticator app?" | Production | This Tuckaway's contact address, the one the privacy policy names, as one plain address in ASCII: letters, digits, `-` and single dots, and `_` or `+` before the `@`, with a domain in other letters in its `xn--` form. "Lost your authenticator app?" tells someone who lost their authenticator app to email it, as a link (USE-221). Blank, or anything but one plain address, and the panel says "whoever runs this Tuckaway", with no link. Redeploy after a change. See "The contact address (USE-221)" |
 | `TURNSTILE_SITE_KEY` | No: shown to every visitor by Cloudflare's widget | Production only | The site key of your Cloudflare Turnstile widget (USE-103). Read by the server, not built into the scripts. Redeploy after a change. Any value that is not a site key counts as unset, and the log says so once. See "The security check (USE-103)" for the order |
 | `TURNSTILE_SECRET_KEY` | **Yes** | Production only | The same widget's secret key. Sensitive. Read by the create-account step only, to ask Cloudflare about its token. Without it every sign-up is refused, and the log says `bot check refused: no_secret`. Cloudflare's published test secrets are refused in Production |
 | `BOT_CHECK` | No | Never on Vercel | Leave it unset. Only `off` means anything: it switches the create-account step's own check off, for running off-host without Cloudflare (see "The security check (USE-103)"). On Vercel Production it refuses every sign-up instead (`bot check refused: off_in_production`) |
@@ -1095,6 +1096,14 @@ Then redeploy: Deployments > the latest Production deployment > Redeploy. A runn
 **`TERMS_VERSION` moves whenever either page's date changes.** Whenever the "Last changed" date of the privacy policy or the terms moves, set `TERMS_VERSION` to the later of the two pages' dates again, and redeploy. Each new account records the version it agreed to, so a date left behind would record that it agreed to the older text. Accounts made before the change keep the version they agreed to; nothing asks them to agree again. A value that is not a real `YYYY-MM-DD` date keeps sign-ups closed while `SIGN_UPS=open`, and the server log says so once.
 
 A value that is not an `https` address, or has a user name or spaces around it, counts as unset: that link doesn't show. Nothing is logged for it.
+
+### The contact address (USE-221)
+
+"Lost your authenticator app?", on the app-code step and in Settings while the authenticator app is on, tells someone who lost their app to email this Tuckaway's contact address from the address their account uses, and ask for the app to be removed. It then says what happens next, as "Requests about an account" does. The address is not in the code: it is the setting `CONTACT_EMAIL`. The panel shows it exactly as set, as a link that starts an email with the subject "Remove the authenticator app from my Tuckaway account". Without it, the panel says "whoever runs this Tuckaway" in its place, with no link. Either way it sends no one to this README.
+
+Only one plain address in ASCII counts, of at most 254 characters, with exactly one `@`. On each side of it are one or more parts joined by single dots, with no dot at the start or end. A part before the `@` holds only letters, digits, `_`, `+` and `-`, and a part after it only letters, digits and `-`. A domain in other letters goes in its `xn--` form, such as `xn--bcher-kva.example` for `bücher.example`. Nothing else counts: no spaces, line breaks, control characters, or invisible or right-to-left characters, no `mailto:`, and none of `,` `;` `?` `&` `:` `/` `\` `<` `>` `#` `%` or quotes. So the setting can't add a recipient, a subject or a body to the link, and can't hide or reorder what the panel shows. Anything else, a blank included, counts as unset, as for `PRIVACY_URL`. Nothing is logged for it.
+
+**Setting it, for the project's own deployment.** In Vercel, open the project `tuckaway`, then Settings > Environment Variables. Add `CONTACT_EMAIL`, for **Production** only, as a plain setting (not Sensitive), with the value `hello@usetuckaway.com`: the address the privacy policy, the terms and the deletion page name. Then redeploy. To check, open Settings with the authenticator app on, and under Sign-in open "Lost your authenticator app?": the address shows as a link.
 
 ### Opening and closing sign-ups
 
@@ -2095,6 +2104,14 @@ Do these after the first deployment and after any change to the settings. Use on
 Newest first.
 
 **Catching up an older copy.** If your copy is several versions behind, apply the notes oldest first, from the bottom of this section up. A push from `main` lists every migration your project lacks at once, and deploying `main` brings the newest version, which needs all of them. So read each note before you push, and do what it asks before its push. Then push, then deploy `main` straight after, whatever order a note gives for its own version: a note's order is for a copy one version behind. Then run each note's checks.
+
+### USE-221: "Lost your authenticator app?" says whom to email, once you set the contact address
+
+No migration. **Merge with or after USE-118's "Requests about an account", then set `CONTACT_EMAIL` and redeploy.** The panel describes that section's steps and emails. Until the setting is set, the panel says "whoever runs this Tuckaway", with no link, and no longer sends anyone to the README.
+
+1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
+2. **Set `CONTACT_EMAIL`** to `hello@usetuckaway.com` on Vercel project `tuckaway`, Production, and redeploy, as "The contact address (USE-221)" says. Do it before sign-ups open (USE-113).
+3. **Check it took:** with the authenticator app on, Settings > Sign-in > "Lost your authenticator app?" shows the address as a link. Pressing it starts an email to it with the subject "Remove the authenticator app from my Tuckaway account".
 
 ### USE-242: a Google sign-in that comes back as its account is deleted leaves nothing of the account behind
 
