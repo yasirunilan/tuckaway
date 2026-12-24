@@ -12,6 +12,10 @@
 //   neither can make a device clear its import records (USE-70, threat 185).
 //   Under `next dev` it has no prefix. Whether an ended session clears them
 //   is awaiting the owner's decision (USE-48, question 2).
+// - "stopped": the proxy found this device's account stopped by the owner
+//   (USE-265), and set the same cookie with the value `stopped`. The line is
+//   the one a stopped account sees after Google, and the marker clears this
+//   device's import records as "ended" does. The value only picks the line.
 // - "deleted": this browser deleted its account (USE-105) and the server
 //   confirmed it. The server function that deleted it sets a short-lived
 //   cookie on its reply, so a link anyone can make never shows "Your account
@@ -30,6 +34,10 @@ import { GOOGLE_NOTICE_PARAM, googleNoticeOf, type GoogleNotice } from "./google
 export const SESSION_ENDED_COOKIE = hostCookieName("tuckaway-session-ended", SECURE_COOKIES);
 /** Ten minutes: long enough for the redirect to sign-in, short enough not to greet a later visit. */
 export const SESSION_ENDED_COOKIE_OPTIONS = { path: "/", maxAge: 600, sameSite: "lax", httpOnly: false, secure: SECURE_COOKIES } as const;
+/** The ended marker's two values: the session ended, or its account is stopped (USE-265). Set by the proxy alone. */
+export const ENDED_MARKER_VALUES = { ended: "1", stopped: "stopped" } as const;
+/** Why the proxy signed this device out: which of the ended marker's values it sets. */
+export type EndedReason = keyof typeof ENDED_MARKER_VALUES;
 
 export const ACCOUNT_DELETED_COOKIE = hostCookieName("tuckaway-account-deleted", SECURE_COOKIES);
 /** As the ended marker: ten minutes, and readable by the sign-in page's script, which removes it. */
@@ -45,13 +53,24 @@ export const SIGNED_OUT_EVERYWHERE_PATH = `/sign-in?${SIGNED_OUT_PARAM}=${SIGNED
 /**
  * The line above "Sign in": USE-48's two, USE-105's two, or one of those
  * after a Google sign-in that did not finish (USE-119, `?google=…`, words in
- * google.ts).
+ * google.ts). The stopped one is also the ended marker's second value
+ * (USE-265).
  */
 export type SignInNotice = "everywhere" | "ended" | "deleted" | "maybe_deleted" | GoogleNotice | null;
 
-/** Whether `cookie` (a `document.cookie` string) holds the ended marker. */
+/** Which ended line `cookie` (a `document.cookie` string) asks for, if any. Any other value asks for none. */
+export function endedMarker(cookie: string): EndedReason | null {
+  for (const part of cookie.split(";")) {
+    const trimmed = part.trim();
+    if (trimmed === `${SESSION_ENDED_COOKIE}=${ENDED_MARKER_VALUES.ended}`) return "ended";
+    if (trimmed === `${SESSION_ENDED_COOKIE}=${ENDED_MARKER_VALUES.stopped}`) return "stopped";
+  }
+  return null;
+}
+
+/** Whether `cookie` (a `document.cookie` string) holds the ended marker, with either of its values. */
 export function hasEndedMarker(cookie: string): boolean {
-  return cookie.split(";").some((part) => part.trim() === `${SESSION_ENDED_COOKIE}=1`);
+  return endedMarker(cookie) !== null;
 }
 
 /** Which deleted line `cookie` (a `document.cookie` string) asks for, if any. */
@@ -78,7 +97,7 @@ export function signInNotice(search: string, cookie: string): SignInNotice {
   const deleted = deletedMarker(cookie);
   if (deleted !== null) return deleted;
   if (params.get(SIGNED_OUT_PARAM) === SIGNED_OUT_EVERYWHERE) return "everywhere";
-  return hasEndedMarker(cookie) ? "ended" : null;
+  return endedMarker(cookie);
 }
 
 /** The address without the marker parameters, or null when it has neither. */

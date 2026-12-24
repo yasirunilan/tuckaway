@@ -6042,7 +6042,7 @@ The search and export kinds count every request, not only embeds. The search emb
 
 ### 8. Stopped account (USE-116)
 
-**Where:** sign-in, at the point where the sign-in service gives its "banned" answer (after the code, or after Google). It goes in the step's error slot.
+**Where:** sign-in, at the point where the sign-in service gives its "banned" answer (after the code, or after Google). It goes in the step's error slot. Since USE-265 also on the sign-in page when the app signs out a session of a stopped account: the same line, in the same place, as after Google.
 
 **Words:** "This account can't sign in. If you think this is a mistake, ask whoever runs this Tuckaway."
 

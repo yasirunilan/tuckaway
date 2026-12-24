@@ -285,6 +285,23 @@ describe("review_sign_in", () => {
     expect(await ask(review.email)).toEqual({ outcome: "ok", user_id: review.id });
   });
 
+  // USE-265: the same answer every other check of a stopped account gives,
+  // for a stop that ended nothing as well: here the mark set directly.
+  it("answers stopped, and counts and uses nothing, for the stop's mark set directly, and ok again once it has run out", async () => {
+    const full = await store();
+    await sql`update auth.users set banned_until = now() + interval '100 years' where id = ${review.id}`;
+    try {
+      expect(await ask(review.email)).toEqual({ outcome: "stopped", user_id: null });
+      expect(await reviewCounts(review.id)).toEqual([]);
+      expect(await store()).toEqual(full);
+      // A stop that has run out is no stop.
+      await sql`update auth.users set banned_until = now() - interval '1 minute' where id = ${review.id}`;
+      expect(await ask(review.email)).toEqual({ outcome: "ok", user_id: review.id });
+    } finally {
+      await sql`update auth.users set banned_until = null where id = ${review.id}`;
+    }
+  });
+
   it("allows 2 a minute, counting the refused ones, and 2 more in the next minute", async () => {
     expect((await ask(review.email)).outcome).toBe("ok");
     expect((await ask(review.email)).outcome).toBe("ok");

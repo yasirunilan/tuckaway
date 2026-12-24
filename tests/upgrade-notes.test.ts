@@ -1169,6 +1169,43 @@ describe("the README's upgrade note for USE-228", () => {
   });
 });
 
+// USE-265's migration is merged first and pushed from main too. It sorts just
+// after USE-228's, and neither needs the other first: until that note is done,
+// a push from main lists the two together.
+const STOPPED_ACCOUNT_CHECKS = "20261223060000_stopped_account_checks.sql";
+
+describe("the README's upgrade note for USE-265", () => {
+  const heading = "### USE-265: a stopped account is refused at every request and every capture";
+  const migration = STOPPED_ACCOUNT_CHECKS;
+  const note = section(heading);
+  const text = note.join("\n");
+
+  it("is the newest note, above USE-228's", () => {
+    const notes = section("## Upgrade notes").filter((line) => line.startsWith("### "));
+    expect(notes.slice(0, 2)).toEqual([heading, "### USE-228: deleting an account and confirming an authenticator app at the same moment no longer deadlock"]);
+  });
+
+  it("names its own migration, and USE-228's, the one before, which this checkout holds just before it", () => {
+    const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])];
+    expect(named).toEqual([migration, TAKES_ACCOUNT_FIRST]);
+    expect(nextToEachOther(TAKES_ACCOUNT_FIRST, migration)).toEqual([TAKES_ACCOUNT_FIRST, migration]);
+  });
+
+  it("says the migration before may be listed with its own, that both can go in one push, and to answer no to any other", () => {
+    expect(text).toContain(
+      `lists the migrations to apply: \`${migration}\`, with the USE-228 note's \`${TAKES_ACCOUNT_FIRST}\` before it if that note below isn't done yet. Both can go in this one push. Then answer yes, and if that one was in the list, do step 3 of that note too.`,
+    );
+    expect(text).toContain("If it lists any other migration, answer no.");
+  });
+
+  it("merges first, then pushes once from an up-to-date main, never from a branch", () => {
+    expect(text).toContain("**Merge first, then push from `main`.**");
+    const lines = shellBlocks(note).flat();
+    expect(lines).toEqual(["git fetch origin && git switch main && git pull --ff-only && pnpm install", "pnpm exec supabase db push --remote"]);
+    expect(text).not.toMatch(/origin\/use-\d+/);
+  });
+});
+
 // A push-first pull request's note names its own branch, which the owner
 // pushes from before the merge, and every merged branch is deleted on GitHub.
 // Such a pull request lists its branch here. Once the owner has pushed from
