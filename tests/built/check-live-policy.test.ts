@@ -19,9 +19,9 @@ import { findChrome } from "./chrome";
 // it closes the connection of Chrome's request for it, or answers with
 // something that isn't HTTP. For a load that isn't the page's, it sends
 // Chrome's load on to another site on this computer, or to a host that
-// doesn't resolve, or answers it with a server error; for a page whose script
-// throws, it plants one whose getter throws when Chrome reads whether the
-// control ran. A made-up program
+// doesn't resolve, or back to the same page with a query, or answers it with
+// a server error; for a page whose script throws, it plants one whose getter
+// throws when Chrome reads whether the control ran. A made-up program
 // stands in for a Chrome that won't start. Chrome is started through
 // ./chrome-relay.mjs, which notes the method of each command check:live sends
 // it: each run must ask for one tab and one load of the page, whatever the
@@ -46,7 +46,7 @@ const THROWING = (nonce: string) =>
   `<script nonce="${nonce}">Object.defineProperty(window, "__policyControlRan", { get() { throw new Error("${PAGE_WORDS} \\u001b[2K no violation"); }, set() {} });</script>`;
 const RUN_MS = 90_000;
 
-type Mode = "pass" | "plant" | "drop" | "garble" | "elsewhere" | "unresolved" | "error" | "throw";
+type Mode = "pass" | "plant" | "drop" | "garble" | "elsewhere" | "unresolved" | "again" | "error" | "throw";
 
 let mode: Mode = "pass";
 let pageLoads = 0;
@@ -83,10 +83,18 @@ beforeAll(async () => {
       request.socket.end("not an answer\r\n\r\n");
       return;
     }
-    // Chrome's load, sent on to the same page on another site of this computer's, or to a host that doesn't resolve.
-    const sentOn = mode === "elsewhere" && request.headers.host?.startsWith("127.0.0.1:") ? base.replace("127.0.0.1", "localhost") : mode === "unresolved" ? "http://unlisted.example" : null;
+    // Chrome's load, sent on to the same page on another site of this computer's, to a host that doesn't
+    // resolve, or round to the same page with a query, which isn't the address asked for "/sign-in" here.
+    const sentOn =
+      mode === "elsewhere" && request.headers.host?.startsWith("127.0.0.1:")
+        ? `${base.replace("127.0.0.1", "localhost")}/sign-in`
+        : mode === "unresolved"
+          ? "http://unlisted.example/sign-in"
+          : mode === "again"
+            ? "/sign-in?again=1"
+            : null;
     if (chromeLoad && sentOn) {
-      response.writeHead(302, { location: `${sentOn}/sign-in` });
+      response.writeHead(302, { location: sentOn });
       response.end();
       return;
     }
@@ -272,6 +280,8 @@ describe("pnpm check:live in Chrome, against the built app on this computer", { 
   // host that doesn't resolve made Chrome's error page look Google up.
   it.each([
     ["sent on to another site on this computer", "elsewhere", (): string => `was redirected, to ${base.replace("127.0.0.1", "localhost")}/sign-in.`, 2],
+    // QA's break K2 (round 2): with redirects not counted, this one passed, being the same origin and path.
+    ["sent round to the same page with a query", "again", (): string => `was redirected, to ${base}/sign-in.`, 1],
     ["answered with a server error", "error", (): string => "was answered with HTTP 500, not 200.", 1],
   ] as const)("says the policy check wasn't run, and fails, when Chrome's load is %s", async (_name, sent, said, loads) => {
     mode = sent;
