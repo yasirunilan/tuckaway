@@ -189,17 +189,17 @@ The ref is in the project's address, `https://<project ref>.supabase.co`. The to
 
 It ends with "Every setting the script sent reads back as sent." If it says that something differs, or a dashboard value is marked, stop and tell the team: without these values a stranger can keep you from signing in (threats 36 and 148). Check any "unknown" setting against the table in the dashboard. Run it again after any change to the templates, to `supabase/config.toml` or to the script: since USE-117 it also raises the code-check limit, so a project set up before then needs one more run.
 
-Apply the migrations to the hosted database too (`pnpm exec supabase db push --remote`, as in step A2 under "Deploying on free plans"). One of them, `20261206150000_no_passwords_no_phones.sql`, adds the hook's function and a trigger on `auth.users` that refuses any password or phone number written to an account, whichever way it is written. Another, `20261207050000_reopen_code_window.sql`, added a second trigger that let you ask for a new code as soon as one was used (USE-31); `20261209020000_drop_reopen_code_window.sql` removes it again, because with a minute between codes it saved at most that minute (USE-119). `20261207060000_second_step.sql` (USE-49) adds three triggers on Supabase's sessions and authenticators: the app code must follow the email code within 15 minutes, an account has one authenticator app, and removing it through Supabase needs a code from it given in the last 5 minutes. It also puts a guard policy on every table a signed-in user can reach, and on storage. `20261209050000_google_identities.sql` (USE-119) adds a trigger on `auth.identities` that refuses a Google identity unless its address is a verified Gmail address or a Workspace address with a matching `hd`, and is its account's own address (threat 200). `20261216100000_sign_ups.sql` (USE-106) adds `sign_up_claim` on `auth.users`, which holds an account made by the create-account step to the cap on accounts when it is first signed in to. `20261220120000_review_account.sql` (USE-110) adds `review_account_no_factor` on `auth.mfa_factors`, which refuses an authenticator app to the one review account. `20261222140000_delete_account_forgets_last.sql` (USE-237) adds `refresh_takes_account_first` on `auth.refresh_tokens`, which makes a session's renewal take its account's row first, without waiting, so that it never meets the account's deletion in a deadlock. Afterwards, check in the SQL editor:
+Apply the migrations to the hosted database too (`pnpm exec supabase db push --remote`, as in step A2 under "Deploying on free plans"). One of them, `20261206150000_no_passwords_no_phones.sql`, adds the hook's function and a trigger on `auth.users` that refuses any password or phone number written to an account, whichever way it is written. Another, `20261207050000_reopen_code_window.sql`, added a second trigger that let you ask for a new code as soon as one was used (USE-31); `20261209020000_drop_reopen_code_window.sql` removes it again, because with a minute between codes it saved at most that minute (USE-119). `20261207060000_second_step.sql` (USE-49) adds three triggers on Supabase's sessions and authenticators: the app code must follow the email code within 15 minutes, an account has one authenticator app, and removing it through Supabase needs a code from it given in the last 5 minutes. It also puts a guard policy on every table a signed-in user can reach, and on storage. `20261209050000_google_identities.sql` (USE-119) adds a trigger on `auth.identities` that refuses a Google identity unless its address is a verified Gmail address or a Workspace address with a matching `hd`, and is its account's own address (threat 200). `20261216100000_sign_ups.sql` (USE-106) adds `sign_up_claim` on `auth.users`, which holds an account made by the create-account step to the cap on accounts when it is first signed in to. `20261220120000_review_account.sql` (USE-110) adds `review_account_no_factor` on `auth.mfa_factors`, which refuses an authenticator app to the one review account. `20261222140000_delete_account_forgets_last.sql` (USE-237) adds `refresh_takes_account_first` on `auth.refresh_tokens`, which makes a session's renewal take its account's row first, without waiting, so that it never meets the account's deletion in a deadlock. `20261223080000_removal_takes_account_first.sql` (USE-236) adds `removal_takes_account_first` on `auth.mfa_factors`, which makes the removal of a confirmed authenticator app take its account's row first, without waiting, so that it never meets the account's deletion in a deadlock. Afterwards, check in the SQL editor:
 
 ```sql
 select count(*) from auth.users where coalesce(encrypted_password, '') <> '' or phone is not null; -- expect 0
-select tgname, tgrelid::regclass from pg_trigger where tgrelid in ('auth.users'::regclass, 'auth.refresh_tokens'::regclass, 'auth.sessions'::regclass, 'auth.mfa_factors'::regclass, 'auth.mfa_challenges'::regclass, 'auth.identities'::regclass) and not tgisinternal order by 2, 1; -- expect 10 rows: count_sign_in_email, refuse_account_password, sign_up_claim, refresh_takes_account_first, google_identity_allowed, second_step_in_time, one_authenticator, removal_needs_code, review_account_no_factor, confirm_takes_account_first
+select tgname, tgrelid::regclass from pg_trigger where tgrelid in ('auth.users'::regclass, 'auth.refresh_tokens'::regclass, 'auth.sessions'::regclass, 'auth.mfa_factors'::regclass, 'auth.mfa_challenges'::regclass, 'auth.identities'::regclass) and not tgisinternal order by 2, 1; -- expect 11 rows: count_sign_in_email, refuse_account_password, sign_up_claim, refresh_takes_account_first, google_identity_allowed, second_step_in_time, one_authenticator, removal_needs_code, removal_takes_account_first, review_account_no_factor, confirm_takes_account_first
 select rolconfig from pg_roles where rolname = 'authenticator'; -- expect it to contain pgrst.db_pre_request=guard.check_request
 select tablename, policyname from pg_policies where permissive = 'RESTRICTIVE' order by 1; -- expect 13 rows: the nine *_guard policies (account_keys_guard among them), items_files_guard, items_files_app_names, items_files_no_download_links and items_files_no_direct_reads
 select user_id, factor_type, status, created_at from auth.mfa_factors; -- expect nothing before you turn the authenticator app on, and later only yours
 ```
 
-If the hosted project refuses any trigger, tell the team. Without `refuse_account_password` the length and the hook still close the gap, but the backstop is missing (threat 90). Another row, `reopen_code_window`, means the migration that removes it has not been applied yet: it does no harm, but run `pnpm exec supabase db push --remote` again. Without the three USE-49 triggers an intercepted email code gives unlimited time to guess the app code, and a complete session can add or remove an authenticator app through Supabase without a code (threats 152, 154 and 158). Without `google_identity_allowed`, do not turn the Google provider on: Supabase would link a Google identity on any address Google calls verified (threat 200). Without `sign_up_claim` (USE-106), do not open sign-ups: nothing would hold new accounts to the cap on accounts (decision 136). Without `review_account_no_factor` (USE-110), do not set the review code: a reviewer could add an authenticator app and lock the other reviewers out (threat 262). Without `refresh_takes_account_first` (USE-237), nothing of its migration was applied; don't work round it. Once backups run, every backup run checks these ten triggers again, with storage's two, and reports any that goes missing or changes in its `"triggers"` field ("What a run reports", USE-246).
+If the hosted project refuses any trigger, tell the team. Without `refuse_account_password` the length and the hook still close the gap, but the backstop is missing (threat 90). Another row, `reopen_code_window`, means the migration that removes it has not been applied yet: it does no harm, but run `pnpm exec supabase db push --remote` again. Without the three USE-49 triggers an intercepted email code gives unlimited time to guess the app code, and a complete session can add or remove an authenticator app through Supabase without a code (threats 152, 154 and 158). Without `google_identity_allowed`, do not turn the Google provider on: Supabase would link a Google identity on any address Google calls verified (threat 200). Without `sign_up_claim` (USE-106), do not open sign-ups: nothing would hold new accounts to the cap on accounts (decision 136). Without `review_account_no_factor` (USE-110), do not set the review code: a reviewer could add an authenticator app and lock the other reviewers out (threat 262). Without `refresh_takes_account_first` (USE-237), nothing of its migration was applied; don't work round it. Without `confirm_takes_account_first` (USE-228) or `removal_takes_account_first` (USE-236), confirming or removing an authenticator app at the moment its account is deleted can deadlock with the deletion. Postgres stops one of them, and nothing is lost (threat 92). Once backups run, every backup run checks these eleven triggers again, with storage's two, and reports any that goes missing or changes in its `"triggers"` field ("What a run reports", USE-246).
 
 The third check is the session check from `20261206230000_session_liveness.sql` (USE-48), which USE-49 extends: the database refuses a signed-in token whose session has ended, so "Sign out everywhere" takes effect on other devices at their next request instead of up to an hour later, and once you have an authenticator app it refuses a session that has given only the email code. If the setting is missing, the app still sends such a session to sign-in or to the app-code step, and the guard policies of the fourth check still refuse it on every table and in storage, but the database's functions answer it; tell the team (threats 124 and 158).
 
@@ -641,7 +641,7 @@ Do the steps in this order. Each one says what you should see. If you see someth
    Supabase CLI 3 works on your local stack unless a command says `--remote`. Without it, `db push` and `migration list` go to the local stack, and the hosted database is left as it was. Never run `supabase config push`, through pnpm or otherwise. It would copy the local test settings to the hosted project (threat 90).
 
    **Never turn on versioning for the `items` bucket** (Storage, the bucket's settings). Storage would then keep every replaced and deleted file's bytes, so the worker's clean copy and every delete would leave the earlier file behind (threats 48 and 134). Storage can't turn it off again. The USE-140 migration refuses to run while it is on.
-3. **Check the migrations took.** Open SQL Editor in the dashboard and run the five checks under "On a hosted Supabase project" above. The first should give `0`; the second ten rows, `count_sign_in_email`, `refuse_account_password`, `sign_up_claim`, `refresh_takes_account_first`, `google_identity_allowed`, `second_step_in_time`, `one_authenticator`, `removal_needs_code`, `review_account_no_factor` and `confirm_takes_account_first`; the third a list that contains `pgrst.db_pre_request=guard.check_request`; the fourth thirteen rows, the nine `*_guard` policies (`account_keys_guard` among them), `items_files_guard`, `items_files_app_names`, `items_files_no_download_links` and `items_files_no_direct_reads`; the fifth no rows yet.
+3. **Check the migrations took.** Open SQL Editor in the dashboard and run the five checks under "On a hosted Supabase project" above. The first should give `0`; the second eleven rows, `count_sign_in_email`, `refuse_account_password`, `sign_up_claim`, `refresh_takes_account_first`, `google_identity_allowed`, `second_step_in_time`, `one_authenticator`, `removal_needs_code`, `removal_takes_account_first`, `review_account_no_factor` and `confirm_takes_account_first`; the third a list that contains `pgrst.db_pre_request=guard.check_request`; the fourth thirteen rows, the nine `*_guard` policies (`account_keys_guard` among them), `items_files_guard`, `items_files_app_names`, `items_files_no_download_links` and `items_files_no_direct_reads`; the fifth no rows yet.
 4. **Set up your own mail provider.** Follow "Sign-in emails" below: verify your domain with the provider, then enter its SMTP settings under Authentication > Emails > SMTP Settings. Do this before step A5: on the free plan Supabase refuses every change to the email templates (`entitlement_required`) until custom SMTP is set.
 5. **Apply the sign-in settings.** Work through every row of the table under "On a hosted Supabase project" above, under Authentication in the dashboard, then run `pnpm hosted:auth <project ref>`, as described below the table, and check what it prints. Leave Site URL and Redirect URLs until step B5, when you know the address.
 6. **Leave the JWT expiry as it is** (Project Settings > JWT Keys, 3600 seconds), unless you have decided to lower it (threat 89). For the project's own deployment it stays at 3600, decided by the owner on 6 December 2026. A shorter expiry multiplies the session refreshes the app's server makes, which share one allowance at the sign-in service (threat 253). Each comes 90 seconds before the token runs out, so 600 seconds makes nearly seven times as many: one every 510 seconds of use, against one every 3,510.
@@ -1013,6 +1013,7 @@ There are no backup codes. If you kept the setup key on a second device or in a 
    delete from auth.sessions where user_id = '<id>';
    commit;
    ```
+   If it fails with `could not obtain lock on row in relation "users"`, the account is being deleted at that moment. Run step 1 again: if the account is still there, run step 2 again.
 3. Sign in with a code from your email. A code from your email is now enough.
 4. Turn the authenticator app on again in Settings > Sign-in, with the new phone.
 5. If a capture token was on the lost phone, revoke it in Settings.
@@ -1494,6 +1495,7 @@ A run that stops before the check (`not_configured`, `config_error`, or `db_erro
 | `second_step_in_time` | The authenticator code must follow the email code within 15 minutes | Nothing to turn off; report it |
 | `one_authenticator` | One authenticator app per account | Nothing to turn off; report it |
 | `removal_needs_code` | Removing an authenticator app needs a code from the last 5 minutes | Nothing to turn off; report it |
+| `removal_takes_account_first` | Removing an authenticator app at the moment its account is deleted can deadlock with the deletion, and the deletion may then fail and need running again | Nothing to turn off; report it |
 | `review_account_no_factor` | The review account can't have an authenticator app | Nothing to turn off; report it |
 | `confirm_takes_account_first` | Confirming an authenticator app's code at the moment its account is deleted can deadlock with the deletion, and the deletion may then fail and need running again | Nothing to turn off; report it |
 | `google_identity_allowed` | A Google identity only for an address Google vouches for, on its own account | Turn Google sign-in off ("To turn it off again") |
@@ -1675,7 +1677,7 @@ Do these after the first deployment and after any change to the settings. Use on
    - **The app's own 401**: an empty body (`content-length: 0`), `cache-control: no-store`, and the app's `content-security-policy`. The preview has no `CRON_SECRET`, so it refuses even the real one.
 
    Anything else, above all a `200` with counts in the body, means the preview holds the secret: remove it from Preview in the settings and redeploy.
-10. **The hosted project matches the repository.** Run the five SQL checks from step A3 again: `0`, the ten triggers, the pre-request setting, the thirteen restrictive policies, and only your own authenticator app, if any. Run `pnpm hosted:auth <project ref>` again, as under "On a hosted Supabase project": it should end with "Every setting the script sent reads back as sent.", with 60, 600, 10, 20 and 60 again (the code-check limit) among the values.
+10. **The hosted project matches the repository.** Run the five SQL checks from step A3 again: `0`, the eleven triggers, the pre-request setting, the thirteen restrictive policies, and only your own authenticator app, if any. Run `pnpm hosted:auth <project ref>` again, as under "On a hosted Supabase project": it should end with "Every setting the script sent reads back as sent.", with 60, 600, 10, 20 and 60 again (the code-check limit) among the values.
 11. **Sign out everywhere ends other sessions at once** (USE-48, threats 121 and 124). Use two browsers that are still signed in from step 6 if you can. Otherwise sign in on two browsers, one after the other, a minute apart: a code for your address can be asked for once a minute. In the second, open the browser's developer tools, find the `__Host-tuckaway-auth-token` cookie (if it is split into `.0` and `.1`, join their values in order before decoding), and copy the `access_token` from it (it is base64 after `base64-`). Check it works: `curl -s -o /dev/null -w '%{http_code}\n' -H "apikey: <publishable key>" -H "authorization: Bearer <access token>" https://<project>.supabase.co/rest/v1/items?select=id` should print `200`. In the first browser press Settings > Sign out everywhere. The same command should now print `401`, and the second browser should go to the sign-in page at its next click. Sign in again afterwards.
 12. **Stored images are cleaned (USE-58, threats 48 and 134).** In the Supabase dashboard's SQL editor run:
     ```sql
@@ -2086,6 +2088,86 @@ Do these after the first deployment and after any change to the settings. Use on
 Newest first.
 
 **Catching up an older copy.** If your copy is several versions behind, apply the notes oldest first, from the bottom of this section up. A push from `main` lists every migration your project lacks at once, and deploying `main` brings the newest version, which needs all of them. So read each note before you push, and do what it asks before its push. Then push, then deploy `main` straight after, whatever order a note gives for its own version: a note's order is for a copy one version behind. Then run each note's checks.
+
+### USE-245: removing a sign-up nobody claimed no longer deadlocks with a Google sign-in coming back for it
+
+The migration is `20261223110000_sign_up_sweep_identities.sql`. It replaces one function, `public.remove_unclaimed_sign_up`, the scheduled run's removal of a sign-up nobody claimed, with the same argument, answer, rights and grant as before: after the sign-up's row, it now takes the sign-up's identities without waiting, and keeps the sign-up until the next run if one is in use. It adds no table, column, trigger or grant, and nothing in the app changes, so both orders work. **Merge first, then push from `main`.** Until the push, a Google sign-in that comes back for a sign-up at the moment the scheduled run removes it can still meet the removal in a deadlock, as before.
+
+1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
+2. **Check the removal may lock the identities,** in the SQL Editor, before the push:
+   ```sql
+   select has_table_privilege('postgres', 'auth.identities', 'SELECT') as can_read, has_table_privilege('postgres', 'auth.identities', 'UPDATE') as can_lock;
+   ```
+   gives `true` and `true`. If either is `false`, don't push: every removal of a sign-up nobody claimed would fail after it. Tell the team.
+3. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. Run the first line, then the second:
+   ```sh
+   git fetch origin && git switch main && git pull --ff-only && pnpm install
+   pnpm exec supabase db push --remote
+   ```
+   It asks for the database password and lists the migrations to apply: `20261223110000_sign_up_sweep_identities.sql`, with the USE-243 note's `20261223100000_delete_account_identities_first.sql` before it if that note below isn't done yet. Both can go in this one push. Then answer yes, and if that one was in the list, do step 4 of that note too.
+   - If it lists any other migration, answer no. If that one belongs to another change that has merged and whose note you haven't done yet, do that note first, then start this one again; otherwise tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
+   - If it stops with anything else, tell the team.
+4. **Check it took,** in the SQL Editor:
+   ```sql
+   select prosrc like '%USE-245%' as skips_held_identities, prosecdef as owners_rights from pg_proc where oid = 'public.remove_unclaimed_sign_up(uuid)'::regprocedure;
+   ```
+   gives `true` twice. Tell the team it is applied.
+
+- **What changes now.** Nothing anyone sees. A sign-up nobody claimed that a Google sign-in coming back is using, with "Continue with Google" turned on, when the scheduled run comes to remove it, is kept until the next run, which decides again by the same rules. The removal no longer meets that sign-in in a deadlock.
+- **Rolling the app back** in Vercel after the push: keep the migration. The older app calls nothing it changed.
+
+### USE-243: a Google sign-in coming back at the moment its account is deleted no longer deadlocks
+
+The migration is `20261223100000_delete_account_identities_first.sql`. It replaces one function, `private.delete_account_now`, the one account deletion behind Settings and `private.delete_account`, with the same argument, answer and rights as before, and no grant: it now locks the account's sign-in identities just before it deletes the account. It adds no table, column, trigger or grant, and nothing in the app changes, so both orders work. **Merge first, then push from `main`.** Until the push, a Google sign-in that comes back at the moment its account is deleted, or the confirmation of a new address at that moment, can still meet the deletion in a deadlock, as before.
+
+1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
+2. **Check the deletion may lock the identities,** in the SQL Editor, before the push:
+   ```sql
+   select has_table_privilege('postgres', 'auth.identities', 'SELECT') as can_read, has_table_privilege('postgres', 'auth.identities', 'UPDATE') as can_lock;
+   ```
+   gives `true` and `true`. If either is `false`, don't push: every account deletion would fail after it. Tell the team.
+3. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. Run the first line, then the second:
+   ```sh
+   git fetch origin && git switch main && git pull --ff-only && pnpm install
+   pnpm exec supabase db push --remote
+   ```
+   It asks for the database password and lists the migrations to apply: `20261223100000_delete_account_identities_first.sql`, with the USE-236 note's `20261223080000_removal_takes_account_first.sql` before it if that note below isn't done yet. Both can go in this one push. Then answer yes, and if that one was in the list, do step 3 of that note too. If the USE-245 note above isn't done yet, its `20261223110000_sign_up_sweep_identities.sql` is listed after this one: answer no, and do that note from its step 2 instead. Its push takes this one too.
+   - If it lists any other migration, answer no. If that one belongs to another change that has merged and whose note you haven't done yet, do that note first, then start this one again; otherwise tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
+   - If it stops with anything else, tell the team.
+4. **Check it took,** in the SQL Editor:
+   ```sql
+   select prosrc like '%USE-243%' as identities_first, prosrc like '%USE-181%' as rows_first, prosrc like '%USE-237%' as log_cleared_last, prosecdef as owners_rights from pg_proc where oid = 'private.delete_account_now(uuid)'::regprocedure;
+   ```
+   gives `true` four times. Tell the team it is applied.
+
+- **What changes now.** Nothing anyone sees. A Google sign-in that comes back at the moment its account is deleted, with "Continue with Google" turned on, either finishes first, and the deletion then removes what it wrote, or waits a moment and then fails. Deleting an account in the app or with `private.delete_account` no longer meets it in a deadlock, nor the confirmation of a new address. A deletion in the Supabase dashboard, which takes the account first, still can, and Postgres then stops one side, as before (threat 92).
+- **Rolling the app back** in Vercel after the push: keep the migration. The older app calls nothing it changed.
+
+### USE-236: removing an authenticator app at the moment its account is deleted no longer deadlocks
+
+The migration is `20261223080000_removal_takes_account_first.sql`. It adds one trigger, `removal_takes_account_first`, and its function on the sign-in service's `auth.mfa_factors`: just before a confirmed authenticator app is removed, the trigger takes the account's row first, without waiting. It adds no table, column or policy, and changes no function the app calls, so both orders work, as USE-110's note says. **Merge first, then push from `main`.** Until the push, removing an authenticator app at the moment its account is deleted can still meet the deletion in a deadlock, as before.
+
+1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
+2. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. Run the first line, then the second:
+   ```sh
+   git fetch origin && git switch main && git pull --ff-only && pnpm install
+   pnpm exec supabase db push --remote
+   ```
+   It asks for the database password and lists the migrations to apply: `20261223080000_removal_takes_account_first.sql`, with the USE-265 note's `20261223060000_stopped_account_checks.sql` before it if that note below isn't done yet. Both can go in this one push. Then answer yes, and if that one was in the list, do step 3 of that note too. If the USE-243 note above isn't done yet, its `20261223100000_delete_account_identities_first.sql` is listed after this one: answer no, and do that note from its step 2 instead. Its push takes this one too.
+   - If it lists any other migration, answer no. If that one belongs to another change that has merged and whose note you haven't done yet, do that note first, then start this one again; otherwise tell the team.
+   - If the hosted project refuses the trigger, tell the team. Don't work round it.
+   - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
+   - If it stops with anything else, tell the team.
+3. **Check it took,** in the SQL Editor:
+   ```sql
+   select count(*) from pg_trigger where tgrelid = 'auth.mfa_factors'::regclass and tgname = 'removal_takes_account_first' and tgenabled = 'O';
+   ```
+   gives `1`. Tell the team it is applied.
+
+- **What changes now.** Nothing anyone sees. Turning off the authenticator app at the moment its account is deleted fails at once, or waits a moment. Deleting an account no longer meets the removal of its authenticator app in a deadlock, whoever deletes or removes, the Supabase dashboard and the SQL Editor included. If step 2 of "If you lose your authenticator app" fails with a lock error, the account is being deleted at that moment: that section says what to do.
+- **Rolling the app back** in Vercel after the push: keep the migration. The older app calls nothing it changed.
 
 ### USE-265: a stopped account is refused at every request and every capture
 
