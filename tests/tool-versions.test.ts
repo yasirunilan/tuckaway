@@ -72,8 +72,11 @@ describe("the Supabase CLI", () => {
   });
 
   // The two lockfile entries CI's setup-cli reads: the root project's version,
-  // and that version's integrity, which it checks against the npm registry's.
-  it("is locked with the integrity CI checks", () => {
+  // and the integrity of that version's `supabase` package, which it checks
+  // against the npm registry's. That package is only the launcher: the
+  // lockfile's integrity for the `@supabase/cli-<platform>` package that holds
+  // the program is not checked in CI.
+  it("is locked with the launcher's integrity, the one CI checks", () => {
     expect(lockfile).toMatch(new RegExp(`^ {6}supabase:\\n {8}specifier: ${literal(version)}\\n {8}version: ${literal(version)}$`, "m"));
     expect(lockfile).toMatch(new RegExp(`^ {2}supabase@${literal(version)}:\\n {4}resolution: \\{integrity: sha512-[A-Za-z0-9+/]+={0,2}\\}$`, "m"));
   });
@@ -111,7 +114,7 @@ describe("the Supabase CLI", () => {
     }
 
     // Given a version, setup-cli installs it without the lockfile's integrity.
-    it("lets setup-cli take the version and its integrity from the lockfile", () => {
+    it("lets setup-cli take the version and the launcher's integrity from the lockfile", () => {
       expect(setup).toHaveLength(1);
       expect(setup[0]).not.toMatch(/^ {8}with:$/m);
       expect(id).toBeDefined();
