@@ -296,42 +296,24 @@ Steps 1 to 4 need no Google Play account.
 3. **Publish the fingerprint.** On Vercel, set `ANDROID_APP_PACKAGE` and `ANDROID_APP_SHA256` (the upload key's fingerprint) for Production, and redeploy. `https://<app>/.well-known/assetlinks.json` then shows them. Check Google's view of it: `https://digitalassetlinks.googleapis.com/v1/statements:list?source.web.site=https://<app>&relation=delegate_permission/common.handle_all_urls`.
 4. **Install it from your computer and check it.** Run `bubblewrap build` and type the passwords when asked.
 
-   **Before you install it, check its permissions** (threat 195). Use `aapt2` from the build tools Bubblewrap downloaded: it is under `build-tools/<version>/` in the Android SDK folder that `androidSdkPath` names in `~/.bubblewrap/config.json`. Give its full path.
-   - The APK: `aapt2 dump permissions app-release-signed.apk` and `aapt2 dump xmltree --file AndroidManifest.xml app-release-signed.apk`.
-   - The AAB, in a new empty folder: `unzip -j <project folder>/app-release-bundle.aab base/manifest/AndroidManifest.xml base/resources.pb`, then `zip proto.apk AndroidManifest.xml resources.pb`, then the same two commands on `proto.apk`.
+   **Before you install it, check its permissions** (threat 195) with `pnpm android:permissions`, run from your checkout of this repository. It needs `aapt2` from the build tools Bubblewrap downloaded: it is under `build-tools/<version>/` in the Android SDK folder that `androidSdkPath` names in `~/.bubblewrap/config.json`. Give its full path, and check both builds:
 
-   Each must show one declared permission and one used permission, both `<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`. The declaration's `protectionLevel` must be signature (value 2). There must be no other `uses-permission` or `uses-permission-sdk-23`. If anything else is there, don't install or upload the build: read threat 195 first.
-
-   **What a passing build prints.** These are the lines the first build printed (version 1, 20 December 2026; QA's comment eceb00fe on USE-74 has the whole output), with `<your package>` in place of its package name. Either build-tools version that Bubblewrap installed, 35.0.0 or 36.1.0, prints the same. `dump permissions`, the same for the APK and `proto.apk`:
-
-   ```
-   package: <your package>
-   permission: <your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION
-   uses-permission: name='<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'
+   ```sh
+   pnpm android:permissions --aapt2 <path to aapt2> <project folder>/app-release-signed.apk
+   pnpm android:permissions --aapt2 <path to aapt2> <project folder>/app-release-bundle.aab
    ```
 
-   The permission lines of the APK's `dump xmltree`:
+   It runs `aapt2 dump permissions` and `aapt2 dump xmltree --file AndroidManifest.xml` on the APK, and on the AAB read as a proto APK: the AAB's `base/manifest/AndroidManifest.xml` and `base/resources.pb`, zipped together in a temporary folder that it removes afterwards. An AAB with any other module's manifest fails, because only base's is read. It only reads the build. It never opens the keystore, never signs or changes a file, and sends nothing over the network. It lists what the build declares and asks for, then says "Passed" only when both dumps show one declared permission and one used permission, both `<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`, with the declaration's `protectionLevel` signature (value 2), and no other permission element. Otherwise it says "Failed", names each thing it found and exits with status 1. It exits with status 2 when it couldn't check the build. It takes the package name from the build: check that each output's "Package:" line is your `ANDROID_APP_PACKAGE`. Paste both outputs into a comment on USE-74. If either doesn't say "Passed", or names another package, don't install or upload the build: read threat 195 first.
+
+   A passing APK prints these lines, with `<your package>` in place of its package name. A passing AAB prints the same, after its own first line.
 
    ```
-         E: permission (line=43)
-           A: http://schemas.android.com/apk/res/android:name(0x01010003)="<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" (Raw: "<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
-           A: http://schemas.android.com/apk/res/android:protectionLevel(0x01010009)=0x00000002
-         E: uses-permission (line=47)
-           A: http://schemas.android.com/apk/res/android:name(0x01010003)="<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" (Raw: "<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
+   Checked app-release-signed.apk (APK) against threat 195 with aapt2.
+   Package: <your package>
+   Declares: <your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION
+   Asks for: <your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION
+   Passed: only <your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION, declared with protectionLevel signature (0x00000002) and asked for once.
    ```
-
-   The same lines of `proto.apk`'s. It is decoded from Google's own format, so the same manifest prints differently, with `(Raw: …)` and whitespace lines:
-
-   ```
-         E: permission (line=43)
-           A: http://schemas.android.com/apk/res/android:name(0x01010003)="<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" (Raw: "<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
-           A: http://schemas.android.com/apk/res/android:protectionLevel(0x01010009)=0x00000002 (Raw: "signature")
-         T: '\n\n    '
-         E: uses-permission (line=47)
-           A: http://schemas.android.com/apk/res/android:name(0x01010003)="<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" (Raw: "<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
-   ```
-
-   Compare a new APK with the APK's lines, and a new AAB with `proto.apk`'s. Each tree must have exactly one `E: permission`, at `protectionLevel` `0x00000002`, exactly one `E: uses-permission`, and no `uses-permission-sdk-23`. The `(line=N)` numbers, and resource ids elsewhere in the tree, can change between builds without meaning anything: the check is about the permission lines. `dump permissions` doesn't show the protection level; only `dump xmltree` does, as `protectionLevel(0x01010009)=0x00000002`, which `proto.apk`'s tree also spells `(Raw: "signature")`.
 
    Then install `app-release-signed.apk` with `bubblewrap install` or `adb install`. Run the phone checks in USE-74 and record them there. If the app shows Chrome's address bar, the fingerprint or package on Vercel does not match the app.
 5. **On Google Play** (needs the developer account): create the app ("Tuckaway", Free). **Before you upload anything, turn off automatic protection for the whole app** (the owner's decision of 20 December 2026, decision 181). In Play Console, Test and release > App integrity opens "Protected with Play". Under it, open "Automatic protection settings" and turn off the "Installer check" switch. "Protected with Play" then shows automatic protection as "0 of 1 service active". Play Console no longer offers "Turn off protection for this release" on the release page (21 December 2026, USE-74). With protection on, Google adds its own installer check to the app's code, and threat 195 and the Data safety answers assume it adds nothing. Then open Internal testing, upload `app-release-bundle.aab`, and accept the Google-generated app-signing key. Internal testing needs no Data safety form. The closed-test release does: see "Google Play's Data safety form (USE-111)" below.
