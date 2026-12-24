@@ -999,6 +999,10 @@ There are no backup codes. If you kept the setup key on a second device or in a 
 
 1. Open SQL Editor and find the account's id. Use the account's address (a plain address only: see "Requests about an account"):
    ```sql
+   select id from auth.users where lower(email) = private.plain_address('you@example.com');
+   ```
+   For an address that isn't plain, this lookup finds no row, unless the address changes the statement itself, which the rule in "Requests about an account" is there to prevent. Until USE-301's upgrade is done (its note under "Upgrade notes"), the project has no `private.plain_address`, so use this lookup instead, with the same address (a plain address only: see "Requests about an account"):
+   ```sql
    select id from auth.users where lower(email) = lower('you@example.com');
    ```
 2. Remove the account's authenticator app and end every session of the account, in one go. Put the id from step 1 in both places:
@@ -1272,6 +1276,11 @@ People write to the contact address about their account: a lost authenticator ap
 2. **Look the account up** in the SQL Editor, with the address the request came from:
    ```sql
    select u.id, exists (select 1 from auth.mfa_factors f where f.user_id = u.id and f.status = 'verified') as has_authenticator
+     from auth.users u where lower(u.email) = private.plain_address('someone@example.com');
+   ```
+   For an address that isn't plain, this lookup finds no row, unless the address changes the statement itself, which the rule above is there to prevent. Until USE-301's upgrade is done (its note under "Upgrade notes"), the project has no `private.plain_address`, so use this lookup instead, with the same address:
+   ```sql
+   select u.id, exists (select 1 from auth.mfa_factors f where f.user_id = u.id and f.status = 'verified') as has_authenticator
      from auth.users u where lower(u.email) = lower('someone@example.com');
    ```
    - No row: send email 1, in a new email to that address, never with Reply. A forged request's reply address would otherwise learn which addresses have no account (threat 37).
@@ -1379,7 +1388,7 @@ To stop an abusive account at once, open SQL Editor in the Supabase dashboard an
 select * from private.stop_account('someone@example.com');
 ```
 
-In one step it bans the account from signing in, ends every session it has, revokes its capture tokens and turns on its "Don't analyze new items", which also stops its items still waiting to be read, so no more AI is spent for it. It answers with how many sessions it ended and tokens it revoked. If it answers "deadlock detected" instead, nothing was changed. Run it again. Nothing is deleted. While it is stopped, the database refuses the account at every request and every capture, whatever session or capture token it comes with (USE-265), and nothing can turn "Don't analyze new items" off. Its browser is signed out at its next click. The sign-in page then shows "This account can't sign in. If you think this is a mistake, ask whoever runs this Tuckaway." If the browser comes back only after its sign-in has run out, the page shows it once a new code is entered. A new sign-in gets the same words. A ban lasts 100 years, the sign-in service's own form; it is not "infinity", which the sign-in service cannot read and which would break its account list.
+In one step it bans the account from signing in, ends every session it has, revokes its capture tokens and turns on its "Don't analyze new items", which also stops its items still waiting to be read, so no more AI is spent for it. It answers with how many sessions it ended and tokens it revoked. If it answers "deadlock detected" instead, nothing was changed. Run it again. If it fails with `That address is not plain.`, nothing changed: tell the team, without the address. Nothing is deleted. While it is stopped, the database refuses the account at every request and every capture, whatever session or capture token it comes with (USE-265), and nothing can turn "Don't analyze new items" off. Its browser is signed out at its next click. The sign-in page then shows "This account can't sign in. If you think this is a mistake, ask whoever runs this Tuckaway." If the browser comes back only after its sign-in has run out, the page shows it once a new code is entered. A new sign-in gets the same words. A ban lasts 100 years, the sign-in service's own form; it is not "infinity", which the sign-in service cannot read and which would break its account list.
 
 A request about a stopped account, the "ask whoever runs this Tuckaway" of that message, goes through "Requests about an account" before you act on it.
 
@@ -1389,7 +1398,7 @@ To let the account sign in again, with its address (a plain address only: see "R
 select private.restart_account('someone@example.com');
 ```
 
-That lifts the stop. It also ends every session and revokes every capture token the account has, so it starts again with a new code and new tokens. "Don't analyze new items" stays on until its owner turns it off in Settings. Run on an account that isn't stopped, it changes nothing. Both functions can be run only from the SQL Editor (the database owner); no signed-in person and not the app's secret key can call them. To delete the account instead, see "Deleting an account".
+That lifts the stop. If it fails with `That address is not plain.`, nothing changed: tell the team, without the address. It also ends every session and revokes every capture token the account has, so it starts again with a new code and new tokens. "Don't analyze new items" stays on until its owner turns it off in Settings. Run on an account that isn't stopped, it changes nothing. Both functions can be run only from the SQL Editor (the database owner); no signed-in person and not the app's secret key can call them. To delete the account instead, see "Deleting an account".
 
 ### Deleting an account
 
@@ -1401,7 +1410,7 @@ That lifts the stop. It also ends every session and revokes every capture token 
 select private.delete_account('someone@example.com');
 ```
 
-It answers `deleted`, or `not_found` for an unknown address and `ambiguous` for an address more than one account has; the last two change nothing. Only the database owner can run it. It is the same deletion as the app's, so it is safe while the account's items are being processed or its pictures viewed (threat 92). Deleting in the Supabase dashboard (Authentication > Users) or with the account-administration API still works, but it can meet a worker run, or a picture request or token capture of the same account, in a deadlock (Postgres aborts one side; try again), and it leaves behind the account's Google sign-ins in progress and, where a database does keep the log, such as the local stack, its sign-in log entries, which hold the address. Prefer the function.
+It answers `deleted`, or `not_found` for an unknown address, `ambiguous` for an address more than one account has, and `not_plain` for an address that isn't plain; the last three change nothing. For `not_plain`, tell the team, without the address. Only the database owner can run it. It is the same deletion as the app's, so it is safe while the account's items are being processed or its pictures viewed (threat 92). Deleting in the Supabase dashboard (Authentication > Users) or with the account-administration API still works, but it can meet a worker run, or a picture request or token capture of the same account, in a deadlock (Postgres aborts one side; try again), and it leaves behind the account's Google sign-ins in progress and, where a database does keep the log, such as the local stack, its sign-in log entries, which hold the address. Prefer the function.
 
 **What goes, and when.** The account's items, tokens, settings, usage, sign-in and every other row go at once, in one transaction, and every device is signed out at its next request. On a hosted project set up as "On a hosted Supabase project" asks, such as the live one, Supabase keeps the sign-in log only in its own log store, for 24 hours, and the database holds none of it. Where a database does keep the log (`auth.audit_log_entries`), such as the local stack, the account's entries there go too, with those of a sign-in or refresh on another device that the deletion waited for (USE-237), and a sign-out or an authenticator app's removal sent from another device in the deletion's last milliseconds can still leave its one entry (threat 233). A Google sign-in coming back from Google then fails, and leaves nothing (USE-242). Its stored images stay in storage until the scheduled worker runs remove them (USE-89), 200 per run, once each is 24 hours old; they can't be opened from the moment of deletion, because the account's content key goes with the account. With backups set up (USE-47), the next backup run, within 6 hours, hides the account's copies in the bucket, and B2 deletes them 30 days later: gone from every backup within 35 days. A restore leaves the account out once a backup run has begun after the deletion, unless it takes deletions from an older snapshot to undo a mass deletion (USE-178, threat 142). A sign-up whose code was never entered is removed by the scheduled run by itself, after an hour (USE-106; see "Opening and closing sign-ups"), with its log entries where the database keeps the log. If you restore a backup into a project whose worker schedule is running, restore the items with or before the images, or leave `CRON_SECRET` unset until the restore is finished: otherwise the sweep can take a restored image whose item is not back yet for a deleted account's and remove it once it is 24 hours old (threat 197).
 
@@ -2115,6 +2124,29 @@ Newest first.
 
 **Catching up an older copy.** If your copy is several versions behind, apply the notes oldest first, from the bottom of this section up. A push from `main` lists every migration your project lacks at once, and deploying `main` brings the newest version, which needs all of them. So read each note before you push, and do what it asks before its push. Then push, then deploy `main` straight after, whatever order a note gives for its own version: a note's order is for a copy one version behind. Then run each note's checks.
 
+### USE-301: deleting, stopping or restarting an account refuses an address that isn't plain
+
+The migration is `20261223130000_plain_address.sql`. It adds one function, `private.plain_address`, the one check of an address by the rule in "Requests about an account", and has `private.delete_account`, `private.stop_account` and `private.restart_account` call it before they look up any account. Each of the three keeps its argument, answer, caller's rights and grants: for an address that isn't plain, `delete_account` answers `not_plain`, and the other two fail with `That address is not plain.`, and nothing changes. It adds no table, column or policy, and changes no function the app calls, so both orders work, as USE-110's note says. **Merge first, then push from `main`.** Until the push, the three functions work as before, and the project has no `private.plain_address`, so use the second lookup in step 2 of "Requests about an account" and in step 1 of "If you lose your authenticator app".
+
+1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
+2. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. If the USE-242 note below isn't done yet, run its step 2 check first. Run the first line, then the second:
+   ```sh
+   git fetch origin && git switch main && git pull --ff-only && pnpm install
+   pnpm exec supabase db push --remote
+   ```
+   It asks for the database password and lists the migrations to apply: `20261223130000_plain_address.sql`, with the USE-242 note's `20261223120000_flow_state_account_exists.sql` before it if that note below isn't done yet. Both can go in this one push. Then answer yes, and if that one was in the list, do steps 4 and 5 of that note too.
+   - If it lists any other migration, answer no. If that one belongs to another change that has merged and whose note you haven't done yet, do that note first, then start this one again; otherwise tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
+   - If it stops with anything else, tell the team.
+3. **Check it took,** in the SQL Editor:
+   ```sql
+   select d.prosrc like '%USE-301%' as delete_checks, s.prosrc like '%USE-301%' as stop_checks, r.prosrc like '%USE-301%' as restart_checks, to_regprocedure('private.plain_address(text)') is not null as check_exists from pg_proc d, pg_proc s, pg_proc r where d.oid = 'private.delete_account(text)'::regprocedure and s.oid = 'private.stop_account(text)'::regprocedure and r.oid = 'private.restart_account(text)'::regprocedure;
+   ```
+   gives `true` four times. Tell the team it is applied.
+
+- **What changes now.** Nothing anyone sees. The three functions refuse an address that isn't plain, and change nothing, and the first lookup in step 2 of "Requests about an account" finds no row for one, so it gets email 1. None of them can stop an address that changes the statement itself: the rule in that section is still what keeps such an address out. From now on, use only the first lookup there, and the first one in step 1 of "If you lose your authenticator app". A plain address, in any case and with spaces at either end, works as before. A real address that isn't plain needs the team's help; to delete such an account, the team uses `private.delete_account_now` with its id.
+- **Rolling the app back** in Vercel after the push: keep the migration. The older app calls nothing it changed.
+
 ### USE-221: "Lost your authenticator app?" says whom to email, once you set the contact address
 
 No migration. **Merge with or after USE-118's "Requests about an account", then set `CONTACT_EMAIL` and redeploy.** The panel describes that section's steps and emails. Until the setting is set, the panel says "whoever runs this Tuckaway", with no link, and no longer sends anyone to the README.
@@ -2138,7 +2170,7 @@ The migration is `20261223120000_flow_state_account_exists.sql`. It adds one tri
    git fetch origin && git switch main && git pull --ff-only && pnpm install
    pnpm exec supabase db push --remote
    ```
-   It asks for the database password and lists the migrations to apply: `20261223120000_flow_state_account_exists.sql`, with the USE-245 note's `20261223110000_sign_up_sweep_identities.sql` before it if that note below isn't done yet. Both can go in this one push. Then answer yes, and if that one was in the list, do step 4 of that note too.
+   It asks for the database password and lists the migrations to apply: `20261223120000_flow_state_account_exists.sql`, with the USE-245 note's `20261223110000_sign_up_sweep_identities.sql` before it if that note below isn't done yet. Both can go in this one push. Then answer yes, and if that one was in the list, do step 4 of that note too. If the USE-301 note above isn't done yet, its `20261223130000_plain_address.sql` is listed after this one: answer no, and do that note from its step 2 instead. Its push takes this one too.
    - If it lists any other migration, answer no. If that one belongs to another change that has merged and whose note you haven't done yet, do that note first, then start this one again; otherwise tell the team.
    - If the hosted project refuses the trigger, tell the team. Don't work round it.
    - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
