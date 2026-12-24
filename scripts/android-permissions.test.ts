@@ -512,6 +512,26 @@ describe("running a tool", () => {
     expect(loud.stderr.length).toBeLessThanOrEqual(0.001 * 1024 * 1024);
   });
 
+  // qa74's test (USE-210, 511130f1): with its input piped, a tool that reads
+  // it would wait out the time limit.
+  it("gives a tool no input to wait on, so a prompt ends at once", async () => {
+    const started = Date.now();
+    const ran = await runTool("/bin/sh", ["-c", 'if read -r line; then echo "typed: $line"; else echo "no input"; fi'], undefined, { seconds: 5, megabytes: 1 });
+    expect(ran.error).toBeUndefined();
+    expect(ran.status).toBe(0);
+    expect(ran.stdout).toBe("no input\n");
+    expect(Date.now() - started).toBeLessThan(4000);
+  });
+
+  // A session of its own has no terminal, so a tool that opens one itself to
+  // ask something can't; its process group is its own too.
+  it("starts a tool in a process group of its own", async () => {
+    const ran = await runTool("/bin/sh", ["-c", 'echo "$$ $(ps -o pgid= -p $$)"']);
+    const [pid, group] = ran.stdout.trim().split(/\s+/);
+    expect(pid).toMatch(/^\d+$/);
+    expect(group).toBe(pid);
+  });
+
   it.each(["SIGINT", "SIGTERM"] as const)("sends the tool %s when it is stopped with it", async (signal) => {
     const stopping = new AbortController();
     const ran = runTool(process.execPath, ["-e", "setTimeout(() => {}, 60_000)"], stopping.signal);
@@ -724,6 +744,71 @@ else print();
       expect({ out, err }).toEqual({ out: "", err: `Not checked: aapt2 dump permissions failed (stopped by ${signal}).\n` });
       expect(calls()).toHaveLength(1);
       expect(existsSync(join(tools, "finished-0"))).toBe(false);
+      expect(readdirSync(temp)).toEqual([]);
+    },
+    30_000,
+  );
+
+  // The command in a terminal of its own, as the owner's Terminal runs it,
+  // with nothing typed. Node can't make a terminal, so Python's standard pty
+  // module does; it stops the command after the seconds it is given (exit 124).
+  const IN_A_TERMINAL = `
+import os, pty, select, signal, sys, time
+deadline = time.time() + float(sys.argv[1])
+pid, fd = pty.fork()
+if pid == 0:
+    os.execv(sys.argv[2], sys.argv[2:])
+out, status = b"", None
+while status is None:
+    if time.time() > deadline:
+        os.kill(pid, signal.SIGKILL)
+        os.waitpid(pid, 0)
+        sys.stdout.buffer.write(out)
+        sys.exit(124)
+    if select.select([fd], [], [], 0.1)[0]:
+        try:
+            out += os.read(fd, 65536)
+        except OSError:
+            pass
+    ended, code = os.waitpid(pid, os.WNOHANG)
+    if ended:
+        status = code
+while select.select([fd], [], [], 0)[0]:
+    try:
+        chunk = os.read(fd, 65536)
+    except OSError:
+        break
+    if not chunk:
+        break
+    out += chunk
+sys.stdout.buffer.write(out)
+sys.exit(os.waitstatus_to_exitcode(status))
+`;
+
+  // unzip reads an encrypted file's password from the terminal itself, past
+  // its empty input. The command gives it no terminal, so it gives up at once
+  // and never reads what the owner types (po111, merge condition 6).
+  it(
+    "ends an encrypted AAB in a terminal at once, as Not checked, reading nothing that is typed",
+    () => {
+      const tree = join(folder, "bundle");
+      mkdirSync(join(tree, "base", "manifest"), { recursive: true });
+      writeFileSync(join(tree, "base", "manifest", "AndroidManifest.xml"), "made up");
+      writeFileSync(join(tree, "base", "resources.pb"), "made up");
+      const aab = join(folder, "app-release-bundle.aab");
+      execFileSync("zip", ["-q", "-r", "-P", "made-up-password", aab, "."], { cwd: tree });
+      const started = Date.now();
+      const ran = spawnSync("python3", ["-c", IN_A_TERMINAL, "20", process.execPath, SCRIPT, aab], {
+        encoding: "utf8",
+        cwd: folder,
+        env: { PATH: `${tools}:${process.env.PATH ?? ""}`, HOME: folder, TMPDIR: temp, NODE_ENV: "test", STAND_IN_DIR: tools },
+      });
+      expect({ status: ran.status, said: ran.stdout.replaceAll("\r\n", "\n") }).toEqual({
+        status: 2,
+        said: expect.stringMatching(/^Not checked: Reading base\/manifest\/AndroidManifest\.xml and base\/resources\.pb from the AAB failed \(exit \d+: .*unable to get password.*\)\.\n$/),
+      });
+      expect(Date.now() - started).toBeLessThan(10_000);
+      expect(readFileSync(join(tools, "calls.jsonl"), "utf8")).toBe("");
       expect(readdirSync(temp)).toEqual([]);
     },
     30_000,

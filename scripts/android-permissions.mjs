@@ -19,7 +19,8 @@
 // It reads the build and nothing else: no keystore, no password, no
 // signing, aligning or other change to the file, and nothing sent over the
 // network. The only programs it runs are `aapt2`, and `unzip` and `zip` for
-// an AAB. Exit codes: 0 passed, 1 the build fails threat 195, 2 the build
+// an AAB, each with no input and no terminal, so none can ask for anything.
+// Exit codes: 0 passed, 1 the build fails threat 195, 2 the build
 // couldn't be checked, and 128 plus the signal's number when it was stopped
 // (130 for Ctrl-C).
 
@@ -183,7 +184,8 @@ const TOOL_LIMITS = { seconds: 60, megabytes: 64 };
 /**
  * Runs one tool and waits for it, without blocking, so a signal to this
  * command is heard while the tool runs: `stop`, aborted with the signal's
- * name, sends the tool the same signal.
+ * name, sends the tool the same signal. The tool gets no input, and runs in
+ * a session of its own, which has no terminal.
  * @param {string} command
  * @param {string[]} args
  * @param {AbortSignal} [stop]
@@ -192,8 +194,12 @@ const TOOL_LIMITS = { seconds: 60, megabytes: 64 };
  */
 export function runTool(command, args, stop, limits = TOOL_LIMITS) {
   return new Promise((settle) => {
-    // Nothing is typed into it: a prompt gets no answer and can't wait for one.
-    const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] });
+    // Nothing typed reaches it. Its input is empty, and with no terminal a tool
+    // that opens one itself can't either: unzip, asked for an encrypted AAB's
+    // password, says "unable to get password" at once instead of reading the
+    // owner's typing. A Ctrl-C in the terminal therefore reaches only this
+    // command, which passes it on through `stop`.
+    const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"], detached: true });
     /** @type {Error | undefined} */
     let error;
     const end = (/** @type {Error | undefined} */ why, /** @type {NodeJS.Signals} */ signal = "SIGTERM") => {
@@ -326,10 +332,11 @@ export async function main(argv = process.argv.slice(2), { log = console.log, er
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  // A signal stops the tool that is running, whether it reached only this
-  // command (`kill`) or the tool too (Ctrl-C signals the whole group): the
-  // check then ends as "Not checked", never with a verdict, and the AAB's
-  // temporary folder is still removed. Listening keeps Node from ending at once.
+  // A signal to this command, a Ctrl-C or a `kill`, stops the tool that is
+  // running: the tool has a session of its own, so the signal is passed on to
+  // it. The check then ends as "Not checked", never with a verdict, and the
+  // AAB's temporary folder is still removed. Listening keeps Node from ending
+  // at once.
   const stopping = new AbortController();
   for (const signal of /** @type {const} */ (["SIGINT", "SIGTERM", "SIGHUP"])) {
     process.on(signal, () => stopping.abort(signal));
