@@ -1215,6 +1215,7 @@ describe("the README's upgrade note for USE-265", () => {
 // check reads the trigger itself, enabled as a migration makes it.
 const REMOVAL_TAKES_FIRST = "20261223080000_removal_takes_account_first.sql";
 const IDENTITIES_FIRST = "20261223100000_delete_account_identities_first.sql";
+const SWEEP_IDENTITIES = "20261223110000_sign_up_sweep_identities.sql";
 
 describe("the README's upgrade note for USE-236", () => {
   const heading = "### USE-236: removing an authenticator app at the moment its account is deleted no longer deadlocks";
@@ -1276,6 +1277,72 @@ describe("the README's upgrade note for USE-236", () => {
   });
 });
 
+// USE-245's migration replaces the removal of sign-ups nobody claimed, which
+// the app calls nothing new of, so it is merged first and pushed from main,
+// as USE-243's is. It sorts just after USE-243's, and needs the same grants,
+// which its note checks again before the push. Until USE-243's note is done,
+// a push from main lists the two together.
+describe("the README's upgrade note for USE-245", () => {
+  const heading = "### USE-245: removing a sign-up nobody claimed no longer deadlocks with a Google sign-in coming back for it";
+  const migration = SWEEP_IDENTITIES;
+  const note = section(heading);
+  const text = note.join("\n");
+
+  it("is the newest note, above USE-243's", () => {
+    const notes = section("## Upgrade notes").filter((line) => line.startsWith("### "));
+    expect(notes.slice(0, 2)).toEqual([heading, "### USE-243: a Google sign-in coming back at the moment its account is deleted no longer deadlocks"]);
+  });
+
+  it("names its own migration, and USE-243's, the one before, which this checkout holds just before it", () => {
+    const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])];
+    expect(named).toEqual([migration, IDENTITIES_FIRST]);
+    expect(nextToEachOther(IDENTITIES_FIRST, migration)).toEqual([IDENTITIES_FIRST, migration]);
+  });
+
+  it("checks the grants the removal's new lock needs before the push, and stops if either is missing", () => {
+    const steps = text.split("\n");
+    const check = steps.findIndex((line) => line.startsWith("2. **Check the removal may lock the identities,**"));
+    const push = steps.findIndex((line) => line.startsWith("3. **Push, from `main`,**"));
+    expect(check).toBeGreaterThan(-1);
+    expect(push).toBeGreaterThan(check);
+    expect(text).toContain(
+      "select has_table_privilege('postgres', 'auth.identities', 'SELECT') as can_read, has_table_privilege('postgres', 'auth.identities', 'UPDATE') as can_lock;",
+    );
+    expect(text).toContain("gives `true` and `true`. If either is `false`, don't push: every removal of a sign-up nobody claimed would fail after it. Tell the team.");
+  });
+
+  it("says the migration before may be listed with its own, that both can go in one push, and to answer no to any other", () => {
+    expect(text).toContain(
+      `lists the migrations to apply: \`${migration}\`, with the USE-243 note's \`${IDENTITIES_FIRST}\` before it if that note below isn't done yet. Both can go in this one push. Then answer yes, and if that one was in the list, do step 4 of that note too.`,
+    );
+    expect(text).toContain("If it lists any other migration, answer no.");
+  });
+
+  it("merges first, then pushes once from an up-to-date main, never from a branch", () => {
+    expect(text).toContain("**Merge first, then push from `main`.**");
+    const lines = shellBlocks(note).flat();
+    expect(lines).toEqual(["git fetch origin && git switch main && git pull --ff-only && pnpm install", "pnpm exec supabase db push --remote"]);
+    expect(text).not.toMatch(/origin\/use-\d+/);
+  });
+
+  it("tells the owner to run nothing the CLI suggests when the checkout lacks a migration the hosted project has", () => {
+    expect(text).toContain("Remote migration versions not found in local migrations directory");
+    expect(text).toContain("run none of the commands it suggests");
+    expect(text).toContain("supabase migration repair");
+    expect(text).toContain("never add `--include-all`");
+  });
+
+  it("checks for the marker the migration puts in the removal, with the owner's rights it keeps", () => {
+    const sql = readFileSync(path.join(root, "supabase", "migrations", migration), "utf8");
+    expect(functionBody(sql, "public.remove_unclaimed_sign_up")).toContain("-- USE-245");
+    expect(sql).toContain("security definer");
+    expect(text).toContain(
+      "select prosrc like '%USE-245%' as skips_held_identities, prosecdef as owners_rights from pg_proc where oid = 'public.remove_unclaimed_sign_up(uuid)'::regprocedure;",
+    );
+    expect(text).toContain("gives `true` twice.");
+  });
+});
+
 // USE-243's migration replaces a function the app calls nothing new of, so
 // it is merged first and pushed from main, as USE-181's is. It sorts just
 // after USE-236's. Its new lock needs a grant on the sign-in service's table
@@ -1289,15 +1356,18 @@ describe("the README's upgrade note for USE-243", () => {
   const note = section(heading);
   const text = note.join("\n");
 
-  it("is the newest note, above USE-236's", () => {
+  it("sits just above USE-236's note", () => {
     const notes = section("## Upgrade notes").filter((line) => line.startsWith("### "));
-    expect(notes.slice(0, 2)).toEqual([heading, "### USE-236: removing an authenticator app at the moment its account is deleted no longer deadlocks"]);
+    const at = notes.indexOf(heading);
+    expect(at).toBeGreaterThanOrEqual(0);
+    expect(notes.slice(at, at + 2)).toEqual([heading, "### USE-236: removing an authenticator app at the moment its account is deleted no longer deadlocks"]);
   });
 
-  it("names its own migration, and USE-236's, the one before, which this checkout holds just before it", () => {
+  it("names its own migration, USE-236's, the one before, and USE-245's, the next, which this checkout holds in that order", () => {
     const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])];
-    expect(named).toEqual([migration, REMOVAL_TAKES_FIRST]);
+    expect(named).toEqual([migration, REMOVAL_TAKES_FIRST, SWEEP_IDENTITIES]);
     expect(nextToEachOther(REMOVAL_TAKES_FIRST, migration)).toEqual([REMOVAL_TAKES_FIRST, migration]);
+    expect(nextToEachOther(migration, SWEEP_IDENTITIES)).toEqual([migration, SWEEP_IDENTITIES]);
   });
 
   it("checks the grants the deletion's new lock needs before the push, and stops if either is missing", () => {
@@ -1312,9 +1382,9 @@ describe("the README's upgrade note for USE-243", () => {
     expect(text).toContain("gives `true` and `true`. If either is `false`, don't push: every account deletion would fail after it. Tell the team.");
   });
 
-  it("says USE-236's migration may be listed before its own, that both can go in one push, and to answer no to any other", () => {
+  it("says USE-236's migration may be listed before its own, that both can go in one push, to answer no to any other, and to push USE-245's from its note, after its check", () => {
     expect(text).toContain(
-      `lists the migrations to apply: \`${migration}\`, with the USE-236 note's \`${REMOVAL_TAKES_FIRST}\` before it if that note below isn't done yet. Both can go in this one push. Then answer yes, and if that one was in the list, do step 3 of that note too.`,
+      `lists the migrations to apply: \`${migration}\`, with the USE-236 note's \`${REMOVAL_TAKES_FIRST}\` before it if that note below isn't done yet. Both can go in this one push. Then answer yes, and if that one was in the list, do step 3 of that note too. If the USE-245 note above isn't done yet, its \`${SWEEP_IDENTITIES}\` is listed after this one: answer no, and do that note from its step 2 instead. Its push takes this one too.`,
     );
     expect(text).toContain("If it lists any other migration, answer no.");
   });
