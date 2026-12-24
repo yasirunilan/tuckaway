@@ -2827,7 +2827,7 @@ describe("a deletion takes the account's identities before the account, as a Goo
     // A control whose deletion was the side aborted leaves its account, and a case that failed may leave one.
     const left = await sql`select id from auth.users where id = any(${made.map((a) => a.id)}::uuid[])`;
     for (const row of left) await deleteAccount(row.id as string);
-    // What a return wrote after its account had gone (threat 233, until USE-242), and sign-ins never filled.
+    // What a control's return wrote, or a case that failed, and sign-ins never filled.
     for (const a of made) await sql`select private.forget_sign_in_records(${a.id}::uuid, ${a.email})`;
     await sql`delete from auth.flow_state where id = any(${made.map((a) => a.flow).filter(Boolean)}::uuid[])`;
     await service.end();
@@ -2883,14 +2883,14 @@ describe("a deletion takes the account's identities before the account, as a Goo
   it.each([
     ["new", false],
     ["whose request counts and settings exist", true],
-  ] as const)("H1. a Google sign-in's return for a linked account (stand-in), %s, sent while the deletion waits at the account: it waits at the identity, the deletion ends `deleted`, and the return's code finds no account", async (_name, wasUsed) => {
+  ] as const)("H1. a Google sign-in's return for a linked account (stand-in), %s, sent while the deletion waits at the account: it waits at the identity, the deletion ends `deleted`, and the return is refused at its flow-state row, leaving nothing", async (_name, wasUsed) => {
     const a = await linked();
     if (wasUsed) await used(a);
-    expect(await heldAtAccount(a)).toEqual(["committed", "deleted"]);
+    // Since USE-242 the database refuses the flow-state row the return then fills with the deleted account, and its log row goes with it (threat 233).
+    expect(await heldAtAccount(a)).toEqual(["error:23503", "deleted"]);
     expect(await swapFindsAccount(sql, a.flow)).toBe(false);
-    // Written after the deletion had cleared them, until USE-242 refuses them (threat 233).
-    expect(await leftOf(a.id)).toEqual({ "auth.flow_state": 1 });
-    expect(await auditActionsOf(a.id, a.email)).toEqual(["login"]);
+    expect(await leftOf(a.id)).toEqual({});
+    expect(await auditActionsOf(a.id, a.email)).toEqual([]);
   }, 60_000);
 
   // A new account's deletion as on main would hold a key-share lock on the
@@ -2907,7 +2907,7 @@ describe("a deletion takes the account's identities before the account, as a Goo
     oneAborted(returned, deleted, /^committed$/);
   }, 60_000);
 
-  it("R1. a Google sign-in's return for a linked account (stand-in) and the account's deletion at the same moment, 25 times: always `deleted`, and no deadlock", async () => {
+  it("R1. a Google sign-in's return for a linked account (stand-in) and the account's deletion at the same moment, 25 times: always `deleted`, nothing left, and no deadlock", async () => {
     const before = await settledDeadlocks();
     const seen: Record<string, number> = {};
     for (let round = 0; round < ROUNDS; round += 1) {
@@ -2915,11 +2915,12 @@ describe("a deletion takes the account's identities before the account, as a Goo
       const [returned, deleted] = await Promise.all([startReturn(a).then((r) => r.answer), deletion(a.id)]);
       expect(deleted).toBe("deleted");
       tally(seen, returned);
-      // A return that came second leaves its flow-state row, until USE-242 refuses it (threat 233); nothing else.
-      expect(Object.keys(await leftOf(a.id)).filter((table) => table !== "auth.flow_state")).toEqual([]);
+      // Since USE-242 a return that came second is refused at its flow-state row, and leaves nothing either (threat 233).
+      expect(await leftOf(a.id)).toEqual({});
+      expect(await auditActionsOf(a.id, a.email)).toEqual([]);
     }
-    // A return that came first finishes before the deletion; one that came second finds nothing of the account to write.
-    expect(seen).toEqual({ committed: ROUNDS });
+    // A return that came first finishes before the deletion; one that came second finds nothing of the account to write, and is refused at its flow-state row.
+    expect(Object.keys(seen).filter((key) => key !== "committed" && key !== "error:23503")).toEqual([]);
     expect(await settledDeadlocks()).toBe(before);
   }, 180_000);
 

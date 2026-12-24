@@ -839,6 +839,44 @@ describe("the rest of the schema", () => {
     expect({ ...row }).toEqual({ owner: "postgres", definer: true, config: ['search_path=""'] });
   });
 
+  // USE-242 (decision 208): a sign-in in progress may get an account only
+  // while that account exists (tests/db/flow-state-guard.test.ts). No column
+  // list and no `when`, or Postgres would refuse the sign-in service's own
+  // migrations a change of the column's type; the column read through
+  // to_jsonb, so a renamed or dropped one lets every row through; and only
+  // the lock a foreign key's check takes.
+  it("has exactly the reviewed trigger on the sign-in service's sign-ins in progress, which fails open and takes only a foreign key's lock, for the service only", async () => {
+    const triggers = await sql`
+      select t.tgname as name, p.oid::regprocedure::text as function, pg_get_triggerdef(t.oid) as definition
+      from pg_trigger t join pg_proc p on p.oid = t.tgfoid
+      where t.tgrelid = 'auth.flow_state'::regclass and not t.tgisinternal order by 1`;
+    expect(triggers.map((row) => ({ ...row }))).toEqual([
+      {
+        name: "flow_state_account_exists",
+        function: "private.flow_state_account_exists()",
+        definition: "CREATE TRIGGER flow_state_account_exists BEFORE INSERT OR UPDATE ON auth.flow_state FOR EACH ROW EXECUTE FUNCTION private.flow_state_account_exists()",
+      },
+    ]);
+    const [row] = await sql`select prosrc as body, prosecdef as definer, proconfig::text[] as config from pg_proc where oid = 'private.flow_state_account_exists()'::regprocedure`;
+    const body = (row.body as string).replace(/--[^\n]*/g, "");
+    expect(body).toMatch(/\bv_user\s+text\s*:=\s*pg_catalog\.to_jsonb\(new\)\s*->>\s*'user_id'\s*;/);
+    expect(body).not.toMatch(/\b(new|old)\.user_id\b/);
+    expect(body).toMatch(/\bfrom\s+auth\.users\s+u\s+where\s+u\.id\s*=\s*v_user::uuid\s+for\s+key\s+share\s*;/);
+    expect(body.match(/\bfor\s+(key\s+share|share|no\s+key\s+update|update)\b/g)).toEqual(["for key share"]);
+    expect(body).not.toMatch(/\b(insert|delete|nowait|skip\s+locked)\b|\bupdate\s+(auth|public|private)\./);
+    expect(body).toContain("raise exception 'flow_state_account_missing' using errcode = 'foreign_key_violation';");
+    expect({ definer: row.definer, config: row.config }).toEqual({ definer: false, config: ['search_path=""'] });
+    const runners = await sql`
+      select r.rolname, has_function_privilege(r.rolname, 'private.flow_state_account_exists()'::regprocedure, 'execute') as allowed
+      from pg_roles r where r.rolname in ('anon', 'authenticated', 'service_role', 'supabase_auth_admin') order by 1`;
+    expect(runners.map((row) => ({ ...row }))).toEqual([
+      { rolname: "anon", allowed: false },
+      { rolname: "authenticated", allowed: false },
+      { rolname: "service_role", allowed: false },
+      { rolname: "supabase_auth_admin", allowed: true },
+    ]);
+  });
+
   // USE-110: the review account can't have a capture token, however one is
   // added (tests/db/review-account.test.ts). Before insert, so it also stands
   // in front of create_capture_token's own count.

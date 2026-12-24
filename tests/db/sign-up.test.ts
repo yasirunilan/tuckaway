@@ -718,7 +718,7 @@ describe("removing a sign-up nobody claimed while a Google sign-in comes back fo
     try {
       // A control whose removal was the side aborted, or a case that failed, leaves its sign-up; the deletion clears its sign-in records after it.
       for (const a of mine) await sql`select private.delete_account_now(${a.id}::uuid)`;
-      // What a return wrote after its sign-up had gone (threat 233, until USE-242), and Google sign-ins never finished.
+      // What a control's return wrote, or a case that failed, and Google sign-ins never finished.
       for (const a of mine) await sql`select private.forget_sign_in_records(${a.id}::uuid, ${a.email})`;
       await sql`delete from auth.flow_state where id = any(${mine.flatMap((a) => [a.flow, a.earlier])}::uuid[])`;
     } finally {
@@ -982,6 +982,35 @@ describe("removing a sign-up nobody claimed while a Google sign-in comes back fo
     expect(await rowsOf(a)).toEqual(GONE);
   }, 60_000);
 
+  // USE-242's Done when, line 6. The return reads the sign-up and takes
+  // nothing, so the removal goes first and clears the sign-in records; the
+  // return's writes come after it, and the service's database library
+  // doesn't check that they found a row. Its flow-state row is then refused,
+  // so the service sends the browser back with an error and not a code, and
+  // the app shows its ordinary Google "failed" notice
+  // (src/lib/auth/google-flow.test.ts).
+  it("L6. a Google sign-in's return (stand-in) that read the sign-up just before the removal and writes just after it: the removal answers true without waiting, the return is refused at its flow-state row, nothing names the sign-up, and the return's own row gets no account and no code", async () => {
+    const a = await claimable();
+    const r = await holdSteps(
+      service,
+      (tx) => returnReads(tx, a),
+      async (tx) => {
+        await returnIdentity(tx, a);
+        return returnAccount(tx, a, a.flow);
+      },
+    );
+    try {
+      const sweeping = await startSweep(a);
+      expect(await answerWithoutWaitingFor(sweeping.pid, r.pid, sweeping.answer)).toBe("true");
+      expect(await r.finish()).toBe("error:23503");
+    } finally {
+      await r.finish();
+    }
+    expect(await rowsOf(a)).toEqual(GONE);
+    const [flow] = await sql`select user_id, auth_code_issued_at from auth.flow_state where id = ${a.flow}`;
+    expect({ ...flow }).toEqual({ user_id: null, auth_code_issued_at: null });
+  }, 60_000);
+
   it("R1. a removal and the sign-up's deletion at the same moment, 25 times: exactly one of them removes it, and no deadlock", async () => {
     const before = await settledDeadlocks();
     for (let round = 0; round < ROUNDS; round += 1) {
@@ -993,14 +1022,16 @@ describe("removing a sign-up nobody claimed while a Google sign-in comes back fo
     expect(await settledDeadlocks()).toBe(before);
   }, 180_000);
 
-  it("R2. a removal and a Google sign-in's return (stand-in) for the sign-up at the same moment, 25 times: the return finishes, the removal removes or keeps the sign-up, and no deadlock", async () => {
+  it("R2. a removal and a Google sign-in's return (stand-in) for the sign-up at the same moment, 25 times: the return finishes, or is refused once the removal has gone first, the removal removes or keeps the sign-up, and no deadlock", async () => {
     const before = await settledDeadlocks();
     for (let round = 0; round < ROUNDS; round += 1) {
       const a = await claimable();
       const [swept, returned] = await Promise.all([startSweep(a).then((s) => s.answer), startReturn(a).then((r) => r.answer)]);
-      expect(returned).toBe("committed");
-      expect(["true", "false"]).toContain(swept);
-      expect((await rowsOf(a)).account).toBe(swept === "true" ? 0 : 1);
+      // Since USE-242 a return that comes after the removal is refused at its flow-state row (threat 233).
+      expect(["true committed", "false committed", "true error:23503"]).toContain(`${swept} ${returned}`);
+      // A removed sign-up leaves nothing, whichever came first.
+      if (swept === "true") expect(await rowsOf(a)).toEqual(GONE);
+      else expect((await rowsOf(a)).account).toBe(1);
     }
     expect(await settledDeadlocks()).toBe(before);
   }, 180_000);

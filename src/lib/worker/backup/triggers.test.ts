@@ -34,7 +34,7 @@ describe("the list of triggers", () => {
     }
   });
 
-  it("holds the sign-in service's eleven and storage's two", () => {
+  it("holds the sign-in service's twelve and storage's two", () => {
     expect(EXPECTED_TRIGGERS.map(({ schema, table, name }) => `${schema}.${table}.${name}`)).toEqual([
       "auth.users.count_sign_in_email",
       "auth.users.refuse_account_password",
@@ -47,6 +47,7 @@ describe("the list of triggers", () => {
       "auth.mfa_factors.review_account_no_factor",
       "auth.mfa_challenges.confirm_takes_account_first",
       "auth.identities.google_identity_allowed",
+      "auth.flow_state.flow_state_account_exists",
       "storage.objects.items_file_limit",
       "storage.s3_multipart_uploads.items_no_multipart",
     ]);

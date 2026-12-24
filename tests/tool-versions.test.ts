@@ -72,8 +72,11 @@ describe("the Supabase CLI", () => {
   });
 
   // The two lockfile entries CI's setup-cli reads: the root project's version,
-  // and that version's integrity, which it checks against the npm registry's.
-  it("is locked with the integrity CI checks", () => {
+  // and the integrity of that version's `supabase` package, which it checks
+  // against the npm registry's. That package is only the launcher: the
+  // lockfile's integrity for the `@supabase/cli-<platform>` package that holds
+  // the program is not checked in CI.
+  it("is locked with the launcher's integrity, the one CI checks", () => {
     expect(lockfile).toMatch(new RegExp(`^ {6}supabase:\\n {8}specifier: ${literal(version)}\\n {8}version: ${literal(version)}$`, "m"));
     expect(lockfile).toMatch(new RegExp(`^ {2}supabase@${literal(version)}:\\n {4}resolution: \\{integrity: sha512-[A-Za-z0-9+/]+={0,2}\\}$`, "m"));
   });
@@ -82,11 +85,24 @@ describe("the Supabase CLI", () => {
   // that the stack starts while they install. Dependabot's weekly grouped
   // update changes package.json and the lockfile only, so a version written in
   // the workflow would stay behind and fail that update every week.
-  describe("in CI", () => {
-    // The workflow's steps, each from its `- ` line to the next one. The two
-    // code jobs share one list of steps, which starts after its anchor.
-    const steps = read(".github/workflows/ci.yml").split(/\n(?= {6}- )/);
-    const shared = steps.slice(steps.findIndex((step) => step.includes("\n    steps: &checks\n")) + 1);
+  //
+  // Every job that starts a local stack does this. The two code jobs share one
+  // list of steps, which starts after its anchor, and since USE-294 the
+  // database tests' job has its own.
+  const workflow = read(".github/workflows/ci.yml");
+  describe.each([
+    ["the code checks' jobs", "\n    steps: &checks\n"],
+    ["the database tests' job", "\n  database-tests:\n"],
+  ])("in CI, %s", (_, opening) => {
+    // The job's steps, each from its `- ` line to the next one, up to the
+    // next job.
+    const from = workflow.indexOf(opening);
+    const rest = from === -1 ? "" : workflow.slice(from);
+    const nextJob = rest.slice(opening.length).search(/\n {2}[\w-]+:\n/);
+    const shared = rest
+      .slice(0, nextJob === -1 ? undefined : opening.length + nextJob)
+      .split(/\n(?= {6}- )/)
+      .slice(1);
     const setup = shared.filter((step) => /^ {6}- uses: supabase\/setup-cli@v\d+\n/.test(step));
     const id = setup[0]?.match(/^ {8}id: ([\w-]+)$/m)?.[1];
     const check = shared.find((step) => id !== undefined && step.includes(`\${{ steps.${id}.outputs.version }}`));
@@ -111,7 +127,7 @@ describe("the Supabase CLI", () => {
     }
 
     // Given a version, setup-cli installs it without the lockfile's integrity.
-    it("lets setup-cli take the version and its integrity from the lockfile", () => {
+    it("lets setup-cli take the version and the launcher's integrity from the lockfile", () => {
       expect(setup).toHaveLength(1);
       expect(setup[0]).not.toMatch(/^ {8}with:$/m);
       expect(id).toBeDefined();
@@ -154,7 +170,7 @@ describe("the Supabase CLI", () => {
     // setup-node's pnpm cache asks pnpm where its store is, and stops the job
     // when pnpm is not set up yet.
     it("sets up pnpm, then the Node.js major in .nvmrc", () => {
-      const pnpm = shared.filter((step) => /^ {6}- uses: pnpm\/action-setup@v\d+\n/.test(step));
+      const pnpm = shared.filter((step) => /^ {6}- uses: pnpm\/action-setup@v\d+(\n|$)/.test(step));
       const node = shared.filter((step) => /^ {6}- uses: actions\/setup-node@v\d+\n/.test(step));
       expect(pnpm).toHaveLength(1);
       expect(node).toHaveLength(1);
