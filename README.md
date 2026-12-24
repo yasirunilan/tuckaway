@@ -298,42 +298,24 @@ Steps 1 to 4 need no Google Play account.
 3. **Publish the fingerprint.** On Vercel, set `ANDROID_APP_PACKAGE` and `ANDROID_APP_SHA256` (the upload key's fingerprint) for Production, and redeploy. `https://<app>/.well-known/assetlinks.json` then shows them. Check Google's view of it: `https://digitalassetlinks.googleapis.com/v1/statements:list?source.web.site=https://<app>&relation=delegate_permission/common.handle_all_urls`.
 4. **Install it from your computer and check it.** Run `bubblewrap build` and type the passwords when asked.
 
-   **Before you install it, check its permissions** (threat 195). Use `aapt2` from the build tools Bubblewrap downloaded: it is under `build-tools/<version>/` in the Android SDK folder that `androidSdkPath` names in `~/.bubblewrap/config.json`. Give its full path.
-   - The APK: `aapt2 dump permissions app-release-signed.apk` and `aapt2 dump xmltree --file AndroidManifest.xml app-release-signed.apk`.
-   - The AAB, in a new empty folder: `unzip -j <project folder>/app-release-bundle.aab base/manifest/AndroidManifest.xml base/resources.pb`, then `zip proto.apk AndroidManifest.xml resources.pb`, then the same two commands on `proto.apk`.
+   **Before you install it, check its permissions** (threat 195) with `pnpm android:permissions`, run from your checkout of this repository. It needs `aapt2` from the build tools Bubblewrap downloaded: it is under `build-tools/<version>/` in the Android SDK folder that `androidSdkPath` names in `~/.bubblewrap/config.json`. Give its full path, and check both builds:
 
-   Each must show one declared permission and one used permission, both `<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`. The declaration's `protectionLevel` must be signature (value 2). There must be no other `uses-permission` or `uses-permission-sdk-23`. If anything else is there, don't install or upload the build: read threat 195 first.
-
-   **What a passing build prints.** These are the lines the first build printed (version 1, 20 December 2026; QA's comment eceb00fe on USE-74 has the whole output), with `<your package>` in place of its package name. Either build-tools version that Bubblewrap installed, 35.0.0 or 36.1.0, prints the same. `dump permissions`, the same for the APK and `proto.apk`:
-
-   ```
-   package: <your package>
-   permission: <your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION
-   uses-permission: name='<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'
+   ```sh
+   pnpm android:permissions --aapt2 <path to aapt2> <project folder>/app-release-signed.apk
+   pnpm android:permissions --aapt2 <path to aapt2> <project folder>/app-release-bundle.aab
    ```
 
-   The permission lines of the APK's `dump xmltree`:
+   It runs `aapt2 dump permissions` and `aapt2 dump xmltree --file AndroidManifest.xml` on the APK, and on the AAB read as a proto APK: the AAB's `base/manifest/AndroidManifest.xml` and `base/resources.pb`, zipped together in a temporary folder that it removes afterwards. An AAB with any other module's manifest fails, because only base's is read. It only reads the build. It never opens the keystore, never signs or changes a file, and sends nothing over the network. It lists what the build declares and asks for, then says "Passed" only when both dumps show one declared permission and one used permission, both `<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`, with the declaration's `protectionLevel` signature (value 2), and no other permission element. Otherwise it says "Failed", names each thing it found and exits with status 1. It exits with status 2 when it couldn't check the build. It takes the package name from the build: check that each output's "Package:" line is your `ANDROID_APP_PACKAGE`. Paste both outputs into a comment on USE-74. If either doesn't say "Passed", or names another package, don't install or upload the build: read threat 195 first.
+
+   A passing APK prints these lines, with `<your package>` in place of its package name. A passing AAB prints the same, after its own first line.
 
    ```
-         E: permission (line=43)
-           A: http://schemas.android.com/apk/res/android:name(0x01010003)="<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" (Raw: "<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
-           A: http://schemas.android.com/apk/res/android:protectionLevel(0x01010009)=0x00000002
-         E: uses-permission (line=47)
-           A: http://schemas.android.com/apk/res/android:name(0x01010003)="<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" (Raw: "<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
+   Checked app-release-signed.apk (APK) against threat 195 with aapt2.
+   Package: <your package>
+   Declares: <your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION
+   Asks for: <your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION
+   Passed: only <your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION, declared with protectionLevel signature (0x00000002) and asked for once.
    ```
-
-   The same lines of `proto.apk`'s. It is decoded from Google's own format, so the same manifest prints differently, with `(Raw: …)` and whitespace lines:
-
-   ```
-         E: permission (line=43)
-           A: http://schemas.android.com/apk/res/android:name(0x01010003)="<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" (Raw: "<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
-           A: http://schemas.android.com/apk/res/android:protectionLevel(0x01010009)=0x00000002 (Raw: "signature")
-         T: '\n\n    '
-         E: uses-permission (line=47)
-           A: http://schemas.android.com/apk/res/android:name(0x01010003)="<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" (Raw: "<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
-   ```
-
-   Compare a new APK with the APK's lines, and a new AAB with `proto.apk`'s. Each tree must have exactly one `E: permission`, at `protectionLevel` `0x00000002`, exactly one `E: uses-permission`, and no `uses-permission-sdk-23`. The `(line=N)` numbers, and resource ids elsewhere in the tree, can change between builds without meaning anything: the check is about the permission lines. `dump permissions` doesn't show the protection level; only `dump xmltree` does, as `protectionLevel(0x01010009)=0x00000002`, which `proto.apk`'s tree also spells `(Raw: "signature")`.
 
    Then install `app-release-signed.apk` with `bubblewrap install` or `adb install`. Run the phone checks in USE-74 and record them there. If the app shows Chrome's address bar, the fingerprint or package on Vercel does not match the app.
 5. **On Google Play** (needs the developer account): create the app ("Tuckaway", Free). **Before you upload anything, turn off automatic protection for the whole app** (the owner's decision of 20 December 2026, decision 181). In Play Console, Test and release > App integrity opens "Protected with Play". Under it, open "Automatic protection settings" and turn off the "Installer check" switch. "Protected with Play" then shows automatic protection as "0 of 1 service active". Play Console no longer offers "Turn off protection for this release" on the release page (21 December 2026, USE-74). With protection on, Google adds its own installer check to the app's code, and threat 195 and the Data safety answers assume it adds nothing. Then open Internal testing, upload `app-release-bundle.aab`, and accept the Google-generated app-signing key. Internal testing needs no Data safety form. The closed-test release does: see "Google Play's Data safety form (USE-111)" below.
@@ -1015,9 +997,9 @@ For someone else's account, check the request first ("Requests about an account"
 
 There are no backup codes. If you kept the setup key on a second device or in a password manager, use the code from there. If not, whoever runs this Tuckaway removes the authenticator app from your account in the Supabase dashboard, with steps 1 and 2. Steps 3 to 5 are for whoever holds the account.
 
-1. Open SQL Editor and find the account's id. Use the account's address:
+1. Open SQL Editor and find the account's id. Use the account's address (a plain address only: see "Requests about an account"):
    ```sql
-   select id from auth.users where email = 'you@example.com';
+   select id from auth.users where lower(email) = lower('you@example.com');
    ```
 2. Remove the account's authenticator app and end every session of the account, in one go. Put the id from step 1 in both places:
    ```sql
@@ -1167,14 +1149,14 @@ The Play closed test doesn't need it: testers use the account they already have 
    select private.counted_accounts() as counted, accounts_max from private.account_limits();
    ```
    The script isn't held back by the cap on accounts, and the account takes a place at once ("Opening and closing sign-ups"). To keep the places for sign-ups, first raise the cap by one with the SQL Editor step under "Item limits for each account".
-2. **Make it** on your own computer, with the hosted project's values in the shell for that one command, as in step A8:
+2. **Make it** on your own computer, with the hosted project's values in the shell for that one command, as in step A8, and their address in place of `someone@example.com` (a plain address only: see "Requests about an account"):
    ```sh
-   NEXT_PUBLIC_SUPABASE_URL=https://<project>.supabase.co SUPABASE_SECRET_KEY=<secret key> pnpm owner:create someone@example.com
+   NEXT_PUBLIC_SUPABASE_URL=https://<project>.supabase.co SUPABASE_SECRET_KEY=<secret key> pnpm owner:create 'someone@example.com'
    ```
    Check the project address it prints. It also prints the new account's id. Running it again for the same address changes nothing.
 3. **Tell them yourself,** from the contact address the privacy policy names: the app's address, and that they sign in with a code sent to their address, with no password. Also tell them they must be 18 or over, that using Tuckaway means agreeing to the terms of use, and give them the links to the terms and the privacy policy. Tuckaway sends them nothing until they ask for a code.
 
-**Never the Supabase dashboard.** Its "Create new user" is refused by the password lock (threat 12). Its "Send invitation" makes an account that can never sign in, because its code requests are refused. To repair one, run this in the SQL Editor, and when it answers `deleted`, make the account with the script:
+**Never the Supabase dashboard.** Its "Create new user" is refused by the password lock (threat 12). Its "Send invitation" makes an account that can never sign in, because its code requests are refused. To repair one, run this in the SQL Editor with their address (a plain address only: see "Requests about an account"), and when it answers `deleted`, make the account with the script:
 
 ```sql
 select private.delete_account('someone@example.com');
@@ -1281,6 +1263,8 @@ An honest heavy user needs about 225 MB a cycle and a typical one 50 to 100 MB (
 ### Requests about an account
 
 People write to the contact address about their account: a lost authenticator app, deleting an account they can't sign in to, a new address, a stopped account, or someone else getting in. The privacy policy and the deletion page promise how these are handled, and this section says how: the owner's rule of 9 December 2026 (USE-98, question 26; threats 199 and 272). Copy nothing from these emails anywhere else: never paste a requester's address or words into Linear, GitHub, a chat or an agent session.
+
+**Paste only a plain address.** Before you put an address from an email, or any address someone gave you, into a statement in the SQL Editor or a command on your computer, check that it has only letters a to z, digits, dots, hyphens, underscores and plus signs before a single @, and only letters, digits, dots and hyphens after it. An address with anything else in it, such as an apostrophe or another quote mark, a space, a bracket or a semicolon, can change what the statement or command does. Don't paste it, and don't retype it without the odd character: tell the team that a request came from such an address, without the address. If a statement or a command answers with an error, stop there and tell the team, without the address.
 
 **The check, before you change anything:**
 
@@ -1389,7 +1373,7 @@ While sign-ups are closed, step 3 reads: "3. Write to us from the new address, a
 
 ### Stopping an account
 
-To stop an abusive account at once, open SQL Editor in the Supabase dashboard and run, with the account's address:
+To stop an abusive account at once, open SQL Editor in the Supabase dashboard and run, with the account's address (a plain address only: see "Requests about an account"):
 
 ```sql
 select * from private.stop_account('someone@example.com');
@@ -1399,7 +1383,7 @@ In one step it bans the account from signing in, ends every session it has, revo
 
 A request about a stopped account, the "ask whoever runs this Tuckaway" of that message, goes through "Requests about an account" before you act on it.
 
-To let the account sign in again:
+To let the account sign in again, with its address (a plain address only: see "Requests about an account"):
 
 ```sql
 select private.restart_account('someone@example.com');
@@ -1411,7 +1395,7 @@ That lifts the stop. It also ends every session and revokes every capture token 
 
 **From the app (USE-105).** Anyone signed in can delete their own account: Settings, "Delete account" at the end of the page. The page offers "Download everything" first, says what goes and when, emails a new code to the account's address, and deletes the account when that code is entered (with the authenticator app's code too, where the account has one). It is also at `https://<app>/delete-account`; a signed-out visitor signs in first and comes back to it. The code comes in the sign-in email, because Supabase has one template for emailed codes. No secret key is used: the deletion runs in the database with the person's own session. The shared review account (USE-110) is the one account that can't delete itself in the app: its Settings and delete page say so, and the database refuses it. You can still delete it from the SQL Editor as below, which removes its mark too.
 
-**On request by email.** For someone who can no longer sign in, act only on a request sent from the account's own address, and only after the check in "Requests about an account", which confirms it with that address. Then, in SQL Editor:
+**On request by email.** For someone who can no longer sign in, act only on a request sent from the account's own address, and only after the check in "Requests about an account", which confirms it with that address. Then, in SQL Editor, with the account's address (a plain address only: see "Requests about an account"):
 
 ```sql
 select private.delete_account('someone@example.com');
