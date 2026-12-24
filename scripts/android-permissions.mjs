@@ -23,7 +23,7 @@
 // couldn't be checked, and 128 plus the signal's number when it was stopped
 // (130 for Ctrl-C).
 
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { constants, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
@@ -47,7 +47,7 @@ export const PERMISSION_ELEMENTS = new Set(["permission", "permission-group", "p
 
 /**
  * @typedef {{ status: number | null, signal?: string | null, stdout: string, stderr: string, error?: Error }} Ran
- * @typedef {(command: string, args: string[]) => Ran} Run
+ * @typedef {(command: string, args: string[], stop?: AbortSignal) => Ran | Promise<Ran>} Run
  * @typedef {{ kind: string, name: string | null, protectionLevel: string | null }} PermissionElement
  */
 
@@ -177,24 +177,69 @@ export function judge(permissionsText, treeText) {
   return { pkg: listed.pkg, declared: listed.declared, used: listed.used, problems };
 }
 
-/** @type {Run} */
-function runCommand(command, args) {
-  // Nothing is typed into them: a prompt gets no answer and can't wait for one.
-  const ran = spawnSync(command, args, { encoding: "utf8", timeout: 60_000, maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
-  return { status: ran.status, signal: ran.signal, stdout: ran.stdout ?? "", stderr: ran.stderr ?? "", error: ran.error };
+/** The longest a tool may run, and the most it may print, before it is stopped. */
+const TOOL_LIMITS = { seconds: 60, megabytes: 64 };
+
+/**
+ * Runs one tool and waits for it, without blocking, so a signal to this
+ * command is heard while the tool runs: `stop`, aborted with the signal's
+ * name, sends the tool the same signal.
+ * @param {string} command
+ * @param {string[]} args
+ * @param {AbortSignal} [stop]
+ * @param {{ seconds: number, megabytes: number }} [limits]
+ * @returns {Promise<Ran>}
+ */
+export function runTool(command, args, stop, limits = TOOL_LIMITS) {
+  return new Promise((settle) => {
+    // Nothing is typed into it: a prompt gets no answer and can't wait for one.
+    const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] });
+    /** @type {Error | undefined} */
+    let error;
+    const end = (/** @type {Error | undefined} */ why, /** @type {NodeJS.Signals} */ signal = "SIGTERM") => {
+      error ??= why;
+      child.kill(signal);
+    };
+    const onStop = () => end(undefined, stop?.reason);
+    stop?.addEventListener("abort", onStop, { once: true });
+    const timer = setTimeout(() => end(new Error(`took more than ${limits.seconds} seconds`)), limits.seconds * 1000);
+    /** @type {Buffer[][]} */
+    const printed = [[], []];
+    let size = 0;
+    for (const [at, stream] of [child.stdout, child.stderr].entries()) {
+      stream.on("data", (/** @type {Buffer} */ chunk) => {
+        size += chunk.length;
+        if (size > limits.megabytes * 1024 * 1024) end(new Error(`printed more than ${limits.megabytes} MB`));
+        else printed[at].push(chunk);
+      });
+    }
+    // A tool that can't be started gives "error" and then "close" too.
+    child.on("error", (failure) => {
+      error ??= failure;
+    });
+    child.on("close", (status, signal) => {
+      clearTimeout(timer);
+      stop?.removeEventListener("abort", onStop);
+      const [stdout, stderr] = printed.map((chunks) => Buffer.concat(chunks).toString("utf8"));
+      settle({ status, signal, stdout, stderr, error });
+    });
+  });
 }
 
 class CannotCheck extends Error {}
 
 /**
- * Runs one command, and stops the check when it doesn't succeed.
+ * Runs one command, and stops the check when it doesn't succeed or the
+ * check was stopped while it ran, whatever the command printed.
  * @param {Run} run
+ * @param {AbortSignal | undefined} stop
  * @param {string} command
  * @param {string[]} args
  * @param {string} what
  */
-function mustRun(run, command, args, what) {
-  const ran = run(command, args);
+async function mustRun(run, stop, command, args, what) {
+  const ran = await run(command, args, stop);
+  if (stop?.aborted) throw new CannotCheck(`${what} failed (stopped by ${stop.reason}).`);
   if (ran.error || ran.status !== 0) {
     const said = ran.stderr.trim() ? `: ${printable(ran.stderr.trim().split("\n").slice(0, 3).join(" / "))}` : "";
     const why = ran.error ? printable(ran.error.message) : ran.signal ? `stopped by ${ran.signal}` : `exit ${ran.status}${said}`;
@@ -226,11 +271,13 @@ export function parseArguments(argv) {
 }
 
 /**
- * Returns the exit code.
+ * Returns the exit code. `stop` is aborted with a signal's name when the
+ * command is signalled.
  * @param {string[]} [argv]
- * @param {{ log?: (line: string) => void, error?: (line: string) => void, run?: Run }} [options]
+ * @param {{ log?: (line: string) => void, error?: (line: string) => void, run?: Run, stop?: AbortSignal }} [options]
+ * @returns {Promise<number>}
  */
-export function main(argv = process.argv.slice(2), { log = console.log, error = console.error, run = runCommand } = {}) {
+export async function main(argv = process.argv.slice(2), { log = console.log, error = console.error, run = runTool, stop } = {}) {
   /** @type {string | null} */
   let folder = null;
   try {
@@ -245,15 +292,15 @@ export function main(argv = process.argv.slice(2), { log = console.log, error = 
     /** @type {string[]} */
     let bundleProblems = [];
     if (kind === "AAB") {
-      const listing = mustRun(run, "unzip", ["-Z1", build], "Listing the AAB's files");
+      const listing = await mustRun(run, stop, "unzip", ["-Z1", build], "Listing the AAB's files");
       bundleProblems = otherManifests(listing).map((name) => `the AAB: ${shown(name)} is another module's manifest, which this check doesn't read, so the build can't pass.`);
       folder = mkdtempSync(join(tmpdir(), "android-permissions-"));
-      mustRun(run, "unzip", ["-q", "-n", "-j", build, ...BUNDLE_ENTRIES, "-d", folder], `Reading ${BUNDLE_ENTRIES.join(" and ")} from the AAB`);
+      await mustRun(run, stop, "unzip", ["-q", "-n", "-j", build, ...BUNDLE_ENTRIES, "-d", folder], `Reading ${BUNDLE_ENTRIES.join(" and ")} from the AAB`);
       target = join(folder, "proto.apk");
-      mustRun(run, "zip", ["-q", "-j", "-X", target, join(folder, "AndroidManifest.xml"), join(folder, "resources.pb")], "Making the proto APK");
+      await mustRun(run, stop, "zip", ["-q", "-j", "-X", target, join(folder, "AndroidManifest.xml"), join(folder, "resources.pb")], "Making the proto APK");
     }
-    const permissions = mustRun(run, aapt2, ["dump", "permissions", target], "aapt2 dump permissions");
-    const tree = mustRun(run, aapt2, ["dump", "xmltree", "--file", "AndroidManifest.xml", target], "aapt2 dump xmltree");
+    const permissions = await mustRun(run, stop, aapt2, ["dump", "permissions", target], "aapt2 dump permissions");
+    const tree = await mustRun(run, stop, aapt2, ["dump", "xmltree", "--file", "AndroidManifest.xml", target], "aapt2 dump xmltree");
 
     const judged = judge(permissions, tree);
     const { pkg, declared, used } = judged;
@@ -272,24 +319,20 @@ export function main(argv = process.argv.slice(2), { log = console.log, error = 
   } catch (failure) {
     if (!(failure instanceof CannotCheck)) throw failure;
     error(`Not checked: ${failure.message}`);
-    return 2;
+    return stop?.aborted ? 128 + constants.signals[/** @type {NodeJS.Signals} */ (stop.reason)] : 2;
   } finally {
     if (folder !== null) rmSync(folder, { recursive: true, force: true });
   }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  // Ctrl-C reaches aapt2, unzip or zip too, and stops it: the check then
-  // ends as "Not checked", and the AAB's temporary folder is still removed.
-  // Listening keeps Node from ending at once, but a listener only runs once
-  // main() has returned, so all it does is set the exit code a shell expects.
+  // A signal stops the tool that is running, whether it reached only this
+  // command (`kill`) or the tool too (Ctrl-C signals the whole group): the
+  // check then ends as "Not checked", never with a verdict, and the AAB's
+  // temporary folder is still removed. Listening keeps Node from ending at once.
+  const stopping = new AbortController();
   for (const signal of /** @type {const} */ (["SIGINT", "SIGTERM", "SIGHUP"])) {
-    process.on(signal, () => {
-      process.exitCode = 128 + constants.signals[signal];
-    });
+    process.on(signal, () => stopping.abort(signal));
   }
-  process.exitCode = main();
-  // Signal listeners don't keep Node running, so without one more turn a
-  // signal that came while a tool ran would never reach them.
-  setImmediate(() => {});
+  process.exitCode = await main(process.argv.slice(2), { stop: stopping.signal });
 }

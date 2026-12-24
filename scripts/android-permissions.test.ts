@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { ALLOWED_SUFFIX, allowedPermission, BUNDLE_ENTRIES, judge, main, otherManifests, PERMISSION_ELEMENTS, readManifestTree, readPermissionsDump, SIGNATURE } from "./android-permissions.mjs";
+import { ALLOWED_SUFFIX, allowedPermission, BUNDLE_ENTRIES, judge, main, otherManifests, PERMISSION_ELEMENTS, readManifestTree, readPermissionsDump, runTool, SIGNATURE } from "./android-permissions.mjs";
 
 // The owner's check of an Android build's permissions against threat 195
 // (USE-210). The Android tools aren't installed here: every dump below is
@@ -294,7 +294,7 @@ describe("threat 195's row", () => {
     }
   });
 
-  it("is what the README's step 4 runs, on both builds, and prints what the step shows", () => {
+  it("is what the README's step 4 runs, on both builds, and prints what the step shows", async () => {
     const readme = read("README.md").split("\n");
     expect(readme.filter((line) => line.startsWith("   pnpm android:permissions "))).toEqual([
       "   pnpm android:permissions --aapt2 <path to aapt2> <project folder>/app-release-signed.apk",
@@ -310,7 +310,7 @@ describe("threat 195's row", () => {
     const apk = join(mkdtempSync(join(tmpdir(), "android-permissions-test-")), "app-release-signed.apk");
     writeFileSync(apk, "made up");
     const dumps = build();
-    main([apk], { log: (line) => printed.push(line), error: () => {}, run: (_, args) => ({ status: 0, stdout: args[1] === "permissions" ? dumps.permissions : dumps.tree, stderr: "" }) });
+    await main([apk], { log: (line) => printed.push(line), error: () => {}, run: (_, args) => ({ status: 0, stdout: args[1] === "permissions" ? dumps.permissions : dumps.tree, stderr: "" }) });
     rmSync(join(apk, ".."), { recursive: true });
     expect(shown.slice(1, -1).map((line) => line.slice(3).replaceAll("<your package>", PKG))).toEqual(printed);
   });
@@ -345,22 +345,22 @@ describe("what it runs", () => {
     rmSync(folder, { recursive: true, force: true });
   });
 
-  it("runs only aapt2's two dumps on an APK, on that file", () => {
+  it("runs only aapt2's two dumps on an APK, on that file", async () => {
     const apk = join(folder, "app-release-signed.apk");
     writeFileSync(apk, "made-up apk");
     const { calls, run } = record(build());
-    expect(main([apk], { log: () => {}, error: () => {}, run })).toBe(0);
+    expect(await main([apk], { log: () => {}, error: () => {}, run })).toBe(0);
     expect(calls).toEqual([
       { command: "aapt2", args: ["dump", "permissions", apk] },
       { command: "aapt2", args: ["dump", "xmltree", "--file", "AndroidManifest.xml", apk] },
     ]);
   });
 
-  it("on an AAB, lists its files, unzips its two manifest files into a new folder, zips them there and runs aapt2 on that, then removes the folder", () => {
+  it("on an AAB, lists its files, unzips its two manifest files into a new folder, zips them there and runs aapt2 on that, then removes the folder", async () => {
     const aab = join(folder, "app-release-bundle.aab");
     writeFileSync(aab, "made-up aab");
     const { calls, run } = record(build({ format: "proto" }));
-    expect(main([aab], { log: () => {}, error: () => {}, run })).toBe(0);
+    expect(await main([aab], { log: () => {}, error: () => {}, run })).toBe(0);
     expect(calls.map(({ command }) => command)).toEqual(["unzip", "unzip", "zip", "aapt2", "aapt2"]);
     expect(calls[0].args).toEqual(["-Z1", aab]);
     const made = calls[1].args.at(-1) as string;
@@ -372,23 +372,23 @@ describe("what it runs", () => {
     expect(existsSync(made)).toBe(false);
   });
 
-  it("fails an AAB with another module's manifest, naming it, even when base's passes", () => {
+  it("fails an AAB with another module's manifest, naming it, even when base's passes", async () => {
     const aab = join(folder, "app-release-bundle.aab");
     writeFileSync(aab, "made-up aab");
     const printed: string[] = [];
     const { run } = record(build({ format: "proto" }), `${LISTING}feature/manifest/AndroidManifest.xml\n`);
-    expect(main([aab], { log: (line) => printed.push(line), error: () => {}, run })).toBe(1);
+    expect(await main([aab], { log: (line) => printed.push(line), error: () => {}, run })).toBe(1);
     expect(printed.slice(-2)).toEqual([
       "Failed: this build doesn't meet threat 195. Don't install or upload it until the change is reviewed and threat 195's row is changed.",
       "- the AAB: feature/manifest/AndroidManifest.xml is another module's manifest, which this check doesn't read, so the build can't pass.",
     ]);
   });
 
-  it("uses the aapt2 it is given", () => {
+  it("uses the aapt2 it is given", async () => {
     const apk = join(folder, "a.apk");
     writeFileSync(apk, "made-up apk");
     const { calls, run } = record(build());
-    expect(main(["--aapt2", "/made/up/build-tools/36.1.0/aapt2", apk], { log: () => {}, error: () => {}, run })).toBe(0);
+    expect(await main(["--aapt2", "/made/up/build-tools/36.1.0/aapt2", apk], { log: () => {}, error: () => {}, run })).toBe(0);
     expect(calls.map(({ command }) => command)).toEqual(["/made/up/build-tools/36.1.0/aapt2", "/made/up/build-tools/36.1.0/aapt2"]);
   });
 
@@ -398,18 +398,18 @@ describe("what it runs", () => {
     ["a file that isn't an APK or AAB", ["app.zip"]],
     ["a build that isn't there", ["missing.apk"]],
     ["--aapt2 with no path", ["--aapt2"]],
-  ])("checks nothing and exits 2 for %s", (_, argv) => {
+  ])("checks nothing and exits 2 for %s", async (_, argv) => {
     const errors: string[] = [];
     const { calls, run } = record(build());
     for (const name of ["a.apk", "b.apk", "app.zip"]) writeFileSync(join(folder, name), "made up");
     const args = argv.map((arg) => (arg.startsWith("--") ? arg : join(folder, arg)));
-    expect(main(args, { log: () => {}, error: (line) => errors.push(line), run })).toBe(2);
+    expect(await main(args, { log: () => {}, error: (line) => errors.push(line), run })).toBe(2);
     expect(calls).toEqual([]);
     expect(errors).toHaveLength(1);
     expect(errors[0]).toMatch(/^Not checked: .*Usage: pnpm android:permissions/);
   });
 
-  it("exits 2 when aapt2 fails, and still removes the AAB's folder", () => {
+  it("exits 2 when aapt2 fails, and still removes the AAB's folder", async () => {
     const aab = join(folder, "b.aab");
     writeFileSync(aab, "made up");
     const errors: string[] = [];
@@ -418,23 +418,105 @@ describe("what it runs", () => {
       if (command === "unzip") made = args.at(-1) as string;
       return command === "aapt2" ? { status: 1, stdout: "", stderr: "W/ziparchive: made-up failure" } : { status: 0, stdout: "", stderr: "" };
     };
-    expect(main([aab], { log: () => {}, error: (line) => errors.push(line), run })).toBe(2);
+    expect(await main([aab], { log: () => {}, error: (line) => errors.push(line), run })).toBe(2);
     expect(errors).toEqual(["Not checked: aapt2 dump permissions failed (exit 1: W/ziparchive: made-up failure)."]);
     expect(made).not.toBe("");
     expect(existsSync(made)).toBe(false);
   });
 
-  it("escapes what aapt2 says on failing, and says when it was stopped", () => {
+  it("escapes what aapt2 says on failing, and says when it was stopped", async () => {
     const apk = join(folder, "a.apk");
     writeFileSync(apk, "made up");
     const errors: string[] = [];
     const said = `bad${String.fromCharCode(0x1b)}[2J${String.fromCharCode(0x202e)}end\nsecond line`;
-    expect(main([apk], { log: () => {}, error: (line) => errors.push(line), run: () => ({ status: 1, stdout: "", stderr: said }) })).toBe(2);
-    expect(main([apk], { log: () => {}, error: (line) => errors.push(line), run: () => ({ status: null, signal: "SIGINT", stdout: "", stderr: "" }) })).toBe(2);
+    expect(await main([apk], { log: () => {}, error: (line) => errors.push(line), run: () => ({ status: 1, stdout: "", stderr: said }) })).toBe(2);
+    expect(await main([apk], { log: () => {}, error: (line) => errors.push(line), run: () => ({ status: null, signal: "SIGINT", stdout: "", stderr: "" }) })).toBe(2);
     expect(errors).toEqual([
       "Not checked: aapt2 dump permissions failed (exit 1: bad\\u001b[2J\\u202eend / second line).",
       "Not checked: aapt2 dump permissions failed (stopped by SIGINT).",
     ]);
+  });
+
+  it("escapes the error of a tool that couldn't be run", async () => {
+    const apk = join(folder, "a.apk");
+    writeFileSync(apk, "made up");
+    const errors: string[] = [];
+    const failure = new Error(`spawn /made/up/aapt2${String.fromCharCode(0x1b)}[2J${String.fromCharCode(0x9b)} ENOENT`);
+    expect(await main(["--aapt2", "/made/up/aapt2", apk], { log: () => {}, error: (line) => errors.push(line), run: () => ({ status: -2, stdout: "", stderr: "", error: failure }) })).toBe(2);
+    expect(errors).toEqual(["Not checked: aapt2 dump permissions failed (spawn /made/up/aapt2\\u001b[2J\\u009b ENOENT)."]);
+  });
+
+  // A signal to the command alone (`kill <pid>`) can come while a tool goes
+  // on to finish: whatever the tool printed, the check gives no verdict.
+  it.each([
+    ["SIGINT", 130],
+    ["SIGTERM", 143],
+    ["SIGHUP", 129],
+  ] as const)("on %s while a tool runs, prints no verdict, says it was stopped, removes the AAB's folder and exits %i", async (signal, code) => {
+    const aab = join(folder, "b.aab");
+    writeFileSync(aab, "made up");
+    const stopping = new AbortController();
+    const printed: string[] = [];
+    const errors: string[] = [];
+    const { calls, run: answer } = record(build({ format: "proto" }));
+    const run = (command: string, args: string[]) => {
+      if (args[1] === "permissions") stopping.abort(signal);
+      return answer(command, args);
+    };
+    expect(await main([aab], { log: (line) => printed.push(line), error: (line) => errors.push(line), run, stop: stopping.signal })).toBe(code);
+    expect(printed).toEqual([]);
+    expect(errors).toEqual([`Not checked: aapt2 dump permissions failed (stopped by ${signal}).`]);
+    expect(calls.map(({ command }) => command)).toEqual(["unzip", "unzip", "zip", "aapt2"]);
+    const made = calls[1].args.at(-1) as string;
+    expect(made.startsWith(join(tmpdir(), "android-permissions-"))).toBe(true);
+    expect(existsSync(made)).toBe(false);
+  });
+
+  it("hands each tool it runs the stop, so that a signal stops the tool too", async () => {
+    const aab = join(folder, "b.aab");
+    writeFileSync(aab, "made up");
+    const stopping = new AbortController();
+    const given: (AbortSignal | undefined)[] = [];
+    const { run: answer } = record(build({ format: "proto" }));
+    const run = (command: string, args: string[], stop?: AbortSignal) => {
+      given.push(stop);
+      return answer(command, args);
+    };
+    expect(await main([aab], { log: () => {}, error: () => {}, run, stop: stopping.signal })).toBe(0);
+    expect(given).toHaveLength(5);
+    expect(given.every((stop) => stop === stopping.signal)).toBe(true);
+  });
+});
+
+// How a tool is run: without blocking, so that a signal to the command is
+// heard while the tool runs, and within the limits spawnSync used to set.
+describe("running a tool", () => {
+  it("gives what the tool printed and how it ended, with a character split across two writes put back together", async () => {
+    const code = 'process.stdout.write("out "); process.stdout.write(Buffer.from([0xc3])); setTimeout(() => { process.stdout.write(Buffer.from([0xa9])); process.stderr.write("err"); process.exitCode = 3; }, 100);';
+    expect(await runTool(process.execPath, ["-e", code])).toEqual({ status: 3, signal: null, stdout: `out ${String.fromCharCode(0xe9)}`, stderr: "err", error: undefined });
+  });
+
+  it("says why a tool that isn't there couldn't be run", async () => {
+    const ran = await runTool(join(tmpdir(), "android-permissions-no-such-tool"), []);
+    expect(ran.error?.message).toMatch(/^spawn \/.*\/android-permissions-no-such-tool ENOENT$/);
+    expect(ran.stdout).toBe("");
+  });
+
+  it("stops a tool that runs too long, or prints too much", async () => {
+    const slow = await runTool(process.execPath, ["-e", "setTimeout(() => {}, 60_000)"], undefined, { seconds: 0.5, megabytes: 64 });
+    expect(slow).toMatchObject({ status: null, signal: "SIGTERM" });
+    expect(slow.error?.message).toBe("took more than 0.5 seconds");
+    const loud = await runTool(process.execPath, ["-e", 'process.stderr.write("x".repeat(4096)); setTimeout(() => {}, 60_000)'], undefined, { seconds: 30, megabytes: 0.001 });
+    expect(loud).toMatchObject({ status: null, signal: "SIGTERM" });
+    expect(loud.error?.message).toBe("printed more than 0.001 MB");
+    expect(loud.stderr.length).toBeLessThanOrEqual(0.001 * 1024 * 1024);
+  });
+
+  it.each(["SIGINT", "SIGTERM"] as const)("sends the tool %s when it is stopped with it", async (signal) => {
+    const stopping = new AbortController();
+    const ran = runTool(process.execPath, ["-e", "setTimeout(() => {}, 60_000)"], stopping.signal);
+    setTimeout(() => stopping.abort(signal), 200);
+    expect(await ran).toMatchObject({ status: null, signal, error: undefined });
   });
 });
 
@@ -444,16 +526,23 @@ describe("what it runs", () => {
 describe("pnpm android:permissions", () => {
   const SCRIPT = fileURLToPath(new URL("./android-permissions.mjs", import.meta.url));
   const STAND_IN = `#!/usr/bin/env node
-const { appendFileSync, copyFileSync, readFileSync } = require("node:fs");
+const { appendFileSync, copyFileSync, readFileSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const dir = process.env.STAND_IN_DIR;
 const args = process.argv.slice(2);
 const calls = readFileSync(join(dir, "calls.jsonl"), "utf8").split("\\n").filter(Boolean).length;
 copyFileSync(args.at(-1), join(dir, "seen-" + calls));
 appendFileSync(join(dir, "calls.jsonl"), JSON.stringify(args) + "\\n");
+const print = () => process.stdout.write(readFileSync(join(dir, args[1] === "permissions" ? "permissions.txt" : "tree.txt"), "utf8"));
 // Held as a slow tool would be, until a signal stops it.
 if (process.env.STAND_IN_HOLD) setTimeout(() => {}, 60_000);
-else process.stdout.write(readFileSync(join(dir, args[1] === "permissions" ? "permissions.txt" : "tree.txt"), "utf8"));
+// Slow as a big build's dump is: it prints after 5 s, and leaves a mark, unless it is stopped first.
+else if (process.env.STAND_IN_SLOW)
+  setTimeout(() => {
+    writeFileSync(join(dir, "finished-" + calls), "");
+    print();
+  }, 5000);
+else print();
 `;
 
   let folder: string;
@@ -603,6 +692,42 @@ else process.stdout.write(readFileSync(join(dir, args[1] === "permissions" ? "pe
     expect(join(made, "..").startsWith(`${temp}/android-permissions-`)).toBe(true);
     expect(readdirSync(temp)).toEqual([]);
   });
+
+  // `kill <pid>`, or Activity Monitor's Quit, signals the command alone: the
+  // tool isn't signalled, and without the command stopping it would finish.
+  it.each([
+    ["SIGINT", 130],
+    ["SIGTERM", 143],
+  ] as const)(
+    "stops on %s to the command alone during a dump, stopping the dump too, with no verdict and nothing of the AAB left behind",
+    async (signal, code) => {
+      const dumps = build({ format: "proto" });
+      writeFileSync(join(tools, "permissions.txt"), dumps.permissions);
+      writeFileSync(join(tools, "tree.txt"), dumps.tree);
+      const aab = makeBundle({ "base/manifest/AndroidManifest.xml": "made up", "base/resources.pb": "made up" });
+      const child = spawn(process.execPath, [SCRIPT, aab], {
+        cwd: folder,
+        env: { PATH: `${tools}:${process.env.PATH ?? ""}`, HOME: folder, TMPDIR: temp, NODE_ENV: "test", STAND_IN_DIR: tools, STAND_IN_SLOW: "1" },
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      let out = "";
+      let err = "";
+      child.stdout.on("data", (chunk) => (out += chunk));
+      child.stderr.on("data", (chunk) => (err += chunk));
+      const ended = new Promise<number | null>((done) => child.on("close", (status) => done(status)));
+      const calls = () => readFileSync(join(tools, "calls.jsonl"), "utf8").split("\n").filter(Boolean);
+      for (let waited = 0; calls().length === 0 && waited < 15_000; waited += 50) await new Promise((done) => setTimeout(done, 50));
+      expect(calls()).toHaveLength(1);
+
+      process.kill(child.pid as number, signal);
+      expect(await ended).toBe(code);
+      expect({ out, err }).toEqual({ out: "", err: `Not checked: aapt2 dump permissions failed (stopped by ${signal}).\n` });
+      expect(calls()).toHaveLength(1);
+      expect(existsSync(join(tools, "finished-0"))).toBe(false);
+      expect(readdirSync(temp)).toEqual([]);
+    },
+    30_000,
+  );
 
   it("checks nothing in a bundle without the manifest, and exits 2", () => {
     const aab = makeBundle({ "base/resources.pb": "made up" });
