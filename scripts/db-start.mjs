@@ -24,7 +24,8 @@
 // Before anything else, it runs scripts/stack-guard.mjs's check (USE-247):
 // it stops, running nothing, while a setting in the checkout's .env files or
 // in the shell could point the CLI at another stack, or at another Docker or
-// Podman.
+// Podman. It also refuses NOT_TAKEN's flags, and passes the others on
+// (USE-298).
 //
 // Node's standard library only, so that CI can start the stack while the
 // dependencies install.
@@ -35,7 +36,29 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { checkPorts, runCommand, sanitizeProjectId, stackProjectId } from "./db-ports.mjs";
-import { checkStack, leftOutLine, REFUSED } from "./stack-guard.mjs";
+import { checkStack, flagName, leftOutLine, orList, refusal } from "./stack-guard.mjs";
+
+/**
+ * The flags `pnpm db:start` refuses, in any position and either form,
+ * `--flag value` or `--flag=value`. A `--network-id` of the caller's would
+ * stand beside this script's own, and could put the stack on a network
+ * without the 127.0.0.1 address (threat 276). With `--workdir`, CLI 3.7.0
+ * reads another folder's config and .env files, which the check never reads.
+ * Its `start` takes `--stack`, which opens another stack, once the config
+ * turns on its experimental stacks. Every other flag goes on to `supabase start`.
+ */
+export const NOT_TAKEN = Object.freeze(["--network-id", "--workdir", "--stack"]);
+
+/**
+ * The line refusing NOT_TAKEN's flags, or null when none was given.
+ * @param {readonly string[]} argv
+ * @returns {string | null}
+ */
+export function notTakenLine(argv) {
+  const given = [...new Set(argv.map(flagName).filter((name) => name !== null && NOT_TAKEN.includes(name)))].sort();
+  if (given.length === 0) return null;
+  return `\`pnpm db:start\` starts only this checkout's local stack, on the network it makes for it, so it doesn't take ${orList(given)}. Its other flags, such as --exclude, go on to \`supabase start\`.`;
+}
 
 /** The network option that sets the default address of the network's published ports. */
 export const BINDING_OPTION = "com.docker.network.bridge.host_binding_ipv4";
@@ -105,14 +128,15 @@ function makeNetwork(name, run, log, again) {
 }
 
 /**
- * @param {string[]} [argv] supabase start's own flags, passed on
+ * @param {string[]} [argv] supabase start's own flags, passed on, other than NOT_TAKEN's
  * @param {{ root?: string, env?: { [name: string]: string | undefined }, run?: import("./db-ports.mjs").Run, log?: (line: string) => void, error?: (line: string) => void }} [options]
  * @returns {number}
  */
 export function main(argv = process.argv.slice(2), { root = process.cwd(), env = process.env, run = runCommand, log = console.log, error = console.error } = {}) {
   const checked = checkStack(root, env);
-  if (checked.problems.length > 0) {
-    error([REFUSED, ...checked.problems.map((problem) => `  ${problem}`), "Nothing was run."].join("\n"));
+  const refused = refusal(checked.problems, notTakenLine(argv));
+  if (refused !== null) {
+    error(refused);
     return 1;
   }
   if (checked.removed.length > 0) log(leftOutLine(checked.removed));

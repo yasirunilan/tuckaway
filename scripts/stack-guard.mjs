@@ -1,6 +1,8 @@
-// The check `pnpm db:start` and `pnpm db:reset` run first (USE-247, threat
-// 291, decision 230): no setting in the checkout's .env files or in the shell
-// may point the Supabase CLI at another stack, or at another Docker or Podman.
+// The check `pnpm db:start`, `pnpm db:stop` and `pnpm db:reset` run first,
+// and the stack's test runs before they ask for its status (USE-247, USE-298,
+// threat 291, decision 230): no setting in the checkout's .env files or in the
+// shell may point the Supabase CLI at another stack, or at another Docker or
+// Podman. It also reads those commands' flags (below).
 //
 //   node scripts/stack-guard.mjs    the check alone; runs nothing else
 //
@@ -33,6 +35,16 @@
 //
 // Messages name files and variables, never a value: .env.local holds the
 // local secret key and the content key.
+//
+// A flag can choose another stack too: `--remote`, `--linked`, `--db-url` and
+// `--project-ref` send `db reset` to a hosted database, `--workdir` makes the
+// CLI read another folder's config and .env files, which this check never
+// reads, `--stack` opens another stack, and `stop`'s `--all` and
+// `--project-id` stop other checkouts' stacks. So `pnpm db:reset` and
+// `pnpm db:stop` take only the flags they list, and refuse every other word:
+// a list of refused flags would let through whatever flag a later CLI adds.
+// Refusals name the flag, never its value or any other word, since a typed
+// database URL can hold a password.
 //
 // Node's standard library only: CI starts the stack before `pnpm install`.
 
@@ -265,6 +277,106 @@ export function checkStack(root = ROOT, env = process.env, { read = reader(root)
 
 /** The first line of a refusal. */
 export const REFUSED = "A setting could point the Supabase CLI at another stack, or at another Docker or Podman (README, \"Running locally\"):";
+
+/** The last line of a command's refusal. */
+export const NOTHING_RUN = "Nothing was run.";
+
+/**
+ * How a refusal names a word of a command's arguments: a flag by its name,
+ * before any `=` (`--remote` for `--remote=<url>`, `-o` for `-ojson`), and
+ * `--` as itself. Any other word gets null and is never shown: it can be a
+ * value, such as a database URL with its password.
+ * @param {string} word
+ * @returns {string | null}
+ */
+export function flagName(word) {
+  if (word === "--") return word;
+  return /^--[A-Za-z][A-Za-z0-9-]*(?==|$)/.exec(word)?.[0] ?? /^-[A-Za-z]/.exec(word)?.[0] ?? null;
+}
+
+/**
+ * The words of a command's arguments that it doesn't take: each flag outside
+ * `takes`, and each flag of `takes` given in a form it doesn't take, named
+ * once each and sorted, and whether any other word was given. A flag that
+ * takes a value has it as `=value` or as the next word, unless that word
+ * starts with `-`: it is then checked as a flag of its own. Supabase CLI
+ * 3.7.0's parser matches a flag's name exactly, letter case included, and
+ * never by a prefix, so neither does this. Short flags written together,
+ * such as `-hx`, are named by the first one and JOINED, as `-h` and an
+ * ellipsis: the rest can be other flags or a value, and is never shown.
+ * @param {readonly string[]} argv
+ * @param {Readonly<Record<string, boolean>>} takes each flag taken, and whether it takes a value
+ * @returns {{ flags: string[], words: boolean }}
+ */
+export function untakenWords(argv, takes) {
+  const flags = new Set();
+  let words = false;
+  for (let index = 0; index < argv.length; index++) {
+    const word = argv[index];
+    const equals = word.indexOf("=");
+    const name = equals === -1 ? word : word.slice(0, equals);
+    if (Object.hasOwn(takes, name)) {
+      if (takes[name]) {
+        if (equals === -1 && index + 1 < argv.length && !argv[index + 1].startsWith("-")) index++;
+        continue;
+      }
+      if (equals === -1) continue;
+      flags.add(`${name} with a value`);
+      continue;
+    }
+    if (/^-[A-Za-z][^=]/.test(word)) {
+      flags.add(`${word.slice(0, 2)}${JOINED}`);
+      continue;
+    }
+    const shown = flagName(word);
+    if (shown === null) words = true;
+    else flags.add(shown);
+  }
+  return { flags: [...flags].sort(), words };
+}
+
+/** What follows a short flag's letter when more was written after it, as in a refusal of `-hx`: an ellipsis. */
+export const JOINED = "\u2026";
+
+/**
+ * "A", "A or B", "A, B or C".
+ * @param {readonly string[]} names
+ */
+export const orList = (/** @type {string[]} */ names) => (names.length > 1 ? `${names.slice(0, -1).join(", ")} or ${names.at(-1)}` : names[0]);
+
+/**
+ * The line refusing a command's arguments, or null when it takes them all.
+ * @param {string} only what the command does, such as "`pnpm db:reset` resets only this checkout's local stack"
+ * @param {{ flags: string[], words: boolean }} untaken
+ * @param {readonly string[]} taken the flags it takes, as the line lists them
+ * @returns {string | null}
+ */
+export function flagLine(only, { flags, words }, taken) {
+  if (flags.length === 0 && !words) return null;
+  const not =
+    flags.length === 0
+      ? "words other than its flags, which aren't shown here"
+      : `${orList(flags)}${words ? ", or other words, which aren't shown here" : ""}`;
+  // An ellipsis ends its sentence with no full stop after it.
+  const stop = not.endsWith(JOINED) ? "" : ".";
+  const joined = flags.some((flag) => flag.endsWith(JOINED)) ? " It doesn't take short flags written together; each flag goes on its own." : "";
+  return `${only}, so it doesn't take ${not}${stop}${joined} It takes ${andList(taken)}.`;
+}
+
+/**
+ * A command's refusal: the settings' lines first, under REFUSED, then the
+ * line refusing its arguments, then the last line. Null when nothing is
+ * refused.
+ * @param {string[]} problems checkStack's
+ * @param {string | null} [flags] flagLine's
+ * @param {string} [last]
+ * @returns {string | null}
+ */
+export function refusal(problems, flags = null, last = NOTHING_RUN) {
+  if (problems.length === 0 && flags === null) return null;
+  const settings = problems.length === 0 ? [] : [REFUSED, ...problems.map((problem) => `  ${problem}`)];
+  return [...settings, ...(flags === null ? [] : [flags]), last].join("\n");
+}
 
 /** The line naming what the CLI runs without. */
 export const leftOutLine = (/** @type {string[]} */ removed) => `Left out of the Supabase CLI's environment, which doesn't need them: ${removed.join(", ")}.`;
