@@ -1293,9 +1293,11 @@ describe("the README's upgrade note for USE-242", () => {
   const note = section(heading);
   const text = note.join("\n");
 
-  it("is the newest note, above USE-245's", () => {
+  it("sits just above USE-245's note", () => {
     const notes = section("## Upgrade notes").filter((line) => line.startsWith("### "));
-    expect(notes.slice(0, 2)).toEqual([heading, "### USE-245: removing a sign-up nobody claimed no longer deadlocks with a Google sign-in coming back for it"]);
+    const at = notes.indexOf(heading);
+    expect(at).toBeGreaterThanOrEqual(0);
+    expect(notes.slice(at, at + 2)).toEqual([heading, "### USE-245: removing a sign-up nobody claimed no longer deadlocks with a Google sign-in coming back for it"]);
   });
 
   it("names its own migration, and USE-245's, the one before, which this checkout holds just before it", () => {
@@ -1531,9 +1533,9 @@ describe("the README's upgrade note for USE-243", () => {
 describe("the README's upgrade note for USE-221", () => {
   const heading = '### USE-221: "Lost your authenticator app?" says whom to email, once you set the contact address';
 
-  it("is the newest note, above USE-245's", () => {
+  it("is the newest note, above USE-242's", () => {
     const notes = section("## Upgrade notes").filter((line) => line.startsWith("### "));
-    expect(notes.slice(0, 2)).toEqual([heading, "### USE-245: removing a sign-up nobody claimed no longer deadlocks with a Google sign-in coming back for it"]);
+    expect(notes.slice(0, 2)).toEqual([heading, "### USE-242: a Google sign-in that comes back as its account is deleted leaves nothing of the account behind"]);
   });
 
   it("names no migration", () => {
