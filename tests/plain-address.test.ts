@@ -96,7 +96,8 @@ describe('the command in "Making an account for someone else"', () => {
       .flatMap(({ code }) => code.split("\n"))
       .filter((line) => line.includes("pnpm owner:create"));
     expect(commands).toHaveLength(1);
-    expect(commands[0]).toMatch(/ pnpm owner:create '[a-z0-9._+-]+@example\.com'$/);
+    // USE-302: the secret key's variable is unset straight after the address.
+    expect(commands[0]).toMatch(/ pnpm owner:create '[a-z0-9._+-]+@example\.com'; unset K$/);
   });
 });
 
