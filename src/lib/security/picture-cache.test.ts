@@ -184,7 +184,8 @@ describe("the sign-in page's call", () => {
 // the endpoint's route uses the function that sends it. Nothing outside the
 // tests imports or re-exports the route module itself, as a second route
 // holding only "export { POST } from" its path would, by an @/ or a relative
-// path, in an import, an export, import() or require() (QA's finding on USE-267).
+// path, in an import, an export, import() or require(), with or without a
+// comment before the path (QA's findings on USE-267).
 //
 // What they can't see: a name computed while the app runs, from character
 // codes, base64, a reversed or shuffled string, or a value read from
@@ -223,7 +224,8 @@ describe("the header", () => {
 
   /** The modules `text` (from `file`) imports or re-exports by path, without their extensions: `@/` is src/, and a package is left out. */
   function importedPaths(file: string, text: string): string[] {
-    return [...text.matchAll(/\b(?:from|import|require)\s*\(?\s*(["'`])([^"'`\n]+)\1/g)].flatMap(([, , spec]) => {
+    // Space or a comment may stand between the word, a bracket and the path.
+    return [...text.matchAll(/\b(?:from|import|require)(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*)*\(?(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*)*(["'`])([^"'`\n]+)\1/g)].flatMap(([, , spec]) => {
       const full = spec.startsWith("@/") ? path.join(SRC, spec.slice(2)) : spec.startsWith(".") ? path.resolve(path.dirname(file), spec) : null;
       return full === null ? [] : [full.replace(/\.[cm]?[jt]sx?$/, "")];
     });
@@ -289,6 +291,9 @@ describe("the header", () => {
       [other, 'import type { POST } from "../session/clear-cache/route";'],
       [path.join(SRC, "proxy.ts"), 'const { POST } = await import(\n  "./app/api/session/clear-cache/route"\n);'],
       [path.join(SRC, "app/api/session/clear-cache/again.ts"), 'const { POST } = require("./route.js");'],
+      [other, 'export { POST } from /* the endpoint */ "@/app/api/session/clear-cache/route";'],
+      [other, 'export { POST } from // the endpoint\n  "@/app/api/session/clear-cache/route";'],
+      [other, 'const { POST } = await import(/* webpackIgnore: true */ "../session/clear-cache/route");'],
     ])
       expect(importsTheRoute(file, text), text).toBe(true);
     for (const [file, text] of [
