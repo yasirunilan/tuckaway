@@ -1,7 +1,7 @@
 import { createSecretKey } from "node:crypto";
 
 import { generateX25519Identity, identityToRecipient } from "age-encryption";
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { makeContentKey } from "../../../../scripts/content-key.mjs";
 import { mainKeySettings, withMainKey } from "../../../../tests/content-key-env";
@@ -11,9 +11,10 @@ import type { LogFields } from "../log";
 import { DumpError, type BackupDatabase } from "./dump";
 import { FakeStore } from "./fake-store";
 import { SNAPSHOT_FORMAT, snapshotName, type Snapshot } from "./manifest";
-import { sendBackupPing } from "./notify";
+import { PING_TIMEOUT_MS, sendBackupPing } from "./notify";
 import { objectName, PAYLOAD_HEADER } from "./objects";
-import { accountDue, BACKUP_LIMITS, EXPECTED_OUTCOMES, runBackup, type BackupDeps, type BackupOutcome } from "./run";
+import { accountDue, alertPings, BACKUP_LIMITS, BACKUP_OUTCOMES, EXPECTED_OUTCOMES, runBackup, type BackupDeps, type BackupOutcome } from "./run";
+import { READ_SIGN_IN_VERSION } from "./sign-in-version";
 import { StoreError, type BackupStore } from "./store";
 import { FakeBooks, FakeDatabase, openObject, World } from "./testing";
 
@@ -71,8 +72,11 @@ function deps(overrides: Partial<BackupDeps> = {}): BackupDeps {
     queue: books,
     log: (fields) => lines.push(fields),
     now: () => now,
+    // The version the team last read, unless a test says otherwise (USE-290).
+    signInVersion: async () => "ok",
     ping: async (kind, outcome, triggers) => {
       pings.push(triggers === undefined ? { kind, outcome } : { kind, outcome, triggers });
+      return "ok";
     },
     ...overrides,
   };
@@ -375,7 +379,7 @@ describe("the trigger check (USE-246, decision 217): its own field, never the ba
     expect(Object.keys(line).slice(0, 3)).toEqual(["event", "outcome", "triggers"]);
     if (backup === "ok") {
       // The same work and counts as with every trigger as listed.
-      expect(result).toEqual({ outcome: "ok", triggers: field, accounts: 2, departed: 0, left: 0, uploaded: 6, hidden: 0, strays: 0, repaired: 0, snapshot: true });
+      expect(result).toEqual({ outcome: "ok", triggers: field, signInVersion: "ok", accounts: 2, departed: 0, left: 0, uploaded: 6, hidden: 0, strays: 0, repaired: 0, snapshot: true });
       expect(world.books.size).toBe(6);
     } else {
       expect(line.errorCode).toBe("cap_or_denied");
@@ -433,12 +437,12 @@ describe("the trigger check (USE-246, decision 217): its own field, never the ba
     const listed = database.triggerRows;
     missing("items_no_multipart");
 
-    expect(await runBackup(deps())).toEqual({ outcome: "already_done", triggers: "missing:items_no_multipart", ...NONE });
+    expect(await runBackup(deps())).toEqual({ outcome: "already_done", triggers: "missing:items_no_multipart", signInVersion: "ok", ...NONE });
     expect(pings).toEqual([{ kind: "fail", outcome: "already_done", triggers: "missing:items_no_multipart" }]);
 
     database.triggerRows = listed;
     pings = [];
-    expect(await runBackup(deps())).toEqual({ outcome: "already_done", triggers: "ok", ...NONE });
+    expect(await runBackup(deps())).toEqual({ outcome: "already_done", triggers: "ok", signInVersion: "ok", ...NONE });
     expect(pings).toEqual([]);
   });
 
@@ -475,7 +479,7 @@ describe("the trigger check (USE-246, decision 217): its own field, never the ba
 
     const result = await runBackup(deps());
 
-    expect(result).toEqual({ outcome: "ok", triggers: "unreadable", accounts: 2, departed: 0, left: 0, uploaded: 6, hidden: 0, strays: 0, repaired: 0, snapshot: true });
+    expect(result).toEqual({ outcome: "ok", triggers: "unreadable", signInVersion: "ok", accounts: 2, departed: 0, left: 0, uploaded: 6, hidden: 0, strays: 0, repaired: 0, snapshot: true });
     expect(pings).toEqual([{ kind: "fail", outcome: "ok", triggers: "unreadable" }]);
     expect(JSON.stringify(lines)).not.toContain(A);
   });
@@ -503,6 +507,367 @@ describe("the trigger check (USE-246, decision 217): its own field, never the ba
     expect(result).toMatchObject({ outcome: "timeout", triggers: "unreadable" });
     expect(lines.at(-1)).toMatchObject({ event: "backup_run", outcome: "timeout", triggers: "unreadable", ms: BACKUP_LIMITS.hardStopMs });
     expect(pings).toEqual([{ kind: "fail", outcome: "timeout", triggers: "unreadable" }]);
+  });
+});
+
+describe("the sign-in service's version (USE-290, decision 229): told once a UTC day, never in place of a failed backup", () => {
+  const MOVED = `moved:${READ_SIGN_IN_VERSION}->v2.201.0`;
+  const GOOGLE = "google_identity_allowed";
+  const CHECK = "https://hc-ping.example.com/made-up-check";
+  /** A first run's result with every trigger as listed. */
+  const DONE = { outcome: "ok", triggers: "ok", accounts: 2, departed: 0, left: 0, uploaded: 6, hidden: 0, strays: 0, repaired: 0, snapshot: true } as const;
+  type Sent = { url: string; body: string };
+  const kindOf = (sent: Sent) => (sent.url.endsWith("/fail") ? "fail" : "success");
+  const field = (value: string): BackupDeps["signInVersion"] => async () => value;
+  const body = (outcome: string, triggers: string, version: string) => `outcome=${outcome}\ntriggers=${triggers}\nsignInVersion=${version}`;
+  /** The pings as notify.ts sends them, through a fetch that keeps each request and gives `answer`'s reply. */
+  function pingThrough(sent: Sent[], answer: (request: Sent) => Response = () => new Response("OK")): BackupDeps["ping"] {
+    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = { url: String(input), body: String(init?.body) };
+      sent.push(request);
+      return answer(request);
+    }) as typeof fetch;
+    return (kind, outcome, triggers, signInVersion) => sendBackupPing(new URL(CHECK), kind, outcome, { triggers, signInVersion, fetchImpl });
+  }
+  /** A store whose every upload B2 refuses, after the account list and the two reads: the run ends store_error. */
+  const capped = (): BackupStore => ({
+    put: () => Promise.reject(new StoreError("cap_or_denied")),
+    hide: (name) => store.hide(name),
+    list: (prefix) => store.list(prefix),
+    listVersions: (prefix) => store.listVersions(prefix),
+  });
+  const routeStatus = (outcome: BackupOutcome) => (EXPECTED_OUTCOMES.has(outcome) ? 200 : 500);
+  /** One of A's items deleted now: A is due again, so the next run writes a snapshot. */
+  const dueAgain = () => world.deleteItem(A, A1);
+
+  describe("which pings, in which order (the plan's section 3, test 7)", () => {
+    it("sends today's one ping when the version is the one the team read, with the field on a third line", async () => {
+      const sent: Sent[] = [];
+
+      const result = await runBackup(deps({ ping: pingThrough(sent) }));
+
+      expect(result).toEqual({ ...DONE, signInVersion: "ok" });
+      expect(sent).toEqual([{ url: CHECK, body: body("ok", "ok", "ok") }]);
+    });
+
+    it.each([MOVED, `moved:${READ_SIGN_IN_VERSION}->v2.199.0`, "unreadable", "not_a_version"])(
+      "pings /fail and then success, both with %s, at the UTC day's first snapshot, and the route answers 200",
+      async (version) => {
+        const sent: Sent[] = [];
+
+        const result = await runBackup(deps({ signInVersion: field(version), ping: pingThrough(sent) }));
+
+        expect(result).toEqual({ ...DONE, signInVersion: version });
+        expect(routeStatus(result.outcome)).toBe(200);
+        expect(sent).toEqual([
+          { url: `${CHECK}/fail`, body: body("ok", "ok", version) },
+          { url: CHECK, body: body("ok", "ok", version) },
+        ]);
+      },
+    );
+
+    it("pings success alone at a later snapshot the same UTC day", async () => {
+      await runBackup(deps({ signInVersion: field(MOVED) }));
+      now += 6 * HOUR;
+      dueAgain();
+      const sent: Sent[] = [];
+
+      const result = await runBackup(deps({ signInVersion: field(MOVED), ping: pingThrough(sent) }));
+
+      expect(result).toMatchObject({ outcome: "ok", signInVersion: MOVED, snapshot: true });
+      expect(sent).toEqual([{ url: CHECK, body: body("ok", "ok", MOVED) }]);
+    });
+
+    it("pings /fail alone, as before, when a trigger is wrong too", async () => {
+      database.triggerRows = database.triggerRows.filter((row) => row.name !== GOOGLE);
+      const sent: Sent[] = [];
+
+      const result = await runBackup(deps({ signInVersion: field(MOVED), ping: pingThrough(sent) }));
+
+      expect(result).toMatchObject({ outcome: "ok", triggers: `missing:${GOOGLE}`, signInVersion: MOVED });
+      expect(sent).toEqual([{ url: `${CHECK}/fail`, body: body("ok", `missing:${GOOGLE}`, MOVED) }]);
+    });
+
+    it("pings /fail alone for a failed backup, with the backup's outcome first, and the route answers 500", async () => {
+      const sent: Sent[] = [];
+
+      const result = await runBackup(deps({ signInVersion: field(MOVED), store: capped(), ping: pingThrough(sent) }));
+
+      expect(result).toMatchObject({ outcome: "store_error", triggers: "ok", signInVersion: MOVED });
+      expect(routeStatus(result.outcome)).toBe(500);
+      expect(sent).toEqual([{ url: `${CHECK}/fail`, body: body("store_error", "ok", MOVED) }]);
+    });
+
+    it("pings nothing for partial or already_done, as before", async () => {
+      const sent: Sent[] = [];
+      const ping = pingThrough(sent);
+
+      expect(await runBackup(deps({ signInVersion: field(MOVED), ping }), { ...BACKUP_LIMITS, newAccountUntilMs: 0 })).toMatchObject({ outcome: "partial", signInVersion: MOVED });
+      freshDeployment();
+      await runBackup(deps());
+      now += 6 * HOUR;
+      expect(await runBackup(deps({ signInVersion: field(MOVED), ping }))).toMatchObject({ outcome: "already_done", signInVersion: MOVED });
+
+      expect(sent).toEqual([]);
+    });
+
+    it("doesn't read the version when the account list can't be read: db_error pings /fail with its line alone", async () => {
+      database.failNext = new Error("list failed");
+      let asked = 0;
+      const sent: Sent[] = [];
+
+      const result = await runBackup(
+        deps({
+          signInVersion: async () => {
+            asked += 1;
+            return MOVED;
+          },
+          ping: pingThrough(sent),
+        }),
+      );
+
+      expect(result.signInVersion).toBeUndefined();
+      expect(asked).toBe(0);
+      expect(sent).toEqual([{ url: `${CHECK}/fail`, body: "outcome=db_error" }]);
+    });
+
+    it("logs the field straight after triggers, with the backup's outcome first", async () => {
+      await runBackup(deps({ signInVersion: field(MOVED) }));
+
+      expect(Object.keys(lines.at(-1)!).slice(0, 4)).toEqual(["event", "outcome", "triggers", "signInVersion"]);
+      expect(lines.at(-1)).toMatchObject({ event: "backup_run", outcome: "ok", triggers: "ok", signInVersion: MOVED });
+    });
+
+    it("decides every outcome as the table does", () => {
+      // The table, row by row, written out on its own.
+      const table = (outcome: BackupOutcome, triggers: string | undefined, version: string | undefined, today: boolean): string[] => {
+        if (!EXPECTED_OUTCOMES.has(outcome)) return ["fail"];
+        if (triggers !== undefined && triggers !== "ok") return ["fail"];
+        if (outcome !== "ok" || triggers !== "ok") return [];
+        return version !== undefined && version !== "ok" && !today ? ["fail", "success"] : ["success"];
+      };
+      let pairs = 0;
+      for (const outcome of BACKUP_OUTCOMES) {
+        for (const triggers of [undefined, "ok", `missing:${GOOGLE}`, "unreadable"]) {
+          for (const signInVersion of [undefined, "ok", MOVED, "unreadable", "not_a_version"]) {
+            for (const snapshotToday of [false, true]) {
+              const kinds = alertPings({ outcome, triggers, signInVersion, snapshotToday });
+              expect(kinds, JSON.stringify({ outcome, triggers, signInVersion, snapshotToday })).toEqual(table(outcome, triggers, signInVersion, snapshotToday));
+              if (kinds.length === 2) pairs += 1;
+            }
+          }
+        }
+      }
+      // Only `ok`, with the triggers `ok`, a version other than `ok`, and no snapshot earlier that day.
+      expect(pairs).toBe(3);
+    });
+  });
+
+  it("sends the pair one after the other: the success ping starts only once the /fail has answered (test 8)", async () => {
+    const started: string[] = [];
+    let answer: ((value: "ok") => void) | undefined;
+    const ping: BackupDeps["ping"] = async (kind) => {
+      started.push(kind);
+      if (kind === "fail") return new Promise<"ok">((resolve) => (answer = resolve));
+      return "ok";
+    };
+
+    const running = runBackup(deps({ signInVersion: field(MOVED), ping }));
+
+    await vi.waitFor(() => expect(started).toEqual(["fail"]));
+    // Time enough for a success ping that didn't wait to start.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(started).toEqual(["fail"]);
+    answer!("ok");
+    expect(await running).toMatchObject({ outcome: "ok", signInVersion: MOVED });
+    expect(started).toEqual(["fail", "success"]);
+  });
+
+  describe("the pair's success ping, tried again once (test 9)", () => {
+    it("is sent again once when it fails, and not a third time", async () => {
+      const sent: Sent[] = [];
+
+      const result = await runBackup(deps({ signInVersion: field(MOVED), ping: pingThrough(sent, (request) => new Response(null, { status: kindOf(request) === "fail" ? 200 : 503 })) }));
+
+      expect(result.outcome).toBe("ok");
+      expect(sent.map(kindOf)).toEqual(["fail", "success", "success"]);
+      expect(sent.map((request) => request.body)).toEqual(Array.from({ length: 3 }, () => body("ok", "ok", MOVED)));
+    });
+
+    it.each<[number, string[]]>([
+      [BACKUP_LIMITS.pingRetryEndMs - PING_TIMEOUT_MS, ["fail", "success", "success"]],
+      [BACKUP_LIMITS.pingRetryEndMs - PING_TIMEOUT_MS + 1, ["fail", "success"]],
+    ])("is sent again only if the second try can end by 285 seconds: the first failed at %i ms", async (failedAt, kinds) => {
+      expect(BACKUP_LIMITS.pingRetryEndMs).toBe(285_000);
+      const started: string[] = [];
+      const ping: BackupDeps["ping"] = async (kind) => {
+        started.push(kind);
+        if (kind === "fail") return "ok";
+        now = T0 + failedAt;
+        return "failed";
+      };
+
+      await runBackup(deps({ signInVersion: field(MOVED), ping }));
+
+      expect(started).toEqual(kinds);
+    });
+
+    it("is the only ping ever tried again", async () => {
+      const started: string[] = [];
+      const failing: BackupDeps["ping"] = async (kind) => {
+        started.push(kind);
+        return "failed";
+      };
+
+      // A success alone, with the version the team read.
+      await runBackup(deps({ ping: failing }));
+      expect(started).toEqual(["success"]);
+
+      // A /fail alone, for a failed backup with the version moved.
+      freshDeployment();
+      started.length = 0;
+      await runBackup(deps({ signInVersion: field(MOVED), store: capped(), ping: failing }));
+      expect(started).toEqual(["fail"]);
+
+      // The pair's own /fail: not tried again, and the success ping still follows it.
+      freshDeployment();
+      started.length = 0;
+      await runBackup(deps({ signInVersion: field(MOVED), ping: failing }));
+      expect(started).toEqual(["fail", "success", "success"]);
+    });
+  });
+
+  describe("at most once a UTC day, at its first snapshot (test 10)", () => {
+    it.each<[string, number, string[]]>([
+      ["00:00:00 UTC of the run's day", Date.UTC(2026, 11, 18, 0, 0, 0), ["success"]],
+      ["23:59:59 UTC the day before", Date.UTC(2026, 11, 17, 23, 59, 59), ["fail", "success"]],
+    ])("after a snapshot written at %s, pings %j", async (_when, at, kinds) => {
+      now = at;
+      expect(await runBackup(deps({ signInVersion: field(MOVED) }))).toMatchObject({ outcome: "ok", snapshot: true });
+      now = T0;
+      dueAgain();
+      const sent: Sent[] = [];
+
+      expect(await runBackup(deps({ signInVersion: field(MOVED), ping: pingThrough(sent) }))).toMatchObject({ outcome: "ok", snapshot: true });
+
+      expect((await store.list("runs/")).size).toBe(2);
+      expect(sent.map(kindOf)).toEqual(kinds);
+    });
+
+    it("tells a move after the day's first snapshot at the next day's first", async () => {
+      await runBackup(deps());
+      now += 6 * HOUR;
+      dueAgain();
+      const sent: Sent[] = [];
+
+      await runBackup(deps({ signInVersion: field(MOVED), ping: pingThrough(sent) }));
+      expect(sent.map(kindOf)).toEqual(["success"]);
+
+      // 01:20 UTC the next day: B, finished a day ago, is due.
+      now = T0 + DAY;
+      sent.length = 0;
+      expect(await runBackup(deps({ signInVersion: field(MOVED), ping: pingThrough(sent) }))).toMatchObject({ outcome: "ok", snapshot: true });
+      expect(sent.map(kindOf)).toEqual(["fail", "success"]);
+    });
+  });
+
+  describe("the backup is untouched (test 11)", () => {
+    it.each<[string, BackupDeps["signInVersion"], string]>([
+      ["the version the team read", field("ok"), "ok"],
+      ["a moved version", field(MOVED), MOVED],
+      ["a read that failed", field("unreadable"), "unreadable"],
+      [
+        "a read that throws",
+        async () => {
+          throw new Error(`read failed for ${A}`);
+        },
+        "unreadable",
+      ],
+      ["an answer not in the field's fixed form", field(`moved:${READ_SIGN_IN_VERSION}-><b>${A}</b>`), "unreadable"],
+    ])("with %s: the same outcome, counts and route status, and only the field's fixed form", async (_what, read, expected) => {
+      const result = await runBackup(deps({ signInVersion: read }));
+
+      expect(result).toEqual({ ...DONE, signInVersion: expected });
+      expect(routeStatus(result.outcome)).toBe(200);
+      expect(world.books.size).toBe(6);
+      expect(JSON.stringify([result, lines])).not.toContain(A);
+    });
+
+    it("gives the read 5 seconds of its own: cut off there, it is unreadable, and the backup goes on", async () => {
+      const given: number[] = [];
+      const stalled: BackupDeps["signInVersion"] = async (withinMs) => {
+        given.push(withinMs);
+        now += withinMs;
+        return "unreadable";
+      };
+
+      const result = await runBackup(deps({ signInVersion: stalled }));
+
+      expect(given).toEqual([5_000]);
+      expect(result).toEqual({ ...DONE, signInVersion: "unreadable" });
+      expect(lines.at(-1)!.ms).toBe(5_000);
+    });
+
+    it("gives it the run's time left, if less, from the same moment as the triggers, and the run still ends at its hard stop", async () => {
+      const given = { triggers: [] as (number | undefined)[], version: [] as number[] };
+      const late: BackupDatabase = {
+        accounts: async () => {
+          const found = await database.accounts();
+          now = T0 + BACKUP_LIMITS.hardStopMs - 3_000;
+          return found;
+        },
+        newestMigration: () => database.newestMigration(),
+        readAccount: (userId, pick) => database.readAccount(userId, pick),
+        triggers: async (withinMs) => {
+          given.triggers.push(withinMs);
+          now += withinMs ?? 0;
+          throw new DumpError("deadline");
+        },
+        close: () => database.close(),
+      };
+      const read: BackupDeps["signInVersion"] = async (withinMs) => {
+        given.version.push(withinMs);
+        return MOVED;
+      };
+
+      const result = await runBackup(deps({ database: late, signInVersion: read }));
+
+      expect(given).toEqual({ triggers: [3_000], version: [3_000] });
+      expect(result).toMatchObject({ outcome: "timeout", triggers: "unreadable", signInVersion: MOVED });
+      expect(lines.at(-1)).toMatchObject({ outcome: "timeout", ms: BACKUP_LIMITS.hardStopMs });
+      expect(pings).toEqual([{ kind: "fail", outcome: "timeout", triggers: "unreadable" }]);
+    });
+  });
+
+  it("never hides a failed backup: against a model of Healthchecks, a failure later the same day still emails (line 5, test 12)", async () => {
+    // Healthchecks as its source reads (decision 229): up or down, a change of
+    // state on any ping that changes it, and one email for each change, with
+    // the body of the ping that made it.
+    const healthchecks = { status: "up" as "up" | "down", emails: [] as { state: "DOWN" | "UP"; body: string }[] };
+    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const next = String(input).endsWith("/fail") ? "down" : "up";
+      if (next !== healthchecks.status) {
+        healthchecks.status = next;
+        healthchecks.emails.push({ state: next === "down" ? "DOWN" : "UP", body: String(init?.body) });
+      }
+      return new Response("OK");
+    }) as typeof fetch;
+    const ping: BackupDeps["ping"] = (kind, outcome, triggers, signInVersion) => sendBackupPing(new URL(CHECK), kind, outcome, { triggers, signInVersion, fetchImpl });
+
+    // The day's first run that writes a snapshot, with the version moved: the owner is told, and the check ends up.
+    expect(await runBackup(deps({ signInVersion: field(MOVED), ping }))).toMatchObject({ outcome: "ok", snapshot: true });
+    expect(healthchecks.emails).toEqual([
+      { state: "DOWN", body: body("ok", "ok", MOVED) },
+      { state: "UP", body: body("ok", "ok", MOVED) },
+    ]);
+    expect(healthchecks.status).toBe("up");
+
+    // Six hours later, the same UTC day, the backup fails: the owner hears of it, as on any other day.
+    now += 6 * HOUR;
+    const broken: BackupStore = { ...capped(), list: () => Promise.reject(new StoreError("cap_or_denied")) };
+    expect(await runBackup(deps({ signInVersion: field(MOVED), store: broken, ping }))).toMatchObject({ outcome: "store_error", signInVersion: MOVED });
+    expect(healthchecks.emails).toHaveLength(3);
+    expect(healthchecks.emails.at(-1)).toEqual({ state: "DOWN", body: body("store_error", "ok", MOVED) });
   });
 });
 
@@ -693,7 +1058,7 @@ describe("a copy after a deletion (USE-178, decision 196)", () => {
     expect(result.outcome).toBe("already_done");
     expect(world.calls).toEqual(["accounts", "triggers"]);
     expect(pings).toEqual([]);
-    expect(lines.at(-1)).toEqual({ event: "backup_run", outcome: "already_done", triggers: "ok", accounts: 0, departed: 0, left: 0, uploaded: 0, hidden: 0, strays: 0, repaired: 0, snapshot: false, ms: 0 });
+    expect(lines.at(-1)).toEqual({ event: "backup_run", outcome: "already_done", triggers: "ok", signInVersion: "ok", accounts: 0, departed: 0, left: 0, uploaded: 0, hidden: 0, strays: 0, repaired: 0, snapshot: false, ms: 0 });
 
     // The daily copy takes it, as before.
     now = T0 + 20 * HOUR;
