@@ -1,0 +1,520 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import { ALLOWED_SUFFIX, allowedPermission, BUNDLE_ENTRIES, judge, main, readManifestTree, readPermissionsDump, SIGNATURE } from "./android-permissions.mjs";
+
+// The owner's check of an Android build's permissions against threat 195
+// (USE-210). The Android tools aren't installed here: every dump below is
+// made up, in the format `aapt2` prints (QA's comment eceb00fe on USE-74
+// holds the first build's whole output), for the made-up package
+// com.example.tuckaway.
+// Where the command itself runs, a stand-in `aapt2` prints these dumps and
+// records what it was asked to read.
+
+const PKG = "com.example.tuckaway";
+const ALLOWED = `${PKG}.${ALLOWED_SUFFIX}`;
+const NS = "http://schemas.android.com/apk/res/android";
+const AD_ID = "com.google.android.gms.permission.AD_ID";
+const INTERNET = "android.permission.INTERNET";
+/** Added by Google Play's Install Referrer library, not by Bubblewrap. */
+const LIBRARY = "com.google.android.finsky.permission.BIND_GET_INSTALL_REFERRER_SERVICE";
+
+type Format = "apk" | "proto";
+type Extra = { list?: string[]; tree?: string[] };
+
+/** One permission element of the tree, at the manifest's children's depth. */
+function element(kind: string, value: string | null, attributes: string[] = []) {
+  const lines = [`    E: ${kind} (line=48)`];
+  if (value !== null) lines.push(`      A: ${NS}:name(0x01010003)="${value}" (Raw: "${value}")`);
+  return [...lines, ...attributes.map((attribute) => `      ${attribute}`)];
+}
+
+/** `aapt2 dump permissions`. */
+function permissionsDump({ declare = true, use = true, extra = [] as string[] } = {}) {
+  return [`package: ${PKG}`, ...(declare ? [`permission: ${ALLOWED}`] : []), ...(use ? [`uses-permission: name='${ALLOWED}'`] : []), ...extra, ""].join("\n");
+}
+
+/**
+ * `aapt2 dump xmltree --file AndroidManifest.xml`: an APK's binary manifest,
+ * or a proto APK's (an AAB's), which spells the level out again and prints
+ * the whitespace between elements.
+ */
+function manifestTree({ format = "apk" as Format, level = "0x00000002", declare = true, use = true, extra = [] as string[] } = {}) {
+  const raw = (word: string) => (format === "proto" ? ` (Raw: "${word}")` : "");
+  const gap = format === "proto" ? [`    T: '\\n\\n    '`] : [];
+  const words: Record<string, string> = { "0x00000000": "normal", "0x00000002": "signature", "0x00000003": "signatureOrSystem", "0x00000012": "signature|privileged" };
+  return [
+    `N: android=${NS} (line=2)`,
+    `  E: manifest (line=2)`,
+    `    A: ${NS}:versionCode(0x0101021b)=3`,
+    `    A: ${NS}:versionName(0x0101021c)="3" (Raw: "3")`,
+    `    A: ${NS}:compileSdkVersion(0x01010572)=35`,
+    `    A: package="${PKG}" (Raw: "${PKG}")`,
+    `    A: platformBuildVersionCode=35`,
+    `    E: uses-sdk (line=7)`,
+    `      A: ${NS}:minSdkVersion(0x0101020c)=21`,
+    `      A: ${NS}:targetSdkVersion(0x01010270)=35`,
+    ...gap,
+    `    E: queries (line=11)`,
+    `      E: intent (line=12)`,
+    `        E: action (line=13)`,
+    `          A: ${NS}:name(0x01010003)="android.support.customtabs.action.CustomTabsService" (Raw: "android.support.customtabs.action.CustomTabsService")`,
+    ...gap,
+    ...(declare
+      ? [
+          `    E: permission (line=43)`,
+          `      A: ${NS}:name(0x01010003)="${ALLOWED}" (Raw: "${ALLOWED}")`,
+          `      A: ${NS}:protectionLevel(0x01010009)=${level}${raw(words[level] ?? level)}`,
+          ...gap,
+        ]
+      : []),
+    ...(use ? [`    E: uses-permission (line=47)`, `      A: ${NS}:name(0x01010003)="${ALLOWED}" (Raw: "${ALLOWED}")`, ...gap] : []),
+    ...extra,
+    `    E: application (line=49)`,
+    `      A: ${NS}:label(0x01010001)=@0x7f0e0001`,
+    `      A: ${NS}:allowBackup(0x01010280)=(type 0x12)0xffffffff`,
+    `      E: activity (line=60)`,
+    `        A: ${NS}:name(0x01010003)="${PKG}.LauncherActivity" (Raw: "${PKG}.LauncherActivity")`,
+    `        A: ${NS}:exported(0x01010010)=(type 0x12)0xffffffff`,
+    // A component that needs a permission from its callers asks for nothing itself.
+    `      E: service (line=101)`,
+    `        A: ${NS}:name(0x01010003)="androidx.work.impl.background.systemjob.SystemJobService" (Raw: "androidx.work.impl.background.systemjob.SystemJobService")`,
+    `        A: ${NS}:permission(0x01010006)="android.permission.BIND_JOB_SERVICE" (Raw: "android.permission.BIND_JOB_SERVICE")`,
+    `      E: receiver (line=110)`,
+    `        A: ${NS}:name(0x01010003)="${PKG}.DelegationReceiver" (Raw: "${PKG}.DelegationReceiver")`,
+    `        A: ${NS}:permission(0x01010006)="${ALLOWED}" (Raw: "${ALLOWED}")`,
+    "",
+  ].join("\n");
+}
+
+/** The two dumps of a build, for one format. */
+function build({ format = "apk" as Format, level = "0x00000002", declare = true, use = true, extra = {} as Extra } = {}) {
+  return { permissions: permissionsDump({ declare, use, extra: extra.list }), tree: manifestTree({ format, level, declare, use, extra: extra.tree }) };
+}
+
+const usesExtra = (name: string): Extra => ({ list: [`uses-permission: name='${name}'`], tree: element("uses-permission", name) });
+
+describe("reading the dumps", () => {
+  it("reads aapt2 dump permissions: the package, what is declared and what is asked for", () => {
+    expect(readPermissionsDump(permissionsDump({ extra: [`uses-permission-sdk-23: name='${INTERNET}'`, `uses-permission: name='${AD_ID}' maxSdkVersion='32'`] }))).toEqual({
+      pkg: PKG,
+      declared: [ALLOWED],
+      used: [
+        { kind: "uses-permission", name: ALLOWED },
+        { kind: "uses-permission-sdk-23", name: INTERNET },
+        { kind: "uses-permission", name: AD_ID },
+      ],
+      unknown: [],
+    });
+  });
+
+  it("reads each permission element of either tree, with its name and protection level, and nothing else", () => {
+    for (const format of ["apk", "proto"] as const) {
+      expect(readManifestTree(manifestTree({ format }))).toEqual([
+        { kind: "permission", name: ALLOWED, protectionLevel: "0x00000002" },
+        { kind: "uses-permission", name: ALLOWED, protectionLevel: null },
+      ]);
+    }
+  });
+});
+
+describe("a build that meets threat 195", () => {
+  it.each(["apk", "proto"] as const)("passes, in the %s format", (format) => {
+    const { permissions, tree } = build({ format });
+    expect(judge(permissions, tree)).toEqual({ pkg: PKG, declared: [ALLOWED], used: [{ kind: "uses-permission", name: ALLOWED }], problems: [] });
+  });
+});
+
+describe("a build that doesn't", () => {
+  // Each names what it found. Both dumps show an extra use, so each names it once.
+  it.each([
+    ["the advertising ID", AD_ID],
+    ["INTERNET", INTERNET],
+    ["a library's permission", LIBRARY],
+    ["another package's receiver permission", `com.example.otherlibrary.${ALLOWED_SUFFIX}`],
+  ])("fails on %s, in both dumps", (_, name) => {
+    for (const format of ["apk", "proto"] as const) {
+      const { permissions, tree } = build({ format, extra: usesExtra(name) });
+      expect(judge(permissions, tree).problems).toEqual([
+        `aapt2 dump permissions: asks for ${name}, which threat 195 doesn't allow.`,
+        `the manifest: ${name} (uses-permission), which threat 195 doesn't allow.`,
+      ]);
+    }
+  });
+
+  it("fails on the advertising ID asked for only below some Android version", () => {
+    const { permissions, tree } = build({
+      extra: { list: [`uses-permission: name='${AD_ID}' maxSdkVersion='32'`], tree: element("uses-permission", AD_ID, [`A: ${NS}:maxSdkVersion(0x01010271)=32`]) },
+    });
+    expect(judge(permissions, tree).problems).toContain(`aapt2 dump permissions: asks for ${AD_ID}, which threat 195 doesn't allow.`);
+  });
+
+  it.each(["0x00000000", "0x00000003", "0x00000012"])("fails on the allowed permission at protection level %s", (level) => {
+    for (const format of ["apk", "proto"] as const) {
+      const { permissions, tree } = build({ format, level });
+      expect(judge(permissions, tree).problems).toEqual([`the manifest: declares ${ALLOWED} with protectionLevel ${level}, not signature (0x00000002).`]);
+    }
+  });
+
+  it("fails on the allowed permission declared with no protection level", () => {
+    const tree = manifestTree().replace(/\n.*protectionLevel.*\n/, "\n");
+    expect(tree).not.toContain("protectionLevel");
+    expect(judge(permissionsDump(), tree).problems).toEqual([`the manifest: declares ${ALLOWED} with protectionLevel unset, not signature (0x00000002).`]);
+  });
+
+  it("fails on a library declaring a permission of its own", () => {
+    const own = `${PKG}.permission.C2D_MESSAGE`;
+    const { permissions, tree } = build({
+      extra: { list: [`permission: ${own}`], tree: element("permission", own, [`A: ${NS}:protectionLevel(0x01010009)=0x00000002`]) },
+    });
+    expect(judge(permissions, tree).problems).toEqual([
+      `aapt2 dump permissions: declares ${own}, which threat 195 doesn't allow.`,
+      `the manifest: ${own} (permission), which threat 195 doesn't allow.`,
+    ]);
+  });
+
+  it("fails on uses-permission-sdk-23, even for the allowed permission", () => {
+    for (const name of [INTERNET, ALLOWED]) {
+      const { permissions, tree } = build({ extra: { list: [`uses-permission-sdk-23: name='${name}'`], tree: element("uses-permission-sdk-23", name) } });
+      expect(judge(permissions, tree).problems).toEqual([
+        `aapt2 dump permissions: asks for ${name} with uses-permission-sdk-23, which threat 195 doesn't allow.`,
+        `the manifest: ${name} (uses-permission-sdk-23), which threat 195 doesn't allow.`,
+      ]);
+    }
+  });
+
+  it.each(["permission-group", "permission-tree", "uses-permission-sdk-m"])("fails on a %s element in the manifest", (kind) => {
+    const { permissions, tree } = build({ extra: { tree: element(kind, `${PKG}.something`) } });
+    expect(judge(permissions, tree).problems).toEqual([`the manifest: ${PKG}.something (${kind}), which threat 195 doesn't allow.`]);
+  });
+
+  it("fails on a permission element without an android:name", () => {
+    const { permissions, tree } = build({ extra: { tree: element("uses-permission", null, [`A: name="${AD_ID}" (Raw: "${AD_ID}")`]) } });
+    expect(judge(permissions, tree).problems).toEqual(["the manifest: a uses-permission element with no android:name, which threat 195 doesn't allow."]);
+  });
+
+  // The two dumps are read separately, so one that shows more than the other fails.
+  it("fails when only one of the dumps shows an extra permission", () => {
+    expect(judge(permissionsDump({ extra: [`uses-permission: name='${AD_ID}'`] }), manifestTree()).problems).toEqual([
+      `aapt2 dump permissions: asks for ${AD_ID}, which threat 195 doesn't allow.`,
+    ]);
+    expect(judge(permissionsDump(), manifestTree({ extra: element("uses-permission", AD_ID) })).problems).toEqual([
+      `the manifest: ${AD_ID} (uses-permission), which threat 195 doesn't allow.`,
+    ]);
+  });
+
+  it("fails on a line of aapt2 dump permissions that it doesn't know", () => {
+    const line = `uses-implied-permission: name='${INTERNET}' reason='made up'`;
+    expect(judge(permissionsDump({ extra: [line] }), manifestTree()).problems).toEqual([
+      `aapt2 dump permissions: a line this check doesn't know, so it can't be allowed: "${line}"`,
+    ]);
+  });
+
+  it("fails when the allowed permission is missing or there twice", () => {
+    expect(judge(permissionsDump({ declare: false }), manifestTree({ declare: false })).problems).toEqual([
+      `aapt2 dump permissions: declares ${ALLOWED} 0 times, not once.`,
+      `the manifest: declares ${ALLOWED} 0 times, not once.`,
+    ]);
+    const twice = build({ extra: { list: [`uses-permission: name='${ALLOWED}'`], tree: element("uses-permission", ALLOWED) } });
+    expect(judge(twice.permissions, twice.tree).problems).toEqual([
+      `aapt2 dump permissions: asks for ${ALLOWED} 2 times, not once.`,
+      `the manifest: asks for ${ALLOWED} 2 times, not once.`,
+    ]);
+  });
+
+  it("fails when aapt2 names no package, or a second one", () => {
+    expect(judge(permissionsDump().replace(/^package: .*\n/, ""), manifestTree()).problems).toEqual([
+      "aapt2 dump permissions names no package, so the allowed permission's name isn't known.",
+    ]);
+    expect(judge(`${permissionsDump()}package: com.example.other\n`, manifestTree()).problems).toEqual([
+      `aapt2 dump permissions: a line this check doesn't know, so it can't be allowed: "package: com.example.other"`,
+    ]);
+  });
+
+  it("quotes a name with a character a terminal would act on", () => {
+    const odd = `${PKG}.EVIL\u001b[2J`;
+    const { problems } = judge(permissionsDump({ extra: [`uses-permission: name='${odd}'`] }), manifestTree());
+    expect(problems).toEqual([`aapt2 dump permissions: asks for ${JSON.stringify(odd)}, which threat 195 doesn't allow.`]);
+  });
+});
+
+// Line 4 of USE-210: the script's list is threat 195's.
+describe("threat 195's row", () => {
+  const read = (file: string) => readFileSync(fileURLToPath(new URL(`../${file}`, import.meta.url)), "utf8");
+  const rows = read("docs/THREAT_MODEL.md")
+    .split("\n")
+    .filter((line) => line.startsWith("| 195 |"));
+
+  it("allows the same one permission, at the same protection level, and names this command", () => {
+    expect(rows).toHaveLength(1);
+    const [row] = rows;
+    // The whole clause, so a second permission added to it shows here.
+    expect(row.split("One permission is allowed").length).toBe(2);
+    expect(row).toContain(`One permission is allowed, and no other: \`${allowedPermission("<package>")}\`, where \`<package>\` is \`ANDROID_APP_PACKAGE\`.`);
+    expect([...row.matchAll(/`protectionLevel` signature \(value (\d+)\)/g)].map((match) => Number(match[1]))).toEqual([SIGNATURE]);
+    expect(row).toContain("`pnpm android:permissions`");
+  });
+
+  it("fails on each permission the row names as failing", () => {
+    const [sentence] = rows[0].split("Anything else fails, whatever adds it: ")[1].split(". ");
+    const named = [...sentence.matchAll(/`([^`]+)`/g)].map((match) => match[1]);
+    expect(named).toEqual(["android.permission.*", "INTERNET", "POST_NOTIFICATIONS", "com.google.android.gms.permission.AD_ID"]);
+    for (const name of named.map((word) => (word.endsWith(".*") ? word.replace("*", "MADE_UP") : word.includes(".") ? word : `android.permission.${word}`))) {
+      const { permissions, tree } = build({ extra: usesExtra(name) });
+      expect(judge(permissions, tree).problems).toEqual([
+        `aapt2 dump permissions: asks for ${name}, which threat 195 doesn't allow.`,
+        `the manifest: ${name} (uses-permission), which threat 195 doesn't allow.`,
+      ]);
+    }
+  });
+
+  it("is what the README's step 4 runs, on both builds, and prints what the step shows", () => {
+    const readme = read("README.md").split("\n");
+    expect(readme.filter((line) => line.startsWith("   pnpm android:permissions "))).toEqual([
+      "   pnpm android:permissions --aapt2 <path to aapt2> <project folder>/app-release-signed.apk",
+      "   pnpm android:permissions --aapt2 <path to aapt2> <project folder>/app-release-bundle.aab",
+    ]);
+    expect(JSON.parse(read("package.json")).scripts["android:permissions"]).toBe("node scripts/android-permissions.mjs");
+
+    const from = readme.findIndex((line) => line.startsWith("   A passing APK prints these lines"));
+    expect(from).toBeGreaterThan(0);
+    const shown = readme.slice(from + 2, readme.indexOf("   ```", from + 3) + 1);
+    expect(shown[0]).toBe("   ```");
+    const printed: string[] = [];
+    const apk = join(mkdtempSync(join(tmpdir(), "android-permissions-test-")), "app-release-signed.apk");
+    writeFileSync(apk, "made up");
+    const dumps = build();
+    main([apk], { log: (line) => printed.push(line), error: () => {}, run: (_, args) => ({ status: 0, stdout: args[1] === "permissions" ? dumps.permissions : dumps.tree, stderr: "" }) });
+    rmSync(join(apk, ".."), { recursive: true });
+    expect(shown.slice(1, -1).map((line) => line.slice(3).replaceAll("<your package>", PKG))).toEqual(printed);
+  });
+});
+
+// Line 3 of USE-210: it reads the build and changes nothing.
+describe("what it runs", () => {
+  it("imports nothing that could reach the network", () => {
+    const source = readFileSync(fileURLToPath(new URL("./android-permissions.mjs", import.meta.url)), "utf8");
+    expect([...source.matchAll(/^import .* from "([^"]+)";$/gm)].map((match) => match[1])).toEqual(["node:child_process", "node:fs", "node:os", "node:path", "node:url"]);
+    expect(source).not.toMatch(/\bfetch\(|process\.env/);
+  });
+
+  function record(dumps: { permissions: string; tree: string }) {
+    const calls: { command: string; args: string[] }[] = [];
+    const run = (command: string, args: string[]) => {
+      calls.push({ command, args });
+      if (!command.endsWith("aapt2")) return { status: 0, stdout: "", stderr: "" };
+      return { status: 0, stdout: args[1] === "permissions" ? dumps.permissions : dumps.tree, stderr: "" };
+    };
+    return { calls, run };
+  }
+
+  let folder: string;
+  beforeEach(() => {
+    folder = mkdtempSync(join(tmpdir(), "android-permissions-test-"));
+  });
+  afterEach(() => {
+    rmSync(folder, { recursive: true, force: true });
+  });
+
+  it("runs only aapt2's two dumps on an APK, on that file", () => {
+    const apk = join(folder, "app-release-signed.apk");
+    writeFileSync(apk, "made-up apk");
+    const { calls, run } = record(build());
+    expect(main([apk], { log: () => {}, error: () => {}, run })).toBe(0);
+    expect(calls).toEqual([
+      { command: "aapt2", args: ["dump", "permissions", apk] },
+      { command: "aapt2", args: ["dump", "xmltree", "--file", "AndroidManifest.xml", apk] },
+    ]);
+  });
+
+  it("on an AAB, unzips its two manifest files into a new folder, zips them there and runs aapt2 on that, then removes the folder", () => {
+    const aab = join(folder, "app-release-bundle.aab");
+    writeFileSync(aab, "made-up aab");
+    const { calls, run } = record(build({ format: "proto" }));
+    expect(main([aab], { log: () => {}, error: () => {}, run })).toBe(0);
+    expect(calls.map(({ command }) => command)).toEqual(["unzip", "zip", "aapt2", "aapt2"]);
+    const made = calls[0].args.at(-1) as string;
+    expect(calls[0].args).toEqual(["-q", "-n", "-j", aab, ...BUNDLE_ENTRIES, "-d", made]);
+    expect(calls[1].args).toEqual(["-q", "-j", "-X", join(made, "proto.apk"), join(made, "AndroidManifest.xml"), join(made, "resources.pb")]);
+    expect(calls[2].args).toEqual(["dump", "permissions", join(made, "proto.apk")]);
+    expect(calls[3].args).toEqual(["dump", "xmltree", "--file", "AndroidManifest.xml", join(made, "proto.apk")]);
+    expect(made.startsWith(join(tmpdir(), "android-permissions-"))).toBe(true);
+    expect(existsSync(made)).toBe(false);
+  });
+
+  it("uses the aapt2 it is given", () => {
+    const apk = join(folder, "a.apk");
+    writeFileSync(apk, "made-up apk");
+    const { calls, run } = record(build());
+    expect(main(["--aapt2", "/made/up/build-tools/36.1.0/aapt2", apk], { log: () => {}, error: () => {}, run })).toBe(0);
+    expect(calls.map(({ command }) => command)).toEqual(["/made/up/build-tools/36.1.0/aapt2", "/made/up/build-tools/36.1.0/aapt2"]);
+  });
+
+  it.each([
+    ["no build", []],
+    ["two builds", ["a.apk", "b.apk"]],
+    ["a file that isn't an APK or AAB", ["app.zip"]],
+    ["a build that isn't there", ["missing.apk"]],
+    ["--aapt2 with no path", ["--aapt2"]],
+  ])("checks nothing and exits 2 for %s", (_, argv) => {
+    const errors: string[] = [];
+    const { calls, run } = record(build());
+    for (const name of ["a.apk", "b.apk", "app.zip"]) writeFileSync(join(folder, name), "made up");
+    const args = argv.map((arg) => (arg.startsWith("--") ? arg : join(folder, arg)));
+    expect(main(args, { log: () => {}, error: (line) => errors.push(line), run })).toBe(2);
+    expect(calls).toEqual([]);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatch(/^Not checked: .*Usage: pnpm android:permissions/);
+  });
+
+  it("exits 2 when aapt2 fails, and still removes the AAB's folder", () => {
+    const aab = join(folder, "b.aab");
+    writeFileSync(aab, "made up");
+    const errors: string[] = [];
+    let made = "";
+    const run = (command: string, args: string[]) => {
+      if (command === "unzip") made = args.at(-1) as string;
+      return command === "aapt2" ? { status: 1, stdout: "", stderr: "W/ziparchive: made-up failure" } : { status: 0, stdout: "", stderr: "" };
+    };
+    expect(main([aab], { log: () => {}, error: (line) => errors.push(line), run })).toBe(2);
+    expect(errors).toEqual(["Not checked: aapt2 dump permissions failed (exit 1: W/ziparchive: made-up failure)."]);
+    expect(made).not.toBe("");
+    expect(existsSync(made)).toBe(false);
+  });
+});
+
+// The command itself, with a stand-in aapt2 first on PATH and the real unzip
+// and zip, as the owner runs it. The stand-in prints the dumps it is given and
+// keeps a copy of each file it is asked to read.
+describe("pnpm android:permissions", () => {
+  const SCRIPT = fileURLToPath(new URL("./android-permissions.mjs", import.meta.url));
+  const STAND_IN = `#!/usr/bin/env node
+const { appendFileSync, copyFileSync, readFileSync } = require("node:fs");
+const { join } = require("node:path");
+const dir = process.env.STAND_IN_DIR;
+const args = process.argv.slice(2);
+const calls = readFileSync(join(dir, "calls.jsonl"), "utf8").split("\\n").filter(Boolean).length;
+copyFileSync(args.at(-1), join(dir, "seen-" + calls));
+appendFileSync(join(dir, "calls.jsonl"), JSON.stringify(args) + "\\n");
+process.stdout.write(readFileSync(join(dir, args[1] === "permissions" ? "permissions.txt" : "tree.txt"), "utf8"));
+`;
+
+  let folder: string;
+  let tools: string;
+  beforeEach(() => {
+    folder = mkdtempSync(join(tmpdir(), "android-permissions-test-"));
+    tools = join(folder, "tools");
+    mkdirSync(tools);
+    writeFileSync(join(tools, "aapt2"), STAND_IN);
+    chmodSync(join(tools, "aapt2"), 0o755);
+    writeFileSync(join(tools, "calls.jsonl"), "");
+  });
+  afterEach(() => {
+    rmSync(folder, { recursive: true, force: true });
+  });
+
+  function runCommand(file: string, dumps: { permissions: string; tree: string }) {
+    writeFileSync(join(tools, "permissions.txt"), dumps.permissions);
+    writeFileSync(join(tools, "tree.txt"), dumps.tree);
+    const before = createHash("sha256").update(readFileSync(file)).digest("hex");
+    const ran = spawnSync(process.execPath, [SCRIPT, file], {
+      encoding: "utf8",
+      cwd: folder,
+      env: { PATH: `${tools}:${process.env.PATH ?? ""}`, HOME: folder, NODE_ENV: "test", STAND_IN_DIR: tools },
+    });
+    expect(createHash("sha256").update(readFileSync(file)).digest("hex")).toBe(before);
+    const calls = readFileSync(join(tools, "calls.jsonl"), "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as string[]);
+    return { status: ran.status, out: ran.stdout, err: ran.stderr, calls };
+  }
+
+  it("passes an APK that meets threat 195, listing its permissions, and reads it twice unchanged", () => {
+    const apk = join(folder, "app-release-signed.apk");
+    writeFileSync(apk, "made-up apk bytes");
+    const { status, out, err, calls } = runCommand(apk, build());
+    expect(err).toBe("");
+    expect(out.split("\n")).toEqual([
+      "Checked app-release-signed.apk (APK) against threat 195 with aapt2.",
+      `Package: ${PKG}`,
+      `Declares: ${ALLOWED}`,
+      `Asks for: ${ALLOWED}`,
+      `Passed: only ${ALLOWED}, declared with protectionLevel signature (0x00000002) and asked for once.`,
+      "",
+    ]);
+    expect(status).toBe(0);
+    expect(calls).toEqual([
+      ["dump", "permissions", apk],
+      ["dump", "xmltree", "--file", "AndroidManifest.xml", apk],
+    ]);
+    for (const seen of ["seen-0", "seen-1"]) expect(readFileSync(join(tools, seen), "utf8")).toBe("made-up apk bytes");
+  });
+
+  it("fails an APK that asks for the advertising ID, naming it", () => {
+    const apk = join(folder, "app-release-signed.apk");
+    writeFileSync(apk, "made-up apk bytes");
+    const { status, out } = runCommand(apk, build({ extra: usesExtra(AD_ID) }));
+    expect(status).toBe(1);
+    expect(out).toContain(`Asks for: ${ALLOWED}, ${AD_ID}\n`);
+    expect(out).toContain("Failed: this build doesn't meet threat 195.");
+    expect(out).toContain(`- aapt2 dump permissions: asks for ${AD_ID}, which threat 195 doesn't allow.\n`);
+    expect(out).toContain(`- the manifest: ${AD_ID} (uses-permission), which threat 195 doesn't allow.\n`);
+  });
+
+  /** A made-up AAB: the two files the check needs, among others it doesn't read. */
+  function makeBundle(entries: Record<string, string>) {
+    const tree = join(folder, "bundle");
+    for (const [name, text] of Object.entries(entries)) {
+      mkdirSync(join(tree, name, ".."), { recursive: true });
+      writeFileSync(join(tree, name), text);
+    }
+    const aab = join(folder, "app-release-bundle.aab");
+    execFileSync("zip", ["-q", "-r", aab, "."], { cwd: tree });
+    return aab;
+  }
+
+  it("passes an AAB that meets threat 195, read as a proto APK of its manifest and resources only", () => {
+    const aab = makeBundle({
+      "BundleConfig.pb": "made-up config",
+      "base/manifest/AndroidManifest.xml": "made-up proto manifest",
+      "base/resources.pb": "made-up resource table",
+      "base/dex/classes.dex": "made-up code",
+    });
+    const { status, out, calls } = runCommand(aab, build({ format: "proto" }));
+    expect(out).toContain("Checked app-release-bundle.aab (AAB) against threat 195 with aapt2.\n");
+    expect(status).toBe(0);
+    expect(calls.map((args) => args.slice(0, -1))).toEqual([
+      ["dump", "permissions"],
+      ["dump", "xmltree", "--file", "AndroidManifest.xml"],
+    ]);
+    const made = calls[0].at(-1) as string;
+    expect(made).toMatch(/\/proto\.apk$/);
+    expect(calls[1].at(-1)).toBe(made);
+    // The folder it was made in is gone.
+    expect(existsSync(made)).toBe(false);
+    const seen = join(tools, "seen-0");
+    expect(execFileSync("unzip", ["-Z1", seen], { encoding: "utf8" }).split("\n").filter(Boolean).sort()).toEqual(["AndroidManifest.xml", "resources.pb"]);
+    expect(execFileSync("unzip", ["-p", seen, "AndroidManifest.xml"], { encoding: "utf8" })).toBe("made-up proto manifest");
+    expect(execFileSync("unzip", ["-p", seen, "resources.pb"], { encoding: "utf8" })).toBe("made-up resource table");
+  });
+
+  it("fails an AAB whose permission is at another protection level", () => {
+    const aab = makeBundle({ "base/manifest/AndroidManifest.xml": "made up", "base/resources.pb": "made up" });
+    const { status, out } = runCommand(aab, build({ format: "proto", level: "0x00000000" }));
+    expect(status).toBe(1);
+    expect(out).toContain(`- the manifest: declares ${ALLOWED} with protectionLevel 0x00000000, not signature (0x00000002).\n`);
+  });
+
+  it("checks nothing in a bundle without the manifest, and exits 2", () => {
+    const aab = makeBundle({ "base/resources.pb": "made up" });
+    const { status, out, err, calls } = runCommand(aab, build());
+    expect(status).toBe(2);
+    expect(out).toBe("");
+    expect(err).toMatch(/^Not checked: Reading base\/manifest\/AndroidManifest\.xml and base\/resources\.pb from the AAB failed \(exit 11/);
+    expect(calls).toEqual([]);
+  });
+});

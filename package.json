@@ -25,6 +25,7 @@
     "check:live": "node scripts/check-live.mjs",
     "backup:restore": "node scripts/backup-restore.mjs",
     "backup:drill": "node scripts/backup-drill.mjs",
+    "android:permissions": "node scripts/android-permissions.mjs",
     "hosted:auth": "node scripts/hosted-auth.mjs",
     "check": "pnpm lint && pnpm typecheck && pnpm test"
   },
