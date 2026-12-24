@@ -19,6 +19,20 @@ const KEY = ["CONTENT", "KEY"].join("_");
 const NEXT = `${KEY}_NEXT`;
 const SCRIPT = path.join(import.meta.dirname, "check-live.mjs");
 const CRON = "a-made-up-cron-secret-0123456789";
+// Every secret check:live takes.
+const SECRETS = [
+  "SUPABASE_SECRET_KEY",
+  "CRON_SECRET",
+  "AI_DESCRIBE_API_KEY",
+  "AI_EMBED_API_KEY",
+  KEY,
+  NEXT,
+  "BACKUP_DATABASE_URL",
+  "BACKUP_B2_KEY_ID",
+  "BACKUP_B2_KEY",
+  "BACKUP_B2_BUCKET",
+  "BACKUP_HEALTHCHECK_URL",
+];
 
 let folder: string;
 let built: { key: string; check: string };
@@ -31,6 +45,9 @@ beforeEach(() => {
 });
 
 afterEach(() => rmSync(folder, { recursive: true, force: true }));
+
+/** What the made-up build holds for a secret: the made-up key for the two content keys. */
+const held = (name: string) => (name === KEY || name === NEXT ? built.key : `made-up-${name.toLowerCase()}-0123456789`);
 
 /** The script's run over the made-up build, with only PATH, NODE_ENV and these settings set. */
 function checkLive(settings: Record<string, string>) {
@@ -202,7 +219,6 @@ describe("pnpm check:live --local", () => {
       ["one character too long", () => `${built.key}A`],
       ["with an id of k01", () => built.key.replace(/^k0\./, "k01.")],
       ["with no id", () => built.key.replace(/^k0\./, "")],
-      ["in quotes", () => `"${built.key}"`],
     ])("is refused %s", (_name, value) => {
       for (const given of [value(), `${KEY}=${value()}`]) {
         const run = checkLive({ [KEY]: given });
@@ -224,22 +240,6 @@ describe("pnpm check:live --local", () => {
   // USE-263: `export NAME=value`, as a shell file writes it, was searched for
   // whole for every secret, never found, and the run passed.
   describe("a line with export in front", () => {
-    const SECRETS = [
-      "SUPABASE_SECRET_KEY",
-      "CRON_SECRET",
-      "AI_DESCRIBE_API_KEY",
-      "AI_EMBED_API_KEY",
-      KEY,
-      NEXT,
-      "BACKUP_DATABASE_URL",
-      "BACKUP_B2_KEY_ID",
-      "BACKUP_B2_KEY",
-      "BACKUP_B2_BUCKET",
-      "BACKUP_HEALTHCHECK_URL",
-    ];
-    /** What the made-up build holds for a secret: the made-up key for the two content keys. */
-    const held = (name: string) => (name === KEY || name === NEXT ? built.key : `made-up-${name.toLowerCase()}-0123456789`);
-
     it.each(SECRETS)("is refused for %s, with a space or a tab after export, and the run fails on a build that holds it", (name) => {
       writeFileSync(path.join(folder, ".next", "static", "y.js"), `self.held = "${held(name)}";\n`);
       for (const given of [`export ${name}=${held(name)}`, `export\t${name}=${held(name)}`, `export ${name}="${held(name)}"`]) {
@@ -256,6 +256,60 @@ describe("pnpm check:live --local", () => {
     it("is refused for the next key given as its key file's line with export in front", () => {
       const run = checkLive({ [NEXT]: `export ${KEY}=${built.key}` });
       expect(run.out).toContain(`  ${NEXT}: NOT CHECKED (a line with export in front)`);
+      expect(run.status).toBe(1);
+    });
+  });
+
+  // USE-263, line 2's note of 19:12: a value in quotes, as env files write it,
+  // was searched for with its quotes, never found, and the run passed.
+  describe("a value in quotes", () => {
+    const quoted = (name: string, value: string) => [
+      `"${value}"`,
+      `'${value}'`,
+      `${name}="${value}"`,
+      `${name}='${value}'`,
+    ];
+
+    it.each(SECRETS)("is refused for %s, alone or as its line, in double or single quotes, and the run fails on a build that holds it", (name) => {
+      // Held without quotes around it, so a search with them finds nothing.
+      writeFileSync(path.join(folder, ".next", "static", "x.js"), `self.held = \`${held(name)}\`;\n`);
+      for (const given of quoted(name, held(name))) {
+        const run = checkLive({ [name]: given });
+        expect(run.out, given.slice(0, 12)).toContain(`  ${name}: NOT CHECKED (in quotes)`);
+        expect(run.printed).toContain(`${name} is in quotes, so it was not searched for.`);
+        expect(run.out).not.toMatch(new RegExp(`^  ${name}: (FOUND|not found)$`, "m"));
+        expect(run.out).not.toContain("Nothing secret was found.");
+        expect(run.status).toBe(1);
+        expect(run.printed).not.toContain(held(name).slice(3, 15));
+      }
+    });
+
+    it("is refused for the next key given as its key file's line in quotes", () => {
+      writeFileSync(path.join(folder, ".next", "static", "x.js"), `self.held = \`${built.key}\`;\n`);
+      for (const given of [`${KEY}="${built.key}"`, `${KEY}='${built.key}'`]) {
+        const run = checkLive({ [NEXT]: given });
+        expect(run.out).toContain(`  ${NEXT}: NOT CHECKED (in quotes)`);
+        expect(run.status).toBe(1);
+      }
+    });
+
+    it.each([
+      ["an opening quote only", (value: string) => `"${value}`],
+      ["a closing quote only", (value: string) => `${value}'`],
+      ["an opening quote only, as its line", (value: string) => `CRON_SECRET="${value}`],
+      ["a closing quote only, as its line", (value: string) => `CRON_SECRET=${value}'`],
+    ])("is refused with %s", (_name, form) => {
+      const run = checkLive({ CRON_SECRET: form(CRON) });
+      expect(run.out).toContain("  CRON_SECRET: NOT CHECKED (in quotes)");
+      expect(run.status).toBe(1);
+      expect(run.printed).not.toContain(CRON.slice(0, 12));
+    });
+
+    it("isn't asked of a quote inside a value", () => {
+      const inside = `made-up-it's-a-secret-0123456789`;
+      writeFileSync(path.join(folder, ".next", "static", "y.js"), `self.inside = \`${inside}\`;\n`);
+      const run = checkLive({ CRON_SECRET: inside });
+      expect(run.out).toContain("  CRON_SECRET: FOUND");
       expect(run.status).toBe(1);
     });
   });

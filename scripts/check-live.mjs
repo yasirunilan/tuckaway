@@ -33,6 +33,9 @@
 //       - another setting's line, such as the check value's (USE-160);
 //       - a line with `export ` in front, as a shell file writes it, for
 //         every secret (USE-263);
+//       - a value in single or double quotes, as env files often write it,
+//         given alone or as the setting's line (`NAME="…"`), for every secret
+//         (USE-263);
 //       - a content key, either one, that isn't in a key's form, `k<id>.` and
 //         43 characters, such as both of its stored lines joined by a space,
 //         a tab or a U+2028 or U+2029 separator (USE-263).
@@ -240,6 +243,13 @@ for (const name of SECRET_NAMES) {
   const value = settingValue(stored ?? name, raw);
   if (!value) {
     console.log(`  ${name}: not checked (not set in this shell)`);
+    continue;
+  }
+  // No secret starts or ends with a quote: a value that does was copied with
+  // the quotes an env file wrote around it, and would be searched for with them.
+  if (/^["']|["']$/.test(value)) {
+    console.log(`  ${name}: NOT CHECKED (in quotes)`);
+    problems.push(`${name} is in quotes, so it was not searched for. Give it its one line, ${name}=…, or the value alone, without the quotes.`);
     continue;
   }
   // Anything else given as a content key, such as both of its lines joined by
