@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { ALLOWED_SUFFIX, allowedPermission, BUNDLE_ENTRIES, judge, main, readManifestTree, readPermissionsDump, SIGNATURE } from "./android-permissions.mjs";
+import { ALLOWED_SUFFIX, allowedPermission, BUNDLE_ENTRIES, judge, main, otherManifests, PERMISSION_ELEMENTS, readManifestTree, readPermissionsDump, SIGNATURE } from "./android-permissions.mjs";
 
 // The owner's check of an Android build's permissions against threat 195
 // (USE-210). The Android tools aren't installed here: every dump below is
@@ -112,6 +112,12 @@ describe("reading the dumps", () => {
       ],
       unknown: [],
     });
+  });
+
+  it("finds the manifests of an AAB's modules other than base", () => {
+    const listing = ["BundleConfig.pb", "base/manifest/AndroidManifest.xml", "base/resources.pb", "base/root/AndroidManifest.xml", "feature/manifest/AndroidManifest.xml", "a/b/manifest/AndroidManifest.xml", ""].join("\n");
+    expect(otherManifests(listing)).toEqual(["feature/manifest/AndroidManifest.xml", "a/b/manifest/AndroidManifest.xml"]);
+    expect(otherManifests("base/manifest/AndroidManifest.xml\nbase/resources.pb\n")).toEqual([]);
   });
 
   it("reads each permission element of either tree, with its name and protection level, and nothing else", () => {
@@ -261,6 +267,11 @@ describe("threat 195's row", () => {
     expect(row).toContain("`pnpm android:permissions`");
   });
 
+  it("names every kind of permission element the script refuses", () => {
+    const [list] = rows[0].split("no other permission element (")[1].split(")");
+    expect([...list.matchAll(/`([^`]+)`/g)].map((match) => match[1]).sort()).toEqual([...PERMISSION_ELEMENTS].sort());
+  });
+
   it("fails on each permission the row names as failing", () => {
     const [sentence] = rows[0].split("Anything else fails, whatever adds it: ")[1].split(". ");
     const named = [...sentence.matchAll(/`([^`]+)`/g)].map((match) => match[1]);
@@ -304,10 +315,13 @@ describe("what it runs", () => {
     expect(source).not.toMatch(/\bfetch\(|process\.env/);
   });
 
-  function record(dumps: { permissions: string; tree: string }) {
+  const LISTING = ["BundleConfig.pb", ...BUNDLE_ENTRIES, "base/dex/classes.dex", ""].join("\n");
+
+  function record(dumps: { permissions: string; tree: string }, listing = LISTING) {
     const calls: { command: string; args: string[] }[] = [];
     const run = (command: string, args: string[]) => {
       calls.push({ command, args });
+      if (command === "unzip" && args[0] === "-Z1") return { status: 0, stdout: listing, stderr: "" };
       if (!command.endsWith("aapt2")) return { status: 0, stdout: "", stderr: "" };
       return { status: 0, stdout: args[1] === "permissions" ? dumps.permissions : dumps.tree, stderr: "" };
     };
@@ -333,19 +347,32 @@ describe("what it runs", () => {
     ]);
   });
 
-  it("on an AAB, unzips its two manifest files into a new folder, zips them there and runs aapt2 on that, then removes the folder", () => {
+  it("on an AAB, lists its files, unzips its two manifest files into a new folder, zips them there and runs aapt2 on that, then removes the folder", () => {
     const aab = join(folder, "app-release-bundle.aab");
     writeFileSync(aab, "made-up aab");
     const { calls, run } = record(build({ format: "proto" }));
     expect(main([aab], { log: () => {}, error: () => {}, run })).toBe(0);
-    expect(calls.map(({ command }) => command)).toEqual(["unzip", "zip", "aapt2", "aapt2"]);
-    const made = calls[0].args.at(-1) as string;
-    expect(calls[0].args).toEqual(["-q", "-n", "-j", aab, ...BUNDLE_ENTRIES, "-d", made]);
-    expect(calls[1].args).toEqual(["-q", "-j", "-X", join(made, "proto.apk"), join(made, "AndroidManifest.xml"), join(made, "resources.pb")]);
-    expect(calls[2].args).toEqual(["dump", "permissions", join(made, "proto.apk")]);
-    expect(calls[3].args).toEqual(["dump", "xmltree", "--file", "AndroidManifest.xml", join(made, "proto.apk")]);
+    expect(calls.map(({ command }) => command)).toEqual(["unzip", "unzip", "zip", "aapt2", "aapt2"]);
+    expect(calls[0].args).toEqual(["-Z1", aab]);
+    const made = calls[1].args.at(-1) as string;
+    expect(calls[1].args).toEqual(["-q", "-n", "-j", aab, ...BUNDLE_ENTRIES, "-d", made]);
+    expect(calls[2].args).toEqual(["-q", "-j", "-X", join(made, "proto.apk"), join(made, "AndroidManifest.xml"), join(made, "resources.pb")]);
+    expect(calls[3].args).toEqual(["dump", "permissions", join(made, "proto.apk")]);
+    expect(calls[4].args).toEqual(["dump", "xmltree", "--file", "AndroidManifest.xml", join(made, "proto.apk")]);
     expect(made.startsWith(join(tmpdir(), "android-permissions-"))).toBe(true);
     expect(existsSync(made)).toBe(false);
+  });
+
+  it("fails an AAB with another module's manifest, naming it, even when base's passes", () => {
+    const aab = join(folder, "app-release-bundle.aab");
+    writeFileSync(aab, "made-up aab");
+    const printed: string[] = [];
+    const { run } = record(build({ format: "proto" }), `${LISTING}feature/manifest/AndroidManifest.xml\n`);
+    expect(main([aab], { log: (line) => printed.push(line), error: () => {}, run })).toBe(1);
+    expect(printed.slice(-2)).toEqual([
+      "Failed: this build doesn't meet threat 195. Don't install or upload it until the change is reviewed and threat 195's row is changed.",
+      "- the AAB: feature/manifest/AndroidManifest.xml is another module's manifest, which this check doesn't read, so the build can't pass.",
+    ]);
   });
 
   it("uses the aapt2 it is given", () => {
@@ -507,6 +534,17 @@ process.stdout.write(readFileSync(join(dir, args[1] === "permissions" ? "permiss
     const { status, out } = runCommand(aab, build({ format: "proto", level: "0x00000000" }));
     expect(status).toBe(1);
     expect(out).toContain(`- the manifest: declares ${ALLOWED} with protectionLevel 0x00000000, not signature (0x00000002).\n`);
+  });
+
+  it("fails an AAB with a second module's manifest", () => {
+    const aab = makeBundle({
+      "base/manifest/AndroidManifest.xml": "made up",
+      "base/resources.pb": "made up",
+      "feature/manifest/AndroidManifest.xml": "made up",
+    });
+    const { status, out } = runCommand(aab, build({ format: "proto" }));
+    expect(status).toBe(1);
+    expect(out).toContain("- the AAB: feature/manifest/AndroidManifest.xml is another module's manifest, which this check doesn't read, so the build can't pass.\n");
   });
 
   it("checks nothing in a bundle without the manifest, and exits 2", () => {

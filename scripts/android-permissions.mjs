@@ -8,7 +8,8 @@
 // `dump permissions` and `dump xmltree --file AndroidManifest.xml`. An AAB
 // is read as a proto APK first: its `base/manifest/AndroidManifest.xml` and
 // `base/resources.pb`, unzipped into a new temporary folder and zipped
-// together there, which is removed afterwards. It prints the permissions the
+// together there, which is removed afterwards. Only base's manifest is read,
+// so an AAB with another module's manifest fails. It prints the permissions the
 // build declares and asks for, then passes only when both dumps show exactly
 // the one permission the row allows: `<package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`,
 // declared once with `protectionLevel` signature (2) and used once, and no
@@ -41,7 +42,7 @@ const ANDROID = "http://schemas.android.com/apk/res/android";
 /** A Java package name, as Android requires for an app's. */
 const PACKAGE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/;
 /** The manifest's permission elements: those threat 195 allows, and every other kind it doesn't. */
-const PERMISSION_ELEMENTS = new Set(["permission", "permission-group", "permission-tree", "uses-permission", "uses-permission-sdk-23", "uses-permission-sdk-m"]);
+export const PERMISSION_ELEMENTS = new Set(["permission", "permission-group", "permission-tree", "uses-permission", "uses-permission-sdk-23", "uses-permission-sdk-m"]);
 
 /**
  * @typedef {{ status: number | null, stdout: string, stderr: string, error?: Error }} Ran
@@ -53,7 +54,7 @@ const PERMISSION_ELEMENTS = new Set(["permission", "permission-group", "permissi
 export const allowedPermission = (pkg) => `${pkg}.${ALLOWED_SUFFIX}`;
 
 /** A name as printed: as it is when it is a plain name, quoted otherwise, so no control character reaches the terminal. */
-const shown = (/** @type {string} */ name) => (/^[\w.$:-]+$/.test(name) ? name : JSON.stringify(name));
+const shown = (/** @type {string} */ name) => (/^[\w.$:/-]+$/.test(name) ? name : JSON.stringify(name));
 
 /**
  * What `aapt2 dump permissions` lists.
@@ -110,6 +111,19 @@ export function readManifestTree(text) {
     } else if (!attribute) current = null;
   }
   return elements;
+}
+
+/**
+ * The manifests of an AAB's modules other than base, from `unzip -Z1`'s list
+ * of its files. Only base's is read, so any other fails rather than going
+ * unchecked.
+ * @param {string} listing
+ */
+export function otherManifests(listing) {
+  return listing
+    .split("\n")
+    .map((line) => line.trimEnd())
+    .filter((name) => /(^|\/)manifest\/AndroidManifest\.xml$/.test(name) && name !== BUNDLE_ENTRIES[0]);
 }
 
 /**
@@ -222,7 +236,11 @@ export function main(argv = process.argv.slice(2), { log = console.log, error = 
     if (!isFile) throw new CannotCheck(`There is no file at the path given. ${USAGE}`);
 
     let target = build;
+    /** @type {string[]} */
+    let bundleProblems = [];
     if (kind === "AAB") {
+      const listing = mustRun(run, "unzip", ["-Z1", build], "Listing the AAB's files");
+      bundleProblems = otherManifests(listing).map((name) => `the AAB: ${shown(name)} is another module's manifest, which this check doesn't read, so the build can't pass.`);
       folder = mkdtempSync(join(tmpdir(), "android-permissions-"));
       mustRun(run, "unzip", ["-q", "-n", "-j", build, ...BUNDLE_ENTRIES, "-d", folder], `Reading ${BUNDLE_ENTRIES.join(" and ")} from the AAB`);
       target = join(folder, "proto.apk");
@@ -231,7 +249,9 @@ export function main(argv = process.argv.slice(2), { log = console.log, error = 
     const permissions = mustRun(run, aapt2, ["dump", "permissions", target], "aapt2 dump permissions");
     const tree = mustRun(run, aapt2, ["dump", "xmltree", "--file", "AndroidManifest.xml", target], "aapt2 dump xmltree");
 
-    const { pkg, declared, used, problems } = judge(permissions, tree);
+    const judged = judge(permissions, tree);
+    const { pkg, declared, used } = judged;
+    const problems = [...judged.problems, ...bundleProblems];
     log(`Checked ${shown(basename(build))} (${kind}) against threat 195 with aapt2.`);
     log(`Package: ${pkg === null ? "none named" : pkg}`);
     log(`Declares: ${declared.length === 0 ? "nothing" : declared.map(shown).join(", ")}`);
