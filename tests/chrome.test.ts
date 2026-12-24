@@ -1,13 +1,27 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { platformOf } from "@/lib/share/install";
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
-import { afterLoad, ANDROID_USER_AGENT, APP_WINDOW, chromeArguments, chromeEnvironment, findChrome, hostAllowed, NO_CHROME, reaperCommand, usualPlaces } from "./built/chrome";
+import {
+  afterLoad,
+  ANDROID_USER_AGENT,
+  APP_WINDOW,
+  chromeArguments,
+  chromeEnvironment,
+  findChrome,
+  hostAllowed,
+  launchChrome,
+  NO_CHROME,
+  PROFILE_PREFERENCES,
+  reaperCommand,
+  usualPlaces,
+  writeProfilePreferences,
+} from "./built/chrome";
 
 // Which Chrome the page check runs, and how (USE-167). It never runs one
 // with the person's own profile or with a debugging port, and it fails rather
@@ -110,13 +124,62 @@ describe("Chrome's arguments", () => {
     ["a name under .google", "dns.google"],
     ["Google's fonts", "fonts.gstatic.com"],
     ["Google's APIs", "www.googleapis.com"],
+    // QA's list (USE-186 round 1): Google runs these too.
+    ["Google's videos", "r1.googlevideo.com"],
+    ["Google's own sites", "made-up.withgoogle.com"],
+    ["Google's short links", "goo.gl"],
+    ["Google's databases", "made-up.firebaseio.com"],
+    ["Google's hosted apps", "made-up.appspot.com"],
   ])("refuse a host given as %s, before anything starts", (_name, host) => {
     expect(() => chromeArguments("/tmp/tuckaway-chrome-abc123", ["app.example", host])).toThrow("Chrome may be let reach only plain host names that aren't Google's.");
     expect(hostAllowed(host)).toBe(false);
   });
 
-  it.each(["app.example", "challenges.cloudflare.com", "abcdefghijklmnop.supabase.co", "127.0.0.1", "localhost", "googlefans.example"])("let a plain host name through: %s", (host) => {
+  it.each(["app.example", "challenges.cloudflare.com", "abcdefghijklmnop.supabase.co", "127.0.0.1", "localhost", "googlefans.example", "notgoo.gl.example"])("let a plain host name through: %s", (host) => {
     expect(hostAllowed(host)).toBe(true);
+  });
+});
+
+describe("the new profile", () => {
+  let folder = "";
+  afterEach(() => {
+    if (folder) rmSync(folder, { recursive: true, force: true });
+  });
+
+  // QA's finding (USE-186 round 1): when a load failed to resolve, Chrome's
+  // error page looked google.com up and asked Google's public DNS directly,
+  // outside the host rules. The preference that allows it is off.
+  it("has the error page's own lookups off, in the preferences Chrome reads as it starts", () => {
+    folder = mkdtempSync(path.join(tmpdir(), "tuckaway-profile-test-"));
+    writeProfilePreferences(folder);
+    expect(JSON.parse(readFileSync(path.join(folder, "Default", "Preferences"), "utf8"))).toEqual({ alternate_error_pages: { enabled: false } });
+    expect(PROFILE_PREFERENCES).toEqual({ alternate_error_pages: { enabled: false } });
+  });
+
+  // QA's mutation (round 1): without its own check, launchChrome made the
+  // profile folder before the hosts were refused, and left it behind.
+  it("is never made, nor Chrome started, when a host can't be let through", async () => {
+    folder = mkdtempSync(path.join(tmpdir(), "tuckaway-launch-test-"));
+    const ran = path.join(folder, "ran");
+    const program = path.join(folder, "made-up-chrome");
+    writeFileSync(program, `#!/bin/sh
+echo ran > '${ran}'
+`, { mode: 0o755 });
+    const temp = path.join(folder, "temp");
+    mkdirSync(temp);
+    const saved = { CHROME_PATH: process.env.CHROME_PATH, TMPDIR: process.env.TMPDIR };
+    process.env.CHROME_PATH = program;
+    process.env.TMPDIR = temp;
+    try {
+      await expect(launchChrome({ hosts: ["app.example", "www.google.com"] })).rejects.toThrow("Chrome may be let reach only plain host names that aren't Google's.");
+    } finally {
+      for (const [name, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    }
+    expect(readdirSync(temp)).toEqual([]);
+    expect(existsSync(ran)).toBe(false);
   });
 });
 

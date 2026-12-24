@@ -17,12 +17,17 @@ import { findChrome } from "./chrome";
 // plants a picture from another site and a script with no nonce in the
 // sign-in page, under the page's own policy; for a page that doesn't load,
 // it closes the connection of Chrome's request for it, or answers with
-// something that isn't HTTP. A made-up program stands in for a Chrome that
-// won't start. Chrome is started through ./chrome-relay.mjs, which notes the
-// method of each command check:live sends it: each run must ask for one tab
-// and one load of the page, whatever the page does (USE-186 line 4). The run
-// gets its own temporary folder, where Chrome's profile goes, and nothing of
-// it must be left there. Needs `pnpm build`, the local stack, and Google
+// something that isn't HTTP. For a load that isn't the page's, it sends
+// Chrome's load on to another site on this computer, or to a host that
+// doesn't resolve, or answers it with a server error; for a page whose script
+// throws, it plants one that breaks the page's timer. A made-up program
+// stands in for a Chrome that won't start. Chrome is started through
+// ./chrome-relay.mjs, which notes the method of each command check:live sends
+// it: each run must ask for one tab and one load of the page, whatever the
+// page does (USE-186 line 4). Chrome also writes its net log, which must show
+// nothing sent off this computer, and no lookup of its own. The run gets its
+// own temporary folder, where Chrome's profile goes, and nothing of it must be
+// left there. Needs `pnpm build`, the local stack, and Google
 // Chrome or Chromium (README, "Checks").
 
 const APP = inject("builtApp");
@@ -32,9 +37,11 @@ const COMMAND = (JSON.parse(readFileSync(path.join(process.cwd(), "package.json"
 const SECRET_QUERY = "token=made-up-never-shown";
 const PAGE_WORDS = "made-up page words never shown";
 const PLANTED = `<img src="https://blocked.example/planted.png?${SECRET_QUERY}" alt=""><script>window.__planted = true</script><p hidden>${PAGE_WORDS}</p>`;
+// A script with the page's own nonce that makes the page's timer throw, with words and a terminal control that must never be printed.
+const THROWING = (nonce: string) => `<script nonce="${nonce}">window.setTimeout = () => { throw new Error("${PAGE_WORDS} \\u001b[2K no violation"); };</script>`;
 const RUN_MS = 90_000;
 
-type Mode = "pass" | "plant" | "drop" | "garble";
+type Mode = "pass" | "plant" | "drop" | "garble" | "elsewhere" | "unresolved" | "error" | "throw";
 
 let mode: Mode = "pass";
 let pageLoads = 0;
@@ -45,6 +52,7 @@ let temp: string;
 let relayFolder: string;
 let relay: string;
 let commandsNoted: string;
+let netLog: string;
 
 /** What a request asks for, passed on to the built app as it came, less what describes this hop. */
 function passedOn(request: IncomingMessage): Headers {
@@ -70,6 +78,13 @@ beforeAll(async () => {
       request.socket.end("not an answer\r\n\r\n");
       return;
     }
+    // Chrome's load, sent on to the same page on another site of this computer's, or to a host that doesn't resolve.
+    const sentOn = mode === "elsewhere" && request.headers.host?.startsWith("127.0.0.1:") ? base.replace("127.0.0.1", "localhost") : mode === "unresolved" ? "http://unlisted.example" : null;
+    if (chromeLoad && sentOn) {
+      response.writeHead(302, { location: `${sentOn}/sign-in` });
+      response.end();
+      return;
+    }
     try {
       const reply = await fetch(`${APP}${request.url}`, { method: request.method, headers: passedOn(request), redirect: "manual" });
       const headers: Record<string, string> = {};
@@ -78,7 +93,9 @@ beforeAll(async () => {
       });
       let body = Buffer.from(await reply.arrayBuffer());
       if (signIn && mode === "plant") body = Buffer.from(body.toString("utf8").replace("</body>", `${PLANTED}</body>`));
-      response.writeHead(reply.status, headers);
+      const nonce = /'nonce-([^']+)'/.exec(headers["content-security-policy"] ?? "")?.[1];
+      if (chromeLoad && mode === "throw" && nonce) body = Buffer.from(body.toString("utf8").replace("</body>", `${THROWING(nonce)}</body>`));
+      response.writeHead(chromeLoad && mode === "error" ? 500 : reply.status, headers);
       response.end(body);
     } catch {
       response.writeHead(502);
@@ -93,9 +110,10 @@ beforeAll(async () => {
   relayFolder = mkdtempSync(path.join(tmpdir(), "tuckaway-chrome-relay-"));
   relay = path.join(relayFolder, "chrome");
   commandsNoted = path.join(relayFolder, "commands");
+  netLog = path.join(relayFolder, "net-log.json");
   const quoted = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
   const script = path.join(process.cwd(), "tests", "built", "chrome-relay.mjs");
-  writeFileSync(relay, `#!/bin/sh\nexec ${[process.execPath, script, findChrome(), commandsNoted].map(quoted).join(" ")} "$@"\n`);
+  writeFileSync(relay, `#!/bin/sh\nexec ${[process.execPath, script, findChrome(), commandsNoted, `--log-net-log=${netLog}`].map(quoted).join(" ")} "$@"\n`);
   chmodSync(relay, 0o755);
 });
 
@@ -113,6 +131,7 @@ function checkLive(chromePath = relay): Promise<{ status: number | null; out: st
   temp = mkdtempSync(path.join(tmpdir(), "tuckaway-check-live-policy-"));
   pageLoads = 0;
   rmSync(commandsNoted, { force: true });
+  rmSync(netLog, { force: true });
   // NODE_ENV only because the project's types require it; HOME for where Chrome is looked for.
   const env: NodeJS.ProcessEnv = { PATH: process.env.PATH ?? "", NODE_ENV: "test", HOME: process.env.HOME ?? "", TMPDIR: temp, ...(chromePath ? { CHROME_PATH: chromePath } : {}) };
   return new Promise((resolve, reject) => {
@@ -139,6 +158,42 @@ const profilesLeft = () => readdirSync(temp).filter((name) => name.startsWith("t
 /** The methods of the commands check:live sent Chrome, in order. */
 const commandsSent = () => (existsSync(commandsNoted) ? readFileSync(commandsNoted, "utf8").split("\n").filter(Boolean) : []);
 
+// This computer's own addresses, as the net log writes a socket's: 127.0.0.1:55321, [::1]:55321.
+const OWN_ADDRESS = /^(?:127\.\d+\.\d+\.\d+|\[::1\]):\d+$/;
+
+/**
+ * What Chrome's net log shows it sent off this computer: each address
+ * outside it that it connected to over TCP or sent bytes to over UDP, and
+ * each DNS query of its own, such as its error page's lookups (USE-186
+ * round 1). Chrome connects a UDP socket to an address of Google's to learn
+ * whether IPv6 reaches out at all, and sends nothing on it: that is not
+ * counted. A log cut short by a Chrome that was killed is read up to its
+ * last whole event.
+ */
+function sentOffComputer(): string[] {
+  expect(existsSync(netLog), "Chrome wrote no net log").toBe(true);
+  const raw = readFileSync(netLog, "utf8").trimEnd();
+  let log: { constants: { logEventTypes: Record<string, number> }; events: { type: number; source: { id: number }; params?: Record<string, unknown> }[] };
+  try {
+    log = JSON.parse(raw);
+  } catch {
+    log = JSON.parse(`${raw.slice(0, raw.lastIndexOf("},") + 1)}]}`);
+  }
+  const named = new Map(Object.entries(log.constants.logEventTypes).map(([name, id]) => [id, name]));
+  const udpTo = new Map<number, string>();
+  const sent = new Set<string>();
+  for (const event of log.events) {
+    const type = named.get(event.type) ?? "";
+    const address = typeof event.params?.address === "string" ? event.params.address : "";
+    if (type.startsWith("DNS_TRANSACTION")) sent.add("a DNS query of Chrome's own");
+    if (type === "TCP_CONNECT_ATTEMPT" && address && !OWN_ADDRESS.test(address)) sent.add(`a connection to ${address}`);
+    if (type === "UDP_CONNECT" && address) udpTo.set(event.source.id, address);
+    const to = udpTo.get(event.source.id);
+    if (type === "UDP_BYTES_SENT" && to && !OWN_ADDRESS.test(to)) sent.add(`bytes to ${to}`);
+  }
+  return [...sent];
+}
+
 /** One tab, one load of the page and no reload, as check:live asked of Chrome. */
 function expectOneLoadAsked() {
   const sent = commandsSent();
@@ -160,6 +215,7 @@ describe("pnpm check:live in Chrome, against the built app on this computer", { 
     expect(pageLoads).toBe(1);
     expectOneLoadAsked();
     expect(profilesLeft()).toEqual([]);
+    expect(sentOffComputer()).toEqual([]);
   });
 
   it("fails on a planted picture from another site and a script with no nonce, naming each by directive, origin and path only", async () => {
@@ -175,6 +231,7 @@ describe("pnpm check:live in Chrome, against the built app on this computer", { 
     expect(pageLoads).toBe(1);
     expectOneLoadAsked();
     expect(profilesLeft()).toEqual([]);
+    expect(sentOffComputer()).toEqual([]);
   });
 
   it("says the policy check wasn't run, and fails, when the page doesn't load in Chrome, with no retry", async () => {
@@ -187,6 +244,7 @@ describe("pnpm check:live in Chrome, against the built app on this computer", { 
     expect(pageLoads).toBe(1);
     expectOneLoadAsked();
     expect(profilesLeft()).toEqual([]);
+    expect(sentOffComputer()).toEqual([]);
   });
 
   it("says the policy check wasn't run, and fails, when the connection closes with no answer; Chrome's own network code sends that request once more", async () => {
@@ -201,6 +259,50 @@ describe("pnpm check:live in Chrome, against the built app on this computer", { 
     expect(pageLoads).toBeGreaterThanOrEqual(1);
     expect(pageLoads).toBeLessThanOrEqual(2);
     expect(profilesLeft()).toEqual([]);
+    expect(sentOffComputer()).toEqual([]);
+  });
+
+  // QA's findings (USE-186 round 1): a load sent on to another site, or
+  // answered with an error page, passed on its path alone; one sent on to a
+  // host that doesn't resolve made Chrome's error page look Google up.
+  it.each([
+    ["sent on to another site on this computer", "elsewhere", (): string => `was redirected, to ${base.replace("127.0.0.1", "localhost")}/sign-in.`, 2],
+    ["answered with a server error", "error", (): string => "was answered with HTTP 500, not 200.", 1],
+  ] as const)("says the policy check wasn't run, and fails, when Chrome's load is %s", async (_name, sent, said, loads) => {
+    mode = sent;
+    const run = await checkLive();
+    expect(chromeLines(run.out)).toEqual([`  NOT RUN: Chrome's load of ${base}/sign-in ${said()}`]);
+    expect(run.printed).toContain("The policy check in Chrome was not run, so it is not known whether the sign-in page keeps to its policy.");
+    expect(run.status).toBe(1);
+    expect(pageLoads).toBe(loads);
+    expectOneLoadAsked();
+    expect(profilesLeft()).toEqual([]);
+    expect(sentOffComputer()).toEqual([]);
+  });
+
+  it("says the policy check wasn't run, and fails, when Chrome's load is sent on to a host that doesn't resolve, and Chrome looks nothing up for its error page", async () => {
+    mode = "unresolved";
+    const run = await checkLive();
+    expect(chromeLines(run.out)).toEqual([`  NOT RUN: Chrome could not load ${base}/sign-in: net::ERR_NAME_NOT_RESOLVED`]);
+    expect(run.status).toBe(1);
+    expect(pageLoads).toBe(1);
+    expectOneLoadAsked();
+    expect(profilesLeft()).toEqual([]);
+    expect(sentOffComputer()).toEqual([]);
+  });
+
+  // QA's finding: what a page's script threw was printed as the reason, a terminal control among it.
+  it("says the policy check wasn't run, and fails, when the page's script throws while Chrome checks it, and prints nothing the page said", async () => {
+    mode = "throw";
+    const run = await checkLive();
+    expect(chromeLines(run.out)).toEqual(["  NOT RUN: The page threw an error while Chrome checked it. What the page said isn't shown."]);
+    expect(run.printed).not.toContain(PAGE_WORDS);
+    expect(run.printed).not.toContain("\u001b");
+    expect(run.status).toBe(1);
+    expect(pageLoads).toBe(1);
+    expectOneLoadAsked();
+    expect(profilesLeft()).toEqual([]);
+    expect(sentOffComputer()).toEqual([]);
   });
 
   it("says the policy check wasn't run, and fails, when Chrome won't start", async () => {

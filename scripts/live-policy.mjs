@@ -5,17 +5,21 @@
 // Every content security policy violation the page reports, or Chrome lists
 // under Issues, fails the check. Only the app's host and the hosts the page's
 // own policy lets it load from resolve in that Chrome, so it reaches nothing
-// else, and never a Google service.
+// else, and never a Google service: the error page's own lookups are off too
+// (PROFILE_PREFERENCES).
 //
 // A violation is named by its directive and the blocked address's origin and
 // path alone: never a query string, a cookie or the page's text. A Chrome
-// that can't be found or started, a page that doesn't load, and a Chrome that
-// doesn't refuse a string timer on the page (so its reports can't be relied
-// on, as in tests/built/page-policy.test.ts) are a check not run, and the
-// command fails on that too: it never passes a check it didn't run. One run is
-// one page load, with no retry.
+// that can't be found or started, a page that doesn't load, a load that isn't
+// answered by the address asked for with a 200 and no redirect, a tab that
+// ends on another page, and a Chrome that doesn't refuse a string timer on the
+// page (so its reports can't be relied on, as in
+// tests/built/page-policy.test.ts) are a check not run, and the command fails
+// on that too: it never passes a check it didn't run. Why it wasn't run is
+// shown in the command's own words, never the page's. One run is one page
+// load, with no retry.
 
-import { hostAllowed, launchChrome } from "../tests/built/chrome.ts";
+import { hostAllowed, launchChrome, PageThrew } from "../tests/built/chrome.ts";
 
 // The directives that say where a page may load from. Not form-action or
 // frame-ancestors: nothing is loaded from those while the page loads.
@@ -119,10 +123,52 @@ export function violationLines({ events, issues }) {
   return [...new Set([...events.map(describeReported), ...listedOnly.map(describeListed)])];
 }
 
-/** The first line of what went wrong: the rest of a Chrome error can quote what the page reported. */
-function notRun(error) {
+// Control and format characters, and line and paragraph breaks: a reason shows
+// none, so nothing in it can move the terminal's cursor, colour or reorder its
+// text, or start a line of its own.
+const UNSHOWN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
+const REASON_SHOWN = 300;
+
+/**
+ * Why the check wasn't run, as a line may show it: the first line of what went
+ * wrong, since the rest of a Chrome error can quote what the page reported,
+ * with no control or format character, cut short. What the page's own script
+ * threw is never shown: a page can make it say anything.
+ */
+export function notRun(error) {
+  if (error instanceof PageThrew) return { ran: false, reason: "The page threw an error while Chrome checked it. What the page said isn't shown." };
   const said = String(error instanceof Error ? error.message : error).split("\n")[0].trim();
-  return { ran: false, reason: said.slice(0, 300) || "Chrome gave no reason." };
+  const shown = [...said.replace(UNSHOWN, "?")].slice(0, REASON_SHOWN).join("");
+  return { ran: false, reason: shown || "Chrome gave no reason." };
+}
+
+/** An address's origin and path, or "" for what isn't a web address. */
+function originAndPath(raw) {
+  try {
+    const url = new URL(raw);
+    return WEB.has(url.protocol) ? `${url.origin}${url.pathname}` : "";
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Why Chrome's load of `address` isn't the page to check, or null when it is:
+ * Chrome's own network events (`answer`) must show the address asked for,
+ * answered with a 200 and no redirect, and the tab must still be on it once
+ * the page has loaded. A redirect to another site or a challenge, or an error
+ * page, would otherwise be checked in the sign-in page's place.
+ */
+function notThePage(address, loaded) {
+  const asked = originAndPath(address);
+  const shown = shownAddress(address);
+  const answer = loaded.answer;
+  if (!answer) return `Chrome reported no answer to its load of ${shown}.`;
+  if (answer.redirects > 0) return `Chrome's load of ${shown} was redirected, to ${shownAddress(answer.url) || "an address that can't be shown"}.`;
+  if (originAndPath(answer.url) !== asked) return `Chrome's load of ${shown} was answered by ${shownAddress(answer.url) || "an address that can't be shown"}.`;
+  if (answer.status !== 200) return `Chrome's load of ${shown} was answered with HTTP ${answer.status}, not 200.`;
+  if (`${loaded.origin}${loaded.pathname}` !== asked) return `Chrome ended on another page than ${shown}.`;
+  return null;
 }
 
 /**
@@ -135,7 +181,10 @@ function notRun(error) {
  * before this returns.
  */
 export async function checkPagePolicy(address, policy, launch = launchChrome) {
-  const hosts = [...new Set([new URL(address).hostname, ...policyHosts(policy)])].filter(hostAllowed);
+  const own = new URL(address).hostname;
+  // Chrome would fail to look the page's host up, and show its error page in the sign-in page's place.
+  if (!hostAllowed(own)) return { ran: false, reason: `Chrome can load the page only from a plain host name that isn't Google's, and ${own} isn't one.` };
+  const hosts = [...new Set([own, ...policyHosts(policy)])];
   let chrome;
   try {
     chrome = await launch({ hosts });
@@ -145,8 +194,8 @@ export async function checkPagePolicy(address, policy, launch = launchChrome) {
   try {
     const tab = await chrome.newTab();
     const loaded = await tab.open(address, { watchLate: true });
-    const wanted = new URL(address).pathname;
-    if (loaded.pathname !== wanted) return { ran: false, reason: `Chrome ended on another page than ${wanted}.` };
+    const elsewhere = notThePage(address, loaded);
+    if (elsewhere) return { ran: false, reason: elsewhere };
     // A browser that enforced nothing, or a listener that heard nothing,
     // would report no violation: a string timer must be refused and seen.
     const control = await tab.refuseStringTimer();
