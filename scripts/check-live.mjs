@@ -25,19 +25,25 @@
 //     and BACKUP_HEALTHCHECK_URL (USE-47), if they are set in this shell.
 //     Each may be given as the value alone or as its whole line as stored,
 //     `NAME=value` (USE-153), and the next key also as the line its key file
-//     holds it in, `CONTENT_KEY=…` (USE-160). A value of more than one line,
-//     such as both of the content key's stored lines pasted together, or
-//     another setting's line, such as the check value's, would be searched
-//     for whole and never found, so it is not searched for and the check
-//     fails (USE-160).
+//     holds it in, `CONTENT_KEY=…` (USE-160). These forms would be searched
+//     for whole and never found, so they are not searched for, and the check
+//     fails:
+//       - a value of more than one line, such as both of the content key's
+//         stored lines pasted together (USE-160);
+//       - another setting's line, such as the check value's (USE-160);
+//       - a line with `export ` in front, as a shell file writes it, for
+//         every secret (USE-263);
+//       - a content key, either one, that isn't in a key's form, `k<id>.` and
+//         43 characters, such as both of its stored lines joined by a space,
+//         a tab or a U+2028 or U+2029 separator (USE-263).
 // They print only "found" or "not found" for each name, never a value. Set the
 // secrets in the shell for the one command, not in a file:
 //
 //   SUPABASE_SECRET_KEY=... CRON_SECRET=... pnpm check:live https://<your-app>.vercel.app
 //
 // Exit code 1 means a secret or a marker was found, a file could not be read,
-// a setting held more than one line or another setting's line, or (live mode)
-// the sign-in page has no content security policy, or no
+// a setting was given in one of the forms above that aren't searched for, or
+// (live mode) the sign-in page has no content security policy, or no
 // strict-transport-security header on an https address.
 
 import { readdirSync, readFileSync } from "node:fs";
@@ -66,6 +72,11 @@ const STORED_AS = { CONTENT_KEY_NEXT: ["CONTENT_KEY"] };
 // Every setting whose line the owner keeps. A secret given as another one's
 // line is refused, naming only that setting, never searched for whole.
 const LINE_NAMES = [...SECRET_NAMES, "CONTENT_KEY_CHECK", "CONTENT_KEY_NEXT_CHECK"];
+// The content keys' one form, as the app reads it (src/lib/crypto/main-key.ts):
+// the key's id, k0 or k1 to k999 with no leading zero, a dot, and its 32
+// bytes in 43 base64url characters.
+const CONTENT_KEY_FORM = /^k(?:0|[1-9][0-9]{0,2})\.[A-Za-z0-9_-]{43}$/;
+const CONTENT_KEYS = ["CONTENT_KEY", "CONTENT_KEY_NEXT"];
 const MARKERS = ["sb_secret_", "service_role"];
 const HEADERS = [
   "content-security-policy",
@@ -211,6 +222,13 @@ for (const name of SECRET_NAMES) {
     problems.push(`${name} holds more than one line, so it was not searched for. Give it its one line, ${name}=…, or the value alone.`);
     continue;
   }
+  // `export NAME=value` would be searched for whole. Its value may also be
+  // quoted, as shell files often write it, so it is refused, not read.
+  if (/^export\s/.test(raw)) {
+    console.log(`  ${name}: NOT CHECKED (a line with export in front)`);
+    problems.push(`${name} holds a line with export in front, as a shell file writes it, so it was not searched for. Give it its one line, ${name}=…, or the value alone.`);
+    continue;
+  }
   // A whole line pasted from a password manager is searched for as its value.
   const stored = [name, ...(STORED_AS[name] ?? [])].find((line) => raw.startsWith(`${line}=`));
   const other = stored ? undefined : LINE_NAMES.find((line) => raw.startsWith(`${line}=`));
@@ -222,6 +240,13 @@ for (const name of SECRET_NAMES) {
   const value = settingValue(stored ?? name, raw);
   if (!value) {
     console.log(`  ${name}: not checked (not set in this shell)`);
+    continue;
+  }
+  // Anything else given as a content key, such as both of its lines joined by
+  // a space, would be searched for whole and never found.
+  if (CONTENT_KEYS.includes(name) && !CONTENT_KEY_FORM.test(value)) {
+    console.log(`  ${name}: NOT CHECKED (not in a content key's form)`);
+    problems.push(`${name} isn't in a content key's form, k<id>. and 43 characters, so it was not searched for. Give it its one line, ${name}=…, or the value alone, not both of the key's lines.`);
     continue;
   }
   if (value.length < MIN_SECRET_LENGTH) {
