@@ -48,11 +48,15 @@
 // Node's standard library only.
 
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { sanitizeProjectId } from "./db-ports.mjs";
+import { listBunConfigs, listEnvFiles } from "./stack-guard.mjs";
+
+// Shared with `pnpm db:start` and `pnpm db:reset`'s check (USE-247).
+export { listBunConfigs, listEnvFiles };
 
 /** The project id every checkout's supabase/config.toml names. */
 export const SHARED_PROJECT_ID = "tuckaway";
@@ -76,74 +80,6 @@ export const CLI = path.join(ROOT, "node_modules", ".bin", "supabase");
  * first that it is.
  */
 export const DB_START = path.join(ROOT, "scripts", "db-start.mjs");
-
-/**
- * Whether a file is there, through a symbolic link, as the CLI reads it. A
- * folder, or a link that leads nowhere, is nothing the CLI can read.
- * @param {string} file
- * @returns {boolean}
- */
-function readable(file) {
-  try {
-    return statSync(file).isFile();
-  } catch {
-    return false;
-  }
-}
-
-/**
- * A folder's names, or none when it can't be read.
- * @param {(folder: string) => string[]} list
- * @param {string} folder
- * @returns {string[]}
- */
-function namesIn(list, folder) {
-  try {
-    return list(folder);
-  } catch {
-    return [];
-  }
-}
-
-/**
- * The .env files, relative to the checkout, that could hand the CLI a
- * variable: every file whose name starts with `.env`, in any letter case, in
- * the checkout's folder and in `supabase/`, a symbolic link to one too, other
- * than the committed `.env.example`, which the CLI never reads. CLI 3.7.0
- * reads four of these names in each folder (`v3` in its bundle), the Bun it is
- * built with picks more by NODE_ENV or BUN_ENV, and a later CLI may read
- * others. This Mac's disk ignores letter case, so `.ENV.LOCAL` is
- * `.env.local` to the CLI. Sorted, so that a message names them in the same
- * order every time.
- * @param {string} [root] the checkout
- * @param {(folder: string) => string[]} [list] a folder's names, in any order
- * @returns {string[]}
- */
-export function listEnvFiles(root = ROOT, list = (folder) => readdirSync(folder)) {
-  const files = [];
-  for (const folder of ["", "supabase"]) {
-    for (const name of namesIn(list, path.join(root, folder))) {
-      const lower = name.toLowerCase();
-      if (!lower.startsWith(".env") || (folder === "" && lower === ".env.example")) continue;
-      const file = folder === "" ? name : `${folder}/${name}`;
-      if (readable(path.join(root, file))) files.push(file);
-    }
-  }
-  return files.sort();
-}
-
-/**
- * The checkout folder's bunfig.toml, in any letter case: the Bun the CLI is
- * built with reads it in the folder the CLI runs in, and runs its `preload`
- * inside the CLI, before the CLI reads its settings. CLI 3.7.0 reads none in
- * `supabase/`, in a folder above or in the home folder.
- * @param {string} [root] the checkout
- * @param {(folder: string) => string[]} [list] a folder's names, in any order
- * @returns {string[]}
- */
-export function listBunConfigs(root = ROOT, list = (folder) => readdirSync(folder)) {
-  return namesIn(list, root).filter((name) => name.toLowerCase() === "bunfig.toml" && readable(path.join(root, name)));
-}
 
 const STOPS = "The drill stops here: nothing was run.";
 // After a restore, the drill's stack holds every account, so a refusal on
