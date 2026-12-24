@@ -23,6 +23,27 @@ export async function enterTwiceAtOnce(field: HTMLInputElement): Promise<void> {
   });
 }
 
+/** Enter or Space twice on the focused `button`, both before React draws anything. */
+export async function keyTwiceAtOnce(button: HTMLButtonElement, key: "Enter" | "Space"): Promise<void> {
+  if (document.activeElement !== button) throw new Error("Keys go to the focused element: focus the button first.");
+  await act(async () => {
+    pressKey(button, key);
+    pressKey(button, key);
+  });
+}
+
+/**
+ * Enter or Space on `button`, as a browser handles it: unless a listener
+ * prevents the key, Enter presses the button as it goes down, and Space as
+ * it comes up. happy-dom does none of this by itself.
+ */
+function pressKey(button: HTMLButtonElement, code: "Enter" | "Space") {
+  const key = { key: code === "Enter" ? "Enter" : " ", code, bubbles: true, cancelable: true };
+  const down = button.dispatchEvent(new KeyboardEvent("keydown", key));
+  if (down && code === "Enter") button.click();
+  if (button.dispatchEvent(new KeyboardEvent("keyup", key)) && down && code === "Space") button.click();
+}
+
 /**
  * Enter in `field`, as a browser handles it: unless a listener prevents the
  * key, the form is sent by a click on its default button, the first submit
