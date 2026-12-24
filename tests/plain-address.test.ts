@@ -12,6 +12,8 @@ const readme = readFileSync(path.join(process.cwd(), "README.md"), "utf8").split
 const FENCE = /^\s*(```|~~~)/;
 const RULE = "**Paste only a plain address.** ";
 const POINTER = '(a plain address only: see "Requests about an account")';
+const PARAGRAPH =
+  "**Paste only a plain address.** Before you put an address from an email, or any address someone gave you, into a statement in the SQL Editor or a command on your computer, check that it has only letters a to z, digits, dots, hyphens, underscores and plus signs before a single @, and only letters, digits, dots and hyphens after it. An address with anything else in it, such as an apostrophe or another quote mark, a space, a bracket or a semicolon, can change what the statement or command does. Don't paste it, and don't retype it without the odd character: tell the team that a request came from such an address, without the address. If a statement or a command answers with an error, stop there and tell the team, without the address.";
 
 /** A section's lines, from its heading to the next heading at its level or above, headings in code blocks aside. */
 function section(heading: string): string[] {
@@ -62,6 +64,11 @@ describe('the README\'s "Requests about an account"', () => {
     expect(rule).toBeLessThan(firstStatement);
   });
 
+  // Every word of the rule, so none can go unnoticed (USE-301, line 5's note).
+  it("states the rule in exactly its words", () => {
+    expect(lines[rule]).toBe(PARAGRAPH);
+  });
+
   it("says what a plain address has, and what to do with any other address or an error", () => {
     const text = lines[rule] ?? "";
     expect(text).toContain(
@@ -90,5 +97,36 @@ describe('the command in "Making an account for someone else"', () => {
       .filter((line) => line.includes("pnpm owner:create"));
     expect(commands).toHaveLength(1);
     expect(commands[0]).toMatch(/ pnpm owner:create '[a-z0-9._+-]+@example\.com'$/);
+  });
+});
+
+// The lookups an address goes into. Step 2 of the check and step 1 of "If you
+// lose your authenticator app" use USE-301's check, so an address that isn't
+// plain finds no row, and each keeps today's lookup only until that upgrade is
+// done (USE-299, B; USE-301, line 5's note).
+describe("the README's lookups of an account by its address", () => {
+  const check = blocks(section("### Requests about an account")).map(({ code }) => code.trim());
+  const where = (code: string) => code.match(/\bwhere (.+);$/)?.[1];
+
+  it("look the account up in step 2 of the check through private.plain_address, before today's lookup, which waits only for the upgrade", () => {
+    const lookups = check.filter((code) => code.startsWith("select u.id, exists (select 1 from auth.mfa_factors f"));
+    expect(lookups.map(where)).toEqual(["lower(u.email) = private.plain_address('someone@example.com')", "lower(u.email) = lower('someone@example.com')"]);
+    expect(lookups[0].replace("private.plain_address(", "lower(")).toBe(lookups[1]);
+    expect(section("### Requests about an account").join("\n")).toContain("Until USE-301's upgrade is done (its note under \"Upgrade notes\"), the project has no `private.plain_address`, so use this lookup instead, with the same address:");
+  });
+
+  it("find the account in step 1 of \"If you lose your authenticator app\" with the same two lookups as the check's step 2, in the same order", () => {
+    const step1 = blocks(section("### If you lose your authenticator app"))
+      .slice(0, 2)
+      .map(({ code }) => code.trim());
+    expect(step1).toEqual([
+      "select id from auth.users where lower(email) = private.plain_address('you@example.com');",
+      "select id from auth.users where lower(email) = lower('you@example.com');",
+    ]);
+    const lookups = check.filter((code) => code.startsWith("select u.id, exists (select 1 from auth.mfa_factors f"));
+    expect(step1.map((code) => where(code)?.replaceAll("you@", "someone@"))).toEqual(lookups.map((code) => where(code)?.replaceAll("u.email", "email")));
+    expect(section("### If you lose your authenticator app").join("\n")).toContain(
+      "An address that isn't plain finds no row here. Until USE-301's upgrade is done (its note under \"Upgrade notes\"), the project has no `private.plain_address`, so use this lookup instead, with the same address (a plain address only: see \"Requests about an account\"):",
+    );
   });
 });
