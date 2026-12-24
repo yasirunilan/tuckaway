@@ -751,6 +751,15 @@ describe("the workflow", () => {
     }
   });
 
+  // QA (USE-294): a failure in any check fails the run, so nothing in the
+  // workflow, job or step, lets one pass with a failure. And every job runs
+  // on GitHub's standard runner, free for a public repository, not a larger
+  // one that is billed.
+  it("lets no failure pass and runs every job on the standard runner", () => {
+    expect(workflow).not.toMatch(/^\s*continue-on-error:/m);
+    for (const job of jobs.keys()) expect(setting(job, "runs-on"), job).toBe("ubuntu-latest");
+  });
+
   // USE-294: the database tests' job starts its stack with copies of the
   // steps of the job `checks` (the workflow says why they are not aliases).
   // Each copy is its step without the comments, so the two cannot drift.
