@@ -2089,6 +2089,34 @@ Newest first.
 
 **Catching up an older copy.** If your copy is several versions behind, apply the notes oldest first, from the bottom of this section up. A push from `main` lists every migration your project lacks at once, and deploying `main` brings the newest version, which needs all of them. So read each note before you push, and do what it asks before its push. Then push, then deploy `main` straight after, whatever order a note gives for its own version: a note's order is for a copy one version behind. Then run each note's checks.
 
+### USE-243: a Google sign-in coming back at the moment its account is deleted no longer deadlocks
+
+The migration is `20261223100000_delete_account_identities_first.sql`. It replaces one function, `private.delete_account_now`, the one account deletion behind Settings and `private.delete_account`, with the same argument, answer and rights as before, and no grant: it now locks the account's sign-in identities just before it deletes the account. It adds no table, column, trigger or grant, and nothing in the app changes, so both orders work. **Merge first, then push from `main`.** Until the push, a Google sign-in that comes back at the moment its account is deleted, or the confirmation of a new address at that moment, can still meet the deletion in a deadlock, as before.
+
+1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
+2. **Check the deletion may lock the identities,** in the SQL Editor, before the push:
+   ```sql
+   select has_table_privilege('postgres', 'auth.identities', 'SELECT') as can_read, has_table_privilege('postgres', 'auth.identities', 'UPDATE') as can_lock;
+   ```
+   gives `true` and `true`. If either is `false`, don't push: every account deletion would fail after it. Tell the team.
+3. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. Run the first line, then the second:
+   ```sh
+   git fetch origin && git switch main && git pull --ff-only && pnpm install
+   pnpm exec supabase db push --remote
+   ```
+   It asks for the database password and lists the migrations to apply: `20261223100000_delete_account_identities_first.sql`, with the USE-236 note's `20261223080000_removal_takes_account_first.sql` before it if that note below isn't done yet. Both can go in this one push. Then answer yes, and if that one was in the list, do step 3 of that note too.
+   - If it lists any other migration, answer no. If that one belongs to another change that has merged and whose note you haven't done yet, do that note first, then start this one again; otherwise tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
+   - If it stops with anything else, tell the team.
+4. **Check it took,** in the SQL Editor:
+   ```sql
+   select prosrc like '%USE-243%' as identities_first, prosrc like '%USE-181%' as rows_first, prosrc like '%USE-237%' as log_cleared_last, prosecdef as owners_rights from pg_proc where oid = 'private.delete_account_now(uuid)'::regprocedure;
+   ```
+   gives `true` four times. Tell the team it is applied.
+
+- **What changes now.** Nothing anyone sees. A Google sign-in that comes back at the moment its account is deleted, with "Continue with Google" turned on, either finishes first, and the deletion then removes what it wrote, or waits a moment and then fails. Deleting an account in the app or with `private.delete_account` no longer meets it in a deadlock, nor the confirmation of a new address. A deletion in the Supabase dashboard, which takes the account first, still can, and Postgres then stops one side, as before (threat 92).
+- **Rolling the app back** in Vercel after the push: keep the migration. The older app calls nothing it changed.
+
 ### USE-236: removing an authenticator app at the moment its account is deleted no longer deadlocks
 
 The migration is `20261223080000_removal_takes_account_first.sql`. It adds one trigger, `removal_takes_account_first`, and its function on the sign-in service's `auth.mfa_factors`: just before a confirmed authenticator app is removed, the trigger takes the account's row first, without waiting. It adds no table, column or policy, and changes no function the app calls, so both orders work, as USE-110's note says. **Merge first, then push from `main`.** Until the push, removing an authenticator app at the moment its account is deleted can still meet the deletion in a deadlock, as before.
@@ -2099,7 +2127,7 @@ The migration is `20261223080000_removal_takes_account_first.sql`. It adds one t
    git fetch origin && git switch main && git pull --ff-only && pnpm install
    pnpm exec supabase db push --remote
    ```
-   It asks for the database password and lists the migrations to apply: `20261223080000_removal_takes_account_first.sql`, with the USE-265 note's `20261223060000_stopped_account_checks.sql` before it if that note below isn't done yet. Both can go in this one push. Then answer yes, and if that one was in the list, do step 3 of that note too.
+   It asks for the database password and lists the migrations to apply: `20261223080000_removal_takes_account_first.sql`, with the USE-265 note's `20261223060000_stopped_account_checks.sql` before it if that note below isn't done yet. Both can go in this one push. Then answer yes, and if that one was in the list, do step 3 of that note too. If the USE-243 note above isn't done yet, its `20261223100000_delete_account_identities_first.sql` is listed after this one: answer no, and do that note from its step 2 instead. Its push takes this one too.
    - If it lists any other migration, answer no. If that one belongs to another change that has merged and whose note you haven't done yet, do that note first, then start this one again; otherwise tell the team.
    - If the hosted project refuses the trigger, tell the team. Don't work round it.
    - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
