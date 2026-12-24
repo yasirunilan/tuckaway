@@ -171,10 +171,17 @@ jobs:
           cache: pnpm
       # CI's Supabase CLI is the `supabase` devDependency, which local runs use
       # through pnpm. Given no version, setup-cli installs the one pnpm-lock.yaml
-      # pins, and stops if the npm registry's integrity for it is not the
-      # lockfile's. So an update of the devDependency, Dependabot's weekly one
-      # included, moves CI with it and needs no change here. Installed before
-      # the dependencies, so the stack starts while they install.
+      # pins. The only integrity it checks is the lockfile's for the `supabase`
+      # package itself, a launcher of a few kilobytes: it stops if the npm
+      # registry's differs. The program is in `@supabase/cli-linux-x64`, which
+      # npm installs as the registry serves it, so the lockfile's integrity for
+      # that package is never checked here. When npm can't install a working
+      # CLI, setup-cli warns and installs that version's GitHub release
+      # instead, checked only against the release's own checksums. The next
+      # step checks the version either way. So an update of the devDependency,
+      # Dependabot's weekly one included, moves CI with it and needs no change
+      # here. Installed before the dependencies, so the stack starts while they
+      # install.
       - uses: supabase/setup-cli@v3
         id: supabase-cli
         if: needs.secrets.outputs.database != 'false'

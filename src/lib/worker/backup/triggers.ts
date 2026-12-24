@@ -89,6 +89,12 @@ export const EXPECTED_TRIGGERS: readonly ExpectedTrigger[] = [
       "CREATE TRIGGER google_identity_allowed BEFORE INSERT OR UPDATE OF identity_data, provider, user_id ON auth.identities FOR EACH ROW EXECUTE FUNCTION private.google_identity_allowed()",
   },
   {
+    schema: "auth",
+    table: "flow_state",
+    name: "flow_state_account_exists",
+    definition: "CREATE TRIGGER flow_state_account_exists BEFORE INSERT OR UPDATE ON auth.flow_state FOR EACH ROW EXECUTE FUNCTION private.flow_state_account_exists()",
+  },
+  {
     schema: "storage",
     table: "objects",
     name: "items_file_limit",

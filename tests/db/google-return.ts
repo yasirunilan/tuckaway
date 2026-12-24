@@ -32,8 +32,8 @@ export function googleIdentityData(email: string, sub: string = randomUUID()): R
   return { iss: "https://accounts.google.com", sub, email, email_verified: true, name: "Test Person", custom_claims: { hd: WORKSPACE } };
 }
 
-/** Link a Google identity to the account, as a first Google return does (336). Returns the identity's id. */
-export async function linkGoogle(service: postgres.Sql, userId: string, email: string): Promise<string> {
+/** Link a Google identity to the account, as a first Google return does (336), on its own or inside a return's transaction. Returns the identity's id. */
+export async function linkGoogle(service: postgres.Sql | postgres.TransactionSql, userId: string, email: string): Promise<string> {
   const data = googleIdentityData(email);
   const [row] = await service`
     insert into auth.identities (provider_id, user_id, identity_data, provider, last_sign_in_at, created_at, updated_at)
@@ -67,15 +67,31 @@ export async function returnIdentity(tx: postgres.TransactionSql, a: GoogleAccou
 }
 
 /**
+ * The return's last write, on `tx`: its flow-state row, taken without
+ * waiting (236) and filled with the account and Google's tokens, every
+ * column written as the service's database library writes them (242–248).
+ * Since USE-242 the database refuses it when the account no longer exists.
+ */
+export async function fillFlow(tx: postgres.TransactionSql, userId: string, flowId: string): Promise<void> {
+  await tx`select id from auth.flow_state where id = ${flowId} for update skip locked`;
+  await tx`
+    update auth.flow_state
+       set user_id = ${userId}, auth_code = auth_code, code_challenge_method = code_challenge_method, code_challenge = code_challenge,
+           provider_type = provider_type, provider_access_token = 'made-up', provider_refresh_token = 'made-up', updated_at = now(),
+           authentication_method = authentication_method, auth_code_issued_at = now(), invite_token = invite_token, referrer = referrer,
+           oauth_client_state_id = oauth_client_state_id, linking_target_id = linking_target_id, email_optional = email_optional
+     where id = ${flowId}`;
+}
+
+/**
  * The return's writes after the identity, on `tx`, in the service's order:
  * the account's user and app metadata (414, 417), each the one column the
  * service's database library names; the `login` log row, with
- * the account as its actor (479); then its flow-state row, taken without
- * waiting (236) and filled with the account and Google's tokens, every
- * column written as the service's database library writes them (242–248).
- * That library ignores row counts, so a return whose account has gone still
- * writes the log row and fills the flow-state row. Answers "committed" once
- * the writes have run.
+ * the account as its actor (479); then its flow-state row (fillFlow). The
+ * service's database library ignores row counts, so a return whose account
+ * has gone still writes the log row and comes to fill the flow-state row,
+ * which the database refuses since USE-242, rolling the log row back with
+ * it. Answers "committed" once the writes have run.
  */
 export async function returnAccount(tx: postgres.TransactionSql, a: GoogleAccount, flowId: string): Promise<string> {
   const data = googleIdentityData(a.email);
@@ -84,14 +100,7 @@ export async function returnAccount(tx: postgres.TransactionSql, a: GoogleAccoun
   const payload = { actor_id: a.id, actor_via_sso: false, actor_username: a.email, action: "login", log_type: "account", traits: { provider: "google" } };
   await tx`insert into auth.audit_log_entries (instance_id, id, payload, created_at, ip_address)
            values ('00000000-0000-0000-0000-000000000000', ${randomUUID()}, ${tx.json(payload)}, now(), '')`;
-  await tx`select id from auth.flow_state where id = ${flowId} for update skip locked`;
-  await tx`
-    update auth.flow_state
-       set user_id = ${a.id}, auth_code = auth_code, code_challenge_method = code_challenge_method, code_challenge = code_challenge,
-           provider_type = provider_type, provider_access_token = 'made-up', provider_refresh_token = 'made-up', updated_at = now(),
-           authentication_method = authentication_method, auth_code_issued_at = now(), invite_token = invite_token, referrer = referrer,
-           oauth_client_state_id = oauth_client_state_id, linking_target_id = linking_target_id, email_optional = email_optional
-     where id = ${flowId}`;
+  await fillFlow(tx, a.id, flowId);
   return "committed";
 }
 
