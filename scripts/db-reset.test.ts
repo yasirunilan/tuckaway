@@ -125,6 +125,72 @@ describe("pnpm db:reset", () => {
     SLOW,
   );
 
+  // USE-298: only this checkout's local stack. CLI 3.7.0's `db reset` takes
+  // a hosted database from these flags, and another stack's settings from
+  // --workdir and --stack (arch207's note ef56c785 on the issue).
+  const TAKES = "It takes --no-seed, --sql-paths, --version, --last, --local, --debug and --help.";
+  it.each([
+    [["--remote"], "--remote"],
+    [[`--remote=${MARKER}`], "--remote"],
+    [["--remote", "true"], "--remote, or other words, which aren't shown here"],
+    [["--linked"], "--linked"],
+    [["--linked=true"], "--linked"],
+    [["--db-url", `postgres://postgres:${MARKER}@db.example.com:5432/postgres`], "--db-url, or other words, which aren't shown here"],
+    [[`--db-url=postgres://postgres:${MARKER}@db.example.com:5432/postgres`], "--db-url"],
+    [["--project-ref", MARKER], "--project-ref, or other words, which aren't shown here"],
+    [["--workdir", MARKER], "--workdir, or other words, which aren't shown here"],
+    [["--stack", MARKER], "--stack, or other words, which aren't shown here"],
+    [["--experimental"], "--experimental"],
+    [["--yes"], "--yes"],
+    [["--REMOTE"], "--REMOTE"],
+    [["--", "--no-seed"], "--"],
+    [[`a-word-${MARKER}`], "words other than its flags, which aren't shown here"],
+    [["--version", "--remote"], "--remote"],
+    [[`--no-seed=${MARKER}`], "--no-seed with a value"],
+    [["--no-seed", "--remote", "--workdir=x", "--linked"], "--linked, --remote or --workdir"],
+  ])(
+    "runs nothing for %j, naming only the flag",
+    (args, said) => {
+      standIn("checkout/node_modules/.bin/supabase");
+      const run = dbReset(args);
+
+      expect(run.status).toBe(1);
+      expect(run.ranCli).toBe(false);
+      expect(run.out).toBe("");
+      expect(run.err).toBe(`\`pnpm db:reset\` resets only this checkout's local stack, so it doesn't take ${said}. ${TAKES}\nNothing was run.\n`);
+      expect(run.out + run.err).not.toContain(MARKER);
+    },
+    SLOW,
+  );
+
+  it.each([[[]], [["--no-seed"]], [["--sql-paths", "a.sql", "--sql-paths=b.sql"]], [["--version", "20261224000000"]], [["--version=20261224000000"]], [["--last", "2"]], [["--local"]], [["--debug"]], [["--help"]], [["-h"]]])(
+    "passes %j on unchanged",
+    (args) => {
+      standIn("checkout/node_modules/.bin/supabase");
+      const run = dbReset(args);
+      expect(run.status).toBe(0);
+      expect(run.args).toEqual(["db", "reset", ...args]);
+    },
+    SLOW,
+  );
+
+  it(
+    "names the settings first, then the flags, in one refusal",
+    () => {
+      standIn("checkout/node_modules/.bin/supabase");
+      writeFileSync(path.join(checkout(), ".env.local"), `SUPABASE_DB_PORT=${MARKER}\n`);
+      const run = dbReset(["--linked"]);
+      expect(run.status).toBe(1);
+      expect(run.ranCli).toBe(false);
+      const lines = run.err.trimEnd().split("\n");
+      expect(lines[0]).toBe(REFUSED);
+      expect(lines[1]).toMatch(/^  \.env\.local sets SUPABASE_DB_PORT\./);
+      expect(lines.slice(2)).toEqual([`\`pnpm db:reset\` resets only this checkout's local stack, so it doesn't take --linked. ${TAKES}`, "Nothing was run."]);
+      expect(run.out + run.err).not.toContain(MARKER);
+    },
+    SLOW,
+  );
+
   it(
     "says to run `pnpm install` when the checkout has no CLI, and never runs another one on PATH",
     () => {

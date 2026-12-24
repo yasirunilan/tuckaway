@@ -11,15 +11,20 @@ import {
   cliEnvironment,
   DOCKER_NAMES,
   fileProblems,
+  flagLine,
+  flagName,
   LEFT_OUT,
   leftOutLine,
   listBunConfigs,
   listEnvFiles,
   main,
   namesSet,
+  NOTHING_RUN,
   PODMAN_NAMES,
   REFUSED,
+  refusal,
   shellProblems,
+  untakenWords,
 } from "./stack-guard.mjs";
 
 // `pnpm db:start` and `pnpm db:reset`'s check (USE-247). Every checkout here
@@ -318,10 +323,86 @@ describe("what the exception rests on", () => {
     expect(config).not.toMatch(/env\(\s*supabase_secret_key\s*\)/i);
   });
 
-  it("is both commands going through the check", () => {
+  it("is the three commands going through the check", () => {
     const { scripts } = JSON.parse(read("package.json"));
     expect(scripts["db:start"]).toBe("node scripts/db-start.mjs");
+    expect(scripts["db:stop"]).toBe("node scripts/db-stop.mjs");
     expect(scripts["db:reset"]).toBe("node scripts/db-reset.mjs");
+  });
+
+  // USE-298: tests/db/global-setup.ts runs the check before it asks for the
+  // stack's status, so each project that has a stack runs it first.
+  it("is the stack's test runs going through the check first", () => {
+    const setups = Array.from(read("vitest.config.mts").matchAll(/globalSetup: \[([^\]]*)\]/g), (match) => match[1].split(",")[0].trim());
+    expect(setups).toEqual(['"tests/db/global-setup.ts"', '"tests/db/global-setup.ts"', '"tests/db/global-setup.ts"']);
+    const { scripts } = JSON.parse(read("package.json"));
+    for (const name of ["test:db", "test:built", "test:live"]) expect(scripts[name]).toMatch(/vitest(\.mjs)? run --project (db|built|live)$/);
+  });
+});
+
+// USE-298: the words a command's flags are given as, and the line that
+// refuses them. Each value holds the marker, which no line may show.
+describe("a command's flags", () => {
+  const TAKES = { "--no-seed": false, "--sql-paths": true, "--version": true, "-h": false };
+
+  it.each([
+    ["--remote", "--remote"],
+    [`--remote=postgres://user:${MARKER}@example.com/postgres`, "--remote"],
+    [`--db-url=${MARKER}`, "--db-url"],
+    ["--REMOTE", "--REMOTE"],
+    ["--no-verify", "--no-verify"],
+    ["--", "--"],
+    ["-o", "-o"],
+    ["-ojson", "-o"],
+    [`-o=${MARKER}`, "-o"],
+  ])("names %s as %s", (word, name) => {
+    expect(flagName(word)).toBe(name);
+  });
+
+  it.each([MARKER, `postgres://user:${MARKER}@example.com/postgres`, "-1", "-", "---remote", "--remote_x", `--remote:${MARKER}`, "--=x", "=x", ""])("never names %j", (word) => {
+    expect(flagName(word)).toBeNull();
+  });
+
+  it("takes the listed flags, with a value as `=value` or as the next word", () => {
+    expect(untakenWords([], TAKES)).toEqual({ flags: [], words: false });
+    expect(untakenWords(["--no-seed", "--sql-paths", "a.sql", "--sql-paths=b.sql", "--version", "1", "-h"], TAKES)).toEqual({ flags: [], words: false });
+  });
+
+  it("refuses every other flag once, sorted, whatever follows it, and notes other words without showing them", () => {
+    const argv = ["--remote", "true", "--linked", `--db-url=${MARKER}`, "--remote", MARKER, "--", "--no-seed"];
+    expect(untakenWords(argv, TAKES)).toEqual({ flags: ["--", "--db-url", "--linked", "--remote"], words: true });
+  });
+
+  it("checks a word after a flag that takes a value as a flag of its own when it starts with -", () => {
+    expect(untakenWords(["--version", "--remote"], TAKES)).toEqual({ flags: ["--remote"], words: false });
+    expect(untakenWords(["--version", "-1"], TAKES)).toEqual({ flags: [], words: true });
+  });
+
+  it("refuses a flag that takes no value given one, and a word with no flag before it", () => {
+    expect(untakenWords([`--no-seed=${MARKER}`], TAKES)).toEqual({ flags: ["--no-seed with a value"], words: false });
+    expect(untakenWords(["--no-seed", MARKER], TAKES)).toEqual({ flags: [], words: true });
+  });
+
+  it("matches a flag's name exactly, never by letter case or a prefix", () => {
+    expect(untakenWords(["--NO-SEED", "--no-se", "--no-seeds", "--sql-path=a.sql"], TAKES).flags).toEqual(["--NO-SEED", "--no-se", "--no-seeds", "--sql-path"]);
+  });
+
+  it("is refused in one line that says what the command takes, and shows no other word", () => {
+    const only = "`pnpm db:made-up` acts only on this checkout's local stack";
+    const taken = ["--no-seed", "--version"];
+    expect(flagLine(only, { flags: [], words: false }, taken)).toBeNull();
+    expect(flagLine(only, { flags: ["--remote"], words: false }, taken)).toBe(`${only}, so it doesn't take --remote. It takes --no-seed and --version.`);
+    expect(flagLine(only, { flags: ["--", "--remote", "--workdir"], words: true }, taken)).toBe(
+      `${only}, so it doesn't take --, --remote or --workdir, or other words, which aren't shown here. It takes --no-seed and --version.`,
+    );
+    expect(flagLine(only, { flags: [], words: true }, taken)).toBe(`${only}, so it doesn't take words other than its flags, which aren't shown here. It takes --no-seed and --version.`);
+  });
+
+  it("is refused after the settings' lines, and the refusal ends with its last line", () => {
+    expect(refusal([])).toBeNull();
+    expect(refusal([], "Flags.")).toBe(`Flags.\n${NOTHING_RUN}`);
+    expect(refusal(["A file."])).toBe(`${REFUSED}\n  A file.\n${NOTHING_RUN}`);
+    expect(refusal(["A file.", "The shell."], "Flags.", "No test was run.")).toBe(`${REFUSED}\n  A file.\n  The shell.\nFlags.\nNo test was run.`);
   });
 });
 
