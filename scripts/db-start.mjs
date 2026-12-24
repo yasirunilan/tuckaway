@@ -125,6 +125,9 @@ export function main(argv = process.argv.slice(2), { root = process.cwd(), run =
     return 1;
   }
 
+  // No `env` of its own: the CLI gets this script's environment unchanged.
+  // `pnpm backup:drill start` relies on that to hand the CLI only its listed
+  // variables (USE-260), as do this script's Docker commands and port check.
   const started = spawnSync(cli, ["start", "--network-id", network, ...argv], { cwd: root, stdio: "inherit" });
   if (started.error) {
     error(`The Supabase CLI didn't run (${started.error.message}). Run \`pnpm install\` first.`);
