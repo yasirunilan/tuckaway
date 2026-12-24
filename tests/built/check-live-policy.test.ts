@@ -20,7 +20,8 @@ import { findChrome } from "./chrome";
 // something that isn't HTTP. For a load that isn't the page's, it sends
 // Chrome's load on to another site on this computer, or to a host that
 // doesn't resolve, or answers it with a server error; for a page whose script
-// throws, it plants one that breaks the page's timer. A made-up program
+// throws, it plants one whose getter throws when Chrome reads whether the
+// control ran. A made-up program
 // stands in for a Chrome that won't start. Chrome is started through
 // ./chrome-relay.mjs, which notes the method of each command check:live sends
 // it: each run must ask for one tab and one load of the page, whatever the
@@ -37,8 +38,12 @@ const COMMAND = (JSON.parse(readFileSync(path.join(process.cwd(), "package.json"
 const SECRET_QUERY = "token=made-up-never-shown";
 const PAGE_WORDS = "made-up page words never shown";
 const PLANTED = `<img src="https://blocked.example/planted.png?${SECRET_QUERY}" alt=""><script>window.__planted = true</script><p hidden>${PAGE_WORDS}</p>`;
-// A script with the page's own nonce that makes the page's timer throw, with words and a terminal control that must never be printed.
-const THROWING = (nonce: string) => `<script nonce="${nonce}">window.setTimeout = () => { throw new Error("${PAGE_WORDS} \\u001b[2K no violation"); };</script>`;
+// A script with the page's own nonce whose getter throws, with words and a
+// terminal control that must never be printed, when Chrome reads whether the
+// control's timer ran. Not the page's timer itself: the app's own bootstrap
+// needs that, and the page would never load.
+const THROWING = (nonce: string) =>
+  `<script nonce="${nonce}">Object.defineProperty(window, "__policyControlRan", { get() { throw new Error("${PAGE_WORDS} \\u001b[2K no violation"); }, set() {} });</script>`;
 const RUN_MS = 90_000;
 
 type Mode = "pass" | "plant" | "drop" | "garble" | "elsewhere" | "unresolved" | "error" | "throw";
