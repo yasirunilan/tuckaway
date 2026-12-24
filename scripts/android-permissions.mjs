@@ -20,11 +20,12 @@
 // signing, aligning or other change to the file, and nothing sent over the
 // network. The only programs it runs are `aapt2`, and `unzip` and `zip` for
 // an AAB. Exit codes: 0 passed, 1 the build fails threat 195, 2 the build
-// couldn't be checked.
+// couldn't be checked, and 128 plus the signal's number when it was stopped
+// (130 for Ctrl-C).
 
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { constants, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -45,7 +46,7 @@ const PACKAGE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/;
 export const PERMISSION_ELEMENTS = new Set(["permission", "permission-group", "permission-tree", "uses-permission", "uses-permission-sdk-23", "uses-permission-sdk-m"]);
 
 /**
- * @typedef {{ status: number | null, stdout: string, stderr: string, error?: Error }} Ran
+ * @typedef {{ status: number | null, signal?: string | null, stdout: string, stderr: string, error?: Error }} Ran
  * @typedef {(command: string, args: string[]) => Ran} Run
  * @typedef {{ kind: string, name: string | null, protectionLevel: string | null }} PermissionElement
  */
@@ -54,7 +55,11 @@ export const PERMISSION_ELEMENTS = new Set(["permission", "permission-group", "p
 export const allowedPermission = (pkg) => `${pkg}.${ALLOWED_SUFFIX}`;
 
 /** A name as printed: as it is when it is a plain name, quoted otherwise, so no control character reaches the terminal. */
-const shown = (/** @type {string} */ name) => (/^[\w.$:/-]+$/.test(name) ? name : JSON.stringify(name));
+/** Text from a tool, with every character outside printable ASCII escaped, so none reaches the terminal as itself. */
+const printable = (/** @type {string} */ text) => text.replace(/[^\x20-\x7e]/g, (unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`);
+
+/** A name as printed: as it is when it is a plain name, quoted and escaped otherwise. */
+const shown = (/** @type {string} */ name) => (/^[\w.$:/-]+$/.test(name) ? name : `"${printable(name.replace(/["\\]/g, "\\$&"))}"`);
 
 /**
  * What `aapt2 dump permissions` lists.
@@ -176,7 +181,7 @@ export function judge(permissionsText, treeText) {
 function runCommand(command, args) {
   // Nothing is typed into them: a prompt gets no answer and can't wait for one.
   const ran = spawnSync(command, args, { encoding: "utf8", timeout: 60_000, maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
-  return { status: ran.status, stdout: ran.stdout ?? "", stderr: ran.stderr ?? "", error: ran.error };
+  return { status: ran.status, signal: ran.signal, stdout: ran.stdout ?? "", stderr: ran.stderr ?? "", error: ran.error };
 }
 
 class CannotCheck extends Error {}
@@ -191,7 +196,8 @@ class CannotCheck extends Error {}
 function mustRun(run, command, args, what) {
   const ran = run(command, args);
   if (ran.error || ran.status !== 0) {
-    const why = ran.error ? ran.error.message : `exit ${ran.status}${ran.stderr.trim() ? `: ${ran.stderr.trim().split("\n").slice(0, 3).join(" / ")}` : ""}`;
+    const said = ran.stderr.trim() ? `: ${printable(ran.stderr.trim().split("\n").slice(0, 3).join(" / "))}` : "";
+    const why = ran.error ? printable(ran.error.message) : ran.signal ? `stopped by ${ran.signal}` : `exit ${ran.status}${said}`;
     throw new CannotCheck(`${what} failed (${why}).`);
   }
   return ran.stdout;
@@ -273,5 +279,17 @@ export function main(argv = process.argv.slice(2), { log = console.log, error = 
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  // Ctrl-C reaches aapt2, unzip or zip too, and stops it: the check then
+  // ends as "Not checked", and the AAB's temporary folder is still removed.
+  // Listening keeps Node from ending at once, but a listener only runs once
+  // main() has returned, so all it does is set the exit code a shell expects.
+  for (const signal of /** @type {const} */ (["SIGINT", "SIGTERM", "SIGHUP"])) {
+    process.on(signal, () => {
+      process.exitCode = 128 + constants.signals[signal];
+    });
+  }
   process.exitCode = main();
+  // Signal listeners don't keep Node running, so without one more turn a
+  // signal that came while a tool ran would never reach them.
+  setImmediate(() => {});
 }

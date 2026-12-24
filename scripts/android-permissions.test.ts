@@ -1,6 +1,6 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -248,6 +248,15 @@ describe("a build that doesn't", () => {
     const { problems } = judge(permissionsDump({ extra: [`uses-permission: name='${odd}'`] }), manifestTree());
     expect(problems).toEqual([`aapt2 dump permissions: asks for ${JSON.stringify(odd)}, which threat 195 doesn't allow.`]);
   });
+
+  // JSON.stringify leaves both of these as themselves: a C1 control that some
+  // terminals act on, and the override that shows text right to left.
+  it("escapes every character outside printable ASCII, and a quote or backslash, in a quoted name", () => {
+    const odd = `${PKG}.A${String.fromCharCode(0x9b)}2J${String.fromCharCode(0x202e)}"\\Z`;
+    const { problems } = judge(permissionsDump({ extra: [`uses-permission: name='${odd}'`] }), manifestTree());
+    expect(problems).toEqual([`aapt2 dump permissions: asks for "${PKG}.A\\u009b2J\\u202e\\"\\\\Z", which threat 195 doesn't allow.`]);
+    expect(problems.join("")).toMatch(/^[\x20-\x7e]*$/);
+  });
 });
 
 // Line 4 of USE-210: the script's list is threat 195's.
@@ -414,6 +423,19 @@ describe("what it runs", () => {
     expect(made).not.toBe("");
     expect(existsSync(made)).toBe(false);
   });
+
+  it("escapes what aapt2 says on failing, and says when it was stopped", () => {
+    const apk = join(folder, "a.apk");
+    writeFileSync(apk, "made up");
+    const errors: string[] = [];
+    const said = `bad${String.fromCharCode(0x1b)}[2J${String.fromCharCode(0x202e)}end\nsecond line`;
+    expect(main([apk], { log: () => {}, error: (line) => errors.push(line), run: () => ({ status: 1, stdout: "", stderr: said }) })).toBe(2);
+    expect(main([apk], { log: () => {}, error: (line) => errors.push(line), run: () => ({ status: null, signal: "SIGINT", stdout: "", stderr: "" }) })).toBe(2);
+    expect(errors).toEqual([
+      "Not checked: aapt2 dump permissions failed (exit 1: bad\\u001b[2J\\u202eend / second line).",
+      "Not checked: aapt2 dump permissions failed (stopped by SIGINT).",
+    ]);
+  });
 });
 
 // The command itself, with a stand-in aapt2 first on PATH and the real unzip
@@ -429,11 +451,15 @@ const args = process.argv.slice(2);
 const calls = readFileSync(join(dir, "calls.jsonl"), "utf8").split("\\n").filter(Boolean).length;
 copyFileSync(args.at(-1), join(dir, "seen-" + calls));
 appendFileSync(join(dir, "calls.jsonl"), JSON.stringify(args) + "\\n");
-process.stdout.write(readFileSync(join(dir, args[1] === "permissions" ? "permissions.txt" : "tree.txt"), "utf8"));
+// Held as a slow tool would be, until a signal stops it.
+if (process.env.STAND_IN_HOLD) setTimeout(() => {}, 60_000);
+else process.stdout.write(readFileSync(join(dir, args[1] === "permissions" ? "permissions.txt" : "tree.txt"), "utf8"));
 `;
 
   let folder: string;
   let tools: string;
+  // The command's TMPDIR, so a folder it leaves behind is seen here and not left in the real one.
+  let temp: string;
   beforeEach(() => {
     folder = mkdtempSync(join(tmpdir(), "android-permissions-test-"));
     tools = join(folder, "tools");
@@ -441,6 +467,8 @@ process.stdout.write(readFileSync(join(dir, args[1] === "permissions" ? "permiss
     writeFileSync(join(tools, "aapt2"), STAND_IN);
     chmodSync(join(tools, "aapt2"), 0o755);
     writeFileSync(join(tools, "calls.jsonl"), "");
+    temp = join(folder, "tmp");
+    mkdirSync(temp);
   });
   afterEach(() => {
     rmSync(folder, { recursive: true, force: true });
@@ -453,10 +481,11 @@ process.stdout.write(readFileSync(join(dir, args[1] === "permissions" ? "permiss
     const ran = spawnSync(process.execPath, [SCRIPT, file], {
       encoding: "utf8",
       cwd: folder,
-      env: { PATH: `${tools}:${process.env.PATH ?? ""}`, HOME: folder, NODE_ENV: "test", STAND_IN_DIR: tools },
+      env: { PATH: `${tools}:${process.env.PATH ?? ""}`, HOME: folder, TMPDIR: temp, NODE_ENV: "test", STAND_IN_DIR: tools },
     });
     expect(createHash("sha256").update(readFileSync(file)).digest("hex")).toBe(before);
     const calls = readFileSync(join(tools, "calls.jsonl"), "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as string[]);
+    expect(readdirSync(temp)).toEqual([]);
     return { status: ran.status, out: ran.stdout, err: ran.stderr, calls };
   }
 
@@ -545,6 +574,34 @@ process.stdout.write(readFileSync(join(dir, args[1] === "permissions" ? "permiss
     const { status, out } = runCommand(aab, build({ format: "proto" }));
     expect(status).toBe(1);
     expect(out).toContain("- the AAB: feature/manifest/AndroidManifest.xml is another module's manifest, which this check doesn't read, so the build can't pass.\n");
+  });
+
+  // Ctrl-C in a terminal signals the whole group: the command and the tool it waits on.
+  it.each([
+    ["SIGINT", 130],
+    ["SIGTERM", 143],
+  ] as const)("stops on %s to its process group during a dump, with nothing of the AAB left behind", async (signal, code) => {
+    const aab = makeBundle({ "base/manifest/AndroidManifest.xml": "made up", "base/resources.pb": "made up" });
+    const child = spawn(process.execPath, [SCRIPT, aab], {
+      cwd: folder,
+      detached: true,
+      env: { PATH: `${tools}:${process.env.PATH ?? ""}`, HOME: folder, TMPDIR: temp, NODE_ENV: "test", STAND_IN_DIR: tools, STAND_IN_HOLD: "1" },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let err = "";
+    child.stderr.on("data", (chunk) => (err += chunk));
+    const ended = new Promise<number | null>((done) => child.on("exit", (status) => done(status)));
+    const calls = () => readFileSync(join(tools, "calls.jsonl"), "utf8").split("\n").filter(Boolean);
+    for (let waited = 0; calls().length === 0 && waited < 15_000; waited += 50) await new Promise((done) => setTimeout(done, 50));
+    expect(calls()).toHaveLength(1);
+    const made = (JSON.parse(calls()[0]) as string[]).at(-1) as string;
+    expect(existsSync(made)).toBe(true);
+
+    process.kill(-(child.pid as number), signal);
+    expect(await ended).toBe(code);
+    expect(err).toBe(`Not checked: aapt2 dump permissions failed (stopped by ${signal}).\n`);
+    expect(join(made, "..").startsWith(`${temp}/android-permissions-`)).toBe(true);
+    expect(readdirSync(temp)).toEqual([]);
   });
 
   it("checks nothing in a bundle without the manifest, and exits 2", () => {
