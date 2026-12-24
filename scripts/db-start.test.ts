@@ -397,6 +397,66 @@ describe("a setting that could point the CLI elsewhere", () => {
   );
 });
 
+// USE-298: --workdir makes the CLI read another folder's config and .env
+// files, --stack opens another stack, and a --network-id of the caller's
+// could put the stack on a network without the 127.0.0.1 address (po111,
+// cc565544). Each is refused before Docker is asked anything; every other
+// flag goes on to `supabase start`.
+describe("a flag that could point the CLI elsewhere", () => {
+  const line = (flags: string) =>
+    `\`pnpm db:start\` starts only this checkout's local stack, on the network it makes for it, so it doesn't take ${flags}. Its other flags, such as --exclude, go on to \`supabase start\`.`;
+
+  it.each([
+    [["--workdir", MARKER], "--workdir"],
+    [[`--workdir=${MARKER}`], "--workdir"],
+    [["--stack", MARKER], "--stack"],
+    [[`--stack=${MARKER}`], "--stack"],
+    [["--network-id", MARKER], "--network-id"],
+    [[`--network-id=${MARKER}`], "--network-id"],
+    [["--exclude", "studio", "--workdir", MARKER, "--stack", MARKER, "--workdir=x"], "--stack or --workdir"],
+    [["--network-id=x", "--exclude", "studio", "--workdir", MARKER, "--network-id", MARKER], "--network-id or --workdir"],
+    [["--stack", MARKER, "--workdir", MARKER, "--network-id", MARKER], "--network-id, --stack or --workdir"],
+    [["--", "--workdir", MARKER], "--workdir"],
+  ])(
+    "stops the start for %j before any command, naming only the flag",
+    (args, flags) => {
+      const run = dbStart([missing, created, started(args), ...portsOn("127.0.0.1")], args);
+      expect(run.status).toBe(1);
+      expect(run.calls).toEqual([]);
+      expect(run.out).toBe("");
+      expect(run.err).toBe(`${line(flags)}\nNothing was run.\n`);
+      expect(run.out + run.err).not.toContain(MARKER);
+    },
+    SLOW,
+  );
+
+  it(
+    "names the settings first, then the flag, in one refusal",
+    () => {
+      writeFileSync(path.join(folder, "supabase", ".env"), `SUPABASE_PROJECT_ID=${MARKER}\n`);
+      const run = dbStart([missing, created, started(), ...portsOn("127.0.0.1")], ["--workdir", MARKER]);
+      expect(run.status).toBe(1);
+      expect(run.calls).toEqual([]);
+      const lines = run.err.trimEnd().split("\n");
+      expect(lines[0]).toBe(REFUSED);
+      expect(lines.slice(-2)).toEqual([line("--workdir"), "Nothing was run."]);
+      expect(run.out + run.err).not.toContain(MARKER);
+    },
+    SLOW,
+  );
+
+  it(
+    "passes on a flag that only looks like one of them",
+    () => {
+      const flags = ["--exclude=--workdir", "--workdirs", "--stacks", "--network-ids", "--exclude=--network-id"];
+      const run = dbStart([missing, created, started(flags), ...portsOn("127.0.0.1")], flags);
+      expect(run.status).toBe(0);
+      expect(run.calls[2]).toEqual([...START, ...flags]);
+    },
+    SLOW,
+  );
+});
+
 // Podman's two names, which CLI 3.7.0 uses when Docker doesn't answer
 // (USE-247, 6f5e8e9e).
 describe("Podman's names in an .env file", () => {
