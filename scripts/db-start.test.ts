@@ -22,12 +22,14 @@ const NETWORK = "supabase_network_tuckaway-qa9";
 const SLOW = 30_000;
 
 // The stand-in, a shell script. It records its arguments, each followed by
-// \037, then answers from the first of its tool's numbered answers whose
-// arguments are the same. Its own PATH is the system's, for cat.
+// \037, and its environment, then answers from the first of its tool's
+// numbered answers whose arguments are the same. Its own PATH is the
+// system's, for cat and env.
 const FAKE = String.raw`
 PATH=/usr/bin:/bin
 printf '%s\037' "$tool" "$@" >>"$state/calls"
 printf '\n' >>"$state/calls"
+env >"$state/env.$tool"
 key=
 if [ $# -gt 0 ]; then key=$(printf '%s\037' "$@"); fi
 n=0
@@ -74,8 +76,11 @@ beforeEach(() => {
 
 afterEach(() => rmSync(folder, { recursive: true, force: true }));
 
-/** Runs the script in the made-up checkout, with only the stand-ins on PATH. */
-function dbStart(answers: Answer[], args: string[] = []) {
+/**
+ * Runs the script in the made-up checkout, with only the stand-ins on PATH
+ * and the given variables.
+ */
+function dbStart(answers: Answer[], args: string[] = [], variables: Record<string, string> = {}) {
   const state = path.join(shared, "state");
   rmSync(state, { recursive: true, force: true });
   mkdirSync(path.join(state, "answers"), { recursive: true });
@@ -90,11 +95,13 @@ function dbStart(answers: Answer[], args: string[] = []) {
     writeFileSync(`${file}.status`, String(status));
   }
   // NODE_ENV only because the app's types require it; the script reads none of it.
-  const env = { PATH: path.join(shared, "bin"), NODE_ENV: "test" as const };
+  const env = { ...variables, PATH: path.join(shared, "bin"), NODE_ENV: "test" as const };
   const ran = spawnSync(process.execPath, [SCRIPT, ...args], { cwd: folder, env, encoding: "utf8", timeout: SLOW });
   const log = path.join(state, "calls");
   const calls = existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean).map((line) => line.split("\x1f").slice(0, -1)) : [];
-  return { status: ran.status, out: ran.stdout, err: ran.stderr, calls };
+  /** The environment a stand-in last ran with, one `name=value` a line. */
+  const seen = (tool: string) => readFileSync(path.join(state, `env.${tool}`), "utf8").split("\n");
+  return { status: ran.status, out: ran.stdout, err: ran.stderr, calls, seen };
 }
 
 const INSPECT = ["docker", "network", "inspect", NETWORK];
@@ -292,6 +299,21 @@ describe("the start", () => {
       expect(run.out).toContain("  Database  54322  beyond this computer: *");
       expect(run.err).toContain("Warning: the stack is running, and others on your network can reach it");
       expect(run.calls.filter(([tool]) => tool === "supabase")).toEqual([START]);
+    },
+    SLOW,
+  );
+
+  // `pnpm backup:drill start` gives this script only its listed variables,
+  // and relies on the script passing them on as they are (USE-260).
+  it(
+    "gives the CLI, and its own Docker commands, the script's environment unchanged",
+    () => {
+      const variables = { DO_NOT_TRACK: "1", DOCKER_HOST: "unix:///made-up/docker.sock", TUCKAWAY_MADE_UP_SETTING: "made-up-value" };
+      const run = dbStart([missing, created, started(), ...portsOn("127.0.0.1")], [], variables);
+      expect(run.status).toBe(0);
+      for (const tool of ["supabase", "docker"]) {
+        for (const [name, value] of Object.entries(variables)) expect(run.seen(tool)).toContain(`${name}=${value}`);
+      }
     },
     SLOW,
   );
