@@ -1017,7 +1017,7 @@ There are no backup codes. If you kept the setup key on a second device or in a 
    ```sql
    select id from auth.users where lower(email) = private.plain_address('you@example.com');
    ```
-   An address that isn't plain finds no row here. Until USE-301's upgrade is done (its note under "Upgrade notes"), the project has no `private.plain_address`, so use this lookup instead, with the same address (a plain address only: see "Requests about an account"):
+   For an address that isn't plain, this lookup finds no row, unless the address changes the statement itself, which the rule in "Requests about an account" is there to prevent. Until USE-301's upgrade is done (its note under "Upgrade notes"), the project has no `private.plain_address`, so use this lookup instead, with the same address (a plain address only: see "Requests about an account"):
    ```sql
    select id from auth.users where lower(email) = lower('you@example.com');
    ```
@@ -1294,7 +1294,7 @@ People write to the contact address about their account: a lost authenticator ap
    select u.id, exists (select 1 from auth.mfa_factors f where f.user_id = u.id and f.status = 'verified') as has_authenticator
      from auth.users u where lower(u.email) = private.plain_address('someone@example.com');
    ```
-   An address that isn't plain finds no row here. Until USE-301's upgrade is done (its note under "Upgrade notes"), the project has no `private.plain_address`, so use this lookup instead, with the same address:
+   For an address that isn't plain, this lookup finds no row, unless the address changes the statement itself, which the rule above is there to prevent. Until USE-301's upgrade is done (its note under "Upgrade notes"), the project has no `private.plain_address`, so use this lookup instead, with the same address:
    ```sql
    select u.id, exists (select 1 from auth.mfa_factors f where f.user_id = u.id and f.status = 'verified') as has_authenticator
      from auth.users u where lower(u.email) = lower('someone@example.com');
@@ -2160,7 +2160,7 @@ The migration is `20261223130000_plain_address.sql`. It adds one function, `priv
    ```
    gives `true` four times. Tell the team it is applied.
 
-- **What changes now.** Nothing anyone sees. The three functions refuse an address that isn't plain, and change nothing, so an address that slips past the rule can't reach an account. The first lookup in step 2 of "Requests about an account" finds no row for such an address, so it gets email 1. From now on, use only the first lookup there, and the first one in step 1 of "If you lose your authenticator app". A plain address, in any case and with spaces at either end, works as before. A real address that isn't plain needs the team's help; to delete such an account, the team uses `private.delete_account_now` with its id.
+- **What changes now.** Nothing anyone sees. The three functions refuse an address that isn't plain, and change nothing, and the first lookup in step 2 of "Requests about an account" finds no row for one, so it gets email 1. None of them can stop an address that changes the statement itself: the rule in that section is still what keeps such an address out. From now on, use only the first lookup there, and the first one in step 1 of "If you lose your authenticator app". A plain address, in any case and with spaces at either end, works as before. A real address that isn't plain needs the team's help; to delete such an account, the team uses `private.delete_account_now` with its id.
 - **Rolling the app back** in Vercel after the push: keep the migration. The older app calls nothing it changed.
 
 ### USE-221: "Lost your authenticator app?" says whom to email, once you set the contact address

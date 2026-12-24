@@ -112,7 +112,9 @@ describe("the README's lookups of an account by its address", () => {
     const lookups = check.filter((code) => code.startsWith("select u.id, exists (select 1 from auth.mfa_factors f"));
     expect(lookups.map(where)).toEqual(["lower(u.email) = private.plain_address('someone@example.com')", "lower(u.email) = lower('someone@example.com')"]);
     expect(lookups[0].replace("private.plain_address(", "lower(")).toBe(lookups[1]);
-    expect(section("### Requests about an account").join("\n")).toContain("Until USE-301's upgrade is done (its note under \"Upgrade notes\"), the project has no `private.plain_address`, so use this lookup instead, with the same address:");
+    expect(section("### Requests about an account").join("\n")).toContain(
+      "For an address that isn't plain, this lookup finds no row, unless the address changes the statement itself, which the rule above is there to prevent. Until USE-301's upgrade is done (its note under \"Upgrade notes\"), the project has no `private.plain_address`, so use this lookup instead, with the same address:",
+    );
   });
 
   it("find the account in step 1 of \"If you lose your authenticator app\" with the same two lookups as the check's step 2, in the same order", () => {
@@ -126,7 +128,19 @@ describe("the README's lookups of an account by its address", () => {
     const lookups = check.filter((code) => code.startsWith("select u.id, exists (select 1 from auth.mfa_factors f"));
     expect(step1.map((code) => where(code)?.replaceAll("you@", "someone@"))).toEqual(lookups.map((code) => where(code)?.replaceAll("u.email", "email")));
     expect(section("### If you lose your authenticator app").join("\n")).toContain(
-      "An address that isn't plain finds no row here. Until USE-301's upgrade is done (its note under \"Upgrade notes\"), the project has no `private.plain_address`, so use this lookup instead, with the same address (a plain address only: see \"Requests about an account\"):",
+      "For an address that isn't plain, this lookup finds no row, unless the address changes the statement itself, which the rule in \"Requests about an account\" is there to prevent. Until USE-301's upgrade is done (its note under \"Upgrade notes\"), the project has no `private.plain_address`, so use this lookup instead, with the same address (a plain address only: see \"Requests about an account\"):",
     );
+  });
+
+  // The check guards the value a statement passes on, not the statement the
+  // address is written into, so no line may say a slip past the rule is safe
+  // (QA on #260, finding 1; po111's words of 22:31 UTC).
+  it("say, with USE-301's upgrade note, that only the rule keeps out an address that changes the statement itself", () => {
+    const note = section("### USE-301: deleting, stopping or restarting an account refuses an address that isn't plain").join("\n");
+    expect(note).toContain(
+      'The three functions refuse an address that isn\'t plain, and change nothing, and the first lookup in step 2 of "Requests about an account" finds no row for one, so it gets email 1. None of them can stop an address that changes the statement itself: the rule in that section is still what keeps such an address out.',
+    );
+    const text = readme.join("\n");
+    for (const claim of ["finds no row here", "slips past the rule", "can't reach an account"]) expect(text).not.toContain(claim);
   });
 });
