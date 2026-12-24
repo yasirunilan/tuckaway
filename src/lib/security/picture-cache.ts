@@ -18,13 +18,15 @@
 //   the fetch only once the data is cleared, so a clear cut short (the tab
 //   closed) leaves the marker, and the next signed-out sign-in page clears again.
 //
-// This is the only file in src/ that names the header (a static test keeps it
-// so). The browser's half imports nothing from the server.
+// This is the only file in src/ that names the header, and it exports no value
+// that holds the name: only the endpoint's route uses `handleClearCache`, which
+// sends it (a static test keeps all three so, USE-267). The browser's half
+// imports nothing from the server.
 
 import { hostCookieName, SECURE_COOKIES } from "@/lib/security/cookie-mode";
 import { isSameOrigin } from "@/lib/auth/origin";
 
-export const CACHE_CLEAR_HEADER = "Clear-Site-Data";
+const CACHE_CLEAR_HEADER = "Clear-Site-Data";
 const CLEAR_CACHE = '"cache"';
 
 /** The endpoint the sign-in pages call. Not under /sign-in, so the deployment's rate rule on sign-in POSTs never counts it. */
