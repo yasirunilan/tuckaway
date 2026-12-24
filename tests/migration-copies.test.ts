@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -121,5 +121,57 @@ describe("20261223060000_stopped_account_checks.sql", () => {
     expect(grants.filter((line) => /verify_capture_token|create_capture_token|review_sign_in/.test(line))).toEqual([]);
     expect(grants.filter((line) => /restart_account/.test(line))).toEqual(["revoke all on function private.restart_account(text) from public, anon, authenticated, service_role;"]);
     expect(migration("20261209080000_request_limits.sql")).toContain("revoke all on function private.restart_account(text) from public, anon, authenticated, service_role;");
+  });
+});
+
+// USE-301 (decision 232): the owner's three functions that take an address
+// check it first, through the one shared check, and look the account up with
+// the value it returned. Each keeps the rest of its source, and its revoke.
+describe("20261223130000_plain_address.sql", () => {
+  const plain = migration("20261223130000_plain_address.sql");
+  const checked = (refusal: string) => [
+    ` v_email text; v_users uuid[];`,
+    ` v_users uuid[];`,
+    ` begin v_email := private.plain_address(p_email); if v_email is null then ${refusal} end if; select`,
+    ` begin select`,
+  ];
+  const raise = "raise exception 'That address is not plain. Nothing was changed.' using errcode = '22023';";
+
+  it.each([
+    ["private.delete_account", "20261216160000_delete_account.sql", "return 'not_plain';", "pg_catalog.lower(pg_catalog.btrim(coalesce(p_email, '')))"],
+    ["private.stop_account", "20261222150000_deletion_rows_first.sql", raise, "pg_catalog.lower(pg_catalog.btrim(p_email))"],
+    ["private.restart_account", "20261223060000_stopped_account_checks.sql", raise, "pg_catalog.lower(pg_catalog.btrim(p_email))"],
+  ] as const)("copies %s from %s, changing only its check of the address and the lookup that uses it", (name, source, refusal, lookup) => {
+    const [declared, wasDeclared, check, wasCheck] = checked(refusal);
+    const changes = [
+      [declared, wasDeclared],
+      [check, wasCheck],
+      ["where pg_catalog.lower(u.email) = v_email;", `where pg_catalog.lower(u.email) = ${lookup};`],
+    ] as const;
+    let copy = code(definition(plain, name));
+    for (const [made, was] of changes) {
+      expect(copy.split(made).length - 1, made).toBe(1);
+      copy = copy.replace(made, was);
+    }
+    expect(copy).toBe(code(definition(migration(source), name)));
+    expect(plain).toContain(`revoke all on function ${name}(text) from public, anon, authenticated, service_role;`);
+  });
+
+  it("adds the check with no grant, and grants nothing else", () => {
+    const grants = plain.split("\n").filter((line) => /^(?:grant|revoke)\b/.test(line));
+    expect(grants).toEqual([
+      "revoke all on function private.plain_address(text) from public, anon, authenticated, service_role;",
+      "revoke all on function private.delete_account(text) from public, anon, authenticated, service_role;",
+      "revoke all on function private.stop_account(text) from public, anon, authenticated, service_role;",
+      "revoke all on function private.restart_account(text) from public, anon, authenticated, service_role;",
+    ]);
+  });
+
+  it("is the one migration that defines the check", () => {
+    const dir = path.join(process.cwd(), "supabase", "migrations");
+    const defining = readdirSync(dir)
+      .filter((file) => file.endsWith(".sql"))
+      .filter((file) => /^create (or replace )?function private\.plain_address\(/m.test(migration(file)));
+    expect(defining).toEqual(["20261223130000_plain_address.sql"]);
   });
 });
