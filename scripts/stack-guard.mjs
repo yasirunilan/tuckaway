@@ -1,6 +1,6 @@
 // The check `pnpm db:start` and `pnpm db:reset` run first (USE-247, threat
 // 291, decision 230): no setting in the checkout's .env files or in the shell
-// may point the Supabase CLI at another stack, or at another Docker.
+// may point the Supabase CLI at another stack, or at another Docker or Podman.
 //
 //   node scripts/stack-guard.mjs    the check alone; runs nothing else
 //
@@ -17,15 +17,19 @@
 //   key is SUPABASE_AUTH_SECRET_KEY);
 // - Docker's six own names, the CLI's own list of them: the CLI would use the
 //   Docker they name, while db-start.mjs's network step, run by Node, which
-//   loads no .env file, would use the shell's (threat 276).
+//   loads no .env file, would use the shell's (threat 276);
+// - Podman's two, CONTAINER_HOST and CONTAINER_CONNECTION, in any letter
+//   case: CLI 3.7.0 reaches Podman through them when Docker doesn't answer,
+//   and `pnpm db:reset` has no Docker step of its own to stop first.
 //
 // It also refuses a bunfig.toml in the checkout's folder, whose preload Bun
 // runs inside the CLI, and, in the shell, any SUPABASE_* name other than
 // SUPABASE_SECRET_KEY and SUPABASE_ACCESS_TOKEN, which only hosted commands
 // use, and a BUN_OPTIONS. A shell's setting is refused, never dropped: dropped,
 // a command meant for another stack would run on the one this checkout's
-// config names, which can be the shared one. Docker's names in the shell are a
-// developer's own choice, as for any `docker` command, and pass.
+// config names, which can be the shared one. Docker's and Podman's names in
+// the shell are a developer's own choice, as for any `docker` command, and
+// pass.
 //
 // Messages name files and variables, never a value: .env.local holds the
 // local secret key and the content key.
@@ -116,6 +120,9 @@ export const SHELL_ALLOWED = Object.freeze([APP_SECRET, "SUPABASE_ACCESS_TOKEN"]
 /** Docker's own client variables, as CLI 3.7.0 lists them (docker-create-args.ts). */
 export const DOCKER_NAMES = Object.freeze(["DOCKER_HOST", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH", "DOCKER_CONTEXT", "DOCKER_API_VERSION", "DOCKER_CONFIG"]);
 
+/** Podman's, which CLI 3.7.0 reads when Docker doesn't answer (Container.resolvePodmanTarget). */
+export const PODMAN_NAMES = Object.freeze(["CONTAINER_HOST", "CONTAINER_CONNECTION"]);
+
 /**
  * What the CLI runs without, in any letter case. It needs neither key for a
  * local start or reset; NODE_ENV and BUN_ENV choose which .env files Bun
@@ -143,7 +150,7 @@ export function namesSet(text) {
  */
 const refusedInFile = (name) => {
   const upper = name.toUpperCase();
-  return (upper.startsWith("SUPABASE_") && name !== APP_SECRET) || DOCKER_NAMES.includes(upper);
+  return (upper.startsWith("SUPABASE_") && name !== APP_SECRET) || DOCKER_NAMES.includes(upper) || PODMAN_NAMES.includes(upper);
 };
 
 /**
@@ -154,8 +161,8 @@ const andList = (names) => (names.length > 1 ? `${names.slice(0, -1).join(", ")}
 
 /**
  * One line for each .env file that sets a name the CLI would take to another
- * stack or another Docker, naming the names and never a value, and for each
- * one that can't be read.
+ * stack, or another Docker or Podman, naming the names and never a value, and
+ * for each one that can't be read.
  * @param {string[]} files relative to the checkout
  * @param {(file: string) => string | null} read the text, or null when it can't be read
  * @returns {string[]}
@@ -171,7 +178,7 @@ export function fileProblems(files, read) {
     const names = namesSet(text).filter(refusedInFile);
     if (names.length > 0) {
       problems.push(
-        `${file} sets ${andList(names)}. The Supabase CLI takes every name in this file, so ${names.length > 1 ? "these" : "this"} could point it at another stack or another Docker. Remove ${names.length > 1 ? "them" : "it"} from the file.`,
+        `${file} sets ${andList(names)}. The Supabase CLI takes every name in this file, so ${names.length > 1 ? "these" : "this"} could point it at another stack, or at another Docker or Podman. Remove ${names.length > 1 ? "them" : "it"} from the file.`,
       );
     }
   }
@@ -257,7 +264,7 @@ export function checkStack(root = ROOT, env = process.env, { read = reader(root)
 }
 
 /** The first line of a refusal. */
-export const REFUSED = "A setting could point the Supabase CLI at another stack or another Docker (README, \"Running locally\"):";
+export const REFUSED = "A setting could point the Supabase CLI at another stack, or at another Docker or Podman (README, \"Running locally\"):";
 
 /** The line naming what the CLI runs without. */
 export const leftOutLine = (/** @type {string[]} */ removed) => `Left out of the Supabase CLI's environment, which doesn't need them: ${removed.join(", ")}.`;

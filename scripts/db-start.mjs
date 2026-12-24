@@ -23,7 +23,8 @@
 //
 // Before anything else, it runs scripts/stack-guard.mjs's check (USE-247):
 // it stops, running nothing, while a setting in the checkout's .env files or
-// in the shell could point the CLI at another stack or another Docker.
+// in the shell could point the CLI at another stack, or at another Docker or
+// Podman.
 //
 // Node's standard library only, so that CI can start the stack while the
 // dependencies install.

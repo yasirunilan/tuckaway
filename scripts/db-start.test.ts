@@ -397,6 +397,27 @@ describe("a setting that could point the CLI elsewhere", () => {
   );
 });
 
+// Podman's two names, which CLI 3.7.0 uses when Docker doesn't answer
+// (USE-247, 6f5e8e9e).
+describe("Podman's names in an .env file", () => {
+  it.each([
+    ["CONTAINER_HOST", ".env.local"],
+    ["CONTAINER_CONNECTION", "supabase/.env"],
+  ])(
+    "stop the start before any command when %s is in %s, naming no value",
+    (name, file) => {
+      writeFileSync(path.join(folder, file), `${name}=${MARKER}\n`);
+      const run = dbStart([missing, created, started(), ...portsOn("127.0.0.1")]);
+      expect(run.status).toBe(1);
+      expect(run.calls).toEqual([]);
+      expect(run.err).toContain(`${file} sets ${name}.`);
+      expect(run.err.trimEnd().split("\n").at(-1)).toBe("Nothing was run.");
+      expect(run.out + run.err).not.toContain(MARKER);
+    },
+    SLOW,
+  );
+});
+
 describe("the network's name", () => {
   // N1("network", M_(project_id)) in Supabase CLI 3.7.0's bundle.
   it("is the CLI's own for a project id", () => {

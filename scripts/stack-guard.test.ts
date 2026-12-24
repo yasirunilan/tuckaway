@@ -17,6 +17,7 @@ import {
   listEnvFiles,
   main,
   namesSet,
+  PODMAN_NAMES,
   REFUSED,
   shellProblems,
 } from "./stack-guard.mjs";
@@ -48,7 +49,7 @@ function checkout(files: Record<string, string> = {}) {
 const problems = (root: string, env: Record<string, string> = SHELL) => checkStack(root, env).problems;
 
 const inFile = (file: string, names: string) =>
-  `${file} sets ${names}. The Supabase CLI takes every name in this file, so ${names.includes(" and ") ? "these" : "this"} could point it at another stack or another Docker. Remove ${names.includes(" and ") ? "them" : "it"} from the file.`;
+  `${file} sets ${names}. The Supabase CLI takes every name in this file, so ${names.includes(" and ") ? "these" : "this"} could point it at another stack, or at another Docker or Podman. Remove ${names.includes(" and ") ? "them" : "it"} from the file.`;
 
 /** Every line set with a made-up value that holds the marker. */
 const withValues = (names: string[]) => names.map((name) => `${name}=${MARKER}-${name.toLowerCase()}\n`).join("");
@@ -108,10 +109,16 @@ describe("a refused name in a file (line 1)", () => {
     "DOCKER_API_VERSION",
     "DOCKER_CONFIG",
     "docker_host",
+    // Podman's two, which CLI 3.7.0 uses when Docker doesn't answer (USE-247, 6f5e8e9e).
+    "CONTAINER_HOST",
+    "CONTAINER_CONNECTION",
+    "container_host",
+    "Container_Connection",
   ];
 
-  it("is every name of Docker's own, the CLI's list of six", () => {
+  it("is every name of Docker's own, the CLI's list of six, and Podman's two", () => {
     expect([...DOCKER_NAMES].sort()).toEqual(["DOCKER_API_VERSION", "DOCKER_CERT_PATH", "DOCKER_CONFIG", "DOCKER_CONTEXT", "DOCKER_HOST", "DOCKER_TLS_VERIFY"]);
+    expect([...PODMAN_NAMES].sort()).toEqual(["CONTAINER_CONNECTION", "CONTAINER_HOST"]);
   });
 
   it.each(REFUSED_NAMES.flatMap((name) => [".env.local", "supabase/.env"].map((file) => [name, file])))("refuses %s in %s, naming both and never the value", (name, file) => {
@@ -232,7 +239,7 @@ describe("the shell (line 2)", () => {
     expect(shellProblems({ ...SHELL, BUN_OPTIONS: `--env-file=/${MARKER}.env` })).toEqual([BUN]);
   });
 
-  it("passes SUPABASE_SECRET_KEY, SUPABASE_ACCESS_TOKEN, the app's own names, Docker's names and an empty BUN_OPTIONS", () => {
+  it("passes SUPABASE_SECRET_KEY, SUPABASE_ACCESS_TOKEN, the app's own names, Docker's and Podman's names and an empty BUN_OPTIONS", () => {
     const env = {
       ...SHELL,
       SUPABASE_SECRET_KEY: MARKER,
@@ -240,6 +247,8 @@ describe("the shell (line 2)", () => {
       NEXT_PUBLIC_SUPABASE_URL: MARKER,
       DOCKER_HOST: `unix:///${MARKER}.sock`,
       DOCKER_CONTEXT: MARKER,
+      CONTAINER_HOST: MARKER,
+      CONTAINER_CONNECTION: MARKER,
       BUN_OPTIONS: "",
       NODE_OPTIONS: "--no-warnings",
     };
@@ -272,6 +281,7 @@ describe("the CLI's environment", () => {
       DOCKER_HOST: "unix:///made-up/docker.sock",
       DO_NOT_TRACK: "1",
       HTTPS_PROXY: "http://proxy.example.com:3128",
+      CONTAINER_HOST: "unix:///made-up/podman.sock",
       SUPABASE_SECRET_KEY: MARKER,
       SUPABASE_ACCESS_TOKEN: MARKER,
       NODE_ENV: "test",
@@ -279,7 +289,7 @@ describe("the CLI's environment", () => {
       NODE_OPTIONS: "--no-warnings",
     };
     expect(cliEnvironment(env)).toEqual({
-      env: { ...SHELL, DOCKER_HOST: "unix:///made-up/docker.sock", DO_NOT_TRACK: "1", HTTPS_PROXY: "http://proxy.example.com:3128" },
+      env: { ...SHELL, DOCKER_HOST: "unix:///made-up/docker.sock", DO_NOT_TRACK: "1", HTTPS_PROXY: "http://proxy.example.com:3128", CONTAINER_HOST: "unix:///made-up/podman.sock" },
       removed: ["NODE_ENV", "NODE_OPTIONS", "SUPABASE_ACCESS_TOKEN", "SUPABASE_SECRET_KEY", "bun_env"],
     });
     expect(leftOutLine(["NODE_ENV"])).toBe("Left out of the Supabase CLI's environment, which doesn't need them: NODE_ENV.");
@@ -324,6 +334,8 @@ describe("the restore drill's own check", () => {
     [".ENV.LOCAL", `export\tSUPABASE_DB_PORT=${MARKER}\n`],
     ["supabase/.env.example", `SUPABASE_WORKDIR=${MARKER}\n`],
     [".env", `SUPABASE_SECRET_KEY=${MARKER}\n`],
+    [".env.local", `CONTAINER_HOST=${MARKER}\n`],
+    ["supabase/.env", `export CONTAINER_CONNECTION=${MARKER}\n`],
     ["bunfig.toml", ""],
   ])("refuses %s too", (file, text) => {
     const { root } = checkout({ [file]: text });

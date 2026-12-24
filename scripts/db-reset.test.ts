@@ -103,6 +103,9 @@ describe("pnpm db:reset", () => {
     ["a SUPABASE_* name in .env.local", { ".env.local": `SUPABASE_DB_PORT=${MARKER}\n` }, {}, ".env.local sets SUPABASE_DB_PORT."],
     ["Docker's name in supabase/.env", { "supabase/.env": `DOCKER_CONTEXT=${MARKER}\n` }, {}, "supabase/.env sets DOCKER_CONTEXT."],
     ["a bunfig.toml", { "bunfig.toml": "" }, {}, "bunfig.toml is in this checkout's folder"],
+    // Podman's two names (USE-247, 6f5e8e9e): db:reset has no Docker step of its own to stop first.
+    ["Podman's CONTAINER_HOST in .env.local", { ".env.local": `CONTAINER_HOST=${MARKER}\n` }, {}, ".env.local sets CONTAINER_HOST."],
+    ["Podman's CONTAINER_CONNECTION in supabase/.env", { "supabase/.env": `CONTAINER_CONNECTION=${MARKER}\n` }, {}, "supabase/.env sets CONTAINER_CONNECTION."],
     ["a SUPABASE_* name in the shell", {}, { SUPABASE_PROJECT_ID: MARKER }, "Your shell sets SUPABASE_PROJECT_ID."],
     ["a BUN_OPTIONS in the shell", {}, { BUN_OPTIONS: MARKER }, "Your shell sets BUN_OPTIONS."],
   ])(
