@@ -2271,6 +2271,19 @@ async function holdPastCascade(userId: string) {
   return holdLock((tx) => tx`select 1 from auth.flow_state where id = ${flow} for update`);
 }
 
+/** An account signed in with an email code, with a new app enrolled and challenged through the real sign-in service; its id goes in `made`, for its describe's clean-up (USE-228, and USE-236 since). */
+async function enrolledApp(made: string[]): Promise<AppAccount> {
+  const email = `delete-app-${randomUUID()}@example.test`;
+  const id = await createAccount(email);
+  made.push(id);
+  const client = await signInWithCode(email);
+  const enrolled = await client.auth.mfa.enroll({ factorType: "totp", friendlyName: "Authenticator app", issuer: "Tuckaway" });
+  if (enrolled.error) throw new Error(`enroll: ${enrolled.error.code}`);
+  const challenged = await client.auth.mfa.challenge({ factorId: enrolled.data.id });
+  if (challenged.error) throw new Error(`challenge: ${challenged.error.code}`);
+  return { id, email, client, sessionId: (await claimsOf(client)).session_id, factorId: enrolled.data.id, key: enrolled.data.totp.secret, challengeId: challenged.data.id };
+}
+
 describe("confirming an authenticator app's code takes the account first, without waiting (USE-228, threat 92)", () => {
   const made: string[] = [];
 
@@ -2281,17 +2294,7 @@ describe("confirming an authenticator app's code takes the account first, withou
   });
 
   /** An account signed in with an email code, with a new app enrolled and challenged through the real sign-in service. */
-  async function appAccount(): Promise<AppAccount> {
-    const email = `delete-app-${randomUUID()}@example.test`;
-    const id = await createAccount(email);
-    made.push(id);
-    const client = await signInWithCode(email);
-    const enrolled = await client.auth.mfa.enroll({ factorType: "totp", friendlyName: "Authenticator app", issuer: "Tuckaway" });
-    if (enrolled.error) throw new Error(`enroll: ${enrolled.error.code}`);
-    const challenged = await client.auth.mfa.challenge({ factorId: enrolled.data.id });
-    if (challenged.error) throw new Error(`challenge: ${challenged.error.code}`);
-    return { id, email, client, sessionId: (await claimsOf(client)).session_id, factorId: enrolled.data.id, key: enrolled.data.totp.secret, challengeId: challenged.data.id };
-  }
+  const appAccount = () => enrolledApp(made);
 
   /** An account whose app is set up, signed in again with an email code, with a challenge from that new session: the code at sign-in. */
   async function appAtSignIn(): Promise<AppAccount> {
@@ -2481,4 +2484,320 @@ describe("confirming an authenticator app's code takes the account first, withou
     expect(Object.keys(seen).filter((key) => key !== "verified" && !key.startsWith("error:"))).toEqual([]);
     expect(await settledDeadlocks()).toBe(before);
   }, 120_000);
+});
+
+// ---------------------------------------------------------------------------
+// Threat 92, USE-236 (decision 211): removing a confirmed authenticator app
+// takes the account's auth.users row first, without waiting, just before the
+// factor's delete (removal_takes_account_first on auth.mfa_factors). The held
+// cases follow QA's method (USE-168 comment acd3afcb). A1 to A3, X1, X2 and
+// the race run the real sign-in service; S1 and S2 run its statements in its
+// order (T, on `other`), and O1 the README's lost-app SQL, as postgres, with
+// the real triggers, so those three show this trigger alone. S1's and S2's
+// controls take the factor's lock without its delete, so without the
+// triggers, as on main, and end with exactly one side aborted. Each account
+// has one session, which confirmed its app: the code rule
+// (removal_needs_code) lets that session remove it.
+// ---------------------------------------------------------------------------
+
+/** What the sign-in service answered a removal of the app: "removed", or its error's status and code. */
+const unenrollAnswer = (a: AppAccount) =>
+  a.client.auth.mfa.unenroll({ factorId: a.factorId }).then(
+    ({ error }) => (error ? `error:${error.status ?? "none"}:${error.code ?? "none"}` : "removed"),
+    (error: Error) => `threw:${error.name}`,
+  );
+
+/**
+ * T's first statement, as the service's (api/mfa.go:1100): the factor's
+ * delete. With `control`, the lock that delete takes on the factor, without
+ * its triggers or its cascade to the challenges, as on main.
+ */
+const removeFactor =
+  (a: AppAccount, control = false): Step =>
+  async (tx) => {
+    if (control) await tx`select 1 from auth.mfa_factors where id = ${a.factorId} for update`;
+    else await tx`delete from auth.mfa_factors where id = ${a.factorId}`;
+    return "factor";
+  };
+
+/**
+ * T's statements 2 and 3, as the service's DowngradeSessionsToAAL1
+ * (models/factor.go:449–463; models/sessions.go:355–357): the session's
+ * app-code claim, then the sessions that named the factor back to aal1. It
+ * leaves out the recovery-code sets, which no account has, and the log row,
+ * which no deletion waits for. A control's T rolls back at the end, so its
+ * answer is `error:rolled-back` once its statements have run.
+ */
+const downgradeSessions =
+  (a: AppAccount, rollBack = false): Step =>
+  async (tx) => {
+    await tx`delete from auth.mfa_amr_claims where session_id = ${a.sessionId} and authentication_method = 'totp'`;
+    await tx`update auth.sessions set aal = 'aal1', factor_id = null where user_id = ${a.id} and factor_id = ${a.factorId}`;
+    if (rollBack) throw Object.assign(new Error("a control's removal changes nothing"), { code: "rolled-back" });
+    return "removed";
+  };
+
+/**
+ * The sign-in service's tables that only a deletion's cascade touches, of
+ * which the backend holds a lock: none until its delete of auth.users has
+ * gone through, since each of the cascade's deletes locks its table and
+ * keeps the lock. Asked on `third`.
+ */
+async function cascadeLocksOf(pid: number): Promise<string[]> {
+  const rows = await third`
+    select distinct l.relation::regclass::text as name from pg_locks l
+     where l.pid = ${pid} and l.locktype = 'relation'
+       and l.relation = any(array['auth.sessions', 'auth.refresh_tokens', 'auth.mfa_amr_claims', 'auth.mfa_factors', 'auth.mfa_challenges']::regclass[])
+     order by 1`;
+  return rows.map((row) => row.name as string);
+}
+
+/**
+ * Whether removal_needs_code would let the account's own removal through
+ * now: one live session, and an app code from a live session in the last 5
+ * minutes (20261207060000_second_step.sql). Asked on `third`.
+ */
+async function codeRuleLets(a: AppAccount): Promise<boolean> {
+  const [row] = await third`
+    select (select count(*) from auth.sessions s where s.user_id = ${a.id} and (s.not_after is null or s.not_after > now())) = 1
+       and exists (select 1 from auth.sessions s join auth.mfa_amr_claims c on c.session_id = s.id
+                    where s.user_id = ${a.id} and (s.not_after is null or s.not_after > now())
+                      and c.authentication_method = 'totp' and c.updated_at > now() - interval '5 minutes') as lets`;
+  return row.lets as boolean;
+}
+
+describe("removing an authenticator app during the deletion (USE-236, threat 92)", () => {
+  const made: string[] = [];
+
+  afterAll(async () => {
+    // A control whose deletion was the side aborted leaves its account, and a case that failed may leave one.
+    const left = await sql`select id from auth.users where id = any(${made}::uuid[])`;
+    for (const row of left) await deleteAccount(row.id as string);
+  });
+
+  /** An account whose one session set its app up through the real sign-in service: a confirmed factor, an aal2 session and a fresh app-code claim. */
+  async function appOn(): Promise<AppAccount> {
+    const a = await enrolledApp(made);
+    const set = await verifyAnswer(a);
+    if (set !== "verified") throw new Error(`set up: ${set}`);
+    return a;
+  }
+
+  /** H holds the account's sessions, so a deletion deletes auth.users and the identities, then waits there, short of the factors, which its cascade reaches after the sessions on the local stack. */
+  const holdSessions = (id: string) => holdLock((tx) => tx`select 1 from auth.sessions where user_id = ${id} for update`);
+
+  /** S2's steps: T's first statement, held; a deletion, once it waits for T; then T's other statements. Resolves with T's answer and the deletion's. */
+  async function removalFirst(a: AppAccount, control = false): Promise<[string, string]> {
+    const t = await holdSteps(other, removeFactor(a, control), downgradeSessions(a, control));
+    try {
+      const deleting = await startDeletion(a.id);
+      // With the trigger at auth.users; on main at the factor, past the sessions.
+      await blockedBy(third, deleting.pid, t.pid, deleting.answer, { what: "the deletion" });
+      return await Promise.all([t.finish(), deleting.answer]);
+    } finally {
+      await t.finish();
+    }
+  }
+
+  it("A1. a removal through the real service, held at its session's app-code claim until the deletion waits for it at the account's row: the removal succeeds, the deletion ends `deleted`, and nothing of the account is left, not even in the sign-in log", async () => {
+    const a = await appOn();
+    const h = await holdLock((tx) => tx`select 1 from auth.mfa_amr_claims where session_id = ${a.sessionId} and authentication_method = 'totp' for update`);
+    try {
+      const removing = unenrollAnswer(a);
+      const service = await serviceBlockedBy(h.pid, removing);
+      const deleting = await startDeletion(a.id);
+      await blockedBy(third, deleting.pid, service, deleting.answer, { what: "the deletion" });
+      // At the account's row, which the service took before the factor's delete: the deletion's cascade hasn't begun. On
+      // main the deletion would pass the row and wait at the factor, holding the cascade's locks. A key share of its own on
+      // the row, from a row its first steps make (USE-181), doesn't conflict with the service's, so it still waits here.
+      expect(await cascadeLocksOf(deleting.pid)).toEqual([]);
+      expect(await h.finish()).toBe("released");
+      expect(await removing).toBe("removed");
+      expect(await deleting.answer).toBe("deleted");
+    } finally {
+      await h.finish();
+    }
+    expect(await leftOf(a.id)).toEqual({});
+    // The removal's log row came before the deletion, which clears the log after the account (USE-237).
+    expect(await auditActionsOf(a.id, a.email)).toEqual([]);
+  }, 60_000);
+
+  it("A2. a removal through the real service after the deletion has deleted auth.users, which the code rule lets through: it fails at once, and the deletion ends `deleted`", async () => {
+    const a = await appOn();
+    const h = await holdSessions(a.id);
+    try {
+      const deleting = await startDeletion(a.id);
+      await blockedBy(third, deleting.pid, h.pid, deleting.answer, { what: "the deletion" });
+      // So a refusal can only come from a lock on the account's row.
+      expect(await codeRuleLets(a)).toBe(true);
+      // The service answers any database refusal with 500; this one comes while H still holds the deletion, well inside the 20 s lock timeout.
+      expect(await within(10_000, unenrollAnswer(a))).toMatch(/^error:500:/);
+      expect(await h.finish()).toBe("released");
+      expect(await deleting.answer).toBe("deleted");
+    } finally {
+      await h.finish();
+    }
+    expect(await leftOf(a.id)).toEqual({});
+  }, 60_000);
+
+  it("A3. a removal through the real service after the deletion's cascade has taken the factor: it waits for the deletion, which ends `deleted`, then succeeds with nothing to remove, and only its sign-in log row is left (threat 233)", async () => {
+    const a = await appOn();
+    const h = await holdPastCascade(a.id);
+    try {
+      const deleting = await startDeletion(a.id);
+      await blockedBy(third, deleting.pid, h.pid, deleting.answer, { what: "the deletion" });
+      // Past its whole cascade, the factors among it, in whatever order this database runs it.
+      expect(await cascadeLocksOf(deleting.pid)).toContain("auth.mfa_factors");
+      const removing = unenrollAnswer(a);
+      // At its factor, which the deletion has deleted.
+      await serviceBlockedBy(deleting.pid, removing);
+      expect(await h.finish()).toBe("released");
+      expect(await deleting.answer).toBe("deleted");
+      expect(await removing).toBe("removed");
+    } finally {
+      await h.finish();
+    }
+    expect(await leftOf(a.id)).toEqual({});
+    // Written after the deletion had cleared the log.
+    expect(await auditActionsOf(a.id, a.email)).toEqual(["factor_unenrolled"]);
+  }, 60_000);
+
+  it("S1. a removal (T) after the deletion has deleted auth.users: its factor's delete fails at once with 55P03, and the deletion ends `deleted`", async () => {
+    const a = await appOn();
+    const h = await holdSessions(a.id);
+    try {
+      const deleting = await startDeletion(a.id);
+      await blockedBy(third, deleting.pid, h.pid, deleting.answer, { what: "the deletion" });
+      const removing = await startOn(other, async (tx) => (await removeFactor(a)(tx)) + (await downgradeSessions(a)(tx)));
+      expect(await within(10_000, removing.answer)).toBe("error:55P03");
+      expect(await h.finish()).toBe("released");
+      expect(await deleting.answer).toBe("deleted");
+    } finally {
+      await h.finish();
+    }
+    expect(await leftOf(a.id)).toEqual({});
+  }, 60_000);
+
+  it("S1 with the factor's statement as on main: the deletion passes the sessions and waits for the factor, the removal's sessions update waits for the deletion, and Postgres aborts one side", async () => {
+    const a = await appOn();
+    const h = await holdSessions(a.id);
+    try {
+      const deleting = await startDeletion(a.id);
+      await blockedBy(third, deleting.pid, h.pid, deleting.answer, { what: "the deletion" });
+      const t = await holdSteps(other, removeFactor(a, true), downgradeSessions(a, true));
+      try {
+        expect(t.first).toBe("factor");
+        expect(await h.finish()).toBe("released");
+        await blockedBy(third, deleting.pid, t.pid, deleting.answer, { what: "the deletion" });
+        const [removed, deleted] = await Promise.all([t.finish(), deleting.answer]);
+        oneAborted(removed, deleted, /^error:rolled-back$/);
+      } finally {
+        await t.finish();
+      }
+    } finally {
+      await h.finish();
+    }
+  }, 60_000);
+
+  it("S2. a removal (T), held after its factor's delete until the deletion waits for it: both finish, and nothing of the account is left", async () => {
+    const a = await appOn();
+    expect(await removalFirst(a)).toEqual(["removed", "deleted"]);
+    expect(await leftOf(a.id)).toEqual({});
+  }, 60_000);
+
+  it("S2 with the factor's statement as on main: they deadlock, and Postgres aborts one side", async () => {
+    const a = await appOn();
+    const [removed, deleted] = await removalFirst(a, true);
+    oneAborted(removed, deleted, /^error:rolled-back$/);
+  }, 60_000);
+
+  it("O1. the README's lost-app SQL after the deletion has deleted auth.users: it fails at once with the message the README quotes, and the deletion ends `deleted`", async () => {
+    const a = await appOn();
+    const h = await holdSessions(a.id);
+    try {
+      const deleting = await startDeletion(a.id);
+      await blockedBy(third, deleting.pid, h.pid, deleting.answer, { what: "the deletion" });
+      // Step 2's first statement, as the owner runs it in the SQL Editor.
+      const lostApp = other
+        .begin(async (tx) => {
+          await tx`set local lock_timeout = '20s'`;
+          await tx`delete from auth.mfa_factors where user_id = ${a.id}`;
+          return "removed";
+        })
+        .catch((error: { code?: string; message?: string }) => `error:${error.code ?? "unknown"}:${error.message}`);
+      expect(await within(10_000, lostApp)).toBe('error:55P03:could not obtain lock on row in relation "users"');
+      expect(await h.finish()).toBe("released");
+      expect(await deleting.answer).toBe("deleted");
+    } finally {
+      await h.finish();
+    }
+    expect(await leftOf(a.id)).toEqual({});
+  }, 60_000);
+
+  it("X1. another account's removal through the real service while an account's deletion is held past auth.users: it succeeds at once, and the deletion is untouched", async () => {
+    const a = await appOn();
+    const b = await appOn();
+    const h = await holdSessions(a.id);
+    try {
+      const deleting = await startDeletion(a.id);
+      await blockedBy(third, deleting.pid, h.pid, deleting.answer, { what: "the deletion" });
+      expect(await within(10_000, unenrollAnswer(b))).toBe("removed");
+      await blockedBy(third, deleting.pid, h.pid, deleting.answer, { what: "the deletion" });
+      expect(await h.finish()).toBe("released");
+      expect(await deleting.answer).toBe("deleted");
+    } finally {
+      await h.finish();
+    }
+    const [factor] = await sql`select count(*)::int as n from auth.mfa_factors where id = ${b.factorId}`;
+    expect(factor.n).toBe(0);
+    expect(await leftOf(a.id)).toEqual({});
+  }, 60_000);
+
+  it("X2. another account's setup, whose sweep deletes an old unconfirmed app of an account whose deletion is held past auth.users: it succeeds at once, and the deletion ends `deleted`", async () => {
+    // C: an app setup started and never challenged, older than the service's 5 minutes.
+    const cEmail = `delete-app-${randomUUID()}@example.test`;
+    const c = await createAccount(cEmail);
+    made.push(c);
+    const cEnrolled = await (await signInWithCode(cEmail)).auth.mfa.enroll({ factorType: "totp", friendlyName: "Authenticator app", issuer: "Tuckaway" });
+    if (cEnrolled.error) throw new Error(`enroll: ${cEnrolled.error.code}`);
+    await sql`update auth.mfa_factors set created_at = now() - interval '10 minutes' where id = ${cEnrolled.data.id}`;
+    // B: signed in, with no app.
+    const bEmail = `delete-app-${randomUUID()}@example.test`;
+    made.push(await createAccount(bEmail));
+    const b = await signInWithCode(bEmail);
+    const h = await holdSessions(c);
+    try {
+      const deleting = await startDeletion(c);
+      await blockedBy(third, deleting.pid, h.pid, deleting.answer, { what: "the deletion" });
+      // Every setup first deletes every account's old unconfirmed apps (models/factor.go:500–512), C's among them.
+      const setUp = b.auth.mfa.enroll({ factorType: "totp", friendlyName: "Authenticator app", issuer: "Tuckaway" }).then(
+        ({ error }) => (error ? `error:${error.status ?? "none"}:${error.code ?? "none"}` : "enrolled"),
+        (error: Error) => `threw:${error.name}`,
+      );
+      expect(await within(10_000, setUp)).toBe("enrolled");
+      const [swept] = await third`select count(*)::int as n from auth.mfa_factors where id = ${cEnrolled.data.id}`;
+      expect(swept.n).toBe(0);
+      expect(await h.finish()).toBe("released");
+      expect(await deleting.answer).toBe("deleted");
+    } finally {
+      await h.finish();
+    }
+    expect(await leftOf(c)).toEqual({});
+  }, 60_000);
+
+  it("R1. a removal through the real service and the account's deletion at the same moment, 25 times: always `deleted`, and no deadlock", async () => {
+    const before = await settledDeadlocks();
+    const seen: Record<string, number> = {};
+    for (let round = 0; round < ROUNDS; round += 1) {
+      const a = await appOn();
+      const [removed, deleted] = await Promise.all([unenrollAnswer(a), deletion(a.id)]);
+      expect(deleted).toBe("deleted");
+      tally(seen, removed);
+      // Not the sign-in log: a removal that came after the deletion leaves its row there (threat 233).
+      expect(await leftOf(a.id)).toEqual({});
+    }
+    // A removal that came first succeeds; one that came later fails at once, or finds nothing left to remove.
+    expect(Object.keys(seen).filter((key) => key !== "removed" && !key.startsWith("error:"))).toEqual([]);
+    expect(await settledDeadlocks()).toBe(before);
+  }, 180_000);
 });
