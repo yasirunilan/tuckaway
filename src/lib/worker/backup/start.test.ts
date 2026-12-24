@@ -52,6 +52,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
   for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
 });
@@ -126,6 +127,41 @@ describe("a backup run", () => {
     expect(sendBackupPing).toHaveBeenLastCalledWith(new URL(PING), "fail", "ok", { triggers: "missing:one_authenticator" });
     await deps.ping("success", "ok", "ok");
     expect(sendBackupPing).toHaveBeenLastCalledWith(new URL(PING), "success", "ok", { triggers: "ok" });
+  });
+
+  it("reads the sign-in service's version at the project's address with the publishable key, never the secret key (USE-290)", async () => {
+    const PROJECT = "https://madeupref.supabase.example.com";
+    const PUBLISHABLE = "sb_publishable_SENTINEL-publishable-key";
+    const SECRET = "sb_secret_SENTINEL-service-key";
+    const requests: { url: string; headers: [string, string][] }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        requests.push({ url: String(input), headers: [...new Headers(init?.headers)] });
+        return new Response(JSON.stringify({ version: "v2.201.0", name: "GoTrue" }), { status: 200 });
+      }),
+    );
+
+    await startBackupRun(b2Settings({ NEXT_PUBLIC_SUPABASE_URL: PROJECT, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: PUBLISHABLE, SUPABASE_SECRET_KEY: SECRET }));
+    const deps = runBackup.mock.calls[0][0];
+
+    expect(await deps.signInVersion(5_000)).toBe("moved:v2.200.0->v2.201.0");
+    expect(requests).toEqual([{ url: `${PROJECT}/auth/v1/health`, headers: [["apikey", PUBLISHABLE]] }]);
+    expect(JSON.stringify(requests)).not.toContain(SECRET);
+    // The field goes with the ping, after the trigger check's.
+    await deps.ping("fail", "ok", "ok", "moved:v2.200.0->v2.201.0");
+    expect(sendBackupPing).toHaveBeenLastCalledWith(new URL(PING), "fail", "ok", { triggers: "ok", signInVersion: "moved:v2.200.0->v2.201.0" });
+  });
+
+  it("is unreadable, asking nothing, without the project's address or its publishable key, even with the secret key set (USE-290)", async () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
+
+    await startBackupRun(b2Settings({ SUPABASE_SECRET_KEY: "sb_secret_SENTINEL-service-key", NEXT_PUBLIC_SUPABASE_URL: "https://madeupref.supabase.example.com" }));
+    await startBackupRun(b2Settings({ NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_SENTINEL-publishable-key" }));
+
+    for (const [deps] of runBackup.mock.calls) expect(await deps.signInVersion(5_000)).toBe("unreadable");
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   it("closes the connection, and still answers, when closing fails", async () => {

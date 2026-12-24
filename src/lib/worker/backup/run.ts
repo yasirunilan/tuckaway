@@ -7,9 +7,10 @@ import type { BackupObjectPut, BackupObjectRow, BackupQueue, FileOwner } from ".
 import { sealFileCopy, sealSnapshot, sealText } from "./crypt";
 import { DumpError, type AccountState, type BackupDatabase } from "./dump";
 import { buildSnapshot, provenSnapshot, SNAPSHOT_LIMITS, snapshotName, type SnapshotObject } from "./manifest";
-import type { PingKind } from "./notify";
+import { PING_TIMEOUT_MS, type PingKind } from "./notify";
 import { objectName, payloadText, sha256Hex, type ObjectKind } from "./objects";
 import { runsAlarms, type RunsAlarm } from "./runs-check";
+import { SIGN_IN_VERSION_OK, isSignInVersionField } from "./sign-in-version";
 import { OBJECT_PREFIX, SNAPSHOT_PREFIX, StoreError, type BackupStore, type StoredVersion } from "./store";
 import { triggerAlarms, triggersField, TRIGGERS_OK, UNREADABLE } from "./triggers";
 
@@ -44,6 +45,16 @@ import { triggerAlarms, triggersField, TRIGGERS_OK, UNREADABLE } from "./trigger
 // outcome stays the backup's own: a trigger missing, turned off or changed,
 // or a read that fails, is an alarm, never a stop, and never a failed backup.
 // It pings /fail, whose body gives the backup's outcome first.
+//
+// The same runs read the live sign-in service's version (./sign-in-version.ts,
+// USE-290, decision 229), at the same time as the triggers, into a field of
+// their own, `signInVersion`, which never changes the outcome either. A
+// version other than the one the team last read is told with the backup's own
+// check, at most once a UTC day: the day's first run that writes a snapshot
+// pings /fail and then, once that has answered, the success ping. Healthchecks
+// emails each change of the check's state, so the owner gets a DOWN email and
+// an UP one, and the check ends up: a backup that fails later still turns it
+// down and emails, as it does on any other day (alertPings).
 //
 // The run's clock starts when the request arrived (`startedAt`), and every
 // call to B2, the database or storage is cut off at the hard stop.
@@ -89,10 +100,12 @@ export type BackupCounts = {
 /**
  * `setting` names the setting a `config_error` is about, as a fixed code.
  * `triggers` is the trigger check's own result (./triggers.ts): `ok`, the
- * listed triggers missing or changed, or `unreadable`. It is there on every
- * run that got past the account list, and never changes `outcome`.
+ * listed triggers missing or changed, or `unreadable`. `signInVersion` is the
+ * sign-in service's version compared with the one the team last read
+ * (./sign-in-version.ts). Both are there on every run that got past the
+ * account list, and neither changes `outcome`.
  */
-export type BackupResult = BackupCounts & { outcome: BackupOutcome; triggers?: string; setting?: string };
+export type BackupResult = BackupCounts & { outcome: BackupOutcome; triggers?: string; signInVersion?: string; setting?: string };
 
 export type BackupLimits = {
   /** No account is started after this long. */
@@ -143,6 +156,14 @@ export type BackupLimits = {
   snapshotStoredBytes: number;
   /** The trigger check's own time, or less when the run has less left: past it, `triggers` is `unreadable` and the run goes on. */
   triggersMs: number;
+  /** The version read's own time, body included, or less when the run has less left: past it, `signInVersion` is `unreadable`. */
+  signInVersionMs: number;
+  /**
+   * A failed success ping after a version alarm's /fail is sent again only if
+   * the second try, with its own 5 seconds, ends by this: the bound the run's
+   * log line and alert keep (`hardStopMs`).
+   */
+  pingRetryEndMs: number;
 };
 
 export const BACKUP_LIMITS: BackupLimits = {
@@ -162,6 +183,8 @@ export const BACKUP_LIMITS: BackupLimits = {
   snapshotTextBytes: SNAPSHOT_LIMITS.textBytes,
   snapshotStoredBytes: SNAPSHOT_LIMITS.storedBytes,
   triggersMs: 10_000,
+  signInVersionMs: 5_000,
+  pingRetryEndMs: 285_000,
 };
 
 export type BackupDeps = {
@@ -174,8 +197,10 @@ export type BackupDeps = {
   now: () => number;
   /** When the request arrived, which the run's limits count from; `now()` when not given. */
   startedAt?: number;
-  /** The dead-man's switch (notify.ts), with the `triggers` field once the run has it. Never throws. */
-  ping: (kind: PingKind, outcome: BackupOutcome, triggers?: string) => Promise<unknown>;
+  /** The live sign-in service's version, as the `signInVersion` field (./sign-in-version.ts), within the time given. Never throws. */
+  signInVersion: (withinMs: number) => Promise<string>;
+  /** The dead-man's switch (notify.ts), with the `triggers` and `signInVersion` fields once the run has them. Never throws. */
+  ping: (kind: PingKind, outcome: BackupOutcome, triggers?: string, signInVersion?: string) => Promise<"ok" | "failed">;
 };
 
 /** Why a run stopped, as an outcome and a fixed code, and for `config_error` the setting. */
@@ -227,6 +252,27 @@ export function accountDue(account: AccountState, now: number, limits: Pick<Back
   return account.deletedAt !== null && account.deletedAt > account.checkedAt - limits.deletionOverlapMs;
 }
 
+/** What decides a run's pings. `snapshotToday`: the run's first listing of runs/ held a snapshot from earlier in the run's UTC day. */
+export type AlertState = { outcome: BackupOutcome; triggers?: string; signInVersion?: string; snapshotToday: boolean };
+
+/**
+ * The pings a run sends, in order (decision 229). A failure, or a trigger
+ * alarm, pings /fail, as before. A run that wrote a snapshot pings success,
+ * and while the sign-in service's version isn't the one the team last read,
+ * the UTC day's first such run pings /fail first: Healthchecks emails each
+ * change of state, so the owner hears of the version, and the success ping
+ * brings the check back up, where a later failed backup can still turn it
+ * down. Any other run pings nothing.
+ */
+export function alertPings({ outcome, triggers, signInVersion, snapshotToday }: AlertState): PingKind[] {
+  if (!EXPECTED_OUTCOMES.has(outcome) || (triggers !== undefined && triggers !== TRIGGERS_OK)) return ["fail"];
+  if (outcome !== "ok" || triggers !== TRIGGERS_OK) return [];
+  const versionAlarm = signInVersion !== undefined && signInVersion !== SIGN_IN_VERSION_OK;
+  return versionAlarm && !snapshotToday ? ["fail", "success"] : ["success"];
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 export async function runBackup(deps: BackupDeps, limits: BackupLimits = BACKUP_LIMITS): Promise<BackupResult> {
   const startedAt = deps.startedAt ?? deps.now();
   const elapsed = () => deps.now() - startedAt;
@@ -239,6 +285,10 @@ export async function runBackup(deps: BackupDeps, limits: BackupLimits = BACKUP_
   let alarms: RunsAlarm[] = [];
   // The trigger check's result, the `triggers` field: undefined until the account list is read.
   let triggers: string | undefined;
+  // The version read's result, the `signInVersion` field: undefined until the account list is read.
+  let signInVersion: string | undefined;
+  // Whether runs/ held a snapshot from earlier in the run's UTC day when the run first listed it.
+  let snapshotToday = false;
 
   const hardStop = () => {
     if (elapsed() >= limits.hardStopMs) throw new Stop("timeout");
@@ -523,9 +573,24 @@ export async function runBackup(deps: BackupDeps, limits: BackupLimits = BACKUP_
    * `database()`, so a failure or a cut-off is `unreadable`, never the run's
    * `db_error` or `timeout`: the backup goes on as it would have.
    */
-  async function checkTriggers(): Promise<string> {
+  async function checkTriggers(leftMs: number): Promise<string> {
     try {
-      return triggersField(triggerAlarms(await deps.database.triggers(Math.min(limits.triggersMs, left()))));
+      return triggersField(triggerAlarms(await deps.database.triggers(Math.min(limits.triggersMs, leftMs))));
+    } catch {
+      return UNREADABLE;
+    }
+  }
+
+  /**
+   * The sign-in service's version, outside the run's wrappers as the trigger
+   * check is: whatever happens to the read, the field is `unreadable` at worst
+   * and the backup goes on. Only a field in its fixed form is kept, so the
+   * route's answer holds nothing else either.
+   */
+  async function checkSignInVersion(leftMs: number): Promise<string> {
+    try {
+      const field = await deps.signInVersion(Math.min(limits.signInVersionMs, leftMs));
+      return isSignInVersionField(field) ? field : UNREADABLE;
     } catch {
       return UNREADABLE;
     }
@@ -551,7 +616,9 @@ export async function runBackup(deps: BackupDeps, limits: BackupLimits = BACKUP_
       mainKey(requireMainKey);
       const accounts: AccountState[] = await database((within) => deps.database.accounts(within));
       // Every run that gets past the account list: `already_done`, and a run started by hand, too.
-      triggers = await checkTriggers();
+      // The two reads at the same time, each given its time from the same moment.
+      const leftMs = left();
+      [triggers, signInVersion] = await Promise.all([checkTriggers(leftMs), checkSignInVersion(leftMs)]);
       const departed = accounts.filter((account) => account.departed);
       const live = accounts.filter((account) => !account.departed);
       const now = deps.now();
@@ -560,6 +627,8 @@ export async function runBackup(deps: BackupDeps, limits: BackupLimits = BACKUP_
       // The newest snapshot: one is due when an account was finished after it.
       const snapshots = await store((within) => deps.store.list(SNAPSHOT_PREFIX, within));
       const newest = Math.max(-Infinity, ...[...snapshots.values()].map((found) => found.uploadedAt));
+      // Listed before this run writes its own: a version alarm is told at the UTC day's first snapshot only.
+      snapshotToday = [...snapshots.values()].some((found) => Math.floor(found.uploadedAt / DAY_MS) === Math.floor(startedAt / DAY_MS));
       const lastFinished = Math.max(-Infinity, ...live.map((account) => account.checkedAt ?? -Infinity));
       const snapshotStale = newest === -Infinity || lastFinished > newest + limits.clockSkewMs || (live.length === 0 && now - newest >= limits.dueAfterMs);
 
@@ -611,12 +680,23 @@ export async function runBackup(deps: BackupDeps, limits: BackupLimits = BACKUP_
   // Something under runs/ that no run makes: the run says so, whatever else went well.
   if (alarms.length > 0 && EXPECTED_OUTCOMES.has(outcome)) outcome = "tampered";
 
-  // The backup's own outcome, untouched by the trigger check, then the check's field (the logger keeps that order).
-  deps.log({ event: "backup_run", outcome, triggers, errorCode, setting, alarms: alarms.length > 0 ? alarms.join(",") : undefined, ...counts, ms: Math.max(0, elapsed()) });
-  // Up only when both are well; down when either is not. A run that stopped
-  // before the check, with no field, pings as it always has.
-  const triggersWrong = triggers !== undefined && triggers !== TRIGGERS_OK;
-  if (outcome === "ok" && triggers === TRIGGERS_OK) await deps.ping("success", outcome, triggers);
-  else if (!EXPECTED_OUTCOMES.has(outcome) || triggersWrong) await deps.ping("fail", outcome, triggers);
-  return { outcome, ...(triggers !== undefined ? { triggers } : {}), ...(setting ? { setting } : {}), ...counts };
+  // The backup's own outcome, untouched by the two checks, then their fields (the logger keeps that order).
+  deps.log({ event: "backup_run", outcome, triggers, signInVersion, errorCode, setting, alarms: alarms.length > 0 ? alarms.join(",") : undefined, ...counts, ms: Math.max(0, elapsed()) });
+  // One after the other: a success ping that reached Healthchecks before the
+  // /fail would leave the check down for the rest of the day.
+  const kinds = alertPings({ outcome, triggers, signInVersion, snapshotToday });
+  for (const kind of kinds) {
+    const sent = await deps.ping(kind, outcome, triggers, signInVersion);
+    // The pair's success ping is what brings the check back up, so it gets a
+    // second try, if that can still end in time. Any other ping gets none.
+    const pairUp = kinds.length === 2 && kind === "success";
+    if (sent === "failed" && pairUp && elapsed() + PING_TIMEOUT_MS <= limits.pingRetryEndMs) await deps.ping(kind, outcome, triggers, signInVersion);
+  }
+  return {
+    outcome,
+    ...(triggers !== undefined ? { triggers } : {}),
+    ...(signInVersion !== undefined ? { signInVersion } : {}),
+    ...(setting ? { setting } : {}),
+    ...counts,
+  };
 }
