@@ -445,12 +445,14 @@ email_optional = false
 # "Continue with Google" for existing accounts (USE-119). Off on this stack, so no test can reach
 # Google; the app's tests mock Supabase's side of the flow. To try it by hand,
 # make a Google OAuth client of your own whose redirect URI is http://127.0.0.1:54321/auth/v1/callback,
-# put its ID and secret in supabase/.env (git-ignored) as the two variables below, set enabled = true
-# here and restart the stack; never commit either value. skip_nonce_check stays false everywhere.
+# put its ID and secret in supabase/.env (git-ignored) as LOCAL_GOOGLE_CLIENT_ID and
+# LOCAL_GOOGLE_SECRET, set enabled = true here and restart the stack; never commit either value.
+# Neither name starts with SUPABASE_: `pnpm db:start` and `pnpm db:reset` refuse such a name in an
+# .env file, since the CLI takes those as settings (USE-247). skip_nonce_check stays false everywhere.
 [auth.external.google]
 enabled = false
-client_id = "env(SUPABASE_AUTH_EXTERNAL_GOOGLE_CLIENT_ID)"
-secret = "env(SUPABASE_AUTH_EXTERNAL_GOOGLE_SECRET)"
+client_id = "env(LOCAL_GOOGLE_CLIENT_ID)"
+secret = "env(LOCAL_GOOGLE_SECRET)"
 redirect_uri = ""
 url = ""
 skip_nonce_check = false

@@ -136,8 +136,9 @@ describe("sign-in settings in supabase/config.toml", () => {
   it("keeps Google off locally, with its client from the environment and the nonce check on", () => {
     const google = section("auth.external.google");
     expect(google.enabled).toBe("false");
-    expect(google.client_id).toBe('"env(SUPABASE_AUTH_EXTERNAL_GOOGLE_CLIENT_ID)"');
-    expect(google.secret).toBe('"env(SUPABASE_AUTH_EXTERNAL_GOOGLE_SECRET)"');
+    // Not SUPABASE_* names, which `pnpm db:start` refuses in an .env file (USE-247).
+    expect(google.client_id).toBe('"env(LOCAL_GOOGLE_CLIENT_ID)"');
+    expect(google.secret).toBe('"env(LOCAL_GOOGLE_SECRET)"');
     expect(google.skip_nonce_check).toBe("false");
     expect(google.email_optional).toBe("false");
     expect(auth.enable_manual_linking).toBe("false");
