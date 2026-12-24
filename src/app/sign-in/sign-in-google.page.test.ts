@@ -88,6 +88,8 @@ describe("the line after Google", () => {
     ["failed", "Google sign-in didn't work.It works only with a Gmail or Google Workspace address that already has a Tuckaway account. Try again, or sign in with an email code."],
     ["no_account", "No Tuckaway account uses this Google address.Try a different Google account, or sign in with an email code to the address your account uses."],
     ["cancelled", "Google sign-in was cancelled."],
+    // USE-116; since USE-265 also from the ended marker's stopped value (sign-in-stopped.page.test.ts).
+    ["stopped", "This account can't sign in.If you think this is a mistake, ask whoever runs this Tuckaway."],
   ])("%s is drawn into the polite status region, and focus is not moved", async (notice, text) => {
     auth.notice = notice;
     render(createElement(SignInForm, { next: "/", google: true }));
