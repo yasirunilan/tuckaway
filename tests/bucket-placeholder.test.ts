@@ -57,6 +57,46 @@ describe("scanBucketNames", () => {
     expect(message).not.toContain("abc ");
   });
 
+  // A command needn't start its line or code span (qa47f, USE-284).
+  const STARTS: [string, (name: string) => string][] = [
+    ["after &&", (name) => `brew upgrade b2-tools && b2 bucket get ${name}`],
+    ["after ||", (name) => `true || b2 bucket get ${name}`],
+    ["after ;", (name) => `cd backups; b2 bucket get ${name}`],
+    ["after |", (name) => `yes | b2 bucket get ${name}`],
+    ["after &", (name) => `sleep 1 & b2 bucket get ${name}`],
+    ["after settings", (name) => `B2_APPLICATION_KEY_ID=x B2_APPLICATION_KEY=y b2 bucket get ${name}`],
+    ["after env", (name) => `env B2_APPLICATION_KEY_ID=x b2 bucket get ${name}`],
+    ["after sudo and its options", (name) => `sudo -u someone b2 bucket get ${name}`],
+    ["after uvx", (name) => `uvx b2 bucket get ${name}`],
+    ["after pipx run", (name) => `pipx run b2 bucket get ${name}`],
+    ["after python -m", (name) => `python3 -m b2 bucket get ${name}`],
+    ["in $( )", (name) => `echo "$(b2 bucket get ${name})"`],
+    ["in quotes after sh -c", (name) => `sh -c "b2 bucket get ${name}"`],
+    ["by a path to the tool", (name) => `~/.local/bin/b2 bucket get ${name}`],
+    ["after a prompt", (name) => `$ b2 bucket get ${name}`],
+  ];
+
+  it.each(STARTS)("finds a bucket in a command %s, in a code block and in a code span", (_, command) => {
+    for (const text of [fence(command(MADE_UP)), `Run \`${command(MADE_UP)}\` now.`]) {
+      expect(scanBucketNames(text).findings.map((finding) => finding.kind)).toEqual(["word"]);
+    }
+  });
+
+  it.each(STARTS)("passes the placeholder in a command %s", (_, command) => {
+    for (const text of [fence(command(BUCKET_PLACEHOLDER)), `Run \`${command(BUCKET_PLACEHOLDER)}\` now.`]) {
+      expect(scanBucketNames(text)).toEqual({ findings: [], commands: 1, placeholders: 1 });
+    }
+  });
+
+  it("ends a command where the next one starts", () => {
+    expect(scanBucketNames(fence("b2 account authorize && cat backup-notes.txt | grep governance-rules"))).toEqual({
+      findings: [],
+      commands: 1,
+      placeholders: 0,
+    });
+    expect(scanBucketNames(fence(`b2 account authorize && b2 bucket get ${MADE_UP}`)).findings).toEqual([{ line: 2, kind: "word", word: 7 }]);
+  });
+
   it("gives the line the name is on, and the command's word for a word", () => {
     const text = ["# Backups", "", fence("b2 account authorize", `b2 bucket get ${MADE_UP}`)].join("\n");
     const [finding] = scanBucketNames(text).findings;

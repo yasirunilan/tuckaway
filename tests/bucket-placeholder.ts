@@ -8,11 +8,14 @@
 // A finding says where, by line and kind, and never what it found: a CI log is
 // public too, so a check that printed the name would publish it again.
 //
-// A `b2` command is a line in a fenced code block, or a code span, that starts
-// with `b2 `. Inside one, a bucket is named by `--bucket`, by a `b2://`
-// address, or by any word with a bucket name's shape (B2 allows 6 to 63
-// letters, digits and hyphens) that isn't one of the tool's own words below.
-// Addresses and settings count anywhere in the text, prose included.
+// A `b2` command starts at any `b2` word in a fenced code block's line or in a
+// code span, whatever comes before it: the line's start, a prompt, `&&` or
+// `;`, a setting such as `X=1`, or a runner such as `sudo` or `uvx`. It runs
+// to the next `&&`, `||`, `;`, `|`, `&`, bracket or backtick, or the line's
+// end. Inside one, a bucket is named by `--bucket`, by a `b2://` address, or
+// by any word with a bucket name's shape (B2 allows 6 to 63 letters, digits
+// and hyphens) that isn't one of the tool's own words below. Addresses and
+// settings count anywhere in the text, prose included.
 
 export const BUCKET_PLACEHOLDER = "<your-backup-bucket>";
 
@@ -37,6 +40,11 @@ const BUCKET_SHAPE = /^[A-Za-z0-9-]{6,63}$/;
 const FENCE = /^\s*(```|~~~)/;
 const ADDRESS = /b2:\/\/([^/\s`'")\]]*)/g;
 const SETTING = /BACKUP_B2_BUCKET\s*=\s*([^\s`]*)/g;
+/** Where one shell command ends and the next may start. */
+const SEPARATOR = /(&&|\|\||[;&|()`])/g;
+const IS_SEPARATOR = /^(?:&&|\|\||[;&|()`])$/;
+/** The tool itself, also by a path to it. */
+const B2 = /^(?:.*\/)?b2(?:\.exe)?$/;
 
 export type FindingKind = "address" | "setting" | "option" | "word";
 
@@ -54,15 +62,27 @@ function unquoted(token: string): string {
   return token.replace(/^["']+|["',;:.]+$/g, "");
 }
 
-/** A command's words, without a trailing comment, with continued lines joined. */
-function words(command: string): string[] {
-  return command.replace(/\s#.*$/, "").trim().split(/\s+/);
+/** A line's words, without a trailing comment, with each separator a word of its own. */
+function words(text: string): string[] {
+  return text.replace(/(^|\s)#.*$/, "").replace(SEPARATOR, " $1 ").trim().split(/\s+/);
 }
 
-function checkCommand(command: string, line: number, scan: Scan): void {
-  const tokens = words(command);
-  for (let i = 1; i < tokens.length; i++) {
+/** Checks the words of each `b2` command in `text`, a fenced line or a code span. */
+function checkCommands(text: string, line: number, scan: Scan): void {
+  const tokens = words(text);
+  let inCommand = false;
+  for (let i = 0; i < tokens.length; i++) {
     const token = unquoted(tokens[i]);
+    if (IS_SEPARATOR.test(tokens[i])) {
+      inCommand = false;
+      continue;
+    }
+    if (B2.test(token)) {
+      scan.commands++;
+      inCommand = true;
+      continue;
+    }
+    if (!inCommand) continue;
     if (token === "--bucket" || token.startsWith("--bucket=")) {
       const named = token === "--bucket" ? unquoted(tokens[i + 1] ?? "") : token.slice("--bucket=".length);
       if (named === BUCKET_PLACEHOLDER) scan.placeholders++;
@@ -96,18 +116,9 @@ export function scanBucketNames(markdown: string): Scan {
       while (/\\\s*$/.test(text) && index + 1 < lines.length && !FENCE.test(lines[index + 1])) {
         text = text.replace(/\\\s*$/, " ") + lines[++index];
       }
-      const command = text.trim().replace(/^\$\s+/, "");
-      if (/^b2\s/.test(command)) {
-        scan.commands++;
-        checkCommand(command, line, scan);
-      }
+      checkCommands(text, line, scan);
     } else {
-      for (const span of text.matchAll(/`([^`]+)`/g)) {
-        if (/^b2\s/.test(span[1])) {
-          scan.commands++;
-          checkCommand(span[1], line, scan);
-        }
-      }
+      for (const span of text.matchAll(/`([^`]+)`/g)) checkCommands(span[1], line, scan);
     }
     for (const address of text.matchAll(ADDRESS)) {
       if (address[1] === "") continue;
