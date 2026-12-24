@@ -153,6 +153,22 @@ describe("pnpm db:stop", () => {
     SLOW,
   );
 
+  // qa47f's finding 3: `-hx` was named "-h", which db:stop takes.
+  it(
+    "stops nothing for short flags written together, naming only the first, never the rest",
+    () => {
+      standIn("checkout/node_modules/.bin/supabase");
+      const run = dbStop(["-hqzv"]);
+
+      expect(run.status).toBe(1);
+      expect(run.ranCli).toBe(false);
+      expect(run.out).toBe("");
+      expect(run.err).toBe(`\`pnpm db:stop\` stops only this checkout's local stack, so it doesn't take -h\u2026 It doesn't take short flags written together; each flag goes on its own. ${TAKES}\nNothing was run.\n`);
+      expect(run.err).not.toContain("qzv");
+    },
+    SLOW,
+  );
+
   it.each([[[]], [["--no-backup"]], [["--debug"]], [["--no-backup", "--debug"]], [["--help"]], [["-h"]]])(
     "passes %j on unchanged",
     (args) => {

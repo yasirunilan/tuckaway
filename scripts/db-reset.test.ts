@@ -163,6 +163,22 @@ describe("pnpm db:reset", () => {
     SLOW,
   );
 
+  // qa47f's finding 3: `-hx` was named "-h", which db:reset takes.
+  it(
+    "runs nothing for short flags written together, naming only the first, never the rest",
+    () => {
+      standIn("checkout/node_modules/.bin/supabase");
+      const run = dbReset(["-hqzv", "--remote"]);
+
+      expect(run.status).toBe(1);
+      expect(run.ranCli).toBe(false);
+      expect(run.out).toBe("");
+      expect(run.err).toBe(`\`pnpm db:reset\` resets only this checkout's local stack, so it doesn't take --remote or -h\u2026 It doesn't take short flags written together; each flag goes on its own. ${TAKES}\nNothing was run.\n`);
+      expect(run.err).not.toContain("qzv");
+    },
+    SLOW,
+  );
+
   it.each([[[]], [["--no-seed"]], [["--sql-paths", "a.sql", "--sql-paths=b.sql"]], [["--version", "20261224000000"]], [["--version=20261224000000"]], [["--last", "2"]], [["--local"]], [["--debug"]], [["--help"]], [["-h"]]])(
     "passes %j on unchanged",
     (args) => {

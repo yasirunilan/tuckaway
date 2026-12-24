@@ -301,7 +301,9 @@ export function flagName(word) {
  * takes a value has it as `=value` or as the next word, unless that word
  * starts with `-`: it is then checked as a flag of its own. Supabase CLI
  * 3.7.0's parser matches a flag's name exactly, letter case included, and
- * never by a prefix, so neither does this.
+ * never by a prefix, so neither does this. Short flags written together,
+ * such as `-hx`, are named by the first one and JOINED, as `-h` and an
+ * ellipsis: the rest can be other flags or a value, and is never shown.
  * @param {readonly string[]} argv
  * @param {Readonly<Record<string, boolean>>} takes each flag taken, and whether it takes a value
  * @returns {{ flags: string[], words: boolean }}
@@ -322,12 +324,19 @@ export function untakenWords(argv, takes) {
       flags.add(`${name} with a value`);
       continue;
     }
+    if (/^-[A-Za-z][^=]/.test(word)) {
+      flags.add(`${word.slice(0, 2)}${JOINED}`);
+      continue;
+    }
     const shown = flagName(word);
     if (shown === null) words = true;
     else flags.add(shown);
   }
   return { flags: [...flags].sort(), words };
 }
+
+/** What follows a short flag's letter when more was written after it, as in a refusal of `-hx`: an ellipsis. */
+export const JOINED = "\u2026";
 
 /**
  * "A", "A or B", "A, B or C".
@@ -348,7 +357,10 @@ export function flagLine(only, { flags, words }, taken) {
     flags.length === 0
       ? "words other than its flags, which aren't shown here"
       : `${orList(flags)}${words ? ", or other words, which aren't shown here" : ""}`;
-  return `${only}, so it doesn't take ${not}. It takes ${andList(taken)}.`;
+  // An ellipsis ends its sentence with no full stop after it.
+  const stop = not.endsWith(JOINED) ? "" : ".";
+  const joined = flags.some((flag) => flag.endsWith(JOINED)) ? " It doesn't take short flags written together; each flag goes on its own." : "";
+  return `${only}, so it doesn't take ${not}${stop}${joined} It takes ${andList(taken)}.`;
 }
 
 /**

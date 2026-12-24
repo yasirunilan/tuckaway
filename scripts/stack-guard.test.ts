@@ -383,6 +383,13 @@ describe("a command's flags", () => {
     expect(untakenWords(["--no-seed", MARKER], TAKES)).toEqual({ flags: [], words: true });
   });
 
+  // qa47f's finding 3 on USE-298: `-hx` was named "-h", a flag the command takes.
+  it("names short flags written together by the first one and an ellipsis, never the rest", () => {
+    expect(untakenWords(["-hx"], TAKES)).toEqual({ flags: ["-h\u2026"], words: false });
+    expect(untakenWords([`-o${MARKER}`, "-h"], TAKES)).toEqual({ flags: ["-o\u2026"], words: false });
+    expect(untakenWords(["-h=1"], TAKES)).toEqual({ flags: ["-h with a value"], words: false });
+  });
+
   it("matches a flag's name exactly, never by letter case or a prefix", () => {
     expect(untakenWords(["--NO-SEED", "--no-se", "--no-seeds", "--sql-path=a.sql"], TAKES).flags).toEqual(["--NO-SEED", "--no-se", "--no-seeds", "--sql-path"]);
   });
@@ -396,6 +403,17 @@ describe("a command's flags", () => {
       `${only}, so it doesn't take --, --remote or --workdir, or other words, which aren't shown here. It takes --no-seed and --version.`,
     );
     expect(flagLine(only, { flags: [], words: true }, taken)).toBe(`${only}, so it doesn't take words other than its flags, which aren't shown here. It takes --no-seed and --version.`);
+  });
+
+  it("says short flags written together aren't taken, and that each goes on its own", () => {
+    const only = "`pnpm db:made-up` acts only on this checkout's local stack";
+    const taken = ["--no-seed", "--help"];
+    const joined = "It doesn't take short flags written together; each flag goes on its own.";
+    expect(flagLine(only, { flags: ["-h\u2026"], words: false }, taken)).toBe(`${only}, so it doesn't take -h\u2026 ${joined} It takes --no-seed and --help.`);
+    expect(flagLine(only, { flags: ["-h\u2026", "-x"], words: false }, taken)).toBe(`${only}, so it doesn't take -h\u2026 or -x. ${joined} It takes --no-seed and --help.`);
+    expect(flagLine(only, { flags: ["--remote", "-h\u2026"], words: true }, taken)).toBe(
+      `${only}, so it doesn't take --remote or -h\u2026, or other words, which aren't shown here. ${joined} It takes --no-seed and --help.`,
+    );
   });
 
   it("is refused after the settings' lines, and the refusal ends with its last line", () => {

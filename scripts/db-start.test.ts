@@ -397,8 +397,6 @@ describe("a setting that could point the CLI elsewhere", () => {
   );
 });
 
-// Podman's two names, which CLI 3.7.0 uses when Docker doesn't answer
-// (USE-247, 6f5e8e9e).
 // USE-298: --workdir makes the CLI read another folder's config and .env
 // files, --stack opens another stack, and a --network-id of the caller's
 // could put the stack on a network without the 127.0.0.1 address (po111,
@@ -459,6 +457,8 @@ describe("a flag that could point the CLI elsewhere", () => {
   );
 });
 
+// Podman's two names, which CLI 3.7.0 uses when Docker doesn't answer
+// (USE-247, 6f5e8e9e).
 describe("Podman's names in an .env file", () => {
   it.each([
     ["CONTAINER_HOST", ".env.local"],
