@@ -83,6 +83,14 @@ You need pnpm, Docker, jq (`pnpm check` runs CI's Supabase CLI check, which uses
 
 **Close the local stack to your network.** Supabase CLI 3.7 opens the local stack's ports, 54321 to 54324, on every network your computer is on. Anyone on the same Wi-Fi could then sign in to the local database as a superuser with the password every local stack shares, use Studio, which asks for no sign-in, and read your sign-in codes in the mail viewer. `pnpm db:start` starts the stack on a Docker network that publishes its ports only on 127.0.0.1. On Linux, with Docker Engine 28.0.0 or later (28.3.3 or later if firewalld runs), that closes them. Docker Desktop doesn't pass that address on: on macOS its own listener still answers on every network. There, set Docker Desktop's port binding behavior to "Localhost only" (Docker Desktop 4.52 or later), or block incoming connections to Docker in your firewall. After `pnpm db:start`, run `pnpm db:ports`. It lists the stack's ports and where each one answers. It exits with 1 while any of them answers beyond your computer, and with 2 when it can't tell, as on Windows. Until it passes, use the stack only on a network you trust.
 
+**Settings that stop `pnpm db:start` and `pnpm db:reset`** (USE-247). The Supabase CLI takes a `SUPABASE_*` variable in place of the setting in `supabase/config.toml`. The Bun it is built with also loads every name in the checkout's `.env` files into it, Docker's and Podman's own included. So one stray line could make these commands start or empty another stack, or use another Docker or Podman. Both commands stop before running anything when:
+
+- a file whose name starts with `.env`, in the checkout's folder or in `supabase/`, other than the committed `.env.example`, sets a `SUPABASE_*` variable other than the app's own `SUPABASE_SECRET_KEY`, or one of Docker's own: `DOCKER_HOST`, `DOCKER_CONTEXT`, `DOCKER_CONFIG`, `DOCKER_TLS_VERIFY`, `DOCKER_CERT_PATH` or `DOCKER_API_VERSION`, or Podman's `CONTAINER_HOST` or `CONTAINER_CONNECTION`, which the CLI uses when Docker doesn't answer;
+- the checkout's folder holds a `bunfig.toml`;
+- your shell sets a `SUPABASE_*` variable other than `SUPABASE_SECRET_KEY` and `SUPABASE_ACCESS_TOKEN`, or `BUN_OPTIONS`.
+
+They name the file and the variable, never its value. `node scripts/stack-guard.mjs` runs the same check alone. Docker's and Podman's variables in your shell still apply, as they do for any `docker` command. The CLI runs without `SUPABASE_SECRET_KEY`, `SUPABASE_ACCESS_TOKEN`, `NODE_ENV`, `BUN_ENV` and `NODE_OPTIONS`, which it doesn't need. A command you run yourself with `pnpm exec supabase …` gets no such check.
+
 In a new checkout or worktree, from a new terminal:
 
 ```sh
@@ -129,6 +137,7 @@ To make an account for someone else, see "Making an account for someone else" un
 2. Open http://localhost:3000 and ask for a code.
 3. No real email is sent. Read the code in the local inbox at http://127.0.0.1:54324.
 4. `pnpm db:reset` deletes the account. Create it again afterwards.
+5. To try "Continue with Google" on the local stack, follow the comment above `[auth.external.google]` in `supabase/config.toml`. Its two variables are `LOCAL_GOOGLE_CLIENT_ID` and `LOCAL_GOOGLE_SECRET`, in `supabase/.env`. They don't start with `SUPABASE_`, so `pnpm db:start` accepts them.
 
 The local sign-in settings are in `supabase/config.toml` and the emails are in `supabase/templates/`. After changing either, run `pnpm db:stop` and `pnpm db:start`.
 
@@ -161,7 +170,7 @@ Set these in the Supabase dashboard, under Authentication, to match `supabase/co
 | Multi-factor authentication: authenticator app (TOTP) | On, for enrolling and for verifying. It is on by default on hosted projects and free on every plan. The optional second step at sign-in uses it (USE-49) |
 | Multi-factor authentication: phone (SMS) | Off. A paid add-on, and Tuckaway accounts have no phone number (threat 12) |
 | Multi-factor authentication: WebAuthn, and passkeys | Off, if the dashboard shows them |
-| Multi-factor authentication: recovery codes | Off, if the dashboard shows them. Tuckaway uses none; see "If you lose your authenticator app" |
+| Multi-factor authentication: recovery codes | Off, if the dashboard shows them. Tuckaway uses none; see "If you lose your authenticator app". Turning them on needs the team to read the sign-in service's steps for removing an authenticator app again first, because two protections rest on their being off (USE-290) |
 | "MFA method added" and "MFA method removed" notification emails | Script. On, with the subjects from `supabase/config.toml` and the bodies from `mfa_factor_enrolled.html` and `mfa_factor_unenrolled.html`, which carry no code and no link. Decided by the owner on 7 December 2026 (decision 79): off on Supabase's own mail service, where each would use one of the two emails an hour that sign-in codes need, and on with your own mail provider, which a hosted project now needs. The local stack keeps them off |
 | Site URL | The address of your deployed app |
 | Redirect URLs | Exactly `https://<app>/sign-in/google/callback`, "Continue with Google"'s return address on your app's address (USE-119), and nothing else. Never a wildcard (threat 38). The script fails on any other value once the Site URL is your app's `https` address, and on a wildcard always |
@@ -986,9 +995,9 @@ For someone else's account, check the request first ("Requests about an account"
 
 There are no backup codes. If you kept the setup key on a second device or in a password manager, use the code from there. If not, whoever runs this Tuckaway removes the authenticator app from your account in the Supabase dashboard, with steps 1 and 2. Steps 3 to 5 are for whoever holds the account.
 
-1. Open SQL Editor and find the account's id. Use the account's address:
+1. Open SQL Editor and find the account's id. Use the account's address (a plain address only: see "Requests about an account"):
    ```sql
-   select id from auth.users where email = 'you@example.com';
+   select id from auth.users where lower(email) = lower('you@example.com');
    ```
 2. Remove the account's authenticator app and end every session of the account, in one go. Put the id from step 1 in both places:
    ```sql
@@ -1138,14 +1147,14 @@ The Play closed test doesn't need it: testers use the account they already have 
    select private.counted_accounts() as counted, accounts_max from private.account_limits();
    ```
    The script isn't held back by the cap on accounts, and the account takes a place at once ("Opening and closing sign-ups"). To keep the places for sign-ups, first raise the cap by one with the SQL Editor step under "Item limits for each account".
-2. **Make it** on your own computer, with the hosted project's values in the shell for that one command, as in step A8:
+2. **Make it** on your own computer, with the hosted project's values in the shell for that one command, as in step A8, and their address in place of `someone@example.com` (a plain address only: see "Requests about an account"):
    ```sh
-   NEXT_PUBLIC_SUPABASE_URL=https://<project>.supabase.co SUPABASE_SECRET_KEY=<secret key> pnpm owner:create someone@example.com
+   NEXT_PUBLIC_SUPABASE_URL=https://<project>.supabase.co SUPABASE_SECRET_KEY=<secret key> pnpm owner:create 'someone@example.com'
    ```
    Check the project address it prints. It also prints the new account's id. Running it again for the same address changes nothing.
 3. **Tell them yourself,** from the contact address the privacy policy names: the app's address, and that they sign in with a code sent to their address, with no password. Also tell them they must be 18 or over, that using Tuckaway means agreeing to the terms of use, and give them the links to the terms and the privacy policy. Tuckaway sends them nothing until they ask for a code.
 
-**Never the Supabase dashboard.** Its "Create new user" is refused by the password lock (threat 12). Its "Send invitation" makes an account that can never sign in, because its code requests are refused. To repair one, run this in the SQL Editor, and when it answers `deleted`, make the account with the script:
+**Never the Supabase dashboard.** Its "Create new user" is refused by the password lock (threat 12). Its "Send invitation" makes an account that can never sign in, because its code requests are refused. To repair one, run this in the SQL Editor with their address (a plain address only: see "Requests about an account"), and when it answers `deleted`, make the account with the script:
 
 ```sql
 select private.delete_account('someone@example.com');
@@ -1252,6 +1261,8 @@ An honest heavy user needs about 225 MB a cycle and a typical one 50 to 100 MB (
 ### Requests about an account
 
 People write to the contact address about their account: a lost authenticator app, deleting an account they can't sign in to, a new address, a stopped account, or someone else getting in. The privacy policy and the deletion page promise how these are handled, and this section says how: the owner's rule of 9 December 2026 (USE-98, question 26; threats 199 and 272). Copy nothing from these emails anywhere else: never paste a requester's address or words into Linear, GitHub, a chat or an agent session.
+
+**Paste only a plain address.** Before you put an address from an email, or any address someone gave you, into a statement in the SQL Editor or a command on your computer, check that it has only letters a to z, digits, dots, hyphens, underscores and plus signs before a single @, and only letters, digits, dots and hyphens after it. An address with anything else in it, such as an apostrophe or another quote mark, a space, a bracket or a semicolon, can change what the statement or command does. Don't paste it, and don't retype it without the odd character: tell the team that a request came from such an address, without the address. If a statement or a command answers with an error, stop there and tell the team, without the address.
 
 **The check, before you change anything:**
 
@@ -1360,7 +1371,7 @@ While sign-ups are closed, step 3 reads: "3. Write to us from the new address, a
 
 ### Stopping an account
 
-To stop an abusive account at once, open SQL Editor in the Supabase dashboard and run, with the account's address:
+To stop an abusive account at once, open SQL Editor in the Supabase dashboard and run, with the account's address (a plain address only: see "Requests about an account"):
 
 ```sql
 select * from private.stop_account('someone@example.com');
@@ -1370,7 +1381,7 @@ In one step it bans the account from signing in, ends every session it has, revo
 
 A request about a stopped account, the "ask whoever runs this Tuckaway" of that message, goes through "Requests about an account" before you act on it.
 
-To let the account sign in again:
+To let the account sign in again, with its address (a plain address only: see "Requests about an account"):
 
 ```sql
 select private.restart_account('someone@example.com');
@@ -1382,7 +1393,7 @@ That lifts the stop. It also ends every session and revokes every capture token 
 
 **From the app (USE-105).** Anyone signed in can delete their own account: Settings, "Delete account" at the end of the page. The page offers "Download everything" first, says what goes and when, emails a new code to the account's address, and deletes the account when that code is entered (with the authenticator app's code too, where the account has one). It is also at `https://<app>/delete-account`; a signed-out visitor signs in first and comes back to it. The code comes in the sign-in email, because Supabase has one template for emailed codes. No secret key is used: the deletion runs in the database with the person's own session. The shared review account (USE-110) is the one account that can't delete itself in the app: its Settings and delete page say so, and the database refuses it. You can still delete it from the SQL Editor as below, which removes its mark too.
 
-**On request by email.** For someone who can no longer sign in, act only on a request sent from the account's own address, and only after the check in "Requests about an account", which confirms it with that address. Then, in SQL Editor:
+**On request by email.** For someone who can no longer sign in, act only on a request sent from the account's own address, and only after the check in "Requests about an account", which confirms it with that address. Then, in SQL Editor, with the account's address (a plain address only: see "Requests about an account"):
 
 ```sql
 select private.delete_account('someone@example.com');
@@ -1427,29 +1438,29 @@ Do it on your own computer, in this order, after USE-47's migration is pushed (s
    age-keygen -o tuckaway-backup-age-key.txt
    ```
    It prints `Public key: age1…`; `age-keygen -y tuckaway-backup-age-key.txt` prints it again. Copy the whole file into your password manager and onto paper next to the main key's copies, check both against the file, and then delete the file. If you want a passphrase on it, `age -p -o tuckaway-backup-age-key.txt.age tuckaway-backup-age-key.txt` makes a copy that the restore tool asks the passphrase for.
-2. **The bucket.** Already made for the project's own deployment on 18 December 2026: `tuckaway-backups-ikdp78`, US East. For another deployment: Buckets > Create a Bucket, Files in Bucket **Private**, Default Encryption **Enable** (SSE-B2), Object Lock **Enable** (it can only be turned on when the bucket is made, and never off). Then Lifecycle Settings > "Use custom lifecycle rules": prefix `o/` with days till hide blank and days till delete `30`, and prefix `runs/` with days till hide `30` and days till delete `1`. Leave Snapshots and Cloud Replication off.
+2. **The bucket.** Already made for the project's own deployment on 18 December 2026, in US East. For another deployment: Buckets > Create a Bucket, Files in Bucket **Private**, Default Encryption **Enable** (SSE-B2), Object Lock **Enable** (it can only be turned on when the bucket is made, and never off). Then Lifecycle Settings > "Use custom lifecycle rules": prefix `o/` with days till hide blank and days till delete `30`, and prefix `runs/` with days till hide `30` and days till delete `1`. Leave Snapshots and Cloud Replication off. The steps below write the bucket's name as `<your-backup-bucket>`: put your own bucket's name in its place. B2's Buckets page lists it, and once step 6 is done it is also the `BACKUP_B2_BUCKET` setting on Vercel.
 3. **The lock and the two keys,** with B2's command-line tool and the master key. In the B2 web console, Application Keys > Generate New Master Application Key, and copy its id and key: they are shown once, and the previous master key stops working. Then:
    ```sh
    brew install b2-tools
    b2 account authorize    # paste the master key's id and key when asked
-   b2 bucket update --default-retention-mode governance --default-retention-period "30 days" tuckaway-backups-ikdp78
-   b2 key create --bucket tuckaway-backups-ikdp78 tuckaway-backup-writer listFiles,writeFiles
-   b2 key create --bucket tuckaway-backups-ikdp78 tuckaway-backup-restore listBuckets,listFiles,readFiles
+   b2 bucket update --default-retention-mode governance --default-retention-period "30 days" <your-backup-bucket>
+   b2 key create --bucket <your-backup-bucket> tuckaway-backup-writer listFiles,writeFiles
+   b2 key create --bucket <your-backup-bucket> tuckaway-backup-restore listBuckets,listFiles,readFiles
    b2 key list --long
    ```
    The retention period is written `"30 days"`, with the space and the quotes: the tool takes a number and `days` or `years`, and refuses `30d`. Don't set the lock in the web console: it offers only compliance, which nobody can undo, and governance is the owner's answer to USE-47's question 158. Each `key create` prints the new key's id and key once: copy them as they appear. `key list --long` must show the writer with exactly `listFiles, writeFiles` and the restore key with exactly `listBuckets, listFiles, readFiles`, each restricted to the one bucket and with no name prefix. Do health checks 38 and 39 now, while the master key is authorized, then `b2 account clear`.
 4. **The database role.** First Database > Settings > SSL Configuration > Download certificate, and keep the file: its whole text, from `-----BEGIN CERTIFICATE-----` to the end, is `BACKUP_DATABASE_CA`, so the run checks it is talking to your project. Then in the Supabase dashboard press Connect, and copy the **Session pooler** address (port 5432), not the transaction pooler (port 6543). Make a password with `openssl rand -hex 32`, and set it with psql, not in SQL Editor ("Replacing a backup key", "The role's password", step 2, says why). Connect as `postgres`: `psql "postgresql://postgres.<project ref>@<pooler host>:5432/postgres?sslmode=verify-full&sslrootcert=<certificate file>"` asks for the database password. Then run `\password tuckaway_backup`, paste the password at both prompts, and run `alter role tuckaway_backup login;`. The backup's address is the same Session pooler address. Its user reads `postgres.<project ref>`. Replace all of it, so that the user is exactly `tuckaway_backup.<project ref>`, and put the password in it: `postgresql://tuckaway_backup.<project ref>:<the password>@<pooler host>:5432/postgres`. Don't keep the `postgres.` in front: the pooler reads `postgres.tuckaway_backup.<project ref>` as a role named `postgres.tuckaway_backup`, which doesn't exist. A run refuses any other user before it reaches the database, and answers `config_error` with `"setting":"database_url"`.
-5. **The alert.** At healthchecks.io, in the same account as the `capacity` check, add a check named `backup` with **Period 1 day and Grace 8 hours**, and email notifications to your address. Its ping address is `BACKUP_HEALTHCHECK_URL`. A run that answers `ok`, which means it wrote a snapshot, pings it; a run that failed pings its `/fail` address; any other run pings nothing. Each account is copied once a day, so at least one run a day answers `ok`, and a day without a ping means backups have stopped. In the version that says backups are running, the privacy policy gives Healthchecks.io's "Why" as "Warns us before a free plan runs out, or if a backup fails" (approved word for word on 20 December 2026, question 159).
-6. **The settings on Vercel,** for Production only, Sensitive where the table in "Settings on Vercel" says: `BACKUP_DATABASE_URL`, `BACKUP_DATABASE_CA`, `BACKUP_B2_KEY_ID`, `BACKUP_B2_KEY` and `BACKUP_B2_BUCKET` (the writer key and `tuckaway-backups-ikdp78`), `BACKUP_AGE_RECIPIENT` (the `age1…` line) and `BACKUP_HEALTHCHECK_URL`. Redeploy.
+5. **The alert.** At healthchecks.io, in the same account as the `capacity` check, add a check named `backup` with **Period 1 day and Grace 8 hours**, and email notifications to your address. Its ping address is `BACKUP_HEALTHCHECK_URL`. A run that answers `ok`, which means it wrote a snapshot, pings it; a run that failed pings its `/fail` address; any other run pings nothing. Once a UTC day, while the sign-in service's version isn't the one the team last read or can't be read, the first run that answers `ok` pings `/fail` just before ("The sign-in service's version", under "What a run reports"). Each account is copied once a day, so at least one run a day answers `ok`, and a day without a ping means backups have stopped. In the version that says backups are running, the privacy policy gives Healthchecks.io's "Why" as "Warns us before a free plan runs out, or if a backup fails" (approved word for word on 20 December 2026, question 159).
+6. **The settings on Vercel,** for Production only, Sensitive where the table in "Settings on Vercel" says: `BACKUP_DATABASE_URL`, `BACKUP_DATABASE_CA`, `BACKUP_B2_KEY_ID`, `BACKUP_B2_KEY` and `BACKUP_B2_BUCKET` (the writer key and `<your-backup-bucket>`), `BACKUP_AGE_RECIPIENT` (the `age1…` line) and `BACKUP_HEALTHCHECK_URL`. Redeploy.
 7. **Health checks 38 to 42.**
 
 #### What a run reports
 
-Each run writes one line to Vercel's logs, with counts and fixed codes only, such as `{"source":"worker","event":"backup_run","outcome":"ok","triggers":"ok","accounts":2,"departed":0,"left":0,"uploaded":5,"hidden":0,"strays":0,"repaired":0,"snapshot":true,"ms":3120}`. The route answers the same counts. The outcomes:
+Each run writes one line to Vercel's logs, with counts and fixed codes only, such as `{"source":"worker","event":"backup_run","outcome":"ok","triggers":"ok","signInVersion":"ok","accounts":2,"departed":0,"left":0,"uploaded":5,"hidden":0,"strays":0,"repaired":0,"snapshot":true,"ms":3120}`. The route answers the same counts. The outcomes:
 
 | Outcome | Meaning | Ping |
 |---|---|---|
-| `ok` | Every due account copied, and a snapshot written | The check's address |
+| `ok` | Every due account copied, and a snapshot written | The check's address, once a day after `/fail` while `signInVersion` isn't `ok` (below) |
 | `already_done` | Nothing due: each account was copied in the last 20 hours | None |
 | `partial` | Time, or the 90% egress stop, left accounts or images for the next run | None |
 | `not_configured` | No backup setting is set | None |
@@ -1467,12 +1478,12 @@ Each run writes one line to Vercel's logs, with counts and fixed codes only, suc
 - `missing:` and `changed:`, each followed by names, for example `"missing:one_authenticator;changed:google_identity_allowed"`. `missing` is a trigger that isn't there; `changed` is one turned off or no longer as in the repository.
 - `unreadable`: the run couldn't read them.
 
-The field never changes `"outcome"`: the backup goes on, and its result is its own. Any value but `ok` pings `/fail`. The ping's body, which Healthchecks' email shows, has two lines: `outcome=`, the backup's own result, then `triggers=`, the check's. So:
+The field never changes `"outcome"`: the backup goes on, and its result is its own. Any value but `ok` pings `/fail`. The ping's body, which Healthchecks' email shows, has three lines: `outcome=`, the backup's own result, then `triggers=`, the check's, then `signInVersion=` ("The sign-in service's version", below). So:
 
 - `outcome=ok` with `triggers=missing:…` means the backup worked and a protection is missing.
 - `outcome=store_error` with `triggers=ok` means the backup failed and the triggers are fine.
 
-A run that stops before the check (`not_configured`, `config_error`, or `db_error` reading the account list) has no `triggers`.
+A run that stops before the check (`not_configured`, `config_error`, or `db_error` reading the account list) has no `triggers` and no `signInVersion`.
 
 **If `triggers` isn't `ok`**, report it the same day, with the names, privately as SECURITY.md says: the repository's Security tab, "Report a vulnerability". Don't put it in a public issue, because the names say which protection is down. Don't drop or create anything unless you're asked to. The table below says what each trigger protects, and what to do meanwhile. If you pushed a migration less than an hour before the run, run the backup once more after the deploy (health check 41's command). If its answer has `"triggers":"ok"`, it was that gap. If every trigger shows as `changed` at once, Supabase has probably upgraded Postgres; report it the same way.
 
@@ -1495,6 +1506,21 @@ A run that stops before the check (`not_configured`, `config_error`, or `db_erro
 | `items_file_limit` | Each account's 25 MB of file space, for files a signed-in person uploads straight to storage with their own session, without the app; and the refusal of upload links and resumable uploads, whose unfinished parts no limit counts. So one account could fill the project's storage, and uploads would then fail for everyone | Nothing to turn off; report it. Until it's fixed, look at the project's storage use in Supabase's dashboard each day |
 | `items_no_multipart` | The second lock on multipart uploads into the items bucket, through storage's S3 protocol. `items_file_limit` still refuses them by the name storage gives each step; this one holds if storage renames them, and stops the parts from being stored before any limit counts them | Nothing to turn off; report it |
 
+**The sign-in service's version.** Several protections rest on the order in which Supabase's sign-in service does its steps, and the team reads that order in the service's source for one release at a time. The last release the team read is `v2.200.0`, read on 23 December 2026. Supabase can move the live service to another release without notice, so every run that gets past the account list also asks the service for its version, at `/auth/v1/health` with the publishable key, and reports it in `"signInVersion"`, straight after `"triggers"`:
+
+- `ok`: the live service runs `v2.200.0`.
+- `moved:` with the two versions, the one the team read first, for example `"moved:v2.200.0->v2.201.0"`: the live service runs another release, newer or older, that the team hasn't read.
+- `unreadable`: the run got no usable answer within 5 seconds: no answer, a status other than 200, a redirect, or an answer longer than 4 KiB.
+- `not_a_version`: the service answered, but not with a plain version such as `v2.200.0`.
+
+Nothing else from the service's answer reaches the line, the route's answer or the ping. Like `"triggers"`, the field never changes `"outcome"`. A value other than `ok` is told once a UTC day, by the day's first run that writes a snapshot: that run pings `/fail` and then, once Healthchecks has answered, the check's own address. So Healthchecks sends a DOWN email and, within a minute, an UP email, and the check is up again. Both emails' bodies start with `outcome=ok` and end with `signInVersion=…`: that pair is this alarm, not a failed backup. A backup that fails later the same day still sends its own DOWN email, as on any other day. A move after the day's first snapshot is told by the next day's.
+
+**If `signInVersion` isn't `ok`**, tell the team the same day, naming both versions, privately as SECURITY.md says: the repository's Security tab, "Report a vulnerability". Don't put it in a public issue: a version number is public, but the team's read of the new release could find a protection affected. Until the team has read it, the pair comes again at each UTC day's first snapshot; once it has, the code and this README name the new version. A single `unreadable` or `not_a_version`, such as during a short outage of the sign-in service, can be left; the same value on two days running needs the team, reported the same way.
+
+**If a DOWN email with `outcome=ok` and a `signInVersion=` line gets no UP email within a few minutes**, the success ping after it didn't reach Healthchecks, even when tried a second time. The check then stays down until the next run that writes a snapshot, at most a day, and Healthchecks sends no email for a backup that fails in that time. Until then, read the `backup_run` line in Vercel's log after each run, as for a trigger.
+
+**Optional:** in Healthchecks, give the `backup` check a description such as "A DOWN email whose first line is outcome=ok and whose last is signInVersion=… is the sign-in version alarm; an UP email follows within a minute." Healthchecks puts the description in every email about the check. Leave the check's filtering rules off, as they are.
+
 #### Restoring from a backup
 
 A restore loads a snapshot into a new, empty Supabase project, from your own computer, with `pnpm backup:restore`. It needs three things, none of which is on any server that holds the backups:
@@ -1503,14 +1529,14 @@ A restore loads a snapshot into a new, empty Supabase project, from your own com
 2. **The main key, from one of your two offline copies:** a file holding its `CONTENT_KEY=` and `CONTENT_KEY_CHECK=` lines, given as `--main-key <file>`. It also proves the snapshot is your deployment's own: the tool uses a snapshot only if its proof checks with the main key it names, and refuses one made with a key you didn't give (`needs_main_key`, naming its id). A snapshot from within 30 days of a main-key replacement can hold keys wrapped with the old main key: give both files, `--main-key <old> --main-key <new>`. If you replaced the main key because you think the old one leaked, give the new one alone and restore a snapshot made after the switch: whoever held the old key and the writer key could have made the older ones. After the restore, the new deployment's Vercel settings need every main key the tool used, or the content can't be read: one key as `CONTENT_KEY` and `CONTENT_KEY_CHECK`, or, with two, the old one there and the new one as `CONTENT_KEY_NEXT` and `CONTENT_KEY_NEXT_CHECK`, and then finish "Replacing the main key" from its step 3. **Losing both offline copies of the main key loses every item for good, backups included: a backup holds each account's key only wrapped with the main key. Nobody can recover it.**
 3. **The new project's secret key,** as `SUPABASE_SECRET_KEY`, set in the shell for this one command: the tool uploads the images with it (rule 2's restore exception). It is the new project's secret key on Vercel too, as in step A7.
 
-The bucket's restore key goes in the same shell, as `BACKUP_B2_KEY_ID`, `BACKUP_B2_KEY` and `BACKUP_B2_BUCKET`. Close that terminal when the restore is done.
+The bucket's restore key goes in the same shell, as `BACKUP_B2_KEY_ID`, `BACKUP_B2_KEY` and `BACKUP_B2_BUCKET`. Step 3 below writes the bucket's name as `<your-backup-bucket>`: put your own in its place, from B2's Buckets page or the `BACKUP_B2_BUCKET` setting on Vercel. Close that terminal when the restore is done.
 
 1. **Make the new project** as in "A. The Supabase project", and push every migration from a checkout of the deployed commit: the target must be at the snapshot's migration, or the tool refuses with `migration_mismatch`, naming both. Leave `CRON_SECRET` off its Vercel project until the restore is finished, so no scheduled run sweeps an image whose item is not back yet (threat 197).
 2. **Choose the snapshot.** `pnpm backup:restore --list`, with the restore key in the shell as in step 3, lists the snapshots, oldest first, with every version of each, and changes nothing. It can't tell yours from one someone else uploaded: the restore checks each snapshot's proof with your main key and uses only one that passes. Without `--at <stamp>` the tool takes the newest snapshot. Whichever snapshot you restore, the tool takes deletions from the newest: an account or item the newest no longer holds is left out, even if the snapshot you restore has it (decision 196). If no version of the newest passes, it stops with `newer_snapshots_failed`, loading nothing, and names each newer snapshot with its reason and the newest that passed. `needs_main_key` or `not_decryptable` means you didn't give a key it needs: add that key file and run it again (after an age key replacement, the age key file holds both keys, one per line). `proof_fails`, `malformed` or `too_large` means someone else uploaded it (if every snapshot fails with `proof_fails`, first check that you gave this deployment's main key): run it again with the flags it names, `--at <stamp> --deletions-from <stamp>`, or, if you gave `--at`, `--deletions-from <stamp>`, and replace the writer key (threat 247).
 3. **Restore.** Paste each value when the shell waits, in this order: the restore key's id, the restore key, the new project's secret key, and the new project's Session pooler address with its database password in it (`postgresql://postgres.<new project ref>:<database password>@<pooler host>:5432/postgres`). `read -rs` keeps them off the screen and out of your shell's history.
    ```sh
    read -rs BACKUP_B2_KEY_ID; read -rs BACKUP_B2_KEY; read -rs SUPABASE_SECRET_KEY; read -rs TARGET_DB
-   export BACKUP_B2_KEY_ID BACKUP_B2_KEY SUPABASE_SECRET_KEY BACKUP_B2_BUCKET=tuckaway-backups-ikdp78
+   export BACKUP_B2_KEY_ID BACKUP_B2_KEY SUPABASE_SECRET_KEY BACKUP_B2_BUCKET=<your-backup-bucket>
    pnpm backup:restore --age-key <age key file> --main-key <main key file> \
      --db "$TARGET_DB" --db-ca <the new project's certificate file> --api https://<new project ref>.supabase.co
    ```
@@ -1524,9 +1550,9 @@ After a restore every device signs in again, since no session is kept, and every
 
 #### Restoring by hand
 
-If the tool can't run, the same steps work with B2's tool, age and psql. With the restore key authorized (`b2 account authorize`):
+If the tool can't run, the same steps work with B2's tool, age and psql. With the restore key authorized (`b2 account authorize`), and your bucket's name in place of `<your-backup-bucket>` (B2's Buckets page lists it, and it is the `BACKUP_B2_BUCKET` setting on Vercel):
 
-1. `b2 ls --long --versions b2://tuckaway-backups-ikdp78/runs/` lists the snapshots, with each version's file id first. Choose a snapshot whose name has a single version, uploaded within minutes of its stamp. `b2 file download b2id://<file id> snapshot.age`, then `age -d -i <age key file> snapshot.age | gunzip | tail -n +3 > snapshot.json`: the first two lines are the format and the proof, which only the tool checks. It lists each account's objects, each with its `name`, `versionId`, `sha256` and, for an item or a file, its `item`.
+1. `b2 ls --long --versions b2://<your-backup-bucket>/runs/` lists the snapshots, with each version's file id first. Choose a snapshot whose name has a single version, uploaded within minutes of its stamp. `b2 file download b2id://<file id> snapshot.age`, then `age -d -i <age key file> snapshot.age | gunzip | tail -n +3 > snapshot.json`: the first two lines are the format and the proof, which only the tool checks. It lists each account's objects, each with its `name`, `versionId`, `sha256` and, for an item or a file, its `item`.
 2. For each object: `b2 file download b2id://<versionId> <name>.age`, and check `shasum -a 256 <name>.age` against its `sha256`. An account or item object opens with `age -d -i <age key file> <name>.age | gunzip > <name>.sql`; a file object with `age -d -i <age key file> <name>.age > <name>.bin`, and it stays sealed.
 3. Leave out every item whose id is in its account's `item_deletions` rows. For a snapshot older than the newest, also decrypt the newest snapshot as in step 1, and leave out every account it doesn't list and every item it doesn't list under the same account; give each item left out that way a tombstone with the newest snapshot's `createdAt`, by adding `-c "insert into public.item_deletions (item_id, user_id, deleted_at) values ('<item id>', '<account id>', '<createdAt>'), …"` at the end of the command below. Load the rest in one transaction, account objects first: `psql '<new project address>' --single-transaction -v ON_ERROR_STOP=1 -c 'set session_replication_role = replica' -f <account>.sql -f <item>.sql …`. Each file is COPY blocks for psql. If `snapshot.json`'s `migration` is `20261223000000` or later, end the command with `-c 'update public.items set small_file_path = null'`, as the tool does: no backup holds a picture's small copy (USE-115), so no item may name one.
 4. Then, in SQL Editor, as the tool does:
@@ -1551,7 +1577,7 @@ A developer or QA runs this on made-up data before a change to the backup is mer
 1. A private local stack with its own `project_id` and ports, started with `pnpm db:start`, and `pnpm db:reset`.
 2. `.env.local`: `pnpm content-key:new --made-up --out .env.local` sets the local stack's main key. Add the stack's URL and publishable key, `SUPABASE_SECRET_KEY` (the stack's service role key), `AI_DESCRIBE_PROVIDER=fake`, `AI_EMBED_PROVIDER=fake` and a `CRON_SECRET`. Then `BACKUP_AGE_RECIPIENT` from `age-keygen -o <a folder outside the repository>/drill-age-key.txt`, `BACKUP_FAKE_STORE_DIR` set to an empty folder outside the repository, given as an absolute path, and `BACKUP_DATABASE_URL=postgresql://tuckaway_backup:<a made-up password>@127.0.0.1:<the stack's database port>/postgres`, after `alter role tuckaway_backup login password '<the made-up password>';` in the stack's database.
 3. `pnpm dev`. Sign in with a made-up `example.com` address, save a few notes and a picture, let them be described, delete one, make a capture token, and note what the items, the picture, a word search and a search by meaning show. In a private window, sign in with a second made-up address and save a note.
-4. Back up: `curl -s -X POST -H "authorization: Bearer <the CRON_SECRET>" http://localhost:3000/api/backup/run` answers `"outcome":"ok"`.
+4. Back up: `curl -s -X POST -H "authorization: Bearer <the CRON_SECRET>" http://localhost:3000/api/backup/run` answers `"outcome":"ok"`. It also answers `"signInVersion":"moved:v2.200.0->v2.199.0"`: the local stack runs v2.199.0 of the sign-in service, an older release than the live one, so that is expected here.
 5. Delete another of the first account's notes, and delete the second account (Settings, "Delete account"; the code is in the local mail viewer). After a minute, back up again: the run answers `"outcome":"ok"` with `"departed":1` and `"accounts":1`, and `pnpm backup:restore --list --from-dir <the folder>` shows a second snapshot.
 6. Empty the project with `pnpm db:reset`; the folder is outside the database and stays.
 7. Restore with a wrong main key first: a second file from `pnpm content-key:new --made-up --out <outside the repository>`. It must stop with `snapshot_unverified`, the snapshot's reason `proof_fails`, exit 1 and load nothing. Then with `.env.local` itself as the main key, the first snapshot, and `--check`:
@@ -1625,7 +1651,7 @@ The project's own first deployment starts with `fake`, decided by the owner on 6
 
 ### After deploying: health checks
 
-Do these after the first deployment and after any change to the settings. Use only made-up content, such as `https://example.com/` and short notes, never anything real. Replace `<app>` with your address, for example `tuckaway-abc.vercel.app`. Write down what each step showed.
+Do these after the first deployment and after any change to the settings. Use only made-up content, such as `https://example.com/` and short notes, never anything real. Replace `<app>` with your address, for example `<name>.vercel.app`. Write down what each step showed.
 
 **Run the checks slowly, and not from the network you sign in from.** Two things on Vercel count requests by IP address, and both caught the first deployment:
 
@@ -1646,7 +1672,7 @@ Do these after the first deployment and after any change to the settings. Use on
    ```sh
    SUPABASE_SECRET_KEY=<secret key> CRON_SECRET=<cron secret> pnpm check:live https://<app>
    ```
-   Add `CONTENT_KEY="$(pbpaste)"` with the content key copied from your password manager (macOS; clear the clipboard afterwards) to search for it too. Each secret can be given as the whole line you stored, such as `CONTENT_KEY=k1.…`, or as the value alone. While a next key is set ("Replacing the main key"), add `CONTENT_KEY_NEXT="$(pbpaste)"` the same way: the line its key file holds it in, `CONTENT_KEY=k2.…`, is read as the next key. Copy that one line, not both of the key's lines: a secret given as more than one line, or as another setting's line such as `CONTENT_KEY_CHECK=…`, isn't searched for, and the check fails. Every line should read "not found", and the last line "Nothing secret was found". It prints names only, never a value. It also fails if the sign-in page has no content security policy or no `strict-transport-security`.
+   Add `CONTENT_KEY="$(pbpaste)"` with the content key copied from your password manager (macOS; clear the clipboard afterwards) to search for it too. Each secret can be given as the whole line you stored, such as `CONTENT_KEY=k1.…`, or as the value alone. While a next key is set ("Replacing the main key"), add `CONTENT_KEY_NEXT="$(pbpaste)"` the same way: the line its key file holds it in, `CONTENT_KEY=k2.…`, is read as the next key. Copy that one line, not both of the key's lines. These forms aren't searched for, and the check fails: a secret given as more than one line, as another setting's line such as `CONTENT_KEY_CHECK=…`, as a line with `export ` in front, as a shell file writes it, or in single or double quotes, alone or as its line (`CRON_SECRET="…"`), as env files often write it; and a content key that isn't in a key's form, `k<id>.` and 43 characters, such as both of its lines joined on one line by a space (USE-263). Every line should read "not found", and the last line "Nothing secret was found". It prints names only, never a value. It also fails if the sign-in page has no content security policy or no `strict-transport-security`.
 
    **This covers only what a signed-out visitor downloads**: the sign-in page and its scripts. The scripts of the pages behind sign-in are not reached. To check those, build the app on your computer with the same public settings as the deployment, then scan the build:
    ```sh
@@ -1944,8 +1970,8 @@ Do these after the first deployment and after any change to the settings. Use on
     One row, with your main key's id (`k1` unless you have replaced it). While you are replacing the main key, the old id's count falls by up to 50 every 15 minutes until only the new id is left: that is when you may switch (step 3 of "Replacing the main key"). If the old id's count stops falling above 0 while the next key is set, and the scheduled run's `rewrap` line says `"outcome":"rewrap_failed"`, those rows do not open with the old key and will never move: follow step 3 for them, and do not switch until they are gone. Any other id, or two ids when you are not replacing it, means some accounts' saves fail: tell the team. In Vercel's logs there should be no `content_key refused` line.
 <!-- Health check 37 is kept for work in progress elsewhere; these are 38 to 42 so that the references to them hold. -->
 
-38. **The bucket, the lock and the account** (USE-47, decision 152 and question 160). In step 3 of "Backups (USE-47)", while the master key is authorized, run `b2 bucket get tuckaway-backups-ikdp78`. It should show `"bucketType": "allPrivate"`, default encryption `SSE-B2`, `"isFileLockEnabled": true` with a default retention of mode `governance` for 30 days, and exactly two lifecycle rules: `o/` with `daysFromHidingToDeleting` 30 and no `daysFromUploadingToHiding`, and `runs/` with `daysFromUploadingToHiding` 30 and `daysFromHidingToDeleting` 1. In the B2 web console, the account shows no payment method, and Caps & Alerts shows the storage used, under 10 GB.
-39. **The two keys can do only what they should** (threats 140 and 247). In step 3, with the master key authorized, `b2 key list --long` shows `tuckaway-backup-writer` with exactly `listFiles, writeFiles` and `tuckaway-backup-restore` with exactly `listBuckets, listFiles, readFiles`, each restricted to `tuckaway-backups-ikdp78` and with no name prefix, and no other key but the master key. The writer key is on Vercel and nowhere else; the restore key is in your password manager and on paper, with the age key.
+38. **The bucket, the lock and the account** (USE-47, decision 152 and question 160). In step 3 of "Backups (USE-47)", while the master key is authorized, run `b2 bucket get <your-backup-bucket>`. It should show `"bucketType": "allPrivate"`, default encryption `SSE-B2`, `"isFileLockEnabled": true` with a default retention of mode `governance` for 30 days, and exactly two lifecycle rules: `o/` with `daysFromHidingToDeleting` 30 and no `daysFromUploadingToHiding`, and `runs/` with `daysFromUploadingToHiding` 30 and `daysFromHidingToDeleting` 1. In the B2 web console, the account shows no payment method, and Caps & Alerts shows the storage used, under 10 GB.
+39. **The two keys can do only what they should** (threats 140 and 247). In step 3, with the master key authorized, `b2 key list --long` shows `tuckaway-backup-writer` with exactly `listFiles, writeFiles` and `tuckaway-backup-restore` with exactly `listBuckets, listFiles, readFiles`, each restricted to your bucket and with no name prefix, and no other key but the master key. The writer key is on Vercel and nowhere else; the restore key is in your password manager and on paper, with the age key.
 40. **The backup role on the hosted project** (threat 141). In the SQL Editor:
     ```sql
     select rolcanlogin, rolsuper, rolinherit, rolcreaterole, rolcreatedb, rolreplication, rolbypassrls, rolconnlimit, rolconfig
@@ -1961,7 +1987,7 @@ Do these after the first deployment and after any change to the settings. Use on
       -c "select count(*) from auth.users;"
     ```
     The first prints a number; the second fails with `permission denied for schema auth`. If the login fails with a certificate error, stop and report it on USE-47: don't turn the check off.
-41. **The first backup** (decisions 151 and 153). After the deployment with the settings, wait for the next scheduled time (01:20, 07:20, 13:20 or 19:20 UTC), or run one: `curl -s -X POST -H "authorization: Bearer <cron secret>" https://<app>/api/backup/run`, which can take up to 5 minutes. It answers `"outcome":"ok"`, `"triggers":"ok"` and `"snapshot":true`, and Vercel's Logs show the same in a `backup_run` line; a second call at once answers `already_done`. The Schedules tab shows `backup`, and Healthchecks shows a ping on the `backup` check. In the B2 web console, Browse Files shows `runs/` with one snapshot and `o/` with the objects; open one file under `o/`: its details show Object Lock `governance` until about 30 days from now. That proves the bucket's default lock applies to the run's uploads, which send no lock of their own. On the day this passes, and not before, the site changes to the version that says backups are running (see the start of "Backups (USE-47)"). If the first backup fails, the site waits.
+41. **The first backup** (decisions 151 and 153). After the deployment with the settings, wait for the next scheduled time (01:20, 07:20, 13:20 or 19:20 UTC), or run one: `curl -s -X POST -H "authorization: Bearer <cron secret>" https://<app>/api/backup/run`, which can take up to 5 minutes. It answers `"outcome":"ok"`, `"triggers":"ok"`, `"signInVersion":"ok"` and `"snapshot":true`, and Vercel's Logs show the same in a `backup_run` line; a second call at once answers `already_done`. `"signInVersion"` with `moved:` and a newer version means the live sign-in service has moved past the release the team last read: report it as "The sign-in service's version", under "What a run reports", says. The Schedules tab shows `backup`, and Healthchecks shows a ping on the `backup` check. In the B2 web console, Browse Files shows `runs/` with one snapshot and `o/` with the objects; open one file under `o/`: its details show Object Lock `governance` until about 30 days from now. That proves the bucket's default lock applies to the run's uploads, which send no lock of their own. On the day this passes, and not before, the site changes to the version that says backups are running (see the start of "Backups (USE-47)"). If the first backup fails, the site waits.
 42. **The restore drill, with the real backup** (decision 71, threats 142 and 286). Within a week of the first backup, and then every 3 months, on your computer, in a local stack of its own (USE-233). Two or more days before, save a note in your own account, and delete it the day before.
     1. Run it only when no coding agent is working on the computer and `docker ps` shows no other local stack: stop each one from its own checkout with `pnpm db:stop`, which keeps its data. Every checkout's `supabase/config.toml` names the same stack, `project_id` `tuckaway` with the API on 54321 and the database on 54322, and on this computer that is the stack the coding agents share. From a checkout that still names it, starting a stack would join that one, emptying it would wipe it, the restore would put every account where the agents' tests reach it, and stopping it without its data would delete it. Even in a stack of its own, every account is open to whatever runs on the computer until step 10 deletes it.
     2. Make a fresh checkout of the deployed commit. Don't copy `.env.local`, any other `.env` file or a `bunfig.toml` into it. `pnpm backup:drill` refuses each, and names it, because the CLI loads every variable in an `.env` file and runs a `bunfig.toml`'s `preload`, whatever the drill passes it. In the shell you run the drill from, unset `DOCKER_HOST`, `DOCKER_CONTEXT` and `DOCKER_CONFIG` if they're set. Then run `docker context ls`. The line marked `*` is the context the drill will use, and its address must start with `unix://`: a socket on this computer. The drill checks the same, whatever the context is called. The drill runs the CLI and Docker with only `PATH` and `HOME` from your shell, with the CLI's usage reports off (`DO_NOT_TRACK=1`), and with `DOCKER_HOST` set to the socket it checked. `scripts/backup-drill.mjs` gives the reasons.

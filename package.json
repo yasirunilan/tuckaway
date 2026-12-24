@@ -16,7 +16,7 @@
     "db:start": "node scripts/db-start.mjs",
     "db:ports": "node scripts/db-ports.mjs",
     "db:stop": "supabase stop",
-    "db:reset": "supabase db reset",
+    "db:reset": "node scripts/db-reset.mjs",
     "owner:create": "node --env-file-if-exists=.env.local scripts/create-owner.mjs",
     "content-key:new": "node scripts/content-key.mjs new",
     "content-key:check": "node scripts/content-key.mjs check",
