@@ -7,12 +7,14 @@
 // The address comes from a setting, never from a person (trust boundary 3,
 // like the capacity ping), so it needs no safe fetcher. Redirects are
 // refused, it gives up after 5 seconds, and the body is the backup's own
-// outcome code, then, once the run has it, the trigger check's field on a
+// outcome code, then, once the run has them, the trigger check's field on a
 // second line (USE-246): `ok`, names from the code's own list, or a fixed
-// code. Nothing about any account, not even a count. Healthchecks' alert
-// email shows the body, the backup's result first. A ping that fails is
-// ignored and never fails the run.
+// code; and the sign-in service's version on a third (USE-290): `ok`, the
+// two versions, or a fixed code. Nothing about any account, not even a
+// count. Healthchecks' alert email shows the body, the backup's result
+// first. A ping that fails is ignored and never fails the run.
 
+import { isSignInVersionField } from "./sign-in-version";
 import { isTriggersField } from "./triggers";
 
 export const PING_TIMEOUT_MS = 5_000;
@@ -27,16 +29,21 @@ export function backupPingTarget(base: URL, kind: PingKind): URL {
 }
 
 export type PingOptions = {
-  /** The trigger check's field. Sent as the body's second line only in its fixed form; otherwise the ping goes with the outcome alone. */
+  /** The trigger check's field. Sent as the body's second line only in its fixed form; otherwise the ping goes without it. */
   triggers?: string;
+  /** The sign-in service's version field (./sign-in-version.ts). Sent after `triggers` only in its fixed form; otherwise the ping goes without it. */
+  signInVersion?: string;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
 };
 
 /** Sends one ping. Never throws: a ping that fails or takes too long is `failed`. */
-export async function sendBackupPing(base: URL, kind: PingKind, outcome: string, { triggers, fetchImpl = fetch, timeoutMs = PING_TIMEOUT_MS }: PingOptions = {}): Promise<"ok" | "failed"> {
+export async function sendBackupPing(base: URL, kind: PingKind, outcome: string, { triggers, signInVersion, fetchImpl = fetch, timeoutMs = PING_TIMEOUT_MS }: PingOptions = {}): Promise<"ok" | "failed"> {
   if (base.protocol !== "https:" || !/^[a-z_]{1,40}$/.test(outcome)) return "failed";
-  const body = isTriggersField(triggers) ? `outcome=${outcome}\ntriggers=${triggers}` : `outcome=${outcome}`;
+  const lines = [`outcome=${outcome}`];
+  if (isTriggersField(triggers)) lines.push(`triggers=${triggers}`);
+  if (isSignInVersionField(signInVersion)) lines.push(`signInVersion=${signInVersion}`);
+  const body = lines.join("\n");
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<"failed">((resolve) => {
