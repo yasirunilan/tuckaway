@@ -181,13 +181,19 @@ describe("the sign-in page's call", () => {
 // "clear", "site" and "data" come in that order with at most 16 letters
 // between them, as in "Clear" + "-Site-Data", ["Clear", "Site", "Data"].join("-")
 // or a template. The module exports no value that holds the name, and only
-// the endpoint's route uses the function that sends it.
+// the endpoint's route uses the function that sends it. Nothing outside the
+// tests imports or re-exports the route module itself, as a second route
+// holding only "export { POST } from" its path would, by an @/ or a relative
+// path, in an import, an export, import() or require() (QA's finding on USE-267).
 //
 // What they can't see: a name computed while the app runs, from character
 // codes, base64, a reversed or shuffled string, or a value read from
 // settings, the database or the network; parts further apart or out of
 // order; `handleClearCache` reached by a name computed while the app runs;
-// and anything outside these files, such as a dependency or the hosting
+// the route module reached by a path computed while the app runs or written
+// with a ${} part, by a path alias other than @/, or through a link on disk;
+// another path sent to the endpoint by a rewrite, which imports nothing; and
+// anything outside these files, such as a dependency or the hosting
 // dashboard.
 describe("the header", () => {
   const ROOT = process.cwd();
@@ -214,6 +220,16 @@ describe("the header", () => {
     );
     return /clear[a-z]{0,16}site[a-z]{0,16}data/.test(decoded.replace(/[^a-z]/gi, "").toLowerCase());
   }
+
+  /** The modules `text` (from `file`) imports or re-exports by path, without their extensions: `@/` is src/, and a package is left out. */
+  function importedPaths(file: string, text: string): string[] {
+    return [...text.matchAll(/\b(?:from|import|require)\s*\(?\s*(["'`])([^"'`\n]+)\1/g)].flatMap(([, , spec]) => {
+      const full = spec.startsWith("@/") ? path.join(SRC, spec.slice(2)) : spec.startsWith(".") ? path.resolve(path.dirname(file), spec) : null;
+      return full === null ? [] : [full.replace(/\.[cm]?[jt]sx?$/, "")];
+    });
+  }
+  const importsTheRoute = (file: string, text: string) => importedPaths(file, text).includes(ROUTE.replace(/\.ts$/, ""));
+  const isTest = (file: string) => /\.test\.[cm]?[jt]sx?$/.test(file);
 
   function scanned(): string[] {
     const all = [...files(SRC), ...files(path.join(ROOT, "public")), ...SETTINGS.filter((file) => existsSync(file))];
@@ -262,6 +278,32 @@ describe("the header", () => {
     const naming = (name: string) => scanned().filter((file) => !ALLOWED.has(file) && new RegExp(`\\b${name}\\b`).test(readFileSync(file, "utf8")));
     expect(naming("handleClearCache")).toEqual([ROUTE]);
     expect(naming("CACHE_CLEAR_HEADER")).toEqual([]);
+  });
+
+  it("finds the route module imported or re-exported by any path, and not a look-alike or the endpoint's address", () => {
+    const other = path.join(SRC, "app/api/other/route.ts");
+    for (const [file, text] of [
+      [other, 'export { POST } from "@/app/api/session/clear-cache/route";'],
+      [other, "export * from '@/app/api/session/clear-cache/route.ts';"],
+      [other, 'import { POST } from "../session/clear-cache/route";\nexport { POST };'],
+      [other, 'import type { POST } from "../session/clear-cache/route";'],
+      [path.join(SRC, "proxy.ts"), 'const { POST } = await import(\n  "./app/api/session/clear-cache/route"\n);'],
+      [path.join(SRC, "app/api/session/clear-cache/again.ts"), 'const { POST } = require("./route.js");'],
+    ])
+      expect(importsTheRoute(file, text), text).toBe(true);
+    for (const [file, text] of [
+      [other, 'export { GET } from "@/app/api/session/clear-cache-later/route";'],
+      [other, 'export { POST } from "../worker/run/route";'],
+      [other, 'const ADDRESS = "/api/session/clear-cache";'],
+      [other, 'import { CLEAR_CACHE_PATH } from "@/lib/security/picture-cache";'],
+      [other, '// copied from "./route" in the clear-cache folder'],
+    ])
+      expect(importsTheRoute(file, text), text).toBe(false);
+  });
+
+  it("is sent only by the endpoint's route: nothing outside the tests imports or re-exports the route module", () => {
+    const importing = scanned().filter((file) => !isTest(file) && importsTheRoute(file, readFileSync(file, "utf8")));
+    expect(importing).toEqual([]);
   });
 
   it("is sent from the endpoint, so the module really does hold it", () => {
