@@ -163,6 +163,8 @@ type SecondStepProps = {
   phone?: boolean;
   /** The shared review account (USE-110), which the database refuses an authenticator app: a line in place of "Turn on". */
   reviewAccount?: boolean;
+  /** This Tuckaway's contact address for "Lost your authenticator app?" (USE-221), or null when it has none. */
+  contactEmail: string | null;
 };
 
 /** While the page is read: the label, and a stand-in for the lines. No paragraph and no button. */
@@ -177,7 +179,7 @@ export function SecondStepLoading({ headingClassName }: { headingClassName: stri
   );
 }
 
-export function SecondStep({ owner, screen, act, signedInAt, activeTokens, importOnDevice, timeZone, headingClassName, onAccountChanged, onSeeTokens, phone, reviewAccount = false }: SecondStepProps) {
+export function SecondStep({ owner, screen, act, signedInAt, activeTokens, importOnDevice, timeZone, headingClassName, onAccountChanged, onSeeTokens, phone, reviewAccount = false, contactEmail }: SecondStepProps) {
   const devicePhone = usePhone();
   const isPhone = phone ?? devicePhone;
   const dialog = useRef<HTMLDialogElement>(null);
@@ -425,7 +427,7 @@ export function SecondStep({ owner, screen, act, signedInAt, activeTokens, impor
             {section.kind === "on" ? (
               <>
                 <p className="mt-4 text-meta text-muted">Moving to a new phone? Turn this off with a code from your old phone, then turn it on again with the new one.</p>
-                <LostAuthenticatorApp className="mt-1" />
+                <LostAuthenticatorApp contactEmail={contactEmail} className="mt-1" />
               </>
             ) : null}
           </>

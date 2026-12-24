@@ -1293,9 +1293,11 @@ describe("the README's upgrade note for USE-242", () => {
   const note = section(heading);
   const text = note.join("\n");
 
-  it("is the newest note, above USE-245's", () => {
+  it("sits just above USE-245's note", () => {
     const notes = section("## Upgrade notes").filter((line) => line.startsWith("### "));
-    expect(notes.slice(0, 2)).toEqual([heading, "### USE-245: removing a sign-up nobody claimed no longer deadlocks with a Google sign-in coming back for it"]);
+    const at = notes.indexOf(heading);
+    expect(at).toBeGreaterThanOrEqual(0);
+    expect(notes.slice(at, at + 2)).toEqual([heading, "### USE-245: removing a sign-up nobody claimed no longer deadlocks with a Google sign-in coming back for it"]);
   });
 
   it("names its own migration, and USE-245's, the one before, which this checkout holds just before it", () => {
@@ -1523,6 +1525,21 @@ describe("the README's upgrade note for USE-243", () => {
       "select prosrc like '%USE-243%' as identities_first, prosrc like '%USE-181%' as rows_first, prosrc like '%USE-237%' as log_cleared_last, prosecdef as owners_rights from pg_proc where oid = 'private.delete_account_now(uuid)'::regprocedure;",
     );
     expect(text).toContain("gives `true` four times.");
+  });
+});
+
+// USE-221 has no migration: its note asks for a setting after the merge, and
+// it went on top when it merged.
+describe("the README's upgrade note for USE-221", () => {
+  const heading = '### USE-221: "Lost your authenticator app?" says whom to email, once you set the contact address';
+
+  it("is the newest note, above USE-242's", () => {
+    const notes = section("## Upgrade notes").filter((line) => line.startsWith("### "));
+    expect(notes.slice(0, 2)).toEqual([heading, "### USE-242: a Google sign-in that comes back as its account is deleted leaves nothing of the account behind"]);
+  });
+
+  it("names no migration", () => {
+    expect(section(heading).join("\n")).not.toMatch(/\b\d{14}_[a-z0-9_]+\.sql\b/);
   });
 });
 
