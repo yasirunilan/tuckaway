@@ -1001,29 +1001,42 @@ If several people are sent to the sign-in page at about the same time, without t
 
 For someone else's account, check the request first ("Requests about an account"), and wait as it says.
 
-There are no backup codes. If you kept the setup key on a second device or in a password manager, use the code from there. If not, whoever runs this Tuckaway removes the authenticator app from your account in the Supabase dashboard, with steps 1 and 2. Steps 3 to 5 are for whoever holds the account.
+There are no backup codes. If you kept the setup key on a second device or in a password manager, use the code from there. If not, whoever runs this Tuckaway removes the authenticator app from your account in the Supabase dashboard, with step 1. Steps 2 to 4 are for whoever holds the account.
 
-1. Open SQL Editor and find the account's id. Use the account's address (a plain address only: see "Requests about an account"):
+1. Open SQL Editor and run this, with the account's address in place of `you@example.com` (a plain address only: see "Requests about an account"):
    ```sql
-   select id from auth.users where lower(email) = private.plain_address('you@example.com');
+   select private.remove_authenticator('you@example.com');
    ```
-   For an address that isn't plain, this lookup finds no row, unless the address changes the statement itself, which the rule in "Requests about an account" is there to prevent. Until USE-301's upgrade is done (its note under "Upgrade notes"), the project has no `private.plain_address`, so use this lookup instead, with the same address (a plain address only: see "Requests about an account"):
-   ```sql
-   select id from auth.users where lower(email) = lower('you@example.com');
-   ```
-2. Remove the account's authenticator app and end every session of the account, in one go. Put the id from step 1 in both places:
-   ```sql
-   begin;
-   delete from auth.mfa_factors where user_id = '<id>';
-   delete from auth.sessions where user_id = '<id>';
-   commit;
-   ```
-   If it fails with `could not obtain lock on row in relation "users"`, the account is being deleted at that moment. Run step 1 again: if the account is still there, run step 2 again.
-3. Sign in with a code from your email. A code from your email is now enough.
-4. Turn the authenticator app on again in Settings > Sign-in, with the new phone.
-5. If a capture token was on the lost phone, revoke it in Settings.
+   It removes the account's authenticator app and ends every session the account has, on every device, in one go, and answers `removed`. No other account changes. It changes nothing when it answers:
+   - `not_found`: no account has that address;
+   - `ambiguous`: more than one account has it. Stop, and tell the team;
+   - `no_authenticator`: the account has no authenticator app, so a code from its email is already enough. A setup that was started and never finished doesn't count, and stays;
+   - `not_plain`: the address isn't plain. Stop, and tell the team, without the address.
 
-Supabase's own "delete factor" call with the secret key does not work here: removing an authenticator app through Supabase needs the account's only session to have given a code from it in the last 5 minutes, which is the point (threat 154). The SQL Editor runs as the database's owner and is not held back. Since the dashboard is now the way back into your account, turn on multi-factor authentication for your own Supabase account (your account's settings in the Supabase dashboard), decided by the owner on 7 December 2026 (decision 83).
+   Running it again is safe: it then answers `no_authenticator`. If it stops with `could not obtain lock on row in relation "users"`, the account is being deleted at that moment: run it again, and it answers `not_found` once the deletion is done. If the same words name another table, the account was signing in or changing its authenticator app at that moment: run it again. Either way, nothing changed.
+
+   **Until USE-222's upgrade is done on this project** (its note under "Upgrade notes"), it stops with `function private.remove_authenticator(text) does not exist`. Then use these two statements instead:
+   1. Find the account's id, with the account's address (a plain address only: see "Requests about an account"):
+      ```sql
+      select id from auth.users where lower(email) = private.plain_address('you@example.com');
+      ```
+      For an address that isn't plain, this lookup finds no row, unless the address changes the statement itself, which the rule in "Requests about an account" is there to prevent. Until USE-301's upgrade is done (its note under "Upgrade notes"), the project has no `private.plain_address`, so use this lookup instead, with the same address (a plain address only: see "Requests about an account"):
+      ```sql
+      select id from auth.users where lower(email) = lower('you@example.com');
+      ```
+   2. Remove the account's authenticator app and end every session of the account, in one go. Put the id from the step before in both places:
+      ```sql
+      begin;
+      delete from auth.mfa_factors where user_id = '<id>';
+      delete from auth.sessions where user_id = '<id>';
+      commit;
+      ```
+      If it fails with `could not obtain lock on row in relation "users"`, the account is being deleted at that moment. Run the step before again: if the account is still there, run this one again.
+2. Sign in with a code from your email. A code from your email is now enough.
+3. Turn the authenticator app on again in Settings > Sign-in, with the new phone.
+4. If a capture token was on the lost phone, revoke it in Settings.
+
+Supabase's own "delete factor" call with the secret key does not work here: removing an authenticator app through Supabase needs the account's only session to have given a code from it in the last 5 minutes, which is the point (threat 154). The function runs with the SQL Editor's rights, the database owner's, which that rule doesn't hold back, and only the database owner can run it: no signed-in person, and not the app's secret key. Since the dashboard is now the way back into your account, turn on multi-factor authentication for your own Supabase account (your account's settings in the Supabase dashboard), decided by the owner on 7 December 2026 (decision 83).
 
 To move to a new phone while you still have the old one, you need none of this: turn the authenticator app off in Settings with a code from the old phone, then turn it on again with the new one.
 
@@ -1300,7 +1313,12 @@ People write to the contact address about their account: a lost authenticator ap
 
 **What to do for each request:**
 
-- **A lost authenticator app.** Steps 1 and 2 of "If you lose your authenticator app", with the account's address. Removing it this way sends no notice email, so email 4b is the notice.
+- **A lost authenticator app.** Run `select private.remove_authenticator('someone@example.com');` with the account's address (step 1 of "If you lose your authenticator app"). Then, by its answer:
+  - `removed`: send email 4b. The function sends no notice itself, so email 4b is the notice.
+  - `no_authenticator`: the app was turned off since the check. Send email 5.
+  - `not_found`: the account was deleted since the check. Send nothing more.
+  - `ambiguous` or `not_plain`: stop, and tell the team, without the address, as in step 2.
+  - an error: nothing changed. Run it again as that step says.
 - **Deleting an account they can't sign in to.** Run `select private.delete_account('someone@example.com');` with the account's address ("Deleting an account"), then send email 4a. It can't be undone: a backup restores a whole project, never one account. If they can still sign in, point them to Settings, "Delete account", which asks for the authenticator app's code too.
 - **A new address.** Never change an account's address, on request or otherwise. After steps 1 and 2, send email 3 in a new email to the account's address, never with Reply. It needs no confirming email, because it changes nothing. While sign-ups are closed, make the account for the new address ("Making an account for someone else") only when both hold: the move was asked from the old account's own address, as above, and that account is gone, so the lookup in step 2 with the old address returns no row. Otherwise a request from the new address gets email 1, as in step 1.
 - **A stopped account.** You decide, as for any stop ("Stopping an account"). Check the request before running `restart_account`.
@@ -2132,6 +2150,44 @@ Newest first. Dates in these notes are UTC.
 
 **Catching up an older copy.** If your copy is several versions behind, apply the notes oldest first, from the bottom of this section up. A push from `main` lists every migration your project lacks at once, and deploying `main` brings the newest version, which needs all of them. So read each note before you push, and do what it asks before its push. Then push, then deploy `main` straight after, whatever order a note gives for its own version: a note's order is for a copy one version behind. Then run each note's checks.
 
+### USE-222: you remove a lost authenticator app by typing the account's address
+
+The migration is `20261223140000_remove_authenticator.sql`. It adds one function, `private.remove_authenticator`, which step 1 of "If you lose your authenticator app" runs with the account's address: it removes the account's authenticator app and ends every session the account has, for exactly one account, and answers why when it changes nothing. It runs with the caller's rights and has no grant, so only the database owner can run it. It adds no table, column, trigger or policy, and the app doesn't call it, so both orders work, as USE-110's note says. **Merge first, then push from `main`.** Until the push, the project has no `private.remove_authenticator`, so use the two statements under step 1 of "If you lose your authenticator app".
+
+1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
+2. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. If the USE-242 note below isn't done yet, run its step 2 check first. Run the first line, then the second:
+   ```sh
+   git fetch origin && git switch main && git pull --ff-only && pnpm install
+   pnpm exec supabase db push --remote
+   ```
+   It asks for the database password and lists the migrations to apply: `20261223140000_remove_authenticator.sql`, with the USE-301 note's `20261223130000_plain_address.sql` before it if that note below isn't done yet, and the USE-242 note's `20261223120000_flow_state_account_exists.sql` before both if that note isn't done yet either. They can all go in this one push. Then answer yes, and for each of those that was in the list, do its note's steps after the push too: step 3 of USE-301's, and steps 4 and 5 of USE-242's.
+   - If it lists any other migration, answer no. If that one belongs to another change that has merged and whose note you haven't done yet, do that note first, then start this one again; otherwise tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
+   - If it stops with anything else, tell the team.
+3. **Check it took,** in the SQL Editor. This changes nothing:
+   ```sql
+   with recursive reach(rel) as (
+     select rel from (values ('auth.mfa_factors'::regclass::oid), ('auth.sessions'::regclass::oid)) v(rel)
+     union
+     select c.conrelid from pg_constraint c join reach r on c.confrelid = r.rel where c.contype = 'f' and c.confdeltype = 'c'
+   )
+   select private.remove_authenticator('nobody@example.invalid') as answer,
+     (select bool_and(has_any_column_privilege(t, 'update')) from unnest(array['auth.users', 'auth.mfa_factors', 'auth.mfa_challenges', 'auth.sessions', 'auth.refresh_tokens', 'auth.mfa_amr_claims']) t)
+       and has_table_privilege('auth.mfa_factors', 'delete') and has_table_privilege('auth.sessions', 'delete') as can_remove,
+     (select bool_or(has_function_privilege(r, 'private.remove_authenticator(text)', 'execute')) from unnest(array['anon', 'authenticated', 'service_role', 'supabase_auth_admin']) r) as api_can_run,
+     (select string_agg(format('%s.%s -> %s (%s)', s.relname, a.attname, d.relname, case c.confdeltype when 'c' then 'cascade' when 'n' then 'set null' when 'd' then 'set default' when 'r' then 'restrict' else 'no action' end), ', ' order by s.relname, a.attname)
+        from pg_constraint c join pg_class s on s.oid = c.conrelid join pg_class d on d.oid = c.confrelid join pg_attribute a on a.attrelid = c.conrelid and a.attnum = c.conkey[1]
+       where c.contype = 'f' and c.confrelid in (select rel from reach)) as tables_it_reaches;
+   ```
+   gives `not_found`, `true` and `false`, and for `tables_it_reaches` exactly:
+
+   `mfa_amr_claims.session_id -> sessions (cascade), mfa_challenges.factor_id -> mfa_factors (cascade), mfa_recovery_code_sets.mfa_factor_id -> mfa_factors (cascade), mfa_recovery_codes.mfa_recovery_code_set_id -> mfa_recovery_code_sets (cascade), refresh_tokens.session_id -> sessions (cascade)`
+
+   `can_remove` says the SQL Editor may remove an authenticator app on the live project, before anyone is locked out and needs it. `tables_it_reaches` lists every table the function's deletes reach, all of which it takes first. If any of the four differs, tell the team, and keep using the two statements under step 1 of "If you lose your authenticator app" until the team says. Otherwise tell the team it is applied.
+
+- **What changes now.** Nothing anyone sees. A lost authenticator app is removed by the account's address, with the function in step 1 of "If you lose your authenticator app", not by copying its id into two statements. It never waits for a lock: while the account is being deleted, or is signing in or changing its app at that moment, it stops at once, changes nothing and says to run it again.
+- **Rolling it back:** `drop function private.remove_authenticator(text);` in the SQL Editor, then use the two statements under step 1 again. Rolling the app back in Vercel needs nothing: the app calls nothing it adds.
+
 ### USE-301: deleting, stopping or restarting an account refuses an address that isn't plain
 
 The migration is `20261223130000_plain_address.sql`. It adds one function, `private.plain_address`, the one check of an address by the rule in "Requests about an account", and has `private.delete_account`, `private.stop_account` and `private.restart_account` call it before they look up any account. Each of the three keeps its argument, answer, caller's rights and grants: for an address that isn't plain, `delete_account` answers `not_plain`, and the other two fail with `That address is not plain.`, and nothing changes. It adds no table, column or policy, and changes no function the app calls, so both orders work, as USE-110's note says. **Merge first, then push from `main`.** Until the push, the three functions work as before, and the project has no `private.plain_address`, so use the second lookup in step 2 of "Requests about an account" and in step 1 of "If you lose your authenticator app".
@@ -2142,7 +2198,7 @@ The migration is `20261223130000_plain_address.sql`. It adds one function, `priv
    git fetch origin && git switch main && git pull --ff-only && pnpm install
    pnpm exec supabase db push --remote
    ```
-   It asks for the database password and lists the migrations to apply: `20261223130000_plain_address.sql`, with the USE-242 note's `20261223120000_flow_state_account_exists.sql` before it if that note below isn't done yet. Both can go in this one push. Then answer yes, and if that one was in the list, do steps 4 and 5 of that note too.
+   It asks for the database password and lists the migrations to apply: `20261223130000_plain_address.sql`, with the USE-242 note's `20261223120000_flow_state_account_exists.sql` before it if that note below isn't done yet. Both can go in this one push. Then answer yes, and if that one was in the list, do steps 4 and 5 of that note too. If the USE-222 note above isn't done yet, its `20261223140000_remove_authenticator.sql` is listed after this one: answer no, and do that note from its step 2 instead. Its push takes this one too.
    - If it lists any other migration, answer no. If that one belongs to another change that has merged and whose note you haven't done yet, do that note first, then start this one again; otherwise tell the team.
    - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
    - If it stops with anything else, tell the team.
@@ -2281,7 +2337,7 @@ The migration is `20261223080000_removal_takes_account_first.sql`. It adds one t
    ```
    gives `1`. Tell the team it is applied.
 
-- **What changes now.** Nothing anyone sees. Turning off the authenticator app at the moment its account is deleted fails at once, or waits a moment. Deleting an account no longer meets the removal of its authenticator app in a deadlock, whoever deletes or removes, the Supabase dashboard and the SQL Editor included. If step 2 of "If you lose your authenticator app" fails with a lock error, the account is being deleted at that moment: that section says what to do.
+- **What changes now.** Nothing anyone sees. Turning off the authenticator app at the moment its account is deleted fails at once, or waits a moment. Deleting an account no longer meets the removal of its authenticator app in a deadlock, whoever deletes or removes, the Supabase dashboard and the SQL Editor included. If step 1 of "If you lose your authenticator app", or the statements by id under it, fail with a lock error, the account is being deleted at that moment: that section says what to do.
 - **Rolling the app back** in Vercel after the push: keep the migration. The older app calls nothing it changed.
 
 ### USE-265: a stopped account is refused at every request and every capture

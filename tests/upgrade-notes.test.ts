@@ -3,6 +3,8 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { TABLES_IT_REACHES } from "./remove-authenticator";
+
 // Some migrations went to the hosted project from their pull request's branch
 // before the merge, first USE-157's (README, upgrade note "USE-157"). QA's
 // first round found that push failing once USE-153's migration, merged to main
@@ -1244,6 +1246,7 @@ const IDENTITIES_FIRST = "20261223100000_delete_account_identities_first.sql";
 const SWEEP_IDENTITIES = "20261223110000_sign_up_sweep_identities.sql";
 const FLOW_STATE_GUARD = "20261223120000_flow_state_account_exists.sql";
 const PLAIN_ADDRESS = "20261223130000_plain_address.sql";
+const REMOVE_AUTHENTICATOR = "20261223140000_remove_authenticator.sql";
 
 describe("the README's upgrade note for USE-236", () => {
   const heading = "### USE-236: removing an authenticator app at the moment its account is deleted no longer deadlocks";
@@ -1299,7 +1302,7 @@ describe("the README's upgrade note for USE-236", () => {
   // The lost-app SQL now fails at once during that account's deletion, where
   // it could deadlock before, and the README says what to do then.
   it("points the owner to the lost-app section, which quotes the lock error and says what to do", () => {
-    expect(text).toContain('If step 2 of "If you lose your authenticator app" fails with a lock error');
+    expect(text).toContain('If step 1 of "If you lose your authenticator app", or the statements by id under it, fail with a lock error');
     const lost = section("### If you lose your authenticator app").join("\n");
     expect(lost).toContain('If it fails with `could not obtain lock on row in relation "users"`, the account is being deleted at that moment.');
   });
@@ -1412,6 +1415,86 @@ describe("the README's upgrade note for USE-242", () => {
   });
 });
 
+// USE-222's migration adds one function, which only the owner runs, from the
+// SQL Editor, and changes nothing the app calls, so it is merged first and
+// pushed from main, as USE-301's is. It sorts just after USE-301's, and until
+// that note is done a push from main lists the two together, with USE-242's
+// before them if that note isn't done either. Its check changes nothing, and
+// gives the tables the function's deletes reach as one line, which the local
+// stack's catalog gives too (tests/db/delete-account.test.ts, P2).
+describe("the README's upgrade note for USE-222", () => {
+  const heading = "### USE-222: you remove a lost authenticator app by typing the account's address";
+  const migration = REMOVE_AUTHENTICATOR;
+  const note = section(heading);
+  const text = note.join("\n");
+
+  it("is the newest note with a migration, just above USE-301's", () => {
+    const notes = section("## Upgrade notes").filter((line) => line.startsWith("### "));
+    expect(notes.slice(0, 2)).toEqual([heading, "### USE-301: deleting, stopping or restarting an account refuses an address that isn't plain"]);
+  });
+
+  it("names its own migration, and USE-301's and USE-242's, the two before, which this checkout holds just before it", () => {
+    const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])];
+    expect(named).toEqual([migration, PLAIN_ADDRESS, FLOW_STATE_GUARD]);
+    expect(nextToEachOther(FLOW_STATE_GUARD, migration)).toEqual([FLOW_STATE_GUARD, PLAIN_ADDRESS, migration]);
+  });
+
+  it("runs USE-242's grant check before the push when that note isn't done, and says the two migrations before may be listed with its own, each note's later steps done after", () => {
+    expect(text).toContain("2. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. If the USE-242 note below isn't done yet, run its step 2 check first.");
+    expect(text).toContain(
+      `lists the migrations to apply: \`${migration}\`, with the USE-301 note's \`${PLAIN_ADDRESS}\` before it if that note below isn't done yet, and the USE-242 note's \`${FLOW_STATE_GUARD}\` before both if that note isn't done yet either. They can all go in this one push. Then answer yes, and for each of those that was in the list, do its note's steps after the push too: step 3 of USE-301's, and steps 4 and 5 of USE-242's.`,
+    );
+    expect(text).toContain("If it lists any other migration, answer no.");
+  });
+
+  it("merges first, then pushes once from an up-to-date main, never from a branch", () => {
+    expect(text).toContain("**Merge first, then push from `main`.**");
+    const lines = shellBlocks(note).flat();
+    expect(lines).toEqual(["git fetch origin && git switch main && git pull --ff-only && pnpm install", "pnpm exec supabase db push --remote"]);
+    expect(text).not.toMatch(/origin\/use-\d+/);
+  });
+
+  it("tells the owner to run nothing the CLI suggests when the checkout lacks a migration the hosted project has", () => {
+    expect(text).toContain("Remote migration versions not found in local migrations directory");
+    expect(text).toContain("run none of the commands it suggests");
+    expect(text).toContain("supabase migration repair");
+    expect(text).toContain("never add `--include-all`");
+  });
+
+  it("checks, changing nothing, the function's answer, the rights it needs, that no API role may run it, and the tables its deletes reach, exactly as the local stack has them", () => {
+    const [check] = sqlBlocks(note);
+    const statement = check.join(" ");
+    expect(statement).toContain("select private.remove_authenticator('nobody@example.invalid') as answer,");
+    for (const table of ["auth.users", "auth.mfa_factors", "auth.mfa_challenges", "auth.sessions", "auth.refresh_tokens", "auth.mfa_amr_claims"]) expect(statement).toContain(`'${table}'`);
+    expect(statement).toContain("has_table_privilege('auth.mfa_factors', 'delete') and has_table_privilege('auth.sessions', 'delete') as can_remove,");
+    expect(statement).toContain("from unnest(array['anon', 'authenticated', 'service_role', 'supabase_auth_admin']) r) as api_can_run,");
+    expect(statement).toMatch(/ as tables_it_reaches;$/);
+    // No statement in it changes anything: one query, and the function's not_found.
+    expect(statement).not.toMatch(/\b(insert|update|delete)\s+(into|from|auth|public|private)\b/i);
+    expect(text).toContain("gives `not_found`, `true` and `false`, and for `tables_it_reaches` exactly:");
+    expect(note).toContain(`   \`${TABLES_IT_REACHES}\``);
+    expect(text).toContain("If any of the four differs, tell the team, and keep using the two statements under step 1 of \"If you lose your authenticator app\" until the team says. Otherwise tell the team it is applied.");
+  });
+
+  it("names the function the migration makes, with no grant, and how to take it away", () => {
+    const sql = readFileSync(path.join(root, "supabase", "migrations", migration), "utf8");
+    expect(sql).toMatch(/^create function private\.remove_authenticator\(p_email text\)$/m);
+    expect(sql.split("\n").filter((line) => /^(?:grant|revoke)\b/.test(line))).toEqual([
+      "revoke all on function private.remove_authenticator(text) from public, anon, authenticated, service_role;",
+    ]);
+    expect(sql).toContain("--   drop function private.remove_authenticator(text);");
+    expect(text).toContain("- **Rolling it back:** `drop function private.remove_authenticator(text);` in the SQL Editor, then use the two statements under step 1 again.");
+  });
+
+  it("says to use the two statements by id until the push, and the lost-app section shows them under the function's step", () => {
+    expect(text).toContain('Until the push, the project has no `private.remove_authenticator`, so use the two statements under step 1 of "If you lose your authenticator app".');
+    const lost = section("### If you lose your authenticator app").join("\n");
+    expect(lost).toContain("   select private.remove_authenticator('you@example.com');");
+    expect(lost).toContain('**Until USE-222\'s upgrade is done on this project** (its note under "Upgrade notes"), it stops with `function private.remove_authenticator(text) does not exist`. Then use these two statements instead:');
+    expect(lost.indexOf("select private.remove_authenticator(")).toBeLessThan(lost.indexOf("delete from auth.mfa_factors where user_id = '<id>';"));
+  });
+});
+
 // USE-301's migration adds the one check of an address and has the owner's
 // three functions that take one call it. Nothing the app calls changes, so it
 // is merged first and pushed from main, as USE-242's is. It sorts just after
@@ -1424,25 +1507,27 @@ describe("the README's upgrade note for USE-301", () => {
   const note = section(heading);
   const text = note.join("\n");
 
-  it("is the newest note with a migration, just above USE-242's but for notes with none", () => {
+  it("sits just below USE-222's note, and above USE-242's but for notes with none", () => {
     const notes = section("## Upgrade notes").filter((line) => line.startsWith("### "));
     const at = notes.indexOf(heading);
-    expect(at).toBe(0);
+    expect(at).toBe(1);
+    expect(notes[0]).toBe("### USE-222: you remove a lost authenticator app by typing the account's address");
     const next = notes.indexOf("### USE-242: a Google sign-in that comes back as its account is deleted leaves nothing of the account behind");
     expect(next).toBeGreaterThan(at);
     for (const between of notes.slice(at + 1, next)) expect(section(between).join("\n"), between).not.toMatch(/\b\d{14}_[a-z0-9_]+\.sql\b/);
   });
 
-  it("names its own migration, and USE-242's, the one before, which this checkout holds just before it", () => {
+  it("names its own migration, USE-242's, the one before, and USE-222's, the next, which this checkout holds in that order", () => {
     const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])];
-    expect(named).toEqual([migration, FLOW_STATE_GUARD]);
+    expect(named).toEqual([migration, FLOW_STATE_GUARD, REMOVE_AUTHENTICATOR]);
     expect(nextToEachOther(FLOW_STATE_GUARD, migration)).toEqual([FLOW_STATE_GUARD, migration]);
+    expect(nextToEachOther(migration, REMOVE_AUTHENTICATOR)).toEqual([migration, REMOVE_AUTHENTICATOR]);
   });
 
-  it("runs USE-242's grant check before the push when that note isn't done, and says the migration before may be listed with its own", () => {
+  it("runs USE-242's grant check before the push when that note isn't done, says the migration before may be listed with its own, and to push USE-222's from its note", () => {
     expect(text).toContain("2. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. If the USE-242 note below isn't done yet, run its step 2 check first.");
     expect(text).toContain(
-      `lists the migrations to apply: \`${migration}\`, with the USE-242 note's \`${FLOW_STATE_GUARD}\` before it if that note below isn't done yet. Both can go in this one push. Then answer yes, and if that one was in the list, do steps 4 and 5 of that note too.`,
+      `lists the migrations to apply: \`${migration}\`, with the USE-242 note's \`${FLOW_STATE_GUARD}\` before it if that note below isn't done yet. Both can go in this one push. Then answer yes, and if that one was in the list, do steps 4 and 5 of that note too. If the USE-222 note above isn't done yet, its \`${REMOVE_AUTHENTICATOR}\` is listed after this one: answer no, and do that note from its step 2 instead. Its push takes this one too.`,
     );
     expect(text).toContain("If it lists any other migration, answer no.");
   });
@@ -1628,13 +1713,14 @@ describe("the README's upgrade note for USE-243", () => {
 });
 
 // USE-221 has no migration: its note asks for a setting after the merge, and
-// it went on top when it merged. USE-301's went above it.
+// it went on top when it merged. USE-301's went above it, and USE-222's above
+// that.
 describe("the README's upgrade note for USE-221", () => {
   const heading = '### USE-221: "Lost your authenticator app?" says whom to email, once you set the contact address';
 
   it("sits between USE-301's note and USE-242's", () => {
     const notes = section("## Upgrade notes").filter((line) => line.startsWith("### "));
-    expect(notes.slice(0, 3)).toEqual([
+    expect(notes.slice(1, 4)).toEqual([
       "### USE-301: deleting, stopping or restarting an account refuses an address that isn't plain",
       heading,
       "### USE-242: a Google sign-in that comes back as its account is deleted leaves nothing of the account behind",
