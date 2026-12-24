@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 
+import { readContactEmail } from "@/lib/auth/contact-email";
 import { readPolicyLinks, type PolicyLinks } from "@/lib/auth/sign-up-settings";
 import { loadSettings } from "@/lib/tokens/settings";
 
@@ -56,6 +57,7 @@ async function Settings({ policyLinks }: { policyLinks: PolicyLinks }) {
         dataBudget={page.dataBudget}
         reviewAccount={page.reviewAccount}
         policyLinks={policyLinks}
+        contactEmail={readContactEmail()}
       />
     </>
   );

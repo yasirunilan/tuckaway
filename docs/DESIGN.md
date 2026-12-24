@@ -28,6 +28,8 @@ Designed overnight on 19 December 2026, while the owner was asleep; the owner ma
 
 Designed and built on 20 December 2026: an item whose reading failed looks saved, with no `danger` and no error icon; its page says why in fixed words and shows "Try again" only when another try could work; the import page counts such images as "Not read" (USE-207), see [A link whose page can't be read (USE-207)](#a-link-whose-page-cant-be-read-use-207).
 
+Designed on 22 December 2026, with the words awaiting the owner's approval on USE-221: "Lost your authenticator app?" no longer sends anyone to the README. It tells the person to email this Tuckaway's contact address from their account's own address, and what happens next, as the README's "Requests about an account" says (USE-118). See [5. A lost phone](#5-a-lost-phone).
+
 ## How to use this file
 
 - Designs are made in Google Stitch. Stitch output is a reference for layout and style only.
@@ -4668,7 +4670,7 @@ Copy in the tables is exact. `{n}` is a number written in digits, `{date}` a dat
 - **What happens is said before a key exists.** The first view of the turn-on sheet says that other devices will be signed out and that capture tokens keep working, before any setup key is made. The owner can back out, or follow "See your capture tokens", with nothing left to clean up.
 - **On a phone the setup leads with "Add to authenticator app"; on a computer, with the QR code.** A phone cannot scan its own screen. The variants are under [2b](#2b-add-tuckaway-to-your-authenticator-app).
 - **A sign-in more than 10 minutes old is renewed before setup starts.** Decision 77 refuses the last step of a setup more than 15 minutes after the email sign-in. Asking at 10 leaves at least 5 minutes to finish, so a setup rarely fails at its last step. The screens give no number for this; they say "a recent sign-in".
-- **No backup codes.** The screens say so where it matters, point whoever runs this Tuckaway to the README, and suggest keeping the key on a second device or in a password manager (decision 83).
+- **No backup codes.** The screens say so where it matters, and suggest keeping the key on a second device or in a password manager (decision 83). Since USE-221, "Lost your authenticator app?" tells the person how to ask whoever runs this Tuckaway, by email from the account's own address, instead of pointing to the README.
 - **The app code field is USE-31's code field with 6 digits.** Busy is a notice, never an error. A request that failed shows an error line above the button and leaves the field unmarked. After either, the words ask for "the newest code from your app": the code changes every 30 seconds, so "try the same code again" would be wrong here.
 - **No wording names anyone else.** Where something may not have been the owner's doing, the words leave the judgement to the reader: "If you didn't expect this", "If you didn't do this".
 
@@ -4968,18 +4970,34 @@ USE-31's code field, with 6 digits.
 
 ### 5. A lost phone
 
-There are no backup codes. The way back is the README's "If you lose your authenticator app", which whoever runs this Tuckaway follows in the Supabase dashboard (architect's plan, section 7). The app's part is one disclosure, with the same words on the app-code step and in Settings while the authenticator app is on. Stitch: Sign in - App code, lost authenticator app open.
+There are no backup codes. The way back is the README's "If you lose your authenticator app", which whoever runs this Tuckaway follows in the Supabase dashboard (architect's plan, section 7), once the request has passed the README's "Requests about an account" (USE-118). The app's part is one disclosure, with the same words on the app-code step and in Settings while the authenticator app is on. Since USE-221 it tells the person whom to email, from which address, and what happens next. It no longer sends anyone to the README, which is written for whoever runs this Tuckaway, not for the people who use it. Stitch: Sign in - App code, lost authenticator app open, which shows the panel's earlier words; the table below is the text.
+
+The words await the owner's approval, word for word, on USE-221. The sentence in braces in paragraph 4 ships only if the owner approves the 3-day wait (USE-118's question 1), as the one in braces in email 2 does.
 
 | Element | Text |
 |---|---|
 | Disclosure | Lost your authenticator app? |
 | Panel, paragraph 1 | If you also added Tuckaway to another device or a password manager, use the code from there. |
-| Panel, paragraph 2 | If not, whoever runs this Tuckaway can remove the authenticator app from your account. The README explains how, under "If you lose your authenticator app". Then a code from your email is enough to sign in. There are no backup codes. |
+| Panel, paragraph 2, with a contact address | If not, email {contact address} from the address your account uses, and ask for the authenticator app to be removed. There are no backup codes. |
+| Panel, paragraph 2, with no contact address | If not, email whoever runs this Tuckaway from the address your account uses, and ask for the authenticator app to be removed. There are no backup codes. |
+| Panel, paragraph 3 | You'll then get a new email at that address asking you to confirm, with a reference to keep in your reply. |
+| Panel, paragraph 4 | Within 7 days of your reply, the authenticator app is removed from your account.{ This takes at least 3 days.} You'll get an email when it's done. Then a code from your email is enough to sign in. |
+| Panel, paragraph 5 | No one from Tuckaway will ask you for a sign-in code, so don't send one. |
+| Subject of the email the address starts | Remove the authenticator app from my Tuckaway account |
 
-- The panel sits 8px below the disclosure, left aligned with its text, in `body-sm` `muted`, with 12px between the paragraphs. It is closed by default.
-- **The README's heading must read "If you lose your authenticator app"** word for word, because the panel quotes it.
-- No link to the README: the app does not know where its code is kept.
-- No account detail in the panel.
+- The panel sits 8px below the disclosure, left aligned with its text, in `body-sm` `muted`, with 12px between the paragraphs. It is closed by default. It now has five paragraphs.
+- **The contact address** is this deployment's own, from a server setting that the developer adds in USE-221. It is read on the server, as the policy links are, and passed to both places. It is never written in the code. Only one plain address counts: anything else, including a blank, a list, or extra text, counts as unset.
+- **With an address,** paragraph 2 shows it in full, exactly as set, as a text link inside the sentence. The link is `mailto:` that address with the subject above, and nothing else. It is `accent`, underlined 2px below the text (`underline-offset-2`), has the focus ring, and has `translate="no"`. It is the panel's only control. The address is the link's visible text, so on a computer with no email app the person can still select and copy it.
+- **A long address wraps; it never scrolls sideways.** The link has a break point (`<wbr>`) after the "@" and before each dot after it, and `overflow-wrap: anywhere` for any part longer than a line. A copied address has nothing added to it.
+- **With no address** (a local stack, or a deployment that hasn't set one), paragraph 2 says "whoever runs this Tuckaway" in its place. There is no link, no empty space and no address of any kind. The other paragraphs don't change.
+- **The words follow "Requests about an account" and its emails 2 and 4b** (USE-118). The request must come from the account's own address. The answer is a new email to that address, with a reference to keep in the reply. There is a wait only if the owner approved it, and the app is removed within 7 days of the reply. Changing one of these means changing the other.
+- No link to the README, and no quote of its headings.
+- No account detail in the panel: it says "the address your account uses", never the address itself.
+- **Focus.** While the panel is open, the address is the next stop after the disclosure, and then the page goes on as before. A closed panel holds no stop.
+- **Measured** in Chrome with the app's styles:
+  - **390px, light, with the sentence in braces:** the open panel is 386px tall, and the address fits on one line.
+  - **320px with 200% text, dark:** the panel is about 2,170px tall with the sentence in braces, and about 2,120px without it, with or without an address. The address takes three lines, "hello@", "usetuckaway" and ".com", and nothing scrolls sideways.
+- **Contrast.** The link is `accent` on `background`: 7.0 to 1 in light, 9.4 in dark. The text around it is `muted`: 5.6 and 6.9. The underline marks the link, so colour is not the only sign.
 
 ### 6. Sign out everywhere and the ended line
 
@@ -5034,7 +5052,7 @@ No other new components. The sheets are the Sheet, the fields are the Text field
 
 ### 9. Focus and announcements
 
-- **The section.** Tab order: the token list, then "See your capture tokens" in a done line, then "Turn on" or "Turn off", then "Lost your authenticator app?", then the Account section. After a sheet closes with nothing changed, focus returns to the button that opened it. After a change, focus goes to the done line, because the button is now the other one.
+- **The section.** Tab order: the token list, then "See your capture tokens" in a done line, then "Turn on" or "Turn off", then "Lost your authenticator app?" and, while its panel is open, the contact address in it, then the Account section. After a sheet closes with nothing changed, focus returns to the button that opened it. After a change, focus goes to the done line, because the button is now the other one.
 - **The sheets** are dialogs: focus moves in, stays in, and comes back out. 2a and 2d are alert dialogs described by their paragraph and lines. The turn-off sheet is described by its paragraph and its two lines. 2b and 2c are described by their paragraph only, never by the key, the QR code or anything that holds them.
 - **Where focus goes when a view appears:** 2a, "Cancel"; 2b, its heading; 2c, the field; 2d, its heading; the turn-off sheet, the field; the app-code page, the field on load and the heading when a view replaces the form.
 - **Said politely, once, from a status region:** "Getting your setup key…"; "Copied. Paste it into your authenticator app."; each done line; "The authenticator app is already on." and "The authenticator app is already off." The sheet's own region comes after the sheet's content. It says "Getting your setup key…" only from "Continue", "Try again" or "Start again" until the key or an error appears, and "Copied…" only while 2b shows; it is empty on every other view and after every change of view.
@@ -5068,7 +5086,7 @@ No other new components. The sheets are the Sheet, the fields are the Text field
 - "Turned on." and "Turned off." both say other devices are signed out.
 - Every failure in a sheet that changed nothing says "Nothing changed", and only once the page knows it. A turn-off that may have signed the other devices out says so instead (decision 96).
 - Busy is never red and never marks the field. After busy or a failed request, "the newest code from your app", never "the same code".
-- The "Lost your authenticator app?" panel word for word, and the README heading it quotes. No backup codes anywhere.
+- The "Lost your authenticator app?" panel word for word, with paragraph 4's sentence in braces only if the owner approved the wait. The contact address is shown exactly as set, or as "whoever runs this Tuckaway" when none is set; never an empty or broken link. No backup codes anywhere.
 - The ended line's "If you didn't expect this".
 
 ### 13. Where the words go
@@ -5083,7 +5101,8 @@ No other new components. The sheets are the Sheet, the fields are the Text field
 | The ended line | `src/app/sign-in/sign-in-notice.tsx` |
 | "The authenticator app wasn't turned on." and "The authenticator app wasn't turned off." | `StaleNotice` in `src/app/(app)/stale-notice.tsx`, beside its other sentences |
 | The two notice emails | `supabase/templates/`, subjects in `supabase/config.toml` |
-| "If you lose your authenticator app" | The README heading |
+| "Lost your authenticator app?" and its panel | `LOST_APP_SUMMARY` and the panel's words in `src/lib/auth/second-step-state.ts`, shown by `src/app/sign-in/app-code/lost-app.tsx` in both places |
+| The contact address in the panel | The deployment setting added in USE-221, never the code |
 
 ### For the architect and developer (USE-49)
 
@@ -5096,7 +5115,7 @@ No other new components. The sheets are the Sheet, the fields are the Text field
 7. **No `visibilitychange` handler** may drop the key, close the sheet or reload the app-code page.
 8. **Clipboard.** "Copy setup key" puts the key on the clipboard. Android's keyboard can keep it in its clipboard history for about an hour, and Android 13 and later show it briefly in a preview. A copied capture token behaves the same. For threat 156's residuals.
 9. **The "again" lines** count wrong codes in the page, not on the server.
-10. **The README** needs the heading "If you lose your authenticator app", word for word.
+10. **The README** keeps the heading "If you lose your authenticator app", because whoever runs this Tuckaway follows the steps under it. Since USE-221 the panel no longer quotes it.
 
 ### Awaiting decisions (USE-49)
 
@@ -7148,7 +7167,7 @@ Built to the sections above, with the words word for word. Where the build settl
 
 - Text contrast is at least 4.5 to 1 for every pair in the colour table, in both themes.
 - Field and outlined button borders are at least 3 to 1 against the page.
-- Every control is at least 44px tall and wide. The smallest are the 44px text buttons and the close button. Text links inside a sentence, such as "Don't analyze new items" in the guide's AI note and "Settings" in a privacy line, are the one exception (WCAG 2.5.8 exempts inline links). Each is underlined, has the visible focus ring, and is the only control on its line.
+- Every control is at least 44px tall and wide. The smallest are the 44px text buttons and the close button. Text links inside a sentence, such as "Don't analyze new items" in the guide's AI note, "Settings" in a privacy line and the contact address in "Lost your authenticator app?", are the one exception (WCAG 2.5.8 exempts inline links). Each is underlined, has the visible focus ring, and is the only control on its line.
 - At 200% text size: fields, buttons and rows grow taller and thumbnails keep their size. "Try again" drops below the text when the row is narrower than 320px. Buttons never clip their label, and a field never clips the height of its text.
 - A list never shows a picture from a file that won't open and never falls back to a larger file. A thumbnail alone never turns a row into "This item can't be shown" (USE-115).
 - Screen readers: each row reads kind, title, status, then time; a failed row reads its site, when it was saved, then its status, as a not-analyzed row does (USE-207). The countdown button announces only when it becomes available. Errors are announced when they appear.
@@ -7250,6 +7269,7 @@ Differences between the renders and this specification. Build to the specificati
   - "Settings - Sign-in, authenticator app on, just turned on" draws a check circle before "On since 7 Dec 2026"; it is the padlock.
   - "Settings - Turn off authenticator app" draws the focused field with a blue ring; a focused field has the 2px `accent` border.
   - "Sign in - App code, service busy, dark" draws a dark line inside the focus ring of "Sign in"; the focus style is the 2px `accent` outline, 2px outside, alone.
+  - "Sign in - App code, lost authenticator app open" shows the panel's words from before USE-221: two paragraphs that point to the README. The panel now has five paragraphs, and their text is under [5. A lost phone](#5-a-lost-phone). The layout is unchanged.
   - "Settings - Add to authenticator app, QR first (variant, not taken)": build nothing from it for phones.
 
 - The USE-56 renders, all six checked by eye. Each was made as a variant of an existing screen, so the background renders `#FCF9F4` as everywhere.
