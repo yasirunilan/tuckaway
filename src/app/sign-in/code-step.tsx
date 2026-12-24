@@ -165,6 +165,15 @@ export function ResendCode({
   const [now, setNow] = useState(0);
   // The answer goes as soon as the button is pressed again.
   const [pressedAfter, setPressedAfter] = useState<RefusedAnswer | null>(null);
+  // Set at the press, before React draws "Sending…". The button is only
+  // marked busy, so a second press, Space or Enter on it would still send
+  // the form: this stops each of them until the answer (USE-288).
+  const pressed = useRef(false);
+
+  // Before the answer is painted, so a press as soon as it shows is heard.
+  useLayoutEffect(() => {
+    if (!resending) pressed.current = false;
+  }, [resending, waitFrom, answer]);
 
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 500);
@@ -183,8 +192,9 @@ export function ResendCode({
         action={resendAction}
         onSubmit={(event) => {
           // Waiting or busy: a press sends nothing.
-          if (unavailable) event.preventDefault();
-          else if (answer) setPressedAfter(answer);
+          if (pressed.current || unavailable) return event.preventDefault();
+          pressed.current = true;
+          if (answer) setPressedAfter(answer);
         }}
         className="mt-3"
       >

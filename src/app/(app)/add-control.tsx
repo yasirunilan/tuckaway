@@ -75,6 +75,15 @@ function floatingSaveButton(element: HTMLElement | null) {
   };
 }
 
+/**
+ * Whether the page keeps room for the floating Save button now: the button
+ * is drawn, and the screen is narrower than 48rem, as in globals.css. From
+ * 48rem the button is hidden and there is no room (USE-258).
+ */
+export function floatingSaveRoomKept(): boolean {
+  return document.documentElement.hasAttribute(FLOATING_SAVE) && window.matchMedia("(width < 48rem)").matches;
+}
+
 /** The Save button on screen now: the floating one on a phone, the top bar's on desktop. */
 function shownSaveButton(): HTMLElement | undefined {
   return [...saveButtons].find((button) => button.isConnected && (button.checkVisibility?.() ?? true));
