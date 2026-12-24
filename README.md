@@ -2098,6 +2098,14 @@ Newest first.
 
 **Catching up an older copy.** If your copy is several versions behind, apply the notes oldest first, from the bottom of this section up. A push from `main` lists every migration your project lacks at once, and deploying `main` brings the newest version, which needs all of them. So read each note before you push, and do what it asks before its push. Then push, then deploy `main` straight after, whatever order a note gives for its own version: a note's order is for a copy one version behind. Then run each note's checks.
 
+### USE-221: "Lost your authenticator app?" says whom to email, once you set the contact address
+
+No migration. **Merge with or after USE-118's "Requests about an account", then set `CONTACT_EMAIL` and redeploy.** The panel describes that section's steps and emails. Until the setting is set, the panel says "whoever runs this Tuckaway", with no link, and no longer sends anyone to the README.
+
+1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
+2. **Set `CONTACT_EMAIL`** to `hello@usetuckaway.com` on Vercel project `tuckaway`, Production, and redeploy, as "The contact address (USE-221)" says. Do it before sign-ups open (USE-113).
+3. **Check it took:** with the authenticator app on, Settings > Sign-in > "Lost your authenticator app?" shows the address as a link. Pressing it starts an email to it with the subject "Remove the authenticator app from my Tuckaway account".
+
 ### USE-245: removing a sign-up nobody claimed no longer deadlocks with a Google sign-in coming back for it
 
 The migration is `20261223110000_sign_up_sweep_identities.sql`. It replaces one function, `public.remove_unclaimed_sign_up`, the scheduled run's removal of a sign-up nobody claimed, with the same argument, answer, rights and grant as before: after the sign-up's row, it now takes the sign-up's identities without waiting, and keeps the sign-up until the next run if one is in use. It adds no table, column, trigger or grant, and nothing in the app changes, so both orders work. **Merge first, then push from `main`.** Until the push, a Google sign-in that comes back for a sign-up at the moment the scheduled run removes it can still meet the removal in a deadlock, as before.
@@ -2416,14 +2424,6 @@ The migration is `20261221200000_sign_in_emails_bounded.sql`. It replaces `check
    gives `2`. Tell the team it is applied. Health check 34 still shows the old records going.
 
 - **What changes now.** Nothing anyone sees.
-
-### USE-221: "Lost your authenticator app?" says whom to email, once you set the contact address
-
-No migration. **Merge with or after USE-118's "Requests about an account", then set `CONTACT_EMAIL` and redeploy.** The panel describes that section's steps and emails. Until the setting is set, the panel says "whoever runs this Tuckaway", with no link, and no longer sends anyone to the README.
-
-1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
-2. **Set `CONTACT_EMAIL`** to `hello@usetuckaway.com` on Vercel project `tuckaway`, Production, and redeploy, as "The contact address (USE-221)" says. Do it before sign-ups open (USE-113).
-3. **Check it took:** with the authenticator app on, Settings > Sign-in > "Lost your authenticator app?" shows the address as a link. Pressing it starts an email to it with the subject "Remove the authenticator app from my Tuckaway account".
 
 ### USE-207: a link whose page can't be read shows as saved, and Try again shows only when it could work
 
