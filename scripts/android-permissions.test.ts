@@ -798,11 +798,14 @@ sys.exit(os.waitstatus_to_exitcode(status))
       const aab = join(folder, "app-release-bundle.aab");
       execFileSync("zip", ["-q", "-r", "-P", "made-up-password", aab, "."], { cwd: tree });
       const started = Date.now();
-      const ran = spawnSync("python3", ["-c", IN_A_TERMINAL, "20", process.execPath, SCRIPT, aab], {
+      // Isolated (-I): no site packages, user settings or PYTHON* names, only its standard library.
+      const ran = spawnSync("python3", ["-I", "-c", IN_A_TERMINAL, "20", process.execPath, SCRIPT, aab], {
         encoding: "utf8",
         cwd: folder,
         env: { PATH: `${tools}:${process.env.PATH ?? ""}`, HOME: folder, TMPDIR: temp, NODE_ENV: "test", STAND_IN_DIR: tools },
       });
+      // Without python3 the test fails here; it never skips.
+      expect(ran.error).toBeUndefined();
       expect({ status: ran.status, said: ran.stdout.replaceAll("\r\n", "\n") }).toEqual({
         status: 2,
         said: expect.stringMatching(/^Not checked: Reading base\/manifest\/AndroidManifest\.xml and base\/resources\.pb from the AAB failed \(exit \d+: .*unable to get password.*\)\.\n$/),
