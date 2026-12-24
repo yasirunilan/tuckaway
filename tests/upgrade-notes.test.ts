@@ -113,6 +113,10 @@ function ownerEra(text: string): string[] {
 }
 
 const NOTES: { issue: string; heading: string; migration: string; applied: string; appliedWhat?: string; alsoListed?: string }[] = [
+  // In UTC the records place this push on 23 Dec 2026. The hosted list of
+  // migrations ended with USE-178's at 03:04 (USE-178, comment f15f7694), and
+  // with this one, pushed after it, at 03:05 (USE-115, comment 2fa82b50;
+  // USE-264).
   {
     issue: "USE-115",
     heading: "### USE-115: the home list shows small copies of pictures",
@@ -177,11 +181,15 @@ const NOTES: { issue: string; heading: string; migration: string; applied: strin
     migration: "20261218100000_sign_in_emails_sweep.sql",
     applied: "18 Dec 2026",
   },
+  // No record dates this push in UTC. It came from the branch before the
+  // merge, at 02:19 UTC on 18 Dec 2026, and after the pull request was ready,
+  // at 18:14 UTC on 17 Dec 2026 (USE-166, comments 3f96be21 and ca836b1b;
+  // USE-264).
   {
     issue: "USE-166",
     heading: "### USE-166: one account can't use up everyone's free data transfer in a billing month",
     migration: "20261217110000_data_budget.sql",
-    applied: "18 Dec 2026",
+    applied: "by 18 Dec 2026",
     // USE-99's needs nothing first, so a push from main may take it too.
     alsoListed: "USE-99's `20261218100000_sign_in_emails_sweep.sql`",
   },
@@ -227,17 +235,25 @@ const NOTES: { issue: string; heading: string; migration: string; applied: strin
     migration: "20261216090000_sealed_images.sql",
     applied: "16 Dec 2026",
   },
+  // No record dates this push. The note asked for it just before the merge,
+  // at 19:26 UTC on 11 Dec 2026, and nothing says when it was done. The
+  // earliest day a record shows it applied is 15 Dec 2026 (USE-137, comment
+  // 8d2a75c7; USE-264).
   {
     issue: "USE-137, part 2",
     heading: "### USE-137, part 2: links and notes are stored encrypted, whichever way they are saved",
     migration: "20261212090000_sealed_notes_and_links.sql",
-    applied: "12 Dec 2026",
+    applied: "by 15 Dec 2026",
   },
+  // In UTC the records place this push on 11 Dec 2026. USE-138's migration
+  // is in #131's commits from 15:41, this one first in #133's only commit at
+  // 18:05, the push came before #133's merge at 18:32, and the record of both
+  // applied (USE-137, comment 02f2a475) is from 18:33 (USE-264).
   {
     issue: "USE-137, part 1",
     heading: "### USE-137, part 1: descriptions, final links and corrections are stored encrypted, and search uses fingerprints",
     migration: "20261211120000_sealed_descriptions.sql",
-    applied: "12 Dec 2026",
+    applied: "11 Dec 2026",
     // Part 1's push applied USE-138's migration with its own.
     appliedWhat: "`20261211110000_search_fingerprints.sql` (USE-138) and `20261211120000_sealed_descriptions.sql`",
   },
@@ -459,7 +475,16 @@ describe("every upgrade note that says its change is applied", () => {
   });
 });
 
-// Part 1's push is done (12 Dec 2026); its migration's own stop is still named in its words.
+// The notes' dates are UTC days, as the records' times are (USE-264).
+describe("the README's upgrade notes' dates", () => {
+  it("are said once, in the opening, to be UTC", () => {
+    const intro = section("## Upgrade notes").join("\n").split("\n### ")[0];
+    expect(intro).toContain("Dates in these notes are UTC.");
+    expect(readme.join("\n").split("Dates in these notes are UTC.").length - 1).toBe(1);
+  });
+});
+
+// Part 1's push is done (11 Dec 2026); its migration's own stop is still named in its words.
 describe("the README's upgrade note for USE-137, part 1", () => {
   const { heading, migration } = NOTES.find((note) => note.issue === "USE-137, part 1")!;
   const text = section(heading).join("\n");
@@ -471,7 +496,7 @@ describe("the README's upgrade note for USE-137, part 1", () => {
   });
 });
 
-// Part 2's push is done (12 Dec 2026); the note still names its own migration alone.
+// Part 2's push is done (by 15 Dec 2026); the note still names its own migration alone.
 describe("the README's upgrade note for USE-137, part 2", () => {
   const { heading, migration } = NOTES.find((note) => note.issue === "USE-137, part 2")!;
   const text = section(heading).join("\n");
@@ -519,7 +544,7 @@ describe("the README's upgrade note for USE-104", () => {
   });
 });
 
-// USE-166's push is done (18 Dec 2026). Its migration goes after USE-133's,
+// USE-166's push is done (by 18 Dec 2026). Its migration goes after USE-133's,
 // and USE-99's comes after it; the note names both.
 describe("the README's upgrade note for USE-166", () => {
   const { heading, migration } = NOTES.find((note) => note.issue === "USE-166")!;
@@ -559,7 +584,7 @@ describe("the README's trigger check under step A3", () => {
     expect(left.size).toBeGreaterThan(0);
     const check = readme.filter((line) => line.startsWith("select tgname, tgrelid::regclass from pg_trigger "));
     expect(check).toHaveLength(1);
-    const [, count, names] = /-- expect (\d+) rows: ([\w, ]+)$/.exec(check[0]) ?? [];
+    const [, count, names] = /-- expect (\d+) rows, sorted by name: ([\w, ]+)$/.exec(check[0]) ?? [];
     expect(names?.split(", ")).toHaveLength(Number(count));
     expect(names?.split(", ").sort()).toEqual([...left].sort());
   });
