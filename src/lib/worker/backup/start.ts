@@ -7,6 +7,7 @@ import { openBackupDatabase } from "./dump";
 import { FakeStore } from "./fake-store";
 import { sendBackupPing, type PingKind } from "./notify";
 import { runBackup, type BackupCounts, type BackupOutcome, type BackupResult } from "./run";
+import { readSignInVersion } from "./sign-in-version";
 
 const NOTHING: BackupCounts = { accounts: 0, departed: 0, left: 0, uploaded: 0, hidden: 0, strays: 0, repaired: 0, snapshot: false };
 
@@ -66,7 +67,11 @@ export async function startBackupRun(env: Record<string, string | undefined> = p
       log,
       now: Date.now,
       startedAt: requestAt,
-      ping: async (kind: PingKind, outcome: BackupOutcome, triggers?: string) => (config.ping ? sendBackupPing(config.ping, kind, outcome, { triggers }) : "failed"),
+      // The project's address and its publishable key, which every visitor's browser holds: never the secret key.
+      signInVersion: (withinMs: number) =>
+        readSignInVersion({ url: env.NEXT_PUBLIC_SUPABASE_URL, publishableKey: env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY, timeoutMs: withinMs }),
+      ping: async (kind: PingKind, outcome: BackupOutcome, triggers?: string, signInVersion?: string) =>
+        config.ping ? sendBackupPing(config.ping, kind, outcome, { triggers, signInVersion }) : "failed",
     });
   } finally {
     // A connection that will not close cleanly does not change the outcome.
