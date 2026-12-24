@@ -230,11 +230,14 @@ describe("the checks on a payload", () => {
       ["a name split by an invisible space", "evil\u200b.example"],
       ["a name split by bold", "evil<strong>.</strong>example"],
       ["a name with a full-width dot", "evil\uff0eexample"],
+      ["a name with the ideographic full stop as its dot", "evil\u3002example"],
+      ["a name with the half-width ideographic full stop as its dot", "evil\uff61example"],
       ["a name with a variation selector after the dot", "evil.\ufe0fexample"],
       ["a name with the combining grapheme joiner after the dot", "evil.\u034fexample"],
       ["a name whose last part is invisible letters", "evil.\u3164\u3164 now"],
       ["an address of numbers", "Write to 203.0.113.7/help for help."],
       ["an address of numbers in full-width digits", "\uff12\uff10\uff13.0.113.7"],
+      ["an address of numbers with ideographic full stops", "203\u30020\uff61113\u30027"],
     ])("refuses %s as text", (_, text) => {
       expect(inNotice(`<p>${text}</p>\n`)).toEqual([address]);
     });
@@ -457,8 +460,11 @@ describe("the checks on a payload", () => {
       ["a name that ends in a digit", "Visit tracker9.example"],
       ["a name split by an invisible space", "Visit evil\u200b.example"],
       ["a name with a full-width dot", "Visit evil\uff0eexample"],
+      ["a name with the ideographic full stop as its dot", "Visit evil\u3002example"],
+      ["a name with the half-width ideographic full stop as its dot", "Visit evil\uff61example"],
       ["an address of numbers", "Visit 203.0.113.7 now"],
       ["an address of numbers in full-width digits", "Visit \uff12\uff10\uff13.0.113.7 now"],
+      ["an address of numbers with ideographic full stops", "Visit 203\u30020\uff61113\u30027 now"],
       // A mail app shows a subject's angle brackets and what is between them;
       // the template checks' reading takes them out as a tag.
       ["a name between angle brackets", "Visit <evil.example> now"],
