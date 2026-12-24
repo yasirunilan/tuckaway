@@ -20,6 +20,7 @@ import { itemDataText } from "@/lib/limits/slow-down";
 import { addedFor } from "@/lib/save/state";
 import { SEARCHING_LABEL, type SearchState } from "@/lib/search/state";
 
+import { floatingSaveRoomKept } from "./add-control";
 import { AllowanceNotice, ImagesPaused } from "./allowance-notice";
 import { PausedNotice, ReadingPaused } from "./budget-notice";
 import { ImportRow } from "./import-row";
@@ -310,21 +311,31 @@ function LoadedList({
   const signInAgainRef = useRef<HTMLAnchorElement>(null);
   const rowsRef = useRef<HTMLUListElement>(null);
   const moreHadFocus = useRef(false);
+  // Whether some of it was on screen when that answer came (USE-258).
+  const moreWasShown = useRef(false);
   // What was drawn last. An answer is the first drawing after "Loading…": an
   // answer dropped because the list started over meanwhile draws nothing, and
   // must not move focus later.
   const drawn = useRef({ items, loading: false });
   // An answer that takes "Show more" away while it has focus sends focus to
   // what took its place: the first row the last page brought, else the last
-  // row, or "Sign in again". The day's line takes focus itself. In a layout
-  // effect, so focus moves in the same task as the change that removed the
-  // button, before anything is painted.
+  // row, or "Sign in again". The day's line takes focus itself. An answer
+  // that leaves it there as "Try again" may move the page instead, to keep it
+  // clear of the floating Save button. In a layout effect, so focus or the
+  // page moves in the same task as the change, before anything is painted.
   useLayoutEffect(() => {
     const before = drawn.current;
     drawn.current = { items, loading: list.more === "loading" };
     if (!before.loading || list.more === "loading") return;
     const hadFocus = moreHadFocus.current;
+    const wasShown = moreWasShown.current;
     moreHadFocus.current = false;
+    moreWasShown.current = false;
+    // "Couldn't load more." or the minute's line, above "Try again", which stays.
+    if (list.more === "failed" || (typeof list.more === "object" && !list.more.forTheDay)) {
+      if (wasShown) keepClearOfSave(moreButtonRef.current);
+      return;
+    }
     if (!hadFocus) return;
     if (list.more === "signed_out") {
       signInAgainRef.current?.focus();
@@ -358,6 +369,8 @@ function LoadedList({
     // Read as the answer comes: focus moved on while it loaded stays where it is.
     const pressed = moreButtonRef.current;
     moreHadFocus.current = pressed !== null && document.activeElement === pressed;
+    // Read before the answer's line is drawn: a button below the screen isn't under the Save button.
+    moreWasShown.current = pressed !== null && partlyOnScreen(pressed);
     setHeld((current) => {
       // The list has started over meanwhile: this page does not follow it.
       if (current.nextCursor !== cursor) return current;
@@ -428,6 +441,30 @@ function LoadedList({
       </ImagesPaused>
     </ReadingPaused>
   );
+}
+
+/** Whether some of `element` is inside the window now. */
+function partlyOnScreen(element: HTMLElement): boolean {
+  const box = element.getBoundingClientRect();
+  return box.top < window.innerHeight && box.bottom > 0;
+}
+
+/**
+ * A line drawn above "Try again" pushes it down, on a phone as far as under
+ * the floating Save button, where a tap opens the add sheet and its focus
+ * ring is hidden (USE-258; docs/DESIGN.md, "Save button"). The page then
+ * moves just enough to bring it into the room kept above that button, as for
+ * a control that takes focus: `nearest` doesn't move it when it is in the
+ * room already, and moves it the least otherwise. Only while focus is still
+ * on it, or on nothing: focus moved elsewhere is where the person is. Never
+ * animated, so it is never seen under the button. Focusing it again would
+ * scroll nothing, as it has focus already.
+ */
+function keepClearOfSave(button: HTMLButtonElement | null) {
+  if (!button || !floatingSaveRoomKept()) return;
+  const focused = document.activeElement;
+  if (focused !== button && focused !== null && focused !== document.body) return;
+  button.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
 }
 
 type RecentListProps = {
