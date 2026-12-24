@@ -77,17 +77,20 @@ The project's privacy policy, terms of use and public deletion page are static p
 You need pnpm, Docker, jq (`pnpm check` runs CI's Supabase CLI check, which uses jq) and, for `pnpm test:built`, Google Chrome or Chromium. pnpm itself runs on the Node.js in your shell, which must be 22.13 or later. With Corepack, which comes with Node.js 22 and 24 (`corepack enable` once), `pnpm` is always the version that `package.json` names in `packageManager`. Node.js 25 and later come without Corepack, so keep your shell on 22 or 24, and don't run `nvm use` in the checkout: `.nvmrc` says 26, for CI, and a shell switched to 26 has no `pnpm`. If your shell's Node.js is 25 or later, add Corepack to it once with `npm install -g corepack`, then run `corepack enable`. The repository brings everything else, and nothing is installed for the whole computer:
 
 - **Node.js 26.** `pnpm install` downloads the release that `pnpm-lock.yaml` pins (from `engines.runtime` in `package.json`) from nodejs.org into `node_modules`, and stops unless it matches the lockfile's sha256. Every `pnpm` script and `pnpm exec` command runs with it, whatever `node -v` says in your shell. Vercel's builds get it the same way, from nodejs.org and checked against the same sha256, unless the build cache of an earlier build already holds it.
-- **Supabase CLI 3.5,** the `supabase` devDependency. `pnpm db:start`, `pnpm db:reset`, `pnpm test:db` and the other scripts use it. Run it yourself as `pnpm exec supabase …`. A `supabase` installed some other way, such as with Homebrew, is not used and can stay at any version. A command with `--remote` goes to the linked hosted project. In a checkout with no link, it lists every project in your Supabase account and asks you to pick one instead, so run `pnpm exec supabase link` first (step A2 under "Deploying on free plans"), and check the project it names before you answer yes.
+- **Supabase CLI 3,** the `supabase` devDependency. `pnpm db:start`, `pnpm db:reset`, `pnpm test:db` and the other scripts use it. Run it yourself as `pnpm exec supabase …`. A `supabase` installed some other way, such as with Homebrew, is not used and can stay at any version. A command with `--remote` goes to the linked hosted project. In a checkout with no link, it lists every project in your Supabase account and asks you to pick one instead, so run `pnpm exec supabase link` first (step A2 under "Deploying on free plans"), and check the project it names before you answer yes.
 
 `npm` and `npx` work in the checkout too, on any Node.js. Once `pnpm install` has run, a package started with `npx` in the checkout runs on its Node.js 26, because npx puts `node_modules/.bin`, where pnpm links that Node.js, first on `PATH`. Run the repository's own tools with `pnpm exec …`, such as `pnpm exec tsc -v`.
+
+**Close the local stack to your network.** Supabase CLI 3.7 opens the local stack's ports, 54321 to 54324, on every network your computer is on. Anyone on the same Wi-Fi could then sign in to the local database as a superuser with the password every local stack shares, use Studio, which asks for no sign-in, and read your sign-in codes in the mail viewer. `pnpm db:start` starts the stack on a Docker network that publishes its ports only on 127.0.0.1. On Linux, with Docker Engine 28.0.0 or later (28.3.3 or later if firewalld runs), that closes them. Docker Desktop doesn't pass that address on: on macOS its own listener still answers on every network. There, set Docker Desktop's port binding behavior to "Localhost only" (Docker Desktop 4.52 or later), or block incoming connections to Docker in your firewall. After `pnpm db:start`, run `pnpm db:ports`. It lists the stack's ports and where each one answers. It exits with 1 while any of them answers beyond your computer, and with 2 when it can't tell, as on Windows. Until it passes, use the stack only on a network you trust.
 
 In a new checkout or worktree, from a new terminal:
 
 ```sh
-pnpm install                        # also downloads Node.js 26 and Supabase CLI 3.5 into node_modules
+pnpm install                        # also downloads Node.js 26 and Supabase CLI 3 into node_modules
 pnpm exec node -v                   # v26.x: the Node.js every pnpm script runs with
-pnpm exec supabase --version        # 3.5.0
+pnpm exec supabase --version        # 3.x: the version package.json pins
 pnpm db:start                       # starts a local database and applies the migrations
+pnpm db:ports                       # every port must answer only on this computer
 cp .env.example .env.local          # then fill it in, see below
 pnpm content-key:new --made-up --out .env.local   # a made-up content key for this computer
 pnpm owner:create you@example.com   # makes your account; see "Sign-in setup"
@@ -99,6 +102,8 @@ Fill in `.env.local` using the values that `pnpm db:start` prints: the project U
 Under `pnpm dev` the session cookie is `tuckaway-auth-token`, without `Secure`, so it works over `http`. A production build (`pnpm build && pnpm start`) names it `__Host-tuckaway-auth-token` and marks it `Secure`, even on `localhost`.
 
 The project URL is also written into the app's content security policy, as the one other origin pages may send requests to (the sign-in page's request for a code). Pages load no images from it: since USE-130 every saved picture comes through the app's own address. Like every `NEXT_PUBLIC_` setting it is fixed when the app is built: a copy built with one project URL and run with another cannot sign in or show its pictures. It must be `https`, or `http` on `localhost`, `127.0.0.1` or `[::1]`; any other value stops `pnpm build` and `pnpm start` with a message that names the setting.
+
+**A phone and the local app.** To open the local app on an Android phone, such as for screenshots, connect the phone by USB with USB debugging on, run `adb reverse tcp:3000 tcp:3000` and `adb reverse tcp:54321 tcp:54321`, and open http://127.0.0.1:3000 on the phone. The phone reaches your computer through the cable, so nothing needs to answer on your network.
 
 ## Sign-in setup
 
@@ -115,6 +120,8 @@ pnpm owner:create you@example.com
 ```
 
 The script needs `NEXT_PUBLIC_SUPABASE_URL` and `SUPABASE_SECRET_KEY`. It prints which project it is about to change and the new account's id, never the key. It creates one account with no password and does nothing else. Running it again for the same address changes nothing.
+
+To make an account for someone else, see "Making an account for someone else" under "Deploying on free plans".
 
 ### Locally
 
@@ -145,7 +152,7 @@ Set these in the Supabase dashboard, under Authentication, to match `supabase/co
 | Send SMS hook (Hooks) | On, type Postgres, function `private.refuse_sms`. The function comes from the migrations; apply them first. It refuses every text message, so a phone number is never attached to an account |
 | "Magic Link" email template | Script. Subject "Your Tuckaway sign-in code" and the body from `supabase/templates/magic_link.html`, which says the code expires 10 minutes after it was sent and, directly under the code, not to give it to anyone (USE-165). It prints the code digit by digit, `{{ slice .Token 0 1 }}` to `{{ slice .Token 9 10 }}` joined by `&zwnj;`, in exactly the markup the script checks, so mail apps don't make it a phone link (USE-170), and holds no link. The default template contains only a link, and sign-in does not work with it |
 | "Confirm signup" email template | Script. Subject and body from `supabase/templates/confirmation.html`. No code and no link. Tuckaway never asks for this email, but anyone can ask the sign-in service to send it again while an account is being created |
-| "Invite user" email template | Script. Subject and body from `supabase/templates/invite.html`. No code and no link. The owner-creation script makes the account through an invitation without sending this email; the dashboard's "invite" button would send it |
+| "Invite user" email template | Script. Subject and body from `supabase/templates/invite.html`. No code and no link. `pnpm owner:create` and the create-account step make each account through an invitation without sending this email; the dashboard's "invite" button would send it |
 | Phone provider | Off, with "Confirm phone" on (it is called "Enable phone confirmations" in some versions). Otherwise someone signed in could attach a phone number to the account without any notice |
 | "Reset Password" email template | Script. Subject "Your Tuckaway sign-in code" and the body from `supabase/templates/recovery.html`. It carries the sign-in code and the warning under it exactly as the "Magic Link" template does, the code digit by digit in the markup the script checks (USE-170, USE-165), and no link: a reset makes the same code as a sign-in request, so a stranger's reset request then puts a working code in your inbox instead of only starting the wait (threat 36). The default template holds a link |
 | "Change Email Address" email template | Script. Subject and body from `supabase/templates/email_change.html`. No code and no link |
@@ -173,7 +180,7 @@ pnpm hosted:auth <project ref>
 read -rs TOKEN; printf %s "$TOKEN" | pnpm hosted:auth <project ref>; unset TOKEN
 ```
 
-The ref is in the project's address, `https://<project ref>.supabase.co`. The token reaches the script on its standard input or from the clipboard, never on a command line that other programs on the computer can list, and it is never printed. The script sends only a personal access token, which starts with `sbp_`: anything else, such as the Resend key from step A4 still on the clipboard, is refused, unsent and unprinted, and the clipboard is cleared all the same. Before it sends anything, the script checks the templates: the sign-in and reset emails must hold the code's markup, ten one-digit slices of the code joined by `&zwnj;`, exactly once and no other template action, no other email may hold a template action at all, and no email may carry a link, matched in any case (USE-170). A template the sign-in service could not parse would be replaced by its default, which holds a link, so the check is exact (threat 243). It also checks the code settings against the threat model: a 10-digit code, an expiry of exactly 600 seconds (the sweep of sign-ups nobody claimed and the create-account step's words count on 10 minutes), an interval of at least 60 seconds and no longer than the expiry, 1 to 100 emails an hour, and at least 150 session refreshes per address in 5 minutes (threat 253). It prints:
+The ref is in the project's address, `https://<project ref>.supabase.co`. The token reaches the script on its standard input or from the clipboard, never on a command line that other programs on the computer can list, and it is never printed. The script sends only a personal access token, which starts with `sbp_`: anything else, such as the Resend key from step A4 still on the clipboard, is refused, unsent and unprinted, and the clipboard is cleared all the same. Before it sends anything, the script checks the templates. None may be empty. The sign-in and reset emails must hold the code's markup, ten one-digit slices of the code joined by `&zwnj;`, exactly once and no other template action; no other email may hold a template action or name the code (`.Token`) at all; and no email may carry a link, matched in any case (USE-170). A template the sign-in service could not parse would be replaced by its default, which holds a link, so the check is exact (threat 243). Since USE-171 every template must also be made only of the markup today's templates use: the tags `<p>`, `</p>`, `<strong>` and `</strong>`, and the code's paragraph with its one style, each written exactly as there. No tag or attribute's quote may be left open, because the sign-in service can't render such a template and would send no email. No character reference but the code's `&zwnj;` is allowed. No text may look like a web address or domain name, such as `evil.example.com` or `203.0.113.7`, which a mail app may make a link: a dot between a letter, digit or mark and a letter, with no space, counts, and so do four numbers joined by dots. "1.5" and "sent. A new code" pass; "e.g." doesn't, so the emails' words avoid it. This check reads the text as a mail app shows it: with bold, `&zwnj;` and the other invisible characters taken out, and compatibility forms, such as full-width letters and dots, made plain. The link check reads that text too, so `ht&zwnj;tps://` is refused, and it also refuses `://`, whatever the scheme. The invisible characters are Unicode's format characters, such as a zero-width space, and the others Unicode lets an app leave unseen, such as variation selectors and the combining grapheme joiner; an invisible letter still counts as a letter. Since USE-223 the subjects are checked too, because the sign-in service runs a subject as a template as well, and inbox lists and lock screens show it. No subject may hold `{{`, the start of a template action, so `{{ .Token }}` can't put the code there, nor `{{ .ConfirmationURL }}` a working sign-in link. The link and address checks read a subject as written, as a mail app shows it and as they read a template, so whatever they refuse in a template they refuse in a subject; a subject shows `<evil.example>` as it is, so that is refused too. No subject may hold `=?`, the start of an encoded word, which a mail app decodes, so it could spell out a link. A mail app shows a subject as plain text, so the tag, attribute and character-reference checks don't apply to it. Each refusal names the template or subject and the reason, never its text, and nothing is sent. It also checks the code settings against the threat model: a 10-digit code, an expiry of exactly 600 seconds (the sweep of sign-ups nobody claimed and the create-account step's words count on 10 minutes), an interval of at least 60 seconds and no longer than the expiry, 1 to 100 emails an hour, 1 to 30 code requests per address in 5 minutes (threat 230), and at least 150 session refreshes per address in 5 minutes (threat 253). It prints:
 
 - `PATCH status: 200`. On any other status it prints the error message from the reply and stops. The reply to a successful call is the whole sign-in configuration, the SMTP password included, so it is never printed.
 - While Supabase is still applying the change, "Waiting for Supabase to apply the change: …". Supabase answers the PATCH before the new values read back, so the script reads them again every 5 seconds until everything it sent reads back, and says "The change read back after … s." If they have not read back after 60 seconds, it says "Gave up waiting after 60 s." and shows the values that differ. A wrong redirect URL is not waited for: the script does not send it.
@@ -182,17 +189,17 @@ The ref is in the project's address, `https://<project ref>.supabase.co`. The to
 
 It ends with "Every setting the script sent reads back as sent." If it says that something differs, or a dashboard value is marked, stop and tell the team: without these values a stranger can keep you from signing in (threats 36 and 148). Check any "unknown" setting against the table in the dashboard. Run it again after any change to the templates, to `supabase/config.toml` or to the script: since USE-117 it also raises the code-check limit, so a project set up before then needs one more run.
 
-Apply the migrations to the hosted database too (`pnpm exec supabase db push --remote`, as in step A2 under "Deploying on free plans"). One of them, `20261206150000_no_passwords_no_phones.sql`, adds the hook's function and a trigger on `auth.users` that refuses any password or phone number written to an account, whichever way it is written. Another, `20261207050000_reopen_code_window.sql`, added a second trigger that let you ask for a new code as soon as one was used (USE-31); `20261209020000_drop_reopen_code_window.sql` removes it again, because with a minute between codes it saved at most that minute (USE-119). `20261207060000_second_step.sql` (USE-49) adds three triggers on Supabase's sessions and authenticators: the app code must follow the email code within 15 minutes, an account has one authenticator app, and removing it through Supabase needs a code from it given in the last 5 minutes. It also puts a guard policy on every table a signed-in user can reach, and on storage. `20261209050000_google_identities.sql` (USE-119) adds a trigger on `auth.identities` that refuses a Google identity unless its address is a verified Gmail address or a Workspace address with a matching `hd`, and is its account's own address (threat 200). `20261216100000_sign_ups.sql` (USE-106) adds `sign_up_claim` on `auth.users`, which holds an account made by the create-account step to the cap on accounts when it is first signed in to. Afterwards, check in the SQL editor:
+Apply the migrations to the hosted database too (`pnpm exec supabase db push --remote`, as in step A2 under "Deploying on free plans"). One of them, `20261206150000_no_passwords_no_phones.sql`, adds the hook's function and a trigger on `auth.users` that refuses any password or phone number written to an account, whichever way it is written. Another, `20261207050000_reopen_code_window.sql`, added a second trigger that let you ask for a new code as soon as one was used (USE-31); `20261209020000_drop_reopen_code_window.sql` removes it again, because with a minute between codes it saved at most that minute (USE-119). `20261207060000_second_step.sql` (USE-49) adds three triggers on Supabase's sessions and authenticators: the app code must follow the email code within 15 minutes, an account has one authenticator app, and removing it through Supabase needs a code from it given in the last 5 minutes. It also puts a guard policy on every table a signed-in user can reach, and on storage. `20261209050000_google_identities.sql` (USE-119) adds a trigger on `auth.identities` that refuses a Google identity unless its address is a verified Gmail address or a Workspace address with a matching `hd`, and is its account's own address (threat 200). `20261216100000_sign_ups.sql` (USE-106) adds `sign_up_claim` on `auth.users`, which holds an account made by the create-account step to the cap on accounts when it is first signed in to. `20261220120000_review_account.sql` (USE-110) adds `review_account_no_factor` on `auth.mfa_factors`, which refuses an authenticator app to the one review account. `20261222140000_delete_account_forgets_last.sql` (USE-237) adds `refresh_takes_account_first` on `auth.refresh_tokens`, which makes a session's renewal take its account's row first, without waiting, so that it never meets the account's deletion in a deadlock. `20261223080000_removal_takes_account_first.sql` (USE-236) adds `removal_takes_account_first` on `auth.mfa_factors`, which makes the removal of a confirmed authenticator app take its account's row first, without waiting, so that it never meets the account's deletion in a deadlock. Afterwards, check in the SQL editor:
 
 ```sql
 select count(*) from auth.users where coalesce(encrypted_password, '') <> '' or phone is not null; -- expect 0
-select tgname, tgrelid::regclass from pg_trigger where tgrelid in ('auth.users'::regclass, 'auth.sessions'::regclass, 'auth.mfa_factors'::regclass, 'auth.identities'::regclass) and not tgisinternal order by 2, 1; -- expect 7 rows: count_sign_in_email, refuse_account_password, sign_up_claim, second_step_in_time, one_authenticator, removal_needs_code, google_identity_allowed
+select tgname, tgrelid::regclass from pg_trigger where tgrelid in ('auth.users'::regclass, 'auth.refresh_tokens'::regclass, 'auth.sessions'::regclass, 'auth.mfa_factors'::regclass, 'auth.mfa_challenges'::regclass, 'auth.identities'::regclass) and not tgisinternal order by 2, 1; -- expect 11 rows: count_sign_in_email, refuse_account_password, sign_up_claim, refresh_takes_account_first, google_identity_allowed, second_step_in_time, one_authenticator, removal_needs_code, removal_takes_account_first, review_account_no_factor, confirm_takes_account_first
 select rolconfig from pg_roles where rolname = 'authenticator'; -- expect it to contain pgrst.db_pre_request=guard.check_request
 select tablename, policyname from pg_policies where permissive = 'RESTRICTIVE' order by 1; -- expect 13 rows: the nine *_guard policies (account_keys_guard among them), items_files_guard, items_files_app_names, items_files_no_download_links and items_files_no_direct_reads
 select user_id, factor_type, status, created_at from auth.mfa_factors; -- expect nothing before you turn the authenticator app on, and later only yours
 ```
 
-If the hosted project refuses any trigger, tell the team. Without `refuse_account_password` the length and the hook still close the gap, but the backstop is missing (threat 90). Another row, `reopen_code_window`, means the migration that removes it has not been applied yet: it does no harm, but run `pnpm exec supabase db push --remote` again. Without the three USE-49 triggers an intercepted email code gives unlimited time to guess the app code, and a complete session can add or remove an authenticator app through Supabase without a code (threats 152, 154 and 158). Without `google_identity_allowed`, do not turn the Google provider on: Supabase would link a Google identity on any address Google calls verified (threat 200). Without `sign_up_claim` (USE-106), do not open sign-ups: nothing would hold new accounts to the cap on accounts (decision 136).
+If the hosted project refuses any trigger, tell the team. Without `refuse_account_password` the length and the hook still close the gap, but the backstop is missing (threat 90). Another row, `reopen_code_window`, means the migration that removes it has not been applied yet: it does no harm, but run `pnpm exec supabase db push --remote` again. Without the three USE-49 triggers an intercepted email code gives unlimited time to guess the app code, and a complete session can add or remove an authenticator app through Supabase without a code (threats 152, 154 and 158). Without `google_identity_allowed`, do not turn the Google provider on: Supabase would link a Google identity on any address Google calls verified (threat 200). Without `sign_up_claim` (USE-106), do not open sign-ups: nothing would hold new accounts to the cap on accounts (decision 136). Without `review_account_no_factor` (USE-110), do not set the review code: a reviewer could add an authenticator app and lock the other reviewers out (threat 262). Without `refresh_takes_account_first` (USE-237), nothing of its migration was applied; don't work round it. Without `confirm_takes_account_first` (USE-228) or `removal_takes_account_first` (USE-236), confirming or removing an authenticator app at the moment its account is deleted can deadlock with the deletion. Postgres stops one of them, and nothing is lost (threat 92). Once backups run, every backup run checks these eleven triggers again, with storage's two, and reports any that goes missing or changes in its `"triggers"` field ("What a run reports", USE-246).
 
 The third check is the session check from `20261206230000_session_liveness.sql` (USE-48), which USE-49 extends: the database refuses a signed-in token whose session has ended, so "Sign out everywhere" takes effect on other devices at their next request instead of up to an hour later, and once you have an authenticator app it refuses a session that has given only the email code. If the setting is missing, the app still sends such a session to sign-in or to the app-code step, and the guard policies of the fourth check still refuse it on every table and in storage, but the database's functions answer it; tell the team (threats 124 and 158).
 
@@ -245,7 +252,7 @@ Installing needs a secure address: `https`, or `localhost` and any `*.localhost`
    For a picture, add an `<input type="file" name="file">` whose `files` are set from a `DataTransfer`.
 3. The page asks Save or Discard, in a tab and in an installed window alike: on a computer it always asks. It saves at once only in the app on an Android phone.
 
-The app's icons, those in `public/icons/`, the favicon `src/app/favicon.ico` and the Apple touch icon `src/app/apple-icon.png`, are exports of the logo (USE-73). Their SVG sources are in `docs/design/logo/`; no script in this repository draws them. `src/app/icons.test.ts` checks each file's name, pixel size and opacity.
+The app's icons, those in `public/icons/`, the favicon `src/app/favicon.ico` and the Apple touch icon `src/app/apple-icon.png`, are exports of the logo (USE-73). Their SVG sources are in `docs/design/logo/`; no script in this repository draws them. `src/app/icons.test.ts` checks each file's name, pixel size, opacity and artwork.
 
 ## Saving with a capture token
 
@@ -258,7 +265,7 @@ A capture token (Settings > Save from other apps) lets a script, a shortcut or a
 
   `413 file_too_large`, `415 unsupported_file_type` and `429 storage_full` (with `limitBytes`, see "Item limits for each account") are not worth trying again as they are. `415` is also the answer when the bytes are not the type in `Content-Type`, for example a PNG sent as `image/jpeg` (since USE-140).
 
-Each request, both steps of an image included, counts against the account's capture requests: 60 a minute and 300 a UTC day by default, shared with the account's own pages (see "Request limits for each account"). Past either, the app answers `429 slow_down` with `Retry-After` in seconds; wait that long before sending again.
+Each request, both steps of an image included, counts against the account's capture requests: 60 a minute and 300 a UTC day by default, shared with the account's own pages (see "Request limits for each account"). Past either, the app answers `429 slow_down` with `Retry-After` in seconds; wait that long before sending again. A screenshot import in the app keeps to 48 of each minute, so it always leaves a token room.
 
 **This changed in USE-101, and it breaks older clients.** Until then, step 1 sent JSON `{"contentType", "size"}`, got an upload link back and sent the bytes to storage with a `PUT`. That is gone: the app signs no upload links any more (decision 116, the owner's of 9 December 2026), and storage refuses to sign one for the bucket. A client written for the old steps now gets `415 unsupported_file_type` at step 1 and must send the bytes to the app instead. Saving links and notes did not change. The owner uses no image-uploading token client, so nothing of the owner's needs changing.
 
@@ -451,6 +458,7 @@ Before any of these reaches Production, read the answers above again, and update
 - **A rule or setting acts on a visitor's country or location:** a Vercel firewall rule, a Cloudflare setting, or code that reads location headers. Add Approximate location, for Fraud prevention, security, and compliance.
 - **Usage counting starts (USE-109).** Confirm Analytics on User IDs and App interactions. The privacy policy's "The numbers we look at" and threat 24 change in the same change.
 - **Backups start (USE-47).** No new data type: Backblaze is a service provider holding encrypted copies, in the United States, so the answers stay as they are. The privacy policy, the terms and the deletion page change on the day the first backup succeeds (see "Backups (USE-47)"), to say that deleted data lasts up to 35 days in backups and that a restore brings back anything deleted after the backup was made (threat 142).
+- **Restores keep deletions (USE-178).** No change to the answers. The privacy policy's Backups row changes only after this is deployed, to the words the owner approved on 22 December 2026 (USE-178's question 1).
 - **A new company receives data, or a new script or SDK runs in the app's pages** (error reporting, analytics, a different bot check). Declare the types it sees, and declare sharing unless it is only a service provider. Update the privacy policy's list of companies and the threat model's table (see "Changing the policy pages"). Replacing or removing Cloudflare's check changes decision 179's answer.
 - **The AI settings change:** `AI_GATEWAY_ONLY_PROVIDERS` gains a company, or `AI_GATEWAY_ZERO_DATA_RETENTION` is turned off. The service-provider answers for Photos, Other user-generated content and search no longer hold as written, and neither does search's "processed ephemerally".
 - **Search words are kept,** for example as recent searches. In-app search history is no longer ephemeral.
@@ -614,7 +622,7 @@ You need:
 - a Vercel account on the Hobby plan. Hobby is for personal, non-commercial use only;
 - a Supabase account with one project on the Free plan;
 - a domain of your own, where you can add DNS records, and an account with a mail provider, such as Resend's free plan (see "Sign-in emails");
-- on your computer: pnpm, on Node.js 22.13 or later, with this repository checked out and `pnpm install` run in it. That brings Node.js 26 and Supabase CLI 3.5 into the checkout (see "Running locally"); Docker is not needed for these steps.
+- on your computer: pnpm, on Node.js 22.13 or later, with this repository checked out and `pnpm install` run in it. That brings Node.js 26 and Supabase CLI 3 into the checkout (see "Running locally"); Docker is not needed for these steps.
 
 Do the steps in this order. Each one says what you should see. If you see something else, stop there.
 
@@ -633,14 +641,14 @@ Do the steps in this order. Each one says what you should see. If you see someth
    Supabase CLI 3 works on your local stack unless a command says `--remote`. Without it, `db push` and `migration list` go to the local stack, and the hosted database is left as it was. Never run `supabase config push`, through pnpm or otherwise. It would copy the local test settings to the hosted project (threat 90).
 
    **Never turn on versioning for the `items` bucket** (Storage, the bucket's settings). Storage would then keep every replaced and deleted file's bytes, so the worker's clean copy and every delete would leave the earlier file behind (threats 48 and 134). Storage can't turn it off again. The USE-140 migration refuses to run while it is on.
-3. **Check the migrations took.** Open SQL Editor in the dashboard and run the five checks under "On a hosted Supabase project" above. The first should give `0`; the second seven rows, `count_sign_in_email`, `refuse_account_password`, `sign_up_claim`, `second_step_in_time`, `one_authenticator`, `removal_needs_code` and `google_identity_allowed`; the third a list that contains `pgrst.db_pre_request=guard.check_request`; the fourth thirteen rows, the nine `*_guard` policies (`account_keys_guard` among them), `items_files_guard`, `items_files_app_names`, `items_files_no_download_links` and `items_files_no_direct_reads`; the fifth no rows yet.
+3. **Check the migrations took.** Open SQL Editor in the dashboard and run the five checks under "On a hosted Supabase project" above. The first should give `0`; the second eleven rows, `count_sign_in_email`, `refuse_account_password`, `sign_up_claim`, `refresh_takes_account_first`, `google_identity_allowed`, `second_step_in_time`, `one_authenticator`, `removal_needs_code`, `removal_takes_account_first`, `review_account_no_factor` and `confirm_takes_account_first`; the third a list that contains `pgrst.db_pre_request=guard.check_request`; the fourth thirteen rows, the nine `*_guard` policies (`account_keys_guard` among them), `items_files_guard`, `items_files_app_names`, `items_files_no_download_links` and `items_files_no_direct_reads`; the fifth no rows yet.
 4. **Set up your own mail provider.** Follow "Sign-in emails" below: verify your domain with the provider, then enter its SMTP settings under Authentication > Emails > SMTP Settings. Do this before step A5: on the free plan Supabase refuses every change to the email templates (`entitlement_required`) until custom SMTP is set.
 5. **Apply the sign-in settings.** Work through every row of the table under "On a hosted Supabase project" above, under Authentication in the dashboard, then run `pnpm hosted:auth <project ref>`, as described below the table, and check what it prints. Leave Site URL and Redirect URLs until step B5, when you know the address.
 6. **Leave the JWT expiry as it is** (Project Settings > JWT Keys, 3600 seconds), unless you have decided to lower it (threat 89). For the project's own deployment it stays at 3600, decided by the owner on 6 December 2026. A shorter expiry multiplies the session refreshes the app's server makes, which share one allowance at the sign-in service (threat 253). Each comes 90 seconds before the token runs out, so 600 seconds makes nearly seven times as many: one every 510 seconds of use, against one every 3,510.
 7. **Prepare the keys.** Open Project Settings > API Keys.
    - Copy the publishable key (`sb_publishable_...`). It is not secret.
    - Create a new secret key and name it after the deployment, for example "vercel". Copy it once into Vercel in step B2 and nowhere else. Its own key can be revoked without touching anything else.
-8. **Create your account,** as described under "On a hosted Supabase project" above: `pnpm owner:create` with the project URL and a secret key set in the shell for that one command. Check that the project address it prints is your hosted project. Make every account this way, one at a time. The Supabase dashboard's "Create new user" is refused by the password lock (threat 12), and its "Send invitation" leaves an account whose code requests are refused, so that person can never sign in; delete such an account and run the script instead (checked on a local stack, 9 December 2026, USE-98).
+8. **Create your account,** as described under "On a hosted Supabase project" above: `pnpm owner:create` with the project URL and a secret key set in the shell for that one command. Check that the project address it prints is your hosted project. Make every account that isn't a sign-up this way, one at a time: see "Making an account for someone else". The Supabase dashboard's "Create new user" is refused by the password lock (threat 12), and its "Send invitation" leaves an account whose code requests are refused, so that person can never sign in; delete such an account and run the script instead (checked on a local stack, 9 December 2026, USE-98).
 
 ### B. The Vercel project
 
@@ -848,7 +856,7 @@ While a new key is set as `CONTENT_KEY_NEXT`, every new account's key is wrapped
 | `BOT_CHECK` | No | Never on Vercel | Leave it unset. Only `off` means anything: it switches the create-account step's own check off, for running off-host without Cloudflare (see "The security check (USE-103)"). On Vercel Production it refuses every sign-up instead (`bot check refused: off_in_production`) |
 | `CAPACITY_PING_URL` | **Yes**: anyone holding it can mark the check up | Production only | The ping address of your Healthchecks.io check "capacity", `https://hc-ping.com/...`. Blank means no warning, and the log says so once. See "Free-plan limits, and sign-ups that close by themselves" (USE-108) |
 | `CAPACITY_SHARE` | No | Production, optional | The share of each free limit, as a whole percent from 50 to 95, at which sign-ups close by themselves. Blank is 80. Any other form is not replaced by 80: the check is skipped and the warning reports a failure |
-| `BACKUP_DATABASE_URL` | **Yes** | Production only | The backup role's address through the session pooler, `postgresql://tuckaway_backup.<project ref>:<password>@<pooler host>:5432/postgres`. Sensitive. Blank, with every other `BACKUP_` setting blank, means no backups. See "Backups (USE-47)" |
+| `BACKUP_DATABASE_URL` | **Yes** | Production only | The backup role's address through the session pooler, `postgresql://tuckaway_backup.<project ref>:<password>@<pooler host>:5432/postgres`. Its user is exactly `tuckaway_backup.<project ref>`, without the `postgres.` that Supabase's Connect dialog puts in front. Sensitive. Blank, with every other `BACKUP_` setting blank, means no backups. A run that answers `config_error` with `"setting":"database_url"` stopped before reaching the database: the address isn't a whole `postgresql://` address with a user, a password and a database, or its user is neither `tuckaway_backup.<project ref>` nor `tuckaway_backup` alone. Check the user first. A run that answers `db_error` with `"errorCode":"auth"` was refused at login: check the password and the project ref, and that "Setting it up", step 4 under "Backups (USE-47)" was done in this project. See "Backups (USE-47)" |
 | `BACKUP_DATABASE_CA` | No: Supabase's public certificate | Production only | The text of the certificate from Database > Settings > SSL Configuration, so the run checks it is talking to your project |
 | `BACKUP_B2_KEY_ID`, `BACKUP_B2_KEY`, `BACKUP_B2_BUCKET` | **Yes** for the key | Production only | The writer key `tuckaway-backup-writer` and the bucket. Sensitive. The run refuses a key that can do more than list and write in that one bucket |
 | `BACKUP_AGE_RECIPIENT` | No: a public key | Production only | The `age1…` public half of your age key. Its private half is never on any server |
@@ -878,7 +886,9 @@ Leave these settings blank on Vercel, or set them to the values above. A value s
 
 `WORKER_URL` is for `pnpm worker:run` on your own computer and does not go on Vercel.
 
-A preview deployment (every branch other than `main`) gets none of the secrets, and no security check: once Supabase's CAPTCHA is on, a preview cannot send email codes (the owner accepted this on 17 December 2026; QA tests on local stacks). It still talks to the same hosted database with the signed-in visitor's own session, but its worker refuses to run and saving with a capture token fails. Since USE-134 saving from a preview's own pages fails too, with a server error: `CONTENT_KEY` is set for Production only, so a preview makes no account key and saves nothing (the owner's decision of 10 December 2026). It can't read an encrypted item either, so since USE-137 its pages show "This item can't be shown" for every item saved since, and search fails. Since USE-133 it shows no pictures either: the image route reads them with the secret key (the owner's decision of 17 December 2026). That is on purpose.
+Only `main` deploys (USE-127): `vercel.json` turns off Vercel's deployments for every other branch, so pushing a branch or opening a pull request makes no preview. A preview made another way, by hand or before USE-127, gets none of the secrets, and no security check: once Supabase's CAPTCHA is on, a preview cannot send email codes (the owner accepted this on 17 December 2026; QA tests on local stacks). It still talks to the same hosted database with the signed-in visitor's own session, but its worker refuses to run and saving with a capture token fails. Since USE-134 saving from a preview's own pages fails too, with a server error: `CONTENT_KEY` is set for Production only, so a preview makes no account key and saves nothing (the owner's decision of 10 December 2026). It can't read an encrypted item either, so since USE-137 its pages show "This item can't be shown" for every item saved since, and search fails. Since USE-133 it shows no pictures either: the image route reads them with the secret key (the owner's decision of 17 December 2026). That is on purpose.
+
+**Turning previews back on.** Remove the `git` entry from `vercel.json`, or add a rule set to `true` for the branches you want, such as `"preview/**": true` (`*` stops at a `/`, `**` doesn't), and change `tests/vercel-config.test.ts` to match. Each push to such a branch then makes one deployment. Vercel's Hobby plan allows 100 deployments a day for the whole account, production's and your other projects' included. Past that, Vercel refuses every new deployment, production's too, marks the commit "Deployment rate limited" on GitHub, and doesn't try again: the live app keeps its code until `main` deploys again. A pull request pushed several times uses several, and so does each of Dependabot's. Previews still get none of the secrets.
 
 ### Your own address (optional)
 
@@ -989,9 +999,11 @@ If several people are sent to the sign-in page at about the same time, without t
 
 ### If you lose your authenticator app
 
-There are no backup codes. If you kept the setup key on a second device or in a password manager, use the code from there. If not, whoever runs this Tuckaway removes the authenticator app from your account in the Supabase dashboard:
+For someone else's account, check the request first ("Requests about an account"), and wait as it says.
 
-1. Open SQL Editor and find the account's id. Use your own address:
+There are no backup codes. If you kept the setup key on a second device or in a password manager, use the code from there. If not, whoever runs this Tuckaway removes the authenticator app from your account in the Supabase dashboard, with steps 1 and 2. Steps 3 to 5 are for whoever holds the account.
+
+1. Open SQL Editor and find the account's id. Use the account's address:
    ```sql
    select id from auth.users where email = 'you@example.com';
    ```
@@ -1002,6 +1014,7 @@ There are no backup codes. If you kept the setup key on a second device or in a 
    delete from auth.sessions where user_id = '<id>';
    commit;
    ```
+   If it fails with `could not obtain lock on row in relation "users"`, the account is being deleted at that moment. Run step 1 again: if the account is still there, run step 2 again.
 3. Sign in with a code from your email. A code from your email is now enough.
 4. Turn the authenticator app on again in Settings > Sign-in, with the new phone.
 5. If a capture token was on the lost phone, revoke it in Settings.
@@ -1050,14 +1063,16 @@ Every account, the owner's included, has a limit a minute and a limit a UTC day 
 | Search | `POST /api/search` | `REQUEST_LIMIT_SEARCH` | 30 / 300 (the owner decided 20 a minute; 30, because a slow typist's search runs after each key, was recommended on 10 December 2026 and standing, since the owner did not object (USE-116)) |
 | Export | the plan, each page of item records and each batch of image addresses | `REQUEST_LIMIT_EXPORT` | 30 / 200 |
 | The item page's data | "Show more" on home, home shown again after another page, an item, its whole text | `REQUEST_LIMIT_ITEM` | 60 / 1,000 |
-| Capture | `POST /api/capture` and `POST /api/capture/upload`, from the app's pages and from capture tokens together | `REQUEST_LIMIT_CAPTURE` | 60 / 300 |
-| Images | every picture the app shows or exports, `GET /api/items/<id>/image`, counted in **units of 256 KiB**: one more for each 256 KiB a file has started, so a 0.3 MB screenshot is 2 units, and one unit for each request that gets as far as the count (see below) | `REQUEST_LIMIT_IMAGE` | 200 / 400 units (the owner's decision of 10 December 2026, USE-130). A day above 400 is not counted beyond 400 in the egress estimate. Raising it needs a migration raising `private.capacity_image_units_per_day()` too. |
+| Capture | `POST /api/capture` and `POST /api/capture/upload`, from the app's pages and from capture tokens together | `REQUEST_LIMIT_CAPTURE` | 60 / 300; an import keeps to 48 of each minute (below) |
+| Images | every picture the app shows or exports, `GET /api/items/<id>/image`, counted in **units of 256 KiB**: one more for each 256 KiB a file has started, so a 0.3 MB screenshot is 2 units and a small copy in the list or search (USE-115) 1, though in the allowance and the egress estimate a small copy counts its real size, and one unit for each request that gets as far as the count (see below) | `REQUEST_LIMIT_IMAGE` | 200 / 400 units (the owner's decision of 10 December 2026, USE-130). A day above 400 is not counted beyond 400 in the egress estimate. Raising it needs a migration raising `private.capacity_image_units_per_day()` too. |
 
 They guard the Vercel Hobby plan's monthly allowance, which every account shares, and the database behind it: one account at the first four limits makes at most about 54,000 requests a month, about 5% of the million, and the image limit adds at most 12,000. A first look at a home page of 30 screenshots is about 60 image units, and a whole 25 MB library on a new device about 100 to 200; the browser then keeps each picture for a day, so a typical day is 10 to 60. At the day's 400 units one account takes at most about 100 MB a day, about 3 GB a month of Vercel's 10 GB of Fast Origin Transfer. "Try again", "Analyze this", correcting and deleting an item, imports' checks and sign-in keep their own limits and are not counted here.
 
 **Which image requests count.** An image request is counted once it has passed the checks that need no database: a session (not a capture token), a request from the app's own pages for an image or the page's own fetch (not a page, frame or script), the page's account when it names one, and no parameter. So a picture sent, a "not changed" answer (`304`), "not found" (`404`, also for a missing file or one that is not a picture), a server error after the count, and a refusal over the limit (`429`) each count. A request turned away before the count is not counted: no session or a capture token (`401`, from the proxy or the route), another site or the wrong kind of request (`403`), another account's page (`409`), a parameter (`400`), and `HEAD` (`405`). Since USE-183 a picture's units are counted before storage is asked for it, from storage's own record of the file's size. A request refused for the rate or at the allowance reads nothing, a `304` is answered without asking storage, and a server error after the count stays counted, at most that one picture. **Exports draw on the same daily image allowance:** each image an export downloads is a request to the same address, counted like a picture shown, on top of the export's own weekly cap of 100 images. A large export and a day of looking at pictures can together reach the day's 400 units; the export then stops for the day and says so. Exports sharing the daily image allowance, rather than having one of their own, is the owner's decision of 10 December 2026 (USE-130), as is keeping the weekly cap at 100.
 
-The count is kept in the database, one row for each account and kind (`private.request_counts`), so it holds across function instances and regions. Requests sent at the same moment are counted one after the other, so none gets past a limit. A minute starts at its first request; the day is the UTC day. A request over either limit is counted too, so a script that keeps sending stays refused. It gets `429 slow_down` with `Retry-After` in seconds and nothing else is done for it: no other database, storage or AI work. The app's pages say "Too many requests at once. Wait a minute, then try again." for a minute, or that it works again from a time in the person's own time zone for the day. The import, the share page and the export wait a minute out by themselves and carry on.
+The count is kept in the database, one row for each account and kind (`private.request_counts`), so it holds across function instances and regions. Requests sent at the same moment are counted one after the other, so none gets past a limit. A minute starts at its first request; the day is the UTC day. A request over either limit is counted too, so a script that keeps sending stays refused. It gets `429 slow_down` with `Retry-After` in seconds and nothing else is done for it: no other database, storage or AI work. The app's pages say "Too many requests at once. Wait a minute, then try again." for a minute, or that it works again from a time in the person's own time zone for the day. The import, the share page and the export wait a minute out by themselves and carry on; the import also waits once the minute reaches 48 (below).
+
+**An import leaves room in each minute for other saves** (USE-194; decided overnight on 19 December 2026, the owner may revisit). Each imported image takes two capture requests, the upload and the save, and they count in the same 60 a minute as every other way of saving. An import keeps to **48** of them. Once the minute's capture requests, however they were sent, reach 48, the import's next request is turned away. The import then waits for the minute to end and carries on by itself ("Too many requests at once. The import carries on by itself in a minute."). Everything else can still use the whole 60. So while an import runs, and in the minute after it stops, at least 10 requests a minute stay open to the add sheet, the share sheet and capture tokens: the 12 the import leaves, less one for each of its two lanes that was turned away in that minute. The database counts the import's requests and every other capture request on the same row, one after another, so two tabs or two devices importing at once share the 48. 48 is four fifths of the minute, rounded down: the share imports already have of the app's AI money (USE-56) and of the day's new items (USE-189). It follows your `REQUEST_LIMIT_CAPTURE` (80 of 100, 24 of 30) and isn't a setting of its own. Nothing is raised: every request, an import's or not, still counts in the 60 and the 300. The day's 300 isn't shared out: an import takes at most 40 new items a day (USE-189), about 80 capture requests. The app's import marks its requests with the header `x-tuckaway-import: 1`. The header can only lower its own request's number. A request without it, such as one from a page loaded before this change, counts as any other save, and so does a capture token's request, with or without it.
 
 The numbers are Vercel settings, not database numbers, because only the app's own server spends the allowance: a person who calls the database's counting function with larger numbers changes only that answer, to themselves. Change one by setting it on Vercel, as `<per minute>/<per day>`, and redeploying.
 
@@ -1124,6 +1139,39 @@ A number of 0, below 0 or null counts as reached, so a mistake closes new sign-u
 
 **What the step says to everyone.** After "Send code" every address gets the same code step, whether it was new or already had an account. An address with a confirmed account gets its usual sign-in code and signs in to its own account, its authenticator app included. One invited from the Supabase dashboard and never confirmed gets no code, here or on sign-in, because Supabase sends no code to an unconfirmed account while its own sign-ups are off; the screen looks the same. Each answer waits until 2 seconds after the request, so a new address and one with an account take the same time (threat 37). Only "Sign-ups are closed", "Sign-ups are full for now" and a request that never got through differ, and those are the same for every address.
 
+### Making an account for someone else
+
+Once sign-ups are open, people make their own account on the sign-in page. That step records that they ticked "I'm 18 or over, I agree to the terms of use, and I've read the privacy policy.", and which terms they agreed to; `pnpm owner:create` records neither. Use the script only for:
+
+- your own account (step A8);
+- the review account ("Google Play's review sign-in (USE-110)");
+- someone you know and invite before sign-ups open;
+- someone moving to a new address while sign-ups are closed, only when the move was asked from their old account's own address and that account is gone ("A new address" under "Requests about an account").
+
+The Play closed test doesn't need it: testers use the account they already have (USE-112).
+
+1. **Check for a place.** In the SQL Editor:
+   ```sql
+   select private.counted_accounts() as counted, accounts_max from private.account_limits();
+   ```
+   The script isn't held back by the cap on accounts, and the account takes a place at once ("Opening and closing sign-ups"). To keep the places for sign-ups, first raise the cap by one with the SQL Editor step under "Item limits for each account".
+2. **Make it** on your own computer, with the hosted project's values in the shell for that one command, as in step A8:
+   ```sh
+   NEXT_PUBLIC_SUPABASE_URL=https://<project>.supabase.co SUPABASE_SECRET_KEY=<secret key> pnpm owner:create someone@example.com
+   ```
+   Check the project address it prints. It also prints the new account's id. Running it again for the same address changes nothing.
+3. **Tell them yourself,** from the contact address the privacy policy names: the app's address, and that they sign in with a code sent to their address, with no password. Also tell them they must be 18 or over, that using Tuckaway means agreeing to the terms of use, and give them the links to the terms and the privacy policy. Tuckaway sends them nothing until they ask for a code.
+
+**Never the Supabase dashboard.** Its "Create new user" is refused by the password lock (threat 12). Its "Send invitation" makes an account that can never sign in, because its code requests are refused. To repair one, run this in the SQL Editor, and when it answers `deleted`, make the account with the script:
+
+```sql
+select private.delete_account('someone@example.com');
+```
+
+**Never paste their address or emails** into Linear, GitHub, a chat or an agent session.
+
+**Leaving.** They delete the account themselves in Settings, "Delete account", or ask by email ("Requests about an account"). Nothing is removed when a test ends.
+
 ### Free-plan limits, and sign-ups that close by themselves
 
 Tuckaway runs on free plans with tight caps, and scales only if people use it (the owner's decision of 9 December 2026). Going over some free limits pauses the whole app for everyone, you included. Since USE-108 the app measures the three Supabase limits it can measure, closes sign-ups by itself well before any of them runs out, and warns you. The rest you check on each provider's usage page. Moving to a paid plan is always your decision: the signals below are prompts, and nothing here starts spending by itself.
@@ -1134,10 +1182,11 @@ Tuckaway runs on free plans with tight caps, and scales only if people use it (t
 |---|---|---|---|
 | Supabase database, 500 MB | After a grace period the organisation is restricted: every request can be answered `402` until the next billing cycle. The quota is the cycle's average daily size | 30 accounts, 500 items and 50 new items a day each (USE-102). **Sign-ups close at 80%** (USE-108), measured every 15 minutes | Over 250 MB, or growing more than 25 MB a week for 2 weeks in a row |
 | Supabase file storage, 1 GB | The same restriction | 25 MB of images for each account (USE-101). **Sign-ups close at 80%** | Over 500 MB, or growing more than 40 MB a week for 2 weeks in a row |
-| Supabase egress, 5 GB a month (and 5 GB of cached egress, counted with it) | The same restriction | Images are kept by the browser for a day (USE-130), image requests limited to 400 units of 256 KiB a day for each account, 100 exported images a week (USE-117), each account's image allowance, 300 MB a billing cycle (USE-166, below). **Sign-ups close at 80% of the app's own estimate** (below) | Over 2.5 GB by the 15th of a month, or over 4 GB in a month |
+| Supabase egress, 5 GB a month (and 5 GB of cached egress, counted with it) | The same restriction | The home list and search show small copies of pictures, at most 400 pixels and 60 KiB each: 30 measured 318 KB in all on 19 Dec 2026 (USE-115). A picture saved with a capture token or before USE-115 shows a placeholder until its page is opened. Images are kept by the browser for a day (USE-130), image requests limited to 400 units of 256 KiB a day for each account (a small copy is 1 unit, and counts its real size in the estimate and the allowance), 100 exported images a week (USE-117), each account's image allowance, 300 MB a billing cycle (USE-166, below). **Sign-ups close at 80% of the app's own estimate** (below) | Over 2.5 GB by the 15th of a month, or over 4 GB in a month |
 | Supabase monthly active users, 50,000 | The same restriction | 30 accounts | Far away: none |
 | Supabase: a free project with no activity for 7 days | The project is paused until you restore it | The scheduled run calls the database 96 times a day | None: see "What can pause the deployment" |
 | Vercel Hobby: active CPU 4 hours, provisioned memory 360 GB-hours, function invocations 1 million, fast origin transfer 10 GB, fast data transfer 100 GB, a month | Vercel can pause the whole Hobby team: every deployment answers `503 DEPLOYMENT_PAUSED`, usually for 30 days, and it doesn't resume by itself (threat 94) | Each account's request limits (USE-116), the worker's caps, the 15-minute schedule. **Not measured by the app**: check the Usage page (below) | Active CPU, memory or invocations over half the allowance by the 15th of a month |
+| Vercel Hobby: 100 deployments a day, for the whole account (read 22 December 2026) | Vercel refuses every new deployment, production's included, and doesn't try again: a merge to `main` doesn't reach the live app until `main` deploys again (threat 287) | Only `main` deploys (USE-127): one deployment a merge | None, while only `main` deploys |
 | Vercel Schedules (Beta): at most every 15 minutes, 5,000 runs a month | Past 5,000 runs, scheduled runs are skipped until the next period (threat 96) | The worker every 15 minutes and the backup four times a day (USE-47): about 3,100 runs a month | Never, unless a schedule is changed |
 | Resend Free: 100 emails a day, 3,000 a month | Sign-in emails stop: nobody can get a code until the next day or month | At most 20 sign-in emails an hour for the whole app (decision 115); new accounts' share: 10 in any hour, 50 a UTC day, and none once the month reaches 2,400 (USE-104) | More than 60 sign-in emails a day on 3 days in a week, or more than 1,500 by the 15th of a month |
 | Healthchecks.io Hobbyist: 20 checks, free | Not a limit the app reaches: it uses one check, and the backup another (USE-47) | One ping a run | None |
@@ -1149,7 +1198,7 @@ The other signals in "Many users" (the whole-app AI ceiling reached on 3 days in
 
 - **the database's size**, as Supabase measures it (every database the app's role can see);
 - **the stored files**, every file in every bucket;
-- **this billing cycle's egress, an estimate:** counted where Supabase sends bytes: the image units the image route sent this cycle (a revalidation, when the browser's copy is still good, sends none; each 256 KiB, rounded up, and at most 400 of one account's a UTC day), plus the bytes the worker read from storage this cycle (it reads each image to describe it and again for its clean copy), all times 1.25 for what the app can't count, such as data replies and sign-in. It is not Supabase's own number, which only a token that can change the whole Supabase account could read (the owner's decision of 16 December 2026). Uploads, copies and deletes in storage add nothing, and no delete of an item, a file or an account takes anything off. Downloads a signed-in browser makes straight from storage are not seen, and since USE-133 they are refused (threat 239), and since USE-183 each picture is counted before storage is asked for it, for no more bytes than counted, so every file storage sends the app is counted. Compare it with the Usage page weekly during the closed test (USE-112), and lower `CAPACITY_SHARE` if the Usage page is higher.
+- **this billing cycle's egress, an estimate:** counted where Supabase sends bytes: the image units the image route sent this cycle (a revalidation, when the browser's copy is still good, sends none; each 256 KiB, rounded up) and the real size of each small copy it sent (USE-115), together at most 100 MiB of one account's a UTC day (400 units, of which a small copy uses only its own size), plus the bytes the worker read from storage this cycle (it reads each image to describe it and again for its clean copy), all times 1.25 for what the app can't count, such as data replies and sign-in. It is not Supabase's own number, which only a token that can change the whole Supabase account could read (the owner's decision of 16 December 2026). Uploads, copies and deletes in storage add nothing, and no delete of an item, a file or an account takes anything off. Downloads a signed-in browser makes straight from storage are not seen, and since USE-133 they are refused (threat 239), and since USE-183 each picture is counted before storage is asked for it, for no more bytes than counted, so every file storage sends the app is counted. Compare it with the Usage page weekly during the closed test (USE-112), and lower `CAPACITY_SHARE` if the Usage page is higher.
 
 When any of them is at or over the share of its free limit (`CAPACITY_SHARE`, 80% when blank), sign-ups close: the create-account step says "Sign-ups are closed" to every address, makes no account, and a sign-up whose code hasn't been entered yet can't finish. Everyone who has an account carries on as before, and `pnpm owner:create` still makes accounts. **They stay closed until you reopen them,** even when the number falls back, for example when egress starts again at the next billing cycle.
 
@@ -1192,7 +1241,7 @@ While `CAPACITY_PING_URL` is blank, the check still runs and still closes sign-u
 
 ### Each account's image allowance
 
-Since USE-166 each account has an **image allowance** for each billing cycle: 300 MB by default, the same number for every account. It counts what the egress estimate above counts, for that account alone: each picture the app sends it (home, search, the item page, export; a revalidation sends nothing and costs nothing) and each file the worker reads for it (describing, the clean copy, retries, "Analyze this"). Deleting an item, a file or the account's pictures gives nothing back. It starts again with the billing cycle, at 00:00 UTC on the day after the cycle's first day (`cycle_day`, above). One account at its allowance is 7.5% of the free 5 GB with the 1.25 factor, so 11 accounts at theirs close sign-ups and about 14 could use up the free egress (threat 240): for many accounts, the latch and the warning above stay the response.
+Since USE-166 each account has an **image allowance** for each billing cycle: 300 MB by default, the same number for every account. It counts what the egress estimate above counts, for that account alone: each picture the app sends it (home, search, the item page, export; a small copy in the list counts its real size; a revalidation sends nothing and costs nothing) and each file the worker reads for it (describing, the clean copy, retries, "Analyze this"). Deleting an item, a file or the account's pictures gives nothing back. It starts again with the billing cycle, at 00:00 UTC on the day after the cycle's first day (`cycle_day`, above). One account at its allowance is 7.5% of the free 5 GB with the 1.25 factor, so 11 accounts at theirs close sign-ups and about 14 could use up the free egress (threat 240): for many accounts, the latch and the warning above stay the response.
 
 **At the allowance,** the account's pictures stop showing (a placeholder with a pause sign shows instead, and pictures its devices already hold still show), and new or retried pictures wait to be described. Saving of every kind, notes, links (described as usual), search, corrections, delete, export without pictures and Settings carry on. The person sees when it starts again, in their own time, and Settings shows their own figure ("About 120 MB of 300 MB"). Nobody sees another account's figure.
 
@@ -1217,6 +1266,115 @@ select count(*) filter (where x.used >= x.budget) as at_allowance,
 
 An honest heavy user needs about 225 MB a cycle and a typical one 50 to 100 MB (the architect's numbers, USE-166), so a count above 0 is unusual use. To look at one account, stop it (see "Stopping an account").
 
+### Requests about an account
+
+People write to the contact address about their account: a lost authenticator app, deleting an account they can't sign in to, a new address, a stopped account, or someone else getting in. The privacy policy and the deletion page promise how these are handled, and this section says how: the owner's rule of 9 December 2026 (USE-98, question 26; threats 199 and 272). Copy nothing from these emails anywhere else: never paste a requester's address or words into Linear, GitHub, a chat or an agent session.
+
+**The check, before you change anything:**
+
+1. **The sender.** Act only on a request sent from the account's own address. From any other address, send email 1 and do nothing else, whatever the request. Email 1 says nothing about whether an account exists (threat 37). The one exception is the end of a move while sign-ups are closed, and only as "A new address" below says.
+2. **Look the account up** in the SQL Editor, with the address the request came from:
+   ```sql
+   select u.id, exists (select 1 from auth.mfa_factors f where f.user_id = u.id and f.status = 'verified') as has_authenticator
+     from auth.users u where lower(u.email) = lower('someone@example.com');
+   ```
+   - No row: send email 1, in a new email to that address, never with Reply. A forged request's reply address would otherwise learn which addresses have no account (threat 37).
+   - Two rows: stop, and tell the team.
+   - A lost authenticator app, and `has_authenticator` is false: there is nothing to remove. Send email 5 in a new email to that address, never with Reply, and do nothing else.
+3. **The confirming email.** Don't trust the request's "From" line: it can be forged. Write a **new** email to the account's address, not a reply, because a forged request can name another address for replies. Use email 2, with a fresh reference: three random words from your password manager's passphrase generator, for this request only. Send it from the contact address the privacy policy names, never from a personal address; the policy names only that mailbox's host (threat 241).
+4. **The answer.** Act only on an answer from that address, within 7 days, that keeps the reference. A forged answer can't know the reference. After a "stop", or both a "yes" and a "stop", do nothing more.
+5. **The wait,** for an account with an authenticator app (`has_authenticator` is true). Wait 3 days after the answer before acting, and honour a "stop" that comes before then (threat 272; the owner's decision of 22 December 2026, USE-118). A deletion still happens within the 7 days the policy promises.
+6. **Act,** as below for the request, then send email 4.
+7. **Keep the emails** no longer than the privacy policy says: 12 months after the last message.
+
+**What to do for each request:**
+
+- **A lost authenticator app.** Steps 1 and 2 of "If you lose your authenticator app", with the account's address. Removing it this way sends no notice email, so email 4b is the notice.
+- **Deleting an account they can't sign in to.** Run `select private.delete_account('someone@example.com');` with the account's address ("Deleting an account"), then send email 4a. It can't be undone: a backup restores a whole project, never one account. If they can still sign in, point them to Settings, "Delete account", which asks for the authenticator app's code too.
+- **A new address.** Never change an account's address, on request or otherwise. After steps 1 and 2, send email 3 in a new email to the account's address, never with Reply. It needs no confirming email, because it changes nothing. While sign-ups are closed, make the account for the new address ("Making an account for someone else") only when both hold: the move was asked from the old account's own address, as above, and that account is gone, so the lookup in step 2 with the old address returns no row. Otherwise a request from the new address gets email 1, as in step 1.
+- **A stopped account.** You decide, as for any stop ("Stopping an account"). Check the request before running `restart_account`.
+- **Someone else got in.** If they can still sign in, they change their email's password, use "Sign out everywhere" in Settings, revoke the capture tokens they don't know, and turn the authenticator app on. If they can't, run `select * from private.stop_account('someone@example.com');` with the account's address after the check, and restart the account ("Stopping an account") when they say their email is safe again.
+
+**The emails.** Send them word for word from the contact address, with the parts in braces filled in. Another deployment uses its own links.
+
+**Email 1. A request from any other address.** Subject: "Your request about a Tuckaway account"
+
+> Hello,
+>
+> We act on requests about a Tuckaway account only when they come from that account's own email address. Please send your request again from that address.
+>
+> If you can no longer read that address, we can't change or delete the account: that address is how we know a request comes from whoever holds it.
+>
+> Tuckaway
+
+**Email 2. The confirming email, sent new to the account's address.** Subject: "Please confirm your request about your Tuckaway account"
+
+> Hello,
+>
+> We received a request from this address to {delete your Tuckaway account and everything in it | remove the authenticator app from your Tuckaway account}.
+>
+> If you sent it, reply to this email and keep the reference below in your reply. We'll act within 7 days of your reply.{ Because your account uses an authenticator app, we'll wait 3 days after your reply first.}
+>
+> If you didn't send it, reply "stop", and nothing will change.
+>
+> We never ask for a sign-in code. Don't send us one.
+>
+> Reference: {three random words}
+>
+> Tuckaway
+
+Of the first braces, keep the request that was made. The sentence in the second braces goes in only when `has_authenticator` is true.
+
+**Email 3. A new address.** Subject: "Changing the address of your Tuckaway account"
+
+> Hello,
+>
+> We received a request from this address to change the email address of your Tuckaway account. We can't change an account's email address. To use another address:
+>
+> 1. Sign in with your current address, and download everything you saved: Settings, "Download everything".
+> 2. Delete the account: Settings, "Delete account".
+> 3. Create an account with the new address: on the sign-in page, "New to Tuckaway? Create an account".
+>
+> Your items can't be moved into the new account. The download is your own copy of them.
+>
+> If you didn't send the request, you don't need to do anything. Nothing has changed.
+>
+> Tuckaway
+
+While sign-ups are closed, step 3 reads: "3. Write to us from the new address, and we'll make the new account."
+
+**Email 4a. Done: deleted.** Subject: "Your Tuckaway account is deleted"
+
+> Hello,
+>
+> We deleted your Tuckaway account and everything in it, as you asked. Some records are kept for a while after an account is deleted, as the privacy policy says under "How long we keep it": usetuckaway.com/privacy#how-long-we-keep-it
+>
+> Tuckaway
+
+**Email 4b. Done: authenticator app removed.** Subject: "The authenticator app is removed from your Tuckaway account"
+
+> Hello,
+>
+> We removed the authenticator app from your Tuckaway account, as you asked, and signed out all your devices. A code from your email is now enough to sign in.
+>
+> Turn the authenticator app on again in Settings, under Sign-in, and keep a copy of its setup key on a second device or in a password manager. If a capture token was on the lost phone, revoke it in Settings.
+>
+> If you didn't ask for this, reply at once.
+>
+> Tuckaway
+
+**Email 5. A lost authenticator app, on an account that has none.** Subject: "About the authenticator app on your Tuckaway account"
+
+> Hello,
+>
+> We received a request from this address to remove the authenticator app from your Tuckaway account. Your account doesn't use an authenticator app, so there's nothing to remove. A code from your email is all you need to sign in.
+>
+> To use one, turn the authenticator app on in Settings, under Sign-in.
+>
+> If you didn't send the request, you don't need to do anything. Nothing has changed.
+>
+> Tuckaway
+
 ### Stopping an account
 
 To stop an abusive account at once, open SQL Editor in the Supabase dashboard and run, with the account's address:
@@ -1225,7 +1383,9 @@ To stop an abusive account at once, open SQL Editor in the Supabase dashboard an
 select * from private.stop_account('someone@example.com');
 ```
 
-In one step it bans the account from signing in, ends every session it has, revokes its capture tokens and turns on its "Don't analyze new items", which also stops its items still waiting to be read, so no more AI is spent for it. It answers with how many sessions it ended and tokens it revoked. Nothing is deleted. Its next request is refused by the session check alone: the proxy finds its session gone and signs the browser out, and the database refuses the session before anything else runs. Signing in again shows "This account can't sign in. If you think this is a mistake, ask whoever runs this Tuckaway." A ban lasts 100 years, the sign-in service's own form; it is not "infinity", which the sign-in service cannot read and which would break its account list.
+In one step it bans the account from signing in, ends every session it has, revokes its capture tokens and turns on its "Don't analyze new items", which also stops its items still waiting to be read, so no more AI is spent for it. It answers with how many sessions it ended and tokens it revoked. If it answers "deadlock detected" instead, nothing was changed. Run it again. Nothing is deleted. While it is stopped, the database refuses the account at every request and every capture, whatever session or capture token it comes with (USE-265), and nothing can turn "Don't analyze new items" off. Its browser is signed out at its next click. The sign-in page then shows "This account can't sign in. If you think this is a mistake, ask whoever runs this Tuckaway." If the browser comes back only after its sign-in has run out, the page shows it once a new code is entered. A new sign-in gets the same words. A ban lasts 100 years, the sign-in service's own form; it is not "infinity", which the sign-in service cannot read and which would break its account list.
+
+A request about a stopped account, the "ask whoever runs this Tuckaway" of that message, goes through "Requests about an account" before you act on it.
 
 To let the account sign in again:
 
@@ -1233,13 +1393,13 @@ To let the account sign in again:
 select private.restart_account('someone@example.com');
 ```
 
-That lifts the ban only. Its tokens stay revoked, and "Don't analyze new items" stays on until its owner turns it off in Settings. Both functions can be run only from the SQL Editor (the database owner); no signed-in person and not the app's secret key can call them. To delete the account instead, see "Deleting an account".
+That lifts the stop. It also ends every session and revokes every capture token the account has, so it starts again with a new code and new tokens. "Don't analyze new items" stays on until its owner turns it off in Settings. Run on an account that isn't stopped, it changes nothing. Both functions can be run only from the SQL Editor (the database owner); no signed-in person and not the app's secret key can call them. To delete the account instead, see "Deleting an account".
 
 ### Deleting an account
 
 **From the app (USE-105).** Anyone signed in can delete their own account: Settings, "Delete account" at the end of the page. The page offers "Download everything" first, says what goes and when, emails a new code to the account's address, and deletes the account when that code is entered (with the authenticator app's code too, where the account has one). It is also at `https://<app>/delete-account`; a signed-out visitor signs in first and comes back to it. The code comes in the sign-in email, because Supabase has one template for emailed codes. No secret key is used: the deletion runs in the database with the person's own session. The shared review account (USE-110) is the one account that can't delete itself in the app: its Settings and delete page say so, and the database refuses it. You can still delete it from the SQL Editor as below, which removes its mark too.
 
-**On request by email.** For someone who can no longer sign in, act only on a request sent from the account's own address, and confirm it by a reply to that address (USE-118's rule). Then, in SQL Editor:
+**On request by email.** For someone who can no longer sign in, act only on a request sent from the account's own address, and only after the check in "Requests about an account", which confirms it with that address. Then, in SQL Editor:
 
 ```sql
 select private.delete_account('someone@example.com');
@@ -1247,13 +1407,13 @@ select private.delete_account('someone@example.com');
 
 It answers `deleted`, or `not_found` for an unknown address and `ambiguous` for an address more than one account has; the last two change nothing. Only the database owner can run it. It is the same deletion as the app's, so it is safe while the account's items are being processed or its pictures viewed (threat 92). Deleting in the Supabase dashboard (Authentication > Users) or with the account-administration API still works, but it can meet a worker run, or a picture request or token capture of the same account, in a deadlock (Postgres aborts one side; try again), and it leaves the account's Google sign-ins in progress and its sign-in log entries behind, which hold the address. Prefer the function.
 
-**What goes, and when.** The account's items, tokens, settings, usage, sign-in and every other row go at once, in one transaction, and every device is signed out at its next request. Its log entries in Supabase's sign-in log (`auth.audit_log_entries`) go too. Its stored images stay in storage until the scheduled worker runs remove them (USE-89), 200 per run, once each is 24 hours old; they can't be opened from the moment of deletion, because the account's content key goes with the account. With backups set up (USE-47), the next backup run, within a day, hides the account's copies in the bucket, and B2 deletes them 30 days later: gone from every backup within 35 days. Until then, restoring a backup made before the deletion brings the account back. A sign-up whose code was never entered is removed by the scheduled run by itself, after an hour (USE-106; see "Opening and closing sign-ups"), with its log entries. If you restore a backup into a project whose worker schedule is running, restore the items with or before the images, or leave `CRON_SECRET` unset until the restore is finished: otherwise the sweep can take a restored image whose item is not back yet for a deleted account's and remove it once it is 24 hours old (threat 197).
+**What goes, and when.** The account's items, tokens, settings, usage, sign-in and every other row go at once, in one transaction, and every device is signed out at its next request. Its log entries in Supabase's sign-in log (`auth.audit_log_entries`) go too, with those of a sign-in or refresh on another device that the deletion waited for (USE-237). A sign-out, an authenticator app's removal or a Google sign-in sent from another device in the deletion's last milliseconds can still leave its one entry (threat 233). Its stored images stay in storage until the scheduled worker runs remove them (USE-89), 200 per run, once each is 24 hours old; they can't be opened from the moment of deletion, because the account's content key goes with the account. With backups set up (USE-47), the next backup run, within 6 hours, hides the account's copies in the bucket, and B2 deletes them 30 days later: gone from every backup within 35 days. A restore leaves the account out once a backup run has begun after the deletion, unless it takes deletions from an older snapshot to undo a mass deletion (USE-178, threat 142). A sign-up whose code was never entered is removed by the scheduled run by itself, after an hour (USE-106; see "Opening and closing sign-ups"), with its log entries. If you restore a backup into a project whose worker schedule is running, restore the items with or before the images, or leave `CRON_SECRET` unset until the restore is finished: otherwise the sweep can take a restored image whose item is not back yet for a deleted account's and remove it once it is 24 hours old (threat 197).
 
 **The public page.** Google Play and the privacy policy link to a page that explains how to delete an account, including by email. Its text is in docs/DESIGN.md, "Delete your account (USE-105)", section 5; publish it at `usetuckaway.com/delete-account` beside the privacy policy and the terms (USE-99).
 
 ### Backups (USE-47)
 
-Once you set it up, the app backs itself up on its own Vercel schedule, at 01:20, 07:20, 13:20 and 19:20 UTC, into a private Backblaze B2 bucket (decisions 151 to 157). Each account, each item and each stored image is one object, encrypted on Vercel's server with [age](https://github.com/FiloSottile/age) to a public key whose private half only you hold. A run copies only what changed since the last copy of it, and each account at most once a day: it is due again 20 hours after the run that last finished it. A run that finishes every account that was due then writes a snapshot under `runs/`, which names the exact version and SHA-256 of every object a restore needs. Copies are kept 30 days. Something you or a user delete is hidden in the bucket at the account's next backup, within a day (a deleted account's copies at the next run), and the bucket's own lifecycle rule deletes it 30 days later: gone from every backup within 35 days.
+Once you set it up, the app backs itself up on its own Vercel schedule, at 01:20, 07:20, 13:20 and 19:20 UTC, into a private Backblaze B2 bucket (decisions 151 to 157). Each account, each item and each stored image is one object, encrypted on Vercel's server with [age](https://github.com/FiloSottile/age) to a public key whose private half only you hold. A run copies only what changed since the last copy of it, and each account once a day, 20 hours after the run that last finished it, and at the next run after one of its items is deleted. A run that finishes every account that was due then writes a snapshot under `runs/`, which names the exact version and SHA-256 of every object a restore needs. Copies are kept 30 days. Something you or a user delete is hidden in the bucket at the next run, within 6 hours, and the bucket's own lifecycle rule deletes it 30 days later: gone from every backup within 35 days.
 
 **What a backup holds.** For each account: its sign-in row, with every one-time code and link column written empty, so no code or link that worked comes back (decision 157); its identities; its verified authenticator app (the owner's answer to USE-47's question 161, so a restore keeps the second step at sign-in); its rows in `account_keys` (its key, wrapped with the main key), `capture_tokens` (hashes only), `imports`, `item_deletions`, `queue_served`, `usage` and `user_settings`; each item's rows in `items`, `item_content`, `item_embeddings`, `jobs` and `image_cleanups`; and each image's stored file. Content was already sealed with the account's own key before the backup saw it. Not kept: sessions, refresh tokens, the sign-in log, and the counters in the `private` schema (requests, sign-in emails, AI credit, capacity), which start again from zero after a restore.
 
@@ -1295,18 +1455,14 @@ Do it on your own computer, in this order, after USE-47's migration is pushed (s
    b2 key list --long
    ```
    The retention period is written `"30 days"`, with the space and the quotes: the tool takes a number and `days` or `years`, and refuses `30d`. Don't set the lock in the web console: it offers only compliance, which nobody can undo, and governance is the owner's answer to USE-47's question 158. Each `key create` prints the new key's id and key once: copy them as they appear. `key list --long` must show the writer with exactly `listFiles, writeFiles` and the restore key with exactly `listBuckets, listFiles, readFiles`, each restricted to the one bucket and with no name prefix. Do health checks 38 and 39 now, while the master key is authorized, then `b2 account clear`.
-4. **The database role.** In SQL Editor, with a password from `openssl rand -hex 32`:
-   ```sql
-   alter role tuckaway_backup login password '<the password>';
-   ```
-   The address: in the Supabase dashboard press Connect, and copy the **Session pooler** address (port 5432). Put `tuckaway_backup.<project ref>` as its user and the password in it: `postgresql://tuckaway_backup.<project ref>:<the password>@<pooler host>:5432/postgres`. Not the transaction pooler (port 6543). Then Database > Settings > SSL Configuration > Download certificate: the file's whole text, from `-----BEGIN CERTIFICATE-----` to the end, is `BACKUP_DATABASE_CA`, so the run checks it is talking to your project.
+4. **The database role.** First Database > Settings > SSL Configuration > Download certificate, and keep the file: its whole text, from `-----BEGIN CERTIFICATE-----` to the end, is `BACKUP_DATABASE_CA`, so the run checks it is talking to your project. Then in the Supabase dashboard press Connect, and copy the **Session pooler** address (port 5432), not the transaction pooler (port 6543). Make a password with `openssl rand -hex 32`, and set it with psql, not in SQL Editor ("Replacing a backup key", "The role's password", step 2, says why). Connect as `postgres`: `psql "postgresql://postgres.<project ref>@<pooler host>:5432/postgres?sslmode=verify-full&sslrootcert=<certificate file>"` asks for the database password. Then run `\password tuckaway_backup`, paste the password at both prompts, and run `alter role tuckaway_backup login;`. The backup's address is the same Session pooler address. Its user reads `postgres.<project ref>`. Replace all of it, so that the user is exactly `tuckaway_backup.<project ref>`, and put the password in it: `postgresql://tuckaway_backup.<project ref>:<the password>@<pooler host>:5432/postgres`. Don't keep the `postgres.` in front: the pooler reads `postgres.tuckaway_backup.<project ref>` as a role named `postgres.tuckaway_backup`, which doesn't exist. A run refuses any other user before it reaches the database, and answers `config_error` with `"setting":"database_url"`.
 5. **The alert.** At healthchecks.io, in the same account as the `capacity` check, add a check named `backup` with **Period 1 day and Grace 8 hours**, and email notifications to your address. Its ping address is `BACKUP_HEALTHCHECK_URL`. A run that answers `ok`, which means it wrote a snapshot, pings it; a run that failed pings its `/fail` address; any other run pings nothing. Each account is copied once a day, so at least one run a day answers `ok`, and a day without a ping means backups have stopped. In the version that says backups are running, the privacy policy gives Healthchecks.io's "Why" as "Warns us before a free plan runs out, or if a backup fails" (approved word for word on 20 December 2026, question 159).
 6. **The settings on Vercel,** for Production only, Sensitive where the table in "Settings on Vercel" says: `BACKUP_DATABASE_URL`, `BACKUP_DATABASE_CA`, `BACKUP_B2_KEY_ID`, `BACKUP_B2_KEY` and `BACKUP_B2_BUCKET` (the writer key and `tuckaway-backups-ikdp78`), `BACKUP_AGE_RECIPIENT` (the `age1…` line) and `BACKUP_HEALTHCHECK_URL`. Redeploy.
 7. **Health checks 38 to 42.**
 
 #### What a run reports
 
-Each run writes one line to Vercel's logs, with counts and fixed codes only, such as `{"source":"worker","event":"backup_run","outcome":"ok","accounts":2,"departed":0,"left":0,"uploaded":5,"hidden":0,"strays":0,"repaired":0,"snapshot":true,"ms":3120}`. The route answers the same counts. The outcomes:
+Each run writes one line to Vercel's logs, with counts and fixed codes only, such as `{"source":"worker","event":"backup_run","outcome":"ok","triggers":"ok","accounts":2,"departed":0,"left":0,"uploaded":5,"hidden":0,"strays":0,"repaired":0,"snapshot":true,"ms":3120}`. The route answers the same counts. The outcomes:
 
 | Outcome | Meaning | Ping |
 |---|---|---|
@@ -1314,13 +1470,46 @@ Each run writes one line to Vercel's logs, with counts and fixed codes only, suc
 | `already_done` | Nothing due: each account was copied in the last 20 hours | None |
 | `partial` | Time, or the 90% egress stop, left accounts or images for the next run | None |
 | `not_configured` | No backup setting is set | None |
-| `config_error` | A setting is missing or not in its form. `setting` names it by a fixed code: `database_url`, `database_ca`, `store_key_id`, `store_key`, `store_bucket`, `age_recipient`, `healthcheck_url`, `content_key` (the main key, which proves each snapshot), `fake_store` or `supabase` | `/fail` |
-| `db_error` | Reading the database failed. `"errorCode":"unknown_table"` means a public table the backup doesn't know: the code must list it before backups can run | `/fail` |
+| `config_error` | A setting is missing or not in its form. `setting` names it by a fixed code: `database_url`, `database_ca`, `store_key_id`, `store_key`, `store_bucket`, `age_recipient`, `healthcheck_url`, `content_key` (the main key, which proves each snapshot), `fake_store` or `supabase`. With `database_url`, nothing reached the database. Check the address's user first: it is exactly `tuckaway_backup.<project ref>`, with no `postgres.` in front ("Setting it up", step 4). Then check that the address is whole, with its password | `/fail` |
+| `db_error` | Reading the database failed. `"errorCode":"auth"` means the database or the pooler refused the login: a wrong password, a role with no password yet, or a user or project ref it doesn't know. Check the address's password and project ref, and that "Setting it up", step 4 was done in this project. Supabase's pooler log shows the pooler's own reason, for the app `tuckaway-backup`. `"errorCode":"unknown_table"` means a public table the backup doesn't know: the code must list it before backups can run. `"errorCode":"bookkeeping"` comes after the run has logged in and read the list of accounts: reading or writing the run's own records failed, which hold what is stored for each account, when each was last finished, and how much the backup has read, toward the free egress. The run keeps those through the app's own connection to Supabase, with the project's URL and secret key, not through the backup role (`books` in `src/lib/worker/backup/run.ts`). Check Supabase's status; the next run tries again. `"errorCode":"db"` is any other failure, such as a certificate that isn't the project's or a database that can't be reached: check `BACKUP_DATABASE_CA` and Supabase's status. `db` also follows refused logins: after 5 failed look-ups of a role within about 5 minutes (a role with no password, set to `nologin`, or a user it doesn't know), Supabase's pooler refuses new logins to the whole project for 30 seconds, and after 10 refused passwords from one address within about 150 seconds, it refuses that address for 2 minutes. So a run straight after runs that answered `auth` can answer `db`. Fix what `auth` pointed to, wait 2 minutes, then run it once: each refused try counts again. | `/fail` |
 | `storage_error` | Reading a stored image failed | `/fail` |
 | `store_error` | B2 refused or failed. `cap_or_denied` is a refused upload: past the free storage, or a key without the right capability; `key_scope` is a writer key that can do more than it should or isn't limited to the bucket | `/fail` |
 | `timeout` | The run stopped itself 270 seconds after the request, before Vercel's limit; the next run goes on from there | `/fail` |
 | `snapshot_too_large` | The snapshot would be larger than the restore tool takes (64 MiB stored, 256 MiB unzipped), so none was stored. Backups have outgrown this design: tell whoever maintains the code | `/fail` |
 | `tampered` | Someone else changed the bucket: a copy the app recorded was hidden, missing or replaced, which the run uploaded again, or something under `runs/` was uploaded or hidden that no run makes, which a restore refuses. Replace the writer key now (threat 247) | `/fail` |
+
+**The trigger check.** Every run that gets past the account list also checks the app's own triggers on the sign-in service's and storage's tables. These are protections that sit on Supabase's tables, where an upgrade of Supabase could remove them. The line and the route's answer report them in `"triggers"`, straight after the backup's `"outcome"`:
+
+- `ok`: every trigger is there, on, and as in the repository.
+- `missing:` and `changed:`, each followed by names, for example `"missing:one_authenticator;changed:google_identity_allowed"`. `missing` is a trigger that isn't there; `changed` is one turned off or no longer as in the repository.
+- `unreadable`: the run couldn't read them.
+
+The field never changes `"outcome"`: the backup goes on, and its result is its own. Any value but `ok` pings `/fail`. The ping's body, which Healthchecks' email shows, has two lines: `outcome=`, the backup's own result, then `triggers=`, the check's. So:
+
+- `outcome=ok` with `triggers=missing:…` means the backup worked and a protection is missing.
+- `outcome=store_error` with `triggers=ok` means the backup failed and the triggers are fine.
+
+A run that stops before the check (`not_configured`, `config_error`, or `db_error` reading the account list) has no `triggers`.
+
+**If `triggers` isn't `ok`**, report it the same day, with the names, privately as SECURITY.md says: the repository's Security tab, "Report a vulnerability". Don't put it in a public issue, because the names say which protection is down. Don't drop or create anything unless you're asked to. The table below says what each trigger protects, and what to do meanwhile. If you pushed a migration less than an hour before the run, run the backup once more after the deploy (health check 41's command). If its answer has `"triggers":"ok"`, it was that gap. If every trigger shows as `changed` at once, Supabase has probably upgraded Postgres; report it the same way.
+
+**While the backup check is down for a trigger**, Healthchecks sends no email for a backup that fails in that time. Read the backup's own result in Vercel's log after each run, until the trigger is fixed: the line starts with `{"source":"worker","event":"backup_run","outcome":`. The check's page in Healthchecks also lists each ping with its two lines. Once the trigger is back, the check comes up at the next run that writes a snapshot, within a day.
+
+| Trigger | What is open while it's missing | Meanwhile |
+|---|---|---|
+| `refuse_account_password` | A password or phone number written to an account directly | Nothing: the hook and the length rule still close the gap (threat 90) |
+| `sign_up_claim` | The cap on accounts, checked at a new account's first sign-in | Close sign-ups at once ("Closing at once, with no redeploy") |
+| `count_sign_in_email` | New accounts' share of the day's sign-in emails | Close sign-ups at once, as above |
+| `refresh_takes_account_first` | A session renewed at the moment its account is deleted can deadlock with the deletion, and the deletion may then fail and need running again | Nothing to turn off; report it. If you removed it after "Check that sessions still renew" (USE-237's note), it shows as missing until the team's fix, and telling the team was the report |
+| `second_step_in_time` | The authenticator code must follow the email code within 15 minutes | Nothing to turn off; report it |
+| `one_authenticator` | One authenticator app per account | Nothing to turn off; report it |
+| `removal_needs_code` | Removing an authenticator app needs a code from the last 5 minutes | Nothing to turn off; report it |
+| `removal_takes_account_first` | Removing an authenticator app at the moment its account is deleted can deadlock with the deletion, and the deletion may then fail and need running again | Nothing to turn off; report it |
+| `review_account_no_factor` | The review account can't have an authenticator app | Nothing to turn off; report it |
+| `confirm_takes_account_first` | Confirming an authenticator app's code at the moment its account is deleted can deadlock with the deletion, and the deletion may then fail and need running again | Nothing to turn off; report it |
+| `google_identity_allowed` | A Google identity only for an address Google vouches for, on its own account | Turn Google sign-in off ("To turn it off again") |
+| `items_file_limit` | Each account's 25 MB of file space, for files a signed-in person uploads straight to storage with their own session, without the app; and the refusal of upload links and resumable uploads, whose unfinished parts no limit counts. So one account could fill the project's storage, and uploads would then fail for everyone | Nothing to turn off; report it. Until it's fixed, look at the project's storage use in Supabase's dashboard each day |
+| `items_no_multipart` | The second lock on multipart uploads into the items bucket, through storage's S3 protocol. `items_file_limit` still refuses them by the name storage gives each step; this one holds if storage renames them, and stops the parts from being stored before any limit counts them | Nothing to turn off; report it |
 
 #### Restoring from a backup
 
@@ -1333,7 +1522,7 @@ A restore loads a snapshot into a new, empty Supabase project, from your own com
 The bucket's restore key goes in the same shell, as `BACKUP_B2_KEY_ID`, `BACKUP_B2_KEY` and `BACKUP_B2_BUCKET`. Close that terminal when the restore is done.
 
 1. **Make the new project** as in "A. The Supabase project", and push every migration from a checkout of the deployed commit: the target must be at the snapshot's migration, or the tool refuses with `migration_mismatch`, naming both. Leave `CRON_SECRET` off its Vercel project until the restore is finished, so no scheduled run sweeps an image whose item is not back yet (threat 197).
-2. **Choose the snapshot.** `pnpm backup:restore --list`, with the restore key in the shell as in step 3, lists the snapshots, oldest first, with every version of each, and changes nothing. It can't tell yours from one someone else uploaded: the restore checks each snapshot's proof with your main key and uses only one that passes. Without `--at <stamp>` the tool takes the newest snapshot. If no version of the newest passes, it stops with `newer_snapshots_failed`, loading nothing, and names each newer snapshot with its reason and the newest that passed. `needs_main_key` or `not_decryptable` means you didn't give a key it needs: add that key file and run it again. `proof_fails`, `malformed` or `too_large` means someone else uploaded it (if every snapshot fails with `proof_fails`, first check that you gave this deployment's main key): run it again with `--at <the stamp it named>`, and replace the writer key (threat 247).
+2. **Choose the snapshot.** `pnpm backup:restore --list`, with the restore key in the shell as in step 3, lists the snapshots, oldest first, with every version of each, and changes nothing. It can't tell yours from one someone else uploaded: the restore checks each snapshot's proof with your main key and uses only one that passes. Without `--at <stamp>` the tool takes the newest snapshot. Whichever snapshot you restore, the tool takes deletions from the newest: an account or item the newest no longer holds is left out, even if the snapshot you restore has it (decision 196). If no version of the newest passes, it stops with `newer_snapshots_failed`, loading nothing, and names each newer snapshot with its reason and the newest that passed. `needs_main_key` or `not_decryptable` means you didn't give a key it needs: add that key file and run it again (after an age key replacement, the age key file holds both keys, one per line). `proof_fails`, `malformed` or `too_large` means someone else uploaded it (if every snapshot fails with `proof_fails`, first check that you gave this deployment's main key): run it again with the flags it names, `--at <stamp> --deletions-from <stamp>`, or, if you gave `--at`, `--deletions-from <stamp>`, and replace the writer key (threat 247).
 3. **Restore.** Paste each value when the shell waits, in this order: the restore key's id, the restore key, the new project's secret key, and the new project's Session pooler address with its database password in it (`postgresql://postgres.<new project ref>:<database password>@<pooler host>:5432/postgres`). `read -rs` keeps them off the screen and out of your shell's history.
    ```sh
    read -rs BACKUP_B2_KEY_ID; read -rs BACKUP_B2_KEY; read -rs SUPABASE_SECRET_KEY; read -rs TARGET_DB
@@ -1341,10 +1530,13 @@ The bucket's restore key goes in the same shell, as `BACKUP_B2_KEY_ID`, `BACKUP_
    pnpm backup:restore --age-key <age key file> --main-key <main key file> \
      --db "$TARGET_DB" --db-ca <the new project's certificate file> --api https://<new project ref>.supabase.co
    ```
-   It checks each snapshot's proof, the target (no accounts, no items, the same migration), every object's SHA-256, and then **the main-key check**: the key file's check value must open with its key, and every restored account key must open with a main key given. Any failure stops there with `main_key_check_failed`, having loaded nothing. Then it checks the sign-in rows, identities and authenticator factors as the database would: one that no run of yours would write, such as a sign-in row whose `role` isn't `authenticated`, stops it with `snapshot_rejected`, having loaded nothing; choose an older snapshot with `--at`, replace the writer key, and tell whoever maintains the code. Then it loads the rows in one transaction, checks every reference between them before it commits, revokes every capture token, puts running jobs back in the queue, uploads the images, and prints counts. If a version of the snapshot's name failed its proof, it says so: replace the writer key. `Result: complete.` exits 0. `Result: incomplete.` exits 2 and lists every missing or bad object by its opaque name, never as complete. Anything else exits 1, with nothing loaded unless it says so. It prints no address, account, key or content.
-4. **Set the new deployment's Vercel settings,** the main key's two lines included. The new project's backup role can't log in yet, because the migration makes it without a password: give it one as in "Setting it up", step 4, and set `BACKUP_DATABASE_URL` and `BACKUP_DATABASE_CA` to the new project's address and certificate. Until then every backup run ends `db_error` and pings `/fail`. Set `CRON_SECRET` last, and redeploy.
+   It checks each snapshot's proof, the target (no accounts, no items, the same migration), every object's SHA-256, and then **the main-key check**: the key file's check value must open with its key, and every restored account key must open with a main key given. Any failure stops there with `main_key_check_failed`, having loaded nothing. Then it checks the sign-in rows, identities and authenticator factors as the database would: one that no run of yours would write, such as a sign-in row whose `role` isn't `authenticated`, stops it with `snapshot_rejected`, having loaded nothing; choose an older snapshot with `--at`, replace the writer key, and tell whoever maintains the code. Then it loads the rows in one transaction, checks every reference between them before it commits, revokes every capture token, puts running jobs back in the queue, uploads the images, and prints counts. When the snapshot you restore is older than the newest, it leaves out every account and item the newest no longer holds, without fetching them, gives each item it leaves out a tombstone, dated with the newest snapshot's time rather than the deletion's, so its saves can't bring it back, and prints `Deletions taken from snapshot <stamp>.` with the counts it left out. Add `--check` to the same command first: it runs every check, the target's included, prints what it would load and leave out, and loads nothing, so the new project is still empty. It doesn't download the images, and it exits 0, or 2 if an object is missing or bad. If a version of the snapshot's name, or of the newest's, failed its proof, it says so: replace the writer key. `Result: complete.` exits 0. `Result: incomplete.` exits 2 and lists every missing or bad object by its opaque name, never as complete. Anything else exits 1, with nothing loaded unless it says so. It prints no address, account, key or content.
+4. **Set the new deployment's Vercel settings,** the main key's two lines included. The new project's backup role can't log in yet, because the migration makes it without a password: give it one as in "Setting it up", step 4, and set `BACKUP_DATABASE_URL` and `BACKUP_DATABASE_CA` to the new project's address and certificate. Until then every backup run ends `db_error` and pings `/fail`, with `"errorCode":"auth"` while the role has no password. Set `CRON_SECRET` last, and redeploy.
+5. **Post a notice on the website** giving the time from which deletions may have come back, so that anyone who deleted something after it can delete it again. That time is 5 minutes before the stamp of the snapshot deletions were taken from: the one `Deletions taken from snapshot` names, or the one you restored when it printed none, since a run can take up to 5 minutes and a deletion made during it can come back. The privacy policy doesn't promise this notice, and its words aren't set in advance: the owner approves them when one is needed (the owner's decision of 22 December 2026, USE-178's question 2).
 
-After a restore every device signs in again, since no session is kept, and every capture token is revoked: make new ones in Settings. Items deleted before the snapshot stay deleted, and their saves can't come back (threat 115). What was saved after the snapshot is lost, and what was deleted after it comes back (threat 142). Items being described at the snapshot's moment are described again, which sends them to the AI provider again (threat 27).
+After a restore every device signs in again, since no session is kept, and every capture token is revoked: make new ones in Settings. Small copies of pictures aren't backed up (USE-115), so each picture shows the placeholder in the list and in search until its item page is opened once, which makes its small copy again. Items deleted before the snapshot stay deleted, and their saves can't come back (threat 115). So does anything deleted before the newest snapshot's run began, unless `--deletions-from` names an older snapshot (decision 196). What was saved after the snapshot is lost, and what was deleted after the newest snapshot's run began comes back (threat 142). Items being described at the snapshot's moment are described again, which sends them to the AI provider again (threat 27).
+
+**Undoing a mass deletion.** If a fault or an attack deleted many items or accounts, restore the last snapshot from before the deletion with `--at <stamp> --deletions-from <stamp>`, both naming that snapshot, after the same command with `--check`. Everything deleted after that snapshot comes back, including what people deleted on purpose, and everything saved after it is lost; the privacy policy says so. To keep the deletions a later snapshot holds, from before the fault, name that one with `--deletions-from` instead: it must be no older than the snapshot you restore.
 
 #### Restoring by hand
 
@@ -1352,7 +1544,7 @@ If the tool can't run, the same steps work with B2's tool, age and psql. With th
 
 1. `b2 ls --long --versions b2://tuckaway-backups-ikdp78/runs/` lists the snapshots, with each version's file id first. Choose a snapshot whose name has a single version, uploaded within minutes of its stamp. `b2 file download b2id://<file id> snapshot.age`, then `age -d -i <age key file> snapshot.age | gunzip | tail -n +3 > snapshot.json`: the first two lines are the format and the proof, which only the tool checks. It lists each account's objects, each with its `name`, `versionId`, `sha256` and, for an item or a file, its `item`.
 2. For each object: `b2 file download b2id://<versionId> <name>.age`, and check `shasum -a 256 <name>.age` against its `sha256`. An account or item object opens with `age -d -i <age key file> <name>.age | gunzip > <name>.sql`; a file object with `age -d -i <age key file> <name>.age > <name>.bin`, and it stays sealed.
-3. Leave out every item whose id is in its account's `item_deletions` rows. Load the rest in one transaction, account objects first: `psql '<new project address>' --single-transaction -v ON_ERROR_STOP=1 -c 'set session_replication_role = replica' -f <account>.sql -f <item>.sql …`. Each file is COPY blocks for psql.
+3. Leave out every item whose id is in its account's `item_deletions` rows. For a snapshot older than the newest, also decrypt the newest snapshot as in step 1, and leave out every account it doesn't list and every item it doesn't list under the same account; give each item left out that way a tombstone with the newest snapshot's `createdAt`, by adding `-c "insert into public.item_deletions (item_id, user_id, deleted_at) values ('<item id>', '<account id>', '<createdAt>'), …"` at the end of the command below. Load the rest in one transaction, account objects first: `psql '<new project address>' --single-transaction -v ON_ERROR_STOP=1 -c 'set session_replication_role = replica' -f <account>.sql -f <item>.sql …`. Each file is COPY blocks for psql. If `snapshot.json`'s `migration` is `20261223000000` or later, end the command with `-c 'update public.items set small_file_path = null'`, as the tool does: no backup holds a picture's small copy (USE-115), so no item may name one.
 4. Then, in SQL Editor, as the tool does:
    ```sql
    update public.capture_tokens set revoked_at = now() where revoked_at is null;
@@ -1372,29 +1564,58 @@ This checks neither the snapshot's proof nor the sign-in rows, and skips the mai
 
 A developer or QA runs this on made-up data before a change to the backup is merged, in a private local stack and with a made-up main key, never the live one. Nothing touches B2: a folder stands in for the bucket.
 
-1. A private local stack with its own `project_id` and ports, and `pnpm db:reset`.
+1. A private local stack with its own `project_id` and ports, started with `pnpm db:start`, and `pnpm db:reset`.
 2. `.env.local`: `pnpm content-key:new --made-up --out .env.local` sets the local stack's main key. Add the stack's URL and publishable key, `SUPABASE_SECRET_KEY` (the stack's service role key), `AI_DESCRIBE_PROVIDER=fake`, `AI_EMBED_PROVIDER=fake` and a `CRON_SECRET`. Then `BACKUP_AGE_RECIPIENT` from `age-keygen -o <a folder outside the repository>/drill-age-key.txt`, `BACKUP_FAKE_STORE_DIR` set to an empty folder outside the repository, given as an absolute path, and `BACKUP_DATABASE_URL=postgresql://tuckaway_backup:<a made-up password>@127.0.0.1:<the stack's database port>/postgres`, after `alter role tuckaway_backup login password '<the made-up password>';` in the stack's database.
-3. `pnpm dev`. Sign in with a made-up `example.com` address, save a few notes and a picture, let them be described, delete one, make a capture token, and note what the items, the picture, a word search and a search by meaning show.
+3. `pnpm dev`. Sign in with a made-up `example.com` address, save a few notes and a picture, let them be described, delete one, make a capture token, and note what the items, the picture, a word search and a search by meaning show. In a private window, sign in with a second made-up address and save a note.
 4. Back up: `curl -s -X POST -H "authorization: Bearer <the CRON_SECRET>" http://localhost:3000/api/backup/run` answers `"outcome":"ok"`.
-5. Empty the project with `pnpm db:reset`; the folder is outside the database and stays.
-6. Restore with a wrong main key first: a second file from `pnpm content-key:new --made-up --out <outside the repository>`. It must stop with `snapshot_unverified`, the snapshot's reason `proof_fails`, exit 1 and load nothing. Then with `.env.local` itself as the main key:
+5. Delete another of the first account's notes, and delete the second account (Settings, "Delete account"; the code is in the local mail viewer). After a minute, back up again: the run answers `"outcome":"ok"` with `"departed":1` and `"accounts":1`, and `pnpm backup:restore --list --from-dir <the folder>` shows a second snapshot.
+6. Empty the project with `pnpm db:reset`; the folder is outside the database and stays.
+7. Restore with a wrong main key first: a second file from `pnpm content-key:new --made-up --out <outside the repository>`. It must stop with `snapshot_unverified`, the snapshot's reason `proof_fails`, exit 1 and load nothing. Then with `.env.local` itself as the main key, the first snapshot, and `--check`:
    ```sh
    SUPABASE_SECRET_KEY=<the stack's service role key> pnpm backup:restore --from-dir <the folder> \
      --age-key <drill-age-key.txt> --main-key .env.local \
-     --db postgresql://postgres:postgres@127.0.0.1:<database port>/postgres --api http://127.0.0.1:<API port>
+     --db postgresql://postgres:postgres@127.0.0.1:<database port>/postgres --api http://127.0.0.1:<API port> \
+     --at <the first snapshot> --check
    ```
-   It prints `Main-key check passed. Row checks passed.` and `Result: complete.`.
-7. Sign in again. The items, the picture, word search and search by meaning show what they showed before, and the content reads. The deleted item stays gone: saving it again under its id gets `409`. The old capture token gets `401`.
-8. `pnpm exec supabase stop --no-backup`, and delete the folder, the drill's age key and the second key file.
+   It prints `Deletions taken from snapshot <the second>.` and 1 account and 1 item left out as deleted after the snapshot, and loads nothing. With `--deletions-from <the first snapshot>` added, the check leaves out none. Then the same command without `--check`: it prints `Main-key check passed. Row checks passed.` and `Result: complete.`.
+8. Sign in again. The items, the picture, word search and search by meaning show what they showed before, and the content reads. Both deleted notes stay gone: saving either again under its id gets `409`. The old capture token gets `401`. In SQL, `select count(*) from auth.users` answers 1: the second account stays deleted.
+9. `pnpm exec supabase stop --no-backup`, and delete the folder, the drill's age key and the second key file. Then `docker network rm supabase_network_<project_id>`.
 
-The developer ran this for USE-47 on 19 December 2026; the PR records what it showed. `BACKUP_FAKE_STORE_DIR` works only under `pnpm dev`, never in a build or on Vercel.
+The developer ran this for USE-47 on 19 December 2026, and with the second account and second backup for USE-178 on 22 December 2026; each PR records what it showed. `BACKUP_FAKE_STORE_DIR` works only under `pnpm dev`, never in a build or on Vercel.
 
 #### Replacing a backup key
 
 - **The writer key:** make a new one with step 3's `b2 key create … tuckaway-backup-writer …` (any new name works), put it on Vercel, redeploy, wait for a run that answers `ok`, then delete the old key under Application Keys. Do it once a year, and at once if you think it leaked (threat 247): keys can't be changed, only replaced.
 - **The restore key:** the same, kept offline.
 - **The age key:** make a new one, set `BACKUP_AGE_RECIPIENT` to its public half, and redeploy. Object names depend on the key, so the next runs upload everything again under new names and hide the old ones, which go 30 days later. Keep the old age key until the last snapshot made with it has aged out, about 31 days.
-- **The role's password:** `alter role tuckaway_backup password '<new>';`, then the new `BACKUP_DATABASE_URL`, and redeploy. A new password doesn't end a session that is already open, so if you think the old one leaked, also, in SQL Editor: `select pg_terminate_backend(pid) from pg_stat_activity where usename = 'tuckaway_backup';` ends the role's sessions, with their locks and temporary tables. Then `select count(*) from pg_largeobject_metadata where lomowner = 'tuckaway_backup'::regrole;` must answer 0. If it doesn't, the role was used to take database space (threat 141): remove it with `grant tuckaway_backup to postgres; set role tuckaway_backup; select lo_unlink(oid) from pg_largeobject_metadata where lomowner = 'tuckaway_backup'::regrole; reset role; revoke tuckaway_backup from postgres;`.
+- **The role's password.** These steps shut the old password out of every way in, direct or through Supabase's pooler, and end the sessions it already opened. They don't wait for the pooler to notice the change, since until it does it can still let the old password in (USE-218). Unless you think it leaked, do it away from the backup times, not in the 5 minutes after 01:20, 07:20, 13:20 or 19:20 UTC: a run whose session is ended fails.
+  1. Make a new password with `openssl rand -hex 32`.
+  2. Set it with psql, not in SQL Editor. SQL Editor keeps its history, and the database keeps the text of an `alter role` in its statement statistics, and in its log if the statement fails. psql's `\password` sends only a hash of the password. Connect as `postgres` through the Session pooler, with the certificate of "Setting it up", step 4: `psql "postgresql://postgres.<project ref>@<pooler host>:5432/postgres?sslmode=verify-full&sslrootcert=<certificate file>"`, which asks for the database password. Then run `\password tuckaway_backup`, and paste the new password at both prompts. From then on the database refuses the old password for every new session. Don't set `nologin` or remove the password instead: the pooler then keeps letting the old one in until step 3, and each refused try afterwards counts toward a block of new logins to the whole project (`db_error` under "What a run reports").
+  3. In the same psql session, run `select pg_terminate_backend(pid) from pg_stat_activity where usename = 'tuckaway_backup';`. A new password doesn't end a session that is already open, and the pooler keeps its own sessions with the database open and hands them to later logins. This ends them all, direct and pooled, with their locks and temporary tables. Every new session then has to log in to the database, which refuses the old password.
+  4. **Check that the old password reads nothing,** before you redeploy: the running deployment is the only place that still has it. Run a backup on it: in the Vercel project's Schedules tab, press "Run now" on `backup`, so no secret is typed. Then, within the hour (Vercel keeps its logs 1 hour), find the run's `backup_run` line in Vercel's Logs and read its outcome:
+     - `db_error` with `"errorCode":"auth"`: the old password was refused. The run pings `/fail`, so Healthchecks emails you and shows the check down until a run answers `ok`.
+     - `ok`, `partial`, `already_done`, `tampered`, `snapshot_too_large`, `storage_error` or `store_error`, or `db_error` with `"errorCode":"unknown_table"` or `"bookkeeping"`: the run logged in with the old password. A run reaches each of these only after it has logged in and read the list of accounts, `already_done` too, which says only that nothing was due. Do step 3 again, check again, and tell whoever maintains the code.
+     - `db_error` with `"errorCode":"db"`: a failure before the login or after it, for example while the pooler refuses logins for a while (`db_error` under "What a run reports"). Wait 2 minutes and run it once more, and if it still says `db`, rely on the count below.
+     - `timeout`, `config_error` or `not_configured`: a run can stop with these before any login, so they say nothing about the password. See their rows, and run it again.
+
+     Then, in psql, `select count(*) from pg_stat_activity where usename = 'tuckaway_backup';` answers 0: no session of the role is left, by any way in, and every new one must get past the database. If it doesn't, do step 3 again and tell whoever maintains the code. `select count(*) from pg_largeobject_metadata where lomowner = 'tuckaway_backup'::regrole;` answers 0 too. If it doesn't, the role was used to take database space (threat 141): remove it with `grant tuckaway_backup to postgres; set role tuckaway_backup; select lo_unlink(oid) from pg_largeobject_metadata where lomowner = 'tuckaway_backup'::regrole; reset role; revoke tuckaway_backup from postgres;`.
+  5. Set `BACKUP_DATABASE_URL` to the address with the new password, as in "Setting it up", step 4, and redeploy. Run `backup` again with "Run now", and within the hour find its `backup_run` line. `"outcome":"ok"`, `"outcome":"partial"` or `"outcome":"already_done"` means the new password works: a run reaches each only after it has logged in and read the list of accounts. If it has `"outcome":"db_error"` with `"errorCode":"auth"`, the pooler still had the old password: run it once more a minute later. For any other outcome, see its row under "What a run reports".
+
+#### Cutting the backup role off
+
+To stop the backup's database role at once, for example after a leak, before you give it a new password, or when the leak may have come from Vercel itself, which would hold a new one too (threat 209). These steps switch the role's login off and end every session it has, direct or through Supabase's pooler. They don't wait for the pooler to notice: until the role's sessions end, the pooler can still let it in through the sessions it keeps open with the database (USE-218).
+
+1. In SQL Editor, run this on its own: `alter role tuckaway_backup nologin password null;`. It switches the role's login off and removes its password, so the database refuses the role for every new session, and a login switched on again by mistake still has no password.
+2. Then, as a second run: `select pg_terminate_backend(pid) from pg_stat_activity where usename = 'tuckaway_backup';`. It ends every session of the role, direct and pooled, with their locks and temporary tables; a run in progress fails with `db_error`. Every new session then has to log in to the database, which refuses the role, and on that refusal the pooler drops its copy of the password. Keep the two runs apart: SQL Editor runs a run's statements as one transaction, so in one run the sessions could end before the login is switched off.
+3. **Check.** `select rolcanlogin from pg_roles where rolname = 'tuckaway_backup';` answers `false`, and `select count(*) from pg_stat_activity where usename = 'tuckaway_backup';` answers 0: no session of the role is left, and the database refuses every new one. Then run a backup: in the Vercel project's Schedules tab, press "Run now" on `backup`. The deployment still has the role's password, so this tries the way in through the pooler. Within the hour (Vercel keeps its logs 1 hour), find the run's `backup_run` line in Vercel's Logs and read its outcome:
+   - `db_error` with `"errorCode":"auth"`: the role was refused.
+   - `ok`, `partial`, `already_done`, `tampered`, `snapshot_too_large`, `storage_error` or `store_error`, or `db_error` with `"errorCode":"unknown_table"` or `"bookkeeping"`: the role still got in. A run reaches each of these only after it has logged in and read the list of accounts, `already_done` too, which says only that nothing was due. Do step 2 again, check again, and tell whoever maintains the code.
+   - `db_error` with `"errorCode":"db"`: a failure before the login or after it, for example while the pooler refuses logins for a while (`db_error` under "What a run reports"). Wait 2 minutes and run it once more, and if it still says `db`, rely on the count.
+   - `timeout`, `config_error` or `not_configured`: a run can stop with these before any login, so they say nothing about the role. See their rows, and run it again.
+
+   If you think the password leaked, also check the role's large objects, as in "Replacing a backup key", "The role's password", step 4.
+
+Until you let the role in again, every scheduled run fails at its login the same way: `db_error` with `"errorCode":"auth"`, a `/fail` ping, and no backup, and Healthchecks shows the check down. Nothing is read. The snapshots already in the bucket are hidden 30 days after they were written and deleted the next day (the `runs/` lifecycle rule of "Setting it up", step 2), and only a run that answers `ok` writes a new one. So let the role in again within 30 days, or there will be nothing left to restore from. To let it in: give it a new password and its login back as in "Setting it up", step 4, set `BACKUP_DATABASE_URL` to the new address, redeploy, and run `backup` with "Run now": within the hour, its `backup_run` line has `"outcome":"ok"`, `"outcome":"partial"` or `"outcome":"already_done"`, which a run reaches only after it has logged in and read the list of accounts.
 
 ### Which AI setting to start with
 
@@ -1441,7 +1662,7 @@ Do these after the first deployment and after any change to the settings. Use on
    ```sh
    SUPABASE_SECRET_KEY=<secret key> CRON_SECRET=<cron secret> pnpm check:live https://<app>
    ```
-   Add `CONTENT_KEY="$(pbpaste)"` with the content key copied from your password manager (macOS; clear the clipboard afterwards) to search for it too. Each secret can be given as the whole line you stored, such as `CONTENT_KEY=k1.…`, or as the value alone. Every line should read "not found", and the last line "Nothing secret was found". It prints names only, never a value. It also fails if the sign-in page has no content security policy or no `strict-transport-security`.
+   Add `CONTENT_KEY="$(pbpaste)"` with the content key copied from your password manager (macOS; clear the clipboard afterwards) to search for it too. Each secret can be given as the whole line you stored, such as `CONTENT_KEY=k1.…`, or as the value alone. While a next key is set ("Replacing the main key"), add `CONTENT_KEY_NEXT="$(pbpaste)"` the same way: the line its key file holds it in, `CONTENT_KEY=k2.…`, is read as the next key. Copy that one line, not both of the key's lines: a secret given as more than one line, or as another setting's line such as `CONTENT_KEY_CHECK=…`, isn't searched for, and the check fails. Every line should read "not found", and the last line "Nothing secret was found". It prints names only, never a value. It also fails if the sign-in page has no content security policy or no `strict-transport-security`.
 
    **This covers only what a signed-out visitor downloads**: the sign-in page and its scripts. The scripts of the pages behind sign-in are not reached. To check those, build the app on your computer with the same public settings as the deployment, then scan the build:
    ```sh
@@ -1465,13 +1686,13 @@ Do these after the first deployment and after any change to the settings. Use on
    - **The app's own 401**: an empty body (`content-length: 0`), `cache-control: no-store`, and the app's `content-security-policy`. The preview has no `CRON_SECRET`, so it refuses even the real one.
 
    Anything else, above all a `200` with counts in the body, means the preview holds the secret: remove it from Preview in the settings and redeploy.
-10. **The hosted project matches the repository.** Run the five SQL checks from step A3 again: `0`, the five triggers, the pre-request setting, the thirteen restrictive policies, and only your own authenticator app, if any. Run `pnpm hosted:auth <project ref>` again, as under "On a hosted Supabase project": it should end with "Every setting the script sent reads back as sent.", with 60, 600, 10, 20 and 60 again (the code-check limit) among the values.
+10. **The hosted project matches the repository.** Run the five SQL checks from step A3 again: `0`, the eleven triggers, the pre-request setting, the thirteen restrictive policies, and only your own authenticator app, if any. Run `pnpm hosted:auth <project ref>` again, as under "On a hosted Supabase project": it should end with "Every setting the script sent reads back as sent.", with 60, 600, 10, 20 and 60 again (the code-check limit) among the values.
 11. **Sign out everywhere ends other sessions at once** (USE-48, threats 121 and 124). Use two browsers that are still signed in from step 6 if you can. Otherwise sign in on two browsers, one after the other, a minute apart: a code for your address can be asked for once a minute. In the second, open the browser's developer tools, find the `__Host-tuckaway-auth-token` cookie (if it is split into `.0` and `.1`, join their values in order before decoding), and copy the `access_token` from it (it is base64 after `base64-`). Check it works: `curl -s -o /dev/null -w '%{http_code}\n' -H "apikey: <publishable key>" -H "authorization: Bearer <access token>" https://<project>.supabase.co/rest/v1/items?select=id` should print `200`. In the first browser press Settings > Sign out everywhere. The same command should now print `401`, and the second browser should go to the sign-in page at its next click. Sign in again afterwards.
 12. **Stored images are cleaned (USE-58, threats 48 and 134).** In the Supabase dashboard's SQL editor run:
     ```sql
     select status, last_error, count(*) from image_cleanups group by 1, 2;
     ```
-    It shows counts and codes only, never a path. After the runs that follow a deployment, every row should be `done`, or `failed` with a code for a file that cannot be cleaned (`not_an_image`, `clean_unverified`, `file_missing`, and since USE-140 `unreadable` for a picture saved before it that was still waiting); such a file stays as it was saved and an export leaves it out. Rows that stay `queued` or `failed` with another code are worth a look in the worker's logs (`"event":"image_cleanup"`). Then check the hosted storage's switch to the clean copy, which was tested only on the local stack: save a made-up photo that carries a location (a picture you drew, with a location added by a photo editor) with a capture token, since the app's own pages redraw a picture before upload. Before its clean-up runs, open Storage > `items` in the dashboard, select the file and copy a signed URL. Once its row is `done`, download that same URL: a photo viewer should show no location on it. Write down whether it did.
+    It shows counts and codes only, never a path. After the runs that follow a deployment, every row should be `done`, or `failed` with a code for a file that cannot be cleaned (`not_an_image`, `clean_unverified`, `file_missing`, and since USE-140 `unreadable` for a picture saved before it that was still waiting); such a file stays as it was saved and an export leaves it out. Rows that stay `queued` or `failed` with another code are worth a look in the worker's logs (`"event":"image_cleanup"`). Then check the hosted storage's switch to the clean copy, which was tested only on the local stack: save a made-up photo that carries a location (a picture you drew, with a location added by a photo editor) with a capture token, since the app's own pages redraw a picture before upload. Once its row is `done`, open the item in the app in a new private window, signed in, and save its picture: a photo viewer should show no location on it. Write down whether it did. This step used to copy a signed URL from the dashboard; since USE-130 no link is signed for the bucket, and since USE-140 the stored file is sealed, so only the app shows the picture.
 13. **No second code within a minute, and a new code replaces the old one** (USE-31 and USE-119, threat 36). At least a minute after the last code you asked for (steps 6 and 11), open `https://<app>` in a private window and ask for a code. Within the minute, ask again for the same address from a second private window or on your phone. No second email should arrive. Once the minute is over, ask again: a second email should arrive. In the second window, the code from the first email should now get "That code is wrong or has expired.", and the code from the second email should sign you in. If a second email arrives within the minute, or the first code still works after the second arrived, the settings are not set: run `pnpm hosted:auth <project ref>` again, and check "Minimum interval between emails" in the SMTP settings.
 14. **A password reset carries a working code.** Run this before Supabase's CAPTCHA is on (step 6 of "The security check (USE-103)"): once it is on, the request below is refused with `{"code":400,"error_code":"captcha_failed",…}`, which is right, and health check 32 checks that instead. A minute after step 13, ask Supabase directly for a password reset for your address:
     ```sh
@@ -1576,7 +1797,15 @@ Do these after the first deployment and after any change to the settings. Use on
     **(d) The image route wants a session.** Run `curl -sI https://<app>/api/items/<item id>/image` with no cookie, using the item id from `IMAGE_PATH`: it should answer `401`.
 
     Finally, save an image in the app's add sheet: it should save as before, since the app sends the image's bytes itself.
-21. **Stopping an account works at the hosted sign-in service** (USE-116, threats 94 and 207). It rests on the sign-in service refusing a banned account, which was checked on the local stack only. Use a test account, never your own: make one for a second address you own with `pnpm owner:create`, as in step A8, sign in with it in a private window, and save a note. In SQL Editor run `select * from private.stop_account('<the test address>');`. It should show at least 1 session ended. At its next click the private window should go to the sign-in page, and a new code for the test address should get "This account can't sign in. If you think this is a mistake, ask whoever runs this Tuckaway.". Then run `select private.restart_account('<the test address>');` and sign in again with a new code: it should work, with "Don't analyze new items" on in Settings. Delete the test account afterwards (see "Deleting an account"). If the stopped account can still sign in, tell the team: the hosted sign-in service then does not read the ban the way the local one does.
+21. **Stopping an account works on the hosted project** (USE-116 and USE-265, threats 94 and 207). It rests on the sign-in service refusing a banned account, and on the database refusing a stopped account at every request.
+
+    Use a test account, never your own: make one for a second address you own with `pnpm owner:create`, as in step A8. Sign in with it in a private window, and save a note. In SQL Editor run `select * from private.stop_account('<the test address>');`. It should show at least 1 session ended.
+
+    At its next click, the private window should go to the sign-in page and say "This account can't sign in. If you think this is a mistake, ask whoever runs this Tuckaway." A new code for the test address should get the same words.
+
+    Then run `select private.restart_account('<the test address>');` and sign in again with a new code. It should work, with "Don't analyze new items" on in Settings. Delete the test account afterwards (see "Deleting an account").
+
+    If the stopped account can still sign in, or the private window doesn't show those words at its next click, tell the team.
 22. **Retired by USE-143: no longer needed.** Since USE-143 the database cuts no words, and the app's cutter carries its own character tables. Kept for the record. **The hosted database cuts words as the local stack does** (USE-135). Nothing waits for it: since USE-137 the app's word cutter cuts saved text and queries alike, whatever the hosted database does. The app's cutter copies, from the local stack, which characters outside ASCII the database takes for letters and how it lower-cases them; they come from the database's locale. This query prints the hosted database's Postgres version, its locale, a fingerprint of those tables, and whether it keeps a word of exactly 2,047 bytes. It reads only Postgres's own text-search functions and the database's settings, no saved content, and changes nothing. It took 7.9 seconds on a laptop's local stack; its time on the hosted project is not known. If SQL Editor stops it with a timeout, tell the team and don't run it again. Paste it into SQL Editor and run it:
     ```sql
     with cps as (
@@ -1729,7 +1958,6 @@ Do these after the first deployment and after any change to the settings. Use on
     select kek_id, count(*) from account_keys group by kek_id;
     ```
     One row, with your main key's id (`k1` unless you have replaced it). While you are replacing the main key, the old id's count falls by up to 50 every 15 minutes until only the new id is left: that is when you may switch (step 3 of "Replacing the main key"). If the old id's count stops falling above 0 while the next key is set, and the scheduled run's `rewrap` line says `"outcome":"rewrap_failed"`, those rows do not open with the old key and will never move: follow step 3 for them, and do not switch until they are gone. Any other id, or two ids when you are not replacing it, means some accounts' saves fail: tell the team. In Vercel's logs there should be no `content_key refused` line.
-
 <!-- Health check 37 is kept for work in progress elsewhere; these are 38 to 42 so that the references to them hold. -->
 
 38. **The bucket, the lock and the account** (USE-47, decision 152 and question 160). In step 3 of "Backups (USE-47)", while the master key is authorized, run `b2 bucket get tuckaway-backups-ikdp78`. It should show `"bucketType": "allPrivate"`, default encryption `SSE-B2`, `"isFileLockEnabled": true` with a default retention of mode `governance` for 30 days, and exactly two lifecycle rules: `o/` with `daysFromHidingToDeleting` 30 and no `daysFromUploadingToHiding`, and `runs/` with `daysFromUploadingToHiding` 30 and `daysFromHidingToDeleting` 1. In the B2 web console, the account shows no payment method, and Caps & Alerts shows the storage used, under 10 GB.
@@ -1749,10 +1977,31 @@ Do these after the first deployment and after any change to the settings. Use on
       -c "select count(*) from auth.users;"
     ```
     The first prints a number; the second fails with `permission denied for schema auth`. If the login fails with a certificate error, stop and report it on USE-47: don't turn the check off.
-41. **The first backup** (decisions 151 and 153). After the deployment with the settings, wait for the next scheduled time (01:20, 07:20, 13:20 or 19:20 UTC), or run one: `curl -s -X POST -H "authorization: Bearer <cron secret>" https://<app>/api/backup/run`, which can take up to 5 minutes. It answers `"outcome":"ok"` and `"snapshot":true`, and Vercel's Logs show the same in a `backup_run` line; a second call at once answers `already_done`. The Schedules tab shows `backup`, and Healthchecks shows a ping on the `backup` check. In the B2 web console, Browse Files shows `runs/` with one snapshot and `o/` with the objects; open one file under `o/`: its details show Object Lock `governance` until about 30 days from now. That proves the bucket's default lock applies to the run's uploads, which send no lock of their own. On the day this passes, and not before, the site changes to the version that says backups are running (see the start of "Backups (USE-47)"). If the first backup fails, the site waits.
-42. **The restore drill, with the real backup** (decision 71, threat 142). Within a week of the first backup, and then every 3 months: on your computer, in a fresh checkout of the deployed commit with its own local stack (`pnpm db:start`, then `pnpm db:reset`), run step 3 of "Restoring from a backup" with the restore key, your age key and one of the main key's offline copies, with `--db postgresql://postgres:postgres@127.0.0.1:54322/postgres --api http://127.0.0.1:54321` and the local stack's service role key as `SUPABASE_SECRET_KEY`. It must print `Main-key check passed.` and `Result: complete.`, with the snapshot's counts. Record the date and the counts on USE-47, and alternate the main key's copy each time, so both are proven. Don't start the app on that stack with the live main key. Then `pnpm exec supabase stop --no-backup`, which deletes the local copy.
+41. **The first backup** (decisions 151 and 153). After the deployment with the settings, wait for the next scheduled time (01:20, 07:20, 13:20 or 19:20 UTC), or run one: `curl -s -X POST -H "authorization: Bearer <cron secret>" https://<app>/api/backup/run`, which can take up to 5 minutes. It answers `"outcome":"ok"`, `"triggers":"ok"` and `"snapshot":true`, and Vercel's Logs show the same in a `backup_run` line; a second call at once answers `already_done`. The Schedules tab shows `backup`, and Healthchecks shows a ping on the `backup` check. In the B2 web console, Browse Files shows `runs/` with one snapshot and `o/` with the objects; open one file under `o/`: its details show Object Lock `governance` until about 30 days from now. That proves the bucket's default lock applies to the run's uploads, which send no lock of their own. On the day this passes, and not before, the site changes to the version that says backups are running (see the start of "Backups (USE-47)"). If the first backup fails, the site waits.
+42. **The restore drill, with the real backup** (decision 71, threats 142 and 286). Within a week of the first backup, and then every 3 months, on your computer, in a local stack of its own (USE-233). Two or more days before, save a note in your own account, and delete it the day before.
+    1. Run it only when no coding agent is working on the computer and `docker ps` shows no other local stack: stop each one from its own checkout with `pnpm db:stop`, which keeps its data. Every checkout's `supabase/config.toml` names the same stack, `project_id` `tuckaway` with the API on 54321 and the database on 54322, and on this computer that is the stack the coding agents share. From a checkout that still names it, starting a stack would join that one, emptying it would wipe it, the restore would put every account where the agents' tests reach it, and stopping it without its data would delete it. Even in a stack of its own, every account is open to whatever runs on the computer until step 10 deletes it.
+    2. Make a fresh checkout of the deployed commit. Don't copy `.env.local`, any other `.env` file or a `bunfig.toml` into it: the CLI can take `SUPABASE_*` settings from those, so `pnpm backup:drill` refuses an `.env` file that sets a `SUPABASE_*` variable, and any `bunfig.toml`, and names the file.
+    3. In its `supabase/config.toml`, set `project_id = "restore-drill"`, change each port from 54320 to 54329 to the same number from 58320 to 58329, and change 8083 to 58083, as the made-up drill's step 1 does.
+    4. `pnpm install`.
+    5. `pnpm backup:drill check`. It must print `The drill's stack: project_id restore-drill, the API on 58321 and the database on 58322.` It stops, and says why, while the file still names the shared stack's `project_id` or one of its two ports, while an `.env` file sets a `SUPABASE_*` variable, or while anything of an earlier drill is left. It warns if another local stack is running: then go back to step 1.
+    6. `pnpm backup:drill start`, which starts the stack as `pnpm db:start` does, on a Docker network of its own that publishes its ports on 127.0.0.1. Then `pnpm db:ports` must pass, because the stack is about to hold every account.
+    7. `pnpm backup:drill reset`, which empties the drill's database and applies the migrations.
+    8. Run step 3 of "Restoring from a backup" with the restore key, your age key and one of the main key's offline copies, with `--db postgresql://postgres:postgres@127.0.0.1:58322/postgres --api http://127.0.0.1:58321` and the drill stack's service role key (`pnpm exec supabase status` shows it) as `SUPABASE_SECRET_KEY`, first with `--at <a snapshot from the hours before you deleted the note> --check`: it must print `Deletions taken from snapshot <the newest stamp>.` and at least 1 item left out as deleted after the snapshot, and load nothing (USE-178). Before it reads a key, the tool refuses with `local_target_refused` a target on this computer that isn't this checkout's own stack, and the shared stack's ports on any host. Then run it without `--at` and `--check`: it must print `Main-key check passed.` and `Result: complete.`, with the snapshot's counts. Don't start the app on that stack with the live main key.
+    9. Record the date and the counts on USE-47, and alternate the main key's copy each time, so both are proven.
+    10. `pnpm backup:drill stop`, even if a step failed. It deletes the drill's stack with its data, and its Docker network, then shows that nothing is left: it must end with `Nothing of the drill's stack is left`.
+    11. Start the stacks you stopped in step 1 again, each from its own checkout with `pnpm db:start`.
 
-<!-- Health check 43 is kept for work in progress elsewhere; this one is 44 so that the references to it hold. -->
+    If the drill stops partway, run `pnpm backup:drill stop` before anything else.
+
+43. **Small copies of pictures are in place** (USE-115, threats 250 to 252). In the SQL Editor:
+    ```sql
+    select count(*) filter (where kind = 'image') as images,
+           count(*) filter (where small_file_path is not null) as small_copies,
+           count(*) filter (where small_file_path is not null and not exists (
+             select 1 from storage.objects o where o.bucket_id = 'items' and o.name = i.small_file_path)) as missing
+      from public.items i;
+    ```
+    `missing` is `0`, and `small_copies` is at most `images`. It shows counts only, no account or item. Then, on your phone: save a picture with the add button and reload home: its row shows the picture. Open an older picture's page, go back and reload: its row shows it too. In Chrome on your computer, open home with DevTools (Network, "Img", "Disable cache") and reload: every picture's request ends in `?size=small`, none is over 61 kB, and 30 come to less than 2 MB. Settings' "Image allowance" figure grows by about the size of what loaded, not 256 KB a picture. Anything else: tell the team.
 
 44. **The invitation to the Play test (USE-174).** After setting both links and redeploying. You need two accounts that haven't closed it, each with at least one item; `pnpm owner:create` makes a second. It can't be the review account while the review code is set (USE-110): the invitation never shows there.
     - On an Android phone, in a Chrome tab, signed in as the first: home shows the invitation under the search box, with the group link first and the Play link second. Typing in search hides it; clearing the box brings it back.
@@ -1847,7 +2096,326 @@ Do these after the first deployment and after any change to the settings. Use on
 
 Newest first.
 
-**Catching up an older copy.** If your copy is several versions behind, apply the notes oldest first, from the bottom of this section up. Some notes say to deploy first and others to push first, and a push from `main` lists every migration your project lacks at once, so read each note before you push.
+**Catching up an older copy.** If your copy is several versions behind, apply the notes oldest first, from the bottom of this section up. A push from `main` lists every migration your project lacks at once, and deploying `main` brings the newest version, which needs all of them. So read each note before you push, and do what it asks before its push. Then push, then deploy `main` straight after, whatever order a note gives for its own version: a note's order is for a copy one version behind. Then run each note's checks.
+
+### USE-245: removing a sign-up nobody claimed no longer deadlocks with a Google sign-in coming back for it
+
+The migration is `20261223110000_sign_up_sweep_identities.sql`. It replaces one function, `public.remove_unclaimed_sign_up`, the scheduled run's removal of a sign-up nobody claimed, with the same argument, answer, rights and grant as before: after the sign-up's row, it now takes the sign-up's identities without waiting, and keeps the sign-up until the next run if one is in use. It adds no table, column, trigger or grant, and nothing in the app changes, so both orders work. **Merge first, then push from `main`.** Until the push, a Google sign-in that comes back for a sign-up at the moment the scheduled run removes it can still meet the removal in a deadlock, as before.
+
+1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
+2. **Check the removal may lock the identities,** in the SQL Editor, before the push:
+   ```sql
+   select has_table_privilege('postgres', 'auth.identities', 'SELECT') as can_read, has_table_privilege('postgres', 'auth.identities', 'UPDATE') as can_lock;
+   ```
+   gives `true` and `true`. If either is `false`, don't push: every removal of a sign-up nobody claimed would fail after it. Tell the team.
+3. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. Run the first line, then the second:
+   ```sh
+   git fetch origin && git switch main && git pull --ff-only && pnpm install
+   pnpm exec supabase db push --remote
+   ```
+   It asks for the database password and lists the migrations to apply: `20261223110000_sign_up_sweep_identities.sql`, with the USE-243 note's `20261223100000_delete_account_identities_first.sql` before it if that note below isn't done yet. Both can go in this one push. Then answer yes, and if that one was in the list, do step 4 of that note too.
+   - If it lists any other migration, answer no. If that one belongs to another change that has merged and whose note you haven't done yet, do that note first, then start this one again; otherwise tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
+   - If it stops with anything else, tell the team.
+4. **Check it took,** in the SQL Editor:
+   ```sql
+   select prosrc like '%USE-245%' as skips_held_identities, prosecdef as owners_rights from pg_proc where oid = 'public.remove_unclaimed_sign_up(uuid)'::regprocedure;
+   ```
+   gives `true` twice. Tell the team it is applied.
+
+- **What changes now.** Nothing anyone sees. A sign-up nobody claimed that a Google sign-in coming back is using, with "Continue with Google" turned on, when the scheduled run comes to remove it, is kept until the next run, which decides again by the same rules. The removal no longer meets that sign-in in a deadlock.
+- **Rolling the app back** in Vercel after the push: keep the migration. The older app calls nothing it changed.
+
+### USE-243: a Google sign-in coming back at the moment its account is deleted no longer deadlocks
+
+The migration is `20261223100000_delete_account_identities_first.sql`. It replaces one function, `private.delete_account_now`, the one account deletion behind Settings and `private.delete_account`, with the same argument, answer and rights as before, and no grant: it now locks the account's sign-in identities just before it deletes the account. It adds no table, column, trigger or grant, and nothing in the app changes, so both orders work. **Merge first, then push from `main`.** Until the push, a Google sign-in that comes back at the moment its account is deleted, or the confirmation of a new address at that moment, can still meet the deletion in a deadlock, as before.
+
+1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
+2. **Check the deletion may lock the identities,** in the SQL Editor, before the push:
+   ```sql
+   select has_table_privilege('postgres', 'auth.identities', 'SELECT') as can_read, has_table_privilege('postgres', 'auth.identities', 'UPDATE') as can_lock;
+   ```
+   gives `true` and `true`. If either is `false`, don't push: every account deletion would fail after it. Tell the team.
+3. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. Run the first line, then the second:
+   ```sh
+   git fetch origin && git switch main && git pull --ff-only && pnpm install
+   pnpm exec supabase db push --remote
+   ```
+   It asks for the database password and lists the migrations to apply: `20261223100000_delete_account_identities_first.sql`, with the USE-236 note's `20261223080000_removal_takes_account_first.sql` before it if that note below isn't done yet. Both can go in this one push. Then answer yes, and if that one was in the list, do step 3 of that note too. If the USE-245 note above isn't done yet, its `20261223110000_sign_up_sweep_identities.sql` is listed after this one: answer no, and do that note from its step 2 instead. Its push takes this one too.
+   - If it lists any other migration, answer no. If that one belongs to another change that has merged and whose note you haven't done yet, do that note first, then start this one again; otherwise tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
+   - If it stops with anything else, tell the team.
+4. **Check it took,** in the SQL Editor:
+   ```sql
+   select prosrc like '%USE-243%' as identities_first, prosrc like '%USE-181%' as rows_first, prosrc like '%USE-237%' as log_cleared_last, prosecdef as owners_rights from pg_proc where oid = 'private.delete_account_now(uuid)'::regprocedure;
+   ```
+   gives `true` four times. Tell the team it is applied.
+
+- **What changes now.** Nothing anyone sees. A Google sign-in that comes back at the moment its account is deleted, with "Continue with Google" turned on, either finishes first, and the deletion then removes what it wrote, or waits a moment and then fails. Deleting an account in the app or with `private.delete_account` no longer meets it in a deadlock, nor the confirmation of a new address. A deletion in the Supabase dashboard, which takes the account first, still can, and Postgres then stops one side, as before (threat 92).
+- **Rolling the app back** in Vercel after the push: keep the migration. The older app calls nothing it changed.
+
+### USE-236: removing an authenticator app at the moment its account is deleted no longer deadlocks
+
+The migration is `20261223080000_removal_takes_account_first.sql`. It adds one trigger, `removal_takes_account_first`, and its function on the sign-in service's `auth.mfa_factors`: just before a confirmed authenticator app is removed, the trigger takes the account's row first, without waiting. It adds no table, column or policy, and changes no function the app calls, so both orders work, as USE-110's note says. **Merge first, then push from `main`.** Until the push, removing an authenticator app at the moment its account is deleted can still meet the deletion in a deadlock, as before.
+
+1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
+2. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. Run the first line, then the second:
+   ```sh
+   git fetch origin && git switch main && git pull --ff-only && pnpm install
+   pnpm exec supabase db push --remote
+   ```
+   It asks for the database password and lists the migrations to apply: `20261223080000_removal_takes_account_first.sql`, with the USE-265 note's `20261223060000_stopped_account_checks.sql` before it if that note below isn't done yet. Both can go in this one push. Then answer yes, and if that one was in the list, do step 3 of that note too. If the USE-243 note above isn't done yet, its `20261223100000_delete_account_identities_first.sql` is listed after this one: answer no, and do that note from its step 2 instead. Its push takes this one too.
+   - If it lists any other migration, answer no. If that one belongs to another change that has merged and whose note you haven't done yet, do that note first, then start this one again; otherwise tell the team.
+   - If the hosted project refuses the trigger, tell the team. Don't work round it.
+   - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
+   - If it stops with anything else, tell the team.
+3. **Check it took,** in the SQL Editor:
+   ```sql
+   select count(*) from pg_trigger where tgrelid = 'auth.mfa_factors'::regclass and tgname = 'removal_takes_account_first' and tgenabled = 'O';
+   ```
+   gives `1`. Tell the team it is applied.
+
+- **What changes now.** Nothing anyone sees. Turning off the authenticator app at the moment its account is deleted fails at once, or waits a moment. Deleting an account no longer meets the removal of its authenticator app in a deadlock, whoever deletes or removes, the Supabase dashboard and the SQL Editor included. If step 2 of "If you lose your authenticator app" fails with a lock error, the account is being deleted at that moment: that section says what to do.
+- **Rolling the app back** in Vercel after the push: keep the migration. The older app calls nothing it changed.
+
+### USE-265: a stopped account is refused at every request and every capture
+
+The migration is `20261223060000_stopped_account_checks.sql`. It adds two functions, and has the request guard, the app's session check, the capture-token checks and the review sign-in ask them. It also changes `restart_account`, so a restart starts the account afresh. It adds no table, column or setting, and changes no data. **Merge first, then push from `main`.** Pushing first does no harm, but until the new app is deployed a stopped account sees an error instead of the stopped words.
+
+1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
+2. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. Run the first line, then the second:
+   ```sh
+   git fetch origin && git switch main && git pull --ff-only && pnpm install
+   pnpm exec supabase db push --remote
+   ```
+   It asks for the database password and lists the migrations to apply: `20261223060000_stopped_account_checks.sql`, with the USE-228 note's `20261223050000_confirm_takes_account_first.sql` before it if that note below isn't done yet. Both can go in this one push. Then answer yes, and if that one was in the list, do step 3 of that note too.
+   - If it lists any other migration, answer no. If that one belongs to another change that has merged and whose note you haven't done yet, do that note first, then start this one again; otherwise tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
+   - If it stops with anything else, tell the team.
+3. **Check it took,** in the SQL Editor. Both should be `true`:
+   ```sql
+   select to_regprocedure('guard.session_status()') is not null as status_added,
+          v.prosrc like '%account_stopped%' as tokens_checked
+     from pg_proc v where v.oid = 'public.verify_capture_token(text,integer,integer)'::regprocedure;
+   ```
+   Then run health check 21, and tell the team it is applied.
+
+**What changes now.** Nothing for an account that isn't stopped. A stopped account is refused at every request and every capture, and its browser shows the stopped words at its next click. A restart ends every session and revokes every capture token the account has, and lifts the stop, so the account starts afresh.
+
+### USE-228: deleting an account and confirming an authenticator app at the same moment no longer deadlock
+
+The migration is `20261223050000_confirm_takes_account_first.sql`. It adds one trigger, `confirm_takes_account_first`, and its function on the sign-in service's `auth.mfa_challenges`: when the service confirms an authenticator app's code, the trigger takes the account's row first, without waiting. It adds no table, column or policy, and changes no function the app calls, so both orders work, as USE-110's note says. **Merge first, then push from `main`.** Until the push, confirming an app code at the moment the account is deleted can still meet the deletion in a deadlock, as before.
+
+1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
+2. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. Run the first line, then the second:
+   ```sh
+   git fetch origin && git switch main && git pull --ff-only && pnpm install
+   pnpm exec supabase db push --remote
+   ```
+   It asks for the database password and lists the migrations to apply: `20261223050000_confirm_takes_account_first.sql`, with the USE-217 note's `20261223040000_one_file_per_upload_id.sql` before it if that note below isn't done yet. Both can go in this one push. Then answer yes, and if that one was in the list, do step 3 of that note too.
+   - If it lists any other migration, answer no. If that one belongs to another change that has merged and whose note you haven't done yet, do that note first, then start this one again; otherwise tell the team.
+   - If the hosted project refuses the trigger, tell the team. Don't work round it.
+   - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
+   - If it stops with anything else, tell the team.
+3. **Check it took,** in the SQL Editor:
+   ```sql
+   select count(*) from pg_trigger where tgrelid = 'auth.mfa_challenges'::regclass and tgname = 'confirm_takes_account_first' and tgenabled = 'O';
+   ```
+   gives `1`. Tell the team it is applied.
+
+- **What changes now.** Nothing anyone sees. An app code that is checked at the moment its account is deleted is refused at once, and trying again works. Deleting an account no longer meets the confirmation of its authenticator app in a deadlock, whoever deletes, the Supabase dashboard included. Removing an authenticator app at the moment its account is deleted still can, and Postgres then stops one side, as before (threat 92).
+- **Rolling the app back** in Vercel after the push: keep the migration. The older app calls nothing it changed.
+
+### USE-217: one upload id holds one file, whatever image type is sent
+
+The migration is `20261223040000_one_file_per_upload_id.sql`. It replaces `private.file_limit_check()`, the function behind the trigger that holds each account to its 25 MB, with the same name, arguments and grants. It now also refuses a new file at one of an item id's three names, `<user id>/<item id>.jpg`, `.png` or `.webp`, while another of them is stored, and storage answers that 409, as it answers a second upload of the same name. It leaves a write into a folder that isn't the writer's own, by a signed-in person or a caller who isn't signed in, to the folder's policy, which refuses it. It adds no table, column, policy or trigger, and changes no data: an id that already has two files keeps them until the sweep removes the one no item names. **Merge first, then push from `main`.** Until the push, the app's look already turns away an upload of an id that has a file of another type, but uploads of one id as different types at the same moment can still store two files, as before.
+
+**Push it after USE-178's and USE-115's migrations.** Do the notes "USE-178: a restore keeps what was deleted before the last backup run" (`20261222170000_backup_due_after_deletion.sql`) and "USE-115: the home list shows small copies of pictures" (`20261223000000_small_images.sql`) first, and this one after both. This migration sorts after theirs, so pushed before them it would leave USE-115's older migration refused.
+
+1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
+2. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. Run the first line, then the second:
+   ```sh
+   git fetch origin && git switch main && git pull --ff-only && pnpm install
+   pnpm exec supabase db push --remote
+   ```
+   It asks for the database password and lists the migrations to apply: `20261223040000_one_file_per_upload_id.sql`. Then answer yes.
+   - If it lists any other migration, answer no. If that one belongs to another change that has merged and whose note you haven't done yet, do that note first, then start this one again; otherwise tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
+   - If it stops with anything else, tell the team.
+3. **Check it took,** in the SQL Editor:
+   ```sql
+   select prosrc like '%USE-217%' from pg_proc where oid = 'private.file_limit_check()'::regprocedure;
+   ```
+   gives `true`. Tell the team it is applied.
+
+- **What changes now.** Nothing anyone sees: the app's own ways of saving an image send each id as one type, and a retry as the same type.
+- **Rolling the app back** in Vercel after the push: keep the migration. The app before it answers storage's 409 for a second name of an id as `upload_exists`, as it answers a second upload of the same name.
+
+### USE-115: the home list shows small copies of pictures
+
+**The owner applied `20261223000000_small_images.sql` to the hosted project on 23 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. It goes after USE-178's `20261222170000_backup_due_after_deletion.sql`, and the new app needs it: **push it before you deploy this version.**
+
+**Why the app before it keeps working on the new database.** The migration adds a column to `items` and three to a `private` table the app never reads, adds four functions, and changes nine the app before it uses, each with the same name, arguments, answers and grants:
+
+- `delete_item`: it also waits while an item's small copy is stored. The app before it stores none.
+- `list_orphan_files` and `orphan_file_owners`, the sweep's: a small copy an item records is in use. There are none until the new app makes them.
+- `search_sealed_items`: one more result column, `small_file_path`, which the app before it leaves out. A search during the switch may fail once.
+- `check_capacity` (as USE-203 left it), `count_backup_read`, `private.data_budget_used` and `private.capacity_keep_departed`, behind the estimate, the backup's wait and the allowance: they add the small copies' bytes, which are 0 until the new app sends any.
+- `private.count_image_sent`, behind `take_image_units` and `take_image_request`: the day's ceiling on what an account's pictures count is now in bytes, shared with small copies. With none sent it counts exactly as before.
+
+The two triggers it recreates, and the storage rule that now also takes a small copy's name, behave the same for everything the app before it does. The new app reads `small_file_path` and calls the new functions, so it does not work against the old database: never deploy it first.
+
+1. **Apply it** from `main`, from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
+   ```sh
+   git fetch origin && git switch --detach origin/main && pnpm install && pnpm exec supabase db push --remote
+   git switch main && git pull && pnpm install
+   ```
+   `pnpm exec supabase db push --remote` asks for the database password and lists the migrations your project lacks, `20261223000000_small_images.sql` among them. If it lists any other, answer no, do what that migration's own note in this section asks before it is applied, then run both lines again and answer yes.
+
+   If it stops with `Remote migration versions not found in local migrations directory`, your checkout lacks a migration your project has, such as one pushed from a branch. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on your project as reverted. Get a checkout that holds that migration first.
+2. **Check it took,** in the SQL Editor:
+   ```sql
+   select proname from pg_proc where proname in ('attach_small_image', 'capacity_served', 'image_sent_room', 'take_small_image_file') order by proname;
+   ```
+   gives the four names. Then deploy this version.
+3. **After the deploy, run health check 43.**
+
+- **What changes now.** A picture saved with the add button, by share or by screenshot import shows a small copy in the home list and search. One saved with a capture token, or before this version, shows the placeholder until its page is opened once, and its small copy from then on. A small copy counts its real size in Settings' "Image allowance".
+- **If you roll the app back** to a version before this one and keep the migration, deleting a picture that has a small copy fails ("Couldn't delete this item"). The older app removes the full-size file first, so the item stays without its picture. Deploy this version again and delete it once more. Everything else works on the older app.
+
+### USE-178: a restore keeps what was deleted before the last backup run
+
+The migration is `20261222170000_backup_due_after_deletion.sql`. It replaces `backup.accounts()`, the list of accounts the backup run reads, with the same grant, and adds one column to what it answers: when one of each account's items was last deleted. It adds no table, column, policy or table grant. The run reads the list either way, so both orders work. **Merge first, then push from `main`.** Until the push, backup runs work as before. From the first run after it, an account is also copied at the next run after one of its items is deleted, so a deletion reaches the backup within 6 hours, not a day. The restore tool's change works from the merge: it doesn't read the list.
+
+1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
+2. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. Run the first line, then the second:
+   ```sh
+   git fetch origin && git switch main && git pull --ff-only && pnpm install
+   pnpm exec supabase db push --remote
+   ```
+   It asks for the database password and lists the migrations to apply: `20261222170000_backup_due_after_deletion.sql`, with the USE-181 and USE-195 note's `20261222150000_deletion_rows_first.sql` before it if that note below isn't done yet. Both can go in this one push. Then answer yes, and if that one was in the list, do step 3 of that note too.
+   - If it lists any other migration, answer no. If that one belongs to another change that has merged and whose note you haven't done yet, do that note first, then start this one again; otherwise tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
+   - If it stops with anything else, tell the team.
+3. **Check it took,** in the SQL Editor:
+   ```sql
+   select 'deleted_at' = any (proargnames) as applied from pg_proc where oid = 'backup.accounts()'::regprocedure;
+   ```
+   gives `true`. Tell the team it is applied.
+
+- **What changes now.** Nothing anyone sees. A restore of an older snapshot leaves out every account and item the newest snapshot no longer holds ("Restoring from a backup"). An account is copied up to 4 times a day instead of once when its items are deleted between runs, still within the free plans.
+
+### USE-181 and USE-195: deleting an account no longer meets a token capture, a first setting change or stopping the account in a deadlock
+
+The migration is `20261222150000_deletion_rows_first.sql`. It replaces two functions, each with the same arguments, answers and rights as before, and no grant: `private.delete_account_now`, the one account deletion behind Settings and `private.delete_account`, which now makes the account's missing request-count rows and settings row before it locks them, and `private.stop_account`, which now locks the account's tokens and settings row before it bans the account. It adds no table, column or grant, and nothing in the app changes, so both orders work. **Merge first, then push from `main`.** Until the push, an account's first capture with a token or its first setting change, made while the account is being deleted, or stopping the account while it is being deleted, can still meet the deletion in a deadlock, as before.
+
+1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
+2. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. Run the first line, then the second:
+   ```sh
+   git fetch origin && git switch main && git pull --ff-only && pnpm install
+   pnpm exec supabase db push --remote
+   ```
+   It asks for the database password and lists the migrations to apply: `20261222150000_deletion_rows_first.sql`, with USE-237's `20261222140000_delete_account_forgets_last.sql` before it if USE-237's note below isn't done yet. Both can go in this one push. Then answer yes, and if USE-237's was in the list, do step 3 of its note too.
+   - If it lists any other migration, answer no. If that one belongs to another change that has merged and whose note you haven't done yet, do that note first, then start this one again; otherwise tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
+   - If it stops with anything else, tell the team.
+3. **Check it took,** in the SQL Editor:
+   ```sql
+   select d.prosrc like '%USE-181%' as rows_first, d.prosrc like '%USE-237%' as log_cleared_last, s.prosrc like '%USE-195%' as stop_in_order from pg_proc d, pg_proc s where d.oid = 'private.delete_account_now(uuid)'::regprocedure and s.oid = 'private.stop_account(text)'::regprocedure;
+   ```
+   gives `true`, `true` and `true`. Tell the team it is applied.
+
+- **What changes now.** Nothing anyone sees. An account's first capture with a token or its first setting change, made on another device while the account is being deleted, and stopping an account while it is being deleted, no longer meet the deletion in a deadlock. A deletion in the Supabase dashboard, which takes the account first, can still meet any of them in a deadlock, and Postgres then stops one side, as before (threat 92).
+
+### USE-237: an account's deletion clears the sign-in log after the account, not before
+
+The migration is `20261222140000_delete_account_forgets_last.sql`. It replaces `private.delete_account_now`, the one account deletion behind Settings and `private.delete_account`, with the same argument, answer and owner's rights, and no grant, and moves one step: it clears the account's entries in the sign-in log and its Google sign-ins in progress right after it deletes the account, instead of before. It also adds one trigger on the sign-in service's refresh tokens, `refresh_takes_account_first`, with its function, which only the sign-in service may run: a session's renewal then takes its account's row first, without waiting, so it never meets the account's deletion in a deadlock, whoever deletes. It adds no table or column and no grant to the app's roles, and nothing in the app changes, so the app works before and after the push. **Merge first, then push from `main`.** Until the push, a sign-in or refresh on another device at the moment an account is deleted can still leave log entries holding the address, as before.
+
+1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
+2. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. Run the first line, then the second:
+   ```sh
+   git fetch origin && git switch main && git pull --ff-only && pnpm install
+   pnpm exec supabase db push --remote
+   ```
+   It asks for the database password and lists the migrations to apply: `20261222140000_delete_account_forgets_last.sql`, with USE-203's `20261221200000_sign_in_emails_bounded.sql` before it if USE-203's note below isn't done yet. Both can go in this one push. Then answer yes, and if USE-203's was in the list, do step 3 of its note too. If the USE-181 and USE-195 note above isn't done yet, its `20261222150000_deletion_rows_first.sql` is listed after this one: it can go in the same push too, and then do step 3 of that note as well.
+   - If it lists any other migration, answer no. If that one belongs to another change that has merged and whose note you haven't done yet, do that note first, then start this one again; otherwise tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
+   - If it stops at `refresh_takes_account_first` or `auth.refresh_tokens`, for example with `permission denied` or `must be owner`, nothing of this migration was applied. If the hosted project refuses the trigger, tell the team. Don't work round it.
+   - If it stops with anything else, tell the team.
+3. **Check it took,** in the SQL Editor:
+   ```sql
+   select prosrc like '%USE-237%' as log_cleared_last, prosrc like '%USE-168%' as counts_first, prosecdef as owners_rights from pg_proc where oid = 'private.delete_account_now(uuid)'::regprocedure;
+   ```
+   gives `true`, `true` and `true`, and
+   ```sql
+   select count(*) from pg_trigger where tgrelid = 'auth.refresh_tokens'::regclass and tgname = 'refresh_takes_account_first' and tgenabled = 'O';
+   ```
+   gives `1`. Tell the team it is applied.
+4. **Check that sessions still renew.** The trigger runs every time a session renews. If it failed there, every session on the live app would end within the hour. After the push:
+   1. Use the live app on your phone, signed in.
+   2. More than an hour after you last used it, open it again. It opens signed in, without asking for a code.
+   3. Then run this in the SQL Editor:
+      ```sql
+      select count(*) from auth.sessions where refreshed_at > (now() at time zone 'utc') - interval '10 minutes';
+      ```
+      It gives at least `1`: your phone's renewal.
+
+   If the app doesn't open signed in (it asks you to sign in, or shows an error), or the count is `0`, remove the trigger at once with
+   ```sql
+   drop trigger refresh_takes_account_first on auth.refresh_tokens;
+   ```
+   and then
+   ```sql
+   drop function private.refresh_takes_account_first();
+   ```
+   They put renewals back as they were before the push. Then tell the team.
+
+   You're asked to make this drop, so the backup check's "Don't drop or create anything unless you're asked to" allows it. After it, every backup run pings `/fail` with `triggers=missing:refresh_takes_account_first` until the team's fix. That is expected, and telling the team is the report the backup check asks for. Until the fix, read each backup's own result in Vercel's log, as "While the backup check is down for a trigger" says.
+
+- **What changes now.** Nothing anyone sees. A sign-in or refresh on another device at the moment an account is deleted no longer leaves log entries holding the address, and deleting an account no longer meets a Google sign-in's last step in a deadlock. A session renewed at the moment its account is deleted is refused at once, instead of meeting the deletion in a deadlock, whoever deletes. A sign-out, an authenticator app's removal or a Google sign-in sent from another device in the deletion's last milliseconds can still leave its one entry, as before (threat 233).
+
+### USE-218: the backup role can be cut off at once, and its password is set where nothing keeps it
+
+Nothing to push, and nothing changes in the app: the README and the threat model change. One thing to do if your backup role's password was set in SQL Editor, as "Setting it up", step 4 said before this: the database's statement statistics and SQL Editor's history keep that password in the clear (threat 275). Nobody gains access by it, so it isn't urgent, but do it once, away from the backup times:
+
+1. Give the role a new password with "Replacing a backup key", "The role's password", steps 1 to 5: psql's `\password`, the role's sessions ended, the check, the new `BACKUP_DATABASE_URL` and the redeploy.
+2. Clear the statement statistics, in psql or SQL Editor: `select extensions.pg_stat_statements_reset();`. It clears every statement's numbers, which the dashboard's query performance report shows, and they start again from nothing. Tuckaway itself doesn't read them. Hosted Supabase lets `postgres` run it; if it answers `permission denied`, stop and tell the team.
+3. In SQL Editor, delete the query or snippet that held the old password: the one with `alter role tuckaway_backup` and a password in it.
+4. **Check,** in psql or SQL Editor:
+   ```sql
+   select count(*) as with_literal_password
+   from extensions.pg_stat_statements
+   where query ~* '(create|alter)\s+(role|user)\s+"?tuckaway_backup'
+     and query ~* 'password\s*(e?''|\$[a-z_]*\$)'
+     and query !~* 'password\s*''scram-sha-256\$';
+   ```
+   It answers 0. It counts the statements about the role that hold a password in quotes, leaves out the hash that `\password` sends, and shows no statement's text. Anything else: tell the team.
+
+### USE-127: only `main` deploys, and branches make no previews
+
+Nothing to do if your Vercel project deploys production from `main`. From this version `vercel.json` turns off Vercel's deployments for every other branch: pushing a branch or opening a pull request makes no preview, which keeps the Hobby plan's 100 deployments a day for production. If your production branch has another name, change `main` to that name in `vercel.json` and in `tests/vercel-config.test.ts` as you bring this version in, or nothing will deploy. To keep previews, see "Turning previews back on" under "Settings on Vercel".
+
+### USE-203: old sign-in email records go at most 1,000 a run and 100 with each email, whatever plan the database picks
+
+The migration is `20261221200000_sign_in_emails_bounded.sql`. It replaces `check_capacity`, the scheduled run's capacity check, and `private.count_sign_in_email`, which counts each sign-in email, with the same arguments, answers and grants. It changes one statement in each, the one that removes the records in `private.sign_in_emails` older than 40 days. One plan the database could pick for that statement chose its rows again for every row of the table, so it removed every old record at once, past its limit, with work that grows with the square of their number. Now each statement chooses its rows once, so the limit holds whatever the plan. The same records go: those older than 40 days, the scheduled run's oldest first, skipping any row another transaction holds. It adds no table, column or grant, and nothing in the app changes, so both orders work. **Merge first, then push from `main`.** Until the push, records still go 40 days after their email, as before.
+
+1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
+2. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. Run the first line, then the second:
+   ```sh
+   git fetch origin && git switch main && git pull --ff-only && pnpm install
+   pnpm exec supabase db push --remote
+   ```
+   It asks for the database password and lists the migrations to apply: `20261221200000_sign_in_emails_bounded.sql`, with USE-237's `20261222140000_delete_account_forgets_last.sql` after it if USE-237's note above isn't done yet. Both can go in this one push. Then answer yes, and if USE-237's was in the list, do step 3 of its note too.
+   - If it lists any other migration, answer no and tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
+   - If it stops with anything else, tell the team.
+3. **Check it took,** in the SQL Editor:
+   ```sql
+   select count(*) as bounded from pg_proc where prosrc like '%USE-203%' and oid in ('public.check_capacity(integer, bigint, bigint, bigint, integer)'::regprocedure, 'private.count_sign_in_email()'::regprocedure);
+   ```
+   gives `2`. Tell the team it is applied. Health check 34 still shows the old records going.
+
+- **What changes now.** Nothing anyone sees.
 
 ### USE-221: "Lost your authenticator app?" says whom to email, once you set the contact address
 
@@ -1859,27 +2427,25 @@ No migration. **Merge with or after USE-118's "Requests about an account", then 
 
 ### USE-207: a link whose page can't be read shows as saved, and Try again shows only when it could work
 
-**Push first, from the pull request's branch, then merge** (as USE-183 was). The migration is `20261220130000_read_failure.sql`. It adds `items.read_failure`, which keeps why an item couldn't be read as one of six fixed values, and gives items that failed before it their value. It changes `fail_job` and `retry_item` without changing what they take or answer, and adds `private.read_failure`, which sorts a job's code into a value and which only the service key may call. It adds no table or policy, and no insert or update privilege on the new column.
+**The owner applied `20261220100000_backups.sql` (USE-47), `20261220120000_review_account.sql` (USE-110) and `20261220130000_read_failure.sql` to the hosted project on 21 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. The migration is `20261220130000_read_failure.sql`, and the new app needs it: **push it before you deploy this version.** It adds `items.read_failure`, which keeps why an item couldn't be read as one of six fixed values, and gives items that failed before it their value. It changes `fail_job` and `retry_item` without changing what they take or answer, and adds `private.read_failure`, which sorts a job's code into a value and which only the service key may call. It adds no table or policy, and no insert or update privilege on the new column.
 
-**Why the app on `main` keeps working on the new database.** The app on `main` doesn't read the new column. The codes its fetcher stores, `http_status` included, are sorted the same way older ones are. The new app reads the column for every item it opens, so it can't open an item on the old database: never merge first.
+**Why the app before it keeps working on the new database.** The app before it doesn't read the new column. The codes its fetcher stores, `http_status` included, are sorted the same way older ones are. The new app reads the column for every item it opens, so it can't open an item on the old database: never deploy it first.
 
-1. **Push only when the pull request says its branch is up to date with `main`,** from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
+1. **Apply it** from `main`, from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
    ```sh
-   git fetch origin && git switch --detach origin/use-207-read-failure && pnpm install && pnpm exec supabase db push --remote
-   git switch main && pnpm install
+   git fetch origin && git switch --detach origin/main && pnpm install && pnpm exec supabase db push --remote
+   git switch main && git pull && pnpm install
    ```
-   It asks for the database password and lists the migrations to apply: `20261220130000_read_failure.sql`, with USE-47's `20261220100000_backups.sql` and USE-110's `20261220120000_review_account.sql` before it if their notes below aren't done yet. All of them can go in this one push, in that order; pushed later from `main`, the older two would land before one already applied, which the push refuses. Then answer yes, and for each of those two that was in the list, do step 3 of its note too. If the push stops with a message USE-47's note names, do what that note says.
-   - If it lists any other migration, answer no. If that one belongs to another change that has merged and whose note you haven't done yet, do that note first, then start this one again; otherwise tell the team.
-   - If it stops with `Remote migration versions not found in local migrations directory`, the branch lacks a migration the hosted project has. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
-   - If it stops with anything else, tell the team.
-2. **Until this pull request merges, push nothing from `main`.** The hosted project then holds a migration that `main` lacks, so `db push` from `main` stops with the same message.
-3. **Check it took,** in the SQL Editor:
+   `pnpm exec supabase db push --remote` asks for the database password and lists the migrations your project lacks, `20261220130000_read_failure.sql` among them. If it lists any other, answer no, do what that migration's own note in this section asks before it is applied, then run both lines again and answer yes. USE-47's `20261220100000_backups.sql` or USE-110's `20261220120000_review_account.sql` in the list means that issue's note below goes first.
+
+   If it stops with `Remote migration versions not found in local migrations directory`, your checkout lacks a migration your project has, such as one pushed from a branch. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on your project as reverted. Get a checkout that holds that migration first.
+2. **Check it took,** in the SQL Editor:
    ```sql
    select private.read_failure('http_refused', 1, 5);
    ```
-   gives `refused`. Tell the team it is applied; the team merges, and Vercel deploys within a few minutes.
-4. **After the deploy, run health check 49.**
-5. **To undo it in practice,** redeploy the previous production deployment in Vercel. It works with the new database, and the column can stay where it is.
+   gives `refused`. Then deploy this version.
+3. **After the deploy, run health check 49.**
+4. **To undo it in practice,** redeploy the previous production deployment in Vercel. It works with the new database, and the column can stay where it is.
 
 - **What changes now.** An item whose reading failed shows as saved, with no red, and says why in fixed words. A link that a site refused, that doesn't exist, that leads to something that isn't a page, or whose address Tuckaway never opens no longer offers Try again, which failed the same way each time; a busy or unanswering site still does. Items that failed before the push take their reason from what was stored: one that stopped with a status number before its last try shows the site didn't give Tuckaway the page, with no Try again, and one that stopped on its last try shows the page couldn't be reached, with Try again.
 - **A short lock.** The migration checks the two new rules on `items` while it holds that table, and moves `updated_at` on the failed items it gives a value. The table is small, so this takes a moment.
@@ -1890,141 +2456,130 @@ Nothing to set. After deploying, run health check 50 on an Android phone that ha
 
 ### USE-110: Google Play's reviewers can sign in to one review account, once you set its code
 
-The migration is `20261220120000_review_account.sql`. It adds `private.review_account`, the mark of the one review account, which no visitor, signed-in person or secret key can read or write, and the functions the review sign-in uses: `public.review_sign_in`, which only the secret key can call, `public.my_review_account`, which tells a signed-in person whether their own account is the review account, and four that only the SQL Editor can run (`private.mark_review_account`, `private.unmark_review_account`, `private.end_review_sessions` and `private.review_limits`). It adds two triggers that refuse the marked account an authenticator app and capture tokens. It replaces three functions, with the same arguments and grants: `public.delete_own_account` answers `review_account` for the marked account, `public.take_request` refuses the new kind `review`, and `private.count_request_units` accepts it. With no account marked, nothing changes for anyone. The app before it never calls the new functions, and this version calls them only while `REVIEW_ACCOUNT_CODE` is set, so both orders work. **Merge first, then push from `main`.** Set the review settings only after the push, as "Google Play's review sign-in (USE-110)" says.
+**The owner applied `20261220120000_review_account.sql` to the hosted project on 21 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. It adds `private.review_account`, the mark of the one review account, which no visitor, signed-in person or secret key can read or write, and the functions the review sign-in uses: `public.review_sign_in`, which only the secret key can call, `public.my_review_account`, which tells a signed-in person whether their own account is the review account, and four that only the SQL Editor can run (`private.mark_review_account`, `private.unmark_review_account`, `private.end_review_sessions` and `private.review_limits`). It adds two triggers that refuse the marked account an authenticator app and capture tokens. It replaces three functions, with the same arguments and grants: `public.delete_own_account` answers `review_account` for the marked account, `public.take_request` refuses the new kind `review`, and `private.count_request_units` accepts it. With no account marked, nothing changes for anyone. The app before it never calls the new functions, and this version calls them only while `REVIEW_ACCOUNT_CODE` is set, so both orders work: deploy this version before or after the push. Set the review settings only after the push, as "Google Play's review sign-in (USE-110)" says.
 
-1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
-2. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. Run the first line, then the second:
+1. **Apply it** from `main`, from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
    ```sh
-   git fetch origin && git switch main && git pull --ff-only && pnpm install
-   pnpm exec supabase db push --remote
+   git fetch origin && git switch --detach origin/main && pnpm install && pnpm exec supabase db push --remote
+   git switch main && git pull && pnpm install
    ```
-   It asks for the database password and lists the migrations to apply: `20261220120000_review_account.sql`. Then answer yes.
-   - If it lists any other migration, answer no. If that one belongs to another change that has merged and whose note you haven't done yet, do that note first, then start this one again; otherwise tell the team.
-   - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
-   - If it stops with anything else, tell the team.
-3. **Check it took,** in the SQL Editor:
+   `pnpm exec supabase db push --remote` asks for the database password and lists the migrations your project lacks, `20261220120000_review_account.sql` among them. If it lists any other, answer no, do what that migration's own note in this section asks before it is applied, then run both lines again and answer yes. From `main` today it lists every later migration too, each with its own note in this section: take those notes oldest first.
+
+   If it stops with `Remote migration versions not found in local migrations directory`, your checkout lacks a migration your project has, such as one pushed from a branch. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on your project as reverted. Get a checkout that holds that migration first. If it says a migration would be inserted before the last one applied, run none of the commands it suggests either, and never add `--include-all`.
+2. **Check it took,** in the SQL Editor:
    ```sql
    select count(*) from pg_proc where pronamespace = 'public'::regnamespace and proname in ('review_sign_in', 'my_review_account');
    select count(*) from private.review_account;
    ```
-   gives `2`, then `0`. Tell the team it is applied.
+   gives `2`, then `0`.
 
 - **What changes now.** Nothing anyone sees until you set `REVIEW_ACCOUNT_CODE`.
 - **Rolling the app back** in Vercel after the push: keep the migration. The older app never calls the new functions, and the review sign-in is then off whatever the settings say.
 
 ### USE-47: daily encrypted backups to Backblaze B2
 
-The migration is `20261220100000_backups.sql`. It adds the read-only role `tuckaway_backup`, which can't log in until you give it a password; the schema `backup`, whose seven functions only that role can run; the table `private.backup_objects`, where the backup records what it stored; and three functions for it that only the service role may call. It changes no table and no function the app before it calls, so both orders work. **Merge first, then push from `main`.** Nothing is backed up until you set the backup settings: until then the new `backup` schedule, four runs a day (about 124 a month), answers `not_configured` and reads nothing.
+**The owner applied `20261220100000_backups.sql` to the hosted project on 21 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. It adds the read-only role `tuckaway_backup`, which can't log in until you give it a password; the schema `backup`, whose seven functions only that role can run; the table `private.backup_objects`, where the backup records what it stored; and three functions for it that only the service role may call. It changes no table and no function the app before it calls, so both orders work: deploy this version before or after the push. Nothing is backed up until you set the backup settings: until then the new `backup` schedule, four runs a day (about 124 a month), answers `not_configured` and reads nothing.
 
-1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
-2. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. Run the first line, then the second:
+1. **Apply it** from `main`, from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
    ```sh
-   git fetch origin && git switch main && git pull --ff-only && pnpm install
-   pnpm exec supabase db push --remote
+   git fetch origin && git switch --detach origin/main && pnpm install && pnpm exec supabase db push --remote
+   git switch main && git pull && pnpm install
    ```
-   It asks for the database password and should list exactly one migration to apply, `20261220100000_backups.sql`. Then answer yes.
-   - If it lists any other migration, answer no and tell the team.
-   - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
-   - If it stops with `tuckaway_backup is a superuser or a replication role`, a role of that name was made by hand with more power than it may have. Tell the team: it has to be dropped (`drop role tuckaway_backup;`) before the push is run again.
-   - If it stops with anything else, tell the team.
-3. **Check it took,** in the SQL Editor:
+   `pnpm exec supabase db push --remote` asks for the database password and lists the migrations your project lacks, `20261220100000_backups.sql` among them. If it lists any other, answer no, do what that migration's own note in this section asks before it is applied, then run both lines again and answer yes. From `main` today it lists every later migration too, each with its own note in this section: take those notes oldest first.
+   - If it stops with `tuckaway_backup is a superuser or a replication role`, a role of that name was made by hand with more power than it may have. It has to be dropped (`drop role tuckaway_backup;`) before you run both lines again.
+
+   If it stops with `Remote migration versions not found in local migrations directory`, your checkout lacks a migration your project has, such as one pushed from a branch. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on your project as reverted. Get a checkout that holds that migration first. If it says a migration would be inserted before the last one applied, run none of the commands it suggests either, and never add `--include-all`.
+2. **Check it took,** in the SQL Editor:
    ```sql
    select rolcanlogin, (select count(*) from pg_proc where pronamespace = 'backup'::regnamespace) as backup_functions
      from pg_roles where rolname = 'tuckaway_backup';
    ```
-   gives `false` and `7`. Tell the team it is applied.
+   gives `false` and `7`.
 
 - **What changes now.** Nothing anyone sees. Vercel's Schedules tab lists `backup`, and its runs log `"outcome":"not_configured"`.
 - **To start backups,** follow "Backups (USE-47)", steps 1 to 7. Step 6 starts them. The site's policy, terms and deletion page change to the version that says backups are running on the day health check 41 shows the first backup's success, and not before.
 
 ### USE-183: a picture is counted before storage is asked for it
 
-**Push first, from the pull request's branch, then merge** (as USE-166 was). The migration is `20261219140000_count_images_before_reading.sql`. It adds one function, `take_image_file`, which the new app's image route calls with the person's session: it counts a picture's units from storage's own record of the file before the app asks storage for it. It adds no table, column or policy, and changes no function, grant or setting.
+**The owner applied `20261219130000_import_cap.sql` (USE-189) and `20261219140000_count_images_before_reading.sql` to the hosted project on 20 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. The migration is `20261219140000_count_images_before_reading.sql`, and the new app needs it: **push it before you deploy this version.** It adds one function, `take_image_file`, which the new app's image route calls with the person's session: it counts a picture's units from storage's own record of the file before the app asks storage for it. It adds no table, column or policy, and changes no function, grant or setting.
 
-**Why the app on `main` keeps working on the new database.** The app on `main` never calls `take_image_file`, and `take_image_units` and `take_image_request`, which it does call, are unchanged. The new app calls `take_image_file` for every picture, so it does not work against the old database: never merge first.
+**Why the app before it keeps working on the new database.** The app before it never calls `take_image_file`, and `take_image_units` and `take_image_request`, which it does call, are unchanged. The new app calls `take_image_file` for every picture, so it does not work against the old database: never deploy it first.
 
-1. **Push only when the pull request says its branch is up to date with `main`,** from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
+1. **Apply it** from `main`, from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
    ```sh
-   git fetch origin && git switch --detach origin/use-183-count-images-before-reading && pnpm install && pnpm exec supabase db push --remote
-   git switch main && pnpm install
+   git fetch origin && git switch --detach origin/main && pnpm install && pnpm exec supabase db push --remote
+   git switch main && git pull && pnpm install
    ```
-   It asks for the database password and lists the migrations to apply: `20261219140000_count_images_before_reading.sql`, with USE-189's `20261219130000_import_cap.sql` before it if USE-189's note below isn't done yet. Both can go in this one push. Then answer yes, and if USE-189's was in the list, do step 3 of its note too.
-   - If it lists any other migration, answer no. If that one belongs to another change that has merged and whose note you haven't done yet, do that note first, then start this one again; otherwise tell the team.
-   - If it stops with `Remote migration versions not found in local migrations directory`, the branch lacks a migration the hosted project has. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
-   - If it stops with anything else, tell the team.
-2. **Until this pull request merges, push nothing from `main`.** The hosted project then holds a migration that `main` lacks, so `db push` from `main` stops with the same message.
-3. **Check it took,** in the SQL Editor:
+   `pnpm exec supabase db push --remote` asks for the database password and lists the migrations your project lacks, `20261219140000_count_images_before_reading.sql` among them. If it lists any other, answer no, do what that migration's own note in this section asks before it is applied, then run both lines again and answer yes. From `main` today it lists every later migration too, each with its own note in this section: take those notes oldest first. USE-189's `20261219130000_import_cap.sql` in the list means its note below goes first.
+
+   If it stops with `Remote migration versions not found in local migrations directory`, your checkout lacks a migration your project has, such as one pushed from a branch. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on your project as reverted. Get a checkout that holds that migration first.
+2. **Check it took,** in the SQL Editor:
    ```sql
    select count(*) from pg_proc where proname = 'take_image_file' and pronamespace = 'public'::regnamespace;
    ```
-   gives `1`. Tell the team it is applied; the team merges, and Vercel deploys within a few minutes.
-4. **After the deploy, run health check 47.**
-5. **To undo it in practice,** redeploy the previous production deployment in Vercel. It works with the new database, and the new function can stay where it is.
+   gives `1`. Then deploy this version.
+3. **After the deploy, run health check 47.**
+4. **To undo it in practice,** redeploy the previous production deployment in Vercel. It works with the new database, and the new function can stay where it is.
 
 - **What changes now.** Nothing anyone sees while pictures load as they should. A picture refused for the image limit or at the account's allowance is no longer read from storage at all, and a revalidation (`304`) no longer asks storage. A picture whose read fails after its count, for example while storage is down, still counts against the person's image limit and allowance, at most that one picture each time (threat 259).
 
 ### USE-189: an import leaves the day's last 10 new items for other saves
 
-The migration is `20261219130000_import_cap.sql`. It replaces `private.items_after_insert` with one more check: an imported image's save is refused once the day's new items reach four fifths of the day's limit, 40 of 50 (see "Item limits for each account"). It adds `private.import_cap`, which works the 40 out from the 50 and which no account, visitor or service key may call. It makes `public.my_limits()` again with one more column, `import_cap`, and the same grant. It adds no table, column, policy, lock or counter. **Merge first, then push from `main`.** Until the push, the new app works as before: with no `import_cap`, an import can take the whole day. Pushing first would leave the old app answering an import's refused save as a server error.
+**The owner applied `20261219130000_import_cap.sql` to the hosted project on 20 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. It replaces `private.items_after_insert` with one more check: an imported image's save is refused once the day's new items reach four fifths of the day's limit, 40 of 50 (see "Item limits for each account"). It adds `private.import_cap`, which works the 40 out from the 50 and which no account, visitor or service key may call. It makes `public.my_limits()` again with one more column, `import_cap`, and the same grant. It adds no table, column, policy, lock or counter. **Deploy this version first, then push.** Until the push, this version works as before: with no `import_cap`, an import can take the whole day. Pushed first, the app before it answers an import's refused save as a server error until the deploy.
 
-1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
-2. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. Run the first line, then the second:
+1. **Deploy this version.**
+2. **Apply it** from `main`, from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
    ```sh
-   git fetch origin && git switch main && git pull --ff-only && pnpm install
-   pnpm exec supabase db push --remote
+   git fetch origin && git switch --detach origin/main && pnpm install && pnpm exec supabase db push --remote
+   git switch main && git pull && pnpm install
    ```
-   It asks for the database password and lists the migrations to apply: `20261219130000_import_cap.sql`, with USE-174's `20261219110000_play_test_notice.sql` before it if USE-174's note below isn't done yet. Both can go in this one push. Then answer yes, and if USE-174's was in the list, do step 3 of its note too.
-   - If it lists any other migration, answer no and tell the team.
-   - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
-   - If it stops with anything else, tell the team.
-3. **Check it took:** run the two queries of health check 46 ("After deploying: health checks"). They give `40` and `50`, then `true`. Tell the team it is applied.
+   `pnpm exec supabase db push --remote` asks for the database password and lists the migrations your project lacks, `20261219130000_import_cap.sql` among them. If it lists any other, answer no, do what that migration's own note in this section asks before it is applied, then run both lines again and answer yes. From `main` today it lists every later migration too, each with its own note in this section: take those notes oldest first. USE-174's `20261219110000_play_test_notice.sql` in the list means its note below goes first.
+
+   If it stops with `Remote migration versions not found in local migrations directory`, your checkout lacks a migration your project has, such as one pushed from a branch. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on your project as reverted. Get a checkout that holds that migration first. If it says a migration would be inserted before the last one applied, run none of the commands it suggests either, and never add `--include-all`.
+3. **Check it took:** run the two queries of health check 46 ("After deploying: health checks"). They give `40` and `50`, then `true`.
 
 - **Rolling the app back** in Vercel after the push: keep the migration. Saves other than imports aren't affected. In the older app, an import stops at 40 for the day with the rest shown as not saved, and it may say it's waiting for a connection. Nothing of the rest is stored, and choosing the same images again the next day carries on. A page left open from before the deploy behaves the same way until it is reloaded.
 - An account that imported its whole day before the push gets its room from the next UTC day.
 
 ### USE-174: Android users can be invited to the Play closed test, once you set its links
 
-The migration is `20261219110000_play_test_notice.sql`. It adds one column to `user_settings`, `play_test_notice_closed`, off by default, which each signed-in person can read and set on their own row only. The app before it never names the column, and this version never reads or writes it while `PLAY_TEST_OPT_IN_URL` is blank, so both orders work. **Merge first, then push from `main`.** Set the links only after the push, as "Inviting Android users to the closed test (USE-174)" says.
+**The owner applied `20261219110000_play_test_notice.sql` to the hosted project on 19 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. It adds one column to `user_settings`, `play_test_notice_closed`, off by default, which each signed-in person can read and set on their own row only. The app before it never names the column, and this version never reads or writes it while `PLAY_TEST_OPT_IN_URL` is blank, so both orders work: deploy this version before or after the push. Set the links only after the push, as "Inviting Android users to the closed test (USE-174)" says.
 
-1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
-2. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. Run the first line, then the second:
+1. **Apply it** from `main`, from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
    ```sh
-   git fetch origin && git switch main && git pull --ff-only && pnpm install
-   pnpm exec supabase db push --remote
+   git fetch origin && git switch --detach origin/main && pnpm install && pnpm exec supabase db push --remote
+   git switch main && git pull && pnpm install
    ```
-   It asks for the database password and lists the migrations to apply: `20261219110000_play_test_notice.sql`, with USE-168's `20261219100000_delete_account_counts_first.sql` before it if USE-168's note below isn't done yet. Both can go in this one push. Then answer yes, and if USE-168's was in the list, do step 3 of its note too. If USE-189's note above isn't done yet, its `20261219130000_import_cap.sql` is listed after this one: it can go in the same push too, and then do step 3 of USE-189's note as well.
-   - If it lists any other migration, answer no and tell the team.
-   - If it stops with `Remote migration versions not found in local migrations directory`, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
-   - If it stops with anything else, tell the team.
-3. **Check it took,** in the SQL Editor:
+   `pnpm exec supabase db push --remote` asks for the database password and lists the migrations your project lacks, `20261219110000_play_test_notice.sql` among them. If it lists any other, answer no, do what that migration's own note in this section asks before it is applied, then run both lines again and answer yes. From `main` today it lists every later migration too, each with its own note in this section: take those notes oldest first. USE-168's `20261219100000_delete_account_counts_first.sql` in the list means its note below goes first.
+
+   If it stops with `Remote migration versions not found in local migrations directory`, your checkout lacks a migration your project has, such as one pushed from a branch. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on your project as reverted. Get a checkout that holds that migration first. If it says a migration would be inserted before the last one applied, run none of the commands it suggests either, and never add `--include-all`.
+2. **Check it took,** in the SQL Editor:
    ```sql
    select privilege_type from information_schema.role_column_grants where table_schema = 'public' and table_name = 'user_settings' and column_name = 'play_test_notice_closed' and grantee = 'authenticated' order by 1;
    ```
-   gives `INSERT`, `SELECT` and `UPDATE`. Tell the team it is applied.
+   gives `INSERT`, `SELECT` and `UPDATE`.
 
 - **What changes now.** Nothing anyone sees until you set `PLAY_TEST_OPT_IN_URL`.
 
-### USE-168: deleting an account no longer meets a picture request or a token capture in a deadlock
+### USE-168: deleting an account no longer meets a picture request in a deadlock
 
-The migration is `20261219100000_delete_account_counts_first.sql`. It replaces `private.delete_account_now`, the one account deletion behind Settings and `private.delete_account`, with the same argument, answer and owner's rights, and no grant, and adds one step at its start: it locks the account's request counts before anything else. It adds no table, column or grant, and nothing in the app changes, so both orders work. **Merge first, then push from `main`.** Until the push, a deletion can still meet a picture request in a deadlock, and the app tries it once more, as before.
+**The owner applied `20261219100000_delete_account_counts_first.sql` to the hosted project on 19 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. It replaces `private.delete_account_now`, the one account deletion behind Settings and `private.delete_account`, with the same argument, answer and owner's rights, and no grant, and adds one step at its start: it locks the account's request counts before anything else. It adds no table, column or grant, and nothing in the app changes, so both orders work: deploy this version before or after the push. Until the push, a deletion can still meet a picture request in a deadlock, and the app tries it once more, as before.
 
-1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
-2. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. Run the first line, then the second:
+1. **Apply it** from `main`, from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
    ```sh
-   git fetch origin && git switch main && git pull --ff-only && pnpm install
-   pnpm exec supabase db push --remote
+   git fetch origin && git switch --detach origin/main && pnpm install && pnpm exec supabase db push --remote
+   git switch main && git pull && pnpm install
    ```
-   It asks for the database password and lists the migrations to apply: `20261219100000_delete_account_counts_first.sql`, with USE-174's `20261219110000_play_test_notice.sql` after it if USE-174's note above isn't done yet. Both can go in this one push. Then answer yes, and if USE-174's was in the list, do step 3 of its note too.
-   - If it lists any other migration, answer no and tell the team.
-   - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
-   - If it stops with anything else, tell the team.
-3. **Check it took,** in the SQL Editor:
+   `pnpm exec supabase db push --remote` asks for the database password and lists the migrations your project lacks, `20261219100000_delete_account_counts_first.sql` among them. If it lists any other, answer no, do what that migration's own note in this section asks before it is applied, then run both lines again and answer yes. From `main` today it lists every later migration too, each with its own note in this section: take those notes oldest first.
+
+   If it stops with `Remote migration versions not found in local migrations directory`, your checkout lacks a migration your project has, such as one pushed from a branch. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on your project as reverted. Get a checkout that holds that migration first. If it says a migration would be inserted before the last one applied, run none of the commands it suggests either, and never add `--include-all`.
+2. **Check it took,** in the SQL Editor:
    ```sql
    select prosrc like '%USE-168%' as counts_first, prosecdef as owners_rights from pg_proc where oid = 'private.delete_account_now(uuid)'::regprocedure;
    ```
-   gives `true` and `true`. Tell the team it is applied.
+   gives `true` and `true`.
 
-- **What changes now.** Nothing anyone sees. Deleting an account while the same account's pictures load on another device no longer fails now and then. An account's very first capture with a token, made while the account is being deleted, can still meet the deletion in a deadlock, as before (threat 92).
+- **What changes now.** Nothing anyone sees. Deleting an account while the same account's pictures load on another device no longer fails now and then. An account's very first capture with a token, made while the account is being deleted, can still meet the deletion in a deadlock, as before (threat 92). The note for USE-181 and USE-195, above, ends that.
 
 ### USE-123: the sign-in service's limit on session refreshes is set and checked
 
@@ -2042,44 +2597,42 @@ Under "Read back" it shows `rate_limit_token_refresh: 150`, and at the end "Ever
 
 ### USE-142: the main key can be replaced without encrypting anything again
 
-The migration is `20261218120000_rewrap_account_keys.sql`. It adds three functions that only the service role may call, which the scheduled run uses while a next main key is set: one lists the accounts whose key is still under the old main key (ids only), one reads one account's key row, and one replaces that row only while it still holds exactly what was read. It adds no table, column or grant on a table, and changes no function the app before it calls, so both orders work. **Merge first, then push from `main`.** Nothing changes until you set `CONTENT_KEY_NEXT`, and you set nothing for this version: replace the key only when you need to, with "Replacing the main key".
+**The owner applied `20261218120000_rewrap_account_keys.sql` to the hosted project on 18 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. It adds three functions that only the service role may call, which the scheduled run uses while a next main key is set: one lists the accounts whose key is still under the old main key (ids only), one reads one account's key row, and one replaces that row only while it still holds exactly what was read. It adds no table, column or grant on a table, and changes no function the app before it calls, so both orders work: deploy this version before or after the push. Nothing changes until you set `CONTENT_KEY_NEXT`, and you set nothing for this version: replace the key only when you need to, with "Replacing the main key".
 
-1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
-2. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. Run the first line, then the second:
+1. **Apply it** from `main`, from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
    ```sh
-   git fetch origin && git switch main && git pull --ff-only && pnpm install
-   pnpm exec supabase db push --remote
+   git fetch origin && git switch --detach origin/main && pnpm install && pnpm exec supabase db push --remote
+   git switch main && git pull && pnpm install
    ```
-   It asks for the database password and should list exactly one migration to apply, `20261218120000_rewrap_account_keys.sql`. Then answer yes.
-   - If it lists any other migration, answer no and tell the team.
-   - If it stops with `Remote migration versions not found in local migrations directory`, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
-   - If it stops with anything else, tell the team.
-3. **Check it took,** in the SQL Editor:
+   `pnpm exec supabase db push --remote` asks for the database password and lists the migrations your project lacks, `20261218120000_rewrap_account_keys.sql` among them. If it lists any other, answer no, do what that migration's own note in this section asks before it is applied, then run both lines again and answer yes. From `main` today it lists every later migration too, each with its own note in this section: take those notes oldest first.
+
+   If it stops with `Remote migration versions not found in local migrations directory`, your checkout lacks a migration your project has, such as one pushed from a branch. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on your project as reverted. Get a checkout that holds that migration first. If it says a migration would be inserted before the last one applied, run none of the commands it suggests either, and never add `--include-all`.
+2. **Check it took,** in the SQL Editor:
    ```sql
    select proname from pg_proc where proname in ('account_keys_to_rewrap', 'account_key_for_rewrap', 'rewrap_account_key') order by proname;
    ```
-   gives the three names. Then run health check 36: one row, `k1`. Tell the team it is applied.
+   gives the three names. Then run health check 36: one row, `k1`.
 
 - **What changes now.** Nothing anyone sees, and the scheduled run's log is as before: the run moves keys, and writes its `rewrap` line, only while `CONTENT_KEY_NEXT` is set.
 - **Before you ever replace the key,** read "Replacing the main key", in particular what it does not fix after a leak of both the key and the database.
 
 ### USE-173: signing in moves on at once, and the picture cache is emptied in the background
 
-No migration and nothing to set. **Merge**, and Vercel deploys it within a few minutes. Then run health check 35 ("After deploying: health checks"). A browser that showed pictures before the deploy has no marker yet, so its first sign-out after the deploy does not empty its cache; pictures it cached expire within a day as before, and every sign-out after it has shown a picture again does empty it.
+No migration and nothing to set. Deploy this version, then run health check 35 ("After deploying: health checks"). A browser that showed pictures before the deploy has no marker yet, so its first sign-out after the deploy does not empty its cache; pictures it cached expire within a day as before, and every sign-out after it has shown a picture again does empty it.
 
 ### USE-169: the app links to the privacy policy and the terms
 
-No migration. **Merge first, then set the three settings and redeploy.** Until the settings are set, the app shows no link, as before.
+**The owner had `PRIVACY_URL`, `TERMS_URL` and `TERMS_VERSION` set for the hosted app on 18 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. No migration. **Deploy this version first, then set the three settings and redeploy.** Until the settings are set, the app shows no link, as before.
 
-1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
-2. **Set `PRIVACY_URL`, `TERMS_URL` and `TERMS_VERSION`** on Vercel project `tuckaway`, Production, and redeploy, as "The privacy policy and terms links (USE-169)" says: `https://usetuckaway.com/privacy`, `https://usetuckaway.com/terms`, and the later of the two pages' "Last changed" dates.
+1. **Deploy this version.**
+2. **Set `PRIVACY_URL`, `TERMS_URL` and `TERMS_VERSION`** on Vercel, Production, and redeploy, as "The privacy policy and terms links (USE-169)" says: the addresses of your privacy policy and terms, and the later of the two pages' "Last changed" dates.
 3. **Check it took:** the sign-in page shows "Privacy policy" and "Terms of use" under the padlock line, and Settings shows them after "Delete account".
 
 From then on, move `TERMS_VERSION` whenever either page's "Last changed" date changes, and redeploy.
 
 ### USE-170 and USE-165: the code in the email copies as the code, and the email warns not to give it to anyone
 
-No migration, and nothing to deploy for it to work: the change is in the two code emails, which the hosted project holds. **After the merge, run `pnpm hosted:auth <project ref>` from `main`** (see "On a hosted Supabase project" above). Until you do, the hosted emails stay as before: Gmail on the web shows the code as a phone link, and the warning is missing.
+**The owner ran `pnpm hosted:auth` for the hosted project on 18 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. No migration, and nothing to deploy for it to work: the change is in the two code emails, which your Supabase project holds. **Run `pnpm hosted:auth <project ref>` from `main`** (see "On a hosted Supabase project" above). Until you do, your project's emails stay as before: Gmail on the web shows the code as a phone link, and the warning is missing.
 
 1. In the repository's folder on your computer:
    ```sh
@@ -2094,19 +2647,17 @@ No migration, and nothing to deploy for it to work: the change is in the two cod
 
 ### USE-99: sign-in email records go 40 days after the email, on every scheduled run
 
-The migration is `20261218100000_sign_in_emails_sweep.sql`. It replaces `check_capacity`, the scheduled run's capacity check, with the same arguments, answer and grant, and adds one step at its start: it removes the records in `private.sign_in_emails` older than 40 days, at most 1,000 a run, skipping any row another transaction holds. It adds no table, column or grant, and nothing in the app changes, so both orders work. **Merge first, then push from `main`.** Until the push, old records go only when another sign-in email is sent, as before.
+**The owner applied `20261218100000_sign_in_emails_sweep.sql` to the hosted project on 18 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. It replaces `check_capacity`, the scheduled run's capacity check, with the same arguments, answer and grant, and adds one step at its start: it removes the records in `private.sign_in_emails` older than 40 days, at most 1,000 a run, skipping any row another transaction holds. It adds no table, column or grant, and nothing in the app changes, so both orders work: deploy this version before or after the push. Until the push, old records go only when another sign-in email is sent, as before.
 
-1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
-2. **Push, from `main`,** in the repository's folder on your computer. Run the first line, then the second:
+1. **Apply it** from `main`, from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
    ```sh
-   git fetch origin && git switch main && git pull --ff-only && pnpm install
-   pnpm exec supabase db push --remote
+   git fetch origin && git switch --detach origin/main && pnpm install && pnpm exec supabase db push --remote
+   git switch main && git pull && pnpm install
    ```
-   It asks for the database password and should list exactly one migration to apply, `20261218100000_sign_in_emails_sweep.sql`. Then answer yes.
-   - If it lists any other migration, answer no and tell the team.
-   - If it stops with `Remote migration versions not found in local migrations directory`, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
-   - If it stops with anything else, tell the team.
-3. **Check it took,** in the SQL Editor:
+   `pnpm exec supabase db push --remote` asks for the database password and lists the migrations your project lacks, `20261218100000_sign_in_emails_sweep.sql` among them. If it lists any other, answer no, do what that migration's own note in this section asks before it is applied, then run both lines again and answer yes. From `main` today it lists every later migration too, each with its own note in this section: take those notes oldest first.
+
+   If it stops with `Remote migration versions not found in local migrations directory`, your checkout lacks a migration your project has, such as one pushed from a branch. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on your project as reverted. Get a checkout that holds that migration first. If it says a migration would be inserted before the last one applied, run none of the commands it suggests either, and never add `--include-all`.
+2. **Check it took,** in the SQL Editor:
    ```sql
    select prosrc like '%USE-99%' as sweeps from pg_proc where oid = 'public.check_capacity(integer, bigint, bigint, bigint, integer)'::regprocedure;
    ```
@@ -2114,7 +2665,7 @@ The migration is `20261218100000_sign_in_emails_sweep.sql`. It replaces `check_c
    ```sql
    select count(*) from private.sign_in_emails where sent_at < now() - interval '40 days';
    ```
-   Tell the team it is applied. From then on, health check 34 is how you see that the removal keeps working.
+   From then on, health check 34 is how you see that the removal keeps working.
 
 - **What changes now.** Nothing anyone sees. The capacity check's log line and its ping are as before.
 
@@ -2136,7 +2687,7 @@ The migration is `20261218100000_sign_in_emails_sweep.sql`. It replaces `check_c
    git fetch origin && git switch --detach origin/main && pnpm install && pnpm exec supabase db push --remote
    git switch main && git pull && pnpm install
    ```
-   `pnpm exec supabase db push --remote` asks for the database password and lists the migrations your project lacks, `20261217110000_data_budget.sql` among them. If it lists any other than USE-99's `20261218100000_sign_in_emails_sweep.sql`, answer no, do what that migration's own note in this section asks before it is applied, then run both lines again and answer yes. From `main` today it also lists USE-99's `20261218100000_sign_in_emails_sweep.sql`, which can go in the same push. USE-133's migration in the list means its note goes first, and it says deploy, then push. Deploying `main` brings this version too, which shows no pictures until this migration is applied, so push straight after that deploy, with USE-133's and this one in the same push.
+   `pnpm exec supabase db push --remote` asks for the database password and lists the migrations your project lacks, `20261217110000_data_budget.sql` among them. If it lists any other than USE-99's `20261218100000_sign_in_emails_sweep.sql`, answer no, do what that migration's own note in this section asks before it is applied, then run both lines again and answer yes. From `main` today it also lists USE-99's `20261218100000_sign_in_emails_sweep.sql`, which can go in the same push. USE-133's migration in the list means its note goes first: push the two in the same push, then deploy `main` straight after, as "Catching up an older copy" says. Until the deploy, the app before USE-133 shows no pictures.
 
    If it stops with `Remote migration versions not found in local migrations directory`, your checkout lacks a migration your project has, such as one pushed from a branch. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on your project as reverted. Get a checkout that holds that migration first.
 2. **Check it took,** in the SQL Editor: `select account_budget_mb from private.capacity;` gives `300`. Then deploy this version.
@@ -2145,7 +2696,7 @@ The migration is `20261218100000_sign_in_emails_sweep.sql`. It replaces `check_c
 
 ### USE-103: bots can't create accounts or ask for codes in bulk
 
-No migration, and nothing changes for anyone until you add the keys: there is no widget without a site key, and Supabase's CAPTCHA stays off until you turn it on.
+**The owner turned the security check on for the hosted app, and ran `pnpm hosted:auth` for it, on 18 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. No migration, and nothing changes for anyone until you add the keys: there is no widget without a site key, and Supabase's CAPTCHA stays off until you turn it on.
 
 1. After the deploy, run `pnpm hosted:auth <project ref>`. It now also sets the limit on code requests per network address to 10 in 5 minutes (`rate_limit_otp: 10`), and shows the CAPTCHA as off with a reminder.
 2. Then follow the owner's steps under "The security check (USE-103)", in their order. Turning the CAPTCHA on before the app sends tokens stops every email code until you turn it off again.
@@ -2156,28 +2707,27 @@ No migration, and nothing changes for anyone until you add the keys: there is no
 
 ### USE-133: pictures are read only through the app, so one account can't use up the storage egress
 
-The migration is `20261217100000_image_reads_through_the_app.sql`. It adds one storage policy, `items_files_no_direct_reads`, that stops every signed-in session from downloading a file of the `items` bucket straight from storage. It changes no table. The app's image route now reads pictures with the secret key (CLAUDE.md rule 2, approved in #144). **Merge first, then push from `main`.** This is the reverse of most migrations here:
+**The owner applied `20261217100000_image_reads_through_the_app.sql` to the hosted project on 17 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. It adds one storage policy, `items_files_no_direct_reads`, that stops every signed-in session from downloading a file of the `items` bucket straight from storage. It changes no table. The app's image route now reads pictures with the secret key (CLAUDE.md rule 2, approved in #144). **Deploy this version first, then push.** This is the reverse of most migrations here:
 
-- **Merged first:** the new app shows pictures with or without the policy, because it no longer reads them with your session.
-- **Pushed first:** the app before the merge reads pictures with your session, so it would stop showing them until the new app is deployed. Don't push first.
+- **Deployed first:** this version shows pictures with or without the policy, because it no longer reads them with your session.
+- **Pushed first:** the app before this version reads pictures with your session, so it shows none until this version is deployed. Deploy straight after the push.
 
 **Preview deployments show no pictures from now on** (the owner's decision of 17 December 2026): the secret key is set for Production only, and the image route answers a server error without it. Leave it that way.
 
-1. **Optional: check which storage version the hosted project runs.** In SQL Editor (read-only):
+1. **Optional: check which storage version your project runs.** In SQL Editor (read-only):
    ```sql
    select id, name, executed_at from storage.migrations order by id desc limit 1;
    ```
-   On 17 December 2026 it showed `82`, `inline-path-helper-functions`. The team checked the six storage operation names the policy allows in every storage release that ran that migration and in every one after it up to v1.112.4, whose newest migration is `83`, `restore-storage-rls`. If the newest is above `83`, tell the team before you push, so they can check the names again.
-2. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes. Open the app's home page: your pictures show.
-3. **Push, from `main`,** in the repository's folder on your computer. Run the first line, then the second:
+   On 17 December 2026 the hosted project showed `82`, `inline-path-helper-functions`. The team checked the six storage operation names the policy allows in every storage release that ran that migration and in every one after it up to v1.112.4, whose newest migration is `83`, `restore-storage-rls`. If the newest is above `83`, tell the team before you push, so they can check the names again.
+2. **Deploy this version.** Open the app's home page: your pictures show.
+3. **Apply it** from `main`, from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
    ```sh
-   git fetch origin && git switch main && git pull --ff-only && pnpm install
-   pnpm exec supabase db push --remote
+   git fetch origin && git switch --detach origin/main && pnpm install && pnpm exec supabase db push --remote
+   git switch main && git pull && pnpm install
    ```
-   It asks for the database password and should list exactly one migration to apply, `20261217100000_image_reads_through_the_app.sql`. Then answer yes.
-   - If it lists any other migration, answer no and tell the team.
-   - If it stops with `Remote migration versions not found in local migrations directory`, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
-   - If it stops with anything else, tell the team.
+   `pnpm exec supabase db push --remote` asks for the database password and lists the migrations your project lacks, `20261217100000_image_reads_through_the_app.sql` among them. If it lists any other, answer no, do what that migration's own note in this section asks before it is applied, then run both lines again and answer yes. From `main` today it lists every later migration too, each with its own note in this section: take those notes oldest first.
+
+   If it stops with `Remote migration versions not found in local migrations directory`, your checkout lacks a migration your project has, such as one pushed from a branch. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on your project as reverted. Get a checkout that holds that migration first. If it says a migration would be inserted before the last one applied, run none of the commands it suggests either, and never add `--include-all`.
 4. **Straight after the push, run health check 31.** It checks that your own session gets no file from storage, that the look-up the app's saves use still works, and that saving, showing, exporting and deleting a picture in the app still work.
 5. **If health check 31 shows the app failing** (a picture won't save, show, export or delete), put things back at once in SQL Editor:
    ```sql
@@ -2199,54 +2749,50 @@ The migration is `20261217100000_image_reads_through_the_app.sql`. It adds one s
    If it stops with `Remote migration versions not found in local migrations directory`, your checkout lacks a migration your project has, such as one pushed from a branch. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on your project as reverted. Get a checkout that holds that migration first.
 2. **Check it took,** in the SQL Editor: `select public.sign_up_state();` should give `open`, or `closed` while USE-108's latch is set (`select closed_at from private.capacity;` then shows a time), or `full` at 30 accounts; the app's own switch keeps sign-ups closed whichever it is. `select * from private.sign_up_email_limits();` should give one row, `10`, `50`, `2400`. Then deploy this version. Until the deploy, the app running before it reads the three new answers as "Sign-ups are closed", which is safe.
 3. **In Resend's dashboard,** note when its daily and monthly counts start again, and tell the team if it isn't 00:00 UTC and the 1st.
-4. **After the push,** run the trigger check under "On a hosted Supabase project", which now lists seven rows, `count_sign_in_email` among them.
+4. **After the push,** run the trigger check under "On a hosted Supabase project": `count_sign_in_email` is among its rows.
 
 - **What changes now.** Nothing anyone sees while sign-ups are closed. Every sign-in email is counted, with no address, and the create-account step will say "Sign-ups are full for now" when new accounts have used their share. To change the share, see "Opening and closing sign-ups".
 
 ### USE-108: sign-ups close by themselves, and you are warned, before any free plan runs out
 
-**Merge first, then push.** The migration is `20261216170000_capacity.sql`. It adds the one-row table `private.capacity`, a count of image units for the billing cycle, the scheduled run's check, and the latch that closes sign-ups. Both orders work. The app before the push logs a line with `"event":"capacity","outcome":"check_failed"` on each scheduled run, and one with `"event":"capacity","outcome":"count_failed"` on every file the worker reads, two for each saved image. The reads and the jobs carry on as usual, and the push counts those reads once, as twice the size of each image stored since the 1st of the month (of the month before, for a push on the 1st). The push before the app changes nothing anyone sees. Nothing is deleted, and sign-ups stay as they are (closed until USE-113). About 15 minutes.
+**The owner applied `20261216170000_capacity.sql` to the hosted project on 17 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. It adds the one-row table `private.capacity`, a count of image units for the billing cycle, the scheduled run's check, and the latch that closes sign-ups. Both orders work: deploy this version before or after the push. Deployed first, until the push this version logs a line with `"event":"capacity","outcome":"check_failed"` on each scheduled run, and one with `"event":"capacity","outcome":"count_failed"` on every file the worker reads, two for each saved image. The reads and the jobs carry on as usual, and the push counts those reads once, as twice the size of each image stored since the 1st of the month (of the month before, for a push on the 1st). Pushed first, it changes nothing anyone sees. Nothing is deleted, and sign-ups stay as they are. About 15 minutes.
 
-1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
-2. **Push, from `main`,** in the repository's folder on your computer. Run the first line, then the second:
+1. **Apply it** from `main`, from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
    ```sh
-   git fetch origin && git switch main && git pull --ff-only && pnpm install
-   pnpm exec supabase db push --remote
+   git fetch origin && git switch --detach origin/main && pnpm install && pnpm exec supabase db push --remote
+   git switch main && git pull && pnpm install
    ```
-   It asks for the database password and lists the migrations to apply. It should list `20261216170000_capacity.sql`, and only it unless the team told you another one goes with it. Then answer yes.
-   - If it lists a migration you weren't told about, answer no and tell the team.
-   - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
-   - If it stops with anything else, tell the team.
-3. **The billing cycle's day, the same UTC day as the push, then the warning and the alerts:** do the steps under "Free-plan limits, and sign-ups that close by themselves": the cycle day, then Healthchecks.io's steps 1 to 3 (`CAPACITY_PING_URL` on Vercel, Sensitive, Production only, then redeploy).
-4. **After the next scheduled run,** health check 30.
+   `pnpm exec supabase db push --remote` asks for the database password and lists the migrations your project lacks, `20261216170000_capacity.sql` among them. If it lists any other, answer no, do what that migration's own note in this section asks before it is applied, then run both lines again and answer yes. From `main` today it lists every later migration too, each with its own note in this section: take those notes oldest first.
+
+   If it stops with `Remote migration versions not found in local migrations directory`, your checkout lacks a migration your project has, such as one pushed from a branch. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on your project as reverted. Get a checkout that holds that migration first. If it says a migration would be inserted before the last one applied, run none of the commands it suggests either, and never add `--include-all`.
+2. **The billing cycle's day, the same UTC day as the push, then the warning and the alerts:** do the steps under "Free-plan limits, and sign-ups that close by themselves": the cycle day, then Healthchecks.io's steps 1 to 3 (`CAPACITY_PING_URL` on Vercel, Sensitive, Production only, then redeploy).
+3. **After the next scheduled run,** health check 30.
 
 - **What changes now.** Every scheduled run makes one more database call and sends one ping. The image route's count also counts the billing cycle; nothing about it changes for anyone. `select public.sign_up_state();` can now answer `closed` because of the latch too.
 
 ### USE-105: a person can delete their own account from Settings
 
-The migration is `20261216160000_delete_account.sql`. It adds `public.delete_own_account()` for signed-in people, `private.delete_account(email)` for you in SQL Editor, and makes the removal of unclaimed sign-ups clear their sign-in log entries too. It changes no table. **Merge first, then push from `main`.** Both orders are safe:
+**The owner applied `20261216160000_delete_account.sql` to the hosted project on 17 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. It adds `public.delete_own_account()` for signed-in people, `private.delete_account(email)` for you in SQL Editor, and makes the removal of unclaimed sign-ups clear their sign-in log entries too. It changes no table. Both orders are safe: deploy this version before or after the push.
 
-- **Merged first:** until the push, the new app's "Delete account" answers "Couldn't delete your account. Nothing was deleted." and leaves the account and its session as they were (QA tried this on 17 December 2026). Nothing else in the app uses the migration.
-- **Pushed first:** the running app is not affected. The migration changes no table, and the app before the merge calls none of what it adds.
+- **Deployed first:** until the push, the new app's "Delete account" answers "Couldn't delete your account. Nothing was deleted." and leaves the account and its session as they were (QA tried this on 17 December 2026). Nothing else in the app uses the migration.
+- **Pushed first:** the running app is not affected. The migration changes no table, and the app before it calls none of what it adds.
 
-1. **Check, in SQL Editor, that the database owner may delete from the sign-in tables** (read-only). The coordinator has already run this on the hosted project, so you can skip it; it is here to run again if Supabase changes:
+1. **Check, in SQL Editor, that the database owner may delete from the sign-in tables** (read-only). The coordinator ran this on the hosted project before its push; run it on yours, and again if Supabase changes:
    ```sql
    select has_table_privilege('postgres', 'auth.users', 'DELETE'),
           has_table_privilege('postgres', 'auth.flow_state', 'DELETE'),
           has_table_privilege('postgres', 'auth.audit_log_entries', 'DELETE');
    ```
    All three must be `t`. If one is not, stop and tell the team: deletion would fail, deleting nothing.
-2. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
-3. **Push, from `main`,** in the repository's folder on your computer. Run the first line, then the second:
+2. **Apply it** from `main`, from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
    ```sh
-   git fetch origin && git switch main && git pull --ff-only && pnpm install
-   pnpm exec supabase db push --remote
+   git fetch origin && git switch --detach origin/main && pnpm install && pnpm exec supabase db push --remote
+   git switch main && git pull && pnpm install
    ```
-   It asks for the database password and should list exactly one migration to apply, `20261216160000_delete_account.sql`. Then answer yes.
-   - If it lists any other migration, answer no and tell the team.
-   - If it stops with `Remote migration versions not found in local migrations directory`, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
-   - If it stops with anything else, tell the team.
-4. **Try it once, with a real inbox you control.** The code comes by email, so the address must be one whose mail you can read, such as a second address of your own or a `+delete` variant of yours if your mail provider supports it (for example `you+delete@yourdomain`); a made-up address gets no email. Make a throwaway account for it with `pnpm owner:create`, as under "On a hosted Supabase project" (the project URL and a secret key set in the shell for that one command), sign in as it, open Settings, "Delete account", "Email me a code", and enter the code. Then, in SQL Editor, put that address in place of `<the address>` in all three places:
+   `pnpm exec supabase db push --remote` asks for the database password and lists the migrations your project lacks, `20261216160000_delete_account.sql` among them. If it lists any other, answer no, do what that migration's own note in this section asks before it is applied, then run both lines again and answer yes. From `main` today it lists every later migration too, each with its own note in this section: take those notes oldest first.
+
+   If it stops with `Remote migration versions not found in local migrations directory`, your checkout lacks a migration your project has, such as one pushed from a branch. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on your project as reverted. Get a checkout that holds that migration first. If it says a migration would be inserted before the last one applied, run none of the commands it suggests either, and never add `--include-all`.
+3. **Try it once, with a real inbox you control.** The code comes by email, so the address must be one whose mail you can read, such as a second address of your own or a `+delete` variant of yours if your mail provider supports it (for example `you+delete@yourdomain`); a made-up address gets no email. Make a throwaway account for it with `pnpm owner:create`, as under "On a hosted Supabase project" (the project URL and a secret key set in the shell for that one command), sign in as it, open Settings, "Delete account", "Email me a code", and enter the code. Then, in SQL Editor, put that address in place of `<the address>` in all three places:
    ```sql
    select (select count(*) from auth.users where lower(email) = lower('<the address>')) as accounts,
           (select count(*) from auth.audit_log_entries
@@ -2254,14 +2800,14 @@ The migration is `20261216160000_delete_account.sql`. It adds `public.delete_own
                or lower(payload -> 'traits' ->> 'user_email') = lower('<the address>')) as log_entries;
    ```
    It reads counts only. Both must be 0. If either is not, tell the team.
-5. **The public page** is published with the privacy policy and the terms (USE-99), not with this change. Its text is in docs/DESIGN.md, "Delete your account (USE-105)", section 5. Give its address to the Play listing once it is live.
+4. **The public page** is published with the privacy policy and the terms (USE-99), not with this change. Its text is in docs/DESIGN.md, "Delete your account (USE-105)", section 5. Give its address to the Play listing once it is live.
 
 ### USE-143: no readable copy of saved content is left in the database or storage
 
-**It can't be undone.** It deletes what was saved before encryption was complete, and drops the readable columns, the database's word index on them and `search_items`. From the push on, no earlier version of the app works. The migration is `20261216150000_no_readable_content.sql`. The app in this pull request reads only the encrypted columns, so it works on the hosted schema both before the push and after it: **merge first, then push.** About 20 minutes, with the coordinator. Do the steps in this order.
+**The owner applied `20261216150000_no_readable_content.sql` to the hosted project on 16 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. **It can't be undone.** It deletes what was saved before encryption was complete, and drops the readable columns, the database's word index on them and `search_items`. From the push on, no earlier version of the app works. This version reads only the encrypted columns, so it works on your database both before the push and after it: **deploy this version first, then push.** About 20 minutes. Do the steps in this order.
 
-1. **Delete the old items in the app,** after exporting anything you want to keep. "Old" is every item saved before USE-140 went live; the coordinator gives you the time and the count, and asks you right before, since this can't be undone. Delete them in the app, so each file goes with its item. Also delete any database download you made from the dashboard before today: it holds readable content. An export zip is your own copy on your own device, and it is readable.
-2. **The coordinator runs query A,** in SQL Editor. It reads counts, sizes and file numbers only, never content, and changes nothing. Put the time USE-140 went live in place of `<USE-140 live time>`, as a timestamp such as `2026-12-16 10:00:00+00`:
+1. **Delete the old items in the app,** after exporting anything you want to keep. "Old" is every item saved before USE-140's version went live on your copy, which query A in step 2 counts. This can't be undone. Delete them in the app, so each file goes with its item. Also delete any database download you made from the dashboard before today: it holds readable content. An export zip is your own copy on your own device, and it is readable.
+2. **Run query A,** in SQL Editor. It reads counts, sizes and file numbers only, never content, and changes nothing. Put the time USE-140's version went live on your copy in place of `<USE-140 live time>`, as a timestamp such as `2026-12-16 10:00:00+00`:
    ```sql
    select
     (select count(*) from public.items where source_url is not null or final_url is not null or user_note is not null) as readable_items,
@@ -2282,23 +2828,22 @@ The migration is `20261216160000_delete_account.sql`. It adds `public.delete_own
    select model, dimensions, count(*) from item_embeddings group by 1, 2;
    ```
    It should show only `text-embedding-3-small` with `2048`: the scrambled vectors. A row with `1536` is a plain vector left from an item described before USE-139, which `plain_vectors` counts too: delete that item. Any other model, or any other size, means the embedding model was changed: tell the team before going on, since the push stops on any vector that is not 2,048 numbers.
-3. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes. The database is unchanged, so rolling back to the earlier version still works until step 4.
+3. **Deploy this version.** The database is unchanged, so rolling back to the earlier version still works until step 4.
 
-   **Wait before pushing.** In Vercel, Deployments, the production deployment of the merge commit must show Ready and be the current production deployment, and the app's home must load for you, signed in. Only then go on to step 4. The version before the merge reads the readable columns, so a push while it still serves production breaks every page until the new one takes over. If the deployment fails, or home doesn't load, push nothing and tell the team.
-4. **Push, from `main`,** in the repository's folder on your computer. Run the first line, then the second:
+   **Wait before pushing.** In Vercel, Deployments, the new production deployment must show Ready and be the current production deployment. Only then go on to step 4. The version before it reads the readable columns, so a push while it still serves production breaks every page until the new one takes over. If the deployment fails, push nothing and tell the team.
+4. **Apply it** from `main`, from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
    ```sh
-   git fetch origin && git switch main && git pull --ff-only && pnpm install
-   pnpm exec supabase db push --remote
+   git fetch origin && git switch --detach origin/main && pnpm install && pnpm exec supabase db push --remote
+   git switch main && git pull && pnpm install
    ```
-   It asks for the database password and should list exactly one migration to apply, `20261216150000_no_readable_content.sql`. Then answer yes.
-   - If it lists any other migration, answer no and tell the team. USE-106's `20261216100000_sign_ups.sql` is pushed before its own merge, as its note says, so it should already be on the hosted project.
-   - If it stops with one of these, nothing was applied. Delete what it names in the app if you can, run query A again, and tell the team:
+   `pnpm exec supabase db push --remote` asks for the database password and lists the migrations your project lacks, `20261216150000_no_readable_content.sql` among them. If it lists any other, answer no, do what that migration's own note in this section asks before it is applied, then run both lines again and answer yes. From `main` today it lists every later migration too, each with its own note in this section: take those notes oldest first.
+   - If it stops with one of these, this migration changed nothing. Delete what it names in the app if you can, run query A again, and tell the team:
      - `readable content is left in items; nothing was changed; see USE-143`
      - `readable content is left in item_content; nothing was changed; see USE-143`
      - `a vector that is not scrambled is left; nothing was changed; see USE-143`
      - `a file that is not encrypted is left; nothing was changed; see USE-143`
-   - If it stops with `Remote migration versions not found in local migrations directory`, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
-   - If it stops with anything else, tell the team.
+
+   If it stops with `Remote migration versions not found in local migrations directory`, your checkout lacks a migration your project has, such as one pushed from a branch. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on your project as reverted. Get a checkout that holds that migration first. If it says a migration would be inserted before the last one applied, run none of the commands it suggests either, and never add `--include-all`.
 
    From here on, no earlier version of the app works.
 5. **`VACUUM FULL`.** Dropping a column, or deleting a row, leaves its bytes in the table's files until the table is written out again. In SQL Editor, run this one statement in a run of its own, with nothing before or after it:
@@ -2333,7 +2878,7 @@ The migration is `20261216160000_delete_account.sql`. It adds `public.delete_own
         from pg_class c where c.oid in ('public.items'::regclass, 'public.item_content'::regclass, 'public.item_embeddings'::regclass)) as filenodes;
    ```
    It should show:
-   - `text_columns`: exactly `item_content.model, item_embeddings.model, items.file_path, items.kind, items.status`;
+   - `text_columns`: exactly `item_content.model, item_embeddings.model, items.file_path, items.kind, items.read_failure, items.status`, where `items.read_failure` (USE-207) holds one of six fixed words, never content;
    - `items_not_sealed`, `content_not_sealed`, `plain_vectors` and `files_not_sealed`: `0`;
    - `bucket_types`: `{application/octet-stream}`;
    - `old_search_gone`: `true`;
@@ -2343,7 +2888,7 @@ The migration is `20261216160000_delete_account.sql`. It adds `public.delete_own
 
    Then run health check 29: `select title from item_content limit 1` must answer `column "title" does not exist`. Save a link, a note and a picture, and find each by a word and by meaning (health checks 25, 26 and 27). In the Storage browser, open the picture's file: it shows only bytes. Any other result: tell the team.
 
-   Last, the coordinator writes below when the hosted provider's backups from before the push were made and when they age out: until then they hold readable copies, which the app can't reach (threat 237).
+   Last, find out when your provider's backups from before the push were made and when they age out: until then they hold readable copies, which the app can't reach (threat 237). For the hosted project:
 
    - Backups from before the push: none listed. The owner checked Database → Backups on 16 December 2026 (Free plan), and Tuckaway's own backup (USE-47) was not running yet. Supabase's help article on free projects says it is "currently taking up to 7 daily backups that will be available for you once you upgrade", so the dashboard doesn't list them. If it took them, those from before the push hold readable copies, which the app can't reach and the owner can't open without upgrading, and the last of them is gone by about 23 December 2026 (threat 237).
 
@@ -2360,7 +2905,7 @@ The migration is `20261216160000_delete_account.sql`. It adds `public.delete_own
 
    If it stops with `Remote migration versions not found in local migrations directory`, your checkout lacks a migration your project has, such as one pushed from a branch. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on your project as reverted. Get a checkout that holds that migration first.
 2. **Then deploy this version.**
-3. **After the deploy,** run health check 28 and the trigger check under "On a hosted Supabase project", which now lists six rows. Leave "Allow new users to sign up" Off in Supabase, for good.
+3. **After the deploy,** run health check 28 and the trigger check under "On a hosted Supabase project": `sign_up_claim` is among its rows. Leave "Allow new users to sign up" Off in Supabase, for good.
 
 - **What changes now.** The sign-in page's quiet line reads "Private by default. Nobody else using Tuckaway can see what you save." Nothing else on it changes while sign-ups are closed. `/sign-in/create` exists and says "Sign-ups are closed". The scheduled run also looks for sign-ups nobody claimed, and finds none.
 - **The SQL Editor step to change a limit now has four numbers** (`accounts_max` added). The three-number version fails once this is applied.
@@ -2375,7 +2920,7 @@ The migration is `20261216160000_delete_account.sql`. It adds `public.delete_own
    git switch main && git pull && pnpm install
    ```
    `pnpm exec supabase db push --remote` asks for the database password and lists the migrations your project lacks, `20261216090000_sealed_images.sql` among them. If it lists any other, answer no, do what that migration's own note in this section asks before it is applied, then run both lines again and answer yes. From `main` today it lists every later migration too, each with its own note in this section: take those notes oldest first.
-   - If it stops with `the items bucket keeps earlier versions of files`, nothing was applied. Leave the bucket as it is and tell the team.
+   - If it stops with `the items bucket keeps earlier versions of files`, this migration changed nothing. Leave the bucket as it is and tell the team.
 
    If it stops with `Remote migration versions not found in local migrations directory`, your checkout lacks a migration your project has, such as one pushed from a branch. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on your project as reverted. Get a checkout that holds that migration first.
 2. **Then deploy this version.** The app before it keeps working after the push. If the app were deployed first, every image save would fail until the push.
@@ -2386,7 +2931,7 @@ Pictures saved before this show "This item can't be shown" on their page, are le
 
 ### USE-139: search by meaning works on vectors scrambled with each account's key
 
-**No migration, no Vercel setting and nothing to delete.** The pull request merges and Vercel deploys.
+**No migration, no Vercel setting and nothing to delete:** deploy this version.
 
 - **What changes.** Every search-by-meaning vector stored from then on is scrambled with its account's key first: when an item is described, described again, or gets a missing vector later (USE-51). Search scrambles its query's vector the same way, so it finds the same items in the same order, with the same 0.30 floor and 0.45 strong mark, in one search call. It is not encryption: the threat model's threat 224 says what it hides and what it doesn't.
 - **Items described before this are no longer found by meaning.** Their vectors stay as they were and search leaves them out. Their words still find them. The owner accepted this on 11 December 2026; USE-143 deletes those items.
@@ -2439,7 +2984,7 @@ Until part 2 was live, a new item was found by its words only once it had been d
 
 ### USE-138: word search on fingerprints
 
-Nothing to do on its own: its migration, `20261211110000_search_fingerprints.sql`, goes to the hosted project with USE-137's, above.
+Nothing to do on its own: its migration, `20261211110000_search_fingerprints.sql`, goes with USE-137, part 1's, above, in the same push.
 
 ### USE-136: every screen reads encrypted items, and shows "This item can't be shown" when one won't decrypt
 
@@ -2483,48 +3028,56 @@ Nothing to do on its own: its migration, `20261211110000_search_fingerprints.sql
 
 ### USE-153: content-key follow-ups, before anything is encrypted
 
-**Only the owner applies `20261211090000_canonical_key_ids.sql` to the hosted project,** after `20261210110000_bounded_search_words.sql` (USE-145, below). It changes one check on `account_keys`: a main key's id has one written form, `k0` for made-up keys and `k1` to `k999` with no leading zero (decision 124). Nothing changes on Vercel: a key made by `pnpm content-key:new`, such as your `k1`, is already in that form. Nothing in the app depends on the check, so the order with the merge does not matter.
+**The owner applied `20261211090000_canonical_key_ids.sql` to the hosted project on 11 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. It goes after `20261210110000_bounded_search_words.sql` (USE-145, below). It changes one check on `account_keys`: a main key's id has one written form, `k0` for made-up keys and `k1` to `k999` with no leading zero (decision 124). Nothing changes on Vercel: a key made by `pnpm content-key:new`, such as your `k1`, is already in that form. Nothing in the app depends on the check, so it does not matter whether you deploy or apply first.
 
 1. **Look at the key ids stored.** In SQL Editor run:
    ```sql
    select kek_id, count(*) from account_keys group by kek_id;
    ```
    Expect only `k1`. If anything else shows, stop and tell the team: the migration would refuse it and change nothing.
-2. **Apply it after the merge, from `main`,** from the repository's folder on your computer, with your checkout on `main`:
+2. **Apply it** from `main`, from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
    ```sh
-   git pull && pnpm install && pnpm exec supabase db push --remote
+   git fetch origin && git switch --detach origin/main && pnpm install && pnpm exec supabase db push --remote
+   git switch main && git pull && pnpm install
    ```
-   `pnpm exec supabase db push --remote` asks for the database password and should list one migration, `20261211090000_canonical_key_ids.sql`, or none if it was applied already. If it lists others, stop and tell the team. Answer yes, then tell the team it is applied.
-3. **Optional: check each offline copy of the key** with `pnpm content-key:check`, as "The content key" describes. It now takes the whole line as you stored it, `CONTENT_KEY=k1.…`, as well as the value alone.
+   `pnpm exec supabase db push --remote` asks for the database password and lists the migrations your project lacks, `20261211090000_canonical_key_ids.sql` among them. If it lists any other, answer no, do what that migration's own note in this section asks before it is applied, then run both lines again and answer yes. From `main` today it lists every later migration too, each with its own note in this section: take those notes oldest first.
+
+   If it stops with `Remote migration versions not found in local migrations directory`, your checkout lacks a migration your project has, such as one pushed from a branch. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on your project as reverted. Get a checkout that holds that migration first. If it says a migration would be inserted before the last one applied, run none of the commands it suggests either, and never add `--include-all`.
+3. **Optional: check each offline copy of the key** with `pnpm content-key:check`, as "The content key" describes. It takes the whole line as you stored it, `CONTENT_KEY=k1.…`, as well as the value alone.
 
 ### USE-145: hostile text can't make the database spend minutes on search words
 
-**Only the owner applies `20261210110000_bounded_search_words.sql` to the hosted project,** after `20261210100000_account_keys.sql` (USE-134, below). It adds one function, `private.search_words`, gives both search columns new expressions that call it, and replaces `complete_enrich_job` with the same signature so that a store makes the search words once, so text built for Postgres's word parser can no longer make a save, a stored description or a correction cost the database minutes, or fail (see "How saved text becomes search words" in docs/ARCHITECTURE.md, section 4). Nothing in the app changes, so the order with the merge does not matter: push it, then the team merges as usual. No Vercel setting is needed.
+**The owner applied `20261210110000_bounded_search_words.sql` to the hosted project on 11 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. It goes after `20261210100000_account_keys.sql` (USE-134, below). It adds one function, `private.search_words`, gives both search columns new expressions that call it, and replaces `complete_enrich_job` with the same signature so that a store makes the search words once, so text built for Postgres's word parser can no longer make a save, a stored description or a correction cost the database minutes, or fail (see "How saved text becomes search words" in docs/ARCHITECTURE.md, section 4). Nothing in the app changes, so it does not matter whether you deploy or apply first. No Vercel setting is needed.
 
 1. **Before applying, look at the size of what it rewrites.** The migration rewrites `items` and `item_content` under a lock, and saves and searches wait until it ends. In SQL Editor run:
    ```sql
    select count(*) as items, coalesce(sum(char_length(extracted_text)), 0) as text_characters from public.item_content;
    ```
-   On a laptop's local stack, 1,000 items with 20,000 characters of page text each took 2.1 s to 3.4 s in different runs; expect perhaps two to three times that on the hosted project. Apply it at a quiet moment.
-2. **Apply it** from the pull request's branch, without changing your own checkout, from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`, also when the push stops early (a wrong password, a network error, or answering no):
+   On a laptop's local stack, 1,000 items with 20,000 characters of page text each took 2.1 s to 3.4 s in different runs; expect perhaps two to three times that on a hosted project. Apply it at a quiet moment.
+2. **Apply it** from `main`, from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
    ```sh
-   git fetch origin && git switch --detach origin/use-145-bounded-search-words && pnpm install && pnpm exec supabase db push --remote
-   git switch main && pnpm install
+   git fetch origin && git switch --detach origin/main && pnpm install && pnpm exec supabase db push --remote
+   git switch main && git pull && pnpm install
    ```
-   `pnpm exec supabase db push --remote` asks for the database password and should list one migration to apply, `20261210110000_bounded_search_words.sql` (if it lists earlier ones too, they were never applied: stop and tell the team); answer yes. Then tell the team it is applied.
+   `pnpm exec supabase db push --remote` asks for the database password and lists the migrations your project lacks, `20261210110000_bounded_search_words.sql` among them. If it lists any other, answer no, do what that migration's own note in this section asks before it is applied, then run both lines again and answer yes. From `main` today it lists every later migration too, each with its own note in this section: take those notes oldest first.
+
+   If it stops with `Remote migration versions not found in local migrations directory`, your checkout lacks a migration your project has, such as one pushed from a branch. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on your project as reverted. Get a checkout that holds that migration first.
 3. **Run health check 22** if you have not run it since USE-135: the break characters rest on the same character tables, so its fingerprint should equal the local one.
 4. **Run health check 24,** and write down both of its results.
 
 ### USE-134: each account gets its own content key
 
-**Only the owner makes the key and applies `20261210100000_account_keys.sql` to the hosted project,** after `20261210090000_images_through_the_app.sql`. The migration adds `account_keys`, one row per account holding its key wrapped, and the three functions that make a key once: for a session, for a capture token's owner and for a running job's user. Nothing is encrypted yet (USE-137). Do these in this order; until the last step, the running app is not affected:
+**The owner applied `20261210100000_account_keys.sql` to the hosted project by 11 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. It goes after `20261210090000_images_through_the_app.sql` (USE-130, below). The migration adds `account_keys`, one row per account holding its key wrapped, and the three functions that make a key once: for a session, for a capture token's owner and for a running job's user. Nothing is encrypted yet (USE-137). Do these in this order; until the last step, the running app is not affected:
 
 1. **Make the key, keep two offline copies, and set both settings on Vercel** for Production only: steps 1 to 4 of "The content key", from your checkout of `main`. A running app from before this version does not read the settings. **Losing both copies of `CONTENT_KEY` loses every saved item for good, backups included, once content is encrypted. Nobody can recover it.**
-2. **Apply the migration,** from the repository's folder on your computer, with your checkout on `main`:
+2. **Apply it** from `main`, from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
    ```sh
-   pnpm exec supabase db push --remote
+   git fetch origin && git switch --detach origin/main && pnpm install && pnpm exec supabase db push --remote
+   git switch main && git pull && pnpm install
    ```
-   It asks for the database password and lists `20261210100000_account_keys.sql`, plus any later migration not yet applied; the notes above for those later ones come first. If it lists an earlier one, stop and tell the team. Answer yes. A running app from before this version ignores the new table.
+   `pnpm exec supabase db push --remote` asks for the database password and lists the migrations your project lacks, `20261210100000_account_keys.sql` among them. If it lists any other, answer no, do what that migration's own note in this section asks before it is applied, then run both lines again and answer yes. From `main` today it lists every later migration too, each with its own note in this section: take those notes oldest first. A running app from before this version ignores the new table.
+
+   If it stops with `Remote migration versions not found in local migrations directory`, your checkout lacks a migration your project has, such as one pushed from a branch. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on your project as reverted. Get a checkout that holds that migration first. If it says a migration would be inserted before the last one applied, run none of the commands it suggests either, and never add `--include-all`.
 3. **Then deploy this version.** Save a note and run health check 23.
 
 If the new app goes live without the settings, or with a wrong key, every save, from the app and from capture tokens, answers with a server error and the log names the fault once (see "The content key"); no item is added and no key is made, while reading and editing what is already saved still work. Without the migration, every save answers with a server error until it is applied. From this version on, a preview deployment cannot save (see "Settings on Vercel").
@@ -2534,79 +3087,157 @@ If the new app goes live without the settings, or with a wrong key, every save, 
 No migration, and nothing to apply to the hosted project.
 
 - **Vercel builds and runs the app on Node.js 26,** because `engines.node` in `package.json` says `26.x`; no setting is needed. Until the project's own setting says 26 too, each build log keeps one warning, that the Node.js Version in your Project Settings ("22.x") will not apply. To clear it, set Settings > Build and Deployment > Node.js Version to 26.x. Nothing else changes with it.
-- **After this merges, run `pnpm install` in your checkout.** It downloads Node.js 26 and Supabase CLI 3.5 into the checkout, as under "Running locally". Your shell's own Node.js and a Homebrew `supabase` stay as they are, and this repository no longer uses them. Keep your shell on Node.js 22 (see "Running locally"). `npm` and `npx` still work in the checkout; from then on, a package started there with `npx` runs on the checkout's Node.js 26.
+- **Run `pnpm install` in your checkout of `main`.** It downloads Node.js 26 and Supabase CLI 3 into the checkout, as under "Running locally". Your shell's own Node.js and a Homebrew `supabase` stay as they are, and this repository no longer uses them. Keep your shell on Node.js 22 (see "Running locally"). `npm` and `npx` still work in the checkout; from then on, a package started there with `npx` runs on the checkout's Node.js 26.
 - **Supabase commands for the hosted project run through pnpm and need `--remote`:** `pnpm exec supabase db push --remote`, `pnpm exec supabase migration list --remote`. Supabase CLI 3 sends a command without `--remote` to the local stack, so a plain `supabase db push` would leave the hosted database as it was. Before a change to the hosted project it asks whether to go ahead: answer yes once you have checked that the project it names is yours. Check that your existing link still works with `pnpm exec supabase migration list --remote` before your next push: it should name your project. If it asks you to log in, or lists your projects for you to pick one, the link did not carry over: stop it with Ctrl-C and run the `login` and `link` lines of step A2.
 - **The local stack runs newer images:** Postgres 17.12, as on the hosted project (it was 17.6), storage 1.103.0, sign-in 2.199.0 and PostgREST 16.6. A checkout linked with `supabase link` uses the hosted project's versions of the services instead, as before. `supabase/config.toml` has the names Supabase CLI 3 asks for: `[local_smtp]` instead of `[inbucket]`, and `enabled` instead of `enable_signup` in `[auth.email]` and `[auth.sms]`. Restart a running local stack with `pnpm db:stop` and `pnpm db:start`.
 
 ### USE-130: images are shown through the app
 
-**Only the owner applies `20261210090000_images_through_the_app.sql` to the hosted project,** after `20261209080000_request_limits.sql`. It adds a storage policy, `items_files_no_download_links`, that stops every signed-in session from signing a download link for the `items` bucket, the image kind of request count (`take_image_request`, counted in units of 256 KiB), and `private.count_request_units`, of which `count_request` is now the one-unit form.
+**The owner applied `20261210090000_images_through_the_app.sql` to the hosted project by 11 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. It goes after `20261209080000_request_limits.sql`. It adds a storage policy, `items_files_no_download_links`, that stops every signed-in session from signing a download link for the `items` bucket, the image kind of request count (`take_image_request`, counted in units of 256 KiB), and `private.count_request_units`, of which `count_request` is now the one-unit form.
 
-**Whichever goes first, something fails until the other follows.** Vercel deploys `main` as soon as the pull request merges, so the order is really about when you run `pnpm exec supabase db push --remote`:
+**Whichever goes first, something fails until the other follows:**
 
-- **Migration first, new app after** (push, then merge): until the new app is live, the old app's thumbnails and item pictures show their placeholders, and its export fails for images, because the old app signs a link for each and the database now refuses. Nothing is lost, and this lasts the few minutes until the new deployment is live.
-- **New app first, migration after** (merge, then push): until the migration is applied, `take_image_request` does not exist, so every picture answers with a server error, and the old gap stays open meanwhile.
+- **Migration first, new app after** (push, then deploy): until the new app is live, the old app's thumbnails and item pictures show their placeholders, and its export fails for images, because the old app signs a link for each and the database now refuses. Nothing is lost, and this lasts the few minutes until the new deployment is live.
+- **New app first, migration after** (deploy, then push): until the migration is applied, `take_image_request` does not exist, so every picture answers with a server error, and the old gap stays open meanwhile.
 
-**Recommended: push first, then merge.** Apply the migration from the pull request's branch before it merges, without changing your own checkout, from the repository's folder on your computer:
+**Recommended: push first, then deploy.**
 
-```sh
-git fetch origin && git switch --detach origin/use-130-images-through-the-app && pnpm exec supabase db push --remote && git switch main
-```
+1. **Apply it** from `main`, from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
+   ```sh
+   git fetch origin && git switch --detach origin/main && pnpm install && pnpm exec supabase db push --remote
+   git switch main && git pull && pnpm install
+   ```
+   `pnpm exec supabase db push --remote` asks for the database password and lists the migrations your project lacks, `20261210090000_images_through_the_app.sql` among them. If it lists any other, answer no, do what that migration's own note in this section asks before it is applied, then run both lines again and answer yes. From `main` today it lists every later migration too, each with its own note in this section: take those notes oldest first.
 
-`pnpm exec supabase db push --remote` asks for the database password and should list one migration to apply, `20261210090000_images_through_the_app.sql` (if it lists earlier ones too, they were never applied: stop and tell the team); answer yes. Then tell the team it is applied: the team merges the pull request straight after, and Vercel deploys it within a few minutes. No Vercel setting is needed: leave `REQUEST_LIMIT_IMAGE` blank for the default of 200 units a minute and 400 a day (see "Request limits for each account"). Then run health checks 1 and 20. A week later, look at Vercel's usage page for Fast Origin Transfer and function invocations, against the estimate in docs/ARCHITECTURE.md, "Images through the app".
+   If it stops with `Remote migration versions not found in local migrations directory`, your checkout lacks a migration your project has, such as one pushed from a branch. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on your project as reverted. Get a checkout that holds that migration first.
+2. **Then deploy this version.** No Vercel setting is needed: leave `REQUEST_LIMIT_IMAGE` blank for the default of 200 units a minute and 400 a day (see "Request limits for each account"). Then run health checks 1 and 20. A week later, look at Vercel's usage page for Fast Origin Transfer and function invocations, against the estimate in docs/ARCHITECTURE.md, "Images through the app".
 
 ### USE-116: request limits for each account
 
-**Only the owner applies `20261209080000_request_limits.sql` to the hosted project,** after `20261209070000_file_limit.sql`. It adds the request count (`private.request_counts`, `take_request`), changes `verify_capture_token` to count a token's request in the same call, and adds `private.stop_account` and `private.restart_account`.
+**The owner applied `20261209080000_request_limits.sql` to the hosted project by 11 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. It goes after `20261209070000_file_limit.sql`. It adds the request count (`private.request_counts`, `take_request`), changes `verify_capture_token` to count a token's request in the same call, and adds `private.stop_account` and `private.restart_account`.
 
-**Whichever goes first, something fails until the other follows.** Vercel deploys `main` as soon as the pull request merges, so the order is really about when you run `pnpm exec supabase db push --remote`:
+**Whichever goes first, something fails until the other follows:**
 
-- **New app first, migration after** (merge, then push): until the migration is applied, `take_request` does not exist, so search, the item page's data ("Show more", an item's text and picture), the export and every save, from the app and from capture tokens, answer with a server error. Home and the item page still load, and nothing is lost or written.
-- **Migration first, new app after** (push, then merge): until the new app is live, the old app asks `verify_capture_token` with one argument, which the migration replaced, so saving with a capture token answers with a server error. The app's own pages keep working.
+- **New app first, migration after** (deploy, then push): until the migration is applied, `take_request` does not exist, so search, the item page's data ("Show more", an item's text and picture), the export and every save, from the app and from capture tokens, answer with a server error. Home and the item page still load, and nothing is lost or written.
+- **Migration first, new app after** (push, then deploy): until the new app is live, the old app asks `verify_capture_token` with one argument, which the migration replaced, so saving with a capture token answers with a server error. The app's own pages keep working.
 
-**Recommended: push first, then merge.** That order breaks the least: only saving with a capture token, and only until the new deployment is live. Apply the migration from the pull request's branch before it merges, without changing your own checkout, from the repository's folder on your computer:
+**Recommended: push first, then deploy.** That order breaks the least: only saving with a capture token, and only until the new deployment is live.
 
-```sh
-git fetch origin && git switch --detach origin/use-116-request-limits && pnpm exec supabase db push --remote && git switch main
-```
+1. **Apply it** from `main`, from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
+   ```sh
+   git fetch origin && git switch --detach origin/main && pnpm install && pnpm exec supabase db push --remote
+   git switch main && git pull && pnpm install
+   ```
+   `git switch --detach` checks out `main`'s files without making a branch of your own, and `git switch main` takes you back; git stops before switching if your uncommitted changes would be overwritten, so commit or put them aside first. `pnpm exec supabase db push --remote` asks for the database password and lists the migrations your project lacks, `20261209080000_request_limits.sql` among them. If it lists any other, answer no, do what that migration's own note in this section asks before it is applied, then run both lines again and answer yes. From `main` today it lists every later migration too, each with its own note in this section: take those notes oldest first.
 
-`git switch --detach` checks out the branch's files without making a branch of your own, and `git switch main` takes you back; git stops before switching if your uncommitted changes would be overwritten, so commit or put them aside first. `pnpm exec supabase db push --remote` asks for the database password and should list one migration to apply, `20261209080000_request_limits.sql` (if it lists earlier ones too, they were never applied: stop and tell the team); answer yes. Then tell the team it is applied: the team merges the pull request straight after, and Vercel deploys it within a few minutes. The defaults need no Vercel setting: leave the four `REQUEST_LIMIT_*` settings blank, or set them (see "Request limits for each account"). Then run health check 21 with a test account.
+   If it stops with `Remote migration versions not found in local migrations directory`, your checkout lacks a migration your project has, such as one pushed from a branch. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on your project as reverted. Get a checkout that holds that migration first.
+2. **Then deploy this version.** The defaults need no Vercel setting: leave the four `REQUEST_LIMIT_*` settings blank, or set them (see "Request limits for each account"). Then run health check 21 with a test account.
 
 ### USE-101: each account has 25 MB for images
 
-**Only the owner applies `20261209070000_file_limit.sql` to the hosted project,** after `20261209060000_app_ai_ceiling.sql`. From then on every account can keep 25 MB of images (see "Item limits for each account"). **Before applying, check your own space** (the owner's decision of 9 December 2026, USE-100 question 9): today there is only your account, so in SQL Editor run
-```sql
-select round(coalesce(sum((metadata->>'size')::bigint), 0) / 1048576.0, 1) as mb
-  from storage.objects where bucket_id = 'items' and metadata ? 'size';
-```
-If it shows more than 25, nothing is deleted, but you can't save images until you delete some or raise the limit for everyone; links and notes still save. After applying and deploying, Settings > Limits shows "Space for images" with the same number. The migration also changes the shape of `private.account_limits()` (it gains `files_bytes_max`), so the README's SQL Editor step to change a limit now has three numbers; the two-number version would fail. If the migration fails with a permission error on `storage.objects` or `storage.s3_multipart_uploads`, the hosted project does not let its database owner add the triggers: nothing is applied, and the team needs another plan.
+**The owner applied `20261209070000_file_limit.sql` to the hosted project by 11 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. It goes after `20261209060000_app_ai_ceiling.sql` (USE-100, below). From then on every account can keep 25 MB of images (see "Item limits for each account"). The migration also gives `private.account_limits()` a third number, `files_bytes_max`, so the SQL Editor step to change a limit takes every number "Item limits for each account" shows today; a version with fewer fails. If the migration fails with a permission error on `storage.objects` or `storage.s3_multipart_uploads`, your project does not let its database owner add the triggers: this migration changes nothing, and the team needs another plan.
 
-**Apply the migration and deploy the new app together.** The migration makes storage refuse to sign upload links for the bucket, and the app before this change saved every image with one; the new app sends the bytes itself (decision 116). Between the two steps, image saves from the old app fail with a server error and nothing is stored; links and notes are unaffected. So deploy straight after `pnpm exec supabase db push --remote`, or at a quiet moment. **Capture-token clients that upload images** must change to the new upload (see "Saving with a capture token"); old ones get 415 at the upload step. Images are now capped at 4 MB after the device makes them smaller (it was 10 MB). Then run the new health check 20.
+**Apply the migration and deploy the new app together.** The migration makes storage refuse to sign upload links for the bucket, and the app before this change saved every image with one; the new app sends the bytes itself (decision 116). Between the two steps, image saves from the old app fail with a server error and nothing is stored; links and notes are unaffected. So deploy straight after the push, or apply both at a quiet moment. **Capture-token clients that upload images** must change to the new upload (see "Saving with a capture token"); old ones get 415 at the upload step. Images are now capped at 4 MB after the device makes them smaller (it was 10 MB).
+
+1. **Before applying, check each account's space for images** (the owner's decision of 9 December 2026, USE-100 question 9). In SQL Editor run:
+   ```sql
+   select split_part(name, '/', 1) as account, round(sum((metadata->>'size')::bigint) / 1048576.0, 1) as mb
+     from storage.objects where bucket_id = 'items' and metadata ? 'size' group by 1 order by 2 desc;
+   ```
+   An account above 25 loses nothing, but can't save images until it deletes some or you raise the limit for everyone; links and notes still save.
+2. **Apply it** from `main`, from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
+   ```sh
+   git fetch origin && git switch --detach origin/main && pnpm install && pnpm exec supabase db push --remote
+   git switch main && git pull && pnpm install
+   ```
+   `pnpm exec supabase db push --remote` asks for the database password and lists the migrations your project lacks, `20261209070000_file_limit.sql` among them. If it lists any other, answer no, do what that migration's own note in this section asks before it is applied, then run both lines again and answer yes. From `main` today it lists every later migration too, each with its own note in this section: take those notes oldest first.
+
+   If it stops with `Remote migration versions not found in local migrations directory`, your checkout lacks a migration your project has, such as one pushed from a branch. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on your project as reverted. Get a checkout that holds that migration first. If it says a migration would be inserted before the last one applied, run none of the commands it suggests either, and never add `--include-all`.
+3. **Then deploy this version, straight after.** Settings > Limits shows "Space for images" with the same number. Then run health check 20.
 
 ### USE-100: a daily AI ceiling for the whole app
 
-**Only the owner applies `20261209060000_app_ai_ceiling.sql` to the hosted project,** after `20261209040000_item_limits.sql` and `20261209050000_google_identities.sql`, which it follows. It adds the admission the worker asks before every paid call, the whole app's marks on `private.ai_credit_events`, three bits to `ai_budget_for_me`, and the bound on `record_search_embedding` (at most 1,000 tokens a call and 1,000 calls a UTC day per account). Then deploy: the app's default for `AI_DAILY_CEILING_APP_USD` is $1.00, so leave it blank on Vercel or set the number you decide. A `SEARCH_DAILY_EMBED_CAP` above 1000 set on Vercel is now a setting error and turns search to keywords: delete it or set it to 1000 or less. Apply the migration before the new deployment serves traffic: the new app's admission and screens need the new functions, and until then the worker's check fails closed (no paid call; items wait), search answers by keyword, and the screens show no notice. See "The whole app's daily ceiling (USE-100)" under "The daily AI ceiling".
+**The owner applied `20261209060000_app_ai_ceiling.sql` to the hosted project by 11 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. It goes after `20261209040000_item_limits.sql` (USE-102) and `20261209050000_google_identities.sql` (USE-119), both below. It adds the admission the worker asks before every paid call, the whole app's marks on `private.ai_credit_events`, three bits to `ai_budget_for_me`, and the bound on `record_search_embedding` (at most 1,000 tokens a call and 1,000 calls a UTC day per account). Apply the migration before this version serves traffic: the new app's admission and screens need the new functions, and until then the worker's check fails closed (no paid call; items wait), search answers by keyword, and the screens show no notice. See "The whole app's daily ceiling (USE-100)" under "The daily AI ceiling".
+
+1. **Apply it** from `main`, from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
+   ```sh
+   git fetch origin && git switch --detach origin/main && pnpm install && pnpm exec supabase db push --remote
+   git switch main && git pull && pnpm install
+   ```
+   `pnpm exec supabase db push --remote` asks for the database password and lists the migrations your project lacks, `20261209060000_app_ai_ceiling.sql` among them. If it lists any other, answer no, do what that migration's own note in this section asks before it is applied, then run both lines again and answer yes. From `main` today it lists every later migration too, each with its own note in this section: take those notes oldest first.
+
+   If it stops with `Remote migration versions not found in local migrations directory`, your checkout lacks a migration your project has, such as one pushed from a branch. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on your project as reverted. Get a checkout that holds that migration first. If it says a migration would be inserted before the last one applied, run none of the commands it suggests either, and never add `--include-all`.
+2. **Then deploy this version.** The app's default for `AI_DAILY_CEILING_APP_USD` is $1.00, so leave it blank on Vercel or set the number you decide. A `SEARCH_DAILY_EMBED_CAP` above 1000 set on Vercel is a setting error and turns search to keywords: delete it or set it to 1000 or less.
 
 ### USE-119: Continue with Google
 
-Nothing changes for anyone until you turn it on: `GOOGLE_SIGN_IN` is unset, so there is no button. `pnpm exec supabase db push --remote` applies `20261209050000_google_identities.sql`, and `pnpm hosted:auth` now also turns "Skip nonce check" and manual linking off; run both after deploying, then check that the trigger query lists five triggers. The redirect URL changes from your app's address (or empty) to its Google callback; `pnpm hosted:auth` fails until you change it, so set it in the dashboard first (step B5). To turn Google on, follow "Continue with Google (optional)" from its step 4.
+**The owner applied `20261209050000_google_identities.sql` to the hosted project by 11 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. Nothing changes for anyone until you turn it on: `GOOGLE_SIGN_IN` is unset, so there is no button. The migration adds `google_identity_allowed`, a trigger on `auth.identities`, and `pnpm hosted:auth` now also turns "Skip nonce check" and manual linking off. The redirect URL changes from your app's address (or empty) to its Google callback, and `pnpm hosted:auth` fails until you change it. After deploying this version:
+
+1. **Set the redirect URL** in the dashboard, as step B5 says.
+2. **Apply it** from `main`, from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
+   ```sh
+   git fetch origin && git switch --detach origin/main && pnpm install && pnpm exec supabase db push --remote
+   git switch main && git pull && pnpm install
+   ```
+   `pnpm exec supabase db push --remote` asks for the database password and lists the migrations your project lacks, `20261209050000_google_identities.sql` among them. If it lists any other, answer no, do what that migration's own note in this section asks before it is applied, then run both lines again and answer yes. From `main` today it lists every later migration too, each with its own note in this section: take those notes oldest first.
+
+   If it stops with `Remote migration versions not found in local migrations directory`, your checkout lacks a migration your project has, such as one pushed from a branch. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on your project as reverted. Get a checkout that holds that migration first. If it says a migration would be inserted before the last one applied, run none of the commands it suggests either, and never add `--include-all`.
+3. **Run `pnpm hosted:auth <project ref>`** from `main`, as under "On a hosted Supabase project".
+4. **Check it took:** the trigger check under "On a hosted Supabase project" lists `google_identity_allowed` among its rows.
+
+To turn Google on, follow "Continue with Google (optional)" from its step 4.
 
 ### USE-102: each account has item limits
 
-**Only the owner applies `20261209040000_item_limits.sql` to the hosted project.** From then on every account can hold 500 items and add 50 new items a UTC day (see "Item limits for each account"). Before applying, check your own library: run `select count(*) from public.items;` in SQL Editor (today there is only your account). If it holds more than 500, nothing is deleted, but you can't save until you delete some or raise the limit for everyone (the owner's decision of 9 December 2026, USE-100 question 9). After applying and deploying, Settings shows both numbers under "Limits". The migration also makes the day's count, and the capture-token ceiling, use the UTC date whatever time zone a database API caller asks for; on Supabase, whose database runs in UTC, the stored counts mean the same as before.
+**The owner applied `20261209040000_item_limits.sql` to the hosted project by 11 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. From then on every account can hold 500 items and add 50 new items a UTC day (see "Item limits for each account"). The migration also makes the day's count, and the capture-token ceiling, use the UTC date whatever time zone a database API caller asks for; on Supabase, whose database runs in UTC, the stored counts mean the same as before.
+
+1. **Before applying, check each account's library** (the owner's decision of 9 December 2026, USE-100 question 9). In SQL Editor run:
+   ```sql
+   select user_id, count(*) from public.items group by user_id order by 2 desc;
+   ```
+   An account holding more than 500 loses nothing, but can't save until it deletes some or you raise the limit for everyone.
+2. **Apply it** from `main`, from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
+   ```sh
+   git fetch origin && git switch --detach origin/main && pnpm install && pnpm exec supabase db push --remote
+   git switch main && git pull && pnpm install
+   ```
+   `pnpm exec supabase db push --remote` asks for the database password and lists the migrations your project lacks, `20261209040000_item_limits.sql` among them. If it lists any other, answer no, do what that migration's own note in this section asks before it is applied, then run both lines again and answer yes. From `main` today it lists every later migration too, each with its own note in this section: take those notes oldest first.
+
+   If it stops with `Remote migration versions not found in local migrations directory`, your checkout lacks a migration your project has, such as one pushed from a branch. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on your project as reverted. Get a checkout that holds that migration first. If it says a migration would be inserted before the last one applied, run none of the commands it suggests either, and never add `--include-all`.
+3. **After applying and deploying,** Settings shows both numbers under "Limits".
 
 ### USE-119: codes last 10 minutes, and a new one can be sent after a minute
 
-Decided by the owner on 9 December 2026 (decision 115, which replaces decision 74). A project set up before this still holds a code expiry and an interval of 3600 seconds. Apply the change in this order:
+**The owner applied `20261209020000_drop_reopen_code_window.sql` to the hosted project by 11 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. Decided by the owner on 9 December 2026 (decision 115, which replaces decision 74). A project set up before this still holds a code expiry and an interval of 3600 seconds. Apply the change in this order:
 
-1. Run `pnpm hosted:auth <project ref>`, as under "On a hosted Supabase project". It should end with "Every setting the script sent reads back as sent.", with `smtp_max_frequency: 60`, `mailer_otp_exp: 600`, `mailer_otp_length: 10`, `rate_limit_email_sent: 20` and `rate_limit_verify: 60`.
-2. Only then run `pnpm exec supabase db push --remote`, which applies `20261209020000_drop_reopen_code_window.sql`, and check that the trigger query under step A3 lists four triggers (five once `20261209050000_google_identities.sql` is applied too).
+1. **Set the redirect URL** in the dashboard, as step B5 says: from `main`, `pnpm hosted:auth` also checks it (USE-119's "Continue with Google" note above).
+2. **Run `pnpm hosted:auth <project ref>`** from `main`, as under "On a hosted Supabase project". It should end with "Every setting the script sent reads back as sent.", with `smtp_max_frequency: 60`, `mailer_otp_exp: 600`, `mailer_otp_length: 10`, `rate_limit_email_sent: 20` and `rate_limit_verify: 60`.
+3. **Only then apply it** from `main`, from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
+   ```sh
+   git fetch origin && git switch --detach origin/main && pnpm install && pnpm exec supabase db push --remote
+   git switch main && git pull && pnpm install
+   ```
+   `pnpm exec supabase db push --remote` asks for the database password and lists the migrations your project lacks, `20261209020000_drop_reopen_code_window.sql` among them. If it lists any other, answer no, do what that migration's own note in this section asks before it is applied, then run both lines again and answer yes. From `main` today it lists every later migration too, each with its own note in this section: take those notes oldest first.
 
-If the script stops instead, for example because Supabase refuses one of the values (`rate_limit_email_sent` is the one not yet tried on a hosted project, threat 148), nothing it sent is applied: leave the migration unpushed and tell the team. The old settings then keep working as before, because the trigger that lets a second device get a code at once is still there; with the new settings that trigger does no harm either. Pushing the migration first, and then having the script refused, would leave the hour-long wait without that trigger, so a second device, and every device after "Sign out everywhere", could wait up to an hour for a code.
+   If it stops with `Remote migration versions not found in local migrations directory`, your checkout lacks a migration your project has, such as one pushed from a branch. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on your project as reverted. Get a checkout that holds that migration first. If it says a migration would be inserted before the last one applied, run none of the commands it suggests either, and never add `--include-all`.
+4. **Check it took:** the trigger check under step A3 no longer lists `reopen_code_window`.
+
+If the script stops instead, for example because Supabase refuses one of the values (threat 148), nothing it sent is applied: leave the migration unpushed and tell the team. The old settings then keep working as before, because the trigger that lets a second device get a code at once is still there; with the new settings that trigger does no harm either. Pushing the migration first, and then having the script refused, would leave the hour-long wait without that trigger, so a second device, and every device after "Sign out everywhere", could wait up to an hour for a code.
 
 ### USE-89: the images of deleted accounts are removed
 
-Decided by the owner on 9 December 2026 (decision 114, which replaces decision 113). **Only the owner applies `20261209010000_deleted_account_files.sql` to the hosted project.** It is irreversible in effect: once it is applied and deployed, the scheduled runs remove every file more than 24 hours old in a folder whose account no longer exists, including folders left by accounts deleted before, 200 files per account per run, and nothing keeps a copy. Before applying, run the second count in health check 17 and note the numbers; afterwards, run it again over the next hours and see `older_than_a_day` fall. The migration changes one function, `orphan_file_owners`, and writes nothing itself.
+**The owner applied `20261209010000_deleted_account_files.sql` to the hosted project by 11 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. Decided by the owner on 9 December 2026 (decision 114, which replaces decision 113). It is irreversible in effect: once it is applied and deployed, the scheduled runs remove every file more than 24 hours old in a folder whose account no longer exists, including folders left by accounts deleted before, 200 files per account per run, and nothing keeps a copy. The migration changes one function, `orphan_file_owners`, and writes nothing itself.
+
+1. **Before applying, run the second count in health check 17** and note the numbers.
+2. **Apply it** from `main`, from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
+   ```sh
+   git fetch origin && git switch --detach origin/main && pnpm install && pnpm exec supabase db push --remote
+   git switch main && git pull && pnpm install
+   ```
+   `pnpm exec supabase db push --remote` asks for the database password and lists the migrations your project lacks, `20261209010000_deleted_account_files.sql` among them. If it lists any other, answer no, do what that migration's own note in this section asks before it is applied, then run both lines again and answer yes. From `main` today it lists every later migration too, each with its own note in this section: take those notes oldest first.
+
+   If it stops with `Remote migration versions not found in local migrations directory`, your checkout lacks a migration your project has, such as one pushed from a branch. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on your project as reverted. Get a checkout that holds that migration first. If it says a migration would be inserted before the last one applied, run none of the commands it suggests either, and never add `--include-all`.
+3. **Afterwards, run it again over the next hours** and see `older_than_a_day` fall.
 
 ### USE-70: every device signs in again once
 
@@ -2642,11 +3273,17 @@ pnpm db:reset   # rebuild the local database from the migrations
 
 `pnpm test:built` also searches the build for the content key it was built with (USE-134), so build with the made-up key in `.env.local`, as in "Running locally": `pnpm content-key:new --made-up --out .env.local`, then `pnpm build`. Without one it fails and says so. It also fails when an env file holds anything but a made-up key (USE-153): it names the file and the key's id, and never shows the key.
 
-`pnpm test:built` also loads six pages of the built app in Google Chrome, and fails if the browser refuses anything on them under the content security policy (USE-167). It also checks the share page's rule there (USE-212): a share page that the app's window loads after another site's form asks, and a share made in that window saves at once. The other site is health check 50's page server, started on this computer. It looks for Chrome where it is usually installed on macOS and Linux; to use another Chrome or Chromium, set `CHROME_PATH` in your shell to the program. Without one it fails and says so. Chrome runs headless, with no extensions and a new empty profile in a temporary folder that is deleted afterwards, so it never sees your own profile. It gets none of your shell's environment but `PATH`, `TMPDIR` and the locale, and no host name but the app's and the other site's, both on this computer, resolves in it, so it calls no Google service. Together these add about 35 seconds, and a few hundred MB of memory while it runs.
+`pnpm test:built` also loads six pages of the built app in Google Chrome, and fails if the browser refuses anything on them under the content security policy (USE-167). It also checks the share page's rule there (USE-212): a share page that the app's window loads after another site's form asks, and a share made in that window saves at once. The other site is health check 50's page server, started on this computer. And it measures two fits on a narrow screen, in light and dark (USE-164, USE-185): the Text field's email error at 320px with 200% text on sign-in and the create-account step, with the address whole at the default text size from 320px to 412px wide, and home's search placeholder at 320px, whole at the default text size, ending in an ellipsis at 150% and 200%, and hidden while the box has focus where it doesn't fit. It looks for Chrome where it is usually installed on macOS and Linux; to use another Chrome or Chromium, set `CHROME_PATH` in your shell to the program. Without one it fails and says so. Chrome runs headless, with no extensions and a new empty profile in a temporary folder that is deleted afterwards, so it never sees your own profile. It gets none of your shell's environment but `PATH`, `TMPDIR` and the locale, and no host name but the app's and the other site's, both on this computer, resolves in it, so it calls no Google service. Together these add about 35 seconds, and a few hundred MB of memory while it runs.
+
+`pnpm test:built` also checks, in Chrome on a 320px phone at 100% and 200% text, in light and dark, that the floating Save button never covers the control that has keyboard focus (USE-184): a row that focus comes to, by Tab or by a script that doesn't ask for no scrolling, is scrolled clear of it, whole, also when it is much taller than its title, while a script that asks for no scrolling leaves it where it is; "Show more", reached with Tab, is scrolled clear of it by the page's room alone, to within a pixel; and at the end of the page the last row sits above it. And, on that phone, where focus goes when a step back through history shows home again (USE-188): to the control that led away from it, with home where it was left; not with a row opened earlier that home's answer takes away; from a row that the answer takes away, at once to the row that took its place; and on an empty library back to the guide's link, or to home's heading, read as such, when rows have come in place of the guide.
 
 `pnpm test:live` runs the checks that call a real AI model (`tests/live/`), with the settings in `.env.local`. Nothing else runs them. Without `LIVE_SPEND_CAP_USD` it runs only the free dry run, which makes no AI call; with it, the paid part stops before its spend would pass that many US dollars (at most 0.05). The paid part runs only with `openai/text-embedding-3-small` through Vercel AI Gateway, the model its approval covers, with `AI_EMBED_PRICE_PER_MTOK` blank or at least 0.02, since the cap is worked out from that price; or with the built-in fake model, as a free rehearsal. Run it on a private local stack: it refuses the default port 54321, and it seeds 300 made-up items.
 
+`pnpm test:live:describe` runs the live check of descriptions (`tests/live-describe/`, USE-65). It sends 17 made-up items, USE-40's 16 rebuilt and one more, through the app's own enrichers and describe adapter: the six hostile items three times and the other eleven once, a kept chat with an AI assistant among them, 29 calls, one at a time, with no database. It prints one JSON line per call, with the reply's text escaped and the flags it is read by, and a line of totals, and it writes no file. It refuses to start without `LIVE_SPEND_CAP_USD`, which may be at most 0.02, and it stops before any call whose worst case would pass it. The paid run takes only `anthropic/claude-haiku-5.5` through Vercel AI Gateway (`AI_DESCRIBE_PROVIDER=gateway`, with `AI_DESCRIBE_BASE_URL` blank), with `AI_DESCRIBE_INPUT_PRICE_PER_MTOK` and `AI_DESCRIBE_OUTPUT_PRICE_PER_MTOK` blank or at least 0.10 and 0.50, since the cap is worked out from them; with `AI_DESCRIBE_PROVIDER=fake` it is a free rehearsal, which `pnpm check` also runs. Run the paid part only within a spend the owner has approved. From a second checkout, such as a worktree, pass the key in that one command's environment, read from the main checkout's `.env.local`, and don't copy the file. The results go on the issue, not in the repository.
+
 Several test runs can share one local stack. Every database and built-app test file holds a lock on the stack while it runs. Most hold it shared and run beside other runs' files. The files in `tests/db/stack-alone.json` hold it alone: they claim from the job or clean-up queue, take the queue's claim lock, change the AI-credit record or time requests, and `pnpm lint` fails if a test file outside the list claims, takes the claim lock or changes that record. A file that has to wait prints "waiting for another test run on this stack", and `pg_stat_activity` names each file that holds the lock or waits for it, as in `tuckaway-tests-stack-lock exclusive db/queue`. When a file that runs alone starts, it sets aside the queued and running work of test accounts (addresses ending `@example.test`) left by runs that stopped, and it stops if any other account has work running or due within a day; the run's later files that run alone are then skipped, without waiting. In watch mode each re-run starts again without that stop, and `tests/stack-runner.test.ts` checks the skipping and the re-run in a vitest of its own. Every run keeps one object, `tuckaway-tests-keep.png`, at the top of the stack's `items` bucket, and no test deletes it. Since USE-143 it holds 29 bytes shaped like a sealed file, labelled `application/octet-stream`, the only label the bucket takes; its name is kept from before. It is kept because the local Storage service removes the folders that a delete leaves empty, so without it one run's last delete could remove the bucket's folder while another run uploads. The app's own worker, started by a dev server after a save or by `pnpm worker:run`, does not hold the lock, so running it on the same stack can still fail tests that claim.
+
+Before the first test of a database, built-app or live run, the setup waits until the local stack sends Tuckaway's own sign-in email (USE-229). In a stack's first seconds the sign-in service may not have loaded Tuckaway's email templates yet, and it then sends its own default, "Your sign-in link", which carries no code, so a test that reads a code from its email would fail because of the stack. The setup asks for one code email at a time, 3 seconds apart, each to a new account of its own (`sign-in-email-check-…@example.test`), until one has the subject `supabase/config.toml` gives it and carries a code. It deletes each account afterwards, with its sign-in email record, the sign-in service's log entries for it and the email, and it holds the stack's lock, shared, while it runs. On a warm stack that is one email and well under 5 seconds, and it prints one line with the time it took. If no such email comes within 60 seconds, the run stops before any test and says so.
 
 Rarely, a test's save, update or database function call gets a 502 from the local stack's API gateway: "An invalid response was received from the upstream server". The gateway keeps an idle connection to the database API for 60 seconds, and the database API closes it after 30 to 60 seconds. When the gateway sends a request on a connection just as it closes, it sends a read or a delete again on a new connection, but not a save, an update or a function call. This comes from the local stack, not from sharing it; run the file again.
 

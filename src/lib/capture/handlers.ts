@@ -9,6 +9,7 @@ import { slowDownResponse } from "@/lib/limits/requests";
 
 import { captureItem, storeUpload } from "./capture";
 import { CaptureRefused, type CaptureContext, type LimitReached } from "./context";
+import { isImportRequest } from "./import-request";
 import type { CaptureLogger } from "./log";
 import { MAX_FILE_BYTES, parseCapture, parseUploadTarget, VALIDATION_MESSAGES, type CaptureInput, type Parsed } from "./schema";
 
@@ -153,7 +154,10 @@ type Checked<T> = { ok: true; ctx: CaptureContext; input: T } | { ok: false; res
 /**
  * The checks both endpoints start with, in order: who, from where, for which
  * account, and how many (USE-116). Over the account's capture limits, nothing
- * is read, stored or saved.
+ * is read, stored or saved. A session's request marked as the import's is
+ * counted against the import's part of the minute (USE-194). Its refusal is
+ * logged as `import_slow_down`, whatever turned it away: the import's part,
+ * the whole minute or the day.
  */
 async function checkCaller(request: Request, deps: CaptureDeps): Promise<Checked<null>> {
   const ctx = await deps.authenticate(request);
@@ -171,8 +175,11 @@ async function checkCaller(request: Request, deps: CaptureDeps): Promise<Checked
   // Session requests only: a token names its own account.
   const changed = auth === "session" ? accountChanged(request, ctx.userId) : null;
   if (changed) return { ok: false, response: changed, outcome: "account_changed", auth };
-  const verdict = await ctx.takeRequest();
-  if (verdict.outcome === "slow_down") return { ok: false, response: slowDownResponse(verdict.retryAfter), outcome: "slow_down", auth };
+  // Read with the other checks that need no database. A token's request was
+  // counted at its lookup with the whole minute, whatever it carries.
+  const forImport = auth === "session" && isImportRequest(request);
+  const verdict = await ctx.takeRequest(forImport ? "import" : undefined);
+  if (verdict.outcome === "slow_down") return { ok: false, response: slowDownResponse(verdict.retryAfter), outcome: forImport ? "import_slow_down" : "slow_down", auth };
   // The database refused the session before counting: it has ended.
   if (verdict.outcome === "signed_out") return { ok: false, response: refuse(401, "unauthorized"), outcome: "unauthorized", auth };
   return { ok: true, ctx, input: null };

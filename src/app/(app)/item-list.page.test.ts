@@ -1,0 +1,494 @@
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { Activity, createElement, type ActivityProps, type ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { resetOpened } from "@/lib/items/opened";
+import { toListItem, type ItemsPage, type ListItem } from "@/lib/items/summary";
+import { MINUTE_TEXT } from "@/lib/limits/slow-down";
+import type { ShrunkImage } from "@/lib/save/shrink";
+import { SEARCH_PAUSE_MS } from "@/lib/search/state";
+
+import { focusWhenGone, whenGone } from "../../../tests/focus-when-gone";
+import { AddControl } from "./add-control";
+import { ItemList } from "./item-list";
+import { SaveProvider } from "./save-provider";
+import { HomeTopBar } from "./top-bar";
+
+// Home's "Show more" is a busy button while it loads (USE-239, docs/DESIGN.md
+// "Busy button"): it keeps focus and a press sends nothing. After a failed
+// press, the line above "Try again" keeps its space, unseen and unread, until
+// the answer, which is drawn afresh. happy-dom has no layout, so these tests
+// check what keeps the button still; where it is drawn is checked by hand, in
+// headless Chrome at 320px with 100% and 200% text.
+
+vi.mock("next/link", () => ({
+  default: ({ href, children, className }: { href: unknown; children?: ReactNode; className?: string }) => createElement("a", { href: String(href), className }, children),
+}));
+// A chosen image is made smaller only when a test answers, as in
+// ./add-control.page.test.ts.
+const shrink = vi.hoisted(() => ({ waiting: [] as ((image: ShrunkImage | null) => void)[] }));
+vi.mock("@/lib/save/shrink", async (original) => ({
+  ...(await original<typeof import("@/lib/save/shrink")>()),
+  shrinkImage: () => new Promise<ShrunkImage | null>((resolve) => shrink.waiting.push(resolve)),
+}));
+
+const OWNER = "11111111-1111-4111-8111-111111111111";
+const LOADED_AT = Date.parse("2026-12-05T13:00:00Z");
+
+/** An item saved `n` minutes after noon: the higher the number, the newer. */
+function item(n: number): ListItem {
+  return toListItem({
+    id: `00000000-0000-4000-8000-0000000000${String(n).padStart(2, "0")}`,
+    kind: "note",
+    status: "ready",
+    sourceUrl: null,
+    note: null,
+    skipAi: true,
+    createdAt: `2026-12-05T12:${String(n).padStart(2, "0")}:00+00:00`,
+    title: `Item ${n}`,
+  });
+}
+
+const pageOf = (ns: number[], nextCursor: string | null): ItemsPage => ({ items: ns.map(item), nextCursor });
+
+const FAILED = () => new Response(null, { status: 500 });
+const SIGNED_OUT = () => new Response(null, { status: 401 });
+const DAY = () => Response.json({ error: "slow_down" }, { status: 429, headers: { "retry-after": "3600" } });
+const MINUTE = () => Response.json({ error: "slow_down" }, { status: 429, headers: { "retry-after": "60" } });
+/** The browser is signed in to another account now (threat 53). */
+const ACCOUNT_CHANGED = () => Response.json({ error: "account_changed" }, { status: 409 });
+const PAGE =(ns: number[], nextCursor: string | null) => () => Response.json({ ...pageOf(ns, nextCursor), owner: OWNER });
+
+const settle = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 10))));
+
+/** A server that answers each request with the next of `answers`, when the test lets it. */
+function server(...answers: (() => Response)[]) {
+  const asked: string[] = [];
+  const waiting: (() => void)[] = [];
+  vi.stubGlobal("fetch", (url: string) => {
+    asked.push(url);
+    const answer = answers.shift();
+    return new Promise<Response>((resolve) => waiting.push(() => resolve(answer ? answer() : FAILED())));
+  });
+  return {
+    asked,
+    async answer() {
+      waiting.shift()?.();
+      await settle();
+    },
+    /** The next answer, sent outside `act`, for `focusWhenGone`. */
+    release() {
+      waiting.shift()?.();
+    },
+  };
+}
+
+function home() {
+  render(createElement(SaveProvider, null, createElement("main", null, createElement(ItemList, { owner: OWNER, initial: pageOf([9, 8, 7], "after-7"), serverNow: LOADED_AT, importBacklog: null }))));
+}
+
+const titles = () => [...document.querySelectorAll("main li p > a")].map((link) => link.textContent?.replace("Note: ", ""));
+const rowLink = (n: number) => document.querySelector<HTMLAnchorElement>(`main li a[href="/items/${item(n).id}"]`)!;
+const button = () => document.querySelector<HTMLButtonElement>("main section button")!;
+const alert = () => screen.getByRole("alert");
+/** The alert's lines that are drawn: everything in it that is not kept unseen. */
+const shownLines = () => [...alert().querySelectorAll("p")].filter((line) => !line.closest(".invisible"));
+
+function expectBusy(pressed: HTMLButtonElement) {
+  expect(button()).toBe(pressed);
+  expect(document.activeElement).toBe(pressed);
+  expect(pressed.textContent).toBe("Loading…");
+  expect(pressed.getAttribute("aria-disabled")).toBe("true");
+  expect(pressed.hasAttribute("disabled")).toBe(false);
+  // The look of a busy outlined button, as `disabled` gave it before.
+  expect(pressed.className).toContain("aria-disabled:text-muted");
+}
+
+/** The line that was above "Try again" is still there, unseen and unread, with the gap below it: its space is kept. */
+function expectKept(words: string) {
+  const kept = alert().querySelector(".invisible");
+  expect(kept?.textContent).toBe(words);
+  expect(alert().children).toHaveLength(1);
+  expect(alert().className).toContain("mb-3");
+  expect(shownLines()).toEqual([]);
+}
+
+describe("home's Show more, while it loads", () => {
+  // What home has drawn and seen is kept for the visit (USE-154): each test starts a new one.
+  beforeEach(() => {
+    resetOpened();
+  });
+
+  it("keeps focus, is marked busy, and a second press, Space or Enter sends nothing; focus stays on it after the page", async () => {
+    const network = server(PAGE([6, 5], "after-5"));
+    const user = userEvent.setup();
+    home();
+    const pressed = button();
+    expect(pressed.textContent).toBe("Show more");
+    await user.click(pressed);
+    expectBusy(pressed);
+    // Nothing was above it, so nothing is kept.
+    expect(alert().children).toHaveLength(0);
+
+    await user.click(pressed);
+    await user.keyboard(" ");
+    await user.keyboard("{Enter}");
+    expectBusy(pressed);
+    expect(network.asked).toEqual(["/api/items?cursor=after-7"]);
+
+    await network.answer();
+    expect(titles()).toEqual(["Item 9", "Item 8", "Item 7", "Item 6", "Item 5"]);
+    expect(button()).toBe(pressed);
+    expect(pressed.textContent).toBe("Show more");
+    expect(pressed.hasAttribute("aria-disabled")).toBe(false);
+    expect(document.activeElement).toBe(pressed);
+  });
+
+  it("after Couldn't load more., keeps the line's space until the answer, which is drawn afresh", async () => {
+    const network = server(FAILED, FAILED, PAGE([6], null));
+    const user = userEvent.setup();
+    home();
+    const pressed = button();
+    await user.click(pressed);
+    await network.answer();
+    const failed = shownLines();
+    expect(failed.map((line) => line.textContent)).toEqual(["Couldn't load more."]);
+    expect(pressed.textContent).toBe("Try again");
+    expect(document.activeElement).toBe(pressed);
+
+    await user.click(pressed);
+    expectBusy(pressed);
+    expectKept("Couldn't load more.");
+    await user.keyboard("{Enter}");
+    expect(network.asked).toHaveLength(2);
+
+    // The same words again, in a line put in afresh, so a screen reader says them again.
+    await network.answer();
+    const again = shownLines();
+    expect(again.map((line) => line.textContent)).toEqual(["Couldn't load more."]);
+    expect(again[0]).not.toBe(failed[0]);
+    expect(alert().querySelector(".invisible")).toBeNull();
+    expect(button()).toBe(pressed);
+    expect(pressed.textContent).toBe("Try again");
+    expect(document.activeElement).toBe(pressed);
+
+    // The last page: the row shows above, the line and the button go.
+    await user.click(pressed);
+    expectKept("Couldn't load more.");
+    await network.answer();
+    expect(titles()).toEqual(["Item 9", "Item 8", "Item 7", "Item 6"]);
+    expect(document.querySelector('main [role="alert"]')).toBeNull();
+    expect(document.querySelector("main section button")).toBeNull();
+  });
+
+  it("after the minute's line, keeps the line's space until the answer, and a page then shows above with the line gone", async () => {
+    const network = server(MINUTE, PAGE([6, 5], "after-5"));
+    const user = userEvent.setup();
+    home();
+    const pressed = button();
+    await user.click(pressed);
+    await network.answer();
+    expect(shownLines().map((line) => line.textContent)).toEqual([MINUTE_TEXT]);
+    expect(pressed.textContent).toBe("Try again");
+
+    await user.click(pressed);
+    expectBusy(pressed);
+    expectKept(MINUTE_TEXT);
+    await user.click(pressed);
+    expect(network.asked).toHaveLength(2);
+
+    await network.answer();
+    expect(titles()).toEqual(["Item 9", "Item 8", "Item 7", "Item 6", "Item 5"]);
+    expect(alert().children).toHaveLength(0);
+    expect(button()).toBe(pressed);
+    expect(pressed.textContent).toBe("Show more");
+    expect(document.activeElement).toBe(pressed);
+  });
+
+  it("after the minute's line, gives the day's line focus in the button's place, as before", async () => {
+    const network = server(MINUTE, () => Response.json({ error: "slow_down" }, { status: 429, headers: { "retry-after": "3600" } }));
+    const user = userEvent.setup();
+    home();
+    await user.click(button());
+    await network.answer();
+    await user.click(button());
+    expectKept(MINUTE_TEXT);
+
+    await network.answer();
+    const day = shownLines();
+    expect(day).toHaveLength(1);
+    expect(day[0].textContent).toMatch(/^You've reached today's limit for loading items\./);
+    expect(document.activeElement).toBe(day[0]);
+    expect(alert().querySelector(".invisible")).toBeNull();
+    expect(document.querySelector("main section button")).toBeNull();
+  });
+});
+
+// Where focus goes when "Show more" goes (USE-240, docs/DESIGN.md, "Where
+// focus goes when Show more goes"): to what took its place, only if focus was
+// on it, and in the same task, so it never falls to the page.
+describe("home's Show more, when its answer takes it away", () => {
+  beforeEach(() => {
+    resetOpened();
+  });
+
+  /** Home with "Show more" pressed and its answer waiting. */
+  async function pressed(...answers: (() => Response)[]) {
+    const network = server(...answers);
+    const user = userEvent.setup();
+    home();
+    const more = button();
+    await user.click(more);
+    expect(document.activeElement).toBe(more);
+    return { network, user, more };
+  }
+
+  it("moves focus to the first new row in the task that draws the last page, and announces nothing new", async () => {
+    const { network, more } = await pressed(PAGE([6, 5], null));
+    const focused = await focusWhenGone(more, network.release);
+    expect(titles()).toEqual(["Item 9", "Item 8", "Item 7", "Item 6", "Item 5"]);
+    expect(focused).toBe(rowLink(6));
+    expect(document.activeElement).toBe(rowLink(6));
+    expect(document.querySelector('main [role="alert"]')).toBeNull();
+  });
+
+  it("moves focus to the last row when the last page brings none", async () => {
+    const { network, more } = await pressed(PAGE([], null));
+    const focused = await focusWhenGone(more, network.release);
+    expect(titles()).toEqual(["Item 9", "Item 8", "Item 7"]);
+    expect(focused).toBe(rowLink(7));
+    expect(document.activeElement).toBe(rowLink(7));
+  });
+
+  it("moves focus to Sign in again in the task that draws it when the answer is signed out, and the message is read out", async () => {
+    const { network, more } = await pressed(SIGNED_OUT);
+    const focused = await focusWhenGone(more, network.release);
+    const signIn = screen.getByRole("link", { name: "Sign in again" });
+    expect(focused).toBe(signIn);
+    expect(document.activeElement).toBe(signIn);
+    expect(shownLines().map((line) => line.textContent)).toEqual(["You've been signed out. Sign in again to see more."]);
+  });
+
+  it("moves focus to the day's line in the task that takes it away, when the answer is a slow-down for the day", async () => {
+    const { network, more } = await pressed(DAY);
+    const focused = await focusWhenGone(more, network.release);
+    const day = shownLines();
+    expect(day.map((line) => line.textContent)).toEqual([expect.stringMatching(/^You've reached today's limit for loading items\./)]);
+    expect(focused).toBe(day[0]);
+    expect(document.activeElement).toBe(day[0]);
+  });
+
+  it.each([
+    ["the last page", PAGE([6, 5], null)],
+    ["signed out", SIGNED_OUT],
+  ])("leaves focus where it was moved while it loaded, when the answer is %s", async (_name, answer) => {
+    const { network, user, more } = await pressed(answer);
+    await user.tab({ shift: true });
+    expect(document.activeElement).toBe(rowLink(7));
+    const focused = await focusWhenGone(more, network.release);
+    expect(focused).toBe(rowLink(7));
+    expect(document.activeElement).toBe(rowLink(7));
+  });
+});
+
+// The out-of-date notice on home (USE-248, docs/DESIGN.md "Out-of-date
+// notice"). Focus that went with the list moves to the notice's heading in the
+// task that puts the notice up, and the heading is read with the paragraph as
+// its description, so the notice is no alert as well: nothing is said twice.
+// Focus moved to the wordmark meanwhile stays there, and the notice is an
+// alert. Behind the add sheet the notice waits, and its heading takes focus as
+// the sheet closes.
+describe("the out-of-date notice on home", () => {
+  const PARAGRAPH = "You're signed in to a different account now. Reload to see that account's items.";
+
+  beforeEach(() => {
+    resetOpened();
+  });
+
+  /** Home as the app draws it: the top bar, then the list and the add control after it. */
+  function wholeHome() {
+    render(
+      createElement(
+        SaveProvider,
+        null,
+        createElement(HomeTopBar),
+        createElement("main", null, createElement(ItemList, { owner: OWNER, initial: pageOf([9, 8, 7], "after-7"), serverNow: LOADED_AT, importBacklog: null }), createElement(AddControl)),
+      ),
+    );
+  }
+
+  const heading = () => screen.getByRole("heading", { name: "This tab is out of date" });
+  /** What a screen reader is told in the task that puts the notice up: where focus is, and the notice if it is an alert. */
+  const told = () => ({ focused: document.activeElement, alert: document.querySelector("main section[role='alert']") });
+
+  /** Focused on its heading, which is described by the paragraph, and no alert besides. */
+  function expectReadFromHeading(focused: Element | null) {
+    const own = heading();
+    expect(focused).toBe(own);
+    expect(document.activeElement).toBe(own);
+    expect(screen.getByRole("heading", { name: "This tab is out of date", description: PARAGRAPH })).toBe(own);
+    expect(own.getAttribute("tabindex")).toBe("-1");
+    expect(own.closest("section")?.hasAttribute("role")).toBe(false);
+    // The add sheet's alert region stays, closed and empty.
+    for (const region of document.querySelectorAll('[role="alert"]')) expect(region.textContent).toBe("");
+  }
+
+  /** The add sheet opened from the floating Save, with a note typed and its Save pressed: the save is on its way. */
+  async function saveNote(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(document.querySelector<HTMLButtonElement>("main > button")!);
+    const dialog = document.querySelector("dialog")!;
+    await user.keyboard("a made-up note");
+    const save = dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    await user.click(save);
+    return { dialog, save };
+  }
+
+  it("after Show more: focus is on its heading from the task that puts it up, it is read from there once, and Tab then reaches Reload", async () => {
+    const network = server(ACCOUNT_CHANGED);
+    const user = userEvent.setup();
+    wholeHome();
+    const more = button();
+    await user.click(more);
+    expect(document.activeElement).toBe(more);
+    expectReadFromHeading(await focusWhenGone(more, network.release));
+    // The top bar keeps only the wordmark.
+    expect(screen.getAllByRole("link").map((link) => link.textContent)).toEqual(["Tuckaway"]);
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Reload" }));
+  });
+
+  it("after a search, with focus in the search box: focus is on its heading from the task that puts it up", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const network = server(ACCOUNT_CHANGED);
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      wholeHome();
+      const box = screen.getByRole("textbox", { name: "Search everything you've saved" });
+      await user.type(box, "made-up words");
+      act(() => void vi.advanceTimersByTime(SEARCH_PAUSE_MS));
+      expect(network.asked).toEqual(["/api/search"]);
+      expect(document.activeElement).toBe(box);
+      expectReadFromHeading(await focusWhenGone(box, network.release));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("after Show more, with focus moved to the wordmark while it waited: focus stays there, and the notice is an alert from the task that puts it up", async () => {
+    const network = server(ACCOUNT_CHANGED);
+    const user = userEvent.setup();
+    wholeHome();
+    const more = button();
+    await user.click(more);
+    const wordmark = screen.getByRole("link", { name: "Tuckaway" });
+    wordmark.focus();
+    const seen = await whenGone(more, network.release, told);
+    expect(seen.focused).toBe(wordmark);
+    expect(seen.alert).toBe(heading().closest("section"));
+    expect(document.activeElement).toBe(wordmark);
+    expect(screen.getByRole("alert").textContent).toContain(PARAGRAPH);
+  });
+
+  it("after the add sheet's Save: waits behind the sheet, with focus kept in the sheet and no alert", async () => {
+    const network = server(ACCOUNT_CHANGED);
+    const user = userEvent.setup();
+    wholeHome();
+    const { dialog, save } = await saveNote(user);
+    const seen = await whenGone(rowLink(9), network.release, told);
+    expect(seen).toEqual({ focused: save, alert: null });
+    expect(dialog.open).toBe(true);
+    expect(document.activeElement).toBe(save);
+    // The sheet says it in its own words.
+    expect(within(dialog).getByRole("alert").textContent).toContain("This tab is signed in to a different account now. Copy your text, then reload.");
+    expect(heading().closest("section")?.hasAttribute("role")).toBe(false);
+  });
+
+  it.each([
+    ["the close button", (dialog: HTMLDialogElement) => within(dialog).getByRole("button", { name: "Close" }).click()],
+    // As Chrome answers Escape on a modal dialog: `cancel` first, which the sheet takes over.
+    ["Escape", (dialog: HTMLDialogElement) => dialog.dispatchEvent(new Event("cancel", { cancelable: true }))],
+  ])("after the add sheet's Save, takes focus on its heading in the task that closes the sheet by %s", async (_way, close) => {
+    const network = server(ACCOUNT_CHANGED);
+    const user = userEvent.setup();
+    wholeHome();
+    const { dialog } = await saveNote(user);
+    await network.answer();
+    // The sheet's Reload goes with its message as the sheet closes.
+    const reload = within(dialog).getByRole("button", { name: "Reload" });
+    const focused = await focusWhenGone(reload, () => close(dialog));
+    expect(dialog.open).toBe(false);
+    expectReadFromHeading(focused);
+  });
+
+  describe("after an image's save, answered once the sheet has closed", () => {
+    beforeEach(() => {
+      shrink.waiting.length = 0;
+      vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:made-for-this-draft");
+      vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    });
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it("has focus on its heading from the task that puts it up, and again as the sheet that came back over it closes", async () => {
+      const network = server(ACCOUNT_CHANGED);
+      const user = userEvent.setup();
+      wholeHome();
+      const floating = document.querySelector<HTMLButtonElement>("main > button")!;
+      await user.click(floating);
+      const dialog = document.querySelector("dialog")!;
+      const picker = dialog.querySelector<HTMLInputElement>('input[type="file"]')!;
+      // The browser's own file dialog is not opened.
+      vi.spyOn(picker, "click").mockImplementation(() => {});
+      await user.click(screen.getByRole("button", { name: "Choose an image" }));
+      fireEvent.change(picker, { target: { files: [new File(["x"], "photo.jpg", { type: "image/jpeg" })] } });
+      await act(async () => {
+        shrink.waiting.shift()?.({ blob: new Blob(["x"], { type: "image/webp" }), contentType: "image/webp", width: 10, height: 10, small: null });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      await user.click(dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!);
+      // The sheet closes as the upload starts, and Save has focus again.
+      expect(dialog.open).toBe(false);
+      expect(document.activeElement).toBe(floating);
+      expect(network.asked).toHaveLength(1);
+
+      // Save goes with the page, so focus doesn't fall to the page in between.
+      expect(await focusWhenGone(floating, network.release)).toBe(heading());
+      // The sheet comes back with what was in it, and says it in its own words.
+      expect(dialog.open).toBe(true);
+      expect(dialog.contains(document.activeElement)).toBe(true);
+      expect(within(dialog).getByRole("alert").textContent).toContain("This tab is signed in to a different account now. Copy your text, then reload.");
+
+      const reload = within(dialog).getByRole("button", { name: "Reload" });
+      expectReadFromHeading(await focusWhenGone(reload, () => within(dialog).getByRole("button", { name: "Close" }).click()));
+    });
+  });
+  // A page the router keeps hidden after Back can show the notice too.
+  it("after the add sheet closes, focus goes to the heading that can be seen, not to one on a page the router keeps hidden", async () => {
+    const network = server(ACCOUNT_CHANGED);
+    const user = userEvent.setup();
+    // The hidden page comes before home in the document, so its notice is found first.
+    render(
+      createElement(
+        SaveProvider,
+        null,
+        createElement(HomeTopBar),
+        createElement(Activity, { mode: "hidden" } as ActivityProps, createElement("main", null, createElement(ItemList, { owner: OWNER, initial: pageOf([1], null), serverNow: LOADED_AT, importBacklog: null }))),
+        createElement("main", null, createElement(ItemList, { owner: OWNER, initial: pageOf([9, 8, 7], "after-7"), serverNow: LOADED_AT, importBacklog: null }), createElement(AddControl)),
+      ),
+    );
+    await user.click(document.querySelector<HTMLButtonElement>("main > button")!);
+    const dialog = document.querySelector("dialog")!;
+    await user.keyboard("a made-up note");
+    await user.click(dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!);
+    await network.answer();
+    const headings = [...document.querySelectorAll<HTMLElement>("main [data-stale-heading]")];
+    expect(headings.map((heading) => heading.checkVisibility())).toEqual([false, true]);
+    const reload = within(dialog).getByRole("button", { name: "Reload" });
+    const focused = await focusWhenGone(reload, () => within(dialog).getByRole("button", { name: "Close" }).click());
+    expect(dialog.open).toBe(false);
+    expect(focused).toBe(headings[1]);
+    expect(document.activeElement).toBe(headings[1]);
+  });
+});

@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 
 import { Button, TEXT_LINK } from "@/components/button";
 import { ErrorIcon } from "@/components/icons";
@@ -14,7 +14,7 @@ import type { AiNoteFacts } from "@/lib/guide/ai-note";
 import type { DataBudget } from "@/lib/limits/data-budget";
 import { fetchAgain, fetchMore, type LoadedPage } from "@/lib/items/client";
 import { appendPage, listFor, rowsOf, setMore, startList, withFirstPage, type ListState } from "@/lib/items/list-state";
-import { clearDeletedNotice, deletedNoticeFor, newToHome, noteDrawn, noteHomeRead, openedToKeep, seenBefore, seenFor, watchSeen, type SeenRow } from "@/lib/items/opened";
+import { clearDeletedNotice, deletedNoticeFor, itemPath, newToHome, noteDrawn, noteHomeRead, openedToKeep, seenBefore, seenFor, watchSeen, type SeenRow } from "@/lib/items/opened";
 import type { ItemsPage, ListItem } from "@/lib/items/summary";
 import { itemDataText } from "@/lib/limits/slow-down";
 import { addedFor } from "@/lib/save/state";
@@ -30,6 +30,7 @@ import { ReviewNotice } from "./review-notice";
 import { useSave } from "./save-provider";
 import { SearchArea } from "./search";
 import { SlowDownLine } from "./slow-down-line";
+import { StaleNotice } from "./stale-notice";
 import { WaysToSave } from "./ways-to-save";
 
 // The times on screen are refreshed twice a minute. The first render in the
@@ -65,50 +66,6 @@ function useAdded(owner: string): ListItem[] {
   const { state, dispatch } = useSave();
   useEffect(() => dispatch({ type: "claim", owner }), [dispatch, owner]);
   return addedFor(state, owner);
-}
-
-/**
- * Shown in place of every item once the server has said that the session
- * belongs to another account than this page was drawn for. Nothing held for
- * either account is drawn beside it. The button loads the page again, as a
- * new document, for whoever is signed in now.
- */
-export function StaleNotice({
-  notDeleted = false,
-  notChanged = false,
-  notSignedOut = false,
-  authenticator = null,
-  accountNotDeleted = false,
-}: {
-  notDeleted?: boolean;
-  /** When saving a correction was what found out (USE-50). */
-  notChanged?: boolean;
-  notSignedOut?: boolean;
-  /** When turning the authenticator app on or off was what found out (USE-49). */
-  authenticator?: "not_turned_on" | "not_turned_off" | null;
-  /** When "Email me a code" or "Delete account" was what found out (USE-105). */
-  accountNotDeleted?: boolean;
-}) {
-  return (
-    <section className="px-6 pt-[120px] md:px-0" role="alert">
-      <h2 className="font-serif text-heading font-medium">This tab is out of date</h2>
-      <p className="mt-3 text-body-sm text-muted">
-        You&apos;re signed in to a different account now. Reload to see that account&apos;s items.
-        {/* When a delete was what found out: it must never look like it worked. */}
-        {notDeleted ? " This item wasn't deleted." : null}
-        {/* When saving a correction was what found out (USE-50). */}
-        {notChanged ? " This item wasn't changed." : null}
-        {/* When "Sign out everywhere" was what found out. */}
-        {notSignedOut ? " No device was signed out." : null}
-        {authenticator === "not_turned_on" ? " The authenticator app wasn't turned on." : null}
-        {authenticator === "not_turned_off" ? " The authenticator app wasn't turned off." : null}
-        {accountNotDeleted ? " No account was deleted." : null}
-      </p>
-      <Button variant="outlined" onClick={() => window.location.reload()} className="mt-6">
-        Reload
-      </Button>
-    </section>
-  );
 }
 
 /** What the guide's AI note says when the server sent nothing for it, as in tests: the setting not known, no policy link. */
@@ -292,7 +249,8 @@ function LoadedList({
   const [older, setOlder] = useState(() => seenBefore(new Map(), newToHome(owner, serverNow) ? seenFor(owner) : new Map(), initial.items));
   // Without the rows of items deleted in this visit.
   const items = useSeen(owner, loaded, older);
-  useReturnFocus(owner, loaded);
+  // The answers taken as home was shown again: focus that one of them takes away moves at once (USE-188).
+  const [answers, setAnswers] = useState(0);
   useClearDeletedOnLeave();
   // The invitation to the Play test (USE-174) keeps the links home was first
   // drawn with: home's data read again mid-visit does not take it away.
@@ -315,6 +273,7 @@ function LoadedList({
     setOlder((before) => seenBefore(before, seen, page.items));
     setHeld((before) => withFirstPage(before, owner, page, by, saved, opened));
     setAround((before) => aroundFrom(page, owner, before));
+    if (by === "back") setAnswers((count) => count + 1);
   }
   // With home drawn again by the server, as for a link to home.
   const [takenAt, setTakenAt] = useState(serverNow);
@@ -324,6 +283,10 @@ function LoadedList({
   }
   // Or in answer to this, when home is shown again.
   const asking = useFirstPageAgain(owner, serverNow, list, added, (page, saved, seen, opened) => takeFirstPage(page, "back", saved, seen, opened));
+  // Home shown again does not show the guide before the server has
+  // answered, unless the last item was deleted in this visit.
+  const skeleton = items.length === 0 && !importBacklog && asking && loaded.length === 0;
+  useReturnFocus(loaded, answers, skeleton);
   // The user's own pause and "off" only while something waits: with nothing
   // pending there is nothing paused to explain. AI credit that has run out,
   // and the whole app's pause (USE-100), are shown to every signed-in user,
@@ -341,6 +304,41 @@ function LoadedList({
   // While the image allowance is reached the wait is set by it, not by that
   // estimate, so the row leaves its estimate out.
   const importDays = importBacklog && !imagesPaused ? estimateDays(importBacklog.waiting, importPace) : null;
+  // "Show more", what can take its place, and whether it had focus when its
+  // last answer came (USE-240).
+  const moreButtonRef = useRef<HTMLButtonElement>(null);
+  const signInAgainRef = useRef<HTMLAnchorElement>(null);
+  const rowsRef = useRef<HTMLUListElement>(null);
+  const moreHadFocus = useRef(false);
+  // What was drawn last. An answer is the first drawing after "Loading…": an
+  // answer dropped because the list started over meanwhile draws nothing, and
+  // must not move focus later.
+  const drawn = useRef({ items, loading: false });
+  // An answer that takes "Show more" away while it has focus sends focus to
+  // what took its place: the first row the last page brought, else the last
+  // row, or "Sign in again". The day's line takes focus itself. In a layout
+  // effect, so focus moves in the same task as the change that removed the
+  // button, before anything is painted.
+  useLayoutEffect(() => {
+    const before = drawn.current;
+    drawn.current = { items, loading: list.more === "loading" };
+    if (!before.loading || list.more === "loading") return;
+    const hadFocus = moreHadFocus.current;
+    moreHadFocus.current = false;
+    if (!hadFocus) return;
+    if (list.more === "signed_out") {
+      signInAgainRef.current?.focus();
+      return;
+    }
+    if (list.nextCursor) return;
+    // The page's rows are the ones at the end that weren't drawn before.
+    const shown = new Set(before.items.map((row) => row.id));
+    let start = items.length;
+    while (start > 0 && !shown.has(items[start - 1].id)) start -= 1;
+    const row = items[start] ?? items.at(-1);
+    const path = row ? itemPath(row.id) : null;
+    if (path) rowsRef.current?.querySelector<HTMLAnchorElement>(`li a[href="${path}"]`)?.focus();
+  });
 
   async function showMore() {
     const cursor = list.nextCursor;
@@ -357,6 +355,9 @@ function LoadedList({
     if (newer) setAround((before) => ({ ...before, budget: newer }));
     const allowance = page && typeof page === "object" && "dataBudget" in page ? page.dataBudget : null;
     if (allowance) setAround((before) => ({ ...before, dataBudget: allowance }));
+    // Read as the answer comes: focus moved on while it loaded stays where it is.
+    const pressed = moreButtonRef.current;
+    moreHadFocus.current = pressed !== null && document.activeElement === pressed;
     setHeld((current) => {
       // The list has started over meanwhile: this page does not follow it.
       if (current.nextCursor !== cursor) return current;
@@ -368,9 +369,7 @@ function LoadedList({
 
   // An empty library has nothing to search, and no search box. Imported
   // images still waiting to be read are not nothing: they have their row.
-  // Home shown again does not show the guide before the server has
-  // answered, unless the last item was deleted in this visit.
-  if (items.length === 0 && !importBacklog) return asking && loaded.length === 0 ? <ListSkeleton /> : <EmptyState owner={owner} guide={guide} reviewAccount={reviewAccount} />;
+  if (items.length === 0 && !importBacklog) return skeleton ? <ListSkeleton /> : <EmptyState owner={owner} guide={guide} reviewAccount={reviewAccount} />;
 
   // The spacing of the design: 16px under the search box, 20px above
   // "Recent". The image allowance's notice comes first, because it explains
@@ -420,6 +419,9 @@ function LoadedList({
               timeZone={timeZone}
               searching={searching}
               onShowMore={showMore}
+              moreButtonRef={moreButtonRef}
+              signInAgainRef={signInAgainRef}
+              rowsRef={rowsRef}
             />
           )}
         </SearchArea>
@@ -440,16 +442,28 @@ type RecentListProps = {
   timeZone: string | undefined;
   searching: boolean;
   onShowMore(): void;
+  /** For where focus goes when an answer takes "Show more" away (USE-240). */
+  moreButtonRef: RefObject<HTMLButtonElement | null>;
+  signInAgainRef: RefObject<HTMLAnchorElement | null>;
+  rowsRef: RefObject<HTMLUListElement | null>;
 };
 
 /** The rows of home, under their label. While a search is taking its time, the label says so and the rows stay as they are. */
-function RecentList({ list, items, importBacklog, importPaused, importDays, now, timeZone, searching, onShowMore }: RecentListProps) {
+function RecentList({ list, items, importBacklog, importPaused, importDays, now, timeZone, searching, onShowMore, moreButtonRef, signInAgainRef, rowsRef }: RecentListProps) {
   const slowedForTheDay = typeof list.more === "object" && list.more.forTheDay;
+  // The line that was above "Try again" when it was pressed keeps its space,
+  // unseen and unread, until the answer, so the button doesn't move up under
+  // the finger. The answer's line is drawn afresh, so it is said even when
+  // its words are the same (docs/DESIGN.md, Home, "Try again" after a failure).
+  const [before, setBefore] = useState(list.more);
+  if (list.more !== "loading" && list.more !== before) setBefore(list.more);
+  const kept = list.more === "loading" && before !== "idle" && before !== "loading" ? before : null;
+  const answer = list.more === "idle" || list.more === "loading" ? null : list.more;
   return (
     // The bottom space keeps the floating Save button off the last row.
     <section className="pb-24 md:pb-10">
       <SectionLabel>{searching ? SEARCHING_LABEL : "Recent"}</SectionLabel>
-      <ul>
+      <ul ref={rowsRef}>
         {/* Always the first row while any imported image waits to be read. */}
         {importBacklog ? <ImportRow backlog={importBacklog} paused={importPaused} days={importDays} now={now} timeZone={timeZone} /> : null}
         {items.map((item) => (
@@ -460,33 +474,46 @@ function RecentList({ list, items, importBacklog, importPaused, importDays, now,
         <div className="px-4 pt-4 md:px-0">
           {/* Always present, so a screen reader announces the failure when it appears. */}
           <div role="alert" className={`empty:hidden ${list.more === "signed_out" || slowedForTheDay ? "" : "mb-3"}`}>
-            {list.more === "failed" || list.more === "signed_out" ? (
-              <p className="flex items-start gap-2 text-label text-danger">
-                <ErrorIcon className="mt-0.5" />
-                <span>{list.more === "signed_out" ? "You've been signed out. Sign in again to see more." : "Couldn't load more."}</span>
-              </p>
+            {kept ? (
+              <div className="invisible">
+                <MoreLine answer={kept} />
+              </div>
             ) : null}
-            {typeof list.more === "object" ? (
-              <SlowDownLine slowDown={list.more} takeFocus>
-                {itemDataText(list.more)}
-              </SlowDownLine>
-            ) : null}
+            {answer ? <MoreLine answer={answer} takeFocus /> : null}
           </div>
           {/* Turned away for the day (USE-116): no button until it works again. */}
           {slowedForTheDay ? null : list.more === "signed_out" ? (
             // A plain link, so the sign-in page loads as a new document.
-            <a href={SIGN_IN_PATH} className={TEXT_LINK}>
+            <a ref={signInAgainRef} href={SIGN_IN_PATH} className={TEXT_LINK}>
               Sign in again
             </a>
           ) : (
             // A button, never loading on scroll: the page does not move on its own.
-            <Button variant="outlined" onClick={onShowMore} disabled={list.more === "loading"}>
+            // Loading, it is only marked busy, so it keeps focus; `showMore` ignores a press meanwhile.
+            <Button ref={moreButtonRef} variant="outlined" onClick={onShowMore} aria-disabled={list.more === "loading" || undefined} className="aria-disabled:text-muted">
               {list.more === "loading" ? "Loading…" : list.more === "failed" || typeof list.more === "object" ? "Try again" : "Show more"}
             </Button>
           )}
         </div>
       ) : null}
     </section>
+  );
+}
+
+/** The line above "Show more" after a press that loaded nothing. */
+function MoreLine({ answer, takeFocus = false }: { answer: Exclude<ListState["more"], "idle" | "loading">; takeFocus?: boolean }) {
+  if (typeof answer === "object") {
+    return (
+      <SlowDownLine slowDown={answer} takeFocus={takeFocus}>
+        {itemDataText(answer)}
+      </SlowDownLine>
+    );
+  }
+  return (
+    <p className="flex items-start gap-2 text-label text-danger">
+      <ErrorIcon className="mt-0.5" />
+      <span>{answer === "signed_out" ? "You've been signed out. Sign in again to see more." : "Couldn't load more."}</span>
+    </p>
   );
 }
 
@@ -505,7 +532,7 @@ export function LoadError(props: LoadErrorProps) {
 function LoadErrorScreen({ owner, serverNow, search }: LoadErrorProps) {
   const saved = useAdded(owner);
   const added = useSeen(owner, saved);
-  useReturnFocus(owner, saved);
+  useReturnFocus(saved);
   useClearDeletedOnLeave();
   const { now, timeZone } = useClock(serverNow);
   return (
@@ -532,7 +559,8 @@ function LoadErrorBlock({ added, now, timeZone, searching }: { added: ListItem[]
           </ul>
         </section>
       ) : null}
-      <section className={added.length > 0 ? "px-6 pt-10 pb-24 md:px-0 md:pb-10" : "px-6 pt-[120px] md:px-0"} role="alert">
+      {/* The bottom space keeps the floating Save button off "Try again", with rows or without (USE-184). */}
+      <section className={added.length > 0 ? "px-6 pt-10 pb-24 md:px-0 md:pb-10" : "px-6 pt-[120px] pb-24 md:px-0 md:pb-0"} role="alert">
         <h2 className="font-serif text-heading font-medium">Couldn&apos;t load your items</h2>
         <p className="mt-3 text-body-sm text-muted">Check your connection and try again.</p>
         <Button variant="outlined" onClick={() => router.refresh()} className="mt-6">

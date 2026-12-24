@@ -5,7 +5,7 @@ import type { ImportBacklog } from "@/lib/import/backlog";
 import { parseDataBudget, type DataBudget } from "@/lib/limits/data-budget";
 import { readSlowDown, type SlowDown } from "@/lib/limits/slow-down";
 
-import { safeImageRoute } from "./image-url";
+import { safeSmallImageRoute } from "./image-url";
 import { readsOn, type ListState } from "./list-state";
 import type { ItemsPage, ListItem } from "./summary";
 
@@ -34,8 +34,9 @@ export function toItem(value: unknown): ListItem | null {
     ...row,
     title: item.title,
     site: typeof item.site === "string" ? item.site : null,
-    // A picture is loaded only from its own item's image route.
-    thumbUrl: safeImageRoute(item.thumbUrl, item.id),
+    // A picture is loaded only from its own item's small copy (USE-115):
+    // never the original, which only the item page shows.
+    thumbUrl: safeSmallImageRoute(item.thumbUrl, item.id),
     unreadable: false,
   };
 }

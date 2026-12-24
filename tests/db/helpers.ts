@@ -252,3 +252,60 @@ export async function deleteAccount(id: string, { keepFiles = false }: { keepFil
   // The status only: the message can name the account.
   if (error && error.status !== 404) throw new Error(`delete account: status ${error.status ?? "unknown"}`);
 }
+
+/**
+ * Waits until the backend `waiter` waits for a lock that `holder` holds and,
+ * when `event` is given, until its pg_stat_activity.wait_event is that event
+ * ("advisory" for an advisory lock). Asks every 25 ms on `watcher`, a
+ * connection neither of the two holds. Fails at once when `answer`, the
+ * waiting call's result, settles first: that call ended without waiting.
+ * The 15 s only bounds the wait; nothing depends on how long it takes.
+ * `what` names the waiting call in the messages.
+ */
+export async function blockedBy(
+  watcher: postgres.Sql,
+  waiter: number,
+  holder: number,
+  answer: Promise<unknown>,
+  { event, what = "the waiting call" }: { event?: string; what?: string } = {},
+): Promise<void> {
+  let ended: { value: unknown } | undefined;
+  void answer.then(
+    (value) => (ended = { value }),
+    (error: unknown) => (ended = { value: error }),
+  );
+  const deadline = Date.now() + 15_000;
+  for (;;) {
+    const [row] = await watcher`select ${holder}::int = any(pg_blocking_pids(${waiter}::int)) as blocked,
+                                       (select a.wait_event from pg_stat_activity a where a.pid = ${waiter}::int) as event`;
+    if (row.blocked && (event === undefined || row.event === event)) return;
+    if (ended) throw new Error(`${what} ended without waiting: ${String(ended.value)}`);
+    if (Date.now() > deadline) throw new Error(`${what} never waited for the open call${event ? ` on an ${event} lock` : ""}`);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+
+/**
+ * The one backend of `role` that waits for a lock the backend `holder`
+ * holds: by default the sign-in service's request, which connects as
+ * supabase_auth_admin, while the tests connect as postgres. Its process id,
+ * found through pg_blocking_pids and asked every 25 ms on `watcher`. Fails at
+ * once when `answer`, the call's result, settles first: that call ended
+ * without waiting. The 15 s only bounds the wait.
+ */
+export async function waiterOf(watcher: postgres.Sql, holder: number, answer: Promise<unknown>, role = "supabase_auth_admin"): Promise<number> {
+  let ended: { value: unknown } | undefined;
+  void answer.then(
+    (value) => (ended = { value }),
+    (error: unknown) => (ended = { value: error }),
+  );
+  const deadline = Date.now() + 15_000;
+  for (;;) {
+    const rows = await watcher`select pid from pg_stat_activity where usename = ${role} and ${holder}::int = any(pg_blocking_pids(pid))`;
+    if (rows.length > 1) throw new Error(`${rows.length} backends of ${role} waited for the held lock`);
+    if (rows.length === 1) return rows[0].pid as number;
+    if (ended) throw new Error(`the call ended without waiting for the held lock: ${String(ended.value)}`);
+    if (Date.now() > deadline) throw new Error(`no backend of ${role} waited for the held lock`);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}

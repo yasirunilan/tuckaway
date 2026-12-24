@@ -53,3 +53,17 @@ export async function storeSealedImage(client: SupabaseClient, path: string, use
   if (error) throw new Error(`store a sealed image: ${error.message}`);
   return sealed;
 }
+
+/**
+ * `bytes` sealed as item `itemId`'s small copy (USE-115): the same account
+ * key, bound to the copy's own field, `storage.items.small`, so it never
+ * opens as the original and the original never opens as it.
+ */
+export async function sealSmallImage(userId: string, itemId: string, bytes: Uint8Array): Promise<Buffer> {
+  return sealContent(await fileKeyOf(userId), "storage.items.small", itemId, bytes);
+}
+
+/** The picture inside a stored small copy of item `itemId`. Throws when it does not open as that item's small copy. */
+export async function openStoredSmallImage(userId: string, itemId: string, stored: Uint8Array): Promise<Buffer> {
+  return openContent(await fileKeyOf(userId), "storage.items.small", itemId, stored);
+}

@@ -192,8 +192,11 @@ function cutToTokens(text: string, budget: number): string {
 export type FakeDescribeCall = {
   /** `short`: the request did not ask for the text read out of the item. */
   form: "full" | "short";
-  /** `length`: the reply reached the output limit and was cut there. */
-  finish: "stop" | "length";
+  /**
+   * `length`: the reply reached the output limit and was cut there.
+   * `content-filter`: the provider's safety system declined the request.
+   */
+  finish: "stop" | "length" | "content-filter";
   maxOutputTokens: number | undefined;
   inputTokens: number;
   /** All output the provider bills: the reply and the hidden reasoning. */
@@ -382,8 +385,23 @@ export type FakeLanguageOptions = FakeAnswer & {
   minReasoningTokens?: number | number[];
   /** This many calls, from the first, are answered with text that is not JSON. Their tokens are billed as usual. */
   invalidReplies?: number;
+  /**
+   * Read one entry per request, in turn, like `failures`: a request with an
+   * entry ends as a provider's safety system declining it, with finish
+   * reason `content-filter` (Anthropic's `refusal`), in one of the two shapes
+   * the AI SDK hands on: no text, or a few words that are not JSON. It bills
+   * the input as usual and the words as output; `null` lets that request
+   * through.
+   */
+  declines?: (FakeDecline | null)[];
   meter?: FakeMeter;
 } & FakeFailureOptions;
+
+/** How a declined request ends: with no text, as a classifier's block usually does, or with a few words. */
+export type FakeDecline = "silent" | "words";
+
+/** A made-up refusal: a few words that are not JSON. */
+export const FAKE_DECLINE_WORDS = "I can't help with that.";
 
 export function createFakeLanguageModel(options: FakeLanguageOptions = {}): LanguageModel {
   let invalidLeft = options.invalidReplies ?? 0;
@@ -413,7 +431,8 @@ export function createFakeLanguageModel(options: FakeLanguageOptions = {}): Lang
       }
 
       // A refused or failed request bills nothing and reports no usage.
-      const failure = options.failures?.[requests++] ?? null;
+      const index = requests++;
+      const failure = options.failures?.[index] ?? null;
       if (failure) {
         options.meter?.failed.push({ job: "describe", failure });
         throw fakeProviderError(failure, options);
@@ -426,6 +445,29 @@ export function createFakeLanguageModel(options: FakeLanguageOptions = {}): Lang
       const schema = responseFormat?.type === "json" ? responseFormat.schema : undefined;
       const asked = schema && typeof schema === "object" && "properties" in schema ? Object.keys(schema.properties as object) : null;
       const form = asked && !asked.includes("extractedText") ? "short" : "full";
+      // Everything the model is given is billed: the instructions, the fixed
+      // texts and the item. An image costs tokens by its size, so usage tests
+      // have something to count.
+      const input = fakeTokenCount(request.text) + Math.ceil(request.fileBytes / 1024);
+      const usageOf = (reasoned: number, written: number) => ({
+        inputTokens: { total: input, noCache: input, cacheRead: undefined, cacheWrite: undefined },
+        outputTokens: { total: reasoned + written, text: written, reasoning: reasoned || undefined },
+      });
+
+      const decline = options.declines?.[index] ?? null;
+      if (decline) {
+        const words = decline === "words" ? FAKE_DECLINE_WORDS : "";
+        const written = fakeTokenCount(words);
+        call++;
+        options.meter?.describe.push({ form, finish: "content-filter", maxOutputTokens, inputTokens: input, outputTokens: written, reasoningTokens: 0 });
+        return {
+          content: words ? [{ type: "text" as const, text: words }] : [],
+          finishReason: { unified: "content-filter" as const, raw: "refusal" },
+          usage: usageOf(0, written),
+          warnings: [],
+        };
+      }
+
       let whole: string;
       if (request.item === null) {
         whole = "This reply is not JSON. The built-in fake model could not read the request.";
@@ -446,19 +488,12 @@ export function createFakeLanguageModel(options: FakeLanguageOptions = {}): Lang
       const reply = cut ? cutToTokens(whole, limit - reasoned) : whole;
       const written = fakeTokenCount(reply);
 
-      // Everything the model is given is billed: the instructions, the fixed
-      // texts and the item. An image costs tokens by its size, so usage tests
-      // have something to count.
-      const input = fakeTokenCount(request.text) + Math.ceil(request.fileBytes / 1024);
       const finish = cut ? ("length" as const) : ("stop" as const);
       options.meter?.describe.push({ form, finish, maxOutputTokens, inputTokens: input, outputTokens: reasoned + written, reasoningTokens: reasoned });
       return {
         content: reply ? [{ type: "text" as const, text: reply }] : [],
         finishReason: { unified: finish, raw: cut ? "max_tokens" : undefined },
-        usage: {
-          inputTokens: { total: input, noCache: input, cacheRead: undefined, cacheWrite: undefined },
-          outputTokens: { total: reasoned + written, text: written, reasoning: reasoned || undefined },
-        },
+        usage: usageOf(reasoned, written),
         warnings: [],
       };
     },

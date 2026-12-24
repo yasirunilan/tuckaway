@@ -34,9 +34,23 @@ const LOAD_MS = 20_000;
 const READY_MS = 15_000;
 const IDLE_MS = 10_000;
 const SETTLE_MS = 500;
-const CONTROL_MS = 300;
+const CONTROL_MS = 15_000;
 const CLOSE_MS = 5_000;
 const POLL_MS = 100;
+// How long the page check watches a page for a violation once it has loaded.
+// It is waited for, not slept through: the first report ends the watch, and
+// one that comes seconds after the page loaded is still seen (USE-200).
+const WATCH_MS = 5_000;
+
+/**
+ * What `open` waits for once a page has loaded. By default it is the half
+ * second every page open has always settled for. Only the page check, which
+ * passes `watchLate`, watches until the first violation or WATCH_MS: every
+ * other test's pages open as fast as before (USE-200, Done when 3).
+ */
+export function afterLoad(options: { watchLate?: boolean }): { watch: boolean; ms: number } {
+  return options.watchLate === true ? { watch: true, ms: WATCH_MS } : { watch: false, ms: SETTLE_MS };
+}
 // Chrome writes harmless noise to stderr. Only the end is kept, and only until it has started.
 const STDERR_KEPT = 2048;
 
@@ -333,9 +347,14 @@ export type ChromeTab = {
   /**
    * Loads `url` and returns what the page reported, once Next.js's bootstrap
    * has run, React has taken over the page, `until` (an expression) holds
-   * when given, and the page's requests have settled.
+   * when given, and the page's requests have settled, then for half a
+   * second more. With `watchLate`, which only the page check passes, it
+   * watches the page for a violation instead, until the first one or a
+   * deadline (`afterLoad`). `then` (an expression) is run in the page once
+   * it is ready, before that: the check's own test causes a late violation
+   * with it.
    */
-  open: (url: string, options?: { until?: string }) => Promise<PageReport & { pathname: string }>;
+  open: (url: string, options?: { until?: string; then?: string; watchLate?: boolean }) => Promise<PageReport & { pathname: string }>;
   /** Hands the page's timer a string, which the page's policy must refuse, and returns whether it ran and what was reported. */
   refuseStringTimer: () => Promise<PageReport & { ran: boolean }>;
   /** Loads `url`, which need not be the app's, and waits until `until` (an expression) holds. */
@@ -363,6 +382,12 @@ export type ChromeTab = {
    * the worker first, from the page, which must be the app's.
    */
   setWorkerOffline: (offline: boolean) => Promise<void>;
+  /**
+   * Sends one DevTools protocol command to this tab, for what the methods
+   * above don't cover. The Play listing's screenshots use it for the phone's
+   * screen size and the pictures themselves (scripts/play-listing/, USE-215).
+   */
+  send: <T>(method: string, params?: Record<string, unknown>) => Promise<T>;
 };
 
 export type Chrome = {
@@ -514,6 +539,12 @@ export async function launchChrome(): Promise<Chrome> {
       return reply.result?.value;
     }
 
+    /** A violation as this tab's page reports it, through its listener. */
+    const reportedByPage = (message: Message) => message.sessionId === sessionId && message.method === "Runtime.bindingCalled" && message.params?.name === BINDING;
+    /** A violation as Chrome lists it for this tab, as an issue. */
+    const listedByChrome = (message: Message) =>
+      message.sessionId === sessionId && message.method === "Audits.issueAdded" && record(message.params?.issue).code === "ContentSecurityPolicyIssue";
+
     function reportsSince(since: number): PageReport {
       const mine = pipe.events.slice(since).filter((message) => message.sessionId === sessionId);
       const events = mine
@@ -588,6 +619,8 @@ export async function launchChrome(): Promise<Chrome> {
     }
 
     return {
+      send,
+
       async setCookies(base, cookies) {
         for (const [name, value] of cookies) {
           const reply = await send<{ success?: boolean }>("Network.setCookie", { name, value, url: `${base}/`, path: "/", secure: true, httpOnly: true, sameSite: "Lax" });
@@ -599,9 +632,15 @@ export async function launchChrome(): Promise<Chrome> {
         const { since, ofThisLoad } = await navigate(url);
         await until(READY, READY_MS, `${url} did not run Next.js's bootstrap and get hydrated by React`, since);
         if (options.until) await until(options.until, READY_MS, `${url} did not reach ${options.until}`, since);
+        if (options.then) await evaluate(options.then);
         // Network idle is a bound on the wait, not a condition of the page.
         await pipe.waitFor(`network idle for ${url}`, ofThisLoad("networkIdle"), since, IDLE_MS).catch(() => {});
-        await sleep(SETTLE_MS);
+        // The page check watches until the first violation or the deadline:
+        // a fixed half second could miss a later one, a false pass (USE-200).
+        const wait = afterLoad(options);
+        if (wait.watch) await pipe.waitFor(`violation on ${url}`, (message) => reportedByPage(message) || listedByChrome(message), since, wait.ms).catch(() => {});
+        else await sleep(wait.ms);
+        // Evaluating after the wait also takes in whatever the page sent before it.
         return { pathname: text(await evaluate("location.pathname")), ...reportsSince(since) };
       },
 
@@ -610,7 +649,12 @@ export async function launchChrome(): Promise<Chrome> {
         // Code that Chrome runs for the test is not held to the page's policy;
         // the string it hands to the page's timer is.
         await evaluate(`setTimeout("window.__policyControlRan = true", 0)`);
-        await sleep(CONTROL_MS);
+        // Both reports are waited for, up to a deadline, not for a fixed time:
+        // on a busy machine they came after the 300 ms once slept (USE-200).
+        await Promise.all([
+          pipe.waitFor("report of the refused timer from the page", reportedByPage, since, CONTROL_MS).catch(() => {}),
+          pipe.waitFor("issue for the refused timer", listedByChrome, since, CONTROL_MS).catch(() => {}),
+        ]);
         return { ran: (await evaluate("window.__policyControlRan === true")) === true, ...reportsSince(since) };
       },
 

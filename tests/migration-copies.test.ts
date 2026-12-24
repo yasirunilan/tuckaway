@@ -1,0 +1,125 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
+import { describe, expect, it } from "vitest";
+
+// A migration that replaces a function to change one statement copies the
+// rest of it from the migration that made it. These hold each such copy to
+// its source: with that one change undone, the two are the same code, so
+// nothing else the function does changed with it.
+
+const migration = (file: string) => readFileSync(path.join(process.cwd(), "supabase", "migrations", file), "utf8");
+
+/** The function `name`'s definition in `sql`, from `create` to the end of its body. */
+function definition(sql: string, name: string): string {
+  const start = sql.search(new RegExp(`^create (or replace )?function ${name.replace(".", "\\.")}\\(`, "m"));
+  if (start < 0) throw new Error(`No definition of ${name}.`);
+  return sql.slice(start, sql.indexOf("\n$$;", start) + 4);
+}
+
+/** A definition's code: without comments, with `create or replace` as `create`, and every run of white space as one space. */
+function code(definition: string): string {
+  return definition
+    .split("\n")
+    .filter((line) => !/^\s*--/.test(line))
+    .join("\n")
+    .replace(/^create or replace function/, "create function")
+    .replace(/\s+/g, " ");
+}
+
+// USE-203: the removals of old sign-in email records choose their rows once,
+// in an array, where they chose them with `in`, which a plan may run again
+// for each row.
+describe("20261221200000_sign_in_emails_bounded.sql", () => {
+  const bounded = migration("20261221200000_sign_in_emails_bounded.sql");
+  const once = ["where ctid = any (array(select e.ctid", "for update skip locked));"];
+  const perRow = ["where ctid in (select e.ctid", "for update skip locked);"];
+  const count = (text: string, part: string) => text.split(part).length - 1;
+
+  it.each([
+    ["public.check_capacity", "20261218100000_sign_in_emails_sweep.sql", 1000],
+    ["private.count_sign_in_email", "20261216180000_sign_in_emails.sql", 100],
+  ])("copies %s from %s, changing only how its removal chooses its rows, at most %i", (name, source, limit) => {
+    const copy = code(definition(bounded, name));
+    const original = code(definition(migration(source), name));
+    for (const part of once) expect(count(copy, part)).toBe(1);
+    for (const part of perRow) expect(count(original, part)).toBe(1);
+    expect(copy.replace(once[0], perRow[0]).replace(once[1], perRow[1])).toBe(original);
+    expect(copy.match(/ limit (\d+) for update skip locked/)?.[1]).toBe(String(limit));
+  });
+
+  it("keeps their grants as they were", () => {
+    expect(bounded).toContain(
+      "revoke all on function public.check_capacity(integer, bigint, bigint, bigint, integer) from public, anon, authenticated, service_role;\n" +
+        "grant execute on function public.check_capacity(integer, bigint, bigint, bigint, integer) to service_role;",
+    );
+    expect(bounded).toContain("revoke all on function private.count_sign_in_email() from public, anon, authenticated, service_role;");
+    expect(bounded).not.toMatch(/grant [^;]*count_sign_in_email/);
+  });
+});
+
+// USE-265: a stopped account's capture tokens find no owner and it gets no
+// new one, and the review sign-in asks the same function whether the review
+// account is stopped. Each of the three keeps the rest of its source. A
+// restart starts a stopped account afresh, and keeps the rest of its source
+// too.
+describe("20261223060000_stopped_account_checks.sql", () => {
+  const stopped = migration("20261223060000_stopped_account_checks.sql");
+
+  it.each([
+    [
+      "public.verify_capture_token",
+      "20261209080000_request_limits.sql",
+      [["where t.token_hash = p_token_hash and t.revoked_at is null and not private.account_stopped(t.user_id);", "where t.token_hash = p_token_hash and t.revoked_at is null;"]],
+    ],
+    [
+      "public.create_capture_token",
+      "20261205130000_capture_tokens.sql",
+      [[" if private.account_stopped(p_user_id) then raise exception 'A stopped account can''t have new capture tokens.' using errcode = 'TA003'; end if;", ""]],
+    ],
+    [
+      "public.review_sign_in",
+      "20261220120000_review_account.sql",
+      [
+        [" v_email text; v_minute", " v_email text; v_banned timestamptz; v_minute"],
+        ["pg_catalog.lower(u.email) into v_user, v_email from", "pg_catalog.lower(u.email), u.banned_until into v_user, v_email, v_banned from"],
+        ["if private.account_stopped(v_user) then", "if v_banned is not null and v_banned > pg_catalog.now() then"],
+      ],
+    ],
+  ] as const)("copies %s from %s, changing only its check of whether the account is stopped", (name, source, changes) => {
+    let copy = code(definition(stopped, name));
+    for (const [made, was] of changes) {
+      expect(copy.split(made).length - 1, made).toBe(1);
+      copy = copy.replace(made, was);
+    }
+    expect(copy).toBe(code(definition(migration(source), name)));
+  });
+
+  it("copies private.restart_account from 20261209080000_request_limits.sql, adding only what it does for a stopped account", () => {
+    const changes = [
+      [" v_users uuid[]; v_user uuid; begin", " v_users uuid[]; begin"],
+      [
+        " v_user := v_users[1]; if not private.account_stopped(v_user) then update auth.users set banned_until = null where id = v_user; return; end if;" +
+          " perform 1 from public.capture_tokens t where t.user_id = v_user order by t.id for update;" +
+          " update public.capture_tokens t set revoked_at = pg_catalog.now() where t.user_id = v_user and t.revoked_at is null;" +
+          " update auth.users set banned_until = null where id = v_user; delete from auth.sessions s where s.user_id = v_user; end;",
+        " update auth.users set banned_until = null where id = v_users[1]; end;",
+      ],
+    ] as const;
+    let copy = code(definition(stopped, "private.restart_account"));
+    for (const [made, was] of changes) {
+      expect(copy.split(made).length - 1, made).toBe(1);
+      copy = copy.replace(made, was);
+    }
+    expect(copy).toBe(code(definition(migration("20261209080000_request_limits.sql"), "private.restart_account")));
+  });
+
+  it("keeps their grants as they were", () => {
+    // Its grants are for its two new functions, and restart_account's revoke is the one it had.
+    const grants = stopped.split("\n").filter((line) => /^(?:grant|revoke)\b/.test(line));
+    expect(grants.length).toBeGreaterThan(0);
+    expect(grants.filter((line) => /verify_capture_token|create_capture_token|review_sign_in/.test(line))).toEqual([]);
+    expect(grants.filter((line) => /restart_account/.test(line))).toEqual(["revoke all on function private.restart_account(text) from public, anon, authenticated, service_role;"]);
+    expect(migration("20261209080000_request_limits.sql")).toContain("revoke all on function private.restart_account(text) from public, anon, authenticated, service_role;");
+  });
+});

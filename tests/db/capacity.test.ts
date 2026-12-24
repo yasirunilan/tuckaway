@@ -154,12 +154,21 @@ const servedUnits = async () =>
          where kind = 'image' and month_start >= private.capacity_cycle_start((now() at time zone 'utc')::date, 1::smallint)`
     )[0].n,
   );
+/** The small copies' bytes the image route sent this cycle, every account, as check_capacity sums them, at cycle day 1 (USE-115). */
+const servedSmallBytes = async () =>
+  Number(
+    (
+      await sql`
+        select coalesce(sum(month_sent_bytes), 0)::text as n from private.request_counts
+         where kind = 'image' and month_sent_start >= private.capacity_cycle_start((now() at time zone 'utc')::date, 1::smallint)`
+    )[0].n,
+  );
 /** The egress check_capacity should store at cycle day 1 and a factor of 1.25, worked out here. */
 const expectedEgress = async () => {
   const start = await cycleStart(1);
   const count = await counted();
   const inCycle = count.start !== null && count.start >= start ? count.bytes : 0;
-  return Math.ceil(((await servedUnits()) * UNIT + inCycle) * 1.25);
+  return Math.ceil(((await servedUnits()) * UNIT + (await servedSmallBytes()) + inCycle) * 1.25);
 };
 /** Run the check, and answer the egress it stored. */
 const egressNow = async () => {
@@ -174,6 +183,29 @@ async function signedIn(name: string) {
   const id = await createAccount(email);
   made.push(id);
   return { id, client: await signInWithCode(email) };
+}
+/**
+ * Count a small copy of `user`'s that storage records at `bytes`, as the
+ * image route counts it (take_small_image_file, USE-115). The item and
+ * storage's record are planted as the owner and removed again after the
+ * count, so only the count stays.
+ */
+async function countSmall(user: { id: string; client: TestUser["client"] }, bytes: number) {
+  const itemId = randomUUID();
+  const name = `${user.id}/${itemId}.small.webp`;
+  await sql`insert into public.items (id, user_id, kind, status, file_path, small_file_path, skip_ai) values (${itemId}, ${user.id}, 'image', 'ready', ${`${user.id}/${itemId}.png`}, ${name}, true)`;
+  await sql`insert into storage.objects (bucket_id, name, metadata) values ('items', ${name}, ${sql.json({ size: bytes, mimetype: "application/octet-stream" })})`;
+  try {
+    const { data, error } = await user.client.rpc("take_small_image_file", { p_item_id: itemId, p_if_none_match: null });
+    expect(error).toBeNull();
+    expect((Array.isArray(data) ? data[0] : data)?.outcome).toBe("allowed");
+  } finally {
+    await sql.begin(async (tx) => {
+      await tx`select set_config('storage.allow_delete_query', 'true', true)`;
+      await tx`delete from storage.objects where bucket_id = 'items' and name = ${name}`;
+    });
+    await sql`delete from public.items where id = ${itemId}`;
+  }
 }
 /** A sealed image of a's of about `size` bytes, in a's folder, stored with a's own session. */
 async function storeImage(user: TestUser, size: number): Promise<{ path: string; bytes: number }> {
@@ -369,6 +401,36 @@ describe("the egress estimate", () => {
     expect(await requestCounts().then((rows) => rows.filter((row) => row.user_id === a.id))).toEqual(aRow);
   });
 
+  // USE-115, decision 166: a small copy counts its stored length, not 256 KiB.
+  // Sizes that are multiples of 4, so that 1.25 times them is whole.
+  it("counts the small copies the image route sent by their real bytes, and keeps a deleted account's", async () => {
+    const e = await signedIn("capacity-small");
+    const before = await egressNow();
+    expect(before).toBe(await expectedEgress());
+    for (const bytes of [30_028, 61_468]) await countSmall(e, bytes);
+    const served = await egressNow();
+    expect(served).toBe(before + (30_028 + 61_468) * 1.25);
+    expect(served).toBe(await expectedEgress());
+    // No unit of 256 KiB was counted for them.
+    expect((await month(e))?.month_units).toBe("0");
+
+    const beforeDelete = await counted();
+    await deleteAccount(e.id);
+    expect(await month(e)).toBeUndefined();
+    expect((await counted()).bytes).toBe(beforeDelete.bytes + 30_028 + 61_468);
+    expect(await egressNow()).toBe(served);
+  });
+
+  it("does not carry a deleted account's small copies' bytes from an earlier cycle (USE-115)", async () => {
+    const f = await signedIn("capacity-small-old");
+    await countSmall(f, 5000);
+    await sql`update private.request_counts set month_start = month_start - 40, month_sent_start = month_sent_start - 40 where user_id = ${f.id} and kind = 'image'`;
+    const before = await counted();
+    await deleteAccount(f.id);
+    expect(await month(f)).toBeUndefined();
+    expect(await counted()).toEqual(before);
+  });
+
   it("does not carry a deleted account's units from an earlier cycle", async () => {
     const d = await signedIn("capacity-d");
     expect((await takeImage(d, 5)).error).toBeNull();
@@ -508,7 +570,7 @@ describe("the egress estimate", () => {
     }
   });
 
-  it("has no trigger on storage's files that counts anything, and one on request_counts that keeps a deleted account's units", async () => {
+  it("has no trigger on storage's files that counts anything, and one on request_counts that keeps a deleted account's units and small copies' bytes", async () => {
     // Ours, whatever they are named: a function outside storage's own schema that touches the capacity row or its count.
     const ours = await sql`
       select t.tgname as name, p.prosrc ~* 'capacity' as counts from pg_trigger t
@@ -525,7 +587,8 @@ describe("the egress estimate", () => {
     expect(triggers.map((row) => ({ ...row }))).toEqual([
       {
         name: "request_counts_capacity_keep",
-        def: "CREATE TRIGGER request_counts_capacity_keep AFTER DELETE ON private.request_counts FOR EACH ROW WHEN (((old.kind = 'image'::text) AND (old.month_units > 0))) EXECUTE FUNCTION private.capacity_keep_departed()",
+        // USE-115: a row with only small copies' bytes is kept too.
+        def: "CREATE TRIGGER request_counts_capacity_keep AFTER DELETE ON private.request_counts FOR EACH ROW WHEN (((old.kind = 'image'::text) AND ((old.month_units > 0) OR (old.month_sent_bytes > 0)))) EXECUTE FUNCTION private.capacity_keep_departed()",
       },
     ]);
   });
@@ -828,7 +891,7 @@ describe("who can call what", () => {
              p.prosecdef as definer
         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
        where n.nspname = 'private'
-         and p.proname in ('reopen_signups', 'signups_closed_by_capacity', 'capacity_cycle_start', 'capacity_count_start', 'capacity_add_counted', 'capacity_keep_departed', 'capacity_image_units_per_day')
+         and p.proname in ('reopen_signups', 'signups_closed_by_capacity', 'capacity_cycle_start', 'capacity_count_start', 'capacity_add_counted', 'capacity_keep_departed', 'capacity_image_units_per_day', 'capacity_served')
        order by 1`;
     expect(rows.map((row) => ({ ...row }))).toEqual([
       { name: "capacity_add_counted", anon: false, authenticated: false, service_role: false, definer: false },
@@ -836,6 +899,8 @@ describe("who can call what", () => {
       { name: "capacity_cycle_start", anon: false, authenticated: false, service_role: false, definer: false },
       { name: "capacity_image_units_per_day", anon: false, authenticated: false, service_role: false, definer: false },
       { name: "capacity_keep_departed", anon: false, authenticated: false, service_role: false, definer: true },
+      // USE-115: every account's image bytes in the estimate, read by check_capacity only.
+      { name: "capacity_served", anon: false, authenticated: false, service_role: false, definer: false },
       { name: "reopen_signups", anon: false, authenticated: false, service_role: false, definer: false },
       { name: "signups_closed_by_capacity", anon: false, authenticated: false, service_role: false, definer: true },
     ]);
@@ -853,7 +918,7 @@ describe("who can call what", () => {
 describe("the create-account step while the latch is set", () => {
   const VERSION = "2026-12-01";
   const OPEN: SignUpSettings = { open: true, termsUrl: "https://example.com/terms", privacyUrl: "https://example.com/privacy", termsVersion: VERSION };
-  const SAME_ORIGIN = new Headers({ origin: "http://app.example.test", host: "app.example.test", "sec-fetch-site": "same-origin" });
+  const SAME_ORIGIN = new Headers({ origin: "http://app.example.test", host: "app.example.test", "x-forwarded-proto": "http", "sec-fetch-site": "same-origin" });
   const address = (name: string) => `${name}-${randomUUID()}@example.com`;
 
   function signUp(email: string, calls: string[]) {

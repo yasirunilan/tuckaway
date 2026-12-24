@@ -8,6 +8,8 @@ import { CODE_SENT_MESSAGE, INVALID_EMAIL_MESSAGE, REQUEST_FAILED_MESSAGE, REQUE
 import { AGREE_LABEL, CLOSED_HEADING, CLOSED_PARAGRAPH, FULL_HEADING, fullParagraph, MUST_AGREE_MESSAGE, PRIVACY_LINE, SIGN_UP_CODE_MESSAGE, SIGN_UP_SPAM_LINE } from "@/lib/auth/sign-up-state";
 
 import { installFakeTurnstile } from "../../../../tests/fake-turnstile";
+import { clickTwiceAtOnce, enterTwiceAtOnce, holdReplies } from "../../../../tests/quick-second-press";
+import { wholeText } from "../../../../tests/whole-text";
 
 import { CreateAccountForm } from "./create-account-form";
 
@@ -98,7 +100,7 @@ describe("the create-account step, Send code", () => {
     const user = draw();
     await user.type(emailField(), "not an address");
     await user.click(screen.getByRole("button", { name: "Send code" }));
-    expect(await screen.findByText(INVALID_EMAIL_MESSAGE)).toBeTruthy();
+    expect(await screen.findByText(wholeText(INVALID_EMAIL_MESSAGE))).toBeTruthy();
     expect(screen.getByText(MUST_AGREE_MESSAGE)).toBeTruthy();
     expect(document.activeElement).toBe(emailField());
     expect(auth.startSignUp).not.toHaveBeenCalled();
@@ -310,7 +312,7 @@ describe("the create-account step, the security check", () => {
     await waitFor(() => expect(fake.renders).toBe(1));
     fake.fail();
     await fillAndSend(user);
-    const line = await screen.findByText(CHECK_UNAVAILABLE_MESSAGE);
+    const line = await screen.findByText(wholeText(CHECK_UNAVAILABLE_MESSAGE));
     expect(line.parentElement?.className).toContain("text-danger");
     expect((auth.startSignUp.mock.calls[0][1] as FormData).get("bot_token")).toBe("");
     expect(emailField().hasAttribute("aria-invalid")).toBe(false);
@@ -348,5 +350,95 @@ describe("the create-account step, the security check", () => {
     expect(line.closest("[role=alert]")).not.toBeNull();
     expect(document.activeElement).toBe(resend);
     vi.restoreAllMocks();
+  });
+});
+
+// USE-278: "Send code" is a busy button (docs/DESIGN.md, "Busy button"). A
+// second press sends nothing, even one that comes before "Sending…" is drawn:
+// it would ask the server again, and spend another security check.
+describe("the create-account step, a quick second press on Send code", () => {
+  let signUp: ReturnType<typeof holdReplies>;
+  let code: ReturnType<typeof holdReplies>;
+  beforeEach(() => {
+    signUp = holdReplies(auth.startSignUp);
+    code = holdReplies(auth.requestCode);
+  });
+  afterEach(async () => {
+    while (signUp.waiting > 0 || code.waiting > 0) {
+      if (code.waiting > 0) await code.answer({ step: "email", notice: REQUEST_LATER_MESSAGE });
+      else await signUp.answer({ step: "refused", reason: "later" });
+    }
+    vi.restoreAllMocks();
+  });
+
+  async function fill() {
+    const user = draw();
+    await user.type(emailField(), EMAIL);
+    await user.click(box());
+    return user;
+  }
+
+  it("asks the server once for two clicks, and again for a press after the answer, with focus kept on Send code", async () => {
+    const user = await fill();
+    const send = screen.getByRole("button", { name: "Send code" });
+    send.focus();
+    await clickTwiceAtOnce(send);
+    expect(auth.startSignUp).toHaveBeenCalledTimes(1);
+    expect(send.textContent).toBe("Sending…");
+    expect(send.getAttribute("aria-disabled")).toBe("true");
+
+    // React would have queued a second request behind the first: none was.
+    await signUp.answer({ step: "refused", reason: "later" });
+    expect(auth.startSignUp).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText(REQUEST_LATER_MESSAGE)).toBeTruthy();
+    expect(send.textContent).toBe("Send code");
+    expect(send.hasAttribute("aria-disabled")).toBe(false);
+    expect(document.activeElement).toBe(send);
+    expect(auth.requestCode).not.toHaveBeenCalled();
+
+    await user.click(send);
+    expect(auth.startSignUp).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks the server once for Enter twice in the field, and again for Enter after the answer, an error that puts focus in the field", async () => {
+    const user = await fill();
+    emailField().focus();
+    await enterTwiceAtOnce(emailField());
+    expect(auth.startSignUp).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Sending…" }).getAttribute("aria-disabled")).toBe("true");
+
+    await signUp.answer({ step: "form", errors: ["invalid_email"] });
+    expect(auth.startSignUp).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText(wholeText(INVALID_EMAIL_MESSAGE))).toBeTruthy();
+    expect(document.activeElement).toBe(emailField());
+
+    await user.keyboard("{Enter}");
+    expect(auth.startSignUp).toHaveBeenCalledTimes(2);
+  });
+
+  // "Change" brings Send code back while Send a new code is on its way, so it
+  // shows "Sending…" without having been pressed. Only the pending check stops
+  // it then: its own guard was never set.
+  it("sends nothing for Send code after Change while Send a new code is on its way, until that answer", async () => {
+    const user = await fill();
+    await user.click(screen.getByRole("button", { name: "Send code" }));
+    await signUp.answer({ step: "code", email: EMAIL });
+    await code.answer({ step: "code", email: EMAIL, message: CODE_SENT_MESSAGE });
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61_000);
+    await user.click(await screen.findByRole("button", { name: "Send a new code" }));
+    expect(auth.requestCode).toHaveBeenCalledTimes(2);
+
+    await user.click(screen.getByRole("button", { name: "Change" }));
+    const send = screen.getByRole("button", { name: "Sending…" });
+    expect(send.getAttribute("form")).toBe("create-account");
+    expect(send.getAttribute("aria-disabled")).toBe("true");
+    await clickTwiceAtOnce(send);
+    expect(auth.startSignUp).toHaveBeenCalledTimes(1);
+
+    // React would have queued a request behind the new code's: none was.
+    await code.answer({ step: "email", notice: REQUEST_LATER_MESSAGE });
+    expect(auth.startSignUp).toHaveBeenCalledTimes(1);
+    expect(auth.requestCode).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("textbox", { name: "10-digit code" })).toBeTruthy();
   });
 });

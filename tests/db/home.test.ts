@@ -7,9 +7,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeAll, describe, expect, inject, it, vi } from "vitest";
 
 import { cookieOptions } from "@/lib/supabase/cookie-options";
+import { WEBP_SAMPLE } from "@/lib/worker/enrichers/image-samples";
 
-import { admin, anon, createUserWithData, deleteUser, PNG, sealedContent, sealedItem, withImageReadKey, type TestUser } from "./helpers";
-import { SEALED_LABEL, sealImage } from "./sealed-files";
+import { admin, anon, createUserWithData, deleteUser, sealedContent, sealedItem, withImageReadKey, type TestUser } from "./helpers";
+import { SEALED_LABEL, sealSmallImage } from "./sealed-files";
 
 // The home list, read the way the app reads it: the real route handler behind
 // the real proxy, and the page's own loader, with real session cookies against
@@ -338,12 +339,22 @@ describe("the list query itself", () => {
 });
 
 describe("thumbnails", () => {
-  it("come as the image's own route in the app, which loads with the owner's session only (USE-130)", async () => {
+  // Since USE-115 a row asks only for its item's small copy, and has no
+  // address at all while there is none: never the original's.
+  it("come as the image's own small copy's route in the app, which loads with the owner's session only (USE-130, USE-115)", async () => {
+    const before = (await everyPage(a)).flat().find((item) => item.id === a.imageItemId);
+    expect(before?.kind).toBe("image");
+    expect(before!.thumbUrl).toBeNull();
+    // A small copy, stored and attached with a's own session, as the endpoint does.
+    const smallPath = `${a.id}/${a.imageItemId}.small.webp`;
+    const stored = await a.client.storage.from("items").upload(smallPath, await sealSmallImage(a.id, a.imageItemId, WEBP_SAMPLE), { contentType: SEALED_LABEL });
+    expect(stored.error).toBeNull();
+    expect((await a.client.rpc("attach_small_image", { p_item_id: a.imageItemId, p_extension: "webp" })).data).toBe("attached");
+
     const pages = await everyPage(a);
     const image = pages.flat().find((item) => item.id === a.imageItemId);
-    expect(image?.kind).toBe("image");
-    expect(image!.thumbUrl).toBe(`/api/items/${a.imageItemId}/image`);
-    expect(JSON.stringify(pages)).not.toMatch(/storage\/v1|token=/);
+    expect(image!.thumbUrl).toBe(`/api/items/${a.imageItemId}/image?size=small`);
+    expect(JSON.stringify(pages)).not.toMatch(/storage\/v1|token=|\.small\./);
 
     const ask = (user: User | null) =>
       withImageReadKey(() =>
@@ -353,27 +364,31 @@ describe("thumbnails", () => {
           }),
         ),
       );
-    // Plain bytes stored round the app under the sealed label (threat 217) can't be read.
-    const plain = await admin.storage.from("items").update(a.filePath, PNG, { contentType: SEALED_LABEL });
+    // Plain bytes stored round the app under the sealed label (threats 217 and 251) can't be read.
+    const plain = await admin.storage.from("items").update(smallPath, WEBP_SAMPLE, { contentType: SEALED_LABEL });
     expect(plain.error).toBeNull();
     expect((await ask(a)).status).toBe(404);
-    // Stored sealed, as the app stores it now, it loads.
-    const sealed = await admin.storage.from("items").update(a.filePath, await sealImage(a.id, a.imageItemId, PNG), { contentType: SEALED_LABEL });
+    // Stored sealed, as the app stores it, it loads.
+    const sealed = await admin.storage.from("items").update(smallPath, await sealSmallImage(a.id, a.imageItemId, WEBP_SAMPLE), { contentType: SEALED_LABEL });
     expect(sealed.error).toBeNull();
     const loaded = await ask(a);
     expect(loaded.status).toBe(200);
-    expect(loaded.headers.get("content-type")).toBe("image/png");
-    expect(Buffer.from(await loaded.arrayBuffer()).equals(PNG)).toBe(true);
+    expect(loaded.headers.get("content-type")).toBe("image/webp");
+    expect(Buffer.from(await loaded.arrayBuffer()).equals(Buffer.from(WEBP_SAMPLE))).toBe(true);
     // The session is what opens the file: without it, or with another's, the address gives nothing.
     expect((await ask(null)).status).toBe(401);
     expect((await ask(b)).status).toBe(404);
   });
 
-  it("are given only for images, and never point into another user's folder", async () => {
+  it("are given only for images with a small copy, as that item's own route, and never point into another user's folder", async () => {
     const items = (await everyPage(a)).flat();
+    const { data: rows, error } = await admin.from("items").select("id, small_file_path").eq("user_id", a.id);
+    expect(error).toBeNull();
+    const small = new Map((rows ?? []).map((row) => [row.id as string, row.small_file_path as string | null]));
+    expect(items.some((item) => item.kind === "image")).toBe(true);
     for (const item of items) {
-      if (item.kind !== "image") expect(item.thumbUrl).toBeNull();
-      else expect(item.thumbUrl).toBe(`/api/items/${item.id}/image`);
+      if (item.kind !== "image" || !small.get(item.id)) expect(item.thumbUrl).toBeNull();
+      else expect(item.thumbUrl).toBe(`/api/items/${item.id}/image?size=small`);
     }
   });
 });
