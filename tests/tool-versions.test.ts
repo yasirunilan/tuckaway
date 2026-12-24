@@ -82,11 +82,24 @@ describe("the Supabase CLI", () => {
   // that the stack starts while they install. Dependabot's weekly grouped
   // update changes package.json and the lockfile only, so a version written in
   // the workflow would stay behind and fail that update every week.
-  describe("in CI", () => {
-    // The workflow's steps, each from its `- ` line to the next one. The two
-    // code jobs share one list of steps, which starts after its anchor.
-    const steps = read(".github/workflows/ci.yml").split(/\n(?= {6}- )/);
-    const shared = steps.slice(steps.findIndex((step) => step.includes("\n    steps: &checks\n")) + 1);
+  //
+  // Every job that starts a local stack does this. The two code jobs share one
+  // list of steps, which starts after its anchor, and since USE-294 the
+  // database tests' job has its own.
+  const workflow = read(".github/workflows/ci.yml");
+  describe.each([
+    ["the code checks' jobs", "\n    steps: &checks\n"],
+    ["the database tests' job", "\n  database-tests:\n"],
+  ])("in CI, %s", (_, opening) => {
+    // The job's steps, each from its `- ` line to the next one, up to the
+    // next job.
+    const from = workflow.indexOf(opening);
+    const rest = from === -1 ? "" : workflow.slice(from);
+    const nextJob = rest.slice(opening.length).search(/\n {2}[\w-]+:\n/);
+    const shared = rest
+      .slice(0, nextJob === -1 ? undefined : opening.length + nextJob)
+      .split(/\n(?= {6}- )/)
+      .slice(1);
     const setup = shared.filter((step) => /^ {6}- uses: supabase\/setup-cli@v\d+\n/.test(step));
     const id = setup[0]?.match(/^ {8}id: ([\w-]+)$/m)?.[1];
     const check = shared.find((step) => id !== undefined && step.includes(`\${{ steps.${id}.outputs.version }}`));
@@ -154,7 +167,7 @@ describe("the Supabase CLI", () => {
     // setup-node's pnpm cache asks pnpm where its store is, and stops the job
     // when pnpm is not set up yet.
     it("sets up pnpm, then the Node.js major in .nvmrc", () => {
-      const pnpm = shared.filter((step) => /^ {6}- uses: pnpm\/action-setup@v\d+\n/.test(step));
+      const pnpm = shared.filter((step) => /^ {6}- uses: pnpm\/action-setup@v\d+(\n|$)/.test(step));
       const node = shared.filter((step) => /^ {6}- uses: actions\/setup-node@v\d+\n/.test(step));
       expect(pnpm).toHaveLength(1);
       expect(node).toHaveLength(1);
