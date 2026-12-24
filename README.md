@@ -252,7 +252,7 @@ Installing needs a secure address: `https`, or `localhost` and any `*.localhost`
    For a picture, add an `<input type="file" name="file">` whose `files` are set from a `DataTransfer`.
 3. The page asks Save or Discard, in a tab and in an installed window alike: on a computer it always asks. It saves at once only in the app on an Android phone.
 
-The app's icons, those in `public/icons/`, the favicon `src/app/favicon.ico` and the Apple touch icon `src/app/apple-icon.png`, are exports of the logo (USE-73). Their SVG sources are in `docs/design/logo/`; no script in this repository draws them. `src/app/icons.test.ts` checks each file's name, pixel size and opacity.
+The app's icons, those in `public/icons/`, the favicon `src/app/favicon.ico` and the Apple touch icon `src/app/apple-icon.png`, are exports of the logo (USE-73). Their SVG sources are in `docs/design/logo/`; no script in this repository draws them. `src/app/icons.test.ts` checks each file's name, pixel size, opacity and artwork.
 
 ## Saving with a capture token
 
