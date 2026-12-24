@@ -83,6 +83,14 @@ You need pnpm, Docker, jq (`pnpm check` runs CI's Supabase CLI check, which uses
 
 **Close the local stack to your network.** Supabase CLI 3.7 opens the local stack's ports, 54321 to 54324, on every network your computer is on. Anyone on the same Wi-Fi could then sign in to the local database as a superuser with the password every local stack shares, use Studio, which asks for no sign-in, and read your sign-in codes in the mail viewer. `pnpm db:start` starts the stack on a Docker network that publishes its ports only on 127.0.0.1. On Linux, with Docker Engine 28.0.0 or later (28.3.3 or later if firewalld runs), that closes them. Docker Desktop doesn't pass that address on: on macOS its own listener still answers on every network. There, set Docker Desktop's port binding behavior to "Localhost only" (Docker Desktop 4.52 or later), or block incoming connections to Docker in your firewall. After `pnpm db:start`, run `pnpm db:ports`. It lists the stack's ports and where each one answers. It exits with 1 while any of them answers beyond your computer, and with 2 when it can't tell, as on Windows. Until it passes, use the stack only on a network you trust.
 
+**Settings that stop `pnpm db:start` and `pnpm db:reset`** (USE-247). The Supabase CLI takes a `SUPABASE_*` variable in place of the setting in `supabase/config.toml`. The Bun it is built with also loads every name in the checkout's `.env` files into it, Docker's and Podman's own included. So one stray line could make these commands start or empty another stack, or use another Docker or Podman. Both commands stop before running anything when:
+
+- a file whose name starts with `.env`, in the checkout's folder or in `supabase/`, other than the committed `.env.example`, sets a `SUPABASE_*` variable other than the app's own `SUPABASE_SECRET_KEY`, or one of Docker's own: `DOCKER_HOST`, `DOCKER_CONTEXT`, `DOCKER_CONFIG`, `DOCKER_TLS_VERIFY`, `DOCKER_CERT_PATH` or `DOCKER_API_VERSION`, or Podman's `CONTAINER_HOST` or `CONTAINER_CONNECTION`, which the CLI uses when Docker doesn't answer;
+- the checkout's folder holds a `bunfig.toml`;
+- your shell sets a `SUPABASE_*` variable other than `SUPABASE_SECRET_KEY` and `SUPABASE_ACCESS_TOKEN`, or `BUN_OPTIONS`.
+
+They name the file and the variable, never its value. `node scripts/stack-guard.mjs` runs the same check alone. Docker's and Podman's variables in your shell still apply, as they do for any `docker` command. The CLI runs without `SUPABASE_SECRET_KEY`, `SUPABASE_ACCESS_TOKEN`, `NODE_ENV`, `BUN_ENV` and `NODE_OPTIONS`, which it doesn't need. A command you run yourself with `pnpm exec supabase …` gets no such check.
+
 In a new checkout or worktree, from a new terminal:
 
 ```sh
@@ -129,6 +137,7 @@ To make an account for someone else, see "Making an account for someone else" un
 2. Open http://localhost:3000 and ask for a code.
 3. No real email is sent. Read the code in the local inbox at http://127.0.0.1:54324.
 4. `pnpm db:reset` deletes the account. Create it again afterwards.
+5. To try "Continue with Google" on the local stack, follow the comment above `[auth.external.google]` in `supabase/config.toml`. Its two variables are `LOCAL_GOOGLE_CLIENT_ID` and `LOCAL_GOOGLE_SECRET`, in `supabase/.env`. They don't start with `SUPABASE_`, so `pnpm db:start` accepts them.
 
 The local sign-in settings are in `supabase/config.toml` and the emails are in `supabase/templates/`. After changing either, run `pnpm db:stop` and `pnpm db:start`.
 
@@ -287,42 +296,24 @@ Steps 1 to 4 need no Google Play account.
 3. **Publish the fingerprint.** On Vercel, set `ANDROID_APP_PACKAGE` and `ANDROID_APP_SHA256` (the upload key's fingerprint) for Production, and redeploy. `https://<app>/.well-known/assetlinks.json` then shows them. Check Google's view of it: `https://digitalassetlinks.googleapis.com/v1/statements:list?source.web.site=https://<app>&relation=delegate_permission/common.handle_all_urls`.
 4. **Install it from your computer and check it.** Run `bubblewrap build` and type the passwords when asked.
 
-   **Before you install it, check its permissions** (threat 195). Use `aapt2` from the build tools Bubblewrap downloaded: it is under `build-tools/<version>/` in the Android SDK folder that `androidSdkPath` names in `~/.bubblewrap/config.json`. Give its full path.
-   - The APK: `aapt2 dump permissions app-release-signed.apk` and `aapt2 dump xmltree --file AndroidManifest.xml app-release-signed.apk`.
-   - The AAB, in a new empty folder: `unzip -j <project folder>/app-release-bundle.aab base/manifest/AndroidManifest.xml base/resources.pb`, then `zip proto.apk AndroidManifest.xml resources.pb`, then the same two commands on `proto.apk`.
+   **Before you install it, check its permissions** (threat 195) with `pnpm android:permissions`, run from your checkout of this repository. It needs `aapt2` from the build tools Bubblewrap downloaded: it is under `build-tools/<version>/` in the Android SDK folder that `androidSdkPath` names in `~/.bubblewrap/config.json`. Give its full path, and check both builds:
 
-   Each must show one declared permission and one used permission, both `<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`. The declaration's `protectionLevel` must be signature (value 2). There must be no other `uses-permission` or `uses-permission-sdk-23`. If anything else is there, don't install or upload the build: read threat 195 first.
-
-   **What a passing build prints.** These are the lines the first build printed (version 1, 20 December 2026; QA's comment eceb00fe on USE-74 has the whole output), with `<your package>` in place of its package name. Either build-tools version that Bubblewrap installed, 35.0.0 or 36.1.0, prints the same. `dump permissions`, the same for the APK and `proto.apk`:
-
-   ```
-   package: <your package>
-   permission: <your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION
-   uses-permission: name='<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'
+   ```sh
+   pnpm android:permissions --aapt2 <path to aapt2> <project folder>/app-release-signed.apk
+   pnpm android:permissions --aapt2 <path to aapt2> <project folder>/app-release-bundle.aab
    ```
 
-   The permission lines of the APK's `dump xmltree`:
+   It runs `aapt2 dump permissions` and `aapt2 dump xmltree --file AndroidManifest.xml` on the APK, and on the AAB read as a proto APK: the AAB's `base/manifest/AndroidManifest.xml` and `base/resources.pb`, zipped together in a temporary folder that it removes afterwards. An AAB with any other module's manifest fails, because only base's is read. It only reads the build. It never opens the keystore, never signs or changes a file, and sends nothing over the network. It lists what the build declares and asks for, then says "Passed" only when both dumps show one declared permission and one used permission, both `<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`, with the declaration's `protectionLevel` signature (value 2), and no other permission element. Otherwise it says "Failed", names each thing it found and exits with status 1. It exits with status 2 when it couldn't check the build. It takes the package name from the build: check that each output's "Package:" line is your `ANDROID_APP_PACKAGE`. Paste both outputs into a comment on USE-74. If either doesn't say "Passed", or names another package, don't install or upload the build: read threat 195 first.
+
+   A passing APK prints these lines, with `<your package>` in place of its package name. A passing AAB prints the same, after its own first line.
 
    ```
-         E: permission (line=43)
-           A: http://schemas.android.com/apk/res/android:name(0x01010003)="<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" (Raw: "<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
-           A: http://schemas.android.com/apk/res/android:protectionLevel(0x01010009)=0x00000002
-         E: uses-permission (line=47)
-           A: http://schemas.android.com/apk/res/android:name(0x01010003)="<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" (Raw: "<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
+   Checked app-release-signed.apk (APK) against threat 195 with aapt2.
+   Package: <your package>
+   Declares: <your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION
+   Asks for: <your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION
+   Passed: only <your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION, declared with protectionLevel signature (0x00000002) and asked for once.
    ```
-
-   The same lines of `proto.apk`'s. It is decoded from Google's own format, so the same manifest prints differently, with `(Raw: …)` and whitespace lines:
-
-   ```
-         E: permission (line=43)
-           A: http://schemas.android.com/apk/res/android:name(0x01010003)="<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" (Raw: "<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
-           A: http://schemas.android.com/apk/res/android:protectionLevel(0x01010009)=0x00000002 (Raw: "signature")
-         T: '\n\n    '
-         E: uses-permission (line=47)
-           A: http://schemas.android.com/apk/res/android:name(0x01010003)="<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" (Raw: "<your package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
-   ```
-
-   Compare a new APK with the APK's lines, and a new AAB with `proto.apk`'s. Each tree must have exactly one `E: permission`, at `protectionLevel` `0x00000002`, exactly one `E: uses-permission`, and no `uses-permission-sdk-23`. The `(line=N)` numbers, and resource ids elsewhere in the tree, can change between builds without meaning anything: the check is about the permission lines. `dump permissions` doesn't show the protection level; only `dump xmltree` does, as `protectionLevel(0x01010009)=0x00000002`, which `proto.apk`'s tree also spells `(Raw: "signature")`.
 
    Then install `app-release-signed.apk` with `bubblewrap install` or `adb install`. Run the phone checks in USE-74 and record them there. If the app shows Chrome's address bar, the fingerprint or package on Vercel does not match the app.
 5. **On Google Play** (needs the developer account): create the app ("Tuckaway", Free). **Before you upload anything, turn off automatic protection for the whole app** (the owner's decision of 20 December 2026, decision 181). In Play Console, Test and release > App integrity opens "Protected with Play". Under it, open "Automatic protection settings" and turn off the "Installer check" switch. "Protected with Play" then shows automatic protection as "0 of 1 service active". Play Console no longer offers "Turn off protection for this release" on the release page (21 December 2026, USE-74). With protection on, Google adds its own installer check to the app's code, and threat 195 and the Data safety answers assume it adds nothing. Then open Internal testing, upload `app-release-bundle.aab`, and accept the Google-generated app-signing key. Internal testing needs no Data safety form. The closed-test release does: see "Google Play's Data safety form (USE-111)" below.
@@ -1004,9 +995,13 @@ For someone else's account, check the request first ("Requests about an account"
 
 There are no backup codes. If you kept the setup key on a second device or in a password manager, use the code from there. If not, whoever runs this Tuckaway removes the authenticator app from your account in the Supabase dashboard, with steps 1 and 2. Steps 3 to 5 are for whoever holds the account.
 
-1. Open SQL Editor and find the account's id. Use the account's address:
+1. Open SQL Editor and find the account's id. Use the account's address (a plain address only: see "Requests about an account"):
    ```sql
-   select id from auth.users where email = 'you@example.com';
+   select id from auth.users where lower(email) = private.plain_address('you@example.com');
+   ```
+   For an address that isn't plain, this lookup finds no row, unless the address changes the statement itself, which the rule in "Requests about an account" is there to prevent. Until USE-301's upgrade is done (its note under "Upgrade notes"), the project has no `private.plain_address`, so use this lookup instead, with the same address (a plain address only: see "Requests about an account"):
+   ```sql
+   select id from auth.users where lower(email) = lower('you@example.com');
    ```
 2. Remove the account's authenticator app and end every session of the account, in one go. Put the id from step 1 in both places:
    ```sql
@@ -1156,14 +1151,14 @@ The Play closed test doesn't need it: testers use the account they already have 
    select private.counted_accounts() as counted, accounts_max from private.account_limits();
    ```
    The script isn't held back by the cap on accounts, and the account takes a place at once ("Opening and closing sign-ups"). To keep the places for sign-ups, first raise the cap by one with the SQL Editor step under "Item limits for each account".
-2. **Make it** on your own computer, with the hosted project's values in the shell for that one command, as in step A8:
+2. **Make it** on your own computer, with the hosted project's values in the shell for that one command, as in step A8, and their address in place of `someone@example.com` (a plain address only: see "Requests about an account"):
    ```sh
-   NEXT_PUBLIC_SUPABASE_URL=https://<project>.supabase.co SUPABASE_SECRET_KEY=<secret key> pnpm owner:create someone@example.com
+   NEXT_PUBLIC_SUPABASE_URL=https://<project>.supabase.co SUPABASE_SECRET_KEY=<secret key> pnpm owner:create 'someone@example.com'
    ```
    Check the project address it prints. It also prints the new account's id. Running it again for the same address changes nothing.
 3. **Tell them yourself,** from the contact address the privacy policy names: the app's address, and that they sign in with a code sent to their address, with no password. Also tell them they must be 18 or over, that using Tuckaway means agreeing to the terms of use, and give them the links to the terms and the privacy policy. Tuckaway sends them nothing until they ask for a code.
 
-**Never the Supabase dashboard.** Its "Create new user" is refused by the password lock (threat 12). Its "Send invitation" makes an account that can never sign in, because its code requests are refused. To repair one, run this in the SQL Editor, and when it answers `deleted`, make the account with the script:
+**Never the Supabase dashboard.** Its "Create new user" is refused by the password lock (threat 12). Its "Send invitation" makes an account that can never sign in, because its code requests are refused. To repair one, run this in the SQL Editor with their address (a plain address only: see "Requests about an account"), and when it answers `deleted`, make the account with the script:
 
 ```sql
 select private.delete_account('someone@example.com');
@@ -1271,10 +1266,17 @@ An honest heavy user needs about 225 MB a cycle and a typical one 50 to 100 MB (
 
 People write to the contact address about their account: a lost authenticator app, deleting an account they can't sign in to, a new address, a stopped account, or someone else getting in. The privacy policy and the deletion page promise how these are handled, and this section says how: the owner's rule of 9 December 2026 (USE-98, question 26; threats 199 and 272). Copy nothing from these emails anywhere else: never paste a requester's address or words into Linear, GitHub, a chat or an agent session.
 
+**Paste only a plain address.** Before you put an address from an email, or any address someone gave you, into a statement in the SQL Editor or a command on your computer, check that it has only letters a to z, digits, dots, hyphens, underscores and plus signs before a single @, and only letters, digits, dots and hyphens after it. An address with anything else in it, such as an apostrophe or another quote mark, a space, a bracket or a semicolon, can change what the statement or command does. Don't paste it, and don't retype it without the odd character: tell the team that a request came from such an address, without the address. If a statement or a command answers with an error, stop there and tell the team, without the address.
+
 **The check, before you change anything:**
 
 1. **The sender.** Act only on a request sent from the account's own address. From any other address, send email 1 and do nothing else, whatever the request. Email 1 says nothing about whether an account exists (threat 37). The one exception is the end of a move while sign-ups are closed, and only as "A new address" below says.
 2. **Look the account up** in the SQL Editor, with the address the request came from:
+   ```sql
+   select u.id, exists (select 1 from auth.mfa_factors f where f.user_id = u.id and f.status = 'verified') as has_authenticator
+     from auth.users u where lower(u.email) = private.plain_address('someone@example.com');
+   ```
+   For an address that isn't plain, this lookup finds no row, unless the address changes the statement itself, which the rule above is there to prevent. Until USE-301's upgrade is done (its note under "Upgrade notes"), the project has no `private.plain_address`, so use this lookup instead, with the same address:
    ```sql
    select u.id, exists (select 1 from auth.mfa_factors f where f.user_id = u.id and f.status = 'verified') as has_authenticator
      from auth.users u where lower(u.email) = lower('someone@example.com');
@@ -1378,35 +1380,35 @@ While sign-ups are closed, step 3 reads: "3. Write to us from the new address, a
 
 ### Stopping an account
 
-To stop an abusive account at once, open SQL Editor in the Supabase dashboard and run, with the account's address:
+To stop an abusive account at once, open SQL Editor in the Supabase dashboard and run, with the account's address (a plain address only: see "Requests about an account"):
 
 ```sql
 select * from private.stop_account('someone@example.com');
 ```
 
-In one step it bans the account from signing in, ends every session it has, revokes its capture tokens and turns on its "Don't analyze new items", which also stops its items still waiting to be read, so no more AI is spent for it. It answers with how many sessions it ended and tokens it revoked. If it answers "deadlock detected" instead, nothing was changed. Run it again. Nothing is deleted. While it is stopped, the database refuses the account at every request and every capture, whatever session or capture token it comes with (USE-265), and nothing can turn "Don't analyze new items" off. Its browser is signed out at its next click. The sign-in page then shows "This account can't sign in. If you think this is a mistake, ask whoever runs this Tuckaway." If the browser comes back only after its sign-in has run out, the page shows it once a new code is entered. A new sign-in gets the same words. A ban lasts 100 years, the sign-in service's own form; it is not "infinity", which the sign-in service cannot read and which would break its account list.
+In one step it bans the account from signing in, ends every session it has, revokes its capture tokens and turns on its "Don't analyze new items", which also stops its items still waiting to be read, so no more AI is spent for it. It answers with how many sessions it ended and tokens it revoked. If it answers "deadlock detected" instead, nothing was changed. Run it again. If it fails with `That address is not plain.`, nothing changed: tell the team, without the address. Nothing is deleted. While it is stopped, the database refuses the account at every request and every capture, whatever session or capture token it comes with (USE-265), and nothing can turn "Don't analyze new items" off. Its browser is signed out at its next click. The sign-in page then shows "This account can't sign in. If you think this is a mistake, ask whoever runs this Tuckaway." If the browser comes back only after its sign-in has run out, the page shows it once a new code is entered. A new sign-in gets the same words. A ban lasts 100 years, the sign-in service's own form; it is not "infinity", which the sign-in service cannot read and which would break its account list.
 
 A request about a stopped account, the "ask whoever runs this Tuckaway" of that message, goes through "Requests about an account" before you act on it.
 
-To let the account sign in again:
+To let the account sign in again, with its address (a plain address only: see "Requests about an account"):
 
 ```sql
 select private.restart_account('someone@example.com');
 ```
 
-That lifts the stop. It also ends every session and revokes every capture token the account has, so it starts again with a new code and new tokens. "Don't analyze new items" stays on until its owner turns it off in Settings. Run on an account that isn't stopped, it changes nothing. Both functions can be run only from the SQL Editor (the database owner); no signed-in person and not the app's secret key can call them. To delete the account instead, see "Deleting an account".
+That lifts the stop. If it fails with `That address is not plain.`, nothing changed: tell the team, without the address. It also ends every session and revokes every capture token the account has, so it starts again with a new code and new tokens. "Don't analyze new items" stays on until its owner turns it off in Settings. Run on an account that isn't stopped, it changes nothing. Both functions can be run only from the SQL Editor (the database owner); no signed-in person and not the app's secret key can call them. To delete the account instead, see "Deleting an account".
 
 ### Deleting an account
 
 **From the app (USE-105).** Anyone signed in can delete their own account: Settings, "Delete account" at the end of the page. The page offers "Download everything" first, says what goes and when, emails a new code to the account's address, and deletes the account when that code is entered (with the authenticator app's code too, where the account has one). It is also at `https://<app>/delete-account`; a signed-out visitor signs in first and comes back to it. The code comes in the sign-in email, because Supabase has one template for emailed codes. No secret key is used: the deletion runs in the database with the person's own session. The shared review account (USE-110) is the one account that can't delete itself in the app: its Settings and delete page say so, and the database refuses it. You can still delete it from the SQL Editor as below, which removes its mark too.
 
-**On request by email.** For someone who can no longer sign in, act only on a request sent from the account's own address, and only after the check in "Requests about an account", which confirms it with that address. Then, in SQL Editor:
+**On request by email.** For someone who can no longer sign in, act only on a request sent from the account's own address, and only after the check in "Requests about an account", which confirms it with that address. Then, in SQL Editor, with the account's address (a plain address only: see "Requests about an account"):
 
 ```sql
 select private.delete_account('someone@example.com');
 ```
 
-It answers `deleted`, or `not_found` for an unknown address and `ambiguous` for an address more than one account has; the last two change nothing. Only the database owner can run it. It is the same deletion as the app's, so it is safe while the account's items are being processed or its pictures viewed (threat 92). Deleting in the Supabase dashboard (Authentication > Users) or with the account-administration API still works, but it can meet a worker run, or a picture request or token capture of the same account, in a deadlock (Postgres aborts one side; try again), and it leaves behind the account's Google sign-ins in progress and, where a database does keep the log, such as the local stack, its sign-in log entries, which hold the address. Prefer the function.
+It answers `deleted`, or `not_found` for an unknown address, `ambiguous` for an address more than one account has, and `not_plain` for an address that isn't plain; the last three change nothing. For `not_plain`, tell the team, without the address. Only the database owner can run it. It is the same deletion as the app's, so it is safe while the account's items are being processed or its pictures viewed (threat 92). Deleting in the Supabase dashboard (Authentication > Users) or with the account-administration API still works, but it can meet a worker run, or a picture request or token capture of the same account, in a deadlock (Postgres aborts one side; try again), and it leaves behind the account's Google sign-ins in progress and, where a database does keep the log, such as the local stack, its sign-in log entries, which hold the address. Prefer the function.
 
 **What goes, and when.** The account's items, tokens, settings, usage, sign-in and every other row go at once, in one transaction, and every device is signed out at its next request. On a hosted project set up as "On a hosted Supabase project" asks, such as the live one, Supabase keeps the sign-in log only in its own log store, for 24 hours, and the database holds none of it. Where a database does keep the log (`auth.audit_log_entries`), such as the local stack, the account's entries there go too, with those of a sign-in or refresh on another device that the deletion waited for (USE-237), and a sign-out or an authenticator app's removal sent from another device in the deletion's last milliseconds can still leave its one entry (threat 233). A Google sign-in coming back from Google then fails, and leaves nothing (USE-242). Its stored images stay in storage until the scheduled worker runs remove them (USE-89), 200 per run, once each is 24 hours old; they can't be opened from the moment of deletion, because the account's content key goes with the account. With backups set up (USE-47), the next backup run, within 6 hours, hides the account's copies in the bucket, and B2 deletes them 30 days later: gone from every backup within 35 days. A restore leaves the account out once a backup run has begun after the deletion, unless it takes deletions from an older snapshot to undo a mass deletion (USE-178, threat 142). A sign-up whose code was never entered is removed by the scheduled run by itself, after an hour (USE-106; see "Opening and closing sign-ups"), with its log entries where the database keeps the log. If you restore a backup into a project whose worker schedule is running, restore the items with or before the images, or leave `CRON_SECRET` unset until the restore is finished: otherwise the sweep can take a restored image whose item is not back yet for a deleted account's and remove it once it is 24 hours old (threat 197).
 
@@ -1445,20 +1447,20 @@ Do it on your own computer, in this order, after USE-47's migration is pushed (s
    age-keygen -o tuckaway-backup-age-key.txt
    ```
    It prints `Public key: age1…`; `age-keygen -y tuckaway-backup-age-key.txt` prints it again. Copy the whole file into your password manager and onto paper next to the main key's copies, check both against the file, and then delete the file. If you want a passphrase on it, `age -p -o tuckaway-backup-age-key.txt.age tuckaway-backup-age-key.txt` makes a copy that the restore tool asks the passphrase for.
-2. **The bucket.** Already made for the project's own deployment on 18 December 2026: `tuckaway-backups-ikdp78`, US East. For another deployment: Buckets > Create a Bucket, Files in Bucket **Private**, Default Encryption **Enable** (SSE-B2), Object Lock **Enable** (it can only be turned on when the bucket is made, and never off). Then Lifecycle Settings > "Use custom lifecycle rules": prefix `o/` with days till hide blank and days till delete `30`, and prefix `runs/` with days till hide `30` and days till delete `1`. Leave Snapshots and Cloud Replication off.
+2. **The bucket.** Already made for the project's own deployment on 18 December 2026, in US East. For another deployment: Buckets > Create a Bucket, Files in Bucket **Private**, Default Encryption **Enable** (SSE-B2), Object Lock **Enable** (it can only be turned on when the bucket is made, and never off). Then Lifecycle Settings > "Use custom lifecycle rules": prefix `o/` with days till hide blank and days till delete `30`, and prefix `runs/` with days till hide `30` and days till delete `1`. Leave Snapshots and Cloud Replication off. The steps below write the bucket's name as `<your-backup-bucket>`: put your own bucket's name in its place. B2's Buckets page lists it, and once step 6 is done it is also the `BACKUP_B2_BUCKET` setting on Vercel.
 3. **The lock and the two keys,** with B2's command-line tool and the master key. In the B2 web console, Application Keys > Generate New Master Application Key, and copy its id and key: they are shown once, and the previous master key stops working. Then:
    ```sh
    brew install b2-tools
    b2 account authorize    # paste the master key's id and key when asked
-   b2 bucket update --default-retention-mode governance --default-retention-period "30 days" tuckaway-backups-ikdp78
-   b2 key create --bucket tuckaway-backups-ikdp78 tuckaway-backup-writer listFiles,writeFiles
-   b2 key create --bucket tuckaway-backups-ikdp78 tuckaway-backup-restore listBuckets,listFiles,readFiles
+   b2 bucket update --default-retention-mode governance --default-retention-period "30 days" <your-backup-bucket>
+   b2 key create --bucket <your-backup-bucket> tuckaway-backup-writer listFiles,writeFiles
+   b2 key create --bucket <your-backup-bucket> tuckaway-backup-restore listBuckets,listFiles,readFiles
    b2 key list --long
    ```
    The retention period is written `"30 days"`, with the space and the quotes: the tool takes a number and `days` or `years`, and refuses `30d`. Don't set the lock in the web console: it offers only compliance, which nobody can undo, and governance is the owner's answer to USE-47's question 158. Each `key create` prints the new key's id and key once: copy them as they appear. `key list --long` must show the writer with exactly `listFiles, writeFiles` and the restore key with exactly `listBuckets, listFiles, readFiles`, each restricted to the one bucket and with no name prefix. Do health checks 38 and 39 now, while the master key is authorized, then `b2 account clear`.
 4. **The database role.** First Database > Settings > SSL Configuration > Download certificate, and keep the file: its whole text, from `-----BEGIN CERTIFICATE-----` to the end, is `BACKUP_DATABASE_CA`, so the run checks it is talking to your project. Then in the Supabase dashboard press Connect, and copy the **Session pooler** address (port 5432), not the transaction pooler (port 6543). Make a password with `openssl rand -hex 32`, and set it with psql, not in SQL Editor ("Replacing a backup key", "The role's password", step 2, says why). Connect as `postgres`: `psql "postgresql://postgres.<project ref>@<pooler host>:5432/postgres?sslmode=verify-full&sslrootcert=<certificate file>"` asks for the database password. Then run `\password tuckaway_backup`, paste the password at both prompts, and run `alter role tuckaway_backup login;`. The backup's address is the same Session pooler address. Its user reads `postgres.<project ref>`. Replace all of it, so that the user is exactly `tuckaway_backup.<project ref>`, and put the password in it: `postgresql://tuckaway_backup.<project ref>:<the password>@<pooler host>:5432/postgres`. Don't keep the `postgres.` in front: the pooler reads `postgres.tuckaway_backup.<project ref>` as a role named `postgres.tuckaway_backup`, which doesn't exist. A run refuses any other user before it reaches the database, and answers `config_error` with `"setting":"database_url"`.
 5. **The alert.** At healthchecks.io, in the same account as the `capacity` check, add a check named `backup` with **Period 1 day and Grace 8 hours**, and email notifications to your address. Its ping address is `BACKUP_HEALTHCHECK_URL`. A run that answers `ok`, which means it wrote a snapshot, pings it; a run that failed pings its `/fail` address; any other run pings nothing. Once a UTC day, while the sign-in service's version isn't the one the team last read or can't be read, the first run that answers `ok` pings `/fail` just before ("The sign-in service's version", under "What a run reports"). Each account is copied once a day, so at least one run a day answers `ok`, and a day without a ping means backups have stopped. In the version that says backups are running, the privacy policy gives Healthchecks.io's "Why" as "Warns us before a free plan runs out, or if a backup fails" (approved word for word on 20 December 2026, question 159).
-6. **The settings on Vercel,** for Production only, Sensitive where the table in "Settings on Vercel" says: `BACKUP_DATABASE_URL`, `BACKUP_DATABASE_CA`, `BACKUP_B2_KEY_ID`, `BACKUP_B2_KEY` and `BACKUP_B2_BUCKET` (the writer key and `tuckaway-backups-ikdp78`), `BACKUP_AGE_RECIPIENT` (the `age1…` line) and `BACKUP_HEALTHCHECK_URL`. Redeploy.
+6. **The settings on Vercel,** for Production only, Sensitive where the table in "Settings on Vercel" says: `BACKUP_DATABASE_URL`, `BACKUP_DATABASE_CA`, `BACKUP_B2_KEY_ID`, `BACKUP_B2_KEY` and `BACKUP_B2_BUCKET` (the writer key and `<your-backup-bucket>`), `BACKUP_AGE_RECIPIENT` (the `age1…` line) and `BACKUP_HEALTHCHECK_URL`. Redeploy.
 7. **Health checks 38 to 42.**
 
 #### What a run reports
@@ -1536,14 +1538,14 @@ A restore loads a snapshot into a new, empty Supabase project, from your own com
 2. **The main key, from one of your two offline copies:** a file holding its `CONTENT_KEY=` and `CONTENT_KEY_CHECK=` lines, given as `--main-key <file>`. It also proves the snapshot is your deployment's own: the tool uses a snapshot only if its proof checks with the main key it names, and refuses one made with a key you didn't give (`needs_main_key`, naming its id). A snapshot from within 30 days of a main-key replacement can hold keys wrapped with the old main key: give both files, `--main-key <old> --main-key <new>`. If you replaced the main key because you think the old one leaked, give the new one alone and restore a snapshot made after the switch: whoever held the old key and the writer key could have made the older ones. After the restore, the new deployment's Vercel settings need every main key the tool used, or the content can't be read: one key as `CONTENT_KEY` and `CONTENT_KEY_CHECK`, or, with two, the old one there and the new one as `CONTENT_KEY_NEXT` and `CONTENT_KEY_NEXT_CHECK`, and then finish "Replacing the main key" from its step 3. **Losing both offline copies of the main key loses every item for good, backups included: a backup holds each account's key only wrapped with the main key. Nobody can recover it.**
 3. **The new project's secret key,** as `SUPABASE_SECRET_KEY`, set in the shell for this one command: the tool uploads the images with it (rule 2's restore exception). It is the new project's secret key on Vercel too, as in step A7.
 
-The bucket's restore key goes in the same shell, as `BACKUP_B2_KEY_ID`, `BACKUP_B2_KEY` and `BACKUP_B2_BUCKET`. Close that terminal when the restore is done.
+The bucket's restore key goes in the same shell, as `BACKUP_B2_KEY_ID`, `BACKUP_B2_KEY` and `BACKUP_B2_BUCKET`. Step 3 below writes the bucket's name as `<your-backup-bucket>`: put your own in its place, from B2's Buckets page or the `BACKUP_B2_BUCKET` setting on Vercel. Close that terminal when the restore is done.
 
 1. **Make the new project** as in "A. The Supabase project", and push every migration from a checkout of the deployed commit: the target must be at the snapshot's migration, or the tool refuses with `migration_mismatch`, naming both. Leave `CRON_SECRET` off its Vercel project until the restore is finished, so no scheduled run sweeps an image whose item is not back yet (threat 197).
 2. **Choose the snapshot.** `pnpm backup:restore --list`, with the restore key in the shell as in step 3, lists the snapshots, oldest first, with every version of each, and changes nothing. It can't tell yours from one someone else uploaded: the restore checks each snapshot's proof with your main key and uses only one that passes. Without `--at <stamp>` the tool takes the newest snapshot. Whichever snapshot you restore, the tool takes deletions from the newest: an account or item the newest no longer holds is left out, even if the snapshot you restore has it (decision 196). If no version of the newest passes, it stops with `newer_snapshots_failed`, loading nothing, and names each newer snapshot with its reason and the newest that passed. `needs_main_key` or `not_decryptable` means you didn't give a key it needs: add that key file and run it again (after an age key replacement, the age key file holds both keys, one per line). `proof_fails`, `malformed` or `too_large` means someone else uploaded it (if every snapshot fails with `proof_fails`, first check that you gave this deployment's main key): run it again with the flags it names, `--at <stamp> --deletions-from <stamp>`, or, if you gave `--at`, `--deletions-from <stamp>`, and replace the writer key (threat 247).
 3. **Restore.** Paste each value when the shell waits, in this order: the restore key's id, the restore key, the new project's secret key, and the new project's Session pooler address with its database password in it (`postgresql://postgres.<new project ref>:<database password>@<pooler host>:5432/postgres`). `read -rs` keeps them off the screen and out of your shell's history.
    ```sh
    read -rs BACKUP_B2_KEY_ID; read -rs BACKUP_B2_KEY; read -rs SUPABASE_SECRET_KEY; read -rs TARGET_DB
-   export BACKUP_B2_KEY_ID BACKUP_B2_KEY SUPABASE_SECRET_KEY BACKUP_B2_BUCKET=tuckaway-backups-ikdp78
+   export BACKUP_B2_KEY_ID BACKUP_B2_KEY SUPABASE_SECRET_KEY BACKUP_B2_BUCKET=<your-backup-bucket>
    pnpm backup:restore --age-key <age key file> --main-key <main key file> \
      --db "$TARGET_DB" --db-ca <the new project's certificate file> --api https://<new project ref>.supabase.co
    ```
@@ -1557,9 +1559,9 @@ After a restore every device signs in again, since no session is kept, and every
 
 #### Restoring by hand
 
-If the tool can't run, the same steps work with B2's tool, age and psql. With the restore key authorized (`b2 account authorize`):
+If the tool can't run, the same steps work with B2's tool, age and psql. With the restore key authorized (`b2 account authorize`), and your bucket's name in place of `<your-backup-bucket>` (B2's Buckets page lists it, and it is the `BACKUP_B2_BUCKET` setting on Vercel):
 
-1. `b2 ls --long --versions b2://tuckaway-backups-ikdp78/runs/` lists the snapshots, with each version's file id first. Choose a snapshot whose name has a single version, uploaded within minutes of its stamp. `b2 file download b2id://<file id> snapshot.age`, then `age -d -i <age key file> snapshot.age | gunzip | tail -n +3 > snapshot.json`: the first two lines are the format and the proof, which only the tool checks. It lists each account's objects, each with its `name`, `versionId`, `sha256` and, for an item or a file, its `item`.
+1. `b2 ls --long --versions b2://<your-backup-bucket>/runs/` lists the snapshots, with each version's file id first. Choose a snapshot whose name has a single version, uploaded within minutes of its stamp. `b2 file download b2id://<file id> snapshot.age`, then `age -d -i <age key file> snapshot.age | gunzip | tail -n +3 > snapshot.json`: the first two lines are the format and the proof, which only the tool checks. It lists each account's objects, each with its `name`, `versionId`, `sha256` and, for an item or a file, its `item`.
 2. For each object: `b2 file download b2id://<versionId> <name>.age`, and check `shasum -a 256 <name>.age` against its `sha256`. An account or item object opens with `age -d -i <age key file> <name>.age | gunzip > <name>.sql`; a file object with `age -d -i <age key file> <name>.age > <name>.bin`, and it stays sealed.
 3. Leave out every item whose id is in its account's `item_deletions` rows. For a snapshot older than the newest, also decrypt the newest snapshot as in step 1, and leave out every account it doesn't list and every item it doesn't list under the same account; give each item left out that way a tombstone with the newest snapshot's `createdAt`, by adding `-c "insert into public.item_deletions (item_id, user_id, deleted_at) values ('<item id>', '<account id>', '<createdAt>'), …"` at the end of the command below. Load the rest in one transaction, account objects first: `psql '<new project address>' --single-transaction -v ON_ERROR_STOP=1 -c 'set session_replication_role = replica' -f <account>.sql -f <item>.sql …`. Each file is COPY blocks for psql. If `snapshot.json`'s `migration` is `20261223000000` or later, end the command with `-c 'update public.items set small_file_path = null'`, as the tool does: no backup holds a picture's small copy (USE-115), so no item may name one.
 4. Then, in SQL Editor, as the tool does:
@@ -1658,7 +1660,7 @@ The project's own first deployment starts with `fake`, decided by the owner on 6
 
 ### After deploying: health checks
 
-Do these after the first deployment and after any change to the settings. Use only made-up content, such as `https://example.com/` and short notes, never anything real. Replace `<app>` with your address, for example `tuckaway-abc.vercel.app`. Write down what each step showed.
+Do these after the first deployment and after any change to the settings. Use only made-up content, such as `https://example.com/` and short notes, never anything real. Replace `<app>` with your address, for example `<name>.vercel.app`. Write down what each step showed.
 
 **Run the checks slowly, and not from the network you sign in from.** Two things on Vercel count requests by IP address, and both caught the first deployment:
 
@@ -1679,7 +1681,7 @@ Do these after the first deployment and after any change to the settings. Use on
    ```sh
    SUPABASE_SECRET_KEY=<secret key> CRON_SECRET=<cron secret> pnpm check:live https://<app>
    ```
-   Add `CONTENT_KEY="$(pbpaste)"` with the content key copied from your password manager (macOS; clear the clipboard afterwards) to search for it too. Each secret can be given as the whole line you stored, such as `CONTENT_KEY=k1.…`, or as the value alone. While a next key is set ("Replacing the main key"), add `CONTENT_KEY_NEXT="$(pbpaste)"` the same way: the line its key file holds it in, `CONTENT_KEY=k2.…`, is read as the next key. Copy that one line, not both of the key's lines: a secret given as more than one line, or as another setting's line such as `CONTENT_KEY_CHECK=…`, isn't searched for, and the check fails. Every line should read "not found", and the last line "Nothing secret was found". It prints names only, never a value. It also fails if the sign-in page has no content security policy or no `strict-transport-security`.
+   Add `CONTENT_KEY="$(pbpaste)"` with the content key copied from your password manager (macOS; clear the clipboard afterwards) to search for it too. Each secret can be given as the whole line you stored, such as `CONTENT_KEY=k1.…`, or as the value alone. While a next key is set ("Replacing the main key"), add `CONTENT_KEY_NEXT="$(pbpaste)"` the same way: the line its key file holds it in, `CONTENT_KEY=k2.…`, is read as the next key. Copy that one line, not both of the key's lines. These forms aren't searched for, and the check fails: a secret given as more than one line, as another setting's line such as `CONTENT_KEY_CHECK=…`, as a line with `export ` in front, as a shell file writes it, or in single or double quotes, alone or as its line (`CRON_SECRET="…"`), as env files often write it; and a content key that isn't in a key's form, `k<id>.` and 43 characters, such as both of its lines joined on one line by a space (USE-263). Every line should read "not found", and the last line "Nothing secret was found". It prints names only, never a value. It also fails if the sign-in page has no content security policy or no `strict-transport-security`.
 
    **This covers only what a signed-out visitor downloads**: the sign-in page and its scripts. The scripts of the pages behind sign-in are not reached. To check those, build the app on your computer with the same public settings as the deployment, then scan the build:
    ```sh
@@ -1977,8 +1979,8 @@ Do these after the first deployment and after any change to the settings. Use on
     One row, with your main key's id (`k1` unless you have replaced it). While you are replacing the main key, the old id's count falls by up to 50 every 15 minutes until only the new id is left: that is when you may switch (step 3 of "Replacing the main key"). If the old id's count stops falling above 0 while the next key is set, and the scheduled run's `rewrap` line says `"outcome":"rewrap_failed"`, those rows do not open with the old key and will never move: follow step 3 for them, and do not switch until they are gone. Any other id, or two ids when you are not replacing it, means some accounts' saves fail: tell the team. In Vercel's logs there should be no `content_key refused` line.
 <!-- Health check 37 is kept for work in progress elsewhere; these are 38 to 42 so that the references to them hold. -->
 
-38. **The bucket, the lock and the account** (USE-47, decision 152 and question 160). In step 3 of "Backups (USE-47)", while the master key is authorized, run `b2 bucket get tuckaway-backups-ikdp78`. It should show `"bucketType": "allPrivate"`, default encryption `SSE-B2`, `"isFileLockEnabled": true` with a default retention of mode `governance` for 30 days, and exactly two lifecycle rules: `o/` with `daysFromHidingToDeleting` 30 and no `daysFromUploadingToHiding`, and `runs/` with `daysFromUploadingToHiding` 30 and `daysFromHidingToDeleting` 1. In the B2 web console, the account shows no payment method, and Caps & Alerts shows the storage used, under 10 GB.
-39. **The two keys can do only what they should** (threats 140 and 247). In step 3, with the master key authorized, `b2 key list --long` shows `tuckaway-backup-writer` with exactly `listFiles, writeFiles` and `tuckaway-backup-restore` with exactly `listBuckets, listFiles, readFiles`, each restricted to `tuckaway-backups-ikdp78` and with no name prefix, and no other key but the master key. The writer key is on Vercel and nowhere else; the restore key is in your password manager and on paper, with the age key.
+38. **The bucket, the lock and the account** (USE-47, decision 152 and question 160). In step 3 of "Backups (USE-47)", while the master key is authorized, run `b2 bucket get <your-backup-bucket>`. It should show `"bucketType": "allPrivate"`, default encryption `SSE-B2`, `"isFileLockEnabled": true` with a default retention of mode `governance` for 30 days, and exactly two lifecycle rules: `o/` with `daysFromHidingToDeleting` 30 and no `daysFromUploadingToHiding`, and `runs/` with `daysFromUploadingToHiding` 30 and `daysFromHidingToDeleting` 1. In the B2 web console, the account shows no payment method, and Caps & Alerts shows the storage used, under 10 GB.
+39. **The two keys can do only what they should** (threats 140 and 247). In step 3, with the master key authorized, `b2 key list --long` shows `tuckaway-backup-writer` with exactly `listFiles, writeFiles` and `tuckaway-backup-restore` with exactly `listBuckets, listFiles, readFiles`, each restricted to your bucket and with no name prefix, and no other key but the master key. The writer key is on Vercel and nowhere else; the restore key is in your password manager and on paper, with the age key.
 40. **The backup role on the hosted project** (threat 141). In the SQL Editor:
     ```sql
     select rolcanlogin, rolsuper, rolinherit, rolcreaterole, rolcreatedb, rolreplication, rolbypassrls, rolconnlimit, rolconfig
@@ -2120,6 +2122,29 @@ Newest first.
 
 **Catching up an older copy.** If your copy is several versions behind, apply the notes oldest first, from the bottom of this section up. A push from `main` lists every migration your project lacks at once, and deploying `main` brings the newest version, which needs all of them. So read each note before you push, and do what it asks before its push. Then push, then deploy `main` straight after, whatever order a note gives for its own version: a note's order is for a copy one version behind. Then run each note's checks.
 
+### USE-301: deleting, stopping or restarting an account refuses an address that isn't plain
+
+The migration is `20261223130000_plain_address.sql`. It adds one function, `private.plain_address`, the one check of an address by the rule in "Requests about an account", and has `private.delete_account`, `private.stop_account` and `private.restart_account` call it before they look up any account. Each of the three keeps its argument, answer, caller's rights and grants: for an address that isn't plain, `delete_account` answers `not_plain`, and the other two fail with `That address is not plain.`, and nothing changes. It adds no table, column or policy, and changes no function the app calls, so both orders work, as USE-110's note says. **Merge first, then push from `main`.** Until the push, the three functions work as before, and the project has no `private.plain_address`, so use the second lookup in step 2 of "Requests about an account" and in step 1 of "If you lose your authenticator app".
+
+1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
+2. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. If the USE-242 note below isn't done yet, run its step 2 check first. Run the first line, then the second:
+   ```sh
+   git fetch origin && git switch main && git pull --ff-only && pnpm install
+   pnpm exec supabase db push --remote
+   ```
+   It asks for the database password and lists the migrations to apply: `20261223130000_plain_address.sql`, with the USE-242 note's `20261223120000_flow_state_account_exists.sql` before it if that note below isn't done yet. Both can go in this one push. Then answer yes, and if that one was in the list, do steps 4 and 5 of that note too.
+   - If it lists any other migration, answer no. If that one belongs to another change that has merged and whose note you haven't done yet, do that note first, then start this one again; otherwise tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
+   - If it stops with anything else, tell the team.
+3. **Check it took,** in the SQL Editor:
+   ```sql
+   select d.prosrc like '%USE-301%' as delete_checks, s.prosrc like '%USE-301%' as stop_checks, r.prosrc like '%USE-301%' as restart_checks, to_regprocedure('private.plain_address(text)') is not null as check_exists from pg_proc d, pg_proc s, pg_proc r where d.oid = 'private.delete_account(text)'::regprocedure and s.oid = 'private.stop_account(text)'::regprocedure and r.oid = 'private.restart_account(text)'::regprocedure;
+   ```
+   gives `true` four times. Tell the team it is applied.
+
+- **What changes now.** Nothing anyone sees. The three functions refuse an address that isn't plain, and change nothing, and the first lookup in step 2 of "Requests about an account" finds no row for one, so it gets email 1. None of them can stop an address that changes the statement itself: the rule in that section is still what keeps such an address out. From now on, use only the first lookup there, and the first one in step 1 of "If you lose your authenticator app". A plain address, in any case and with spaces at either end, works as before. A real address that isn't plain needs the team's help; to delete such an account, the team uses `private.delete_account_now` with its id.
+- **Rolling the app back** in Vercel after the push: keep the migration. The older app calls nothing it changed.
+
 ### USE-221: "Lost your authenticator app?" says whom to email, once you set the contact address
 
 No migration. **Merge with or after USE-118's "Requests about an account", then set `CONTACT_EMAIL` and redeploy.** The panel describes that section's steps and emails. Until the setting is set, the panel says "whoever runs this Tuckaway", with no link, and no longer sends anyone to the README.
@@ -2143,7 +2168,7 @@ The migration is `20261223120000_flow_state_account_exists.sql`. It adds one tri
    git fetch origin && git switch main && git pull --ff-only && pnpm install
    pnpm exec supabase db push --remote
    ```
-   It asks for the database password and lists the migrations to apply: `20261223120000_flow_state_account_exists.sql`, with the USE-245 note's `20261223110000_sign_up_sweep_identities.sql` before it if that note below isn't done yet. Both can go in this one push. Then answer yes, and if that one was in the list, do step 4 of that note too.
+   It asks for the database password and lists the migrations to apply: `20261223120000_flow_state_account_exists.sql`, with the USE-245 note's `20261223110000_sign_up_sweep_identities.sql` before it if that note below isn't done yet. Both can go in this one push. Then answer yes, and if that one was in the list, do step 4 of that note too. If the USE-301 note above isn't done yet, its `20261223130000_plain_address.sql` is listed after this one: answer no, and do that note from its step 2 instead. Its push takes this one too.
    - If it lists any other migration, answer no. If that one belongs to another change that has merged and whose note you haven't done yet, do that note first, then start this one again; otherwise tell the team.
    - If the hosted project refuses the trigger, tell the team. Don't work round it.
    - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.

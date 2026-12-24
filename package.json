@@ -16,7 +16,7 @@
     "db:start": "node scripts/db-start.mjs",
     "db:ports": "node scripts/db-ports.mjs",
     "db:stop": "supabase stop",
-    "db:reset": "supabase db reset",
+    "db:reset": "node scripts/db-reset.mjs",
     "owner:create": "node --env-file-if-exists=.env.local scripts/create-owner.mjs",
     "content-key:new": "node scripts/content-key.mjs new",
     "content-key:check": "node scripts/content-key.mjs check",
@@ -25,6 +25,7 @@
     "check:live": "node scripts/check-live.mjs",
     "backup:restore": "node scripts/backup-restore.mjs",
     "backup:drill": "node scripts/backup-drill.mjs",
+    "android:permissions": "node scripts/android-permissions.mjs",
     "hosted:auth": "node scripts/hosted-auth.mjs",
     "check": "pnpm lint && pnpm typecheck && pnpm test"
   },

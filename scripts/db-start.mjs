@@ -21,6 +21,11 @@
 // After a start, it runs `pnpm db:ports`'s check. Ports that answer beyond
 // this computer get a warning, and the stack keeps running.
 //
+// Before anything else, it runs scripts/stack-guard.mjs's check (USE-247):
+// it stops, running nothing, while a setting in the checkout's .env files or
+// in the shell could point the CLI at another stack, or at another Docker or
+// Podman.
+//
 // Node's standard library only, so that CI can start the stack while the
 // dependencies install.
 
@@ -30,6 +35,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { checkPorts, runCommand, sanitizeProjectId, stackProjectId } from "./db-ports.mjs";
+import { checkStack, leftOutLine, REFUSED } from "./stack-guard.mjs";
 
 /** The network option that sets the default address of the network's published ports. */
 export const BINDING_OPTION = "com.docker.network.bridge.host_binding_ipv4";
@@ -100,10 +106,17 @@ function makeNetwork(name, run, log, again) {
 
 /**
  * @param {string[]} [argv] supabase start's own flags, passed on
- * @param {{ root?: string, run?: import("./db-ports.mjs").Run, log?: (line: string) => void, error?: (line: string) => void }} [options]
+ * @param {{ root?: string, env?: { [name: string]: string | undefined }, run?: import("./db-ports.mjs").Run, log?: (line: string) => void, error?: (line: string) => void }} [options]
  * @returns {number}
  */
-export function main(argv = process.argv.slice(2), { root = process.cwd(), run = runCommand, log = console.log, error = console.error } = {}) {
+export function main(argv = process.argv.slice(2), { root = process.cwd(), env = process.env, run = runCommand, log = console.log, error = console.error } = {}) {
+  const checked = checkStack(root, env);
+  if (checked.problems.length > 0) {
+    error([REFUSED, ...checked.problems.map((problem) => `  ${problem}`), "Nothing was run."].join("\n"));
+    return 1;
+  }
+  if (checked.removed.length > 0) log(leftOutLine(checked.removed));
+
   // The repository's own CLI (USE-146), never one installed some other way,
   // such as Homebrew's. CI starts the stack before `pnpm install`, with
   // setup-cli's CLI of the same version on PATH; this looks before the
@@ -125,10 +138,11 @@ export function main(argv = process.argv.slice(2), { root = process.cwd(), run =
     return 1;
   }
 
-  // No `env` of its own: the CLI gets this script's environment unchanged.
-  // `pnpm backup:drill start` relies on that to hand the CLI only its listed
-  // variables (USE-260), as do this script's Docker commands and port check.
-  const started = spawnSync(cli, ["start", "--network-id", network, ...argv], { cwd: root, stdio: "inherit" });
+  // The CLI gets this script's environment without the names cliEnvironment
+  // leaves out (USE-247). `pnpm backup:drill start` relies on it keeping
+  // PATH, HOME, DO_NOT_TRACK and DOCKER_HOST, the drill's list (USE-260).
+  // This script's own Docker commands and port check keep the whole of it.
+  const started = spawnSync(cli, ["start", "--network-id", network, ...argv], { cwd: root, stdio: "inherit", env: checked.env });
   if (started.error) {
     error(`The Supabase CLI didn't run (${started.error.message}). Run \`pnpm install\` first.`);
     return 1;
