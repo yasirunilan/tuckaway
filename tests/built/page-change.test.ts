@@ -30,7 +30,9 @@ import { startBuiltApp, type BuiltApp } from "./start-app";
 // - in dark, no frame of a change is lighter than both of its pages;
 // - declaring both themes changes nothing drawn on any page, in dark;
 // - each page's <main> reaches the bottom of the screen, which changes
-//   nothing drawn on any page, and a short page never scrolls.
+//   nothing drawn on any page, and a short page never scrolls;
+// - leaving a deleted item, by a link back or a step, nothing of the item
+//   page or its confirmation is drawn once the way back starts.
 // Needs `pnpm build`, the local stack, and Google Chrome or Chromium (README,
 // "Checks").
 
@@ -606,6 +608,113 @@ it("keeps a short page from scrolling, at 320×640 with 100% and 200% text", asy
   }
   expect(short.length).toBeGreaterThan(0);
 }, 240_000);
+
+// From the next step through history on, holds the page's fade still, with
+// `window.__stepAt(ms)` to show it at a time and `window.__stepGo()` to let it run.
+const HOLD_STEP = `(() => {
+  addEventListener("popstate", () => requestAnimationFrame(() => {
+    const fades = document.getAnimations().filter((a) => a.animationName === "page-step");
+    fades.forEach((a) => a.pause());
+    window.__stepFades = fades.length;
+    window.__stepAt = (ms) => (fades.forEach((a) => { a.currentTime = ms; }), true);
+    window.__stepGo = () => (fades.forEach((a) => a.play()), true);
+  }), { once: true });
+  return true;
+})()`;
+// Every label the open confirmation's buttons show from now on.
+const WATCH_CONFIRMATION = `(() => {
+  window.__labels = [];
+  const sheet = document.querySelector("dialog[open]");
+  new MutationObserver(() => window.__labels.push(...[...sheet.querySelectorAll("button")].map((b) => b.textContent.trim()))).observe(sheet, { subtree: true, childList: true, characterData: true });
+  return true;
+})()`;
+const SHEET_OPEN = `[...document.querySelectorAll("dialog")].some((d) => d.open)`;
+const LIGHT_BACKGROUND = [0xfa, 0xf7, 0xf2];
+
+it("draws nothing of a deleted item or its confirmation once the way back starts, by a link back or a step, in light and dark", async () => {
+  for (const theme of ["light", "dark"] as const) {
+    for (const way of ["link", "step"] as const) {
+      const label = `${way === "link" ? "opened by its address, a link back" : "opened from the list, a step"}, ${theme}`;
+      let tab: ChromeTab;
+      if (way === "link") {
+        const href = String(await (await home()).run(`${ROWS}[0].getAttribute("href")`));
+        await freshChrome();
+        tab = await phone({ theme });
+        await tab.open(`${app.base}${href}`, { until: ITEM_SHOWN });
+        await tab.run(RECORD);
+        await tab.run(STEPS);
+      } else {
+        await freshChrome();
+        tab = await home({ theme });
+        await tab.run(`(${ROWS}[0].click(), true)`);
+        await tab.waitFor(`${ITEM_SHOWN} && ${LAST_ENDED}`, `${label}: the item page`);
+        await tab.run(HOLD_STEP);
+      }
+      await tab.run(`([...document.querySelectorAll("main button")].find((b) => b.textContent.trim() === "Delete item").click(), true)`);
+      await tab.waitFor(`document.querySelector("dialog[open]")?.checkVisibility() === true`, `${label}: the confirmation`);
+      await tab.run(WATCH_CONFIRMATION);
+      if (way === "link") await hold(tab);
+      await tab.run(`([...document.querySelectorAll("dialog[open] button")].find((b) => b.textContent.trim() === "Delete").click(), true)`);
+      if (way === "link") await whenHeld(tab, 0, ON_HOME, `${label}: home, its change held`);
+      else await tab.waitFor(`${ON_HOME} && window.__stepAt !== undefined`, `${label}: home, its fade held`);
+      // The confirmation was open, and read "Deleting…", while the item was deleted.
+      expect(await tab.run("window.__labels")).toContain("Deleting…");
+      if (way === "link") expect((await changes(tab)).length).toBe(1);
+      else expect({ fades: await tab.run("window.__stepFades"), changes: (await changes(tab)).length }).toEqual({ fades: 1, changes: 1 });
+
+      const at = async (ms: number) => {
+        await tab.run(way === "link" ? `window.__changeAt(${ms})` : `window.__stepAt(${ms})`);
+        return { frame: await screenshot(tab), sheet: await tab.run(SHEET_OPEN) };
+      };
+      const top = Math.ceil(Number(await tab.run(`document.querySelector("header").getBoundingClientRect().bottom`))) + 1;
+      const page = theme === "dark" ? DARK_BACKGROUND : LIGHT_BACKGROUND;
+      let measured: { drawn: number; frames: { ms: number; sheet: unknown; outside: Lighter }[] } | null = null;
+      for (let attempt = 1; attempt <= 3 && measured === null; attempt++) {
+        const end = (await at(250)).frame;
+        const frames: { ms: number; frame: Buffer; sheet: unknown }[] = [];
+        for (const ms of [0, 10, 25, 50, 100, 150]) frames.push({ ms, ...(await at(ms)) });
+        if (!end.equals((await at(250)).frame)) continue;
+        const last = readPng(end);
+        measured = { drawn: drawnPixels(last, page, top), frames: frames.map(({ ms, frame, sheet }) => ({ ms, sheet, outside: outsideFade(readPng(frame), page, last, top) })) };
+      }
+      if (measured === null) throw new Error(`${label}: home kept changing while its way back was held`);
+      // Home is drawn by the end, so a frame showing anything else would stand out.
+      expect(measured.drawn).toBeGreaterThan(1000);
+      for (const { ms, sheet, outside } of measured.frames) expect({ label, ms, sheet, outside }).toEqual({ label, ms, sheet: false, outside: { count: 0, box: null } });
+      await tab.run(way === "link" ? "window.__changeGo()" : "window.__stepGo()");
+      if (way === "link") await tab.waitFor(LAST_ENDED, "the change to end");
+      else await tab.waitFor(STEP_OVER, "the fade to end");
+    }
+  }
+}, 240_000);
+
+/** How many pixels below `top` differ from the page colour. */
+function drawnPixels(frame: Png, page: number[], top: number): number {
+  let count = 0;
+  for (let y = top; y < frame.height; y += 1) for (let x = 0; x < frame.width; x += 1) if (frame.pixel(x, y).slice(0, 3).some((value, channel) => Math.abs(value - page[channel]) > 8)) count += 1;
+  return count;
+}
+
+/**
+ * The pixels below `top` that a page fading in over the page colour could
+ * not draw: outside, in any channel, the page colour and the page as it ends
+ * by more than 2 levels of rounding, and the box around them.
+ */
+function outsideFade(frame: Png, page: number[], last: Png, top: number): Lighter {
+  const outside: Lighter = { count: 0, box: null };
+  for (let y = top; y < frame.height; y += 1) {
+    for (let x = 0; x < frame.width; x += 1) {
+      const end = last.pixel(x, y);
+      const seen = frame.pixel(x, y);
+      if ([0, 1, 2].some((c) => seen[c] < Math.min(page[c], end[c]) - 2 || seen[c] > Math.max(page[c], end[c]) + 2)) {
+        outside.count += 1;
+        const [left, up, right, bottom] = outside.box ?? [x, y, x, y];
+        outside.box = [Math.min(left, x), Math.min(up, y), Math.max(right, x), Math.max(bottom, y)];
+      }
+    }
+  }
+  return outside;
+}
 
 async function screenshot(tab: ChromeTab): Promise<Buffer> {
   await tab.bringToFront();
