@@ -4,26 +4,27 @@ import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 
 import { createUserWithData, deleteUser, parkQueuedJobs, type TestUser } from "./helpers";
+import { totp } from "./totp";
 
 // USE-301 (threat 292, decision 232): the owner's functions that take an
 // account's address refuse an address that isn't plain, by the README's rule
 // ("Requests about an account"), before they look up any account, and
 // change nothing. One shared check, private.plain_address, makes them refuse
-// exactly the same addresses.
+// exactly the same addresses. USE-222's remove_authenticator calls it too.
 
 const local = inject("supabase");
 const sql = postgres(local.dbUrl, { max: 2, onnotice: () => {} });
 
-// Every function that takes an address and calls the check. USE-222's
-// remove_authenticator joins this list when it lands.
-const ADDRESS_FUNCTIONS = ["private.delete_account", "private.restart_account", "private.stop_account"] as const;
+// Every function that takes an address and calls the check, in name order.
+const ADDRESS_FUNCTIONS = ["private.delete_account", "private.remove_authenticator", "private.restart_account", "private.stop_account"] as const;
 type AddressFunction = (typeof ADDRESS_FUNCTIONS)[number];
 
-// Each function's refusal: delete_account answers a word, and the other two
-// raise, as they do for an unknown address.
+// Each function's refusal: delete_account and remove_authenticator answer a
+// word, and the other two raise, as they do for an unknown address.
 const NOT_PLAIN = "That address is not plain. Nothing was changed.";
 const REFUSAL: Record<AddressFunction, string> = {
   "private.delete_account": "not_plain",
+  "private.remove_authenticator": "not_plain",
   "private.restart_account": `22023: ${NOT_PLAIN}`,
   "private.stop_account": `22023: ${NOT_PLAIN}`,
 };
@@ -48,10 +49,11 @@ const asciiNotPlain = (id: string) => [
   `no-at-${id}.example.test`,
 ];
 
-/** What the function answers for `address`: delete_account's word, "done" for the other two, or a raised error's code and message. */
+/** What the function answers for `address`: delete_account's or remove_authenticator's word, "done" for the other two, or a raised error's code and message. */
 async function answerOf(fn: AddressFunction, address: string | null): Promise<string> {
   try {
     if (fn === "private.delete_account") return (await sql`select private.delete_account(${address}) as answer`)[0].answer as string;
+    if (fn === "private.remove_authenticator") return (await sql`select private.remove_authenticator(${address}) as answer`)[0].answer as string;
     if (fn === "private.stop_account") await sql`select * from private.stop_account(${address})`;
     else await sql`select private.restart_account(${address})`;
     return "done";
@@ -66,16 +68,18 @@ async function setAddress(id: string, address: string) {
   await sql`update auth.users set email = ${address} where id = ${id}`;
 }
 
-/** Everything about the account that the three functions could change, to compare before and after. */
+/** Everything about the account that the functions could change, to compare before and after. */
 async function stateOf(id: string) {
   const users = await sql`select to_jsonb(u) as row from auth.users u where u.id = ${id}`;
   const sessions = await sql`select id from auth.sessions where user_id = ${id} order by id`;
+  const factors = await sql`select id, status::text as status from auth.mfa_factors where user_id = ${id} order by id`;
   const tokens = await sql`select id, revoked_at from public.capture_tokens where user_id = ${id} order by id`;
   const settings = await sql`select skip_ai_by_default from public.user_settings where user_id = ${id}`;
   const items = await sql`select id, status, skip_ai from public.items where user_id = ${id} order by id`;
   return {
     user: users[0]?.row ?? null,
     sessions: sessions.map((row) => row.id as string),
+    factors: factors.map((row) => ({ ...row })),
     tokens: tokens.map((row) => ({ ...row })),
     settings: settings.map((row) => ({ ...row })),
     items: items.map((row) => ({ ...row })),
@@ -98,6 +102,14 @@ async function stopThenAddress(id: string, address: string) {
   expect(await answerOf("private.stop_account", plain)).toBe("done");
   await setAddress(id, address);
   expect(await stopped(id)).toBe(true);
+}
+
+/** Turns the authenticator app on for the account, from its own session, through the sign-in service. */
+async function appOn(user: TestUser) {
+  const enrolled = await user.client.auth.mfa.enroll({ factorType: "totp", friendlyName: "Authenticator app", issuer: "Tuckaway" });
+  if (enrolled.error) throw new Error(`enroll: ${enrolled.error.code}`);
+  const verified = await user.client.auth.mfa.challengeAndVerify({ factorId: enrolled.data.id, code: totp(enrolled.data.totp.secret) });
+  if (verified.error) throw new Error(`verify: ${verified.error.code}`);
 }
 
 const made: TestUser[] = [];
@@ -141,9 +153,11 @@ describe("the owner's functions that take an address, for an address that isn't 
 
   beforeAll(async () => {
     // One account for each kind, stored with exactly that address, so the
-    // lookup without the check would reach it.
+    // lookup without the check would reach it, with an authenticator app for
+    // remove_authenticator to remove.
     for (const [kind, address] of Object.entries(notPlainFor(randomUUID()))) {
       const user = await account("not-plain-holder");
+      await appOn(user);
       await setAddress(user.id, address);
       holders[kind] = { user, address };
     }
@@ -170,6 +184,7 @@ describe("the owner's functions that take an address, for an address that isn't 
         expect(before.sessions.length).toBeGreaterThan(0);
         expect(before.tokens.length).toBeGreaterThan(0);
         expect(before.items.length).toBeGreaterThan(0);
+        expect(before.factors).toEqual([expect.objectContaining({ status: "verified" })]);
 
         expect(await answerOf(fn, address)).toBe(REFUSAL[fn]);
         expect(await stateOf(user.id)).toEqual(before);
@@ -249,9 +264,25 @@ describe("the owner's functions that take an address, for a plain address", () =
     expect(await stateOf(bystander.id)).toEqual(theirs);
   });
 
+  it("remove_authenticator still removes the app of the one account with the address, given in capitals with spaces at either end, and ends its sessions", async () => {
+    const target = await account("plain-remove");
+    const bystander = await account("plain-remove-bystander");
+    await appOn(target);
+    await appOn(bystander);
+    const address = `plain-remove-${randomUUID()}@example.test`;
+    await setAddress(target.id, address);
+    const theirs = await stateOf(bystander.id);
+    expect(theirs.factors).toEqual([expect.objectContaining({ status: "verified" })]);
+
+    expect(await answerOf("private.remove_authenticator", `  ${address.toUpperCase()} `)).toBe("removed");
+    expect(await stateOf(target.id)).toMatchObject({ factors: [], sessions: [] });
+    expect(await stateOf(bystander.id)).toEqual(theirs);
+  });
+
   it("an unknown plain address still answers not found", async () => {
     const address = `plain-nobody-${randomUUID()}@example.test`;
     expect(await answerOf("private.delete_account", address)).toBe("not_found");
+    expect(await answerOf("private.remove_authenticator", address)).toBe("not_found");
     expect(await answerOf("private.stop_account", address)).toBe("P0002: No account has that address.");
     expect(await answerOf("private.restart_account", address)).toBe("P0002: No account has that address.");
   });
@@ -271,6 +302,7 @@ describe.each(ADDRESS_FUNCTIONS)("%s, for two accounts whose addresses differ by
       await stopThenAddress(a.id, plain);
       await stopThenAddress(b.id, notPlain);
     } else {
+      if (fn === "private.remove_authenticator") await Promise.all([appOn(a), appOn(b)]);
       await setAddress(a.id, plain);
       await setAddress(b.id, notPlain);
     }
@@ -279,9 +311,10 @@ describe.each(ADDRESS_FUNCTIONS)("%s, for two accounts whose addresses differ by
     expect(await answerOf(fn, notPlain)).toBe(REFUSAL[fn]);
     expect({ a: await stateOf(a.id), b: await stateOf(b.id) }).toEqual(before);
 
-    expect(await answerOf(fn, plain)).toBe(fn === "private.delete_account" ? "deleted" : "done");
+    expect(await answerOf(fn, plain)).toBe({ "private.delete_account": "deleted", "private.remove_authenticator": "removed" }[fn as string] ?? "done");
     const after = await stateOf(a.id);
     if (fn === "private.delete_account") expect(after.user).toBeNull();
+    if (fn === "private.remove_authenticator") expect(after).toMatchObject({ factors: [], sessions: [] });
     if (fn === "private.stop_account") expect(await stopped(a.id)).toBe(true);
     if (fn === "private.restart_account") expect(await stopped(a.id)).toBe(false);
     expect(await stateOf(b.id)).toEqual(before.b);
@@ -309,9 +342,10 @@ describe("the check, in the catalog", () => {
   it("has each function look the account up with the check's value, and use the address it was given for nothing else", async () => {
     const rows = await sql`
       select p.oid::regprocedure::text as name, regexp_replace(p.prosrc, '--[^\n]*', '', 'g') as body
-        from pg_proc p where p.oid in ('private.delete_account(text)'::regprocedure, 'private.stop_account(text)'::regprocedure, 'private.restart_account(text)'::regprocedure)
+        from pg_proc p where p.oid in ('private.delete_account(text)'::regprocedure, 'private.stop_account(text)'::regprocedure, 'private.restart_account(text)'::regprocedure,
+                                       'private.remove_authenticator(text)'::regprocedure)
        order by 1`;
-    expect(rows).toHaveLength(3);
+    expect(rows).toHaveLength(4);
     for (const { name, body } of rows) {
       const text = (body as string).replace(/\s+/g, " ");
       expect(text, name).not.toContain("pg_catalog.lower(pg_catalog.btrim(");

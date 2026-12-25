@@ -10,6 +10,7 @@ import { createWorkerLogger } from "@/lib/worker/log";
 import { runOrphanLane } from "@/lib/worker/orphans";
 import { createQueue } from "@/lib/worker/queue";
 
+import { TABLES_IT_REACHES } from "../remove-authenticator";
 import { linkGoogle, returnSteps, serviceRole, startGoogle, swapFindsAccount, WORKSPACE, type GoogleAccount } from "./google-return";
 import { admin, anon, blockedBy, createAccount, createUserWithData, deleteAccount, parkQueuedJobs, signInWithCode, waiterOf, type TestUser } from "./helpers";
 import { completeArgs, completeIn, SEALED_SHAPE, tokenSaveArgs } from "./queue-helpers";
@@ -1112,6 +1113,8 @@ describe("a deletion and the account's request counts (USE-168, threat 92)", () 
       "private.count_request_units",
       // USE-181: it makes the account's missing rows, then locks them all, as its step 0.
       "private.delete_account_now",
+      // USE-262: its first lock follows the deletion's step 0 (decision 171).
+      "private.stop_account",
       "public.count_file_read",
       // USE-110: its count first, after reads that lock nothing, then the store on the mark's row (below).
       "public.review_sign_in",
@@ -1803,6 +1806,67 @@ function stopBefore(): Control {
   };
 }
 
+/** stop_account as USE-195 left it, in the deletion's order from the tokens on, without its step 0, as a temporary function. */
+function stopBeforeCounts(): Control {
+  const body = migrationBody("20261222150000_deletion_rows_first.sql", "private.stop_account");
+  return {
+    sql: `create or replace function pg_temp.stop_account_before_counts(p_email text, out sessions_ended integer, out tokens_revoked integer) returns record language plpgsql set search_path = '' as $old$${body}$old$`,
+    fn: "pg_temp.stop_account_before_counts",
+  };
+}
+
+/** The deletion's step-0 rows as stop_account makes them (USE-262): COUNTS_MADE for v_user, returning the kinds it made, as its migration writes it. */
+const STOP_COUNTS_MADE = [
+  "  with made as (",
+  ...COUNTS_MADE.split("\n")
+    .filter((line) => !line.trim().startsWith("--"))
+    .map((line) => line.replace("p_user", "v_user").replace(/;$/, "")),
+  "    returning kind",
+  "  )",
+  "  select coalesce(pg_catalog.array_agg(m.kind), '{}') into v_made from made m;",
+].join("\n");
+/** Its lock on them, COUNTS_FIRST for v_user. */
+const STOP_COUNTS_FIRST = COUNTS_FIRST.replace("p_user", "v_user");
+/** Its lock on the account's row, as the deletion's delete takes it. */
+const STOP_ROW = "perform 1 from auth.users u where u.id = v_user for update;";
+/** Its removal of the rows it made, at its end. */
+const STOP_UNMADE = "delete from private.request_counts r where r.user_id = v_user and r.kind = any (v_made);";
+/** The write that turns its setting on, whose trigger takes the account's lock (3). */
+const STOP_SETTING = "insert into public.user_settings (user_id, skip_ai_by_default) values (v_user, true)";
+
+/** private.stop_account as it is now, changed by exact text, as a temporary function with the caller's rights it has. */
+async function stopChanged(name: string, change: (body: string) => string): Promise<Control> {
+  const [row] = await sql`select prosrc from pg_proc where oid = 'private.stop_account(text)'::regprocedure`;
+  const body = change(row.prosrc as string);
+  expect(body).not.toContain("$old$");
+  return {
+    sql: `create or replace function pg_temp.${name}(p_email text, out sessions_ended integer, out tokens_revoked integer) returns record language plpgsql set search_path = '' as $old$${body}$old$`,
+    fn: `pg_temp.${name}`,
+  };
+}
+
+/** `body` without `part`, which it holds exactly once. */
+function without(body: string, part: string): string {
+  expect(body.split(part), part).toHaveLength(2);
+  return body.replace(part, "");
+}
+
+/** The stop with its lock on the account's row but without the deletion's step 0: no rows made, none locked, none removed. */
+const stopWithoutCounts = () =>
+  stopChanged("stop_account_without_counts", (body) => {
+    const old = without(without(without(body, STOP_COUNTS_MADE), STOP_COUNTS_FIRST), STOP_UNMADE);
+    expect(old).not.toContain("private.request_counts");
+    return old;
+  });
+
+/** The stop with its lock on the account's row moved before the setting's write. */
+const stopRowBeforeSetting = () =>
+  stopChanged("stop_account_row_before_setting", (body) => {
+    const old = without(body, STOP_ROW);
+    expect(old.split(STOP_SETTING)).toHaveLength(2);
+    return old.replace(STOP_SETTING, `${STOP_ROW}\n  ${STOP_SETTING}`);
+  });
+
 /** private.delete_account_now as it is now with the rows of one step not made, taken out by exact text, as a temporary function. */
 async function withoutMade(made: string, name: string): Promise<Control> {
   const [row] = await sql`select prosrc from pg_proc where oid = 'private.delete_account_now(uuid)'::regprocedure`;
@@ -1941,7 +2005,7 @@ describe("a deletion makes the rows it locks, and stopping an account takes the 
       const stopping = await startStop(r.email, stop);
       await blockedBy(third, stopping.pid, h.pid, stopping.answer, { what: "the stop" });
       const deleting = await startDeletion(r.id);
-      // With the fix at its first token; against the stop that bans first, at auth.users (8).
+      // With the stop's order at the account's request counts; against the stop that bans first, at auth.users (8).
       await blockedBy(third, deleting.pid, stopping.pid, deleting.answer, { what: "the deletion" });
       expect(await h.finish()).toBe("released");
       return await Promise.all([stopping.answer, deleting.answer]);
@@ -1970,6 +2034,89 @@ describe("a deletion makes the rows it locks, and stopping an account takes the 
   }
 
   const STOPPED = /^sessions:[1-9]\d* tokens:[1-9]\d*$/;
+
+  /** A control's end between two calls: exactly one aborted, by the deadlock check that finds the cycle; the other finishes as it would alone. */
+  function oneOfTwoAborted(a: string, aFinished: RegExp, b: string, bFinished: RegExp) {
+    expect([a, b].filter((answer) => answer === "error:40P01")).toHaveLength(1);
+    if (a === "error:40P01") expect(b).toMatch(bFinished);
+    else expect(a).toMatch(aFinished);
+  }
+
+  /** Two of the account's request counts, other than zero, as its own calls leave them; the other four kinds stay missing. */
+  async function countTwo(id: string) {
+    await sql`insert into private.request_counts (user_id, kind, minute_start, minute_count, day, day_count)
+              values (${id}, 'capture', now() - interval '20 seconds', 3, (now() at time zone 'utc')::date, 5),
+                     (${id}, 'search', now() - interval '40 seconds', 2, (now() at time zone 'utc')::date, 7)`;
+  }
+
+  const countsOf = (id: string) => sql`select * from private.request_counts where user_id = ${id} order by kind`;
+
+  /**
+   * N1's steps: "Don't analyze" is off and H holds the account's lock (3), so
+   * the stop makes and locks its request counts, locks its tokens and
+   * settings row, and waits for H at the setting's trigger; a deletion then
+   * waits for the stop, and H lets go. Resolves with the stop's answer and
+   * the deletion's.
+   */
+  async function stopAtSetting(r: Racer, stop?: Control): Promise<[string, string]> {
+    const h = await holdLock((tx) => tx`select pg_advisory_xact_lock(private.skip_ai_lock_key(${r.id}::uuid))`);
+    try {
+      const stopping = await startStop(r.email, stop);
+      await blockedBy(third, stopping.pid, h.pid, stopping.answer, { what: "the stop" });
+      const deleting = await startDeletion(r.id);
+      // With the stop's order at its new request counts; without its step 0, at its tokens.
+      await blockedBy(third, deleting.pid, stopping.pid, deleting.answer, { what: "the deletion" });
+      expect(await h.finish()).toBe("released");
+      return await Promise.all([stopping.answer, deleting.answer]);
+    } finally {
+      await h.finish();
+    }
+  }
+
+  /**
+   * N2's steps, T1's with the stop in the deletion's place: the account's
+   * first counted capture with a token holds its new count row on `fourth`,
+   * then the stop waits for it, then the capture writes its token and
+   * commits. Resolves with the capture's answer and the stop's.
+   */
+  async function captureThroughStop(r: Counted, stop?: Control): Promise<[string, string]> {
+    const held = await holdBetween(fourth, tokenCapture, r);
+    try {
+      expect(held.first).toBe("wait:0");
+      const stopping = await startStop(r.email, stop);
+      await blockedBy(third, stopping.pid, held.pid, stopping.answer, { what: "the stop" });
+      return await Promise.all([held.finish(), stopping.answer]);
+    } finally {
+      await held.finish();
+    }
+  }
+
+  /**
+   * N5's steps: "Don't analyze" is off and H takes the account's lock (3)
+   * shared, as a save does, so the stop waits for H at the setting's
+   * trigger; H then saves its item, which names the account, and commits.
+   * Resolves with the save's answer and the stop's.
+   */
+  async function saveDuringStop(r: Racer, stop?: Control): Promise<[string, string]> {
+    const h = await holdSteps(
+      fourth,
+      async (tx) => {
+        await tx`select pg_advisory_xact_lock_shared(private.skip_ai_lock_key(${r.id}::uuid))`;
+        return "shared";
+      },
+      async (tx) => {
+        await tx`insert into public.items (user_id, kind, user_note_sealed, skip_ai) values (${r.id}, 'note', ${SEALED}, true)`;
+        return "saved";
+      },
+    );
+    try {
+      const stopping = await startStop(r.email, stop);
+      await blockedBy(third, stopping.pid, h.pid, stopping.answer, { what: "the stop" });
+      return await Promise.all([h.finish(), stopping.answer]);
+    } finally {
+      await h.finish();
+    }
+  }
 
   it("T1. an account's first counted capture with a token, held between its count and its token until the deletion waits for it: the deletion's insert meets the new row, and both finish", async () => {
     const r = await uncounted();
@@ -2001,7 +2148,7 @@ describe("a deletion makes the rows it locks, and stopping an account takes the 
     oneAborted(changed, deleted, /^changed$/);
   }, 60_000);
 
-  it("T3. a stop held at the account's sessions, then a deletion: the deletion waits at the account's first token, the stop finishes, and the deletion ends `deleted`", async () => {
+  it("T3. a stop held at the account's sessions, then a deletion: the deletion waits at the account's request counts, the stop finishes, and the deletion ends `deleted`", async () => {
     const r = await newRacer();
     const [stopped, deleted] = await stopFirst(r);
     expect(stopped).toMatch(STOPPED);
@@ -2015,7 +2162,7 @@ describe("a deletion makes the rows it locks, and stopping an account takes the 
     oneAborted(stopped, deleted, STOPPED);
   }, 60_000);
 
-  it("T4. a deletion held at the AI admission lock, then a stop: the stop waits at the account's first token, the deletion ends `deleted`, and the stop fails its foreign key", async () => {
+  it("T4. a deletion held at the AI admission lock, then a stop: the stop waits at the account's request counts, the deletion ends `deleted`, and the stop fails its foreign key", async () => {
     const r = await newRacer();
     const [stopped, deleted] = await deletionFirst(r);
     expect(stopped).toBe("error:23503");
@@ -2029,7 +2176,7 @@ describe("a deletion makes the rows it locks, and stopping an account takes the 
     oneAborted(stopped, deleted, STOPPED);
   }, 60_000);
 
-  it("T5. the same with no token and no settings row: the stop's insert meets the deletion's new settings row, the deletion ends `deleted`, and the stop fails its foreign key", async () => {
+  it("T5. the same with no token and no settings row: the stop's insert meets the deletion's new request counts, the deletion ends `deleted`, and the stop fails its foreign key", async () => {
     const r = await unset();
     await sql`delete from public.capture_tokens where user_id = ${r.id}`;
     const [stopped, deleted] = await deletionFirst(r);
@@ -2038,13 +2185,16 @@ describe("a deletion makes the rows it locks, and stopping an account takes the 
     expect(await leftOf(r.id)).toEqual({});
   }, 60_000);
 
-  // The stop's new order needs the deletion's settings row: without it, the
-  // stop's new row takes auth.users (8), and its trigger waits for (3).
+  // USE-195's stop needed the deletion's settings row: without it, the
+  // stop's new row takes auth.users (8), and its trigger waits for (3). Since
+  // USE-262 the stop waits for the deletion at the request counts, its first
+  // step, and never reaches that row, so this runs against a copy of the stop
+  // as USE-195 left it (stopBeforeCounts).
   it("T5 against the deletion that does not make the settings row: they deadlock, and Postgres aborts one side", async () => {
     const control = await withoutMade(SETTINGS_MADE, "delete_account_settings_not_made");
     const r = await unset();
     await sql`delete from public.capture_tokens where user_id = ${r.id}`;
-    const [stopped, deleted] = await deletionFirst(r, { deletion: control });
+    const [stopped, deleted] = await deletionFirst(r, { deletion: control, stop: stopBeforeCounts() });
     oneAborted(stopped, deleted, /^sessions:[1-9]\d* tokens:0$/);
   }, 60_000);
 
@@ -2189,6 +2339,188 @@ describe("a deletion makes the rows it locks, and stopping an account takes the 
     expect(body.match(/\bexception\b/gi)).toHaveLength(1);
     expect(body).toMatch(/exception\s+when\s+foreign_key_violation\s+then\s+return\s+'not_found';\s+end;/i);
     expect(body).not.toMatch(/when\s+others/i);
+  });
+
+  // USE-262 (decision 234): the stop takes the deletion's step 0 first, and
+  // the account's auth.users row `for update` after the setting and before
+  // the ban, as the deletion's delete takes it, so it meets every other call
+  // as a deletion does.
+
+  it("N1. a stop held at the setting's trigger, then a deletion of an account missing every count row: the deletion waits at the stop's new request counts, the stop finishes, and the deletion ends `deleted`", async () => {
+    const r = await uncounted();
+    const [stopped, deleted] = await stopAtSetting(r);
+    expect(stopped).toMatch(STOPPED);
+    expect(deleted).toBe("deleted");
+    expect(await leftOf(r.id)).toEqual({});
+  }, 60_000);
+
+  it("N1 against the stop without the deletion's step 0: the deletion makes its count rows and waits at the tokens, the stop waits for those rows at auth.users, they deadlock, and Postgres aborts one side", async () => {
+    const r = await uncounted();
+    const [stopped, deleted] = await stopAtSetting(r, await stopWithoutCounts());
+    oneAborted(stopped, deleted, STOPPED);
+  }, 60_000);
+
+  it("N2. an account's first counted capture with a token, held between its count and its token, then a stop: the stop waits at the capture's new count row, the capture finishes and is counted, and the stop then revokes its token", async () => {
+    const r = await uncounted();
+    const [touched, stopped] = await captureThroughStop(r);
+    expect(touched).toBe("touched:true");
+    expect(stopped).toMatch(STOPPED);
+    expect((await countsOf(r.id)).map((row) => [row.kind, row.day_count])).toEqual([["capture", 1]]);
+    expect(await sql`select 1 from public.capture_tokens where id = ${r.tokenId} and revoked_at is null`).toHaveLength(0);
+  }, 60_000);
+
+  it("N2 against the stop without the deletion's step 0: the stop waits for the capture's new row at auth.users, the capture waits for its token, they deadlock, and Postgres aborts one side", async () => {
+    const r = await uncounted();
+    const [touched, stopped] = await captureThroughStop(r, await stopWithoutCounts());
+    oneOfTwoAborted(touched, /^touched:true$/, stopped, STOPPED);
+  }, 60_000);
+
+  it("N3. a deletion held at the AI admission lock, for an account with two kinds counted and four missing: the stop waits at the account's request counts, the deletion ends `deleted`, and the stop fails its foreign key", async () => {
+    const r = await newRacer();
+    await countTwo(r.id);
+    const [stopped, deleted] = await deletionFirst(r);
+    expect(stopped).toBe("error:23503");
+    expect(deleted).toBe("deleted");
+    expect(await leftOf(r.id)).toEqual({});
+  }, 60_000);
+
+  it("N4. a stop leaves the account's request counts as they were: the two kinds counted keep their rows as they were, and the four it made are gone", async () => {
+    const r = await newRacer();
+    await countTwo(r.id);
+    const before = await countsOf(r.id);
+    expect(before.map((row) => row.kind)).toEqual(["capture", "search"]);
+    const [row] = await sql`select sessions_ended, tokens_revoked from private.stop_account(${r.email})`;
+    expect(`sessions:${row.sessions_ended} tokens:${row.tokens_revoked}`).toMatch(STOPPED);
+    expect(await countsOf(r.id)).toEqual(before);
+  }, 60_000);
+
+  it("N5. a save that holds the account's lock (3) shared while the stop waits for it at the setting's trigger: the save's item is written and committed, and the stop then finishes", async () => {
+    const r = await newRacer();
+    const [saved, stopped] = await saveDuringStop(r);
+    expect(saved).toBe("saved");
+    expect(stopped).toMatch(STOPPED);
+  }, 60_000);
+
+  it("N5 against the stop that takes auth.users before the setting: the save's item waits for the stop at auth.users, the stop waits for the save at (3), they deadlock, and Postgres aborts one side", async () => {
+    const r = await newRacer();
+    const [saved, stopped] = await saveDuringStop(r, await stopRowBeforeSetting());
+    oneOfTwoAborted(saved, /^saved$/, stopped, STOPPED);
+  }, 60_000);
+
+  it("R4. a stop and the account's first counted capture with a token at the same moment, 25 times: the stop always finishes, and never a deadlock", async () => {
+    const before = await settledDeadlocks();
+    const seen: Record<string, number> = {};
+    for (let round = 0; round < ROUNDS; round += 1) {
+      const r = await uncounted();
+      const [stopped, capture] = await Promise.all([
+        outcome(
+          sql.begin(async (tx) => {
+            await tx`set local lock_timeout = '20s'`;
+            const [row] = await tx`select sessions_ended, tokens_revoked from private.stop_account(${r.email})`;
+            return `sessions:${row.sessions_ended} tokens:${row.tokens_revoked}`;
+          }),
+        ),
+        outcome(
+          other.begin(async (tx) => {
+            await tx`set local lock_timeout = '20s'`;
+            const [row] = await tx`select user_id from public.verify_capture_token(${r.tokenHash}, ${NO_LIMIT}, ${NO_LIMIT})`;
+            return row.user_id === r.id ? "found" : row.user_id === null ? "none" : "another account";
+          }),
+        ),
+      ]);
+      expect(stopped).toMatch(STOPPED);
+      tally(seen, capture);
+    }
+    // The capture comes first and finds its token, or after the stop and finds no owner.
+    expect(Object.keys(seen).filter((key) => !/^(found|none)$/.test(key))).toEqual([]);
+    expect(await settledDeadlocks()).toBe(before);
+  }, 180_000);
+
+  it("L1. one account's stop, held at its sessions, locks no other account: the other's request count, token capture, first-ever setting change and renewal each finish at once, and none waits for the stop", async () => {
+    const a = await newRacer();
+    const b = await unset();
+    const bDevice = await signInWithCode(b.email);
+    const h = await holdLock((tx) => tx`select 1 from auth.sessions where user_id = ${a.id} for update`);
+    try {
+      const stopping = await startStop(a.email);
+      // The stop then holds everything it takes but the sessions.
+      await blockedBy(third, stopping.pid, h.pid, stopping.answer, { what: "the stop" });
+      const waited = new Set<number>();
+      let watching = true;
+      const watch = (async () => {
+        while (watching) {
+          const rows = await third`select pid from pg_stat_activity where ${stopping.pid}::int = any(pg_blocking_pids(pid))`;
+          for (const row of rows) waited.add(row.pid as number);
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+      })();
+      const quick = (step: Step) =>
+        outcome(
+          sql.begin(async (tx) => {
+            await tx`set local lock_timeout = '2s'`;
+            return step(tx);
+          }),
+        );
+      const answers = {
+        count: await quick(async (tx) => {
+          await tx`select set_config('request.jwt.claims', ${JSON.stringify(b.claims)}, true)`;
+          await tx`set local role authenticated`;
+          const [row] = await tx`select allowed from public.take_request('search', ${NO_LIMIT}, ${NO_LIMIT})`;
+          return `allowed:${row.allowed}`;
+        }),
+        capture: await quick(async (tx) => {
+          const [row] = await tx`select user_id from public.verify_capture_token(${b.tokenHash}, ${NO_LIMIT}, ${NO_LIMIT})`;
+          return row.user_id === b.id ? "found" : "not found";
+        }),
+        setting: await quick(firstSettingChange(b)),
+        renewal: await within(
+          2_000,
+          bDevice.auth.refreshSession().then(({ error }) => (error ? `error:${error.status ?? "none"}:${error.code ?? "none"}` : "renewed")),
+        ),
+      };
+      watching = false;
+      await watch;
+      expect(answers).toEqual({ count: "allowed:true", capture: "found", setting: "changed", renewal: "renewed" });
+      expect([...waited]).toEqual([]);
+      expect(await h.finish()).toBe("released");
+      expect(await stopping.answer).toMatch(STOPPED);
+    } finally {
+      await h.finish();
+    }
+  }, 60_000);
+
+  it("P5. stop_account makes and locks the account's request counts first, as the deletion's step 0 does, takes auth.users `for update` after the setting and before the ban, and at its end removes only the count rows it made", async () => {
+    const [row] = await sql`select prosrc as body, prosecdef as definer, proconfig::text[] as config from pg_proc where oid = 'private.stop_account(text)'::regprocedure`;
+    const flat = (text: string) => text.replace(/--[^\n]*/g, "").replace(/\s+/g, " ").trim();
+    const body = flat(row.body as string);
+    const steps = [
+      // USE-301's check and lookup.
+      "v_email := private.plain_address(p_email);",
+      "where pg_catalog.lower(u.email) = v_email;",
+      // The deletion's own statement and lock, for v_user.
+      flat(STOP_COUNTS_MADE),
+      STOP_COUNTS_FIRST,
+      // USE-195's order.
+      "perform 1 from public.capture_tokens t where t.user_id = v_user order by t.id for update;",
+      "perform 1 from public.user_settings s where s.user_id = v_user for update;",
+      "update public.capture_tokens t set revoked_at = pg_catalog.now() where t.user_id = v_user and t.revoked_at is null;",
+      `${STOP_SETTING} on conflict (user_id) do update set skip_ai_by_default = true;`,
+      STOP_ROW,
+      "update auth.users set banned_until = pg_catalog.now() + interval '100 years' where id = v_user;",
+      "delete from auth.sessions s where s.user_id = v_user;",
+      STOP_UNMADE,
+    ];
+    for (const step of steps) expect(body.split(step), step).toHaveLength(2);
+    const at = steps.map((step) => body.indexOf(step));
+    expect([...at].sort((x, y) => x - y)).toEqual(at);
+    // Its one lock on the account's row is `for update`.
+    expect(body.match(/\bfrom auth\.users u where u\.id = v_user for [a-z ]+;/g)).toEqual([STOP_ROW.replace("perform 1 ", "")]);
+    // Its kinds are the deletion's, so a new kind fails this until the stop makes its row too (P1).
+    const [fn] = await sql`select prosrc from pg_proc where oid = 'private.delete_account_now(uuid)'::regprocedure`;
+    const kinds = (text: string) => /unnest\(array\[([^\]]*)\]\)/.exec(text)?.[1];
+    expect(kinds(row.body as string)).toBeDefined();
+    expect(kinds(row.body as string)).toBe(kinds(fn.prosrc as string));
+    expect({ definer: row.definer, config: row.config }).toEqual({ definer: false, config: ['search_path=""'] });
   });
 });
 
@@ -2935,5 +3267,333 @@ describe("a deletion takes the account's identities before the account, as a Goo
     const between = body.slice(lock + IDENTITIES_LOCK.length, body.indexOf(DELETE_RETURNING));
     expect(between.split("\n").filter((line) => line.trim() !== "" && !line.trim().startsWith("--"))).toEqual([]);
     expect({ definer: row.definer, config: row.config }).toEqual({ definer: true, config: ['search_path=""'] });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Threat 92, USE-222 (decision 231): the owner's private.remove_authenticator
+// takes the account's auth.users row with a key share, then every row it
+// removes or its cascade reaches, each `nowait`, and deletes only the factors
+// and sessions it locked. So it never waits for a lock: while a deletion or
+// the sign-in service holds one of those rows it fails at once with 55P03 and
+// changes nothing (N1, N3, N4), and what comes after it waits for it, holding
+// nothing it needs (N2, N5). Each account has its app on through the real
+// sign-in service, a setup started and never finished, its complete session
+// and a session that has given only the email code. Every call has no lock
+// timeout, so one that waited would run into its 15 s statement timeout
+// instead of failing at once. The control runs the 22 December plan's
+// statements, whose factors' lock waits, against the code at sign-in.
+// ---------------------------------------------------------------------------
+
+/** An account as USE-222's cases have it: AppAccount's app confirmed, a second setup never finished, and an email-code-only session. */
+type RemovalAccount = AppAccount & { unfinishedId: string; emailOnly: SupabaseClient; emailOnlySession: string };
+
+/** private.remove_authenticator by the account's address, as the first statement of a transaction that would wait for a lock until its statement timeout. */
+const removalStep =
+  (email: string): Step =>
+  async (tx) => {
+    await tx`set local lock_timeout = 0`;
+    await tx`set local statement_timeout = '15s'`;
+    const [row] = await tx`select private.remove_authenticator(${email}) as answer`;
+    return row.answer as string;
+  };
+
+/** The removal on `conn`, in a transaction of its own, as the owner runs it in the SQL Editor: its answer, or its error's code and message, and how long it took. */
+async function removeByAddress(conn: postgres.Sql, email: string): Promise<{ answer: string; ms: number }> {
+  const started = Date.now();
+  const answer = await conn
+    .begin((tx) => removalStep(email)(tx))
+    .catch((error: { code?: string; message?: string }) => `error:${error.code ?? "unknown"}:${error.message}`);
+  return { answer, ms: Date.now() - started };
+}
+
+/**
+ * The 22 December plan's statements, as postgres: the account's row with a
+ * key share, its factors `for update`, waiting, then the two deletes by
+ * `user_id`. The control's removal.
+ */
+const plannedRemoval =
+  (id: string): Step =>
+  async (tx) => {
+    await tx`select 1 from auth.users where id = ${id} for key share nowait`;
+    await tx`select 1 from auth.mfa_factors where user_id = ${id} order by id for update`;
+    await tx`delete from auth.mfa_factors where user_id = ${id}`;
+    await tx`delete from auth.sessions where user_id = ${id}`;
+    return "removed";
+  };
+
+/** The account's apps and sessions, counted on `third`, which no case holds. */
+async function appsAndSessions(id: string) {
+  const [row] = await third`
+    select (select count(*)::int from auth.mfa_factors where user_id = ${id}) as factors,
+           (select count(*)::int from auth.mfa_factors where user_id = ${id} and status = 'verified') as verified,
+           (select count(*)::int from auth.sessions where user_id = ${id}) as sessions,
+           (select count(*)::int from auth.sessions where user_id = ${id} and aal = 'aal2') as complete`;
+  return { ...row };
+}
+
+const NONE_LEFT = { factors: 0, verified: 0, sessions: 0, complete: 0 };
+
+describe("the owner's removal by address takes every row first, without waiting (USE-222, threat 92)", () => {
+  const made: string[] = [];
+
+  afterAll(async () => {
+    // Every case leaves its account, but for those that delete it.
+    const left = await sql`select id from auth.users where id = any(${made}::uuid[])`;
+    for (const row of left) await deleteAccount(row.id as string);
+  });
+
+  /** An account with its app on through the real sign-in service, a second setup started from its complete session and never finished, and an email-code-only session. */
+  async function removalAccount(): Promise<RemovalAccount> {
+    const a = await enrolledApp(made);
+    const set = await verifyAnswer(a);
+    if (set !== "verified") throw new Error(`set up: ${set}`);
+    const unfinished = await a.client.auth.mfa.enroll({ factorType: "totp", friendlyName: "Unfinished app", issuer: "Tuckaway" });
+    if (unfinished.error) throw new Error(`enroll: ${unfinished.error.code}`);
+    const emailOnly = await signInWithCode(a.email);
+    const r = { ...a, unfinishedId: unfinished.data.id, emailOnly, emailOnlySession: (await claimsOf(emailOnly)).session_id };
+    expect(await appsAndSessions(r.id)).toEqual({ factors: 2, verified: 1, sessions: 2, complete: 1 });
+    return r;
+  }
+
+  /** The code at sign-in: a challenge for the confirmed app from the email-code-only session, as USE-228's A5 has it. */
+  async function codeAtSignIn(r: RemovalAccount): Promise<AppAccount> {
+    const challenged = await r.emailOnly.auth.mfa.challenge({ factorId: r.factorId });
+    if (challenged.error) throw new Error(`challenge: ${challenged.error.code}`);
+    return { ...r, client: r.emailOnly, sessionId: r.emailOnlySession, challengeId: challenged.data.id };
+  }
+
+  it("N1. during the account's deletion, held past auth.users: it fails at once with 55P03 on the account's row, and changes nothing; once the deletion ends, it answers not_found", async () => {
+    const r = await removalAccount();
+    const before = await appsAndSessions(r.id);
+    const h = await holdPastCascade(r.id);
+    try {
+      const deleting = await startDeletion(r.id);
+      await blockedBy(third, deleting.pid, h.pid, deleting.answer, { what: "the deletion" });
+      const removing = await removeByAddress(other, r.email);
+      expect(removing.answer).toBe('error:55P03:could not obtain lock on row in relation "users"');
+      expect(removing.ms).toBeLessThan(3_000);
+      expect(await appsAndSessions(r.id)).toEqual(before);
+      expect(await h.finish()).toBe("released");
+      expect(await deleting.answer).toBe("deleted");
+    } finally {
+      await h.finish();
+    }
+    expect((await removeByAddress(other, r.email)).answer).toBe("not_found");
+    expect(await leftOf(r.id)).toEqual({});
+  }, 60_000);
+
+  it("N2. the removal first, held open: a deletion waits for it, and after the commit ends `deleted`, with nothing of the account left", async () => {
+    const r = await removalAccount();
+    const t = await holdSteps(other, removalStep(r.email), async () => "committed");
+    try {
+      expect(t.first).toBe("removed");
+      const deleting = await startDeletion(r.id);
+      await blockedBy(third, deleting.pid, t.pid, deleting.answer, { what: "the deletion" });
+      expect(await t.finish()).toBe("committed");
+      expect(await deleting.answer).toBe("deleted");
+    } finally {
+      await t.finish();
+    }
+    expect(await leftOf(r.id)).toEqual({});
+  }, 60_000);
+
+  it("N3. the code at sign-in (T), held after its challenge: the removal fails at once with 55P03 on the challenge, and changes nothing; after T commits, it answers removed and no session is left, T's complete one included", async () => {
+    const r = await removalAccount();
+    const s = await codeAtSignIn(r);
+    const before = await appsAndSessions(r.id);
+    const t = await holdSteps(fourth, confirmChallenge(s), confirmRest(s, false));
+    try {
+      expect(t.first).toBe("challenge");
+      const removing = await removeByAddress(other, r.email);
+      expect(removing.answer).toBe('error:55P03:could not obtain lock on row in relation "mfa_challenges"');
+      expect(removing.ms).toBeLessThan(3_000);
+      expect(await appsAndSessions(r.id)).toEqual(before);
+      expect(await t.finish()).toBe("confirmed");
+    } finally {
+      await t.finish();
+    }
+    // T made its session complete, and removed the unfinished setup.
+    expect(await appsAndSessions(r.id)).toEqual({ factors: 1, verified: 1, sessions: 2, complete: 2 });
+    expect((await removeByAddress(other, r.email)).answer).toBe("removed");
+    expect(await appsAndSessions(r.id)).toEqual(NONE_LEFT);
+  }, 60_000);
+
+  it("N3 with the 22 December plan's statements: the removal holds the factors and waits for T's challenge, T waits for the unfinished setup, and Postgres aborts one side", async () => {
+    const r = await removalAccount();
+    const s = await codeAtSignIn(r);
+    const t = await holdSteps(fourth, confirmChallenge(s), confirmRest(s, false));
+    try {
+      const removing = await startOn(other, plannedRemoval(r.id));
+      // At the challenge, which its factor's delete cascades to, with every factor of the account locked.
+      await blockedBy(third, removing.pid, t.pid, removing.answer, { what: "the removal" });
+      const [confirmed, removed] = await Promise.all([t.finish(), removing.answer]);
+      if (confirmed === "error:40P01") expect(removed).toBe("removed");
+      else expect([confirmed, removed]).toEqual(["confirmed", "error:40P01"]);
+    } finally {
+      await t.finish();
+    }
+  }, 60_000);
+
+  it.each([
+    ["mfa_factors", "the confirmed app", (tx: postgres.TransactionSql, r: RemovalAccount) => tx`select 1 from auth.mfa_factors where id = ${r.factorId} for update`],
+    ["sessions", "the complete session, as a renewal holds it", (tx: postgres.TransactionSql, r: RemovalAccount) => tx`select 1 from auth.sessions where id = ${r.sessionId} for update`],
+    [
+      "refresh_tokens",
+      "a refresh token of the complete session",
+      (tx: postgres.TransactionSql, r: RemovalAccount) => tx`select 1 from auth.refresh_tokens where session_id = ${r.sessionId} order by id limit 1 for update`,
+    ],
+    [
+      "mfa_amr_claims",
+      "the complete session's app-code claim",
+      (tx: postgres.TransactionSql, r: RemovalAccount) => tx`select 1 from auth.mfa_amr_claims where session_id = ${r.sessionId} and authentication_method = 'totp' for update`,
+    ],
+  ] as const)("N4. a row of %s (%s), held for update: the removal fails at once with 55P03 naming that table, and changes nothing; after the release, it answers removed", async (table, _what, hold) => {
+    const r = await removalAccount();
+    const before = await appsAndSessions(r.id);
+    const h = await holdLock(async (tx) => expect(await hold(tx, r)).toHaveLength(1));
+    try {
+      const removing = await removeByAddress(other, r.email);
+      expect(removing.answer).toBe(`error:55P03:could not obtain lock on row in relation "${table}"`);
+      expect(removing.ms).toBeLessThan(3_000);
+      expect(await appsAndSessions(r.id)).toEqual(before);
+      expect(await h.finish()).toBe("released");
+    } finally {
+      await h.finish();
+    }
+    expect((await removeByAddress(other, r.email)).answer).toBe("removed");
+    expect(await appsAndSessions(r.id)).toEqual(NONE_LEFT);
+  }, 60_000);
+
+  it("N5. the removal first, held open, then the code at sign-in through the real sign-in service: the service waits for it, and after the commit the code isn't accepted and no session is complete", async () => {
+    const r = await removalAccount();
+    const s = await codeAtSignIn(r);
+    const t = await holdSteps(other, removalStep(r.email), async () => "committed");
+    try {
+      expect(t.first).toBe("removed");
+      const verifying = verifyAnswer(s);
+      await waiterOf(third, t.pid, verifying, "supabase_auth_admin");
+      // Inside the service's 10 s request limit.
+      expect(await within(5_000, t.finish())).toBe("committed");
+      expect(await verifying).not.toBe("verified");
+    } finally {
+      await t.finish();
+    }
+    expect(await appsAndSessions(r.id)).toEqual(NONE_LEFT);
+    // An email code alone then reaches the account.
+    const back = await signInWithCode(r.email);
+    expect((await back.rpc("session_state")).data).toBe("live");
+  }, 60_000);
+
+  it("X1. other accounts don't wait for it: while it is held open on one account, another's code at sign-in, another's removal and a token renewal through the real sign-in service each succeed at once", async () => {
+    const x = await removalAccount();
+    const y = await removalAccount();
+    const ySignIn = await codeAtSignIn(y);
+    // W: one session, which confirmed its app just now, so the code rule lets it remove the app, as in USE-236's X1.
+    const w = await enrolledApp(made);
+    expect(await verifyAnswer(w)).toBe("verified");
+    const t = await holdSteps(other, removalStep(x.email), async () => "committed");
+    try {
+      expect(t.first).toBe("removed");
+      expect(await within(3_000, verifyAnswer(ySignIn))).toBe("verified");
+      expect(await within(3_000, unenrollAnswer(w))).toBe("removed");
+      expect(await within(3_000, answered(y.client.auth.refreshSession()))).toBe("session");
+      expect(await t.finish()).toBe("committed");
+    } finally {
+      await t.finish();
+    }
+    expect(await appsAndSessions(x.id)).toEqual(NONE_LEFT);
+    expect(await appsAndSessions(y.id)).toMatchObject({ verified: 1, sessions: 2, complete: 2 });
+    expect(await appsAndSessions(w.id)).toMatchObject({ factors: 0, sessions: 1 });
+  }, 60_000);
+
+  it("R1. the removal and the code at sign-in through the real sign-in service on the same account, at the same moment, 10 times: no deadlock, and each round ends with no app and none of the account's sessions", async () => {
+    const before = await settledDeadlocks();
+    const seen: Record<string, number> = {};
+    for (let round = 0; round < 10; round += 1) {
+      const r = await removalAccount();
+      const s = await codeAtSignIn(r);
+      const [verified, first] = await Promise.all([verifyAnswer(s), removeByAddress(other, r.email)]);
+      tally(seen, `code ${verified}, removal ${first.answer.startsWith("error:55P03:") ? "error:55P03" : first.answer}`);
+      // A removal that met the code's rows failed at once and changed nothing: the owner runs it again, as the README says.
+      let removal = first.answer;
+      for (let again = 0; again < 5 && removal.startsWith("error:55P03:"); again += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        removal = (await removeByAddress(other, r.email)).answer;
+      }
+      expect(removal).toBe("removed");
+      const [left] = await third`
+        select (select count(*)::int from auth.mfa_factors where user_id = ${r.id}) as factors,
+               (select count(*)::int from auth.sessions where id = any(${[r.sessionId, r.emailOnlySession]}::uuid[])) as sessions`;
+      expect({ ...left }).toEqual({ factors: 0, sessions: 0 });
+    }
+    // Every removal answered at once: removed, or 55P03 and then removed.
+    expect(Object.keys(seen).filter((key) => !/, removal (removed|error:55P03)$/.test(key))).toEqual([]);
+    expect(await settledDeadlocks()).toBe(before);
+  }, 180_000);
+
+  it("P1. takes the account's row with a key share first, then each later row `for update nowait`, all before its first delete, and deletes only the rows it locked", async () => {
+    const [row] = await sql`select regexp_replace(prosrc, '--[^\n]*', '', 'g') as body from pg_proc where oid = 'private.remove_authenticator(text)'::regprocedure`;
+    const body = (row.body as string).replace(/\s+/g, " ");
+    expect(body.match(/\bfor\s+(key\s+share|share|no\s+key\s+update|update)\b(\s+nowait)?/g)).toEqual([
+      "for key share nowait",
+      "for update nowait",
+      "for update nowait",
+      "for update nowait",
+      "for update nowait",
+      "for update nowait",
+    ]);
+    // The key share, then the check for an account deleted between the lookup and the lock, which no test can place.
+    expect(body.split("perform 1 from auth.users u where u.id = v_user for key share nowait; if not found then return 'not_found'; end if;")).toHaveLength(2);
+    const order = [
+      "from auth.users u where u.id = v_user for key share nowait",
+      "from auth.mfa_factors f where f.user_id = v_user order by f.id for update nowait",
+      "from auth.mfa_challenges c where c.factor_id = any (v_factors) order by c.id for update nowait",
+      "from auth.sessions s where s.user_id = v_user order by s.id for update nowait",
+      "from auth.refresh_tokens r where r.session_id = any (v_sessions) order by r.id for update nowait",
+      "from auth.mfa_amr_claims a where a.session_id = any (v_sessions) order by a.id for update nowait",
+    ].map((text) => body.indexOf(text));
+    expect(order.filter((at) => at < 0)).toEqual([]);
+    expect([...order].sort((p, q) => p - q)).toEqual(order);
+    expect(body.match(/\bdelete from [^;]+;/g)).toEqual(["delete from auth.mfa_factors f where f.id = any (v_factors);", "delete from auth.sessions s where s.id = any (v_sessions);"]);
+    expect(body.lastIndexOf(" nowait")).toBeLessThan(body.indexOf("delete from"));
+  });
+
+  it("P2. its deletes reach exactly the tables it locks, and the two recovery-code tables, which hold no row", async () => {
+    const keys = await sql<{ table: string; column: string; target: string; on_delete: string }[]>`
+      with recursive reach(rel) as (
+        select rel from (values ('auth.mfa_factors'::regclass::oid), ('auth.sessions'::regclass::oid)) v(rel)
+        union
+        select c.conrelid from pg_constraint c join reach r on c.confrelid = r.rel where c.contype = 'f' and c.confdeltype = 'c'
+      )
+      select c.conrelid::regclass::text as "table", a.attname::text as "column", c.confrelid::regclass::text as target, c.confdeltype::text as on_delete
+        from pg_constraint c join pg_attribute a on a.attrelid = c.conrelid and a.attnum = c.conkey[1]
+       where c.contype = 'f' and c.confrelid in (select rel from reach) and pg_catalog.cardinality(c.conkey) = 1`;
+    // Sorted here, by code unit, so the order doesn't rest on the database's own sort order for text.
+    const key = (row: { table: string; column: string }) => `${row.table} ${row.column}`;
+    const sorted = keys.map((row) => ({ ...row })).sort((p, q) => (key(p) < key(q) ? -1 : 1));
+    expect(sorted).toEqual([
+      { table: "auth.mfa_amr_claims", column: "session_id", target: "auth.sessions", on_delete: "c" },
+      { table: "auth.mfa_challenges", column: "factor_id", target: "auth.mfa_factors", on_delete: "c" },
+      { table: "auth.mfa_recovery_code_sets", column: "mfa_factor_id", target: "auth.mfa_factors", on_delete: "c" },
+      { table: "auth.mfa_recovery_codes", column: "mfa_recovery_code_set_id", target: "auth.mfa_recovery_code_sets", on_delete: "c" },
+      { table: "auth.refresh_tokens", column: "session_id", target: "auth.sessions", on_delete: "c" },
+    ]);
+    const [{ many }] = await sql`
+      select count(*)::int as many from pg_constraint c
+       where c.contype = 'f' and pg_catalog.cardinality(c.conkey) > 1
+         and c.confrelid in ('auth.mfa_factors'::regclass, 'auth.sessions'::regclass, 'auth.mfa_recovery_code_sets'::regclass)`;
+    expect(many).toBe(0);
+    const [{ codes }] = await sql`select (select count(*) from auth.mfa_recovery_code_sets) + (select count(*) from auth.mfa_recovery_codes) as codes`;
+    expect(Number(codes)).toBe(0);
+  });
+
+  it("P2. the upgrade note's check gives what the note says on the local stack: not_found, the rights it needs, no API role may run it, and the tables its deletes reach", async () => {
+    const readme = readFileSync(path.join(process.cwd(), "README.md"), "utf8");
+    const note = readme.slice(readme.indexOf("\n### USE-222: "), readme.indexOf("\n### ", readme.indexOf("\n### USE-222: ") + 1));
+    const check = /```sql\n([\s\S]*?)\n\s*```/.exec(note)?.[1];
+    expect(check).toBeDefined();
+    const [row] = await sql.unsafe(check!);
+    expect({ ...row }).toEqual({ answer: "not_found", can_remove: true, api_can_run: false, tables_it_reaches: TABLES_IT_REACHES });
   });
 });

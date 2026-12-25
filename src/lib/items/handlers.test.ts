@@ -177,6 +177,28 @@ describe("GET /api/items", () => {
     expect(lines).toEqual(['{"source":"items","event":"list","outcome":"import_backlog_unread"}']);
   });
 
+  // Decision 214: Back compares the count with the one home's rows were read
+  // under, so the count must never be newer than the rows.
+  it("reads the imported images that wait before the rows, and the rest beside them", async () => {
+    const { deps } = fakeDeps([row(1)]);
+    const order: string[] = [];
+    let read = () => {};
+    deps.importBacklog = () => (order.push("backlog asked"), new Promise((resolve) => (read = () => (order.push("backlog read"), resolve(null)))));
+    deps.budget = async () => (order.push("budget asked"), null);
+    deps.dataBudget = async () => (order.push("allowance asked"), null);
+    const supabase = (await deps.authenticate())!.supabase as unknown as { from: (table: string) => unknown };
+    const from = supabase.from;
+    supabase.from = (table) => (order.push(`${table} asked`), from(table));
+
+    const answer = handleList(get(), deps);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(order).toEqual(["backlog asked", "budget asked", "allowance asked"]);
+    read();
+    const response = await answer;
+    expect(response.status).toBe(200);
+    expect(order.slice(3, 5)).toEqual(["backlog read", "items asked"]);
+  });
+
   it("sends no import row with a later page, and does not read it", async () => {
     const { deps } = fakeDeps([row(1)]);
     deps.importBacklog = async () => {
@@ -479,14 +501,28 @@ describe("fetchAgain (USE-154)", () => {
   }
   const held = (importBacklog: typeof backlog | null | undefined, ...ns: number[]) => startList(USER, { items: notes(...ns), nextCursor: null, importBacklog });
 
-  it("reads on while a row may have come in among the ones held below, and hands on one long page", async () => {
+  it("reads on once an imported image has been read since the rows held were, and hands on one long page", async () => {
+    const fewer = { ...backlog, waiting: 2 };
     const { asked, fetcher } = server(
-      { items: notes(9, 8), nextCursor: "after 8", importBacklog: backlog },
+      { items: notes(9, 8), nextCursor: "after 8", importBacklog: fewer },
       { items: notes(7, 6), nextCursor: "after 6" },
       { items: notes(5, 4), nextCursor: "after 4" },
     );
-    expect(await fetchAgain(fetcher, USER, held(backlog, 9, 6, 4))).toEqual({ items: notes(9, 8, 7, 6, 5, 4), nextCursor: "after 4", importBacklog: backlog });
+    expect(await fetchAgain(fetcher, USER, held(backlog, 9, 6, 4))).toEqual({ items: notes(9, 8, 7, 6, 5, 4), nextCursor: "after 4", importBacklog: fewer });
     expect(asked).toEqual(["/api/items", "/api/items?cursor=after%208", "/api/items?cursor=after%206"]);
+  });
+
+  // Decision 214, Done when 1: the same images still wait, so none has come in below.
+  it("reads the first page only while the same imported images wait, however many rows are held below it", async () => {
+    const { asked, fetcher } = server({ items: notes(9, 8), nextCursor: "after 8", importBacklog: { ...backlog } });
+    expect(await fetchAgain(fetcher, USER, held(backlog, 9, 6, 4, 2))).toEqual({ items: notes(9, 8), nextCursor: "after 8", importBacklog: backlog });
+    expect(asked).toEqual(["/api/items"]);
+  });
+
+  it("reads on when the reply says nothing of the imported images that wait", async () => {
+    const { asked, fetcher } = server({ items: notes(9, 8), nextCursor: "after 8" }, { items: notes(7, 6, 5, 4), nextCursor: "after 4" });
+    expect(await fetchAgain(fetcher, USER, held(backlog, 9, 4))).toEqual({ items: notes(9, 8, 7, 6, 5, 4), nextCursor: "after 4" });
+    expect(asked).toHaveLength(2);
   });
 
   it("stops at the last page", async () => {
