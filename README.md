@@ -205,7 +205,7 @@ Apply the migrations to the hosted database too (`pnpm exec supabase db push --r
 
 ```sql
 select count(*) from auth.users where coalesce(encrypted_password, '') <> '' or phone is not null; -- expect 0
-select tgname, tgrelid::regclass from pg_trigger where tgrelid in ('auth.users'::regclass, 'auth.refresh_tokens'::regclass, 'auth.sessions'::regclass, 'auth.mfa_factors'::regclass, 'auth.mfa_challenges'::regclass, 'auth.identities'::regclass, 'auth.flow_state'::regclass) and not tgisinternal order by 2, 1; -- expect 12 rows: count_sign_in_email, refuse_account_password, sign_up_claim, refresh_takes_account_first, google_identity_allowed, second_step_in_time, one_authenticator, removal_needs_code, removal_takes_account_first, review_account_no_factor, confirm_takes_account_first, flow_state_account_exists
+select tgname, tgrelid::regclass from pg_trigger where tgrelid in ('auth.users'::regclass, 'auth.refresh_tokens'::regclass, 'auth.sessions'::regclass, 'auth.mfa_factors'::regclass, 'auth.mfa_challenges'::regclass, 'auth.identities'::regclass, 'auth.flow_state'::regclass) and not tgisinternal order by tgname; -- expect 12 rows, sorted by name: confirm_takes_account_first, count_sign_in_email, flow_state_account_exists, google_identity_allowed, one_authenticator, refresh_takes_account_first, refuse_account_password, removal_needs_code, removal_takes_account_first, review_account_no_factor, second_step_in_time, sign_up_claim
 select rolconfig from pg_roles where rolname = 'authenticator'; -- expect it to contain pgrst.db_pre_request=guard.check_request
 select tablename, policyname from pg_policies where permissive = 'RESTRICTIVE' order by 1; -- expect 13 rows: the nine *_guard policies (account_keys_guard among them), items_files_guard, items_files_app_names, items_files_no_download_links and items_files_no_direct_reads
 select user_id, factor_type, status, created_at from auth.mfa_factors; -- expect nothing before you turn the authenticator app on, and later only yours
@@ -219,13 +219,19 @@ The last check matters because the authenticator app is on by default on hosted 
 
 Set the hosted values in the dashboard and with the Management API, as above. Do not use `supabase config push`, through pnpm or otherwise: it would copy `supabase/config.toml` to the hosted project, including the local-only code-verification limit of 1,000 and the localhost addresses. If you ever do, check and change those values first.
 
-Then create your account once. Give the script the hosted project's values in the shell, not in a file, so the secret key is not left on disk:
+Then create your account once. Give the script the hosted project's values for this one command, not in a file. Paste the secret key when the shell waits, and press Enter: `read -rs` keeps it off the screen and out of your shell's history.
 
 ```sh
-NEXT_PUBLIC_SUPABASE_URL=https://<project>.supabase.co SUPABASE_SECRET_KEY=<secret key> pnpm owner:create you@example.com
+read -rs K; NEXT_PUBLIC_SUPABASE_URL=https://<project>.supabase.co SUPABASE_SECRET_KEY="$K" pnpm owner:create you@example.com; unset K
 ```
 
 Values set in the shell take precedence over `.env.local`. Check the project address the script prints before trusting the result. Do not create the account with the dashboard's "create user" form. It stores a password, which the database now refuses, so it fails. The dashboard's "Invite user" button does not work either: accepting the invitation with its link or code fails with `500 "Error storing password"`, because Supabase writes a random password, which the database refuses. Only the script's path, an invitation confirmed with the secret key, works.
+
+**If an earlier run left a secret in your history.** Earlier versions of these steps had you type the secret key or the cron secret into the command itself, and the shell saved that line. To remove such lines, close every other terminal window, open one new window, run `unset HISTFILE`, then run the line below, and close the window. It removes every saved line that names either setting, or that sent an authorization header to the app's worker or backup route, from zsh's and bash's history files, Terminal's files for each window included. It prints only how many lines it removed from each file, never a line itself. A backup of your computer made before then may still hold the old lines. Whether to replace either secret is up to you.
+
+```sh
+find ~/.zsh_history ~/.zsh_sessions ~/.bash_history ~/.bash_sessions -type f 2>/dev/null | while IFS= read -r f; do n=$(LC_ALL=C grep -a -c -E 'SUPABASE_SECRET_KEY|CRON_SECRET|[Aa]uthorization: *Bearer.*api.(worker|backup).run' "$f"); [ "$n" -gt 0 ] && LC_ALL=C sed -i '' -E '/SUPABASE_SECRET_KEY|CRON_SECRET|[Aa]uthorization: *Bearer.*api.(worker|backup).run/d' "$f" && echo "$n lines removed from $f"; done
+```
 
 Only the sign-in and reset emails may contain a code, and none of them may contain a link. The subjects of all these emails are in `supabase/config.toml`. Supabase sends them as HTML; there is no plain-text setting, so the templates are bare paragraphs, only the code's own paragraph sets a font and a size, and only the warning under the code has a bold first sentence.
 
@@ -520,7 +526,7 @@ It is off until you set the code. Anyone who has the code can see everything in 
 
 0. **First:** do the upgrade note "USE-110": the merge, then the push.
 1. **Pick the address.** It must reach you and be used for nothing else, such as an alias or a "+review" address on your own mail. Don't use the public contact address, or an address that doesn't exist.
-2. **Make the account.** On your own computer, run `pnpm owner:create <review address>`, as for your own account ("On a hosted Supabase project"). It takes one of the 30 places on the cap on accounts ("Opening and closing sign-ups"). To keep that place for someone else, raise the cap by one with the SQL Editor step under "Item limits for each account".
+2. **Make the account.** On your own computer, run `pnpm owner:create <review address>`, as for your own account ("On a hosted Supabase project"), with the secret key pasted when the shell waits. It takes one of the 30 places on the cap on accounts ("Opening and closing sign-ups"). To keep that place for someone else, raise the cap by one with the SQL Editor step under "Item limits for each account".
 3. **Fill it.** Sign in to it with the email code. Add 6 to 8 made-up items, such as your own notes, public pages or pictures you made, and let them be read. Sign out.
 4. **Mark it.** In the SQL Editor, run `select private.mark_review_account('<review address>');`. It answers the account's id. It refuses while another account is marked, and for an account with an authenticator app or a capture token that isn't revoked: remove those first.
 5. **Make the code.** On your own computer, run `pnpm review-code:new`. It prints the code once and keeps it nowhere: put it in your password manager at once. Never paste it into Linear, GitHub, a chat or an agent session.
@@ -635,14 +641,14 @@ Do the steps in this order. Each one says what you should see. If you see someth
    Supabase CLI 3 works on your local stack unless a command says `--remote`. Without it, `db push` and `migration list` go to the local stack, and the hosted database is left as it was. With it, they go to the linked project, unless a `SUPABASE_PROJECT_ID` variable is set, in your shell or as a line in a `.env` file (such as `.env` or `.env.local`) in the checkout or in its `supabase` folder. That variable names the project instead of the link, and the CLI then never shows its project picker. So before these commands, check that `printenv SUPABASE_PROJECT_ID` prints nothing and that no such `.env` line is there. Never run `supabase config push`, through pnpm or otherwise. It would copy the local test settings to the hosted project (threat 90).
 
    **Never turn on versioning for the `items` bucket** (Storage, the bucket's settings). Storage would then keep every replaced and deleted file's bytes, so the worker's clean copy and every delete would leave the earlier file behind (threats 48 and 134). Storage can't turn it off again. The USE-140 migration refuses to run while it is on.
-3. **Check the migrations took.** Open SQL Editor in the dashboard and run the five checks under "On a hosted Supabase project" above. The first should give `0`; the second twelve rows, `count_sign_in_email`, `refuse_account_password`, `sign_up_claim`, `refresh_takes_account_first`, `google_identity_allowed`, `second_step_in_time`, `one_authenticator`, `removal_needs_code`, `removal_takes_account_first`, `review_account_no_factor`, `confirm_takes_account_first` and `flow_state_account_exists`; the third a list that contains `pgrst.db_pre_request=guard.check_request`; the fourth thirteen rows, the nine `*_guard` policies (`account_keys_guard` among them), `items_files_guard`, `items_files_app_names`, `items_files_no_download_links` and `items_files_no_direct_reads`; the fifth no rows yet.
+3. **Check the migrations took.** Open SQL Editor in the dashboard and run the five checks under "On a hosted Supabase project" above. The first should give `0`; the second twelve rows, sorted by name: `confirm_takes_account_first`, `count_sign_in_email`, `flow_state_account_exists`, `google_identity_allowed`, `one_authenticator`, `refresh_takes_account_first`, `refuse_account_password`, `removal_needs_code`, `removal_takes_account_first`, `review_account_no_factor`, `second_step_in_time` and `sign_up_claim`; the third a list that contains `pgrst.db_pre_request=guard.check_request`; the fourth thirteen rows, the nine `*_guard` policies (`account_keys_guard` among them), `items_files_guard`, `items_files_app_names`, `items_files_no_download_links` and `items_files_no_direct_reads`; the fifth no rows yet.
 4. **Set up your own mail provider.** Follow "Sign-in emails" below: verify your domain with the provider, then enter its SMTP settings under Authentication > Emails > SMTP Settings. Do this before step A5: on the free plan Supabase refuses every change to the email templates (`entitlement_required`) until custom SMTP is set.
 5. **Apply the sign-in settings.** Work through every row of the table under "On a hosted Supabase project" above, under Authentication in the dashboard, then run `pnpm hosted:auth <project ref>`, as described below the table, and check what it prints. Leave Site URL and Redirect URLs until step B5, when you know the address.
 6. **Leave the JWT expiry as it is** (Project Settings > JWT Keys, 3600 seconds), unless you have decided to lower it (threat 89). For the project's own deployment it stays at 3600, decided by the owner on 6 December 2026. A shorter expiry multiplies the session refreshes the app's server makes, which share one allowance at the sign-in service (threat 253). Each comes 90 seconds before the token runs out, so 600 seconds makes nearly seven times as many: one every 510 seconds of use, against one every 3,510.
 7. **Prepare the keys.** Open Project Settings > API Keys.
    - Copy the publishable key (`sb_publishable_...`). It is not secret.
    - Create a new secret key and name it after the deployment, for example "vercel". Copy it once into Vercel in step B2 and nowhere else. Its own key can be revoked without touching anything else.
-8. **Create your account,** as described under "On a hosted Supabase project" above: `pnpm owner:create` with the project URL and a secret key set in the shell for that one command. Check that the project address it prints is your hosted project. Make every account that isn't a sign-up this way, one at a time: see "Making an account for someone else". The Supabase dashboard's "Create new user" is refused by the password lock (threat 12), and its "Send invitation" leaves an account whose code requests are refused, so that person can never sign in; delete such an account and run the script instead (checked on a local stack, 9 December 2026, USE-98).
+8. **Create your account,** as described under "On a hosted Supabase project" above: `pnpm owner:create` with the project URL for that one command, and the secret key pasted when the shell waits. Check that the project address it prints is your hosted project. Make every account that isn't a sign-up this way, one at a time: see "Making an account for someone else". The Supabase dashboard's "Create new user" is refused by the password lock (threat 12), and its "Send invitation" leaves an account whose code requests are refused, so that person can never sign in; delete such an account and run the script instead (checked on a local stack, 9 December 2026, USE-98).
 
 ### B. The Vercel project
 
@@ -995,29 +1001,42 @@ If several people are sent to the sign-in page at about the same time, without t
 
 For someone else's account, check the request first ("Requests about an account"), and wait as it says.
 
-There are no backup codes. If you kept the setup key on a second device or in a password manager, use the code from there. If not, whoever runs this Tuckaway removes the authenticator app from your account in the Supabase dashboard, with steps 1 and 2. Steps 3 to 5 are for whoever holds the account.
+There are no backup codes. If you kept the setup key on a second device or in a password manager, use the code from there. If not, whoever runs this Tuckaway removes the authenticator app from your account in the Supabase dashboard, with step 1. Steps 2 to 4 are for whoever holds the account.
 
-1. Open SQL Editor and find the account's id. Use the account's address (a plain address only: see "Requests about an account"):
+1. Open SQL Editor and run this, with the account's address in place of `you@example.com` (a plain address only: see "Requests about an account"):
    ```sql
-   select id from auth.users where lower(email) = private.plain_address('you@example.com');
+   select private.remove_authenticator('you@example.com');
    ```
-   For an address that isn't plain, this lookup finds no row, unless the address changes the statement itself, which the rule in "Requests about an account" is there to prevent. Until USE-301's upgrade is done (its note under "Upgrade notes"), the project has no `private.plain_address`, so use this lookup instead, with the same address (a plain address only: see "Requests about an account"):
-   ```sql
-   select id from auth.users where lower(email) = lower('you@example.com');
-   ```
-2. Remove the account's authenticator app and end every session of the account, in one go. Put the id from step 1 in both places:
-   ```sql
-   begin;
-   delete from auth.mfa_factors where user_id = '<id>';
-   delete from auth.sessions where user_id = '<id>';
-   commit;
-   ```
-   If it fails with `could not obtain lock on row in relation "users"`, the account is being deleted at that moment. Run step 1 again: if the account is still there, run step 2 again.
-3. Sign in with a code from your email. A code from your email is now enough.
-4. Turn the authenticator app on again in Settings > Sign-in, with the new phone.
-5. If a capture token was on the lost phone, revoke it in Settings.
+   It removes the account's authenticator app and ends every session the account has, on every device, in one go, and answers `removed`. No other account changes. It changes nothing when it answers:
+   - `not_found`: no account has that address;
+   - `ambiguous`: more than one account has it. Stop, and tell the team;
+   - `no_authenticator`: the account has no authenticator app, so a code from its email is already enough. A setup that was started and never finished doesn't count, and stays;
+   - `not_plain`: the address isn't plain. Stop, and tell the team, without the address.
 
-Supabase's own "delete factor" call with the secret key does not work here: removing an authenticator app through Supabase needs the account's only session to have given a code from it in the last 5 minutes, which is the point (threat 154). The SQL Editor runs as the database's owner and is not held back. Since the dashboard is now the way back into your account, turn on multi-factor authentication for your own Supabase account (your account's settings in the Supabase dashboard), decided by the owner on 7 December 2026 (decision 83).
+   Running it again is safe: it then answers `no_authenticator`. If it stops with `could not obtain lock on row in relation "users"`, the account is being deleted at that moment: run it again, and it answers `not_found` once the deletion is done. If the same words name another table, the account was signing in or changing its authenticator app at that moment: run it again. Either way, nothing changed.
+
+   **Until USE-222's upgrade is done on this project** (its note under "Upgrade notes"), it stops with `function private.remove_authenticator(text) does not exist`. Then use these two statements instead:
+   1. Find the account's id, with the account's address (a plain address only: see "Requests about an account"):
+      ```sql
+      select id from auth.users where lower(email) = private.plain_address('you@example.com');
+      ```
+      For an address that isn't plain, this lookup finds no row, unless the address changes the statement itself, which the rule in "Requests about an account" is there to prevent. Until USE-301's upgrade is done (its note under "Upgrade notes"), the project has no `private.plain_address`, so use this lookup instead, with the same address (a plain address only: see "Requests about an account"):
+      ```sql
+      select id from auth.users where lower(email) = lower('you@example.com');
+      ```
+   2. Remove the account's authenticator app and end every session of the account, in one go. Put the id from the step before in both places:
+      ```sql
+      begin;
+      delete from auth.mfa_factors where user_id = '<id>';
+      delete from auth.sessions where user_id = '<id>';
+      commit;
+      ```
+      If it fails with `could not obtain lock on row in relation "users"`, the account is being deleted at that moment. Run the step before again: if the account is still there, run this one again.
+2. Sign in with a code from your email. A code from your email is now enough.
+3. Turn the authenticator app on again in Settings > Sign-in, with the new phone.
+4. If a capture token was on the lost phone, revoke it in Settings.
+
+Supabase's own "delete factor" call with the secret key does not work here: removing an authenticator app through Supabase needs the account's only session to have given a code from it in the last 5 minutes, which is the point (threat 154). The function runs with the SQL Editor's rights, the database owner's, which that rule doesn't hold back, and only the database owner can run it: no signed-in person, and not the app's secret key. Since the dashboard is now the way back into your account, turn on multi-factor authentication for your own Supabase account (your account's settings in the Supabase dashboard), decided by the owner on 7 December 2026 (decision 83).
 
 To move to a new phone while you still have the old one, you need none of this: turn the authenticator app off in Settings with a code from the old phone, then turn it on again with the new one.
 
@@ -1153,9 +1172,9 @@ The Play closed test doesn't need it: testers use the account they already have 
    select private.counted_accounts() as counted, accounts_max from private.account_limits();
    ```
    The script isn't held back by the cap on accounts, and the account takes a place at once ("Opening and closing sign-ups"). To keep the places for sign-ups, first raise the cap by one with the SQL Editor step under "Item limits for each account".
-2. **Make it** on your own computer, with the hosted project's values in the shell for that one command, as in step A8, and their address in place of `someone@example.com` (a plain address only: see "Requests about an account"):
+2. **Make it** on your own computer, with the hosted project's values in the shell for that one command, as in step A8, and their address in place of `someone@example.com` (a plain address only: see "Requests about an account"). Paste the secret key when the shell waits, as in step A8:
    ```sh
-   NEXT_PUBLIC_SUPABASE_URL=https://<project>.supabase.co SUPABASE_SECRET_KEY=<secret key> pnpm owner:create 'someone@example.com'
+   read -rs K; NEXT_PUBLIC_SUPABASE_URL=https://<project>.supabase.co SUPABASE_SECRET_KEY="$K" pnpm owner:create 'someone@example.com'; unset K
    ```
    Check the project address it prints. It also prints the new account's id. Running it again for the same address changes nothing.
 3. **Tell them yourself,** from the contact address the privacy policy names: the app's address, and that they sign in with a code sent to their address, with no password. Also tell them they must be 18 or over, that using Tuckaway means agreeing to the terms of use, and give them the links to the terms and the privacy policy. Tuckaway sends them nothing until they ask for a code.
@@ -1294,7 +1313,12 @@ People write to the contact address about their account: a lost authenticator ap
 
 **What to do for each request:**
 
-- **A lost authenticator app.** Steps 1 and 2 of "If you lose your authenticator app", with the account's address. Removing it this way sends no notice email, so email 4b is the notice.
+- **A lost authenticator app.** Run `select private.remove_authenticator('someone@example.com');` with the account's address (step 1 of "If you lose your authenticator app"). Then, by its answer:
+  - `removed`: send email 4b. The function sends no notice itself, so email 4b is the notice.
+  - `no_authenticator`: the app was turned off since the check. Send email 5.
+  - `not_found`: the account was deleted since the check. Send nothing more.
+  - `ambiguous` or `not_plain`: stop, and tell the team, without the address, as in step 2.
+  - an error: nothing changed. Run it again as that step says.
 - **Deleting an account they can't sign in to.** Run `select private.delete_account('someone@example.com');` with the account's address ("Deleting an account"), then send email 4a. It can't be undone: a backup restores a whole project, never one account. If they can still sign in, point them to Settings, "Delete account", which asks for the authenticator app's code too.
 - **A new address.** Never change an account's address, on request or otherwise. After steps 1 and 2, send email 3 in a new email to the account's address, never with Reply. It needs no confirming email, because it changes nothing. While sign-ups are closed, make the account for the new address ("Making an account for someone else") only when both hold: the move was asked from the old account's own address, as above, and that account is gone, so the lookup in step 2 with the old address returns no row. Otherwise a request from the new address gets email 1, as in step 1.
 - **A stopped account.** You decide, as for any stop ("Stopping an account"). Check the request before running `restart_account`.
@@ -1586,7 +1610,7 @@ This checks neither the snapshot's proof nor the sign-in rows, and skips the mai
 A developer or QA runs this on made-up data before a change to the backup is merged, in a private local stack and with a made-up main key, never the live one. Nothing touches B2: a folder stands in for the bucket.
 
 1. A private local stack with its own `project_id` and ports, started with `pnpm db:start`, and `pnpm db:reset`.
-2. `.env.local`: `pnpm content-key:new --made-up --out .env.local` sets the local stack's main key. Add the stack's URL and publishable key, `SUPABASE_SECRET_KEY` (the stack's service role key), `AI_DESCRIBE_PROVIDER=fake`, `AI_EMBED_PROVIDER=fake` and a `CRON_SECRET`. Then `BACKUP_AGE_RECIPIENT` from `age-keygen -o <a folder outside the repository>/drill-age-key.txt`, `BACKUP_FAKE_STORE_DIR` set to an empty folder outside the repository, given as an absolute path, and `BACKUP_DATABASE_URL=postgresql://tuckaway_backup:<a made-up password>@127.0.0.1:<the stack's database port>/postgres`, after `alter role tuckaway_backup login password '<the made-up password>';` in the stack's database.
+2. `.env.local`: `pnpm content-key:new --made-up --out .env.local` sets the local stack's main key. Add the stack's URL and publishable key, `SUPABASE_SECRET_KEY` (the stack's service role key), `AI_DESCRIBE_PROVIDER=fake`, `AI_EMBED_PROVIDER=fake` and a made-up `CRON_SECRET`, never the live one. Then `BACKUP_AGE_RECIPIENT` from `age-keygen -o <a folder outside the repository>/drill-age-key.txt`, `BACKUP_FAKE_STORE_DIR` set to an empty folder outside the repository, given as an absolute path, and `BACKUP_DATABASE_URL=postgresql://tuckaway_backup:<a made-up password>@127.0.0.1:<the stack's database port>/postgres`, after `alter role tuckaway_backup login password '<the made-up password>';` in the stack's database.
 3. `pnpm dev`. Sign in with a made-up `example.com` address, save a few notes and a picture, let them be described, delete one, make a capture token, and note what the items, the picture, a word search and a search by meaning show. In a private window, sign in with a second made-up address and save a note.
 4. Back up: `curl -s -X POST -H "authorization: Bearer <the CRON_SECRET>" http://localhost:3000/api/backup/run` answers `"outcome":"ok"`. It also answers `"signInVersion":"moved:v2.200.0->v2.199.0"`: the local stack runs v2.199.0 of the sign-in service, an older release than the live one, so that is expected here.
 5. Delete another of the first account's notes, and delete the second account (Settings, "Delete account"; the code is in the local mail viewer). After a minute, back up again: the run answers `"outcome":"ok"` with `"departed":1` and `"accounts":1`, and `pnpm backup:restore --list --from-dir <the folder>` shows a second snapshot.
@@ -1679,30 +1703,32 @@ Do these after the first deployment and after any change to the settings. Use on
    curl -si -X POST https://<app>/sw.js | head -20
    ```
    On a local build, the first two get a 308 redirect to `/sign-in` with no policy, `TRACE` a bare 500, `FOO` a bare 400, and `POST` to `/sw.js` a plain-text 500 with `allow: GET, HEAD` and the policy. On Vercel, at the first deployment on 8 December 2026: `//sign-in` a 308 from Vercel's edge with no policy; `/\sign-in` a 307 from the app's proxy with the policy; `TRACE` Vercel's own 405 `NOT_ALLOWED`, plain text holding only the request id, with `strict-transport-security` and no other header from step 1; `FOO` a 405 with the fixed policy and the other headers from step 1; `POST` to `/sw.js` a 405 with the policy, an empty body and no `allow` header. A different answer is fine if it carries no page content, but write it down and tell the team, so threats 77, 78 and 180 can be updated.
-3. **No secret in what browsers download.** Run, with your own values set in the shell for this one command only:
+3. **No secret in what browsers download.** Run this on your own computer. Paste the secret key and press Enter, then the cron secret and press Enter.
    ```sh
-   SUPABASE_SECRET_KEY=<secret key> CRON_SECRET=<cron secret> pnpm check:live https://<app>
+   read -rs K; read -rs C; SUPABASE_SECRET_KEY="$K" CRON_SECRET="$C" pnpm check:live https://<app>; unset K C
    ```
    Add `CONTENT_KEY="$(pbpaste)"` with the content key copied from your password manager (macOS; clear the clipboard afterwards) to search for it too. Each secret can be given as the whole line you stored, such as `CONTENT_KEY=k1.…`, or as the value alone. While a next key is set ("Replacing the main key"), add `CONTENT_KEY_NEXT="$(pbpaste)"` the same way: the line its key file holds it in, `CONTENT_KEY=k2.…`, is read as the next key. Copy that one line, not both of the key's lines. These forms aren't searched for, and the check fails: a secret given as more than one line, as another setting's line such as `CONTENT_KEY_CHECK=…`, as a line with `export ` in front, as a shell file writes it, or in single or double quotes, alone or as its line (`CRON_SECRET="…"`), as env files often write it; and a content key that isn't in a key's form, `k<id>.` and 43 characters, such as both of its lines joined on one line by a space (USE-263). Every line should read "not found", and the last line "Nothing secret was found". It prints names only, never a value. It also fails if the sign-in page has no content security policy or no `strict-transport-security`.
+
+   **It also loads the sign-in page once in Chrome** (USE-186), and fails if Chrome refuses anything on it under its content security policy, as `pnpm test:built` does for the built app's pages. It prints one line for each thing refused: the policy's rule and the refused address's origin and path, never a query string, a cookie or the page's text. This covers the sign-in page as a signed-out visitor first loads it; the pages behind sign-in aren't loaded. It needs Google Chrome or Chromium on your computer, found the same way as for `pnpm test:built` ("Checks"): where it is usually installed on macOS and Linux, or the program `CHROME_PATH` names. Chrome runs headless with a new empty profile in a temporary folder that is deleted afterwards, so it has none of your cookies and signs in to nothing; nothing is typed on the page, and nothing is retried. It gets none of your shell's environment but `PATH`, `TMPDIR` and the locale, so none of the secrets above. No host name resolves in it but the app's and those the sign-in page's own policy names, leaving out Google's, and Chrome's own check of why a page didn't load is off, so it reaches nothing else and calls no Google service. If Chrome can't be found or started, the page doesn't load in it, or Chrome's load is redirected or answered with anything but a 200, the line under "The sign-in page in Chrome" reads `NOT RUN` with the reason, in the command's own words, never the page's, and the command fails: the policy check never passes when it didn't run. `--local` loads nothing in a browser.
 
    **This covers only what a signed-out visitor downloads**: the sign-in page and its scripts. The scripts of the pages behind sign-in are not reached. To check those, build the app on your computer with the same public settings as the deployment, then scan the build:
    ```sh
    NEXT_PUBLIC_SUPABASE_URL=https://<project ref>.supabase.co NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=<publishable key> pnpm build
-   SUPABASE_SECRET_KEY=<secret key> CRON_SECRET=<cron secret> pnpm check:live --local
+   read -rs K; read -rs C; SUPABASE_SECRET_KEY="$K" CRON_SECRET="$C" pnpm check:live --local; unset K C
    ```
-   That reads every file under `.next/static` and the pages prepared at build time, and prints the same lines.
+   For the second line, paste the secret key and press Enter, then the cron secret and press Enter. That reads every file under `.next/static` and the pages prepared at build time, and prints the same lines.
 4. **The worker route turns strangers away.** Each of these should print `401`:
    ```sh
    curl -s -o /dev/null -w '%{http_code}\n' -X POST https://<app>/api/worker/run
    curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'authorization: Bearer wrong' https://<app>/api/worker/run
-   curl -s -o /dev/null -w '%{http_code}\n' -X POST -H "authorization: Bearer $(printf '%.16s' <cron secret>)" https://<app>/api/worker/run
+   read -rs C; printf 'authorization: Bearer %.16s\n' "$C" | curl -s -o /dev/null -w '%{http_code}\n' -X POST -H @- https://<app>/api/worker/run; unset C
    ```
-   The last one sends only the first 16 characters of the real secret.
+   For the last one, paste the cron secret when the shell waits, and press Enter. It sends only the first 16 characters of it.
 5. **The function runs next to the database.** Run `curl -sI -X POST https://<app>/api/worker/run | grep -i x-vercel-id`. The header lists the regions the request went through, for example `sin1::sin1::...`; the region you chose in step B3 should be the one just before the final id. In Vercel, the deployment's page also shows the region under Functions. If it shows `iad1` and you chose another region, redeploy (step B4).
 6. **Sign in, then sign in on a second device.** Open `https://<app>` on your phone, ask for a code for your address, and sign in with it. The email should arrive within about a minute, with a 10-digit code and no link. Then, a minute after you asked, ask for a code on your computer: it should arrive within about a minute too, and sign you in there. Each email counts against the project's hourly email limit (20, as `pnpm hosted:auth` sets it). If the second code does not come although a minute had passed, run `pnpm hosted:auth <project ref>` again and check its read-back (threat 148).
 7. **Save, and see it picked up.** On the home screen, save a short note and the link `https://example.com/`. Each save should answer in under a second. Within about a minute, without doing anything else, each should change from waiting to ready (or to failed, with a real key that is refused). In Vercel, Logs, you should see a line `"event":"run_finished"` from the `/api/capture` function.
 8. **The backstop picks up what the first run left.** Save the link `https://example.invalid/`. Addresses ending in `.invalid` never exist, so the page cannot be found; the app treats that as possibly temporary, and the item waits to be tried again in about 30 seconds. The run that the save started has finished by then, so only the schedule can pick it up. Do not save anything else for the next 30 minutes, since a new save would start a run too. Within about 30 minutes, Vercel's Logs should show, from the `/api/worker/run` function, a line with `"event":"job_finished"`, `"outcome":"retry"` and `"errorCode":"dns_failed"`, and the Schedules tab should show a run of `worker-backstop` that answered 200. Later scheduled runs try it again, with waits of 2, 8 and 32 minutes in between, each rounded up to the next scheduled run. After the fifth try, about 1.5 to 2 hours after saving, it shows as saved, its page couldn't be reached, with Try again. Delete it.
-9. **Previews hold no secrets.** If you have a preview deployment, run `curl -si -X POST -H "authorization: Bearer <cron secret>" https://<preview address>/api/worker/run | head -20`. Either answer is a pass, but note which one you got:
+9. **Previews hold no secrets.** If you have a preview deployment, run `read -rs C; printf 'authorization: Bearer %s\n' "$C" | curl -si -X POST -H @- https://<preview address>/api/worker/run | head -20; unset C`. Paste the cron secret when the shell waits, and press Enter. Either answer is a pass, but note which one you got:
    - **Vercel's own 401**, from Deployment Protection: the body is an HTML page asking you to sign in to Vercel, and there is no `content-security-policy` header. The request never reached the app.
    - **The app's own 401**: an empty body (`content-length: 0`), `cache-control: no-store`, and the app's `content-security-policy`. The preview has no `CRON_SECRET`, so it refuses even the real one.
 
@@ -1998,7 +2024,7 @@ Do these after the first deployment and after any change to the settings. Use on
       -c "select count(*) from auth.users;"
     ```
     The first prints a number; the second fails with `permission denied for schema auth`. If the login fails with a certificate error, stop and report it on USE-47: don't turn the check off.
-41. **The first backup** (decisions 151 and 153). After the deployment with the settings, wait for the next scheduled time (01:20, 07:20, 13:20 or 19:20 UTC), or run one: `curl -s -X POST -H "authorization: Bearer <cron secret>" https://<app>/api/backup/run`, which can take up to 5 minutes. It answers `"outcome":"ok"`, `"triggers":"ok"`, `"signInVersion":"ok"` and `"snapshot":true`, and Vercel's Logs show the same in a `backup_run` line; a second call at once answers `already_done`. `"signInVersion"` with `moved:` and a newer version means the live sign-in service has moved past the release the team last read: report it as "The sign-in service's version", under "What a run reports", says. The Schedules tab shows `backup`, and Healthchecks shows a ping on the `backup` check. In the B2 web console, Browse Files shows `runs/` with one snapshot and `o/` with the objects; open one file under `o/`: its details show Object Lock `governance` until about 30 days from now. That proves the bucket's default lock applies to the run's uploads, which send no lock of their own. On the day this passes, and not before, the site changes to the version that says backups are running (see the start of "Backups (USE-47)"). If the first backup fails, the site waits.
+41. **The first backup** (decisions 151 and 153). After the deployment with the settings, wait for the next scheduled time (01:20, 07:20, 13:20 or 19:20 UTC), or run one: `read -rs C; printf 'authorization: Bearer %s\n' "$C" | curl -s -X POST -H @- https://<app>/api/backup/run; unset C`, which can take up to 5 minutes. Paste the cron secret when the shell waits, and press Enter. It answers `"outcome":"ok"`, `"triggers":"ok"`, `"signInVersion":"ok"` and `"snapshot":true`, and Vercel's Logs show the same in a `backup_run` line; a second call at once answers `already_done`. `"signInVersion"` with `moved:` and a newer version means the live sign-in service has moved past the release the team last read: report it as "The sign-in service's version", under "What a run reports", says. The Schedules tab shows `backup`, and Healthchecks shows a ping on the `backup` check. In the B2 web console, Browse Files shows `runs/` with one snapshot and `o/` with the objects; open one file under `o/`: its details show Object Lock `governance` until about 30 days from now. That proves the bucket's default lock applies to the run's uploads, which send no lock of their own. On the day this passes, and not before, the site changes to the version that says backups are running (see the start of "Backups (USE-47)"). If the first backup fails, the site waits.
 42. **The restore drill, with the real backup** (decision 71, threats 142 and 286). Within a week of the first backup, and then every 3 months, on your computer, in a local stack of its own (USE-233). Two or more days before, save a note in your own account, and delete it the day before.
     1. Run it only when no coding agent is working on the computer and `docker ps` shows no other local stack: stop each one from its own checkout with `pnpm db:stop`, which keeps its data. Every checkout's `supabase/config.toml` names the same stack, `project_id` `tuckaway` with the API on 54321 and the database on 54322, and on this computer that is the stack the coding agents share. From a checkout that still names it, starting a stack would join that one, emptying it would wipe it, the restore would put every account where the agents' tests reach it, and stopping it without its data would delete it. Even in a stack of its own, every account is open to whatever runs on the computer until step 10 deletes it.
     2. Make a fresh checkout of the deployed commit. Don't copy `.env.local`, any other `.env` file or a `bunfig.toml` into it. `pnpm backup:drill` refuses each, and names it, because the CLI loads every variable in an `.env` file and runs a `bunfig.toml`'s `preload`, whatever the drill passes it. In the shell you run the drill from, unset `DOCKER_HOST`, `DOCKER_CONTEXT` and `DOCKER_CONFIG` if they're set. Then run `docker context ls`. The line marked `*` is the context the drill will use, and its address must start with `unix://`: a socket on this computer. The drill checks the same, whatever the context is called. The drill runs the CLI and Docker with only `PATH` and `HOME` from your shell, with the CLI's usage reports off (`DO_NOT_TRACK=1`), and with `DOCKER_HOST` set to the socket it checked. `scripts/backup-drill.mjs` gives the reasons.
@@ -2120,7 +2146,7 @@ Do these after the first deployment and after any change to the settings. Use on
 
 ## Upgrade notes
 
-Newest first.
+Newest first. Dates in these notes are UTC.
 
 **Catching up an older copy.** If your copy is several versions behind, apply the notes oldest first, from the bottom of this section up. A push from `main` lists every migration your project lacks at once, and deploying `main` brings the newest version, which needs all of them. So read each note before you push, and do what it asks before its push. Then push, then deploy `main` straight after, whatever order a note gives for its own version: a note's order is for a copy one version behind. Then run each note's checks.
 
@@ -2129,12 +2155,12 @@ Newest first.
 The migration is `20261223150000_stop_in_deletion_order.sql`. It replaces two functions: `private.stop_account`, which now takes its locks in an account deletion's order from the deletion's first step, and `private.refresh_takes_account_first`, the function of the sign-in service's trigger on `auth.refresh_tokens`. Each keeps its argument, answers, rights and grants, and the trigger itself is unchanged. It adds no table, column or policy, and changes no function the app calls, so both orders work, as USE-110's note says. **Merge first, then push from `main`.** Until the push, a stop works as before.
 
 1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
-2. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. If the backup's check sent its `signInVersion` emails within the last day, as "The sign-in service's version" describes, don't push: tell the team, which reads the new release first. Otherwise run the first line, then the second:
+2. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. If the USE-242 note below isn't done yet, run its step 2 check first. If the backup's check sent its `signInVersion` emails within the last day, as "The sign-in service's version" describes, don't push: tell the team, which reads the new release first. Otherwise run the first line, then the second:
    ```sh
    git fetch origin && git switch main && git pull --ff-only && pnpm install
    pnpm exec supabase db push --remote
    ```
-   It asks for the database password and lists the migrations to apply: `20261223150000_stop_in_deletion_order.sql`, with the USE-301 note's `20261223130000_plain_address.sql` before it if that note below isn't done yet. Both can go in this one push. Then answer yes, and if that one was in the list, do step 3 of that note too.
+   It asks for the database password and lists the migrations to apply: `20261223150000_stop_in_deletion_order.sql`, with the USE-222 note's `20261223140000_remove_authenticator.sql` before it if that note below isn't done yet, the USE-301 note's `20261223130000_plain_address.sql` before both if that note isn't done yet either, and the USE-242 note's `20261223120000_flow_state_account_exists.sql` before all three if that note isn't done yet either. They can all go in this one push. Then answer yes, and for each of those that was in the list, do its note's steps after the push too: step 3 of USE-222's, step 3 of USE-301's, and steps 4 and 5 of USE-242's.
    - If it lists any other migration, answer no. If that one belongs to another change that has merged and whose note you haven't done yet, do that note first, then start this one again; otherwise tell the team.
    - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
    - If it stops with anything else, tell the team.
@@ -2147,6 +2173,44 @@ The migration is `20261223150000_stop_in_deletion_order.sql`. It replaces two fu
 - **What changes now.** Nothing anyone sees, except that a stop completes on its first run.
 - **Rolling the app back** in Vercel after the push: keep the migration. The older app calls nothing it changed.
 
+### USE-222: you remove a lost authenticator app by typing the account's address
+
+The migration is `20261223140000_remove_authenticator.sql`. It adds one function, `private.remove_authenticator`, which step 1 of "If you lose your authenticator app" runs with the account's address: it removes the account's authenticator app and ends every session the account has, for exactly one account, and answers why when it changes nothing. It runs with the caller's rights and has no grant, so only the database owner can run it. It adds no table, column, trigger or policy, and the app doesn't call it, so both orders work, as USE-110's note says. **Merge first, then push from `main`.** Until the push, the project has no `private.remove_authenticator`, so use the two statements under step 1 of "If you lose your authenticator app".
+
+1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
+2. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. If the USE-242 note below isn't done yet, run its step 2 check first. Run the first line, then the second:
+   ```sh
+   git fetch origin && git switch main && git pull --ff-only && pnpm install
+   pnpm exec supabase db push --remote
+   ```
+   It asks for the database password and lists the migrations to apply: `20261223140000_remove_authenticator.sql`, with the USE-301 note's `20261223130000_plain_address.sql` before it if that note below isn't done yet, and the USE-242 note's `20261223120000_flow_state_account_exists.sql` before both if that note isn't done yet either. They can all go in this one push. Then answer yes, and for each of those that was in the list, do its note's steps after the push too: step 3 of USE-301's, and steps 4 and 5 of USE-242's. If the USE-262 note above isn't done yet, its `20261223150000_stop_in_deletion_order.sql` is listed after this one: answer no, and do that note from its step 2 instead. Its push takes this one too.
+   - If it lists any other migration, answer no. If that one belongs to another change that has merged and whose note you haven't done yet, do that note first, then start this one again; otherwise tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
+   - If it stops with anything else, tell the team.
+3. **Check it took,** in the SQL Editor. This changes nothing:
+   ```sql
+   with recursive reach(rel) as (
+     select rel from (values ('auth.mfa_factors'::regclass::oid), ('auth.sessions'::regclass::oid)) v(rel)
+     union
+     select c.conrelid from pg_constraint c join reach r on c.confrelid = r.rel where c.contype = 'f' and c.confdeltype = 'c'
+   )
+   select private.remove_authenticator('nobody@example.invalid') as answer,
+     (select bool_and(has_any_column_privilege(t, 'update')) from unnest(array['auth.users', 'auth.mfa_factors', 'auth.mfa_challenges', 'auth.sessions', 'auth.refresh_tokens', 'auth.mfa_amr_claims']) t)
+       and has_table_privilege('auth.mfa_factors', 'delete') and has_table_privilege('auth.sessions', 'delete') as can_remove,
+     (select bool_or(has_function_privilege(r, 'private.remove_authenticator(text)', 'execute')) from unnest(array['anon', 'authenticated', 'service_role', 'supabase_auth_admin']) r) as api_can_run,
+     (select string_agg(format('%s.%s -> %s (%s)', s.relname, a.attname, d.relname, case c.confdeltype when 'c' then 'cascade' when 'n' then 'set null' when 'd' then 'set default' when 'r' then 'restrict' else 'no action' end), ', ' order by s.relname, a.attname)
+        from pg_constraint c join pg_class s on s.oid = c.conrelid join pg_class d on d.oid = c.confrelid join pg_attribute a on a.attrelid = c.conrelid and a.attnum = c.conkey[1]
+       where c.contype = 'f' and c.confrelid in (select rel from reach)) as tables_it_reaches;
+   ```
+   gives `not_found`, `true` and `false`, and for `tables_it_reaches` exactly:
+
+   `mfa_amr_claims.session_id -> sessions (cascade), mfa_challenges.factor_id -> mfa_factors (cascade), mfa_recovery_code_sets.mfa_factor_id -> mfa_factors (cascade), mfa_recovery_codes.mfa_recovery_code_set_id -> mfa_recovery_code_sets (cascade), refresh_tokens.session_id -> sessions (cascade)`
+
+   `can_remove` says the SQL Editor may remove an authenticator app on the live project, before anyone is locked out and needs it. `tables_it_reaches` lists every table the function's deletes reach, all of which it takes first. If any of the four differs, tell the team, and keep using the two statements under step 1 of "If you lose your authenticator app" until the team says. Otherwise tell the team it is applied.
+
+- **What changes now.** Nothing anyone sees. A lost authenticator app is removed by the account's address, with the function in step 1 of "If you lose your authenticator app", not by copying its id into two statements. It never waits for a lock: while the account is being deleted, or is signing in or changing its app at that moment, it stops at once, changes nothing and says to run it again.
+- **Rolling it back:** `drop function private.remove_authenticator(text);` in the SQL Editor, then use the two statements under step 1 again. Rolling the app back in Vercel needs nothing: the app calls nothing it adds.
+
 ### USE-301: deleting, stopping or restarting an account refuses an address that isn't plain
 
 The migration is `20261223130000_plain_address.sql`. It adds one function, `private.plain_address`, the one check of an address by the rule in "Requests about an account", and has `private.delete_account`, `private.stop_account` and `private.restart_account` call it before they look up any account. Each of the three keeps its argument, answer, caller's rights and grants: for an address that isn't plain, `delete_account` answers `not_plain`, and the other two fail with `That address is not plain.`, and nothing changes. It adds no table, column or policy, and changes no function the app calls, so both orders work, as USE-110's note says. **Merge first, then push from `main`.** Until the push, the three functions work as before, and the project has no `private.plain_address`, so use the second lookup in step 2 of "Requests about an account" and in step 1 of "If you lose your authenticator app".
@@ -2157,7 +2221,7 @@ The migration is `20261223130000_plain_address.sql`. It adds one function, `priv
    git fetch origin && git switch main && git pull --ff-only && pnpm install
    pnpm exec supabase db push --remote
    ```
-   It asks for the database password and lists the migrations to apply: `20261223130000_plain_address.sql`, with the USE-242 note's `20261223120000_flow_state_account_exists.sql` before it if that note below isn't done yet. Both can go in this one push. Then answer yes, and if that one was in the list, do steps 4 and 5 of that note too. If the USE-262 note above isn't done yet, its `20261223150000_stop_in_deletion_order.sql` is listed after this one: answer no, and do that note from its step 2 instead. Its push takes this one too.
+   It asks for the database password and lists the migrations to apply: `20261223130000_plain_address.sql`, with the USE-242 note's `20261223120000_flow_state_account_exists.sql` before it if that note below isn't done yet. Both can go in this one push. Then answer yes, and if that one was in the list, do steps 4 and 5 of that note too. If the USE-222 note above isn't done yet, its `20261223140000_remove_authenticator.sql` is listed after this one: answer no, and do that note from its step 2 instead. Its push takes this one too.
    - If it lists any other migration, answer no. If that one belongs to another change that has merged and whose note you haven't done yet, do that note first, then start this one again; otherwise tell the team.
    - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
    - If it stops with anything else, tell the team.
@@ -2296,7 +2360,7 @@ The migration is `20261223080000_removal_takes_account_first.sql`. It adds one t
    ```
    gives `1`. Tell the team it is applied.
 
-- **What changes now.** Nothing anyone sees. Turning off the authenticator app at the moment its account is deleted fails at once, or waits a moment. Deleting an account no longer meets the removal of its authenticator app in a deadlock, whoever deletes or removes, the Supabase dashboard and the SQL Editor included. If step 2 of "If you lose your authenticator app" fails with a lock error, the account is being deleted at that moment: that section says what to do.
+- **What changes now.** Nothing anyone sees. Turning off the authenticator app at the moment its account is deleted fails at once, or waits a moment. Deleting an account no longer meets the removal of its authenticator app in a deadlock, whoever deletes or removes, the Supabase dashboard and the SQL Editor included. If step 1 of "If you lose your authenticator app", or the statements by id under it, fail with a lock error, the account is being deleted at that moment: that section says what to do.
 - **Rolling the app back** in Vercel after the push: keep the migration. The older app calls nothing it changed.
 
 ### USE-265: a stopped account is refused at every request and every capture
@@ -2784,7 +2848,7 @@ From then on, move `TERMS_VERSION` whenever either page's "Last changed" date ch
 
 ### USE-166: one account can't use up everyone's free data transfer in a billing month
 
-**The owner applied `20261217110000_data_budget.sql` to the hosted project on 18 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. It goes after USE-133's `20261217100000_image_reads_through_the_app.sql`, and the new app needs it: **push it before you deploy this version.**
+**The owner applied `20261217110000_data_budget.sql` to the hosted project by 18 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. It goes after USE-133's `20261217100000_image_reads_through_the_app.sql`, and the new app needs it: **push it before you deploy this version.**
 
 **Why the app before it keeps working on the new database.** The migration adds columns to two `private` tables the app never reads, adds new functions, and changes four the app before it calls, each with the same name, arguments, answer and grant:
 
@@ -3055,7 +3119,7 @@ Pictures saved before this show "This item can't be shown" on their page, are le
 
 ### USE-137, part 2: links and notes are stored encrypted, whichever way they are saved
 
-**The owner applied `20261212090000_sealed_notes_and_links.sql` to the hosted project on 12 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. Apply it before you deploy this version. There is nothing to delete first, and no Vercel setting to change.
+**The owner applied `20261212090000_sealed_notes_and_links.sql` to the hosted project on 11 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. Apply it before you deploy this version. There is nothing to delete first, and no Vercel setting to change.
 
 1. **Apply it** from `main`, from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
    ```sh
@@ -3072,7 +3136,7 @@ From here on, fix forward: an older version of the app can't describe the items 
 
 ### USE-137, part 1: descriptions, final links and corrections are stored encrypted, and search uses fingerprints
 
-**The owner applied `20261211110000_search_fingerprints.sql` (USE-138) and `20261211120000_sealed_descriptions.sql` to the hosted project on 12 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. Apply both before you deploy this version. The first turns on `intarray`, which comes with Postgres and needs no setting. **From this version on, losing both copies of the main key loses saved content for good.**
+**The owner applied `20261211110000_search_fingerprints.sql` (USE-138) and `20261211120000_sealed_descriptions.sql` to the hosted project on 11 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. Apply both before you deploy this version. The first turns on `intarray`, which comes with Postgres and needs no setting. **From this version on, losing both copies of the main key loses saved content for good.**
 
 1. **Check both offline copies of the main key** with `pnpm content-key:check` ("The content key"). Each must print `match`.
 2. **Delete every saved item in the app, then save nothing until step 5.** In SQL Editor, this should show `0`:

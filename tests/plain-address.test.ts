@@ -96,14 +96,17 @@ describe('the command in "Making an account for someone else"', () => {
       .flatMap(({ code }) => code.split("\n"))
       .filter((line) => line.includes("pnpm owner:create"));
     expect(commands).toHaveLength(1);
-    expect(commands[0]).toMatch(/ pnpm owner:create '[a-z0-9._+-]+@example\.com'$/);
+    // USE-302: the secret key's variable is unset straight after the address.
+    expect(commands[0]).toMatch(/ pnpm owner:create '[a-z0-9._+-]+@example\.com'; unset K$/);
   });
 });
 
 // The lookups an address goes into. Step 2 of the check and step 1 of "If you
 // lose your authenticator app" use USE-301's check, so an address that isn't
 // plain finds no row, and each keeps today's lookup only until that upgrade is
-// done (USE-299, B; USE-301, line 5's note).
+// done (USE-299, B; USE-301, line 5's note). Since USE-222, step 1's lookups
+// are in its statements by id, under the function that takes the address,
+// until USE-222's upgrade is done too.
 describe("the README's lookups of an account by its address", () => {
   const check = blocks(section("### Requests about an account")).map(({ code }) => code.trim());
   const where = (code: string) => code.match(/\bwhere (.+);$/)?.[1];
@@ -117,10 +120,10 @@ describe("the README's lookups of an account by its address", () => {
     );
   });
 
-  it("find the account in step 1 of \"If you lose your authenticator app\" with the same two lookups as the check's step 2, in the same order", () => {
-    const step1 = blocks(section("### If you lose your authenticator app"))
-      .slice(0, 2)
-      .map(({ code }) => code.trim());
+  it("find the account in step 1 of \"If you lose your authenticator app\", under the function, with the same two lookups as the check's step 2, in the same order", () => {
+    const lost = blocks(section("### If you lose your authenticator app")).map(({ code }) => code.trim());
+    expect(lost[0]).toBe("select private.remove_authenticator('you@example.com');");
+    const step1 = lost.filter((code) => code.startsWith("select id from auth.users"));
     expect(step1).toEqual([
       "select id from auth.users where lower(email) = private.plain_address('you@example.com');",
       "select id from auth.users where lower(email) = lower('you@example.com');",

@@ -10,6 +10,7 @@ import { createWorkerLogger } from "@/lib/worker/log";
 import { runOrphanLane } from "@/lib/worker/orphans";
 import { createQueue } from "@/lib/worker/queue";
 
+import { TABLES_IT_REACHES } from "../remove-authenticator";
 import { linkGoogle, returnSteps, serviceRole, startGoogle, swapFindsAccount, WORKSPACE, type GoogleAccount } from "./google-return";
 import { admin, anon, blockedBy, createAccount, createUserWithData, deleteAccount, parkQueuedJobs, signInWithCode, waiterOf, type TestUser } from "./helpers";
 import { completeArgs, completeIn, SEALED_SHAPE, tokenSaveArgs } from "./queue-helpers";
@@ -3266,5 +3267,333 @@ describe("a deletion takes the account's identities before the account, as a Goo
     const between = body.slice(lock + IDENTITIES_LOCK.length, body.indexOf(DELETE_RETURNING));
     expect(between.split("\n").filter((line) => line.trim() !== "" && !line.trim().startsWith("--"))).toEqual([]);
     expect({ definer: row.definer, config: row.config }).toEqual({ definer: true, config: ['search_path=""'] });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Threat 92, USE-222 (decision 231): the owner's private.remove_authenticator
+// takes the account's auth.users row with a key share, then every row it
+// removes or its cascade reaches, each `nowait`, and deletes only the factors
+// and sessions it locked. So it never waits for a lock: while a deletion or
+// the sign-in service holds one of those rows it fails at once with 55P03 and
+// changes nothing (N1, N3, N4), and what comes after it waits for it, holding
+// nothing it needs (N2, N5). Each account has its app on through the real
+// sign-in service, a setup started and never finished, its complete session
+// and a session that has given only the email code. Every call has no lock
+// timeout, so one that waited would run into its 15 s statement timeout
+// instead of failing at once. The control runs the 22 December plan's
+// statements, whose factors' lock waits, against the code at sign-in.
+// ---------------------------------------------------------------------------
+
+/** An account as USE-222's cases have it: AppAccount's app confirmed, a second setup never finished, and an email-code-only session. */
+type RemovalAccount = AppAccount & { unfinishedId: string; emailOnly: SupabaseClient; emailOnlySession: string };
+
+/** private.remove_authenticator by the account's address, as the first statement of a transaction that would wait for a lock until its statement timeout. */
+const removalStep =
+  (email: string): Step =>
+  async (tx) => {
+    await tx`set local lock_timeout = 0`;
+    await tx`set local statement_timeout = '15s'`;
+    const [row] = await tx`select private.remove_authenticator(${email}) as answer`;
+    return row.answer as string;
+  };
+
+/** The removal on `conn`, in a transaction of its own, as the owner runs it in the SQL Editor: its answer, or its error's code and message, and how long it took. */
+async function removeByAddress(conn: postgres.Sql, email: string): Promise<{ answer: string; ms: number }> {
+  const started = Date.now();
+  const answer = await conn
+    .begin((tx) => removalStep(email)(tx))
+    .catch((error: { code?: string; message?: string }) => `error:${error.code ?? "unknown"}:${error.message}`);
+  return { answer, ms: Date.now() - started };
+}
+
+/**
+ * The 22 December plan's statements, as postgres: the account's row with a
+ * key share, its factors `for update`, waiting, then the two deletes by
+ * `user_id`. The control's removal.
+ */
+const plannedRemoval =
+  (id: string): Step =>
+  async (tx) => {
+    await tx`select 1 from auth.users where id = ${id} for key share nowait`;
+    await tx`select 1 from auth.mfa_factors where user_id = ${id} order by id for update`;
+    await tx`delete from auth.mfa_factors where user_id = ${id}`;
+    await tx`delete from auth.sessions where user_id = ${id}`;
+    return "removed";
+  };
+
+/** The account's apps and sessions, counted on `third`, which no case holds. */
+async function appsAndSessions(id: string) {
+  const [row] = await third`
+    select (select count(*)::int from auth.mfa_factors where user_id = ${id}) as factors,
+           (select count(*)::int from auth.mfa_factors where user_id = ${id} and status = 'verified') as verified,
+           (select count(*)::int from auth.sessions where user_id = ${id}) as sessions,
+           (select count(*)::int from auth.sessions where user_id = ${id} and aal = 'aal2') as complete`;
+  return { ...row };
+}
+
+const NONE_LEFT = { factors: 0, verified: 0, sessions: 0, complete: 0 };
+
+describe("the owner's removal by address takes every row first, without waiting (USE-222, threat 92)", () => {
+  const made: string[] = [];
+
+  afterAll(async () => {
+    // Every case leaves its account, but for those that delete it.
+    const left = await sql`select id from auth.users where id = any(${made}::uuid[])`;
+    for (const row of left) await deleteAccount(row.id as string);
+  });
+
+  /** An account with its app on through the real sign-in service, a second setup started from its complete session and never finished, and an email-code-only session. */
+  async function removalAccount(): Promise<RemovalAccount> {
+    const a = await enrolledApp(made);
+    const set = await verifyAnswer(a);
+    if (set !== "verified") throw new Error(`set up: ${set}`);
+    const unfinished = await a.client.auth.mfa.enroll({ factorType: "totp", friendlyName: "Unfinished app", issuer: "Tuckaway" });
+    if (unfinished.error) throw new Error(`enroll: ${unfinished.error.code}`);
+    const emailOnly = await signInWithCode(a.email);
+    const r = { ...a, unfinishedId: unfinished.data.id, emailOnly, emailOnlySession: (await claimsOf(emailOnly)).session_id };
+    expect(await appsAndSessions(r.id)).toEqual({ factors: 2, verified: 1, sessions: 2, complete: 1 });
+    return r;
+  }
+
+  /** The code at sign-in: a challenge for the confirmed app from the email-code-only session, as USE-228's A5 has it. */
+  async function codeAtSignIn(r: RemovalAccount): Promise<AppAccount> {
+    const challenged = await r.emailOnly.auth.mfa.challenge({ factorId: r.factorId });
+    if (challenged.error) throw new Error(`challenge: ${challenged.error.code}`);
+    return { ...r, client: r.emailOnly, sessionId: r.emailOnlySession, challengeId: challenged.data.id };
+  }
+
+  it("N1. during the account's deletion, held past auth.users: it fails at once with 55P03 on the account's row, and changes nothing; once the deletion ends, it answers not_found", async () => {
+    const r = await removalAccount();
+    const before = await appsAndSessions(r.id);
+    const h = await holdPastCascade(r.id);
+    try {
+      const deleting = await startDeletion(r.id);
+      await blockedBy(third, deleting.pid, h.pid, deleting.answer, { what: "the deletion" });
+      const removing = await removeByAddress(other, r.email);
+      expect(removing.answer).toBe('error:55P03:could not obtain lock on row in relation "users"');
+      expect(removing.ms).toBeLessThan(3_000);
+      expect(await appsAndSessions(r.id)).toEqual(before);
+      expect(await h.finish()).toBe("released");
+      expect(await deleting.answer).toBe("deleted");
+    } finally {
+      await h.finish();
+    }
+    expect((await removeByAddress(other, r.email)).answer).toBe("not_found");
+    expect(await leftOf(r.id)).toEqual({});
+  }, 60_000);
+
+  it("N2. the removal first, held open: a deletion waits for it, and after the commit ends `deleted`, with nothing of the account left", async () => {
+    const r = await removalAccount();
+    const t = await holdSteps(other, removalStep(r.email), async () => "committed");
+    try {
+      expect(t.first).toBe("removed");
+      const deleting = await startDeletion(r.id);
+      await blockedBy(third, deleting.pid, t.pid, deleting.answer, { what: "the deletion" });
+      expect(await t.finish()).toBe("committed");
+      expect(await deleting.answer).toBe("deleted");
+    } finally {
+      await t.finish();
+    }
+    expect(await leftOf(r.id)).toEqual({});
+  }, 60_000);
+
+  it("N3. the code at sign-in (T), held after its challenge: the removal fails at once with 55P03 on the challenge, and changes nothing; after T commits, it answers removed and no session is left, T's complete one included", async () => {
+    const r = await removalAccount();
+    const s = await codeAtSignIn(r);
+    const before = await appsAndSessions(r.id);
+    const t = await holdSteps(fourth, confirmChallenge(s), confirmRest(s, false));
+    try {
+      expect(t.first).toBe("challenge");
+      const removing = await removeByAddress(other, r.email);
+      expect(removing.answer).toBe('error:55P03:could not obtain lock on row in relation "mfa_challenges"');
+      expect(removing.ms).toBeLessThan(3_000);
+      expect(await appsAndSessions(r.id)).toEqual(before);
+      expect(await t.finish()).toBe("confirmed");
+    } finally {
+      await t.finish();
+    }
+    // T made its session complete, and removed the unfinished setup.
+    expect(await appsAndSessions(r.id)).toEqual({ factors: 1, verified: 1, sessions: 2, complete: 2 });
+    expect((await removeByAddress(other, r.email)).answer).toBe("removed");
+    expect(await appsAndSessions(r.id)).toEqual(NONE_LEFT);
+  }, 60_000);
+
+  it("N3 with the 22 December plan's statements: the removal holds the factors and waits for T's challenge, T waits for the unfinished setup, and Postgres aborts one side", async () => {
+    const r = await removalAccount();
+    const s = await codeAtSignIn(r);
+    const t = await holdSteps(fourth, confirmChallenge(s), confirmRest(s, false));
+    try {
+      const removing = await startOn(other, plannedRemoval(r.id));
+      // At the challenge, which its factor's delete cascades to, with every factor of the account locked.
+      await blockedBy(third, removing.pid, t.pid, removing.answer, { what: "the removal" });
+      const [confirmed, removed] = await Promise.all([t.finish(), removing.answer]);
+      if (confirmed === "error:40P01") expect(removed).toBe("removed");
+      else expect([confirmed, removed]).toEqual(["confirmed", "error:40P01"]);
+    } finally {
+      await t.finish();
+    }
+  }, 60_000);
+
+  it.each([
+    ["mfa_factors", "the confirmed app", (tx: postgres.TransactionSql, r: RemovalAccount) => tx`select 1 from auth.mfa_factors where id = ${r.factorId} for update`],
+    ["sessions", "the complete session, as a renewal holds it", (tx: postgres.TransactionSql, r: RemovalAccount) => tx`select 1 from auth.sessions where id = ${r.sessionId} for update`],
+    [
+      "refresh_tokens",
+      "a refresh token of the complete session",
+      (tx: postgres.TransactionSql, r: RemovalAccount) => tx`select 1 from auth.refresh_tokens where session_id = ${r.sessionId} order by id limit 1 for update`,
+    ],
+    [
+      "mfa_amr_claims",
+      "the complete session's app-code claim",
+      (tx: postgres.TransactionSql, r: RemovalAccount) => tx`select 1 from auth.mfa_amr_claims where session_id = ${r.sessionId} and authentication_method = 'totp' for update`,
+    ],
+  ] as const)("N4. a row of %s (%s), held for update: the removal fails at once with 55P03 naming that table, and changes nothing; after the release, it answers removed", async (table, _what, hold) => {
+    const r = await removalAccount();
+    const before = await appsAndSessions(r.id);
+    const h = await holdLock(async (tx) => expect(await hold(tx, r)).toHaveLength(1));
+    try {
+      const removing = await removeByAddress(other, r.email);
+      expect(removing.answer).toBe(`error:55P03:could not obtain lock on row in relation "${table}"`);
+      expect(removing.ms).toBeLessThan(3_000);
+      expect(await appsAndSessions(r.id)).toEqual(before);
+      expect(await h.finish()).toBe("released");
+    } finally {
+      await h.finish();
+    }
+    expect((await removeByAddress(other, r.email)).answer).toBe("removed");
+    expect(await appsAndSessions(r.id)).toEqual(NONE_LEFT);
+  }, 60_000);
+
+  it("N5. the removal first, held open, then the code at sign-in through the real sign-in service: the service waits for it, and after the commit the code isn't accepted and no session is complete", async () => {
+    const r = await removalAccount();
+    const s = await codeAtSignIn(r);
+    const t = await holdSteps(other, removalStep(r.email), async () => "committed");
+    try {
+      expect(t.first).toBe("removed");
+      const verifying = verifyAnswer(s);
+      await waiterOf(third, t.pid, verifying, "supabase_auth_admin");
+      // Inside the service's 10 s request limit.
+      expect(await within(5_000, t.finish())).toBe("committed");
+      expect(await verifying).not.toBe("verified");
+    } finally {
+      await t.finish();
+    }
+    expect(await appsAndSessions(r.id)).toEqual(NONE_LEFT);
+    // An email code alone then reaches the account.
+    const back = await signInWithCode(r.email);
+    expect((await back.rpc("session_state")).data).toBe("live");
+  }, 60_000);
+
+  it("X1. other accounts don't wait for it: while it is held open on one account, another's code at sign-in, another's removal and a token renewal through the real sign-in service each succeed at once", async () => {
+    const x = await removalAccount();
+    const y = await removalAccount();
+    const ySignIn = await codeAtSignIn(y);
+    // W: one session, which confirmed its app just now, so the code rule lets it remove the app, as in USE-236's X1.
+    const w = await enrolledApp(made);
+    expect(await verifyAnswer(w)).toBe("verified");
+    const t = await holdSteps(other, removalStep(x.email), async () => "committed");
+    try {
+      expect(t.first).toBe("removed");
+      expect(await within(3_000, verifyAnswer(ySignIn))).toBe("verified");
+      expect(await within(3_000, unenrollAnswer(w))).toBe("removed");
+      expect(await within(3_000, answered(y.client.auth.refreshSession()))).toBe("session");
+      expect(await t.finish()).toBe("committed");
+    } finally {
+      await t.finish();
+    }
+    expect(await appsAndSessions(x.id)).toEqual(NONE_LEFT);
+    expect(await appsAndSessions(y.id)).toMatchObject({ verified: 1, sessions: 2, complete: 2 });
+    expect(await appsAndSessions(w.id)).toMatchObject({ factors: 0, sessions: 1 });
+  }, 60_000);
+
+  it("R1. the removal and the code at sign-in through the real sign-in service on the same account, at the same moment, 10 times: no deadlock, and each round ends with no app and none of the account's sessions", async () => {
+    const before = await settledDeadlocks();
+    const seen: Record<string, number> = {};
+    for (let round = 0; round < 10; round += 1) {
+      const r = await removalAccount();
+      const s = await codeAtSignIn(r);
+      const [verified, first] = await Promise.all([verifyAnswer(s), removeByAddress(other, r.email)]);
+      tally(seen, `code ${verified}, removal ${first.answer.startsWith("error:55P03:") ? "error:55P03" : first.answer}`);
+      // A removal that met the code's rows failed at once and changed nothing: the owner runs it again, as the README says.
+      let removal = first.answer;
+      for (let again = 0; again < 5 && removal.startsWith("error:55P03:"); again += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        removal = (await removeByAddress(other, r.email)).answer;
+      }
+      expect(removal).toBe("removed");
+      const [left] = await third`
+        select (select count(*)::int from auth.mfa_factors where user_id = ${r.id}) as factors,
+               (select count(*)::int from auth.sessions where id = any(${[r.sessionId, r.emailOnlySession]}::uuid[])) as sessions`;
+      expect({ ...left }).toEqual({ factors: 0, sessions: 0 });
+    }
+    // Every removal answered at once: removed, or 55P03 and then removed.
+    expect(Object.keys(seen).filter((key) => !/, removal (removed|error:55P03)$/.test(key))).toEqual([]);
+    expect(await settledDeadlocks()).toBe(before);
+  }, 180_000);
+
+  it("P1. takes the account's row with a key share first, then each later row `for update nowait`, all before its first delete, and deletes only the rows it locked", async () => {
+    const [row] = await sql`select regexp_replace(prosrc, '--[^\n]*', '', 'g') as body from pg_proc where oid = 'private.remove_authenticator(text)'::regprocedure`;
+    const body = (row.body as string).replace(/\s+/g, " ");
+    expect(body.match(/\bfor\s+(key\s+share|share|no\s+key\s+update|update)\b(\s+nowait)?/g)).toEqual([
+      "for key share nowait",
+      "for update nowait",
+      "for update nowait",
+      "for update nowait",
+      "for update nowait",
+      "for update nowait",
+    ]);
+    // The key share, then the check for an account deleted between the lookup and the lock, which no test can place.
+    expect(body.split("perform 1 from auth.users u where u.id = v_user for key share nowait; if not found then return 'not_found'; end if;")).toHaveLength(2);
+    const order = [
+      "from auth.users u where u.id = v_user for key share nowait",
+      "from auth.mfa_factors f where f.user_id = v_user order by f.id for update nowait",
+      "from auth.mfa_challenges c where c.factor_id = any (v_factors) order by c.id for update nowait",
+      "from auth.sessions s where s.user_id = v_user order by s.id for update nowait",
+      "from auth.refresh_tokens r where r.session_id = any (v_sessions) order by r.id for update nowait",
+      "from auth.mfa_amr_claims a where a.session_id = any (v_sessions) order by a.id for update nowait",
+    ].map((text) => body.indexOf(text));
+    expect(order.filter((at) => at < 0)).toEqual([]);
+    expect([...order].sort((p, q) => p - q)).toEqual(order);
+    expect(body.match(/\bdelete from [^;]+;/g)).toEqual(["delete from auth.mfa_factors f where f.id = any (v_factors);", "delete from auth.sessions s where s.id = any (v_sessions);"]);
+    expect(body.lastIndexOf(" nowait")).toBeLessThan(body.indexOf("delete from"));
+  });
+
+  it("P2. its deletes reach exactly the tables it locks, and the two recovery-code tables, which hold no row", async () => {
+    const keys = await sql<{ table: string; column: string; target: string; on_delete: string }[]>`
+      with recursive reach(rel) as (
+        select rel from (values ('auth.mfa_factors'::regclass::oid), ('auth.sessions'::regclass::oid)) v(rel)
+        union
+        select c.conrelid from pg_constraint c join reach r on c.confrelid = r.rel where c.contype = 'f' and c.confdeltype = 'c'
+      )
+      select c.conrelid::regclass::text as "table", a.attname::text as "column", c.confrelid::regclass::text as target, c.confdeltype::text as on_delete
+        from pg_constraint c join pg_attribute a on a.attrelid = c.conrelid and a.attnum = c.conkey[1]
+       where c.contype = 'f' and c.confrelid in (select rel from reach) and pg_catalog.cardinality(c.conkey) = 1`;
+    // Sorted here, by code unit, so the order doesn't rest on the database's own sort order for text.
+    const key = (row: { table: string; column: string }) => `${row.table} ${row.column}`;
+    const sorted = keys.map((row) => ({ ...row })).sort((p, q) => (key(p) < key(q) ? -1 : 1));
+    expect(sorted).toEqual([
+      { table: "auth.mfa_amr_claims", column: "session_id", target: "auth.sessions", on_delete: "c" },
+      { table: "auth.mfa_challenges", column: "factor_id", target: "auth.mfa_factors", on_delete: "c" },
+      { table: "auth.mfa_recovery_code_sets", column: "mfa_factor_id", target: "auth.mfa_factors", on_delete: "c" },
+      { table: "auth.mfa_recovery_codes", column: "mfa_recovery_code_set_id", target: "auth.mfa_recovery_code_sets", on_delete: "c" },
+      { table: "auth.refresh_tokens", column: "session_id", target: "auth.sessions", on_delete: "c" },
+    ]);
+    const [{ many }] = await sql`
+      select count(*)::int as many from pg_constraint c
+       where c.contype = 'f' and pg_catalog.cardinality(c.conkey) > 1
+         and c.confrelid in ('auth.mfa_factors'::regclass, 'auth.sessions'::regclass, 'auth.mfa_recovery_code_sets'::regclass)`;
+    expect(many).toBe(0);
+    const [{ codes }] = await sql`select (select count(*) from auth.mfa_recovery_code_sets) + (select count(*) from auth.mfa_recovery_codes) as codes`;
+    expect(Number(codes)).toBe(0);
+  });
+
+  it("P2. the upgrade note's check gives what the note says on the local stack: not_found, the rights it needs, no API role may run it, and the tables its deletes reach", async () => {
+    const readme = readFileSync(path.join(process.cwd(), "README.md"), "utf8");
+    const note = readme.slice(readme.indexOf("\n### USE-222: "), readme.indexOf("\n### ", readme.indexOf("\n### USE-222: ") + 1));
+    const check = /```sql\n([\s\S]*?)\n\s*```/.exec(note)?.[1];
+    expect(check).toBeDefined();
+    const [row] = await sql.unsafe(check!);
+    expect({ ...row }).toEqual({ answer: "not_found", can_remove: true, api_can_run: false, tables_it_reaches: TABLES_IT_REACHES });
   });
 });
