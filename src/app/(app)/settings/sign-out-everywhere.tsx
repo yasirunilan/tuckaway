@@ -167,6 +167,8 @@ export function SignOutEverywhere({ owner, activeTokens, importOnDevice, authent
 
       <dialog
         ref={dialog}
+        // While it slides out, nothing in it can be reached (USE-332).
+        inert={(!open && shown !== null) || undefined}
         role={open ? "alertdialog" : undefined}
         aria-labelledby={open ? ids.heading : undefined}
         aria-describedby={open ? describedBy : undefined}

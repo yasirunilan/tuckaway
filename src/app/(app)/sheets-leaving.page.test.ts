@@ -1,5 +1,5 @@
 import { act, fireEvent, render } from "@testing-library/react";
-import { createElement, useEffect, useReducer, useRef, useState } from "react";
+import { Activity, createElement, useEffect, useLayoutEffect, useReducer, useRef, useState, type ActivityProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { initialSecondStepScreen, secondStepReducer, type SecondStepAction, type Setup } from "@/lib/auth/second-step-screen";
@@ -7,7 +7,7 @@ import type { ItemDetail } from "@/lib/items/detail";
 import type { Sheet as TokenSheetValue } from "@/lib/tokens/screen";
 import type { TokenSummary } from "@/lib/tokens/types";
 
-import { restoreSheetMovement, slideSheets, type Movement } from "../../../tests/sheet-movement";
+import { hideDocument, restoreSheetMovement, slideSheets, slidOut, sliding } from "../../../tests/sheet-movement";
 import { Confirm } from "./import/parts";
 import { DeleteItem } from "./items/[id]/delete-item";
 import { EditTitleAndTags } from "./items/[id]/edit-sheet";
@@ -16,9 +16,11 @@ import { SignOutEverywhere } from "./settings/sign-out-everywhere";
 import { TokenSheet } from "./settings/token-sheet";
 
 // USE-332: each of the six sheets that take the add sheet's movement keeps
-// what it showed at its last moment open while it slides out, and draws
-// nothing once it has gone (docs/DESIGN.md, look A's moment 5). The slide is
-// stood in for (tests/sheet-movement.ts); the real one is in Chrome, in
+// what it showed at its last moment open while it slides out, inert, and
+// draws nothing once it has gone (docs/DESIGN.md, look A's moment 5). The
+// token shown once and the setup key are let go as arch207's ruling on
+// USE-332 says (threats 57 and 156). The slide is stood in for
+// (tests/sheet-movement.ts); the real one is in Chrome, in
 // tests/built/sheets-move.test.ts.
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh() {}, back() {}, push() {}, replace() {}, prefetch() {} }), unstable_rethrow() {} }));
@@ -29,11 +31,13 @@ vi.mock("@/lib/auth/second-step", () => ({ readSecondStep: vi.fn(), startSecondS
 const OWNER = "11111111-1111-4111-8111-111111111111";
 const noop = () => {};
 
-let slides: Movement[][];
 beforeEach(() => {
-  slides = slideSheets();
+  // Only the backstop's timer: nothing else these sheets do here waits on one.
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  slideSheets();
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   restoreSheetMovement();
 });
@@ -51,18 +55,23 @@ const press = (name: string) => {
   fireEvent.click(button);
 };
 /** Its slide ends. */
-const slidOut = () => act(async () => slides.at(-1)!.forEach((moving) => moving.end()));
+const slid = () => act(async () => slidOut(dialog()));
+/** Time passes. */
+const wait = (ms: number) => act(async () => void vi.advanceTimersByTime(ms));
 
-/** Closed: what it drew at the close is drawn while it slides, and nothing after. */
+/** Closed: what it drew at the close is drawn while it slides, inert, and nothing after. */
 async function keepsUntilGone(close: () => void | Promise<void>, expected: RegExp) {
   const before = drawn();
   expect(before).toMatch(expected);
+  expect(dialog().inert).toBe(false);
   await act(async () => close());
   expect(dialog().open).toBe(false);
-  expect(slides).toHaveLength(1);
+  expect(sliding(dialog())).toBe(true);
   expect(drawn()).toBe(before);
-  await slidOut();
+  expect(dialog().inert).toBe(true);
+  await slid();
   expect(dialog().textContent).toBe("");
+  expect(dialog().inert).toBe(false);
 }
 
 function item(change: Partial<ItemDetail> = {}): ItemDetail {
@@ -176,6 +185,210 @@ describe("each sheet, closed, keeps what it showed until it has slid out (USE-33
     it("revoking, with the label of a token gone from the list", async () => {
       render(createElement(Screen, { start: { step: "revoke", id: PHONE.id, error: "failed", busy: false }, after: { step: "closed" }, tokens: [[PHONE], []] }));
       await keepsUntilGone(() => press("Revoke token"), /^Revoke this token\?Made-up phone.*Couldn't revoke the token\./);
+    });
+  });
+});
+
+/** Where `secret` is in the document: the text nodes that hold it, and any attribute, live region or description that does. */
+function placesOf(secret: string) {
+  const texts: Text[] = [];
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) if ((node as Text).data.includes(secret)) texts.push(node as Text);
+  const attributes = [...document.querySelectorAll("*")].flatMap((element) =>
+    [...element.attributes].filter((attribute) => attribute.value.includes(secret)).map((attribute) => `${element.tagName.toLowerCase()}[${attribute.name}]`),
+  );
+  const live = texts.filter((node) => node.parentElement?.closest('[role="status"], [role="alert"], [aria-live]')).length;
+  const described = [...document.querySelectorAll("[aria-describedby]")]
+    .flatMap((element) => element.getAttribute("aria-describedby")!.split(/\s+/))
+    .filter((id) => document.getElementById(id)?.textContent?.includes(secret)).length;
+  return { texts: texts.map((node) => node.data), attributes, live, described };
+}
+const NOWHERE = { texts: [], attributes: [], live: 0, described: 0 };
+
+/** What the sheet's dialog held after each commit. */
+let commits: string[] = [];
+
+describe("a secret shown once, as its sheet slides out (USE-332; threats 57 and 156)", () => {
+  beforeEach(() => {
+    commits = [];
+  });
+
+  describe("the token", () => {
+    const TOKEN = "made-up-token-shown-once";
+    const PHONE: TokenSummary = { id: "00000000-0000-4000-8000-000000000001", label: "Made-up phone", createdAt: "2026-11-28T09:00:00Z", lastUsedAt: null, revokedAt: null };
+    const REVEAL: TokenSheetValue = { step: "reveal", id: PHONE.id, token: TOKEN, copy: "copied", copied: true, presses: 1 };
+
+    /** The settings page's part: "Create a token" outside the sheet, and the sheet, which "Done" closes. */
+    function TokenPage() {
+      const [sheet, setSheet] = useState<TokenSheetValue>(REVEAL);
+      const ref = useRef<HTMLDialogElement>(null);
+      const open = sheet.step !== "closed";
+      useEffect(() => {
+        const element = ref.current;
+        if (open && !element?.open) element?.showModal();
+        else if (!open && element?.open) element.close();
+      }, [open]);
+      useLayoutEffect(() => {
+        commits.push(ref.current?.textContent ?? "");
+      });
+      return createElement(
+        "div",
+        null,
+        createElement("button", { type: "button", id: "token-create", onClick: () => setSheet({ step: "create", label: "", error: null, busy: false }) }, "Create a token"),
+        createElement(TokenSheet, { ref, sheet, tokens: [PHONE], act: (action) => action.type === "done" && setSheet({ step: "closed" }), isHidden: () => false, onCreate: noop, onRevoke: noop }),
+      );
+    }
+    const page = (mode: "visible" | "hidden" = "visible") => createElement(Activity, { mode } as ActivityProps, createElement(TokenPage));
+
+    it("is one text node while the sheet slides, in no attribute, live region or description, and the sheet is inert", async () => {
+      render(page());
+      expect(placesOf(TOKEN)).toEqual({ ...NOWHERE, texts: [TOKEN] });
+      await act(async () => press("Done"));
+      expect(sliding(dialog())).toBe(true);
+      expect(placesOf(TOKEN)).toEqual({ ...NOWHERE, texts: [TOKEN] });
+      expect(dialog().inert).toBe(true);
+      expect(dialog().querySelector('[aria-label="Token"]')!.closest("[inert]")).toBe(dialog());
+    });
+
+    it("is gone at the slide's transitionend", async () => {
+      render(page());
+      await act(async () => press("Done"));
+      await slid();
+      expect(placesOf(TOKEN)).toEqual(NOWHERE);
+    });
+
+    it("is gone 230ms after the close when no transitionend comes", async () => {
+      render(page());
+      await act(async () => press("Done"));
+      await wait(229);
+      expect(placesOf(TOKEN).texts).toEqual([TOKEN]);
+      await wait(1);
+      expect(placesOf(TOKEN)).toEqual(NOWHERE);
+    });
+
+    it("is gone at once when the document is hidden mid-slide", async () => {
+      render(page());
+      await act(async () => press("Done"));
+      let then: ReturnType<typeof placesOf> | null = null;
+      await act(async () => {
+        hideDocument();
+        then = placesOf(TOKEN);
+      });
+      expect(then).toEqual(NOWHERE);
+    });
+
+    it("is gone at once when the router hides the page mid-slide", async () => {
+      const view = render(page());
+      await act(async () => press("Done"));
+      await act(async () => view.rerender(page("hidden")));
+      expect(placesOf(TOKEN)).toEqual(NOWHERE);
+      await act(async () => view.rerender(page()));
+      expect(placesOf(TOKEN)).toEqual(NOWHERE);
+    });
+
+    it("is never drawn again when the sheet opens again mid-slide", async () => {
+      render(page());
+      await act(async () => press("Done"));
+      await wait(100);
+      commits = [];
+      await act(async () => void fireEvent.click(document.getElementById("token-create")!));
+      expect(dialog().open).toBe(true);
+      expect(drawn()).toMatch(/^Create a token/);
+      expect(commits.length).toBeGreaterThan(0);
+      expect(commits.filter((text) => text.includes(TOKEN))).toEqual([]);
+      expect(placesOf(TOKEN)).toEqual(NOWHERE);
+      // Nor when the old slide's backstop or end comes.
+      await wait(200);
+      await slid();
+      expect(placesOf(TOKEN)).toEqual(NOWHERE);
+    });
+  });
+
+  describe("the setup key and its QR code", () => {
+    const key = ["JBSW", "Y3DP", "EHPK", "3PXP", "MFRG", "GZDF", "MZTW", "Q2LK"].join("");
+    const grouped = "JBSW Y3DP EHPK 3PXP MFRG GZDF MZTW Q2LK";
+    const setup: Setup = { factorId: "5f0c6c3e-1d2b-4a5c-9e8f-7a6b5c4d3e2f", key, qrUrl: "blob:http://tuckaway.test/0b9f3c1e-2a4d-4c5e-8f6a-7b8c9d0e1f2a", link: `otpauth://totp/Tuckaway:you?issuer=Tuckaway&secret=${key}`, replacedUnfinished: false };
+    const steps: SecondStepAction[] = [{ type: "open_on", old: false }, { type: "key_start", request: 1 }, { type: "key_ready", request: 1, setup }];
+    const start = steps.reduce(secondStepReducer, initialSecondStepScreen({ on: false, since: null }));
+
+    /** The "Sign-in" section on a phone, so the key's link is drawn as well as its QR code. */
+    function Section() {
+      const [screen, act] = useReducer(secondStepReducer, start);
+      useLayoutEffect(() => {
+        commits.push(document.querySelector("dialog")?.innerHTML ?? "");
+      });
+      return createElement(SecondStep, { owner: OWNER, screen, act, signedInAt: Date.now(), activeTokens: 0, importOnDevice: false, timeZone: "UTC", headingClassName: "", onAccountChanged: noop, onSeeTokens: noop, phone: true, contactEmail: null });
+    }
+    const page = (mode: "visible" | "hidden" = "visible") => createElement(Activity, { mode } as ActivityProps, createElement(Section));
+    const link = () => dialog().querySelector<HTMLAnchorElement>('a[href^="otpauth:"]');
+    const image = () => dialog().querySelector<HTMLImageElement>(`img[src="${setup.qrUrl}"]`);
+    const gone = () => ({ key: placesOf(key), grouped: placesOf(grouped).texts, link: link(), image: image() });
+    const GONE = { key: NOWHERE, grouped: [], link: null, image: null };
+
+    beforeEach(() => {
+      vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    });
+
+    it("is drawn as it was while the sheet slides, the link only in its own address, the sheet inert, and the QR code's address revoked at the close", async () => {
+      render(page());
+      expect(placesOf(grouped).texts).toEqual([grouped]);
+      await act(async () => press("Close"));
+      expect(sliding(dialog())).toBe(true);
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith(setup.qrUrl);
+      expect(placesOf(grouped)).toEqual({ ...NOWHERE, texts: [grouped] });
+      expect(placesOf(key)).toEqual({ ...NOWHERE, attributes: ["a[href]"] });
+      expect(image()).not.toBeNull();
+      expect(dialog().inert).toBe(true);
+      expect(link()!.closest("[inert]")).toBe(dialog());
+    });
+
+    it("is gone, with the link and the QR code, at the slide's transitionend", async () => {
+      render(page());
+      await act(async () => press("Close"));
+      await slid();
+      expect(gone()).toEqual(GONE);
+    });
+
+    it("is gone 230ms after the close when no transitionend comes", async () => {
+      render(page());
+      await act(async () => press("Close"));
+      await wait(229);
+      expect(link()).not.toBeNull();
+      await wait(1);
+      expect(gone()).toEqual(GONE);
+    });
+
+    it("is gone at once when the document is hidden mid-slide", async () => {
+      render(page());
+      await act(async () => press("Close"));
+      let then: ReturnType<typeof gone> | null = null;
+      await act(async () => {
+        hideDocument();
+        then = gone();
+      });
+      expect(then).toEqual(GONE);
+    });
+
+    it("is gone at once when the router hides the page mid-slide", async () => {
+      const view = render(page());
+      await act(async () => press("Close"));
+      await act(async () => view.rerender(page("hidden")));
+      expect(gone()).toEqual(GONE);
+    });
+
+    it('is never drawn again when "Turn on" opens the sheet again mid-slide', async () => {
+      render(page());
+      await act(async () => press("Close"));
+      await wait(100);
+      commits = [];
+      await act(async () => void fireEvent.click(document.getElementById("second-step-opener")!));
+      expect(dialog().open).toBe(true);
+      expect(commits.length).toBeGreaterThan(0);
+      expect(commits.filter((html) => html.includes(grouped) || html.includes(key) || html.includes(setup.qrUrl))).toEqual([]);
+      expect(gone()).toEqual(GONE);
+      await wait(200);
+      await slid();
+      expect(gone()).toEqual(GONE);
     });
   });
 });

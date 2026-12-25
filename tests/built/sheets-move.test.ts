@@ -15,8 +15,10 @@ import { startBuiltApp, type BuiltApp } from "./start-app";
 // everywhere", and the capture token sheets (create, and revoke):
 // - on a phone it slides up over 240ms as the dim fades in, and down over
 //   180ms as it fades out, with focus back where it was at once;
-// - while it slides down it draws what it showed when it began to, and once
-//   it has gone it draws nothing;
+// - while it slides down it draws what it showed when it began to, is inert
+//   (nothing in it takes focus), and once it has gone it draws nothing; held
+//   part way, with no transitionend, it draws nothing 230ms after the close
+//   (150ms with "Remove animations" on);
 // - opening it again part way down turns the movement round at once;
 // - from 768px the dialog fades in rising 8px and fades out sinking 8px;
 // - with "Remove animations" on, it and the dim fade over 100ms, and nothing
@@ -24,7 +26,11 @@ import { startBuiltApp, type BuiltApp } from "./start-app";
 // - at 320px with 200% text, in light and dark, nothing in it is cut off
 //   while it moves.
 // The token reveal also still ignores a tap on the dim, and its "Leave
-// without copying?" keeps its words on the way out. The page's animations
+// without copying?" keeps its words on the way out. The token, copied, and
+// the setup key slide out drawn as they were, and the QR code's address no
+// longer loads once the sheet has closed (arch207's ruling on USE-332;
+// threats 57 and 156). The secrets are compared in the page, so no failure
+// prints one. The page's animations
 // play at a hundredth of their speed, so that each check reads them while
 // they are under way; their lengths and curves are read from the animations
 // themselves. The add sheet's own checks are in ./sheet-motion.test.ts.
@@ -130,8 +136,16 @@ const parts = (sheet: Case) => `
   const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
   // Its words, and what its fields hold.
   const words = () => [sheet().textContent, ...[...sheet().querySelectorAll("input, textarea")].map((field) => field.value)].join(" | ");
+  // How many of its controls take focus when asked: none while it is inert.
+  const reachable = () => {
+    const was = document.activeElement;
+    const taken = [...sheet().querySelectorAll("a[href], button, input, textarea, select, [tabindex]")].filter((element) => (element.focus(), document.activeElement === element)).length;
+    was?.focus?.();
+    return taken;
+  };
   const state = () => ({
     open: sheet().open,
+    inert: sheet().inert,
     drawn: sheet().checkVisibility(),
     focus: document.activeElement === opener() ? "opener" : sheet().contains(document.activeElement) ? "sheet" : document.activeElement?.tagName ?? null,
     translate: getComputedStyle(sheet()).translate,
@@ -141,11 +155,12 @@ const parts = (sheet: Case) => `
 `;
 
 type Moving = { on: string; property: string; ms: number; easing: string; from: string; to: string };
-type State = { open: boolean; drawn: boolean; focus: string | null; translate: string; moving: Moving[] };
+type State = { open: boolean; inert: boolean; drawn: boolean; focus: string | null; translate: string; moving: Moving[] };
+type Closing = State & { words: string; reachable: number; halfway: string };
 
 /** A tab in front, `width` wide, signed in, on the sheet's page, in `theme`, with the root text at `percent`, and its animations slowed. */
-async function tabFor(sheet: Case, options: { width?: number; theme?: Theme; reduced?: boolean; percent?: number } = {}): Promise<ChromeTab> {
-  const { width = 320, theme = "light", reduced = false, percent = 100 } = options;
+async function tabFor(sheet: Case, options: { width?: number; theme?: Theme; reduced?: boolean; percent?: number; jar?: SessionUser["jar"] } = {}): Promise<ChromeTab> {
+  const { width = 320, theme = "light", reduced = false, percent = 100, jar = user.jar } = options;
   const tab = await chrome.newTab();
   await tab.bringToFront();
   await tab.send("Emulation.setDeviceMetricsOverride", { width, height: 640, deviceScaleFactor: 1, mobile: width < 768 });
@@ -157,7 +172,7 @@ async function tabFor(sheet: Case, options: { width?: number; theme?: Theme; red
   });
   // Of several tabs only the one in front has focus; this one is given it.
   await tab.send("Emulation.setFocusEmulationEnabled", { enabled: true });
-  await tab.setCookies(app.base, user.jar);
+  await tab.setCookies(app.base, jar);
   const until = `!!(${sheet.opener()})`;
   if (sheet.prepare) {
     await tab.open(`${app.base}/settings`);
@@ -177,8 +192,16 @@ const inPage = <T>(tab: ChromeTab, sheet: Case, script: string) => tab.run(`(asy
 const open = (tab: ChromeTab, sheet: Case) =>
   inPage<State>(tab, sheet, `const control = opener(); await press(control); window.theSheet = document.querySelector("dialog[open]"); hold(sheet(), 0); return state();`);
 
-/** Its own control closes it. Returns the state with every transition held at its start, and its words then. */
-const closeIt = (tab: ChromeTab, sheet: Case) => inPage<State & { words: string }>(tab, sheet, `await press(closer()); hold(sheet(), 0); return { ...state(), words: words() };`);
+/**
+ * Its own control closes it. Returns the state with every transition held at
+ * its start, its words and how many of its controls take focus then, and its
+ * words held half way down: all read at once, well inside the backstop.
+ */
+const closeIt = (tab: ChromeTab, sheet: Case) =>
+  inPage<Closing>(tab, sheet, `await press(closer()); hold(sheet(), 0); const start = { ...state(), words: words(), reachable: reachable() }; hold(sheet(), 90); return { ...start, halfway: words() };`);
+
+/** Held where it is, with no transitionend: what it draws once the backstop has had time to end it. */
+const afterBackstop = (tab: ChromeTab, sheet: Case) => inPage<{ text: string; drawn: boolean }>(tab, sheet, `await new Promise((resolve) => setTimeout(resolve, 300)); return { text: sheet().textContent, drawn: sheet().checkVisibility() };`);
 
 /** A real pointer press at `x`, `y`, as a finger's tap reaches the page. */
 async function tapAt(tab: ChromeTab, x: number, y: number) {
@@ -199,18 +222,24 @@ const CLOSING_ON_A_PHONE: Moving[] = [
 describe.each(SHEETS)("$name (USE-332)", (sheet) => {
   it("on a phone, slides up over 240ms and down over 180ms with the dim, keeps its words on the way down, and draws nothing once it has gone", async () => {
     const tab = await tabFor(sheet);
-    expect(await open(tab, sheet)).toMatchObject({ open: true, drawn: true, focus: "sheet", translate: "0px 100%", moving: OPENING_ON_A_PHONE });
+    expect(await open(tab, sheet)).toMatchObject({ open: true, inert: false, drawn: true, focus: "sheet", translate: "0px 100%", moving: OPENING_ON_A_PHONE });
     const shown = await inPage<string>(tab, sheet, `finish(); await settled(); return words();`);
     expect(shown).not.toBe("");
 
     const closing = await closeIt(tab, sheet);
-    expect(closing).toEqual({ open: false, drawn: true, focus: "opener", translate: "0px 0%", moving: CLOSING_ON_A_PHONE, words: shown });
-    // Half way down, and a while after the close, it still reads as it did.
-    expect(await inPage<string>(tab, sheet, `hold(sheet(), 90); await settled(); await new Promise((resolve) => setTimeout(resolve, 300)); return words();`)).toBe(shown);
+    expect(closing).toEqual({ open: false, inert: true, drawn: true, focus: "opener", translate: "0px 0%", moving: CLOSING_ON_A_PHONE, words: shown, reachable: 0, halfway: shown });
 
     await inPage(tab, sheet, `finish(); return true;`);
     await tab.waitFor(`window.theSheet.textContent === ""`, `${sheet.name} drew nothing once it had gone`);
-    expect(await inPage<State>(tab, sheet, `return state();`)).toMatchObject({ open: false, drawn: false, focus: "opener", moving: [] });
+    expect(await inPage<State>(tab, sheet, `return state();`)).toMatchObject({ open: false, inert: false, drawn: false, focus: "opener", moving: [] });
+  });
+
+  it("held part way down with no transitionend, draws nothing 230ms after the close", async () => {
+    const tab = await tabFor(sheet);
+    await open(tab, sheet);
+    await inPage(tab, sheet, `finish(); return true;`);
+    expect((await closeIt(tab, sheet)).halfway).not.toBe("");
+    expect(await afterBackstop(tab, sheet)).toEqual({ text: "", drawn: true });
   });
 
   it("opened again part way down, turns round at once from where it is, drawing what it shows now", async () => {
@@ -270,6 +299,8 @@ describe.each(SHEETS)("$name (USE-332)", (sheet) => {
         { on: "itself", property: "opacity", ms: 100, easing: LEAVE, from: "1", to: "0" },
       ],
     });
+    // Its backstop is 150ms. 200ms after the close, held, it draws nothing.
+    expect(await inPage<string>(tab, sheet, `await new Promise((resolve) => setTimeout(resolve, 200)); return sheet().textContent;`)).toBe("");
   });
 
   type Fit = { width: number; scrollWidth: number; clientWidth: number; pageWidth: number; outside: string[]; shifted: string[]; top: number; bottom: number };
@@ -331,5 +362,63 @@ describe("the token sheet's reveal (USE-332)", () => {
     expect(closing).toMatchObject({ open: false, drawn: true, translate: "0px 0%", moving: CLOSING_ON_A_PHONE, words: asking });
     await inPage(tab, leave, `finish(); return true;`);
     await tab.waitFor(`window.theSheet.textContent === ""`, "the sheet drew nothing once it had gone");
+  });
+
+  it("copied, slides out drawing the token as it was, inert, and draws nothing once it has gone", async () => {
+    const done: Case = { ...create, close: "Done" };
+    const tab = await tabFor(create);
+    await open(tab, create);
+    await inPage(tab, create, `finish(); document.getElementById("token-label").focus(); return true;`);
+    await tab.send("Input.insertText", { text: "Made-up laptop" });
+    await inPage(tab, create, `await press(sheet().querySelector('button[type="submit"]')); return true;`);
+    await tab.waitFor(`!!window.theSheet.querySelector('[aria-label="Token"]')`, "the token was shown");
+    // The clipboard answers yes, so "Done" closes the sheet straight away.
+    await inPage(tab, create, `Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: () => Promise.resolve() } }); await press(document.getElementById("token-copy")); return true;`);
+    await tab.waitFor(`window.theSheet.textContent.includes("Copied. Paste it into your device now.")`, "the token was copied");
+
+    const closing = await inPage<State & { same: boolean; token: boolean; reachable: number }>(
+      tab,
+      done,
+      `const token = sheet().querySelector('[aria-label="Token"]').textContent;
+       const before = words();
+       await press(closer());
+       hold(sheet(), 0);
+       const held = sheet().querySelector('[aria-label="Token"]');
+       return { ...state(), same: words() === before, token: held !== null && held.textContent === token && token.length > 0, reachable: reachable() };`,
+    );
+    expect(closing).toMatchObject({ open: false, inert: true, drawn: true, translate: "0px 0%", moving: CLOSING_ON_A_PHONE, same: true, token: true, reachable: 0 });
+    await inPage(tab, done, `finish(); return true;`);
+    await tab.waitFor(`window.theSheet.textContent === "" && !window.theSheet.querySelector('[aria-label="Token"]')`, "the token was gone once the sheet had gone");
+  });
+});
+
+describe("the second step's setup key (USE-332)", () => {
+  const second = SHEETS.find((sheet) => sheet.name === "the second step")!;
+
+  it("slides out drawing the key and its QR code as they were, inert; the QR code's address no longer loads; and draws nothing once it has gone", async () => {
+    // A sign-in of its own, so it is recent enough to start a setup however long the run has taken.
+    const fresh = await signIn(user, { secure: true });
+    const keyStep: Case = { ...second, close: "Close" };
+    const tab = await tabFor(second, { jar: fresh.jar });
+    await open(tab, second);
+    await inPage(tab, second, `finish(); await press([...sheet().querySelectorAll("button")].find((button) => button.textContent.trim() === "Continue")); return true;`);
+    await tab.waitFor(`!!window.theSheet.querySelector('img[src^="blob:"]') && [...window.theSheet.querySelectorAll("button")].some((button) => button.textContent.trim() === "Copy setup key")`, "the setup key was shown");
+
+    const closing = await inPage<State & { same: boolean; image: boolean; loads: boolean; reachable: number }>(
+      tab,
+      keyStep,
+      `finish();
+       const image = sheet().querySelector('img[src^="blob:"]');
+       const address = image.src;
+       const before = words();
+       await press(closer());
+       hold(sheet(), 0);
+       const at = { ...state(), same: words() === before, image: sheet().querySelector('img[src^="blob:"]') === image, reachable: reachable() };
+       const loads = await fetch(address).then(() => true, () => false);
+       return { ...at, loads };`,
+    );
+    expect(closing).toMatchObject({ open: false, inert: true, drawn: true, translate: "0px 0%", moving: CLOSING_ON_A_PHONE, same: true, image: true, loads: false, reachable: 0 });
+    await inPage(tab, keyStep, `finish(); return true;`);
+    await tab.waitFor(`window.theSheet.textContent === "" && !window.theSheet.querySelector("img, a")`, "the key, its link and its QR code were gone once the sheet had gone");
   });
 });

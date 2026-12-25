@@ -18,8 +18,9 @@ import { ErrorLine, InfoLine, SignedOut } from "./messages";
 //
 // The plain token is drawn on the token step only, as one text node. It is
 // never in an attribute, a live region or the dialog's description, so it is
-// not read out unasked. It goes when the sheet closes, once it has slid away
-// (USE-332).
+// not read out unasked. When the sheet closes it is drawn on, inert, while
+// the sheet slides away, and goes once it has, or at once if the page or the
+// document is hidden or the sheet opens again (USE-332, threat 57).
 
 const LABEL_ERRORS: Record<LabelProblem, string> = {
   empty: "Enter a label.",
@@ -102,6 +103,8 @@ export function TokenSheet({ ref, sheet, tokens, act, isHidden, onCreate, onRevo
   return (
     <dialog
       ref={ref}
+      // While it slides out, nothing in it, the token included, can be reached (USE-332).
+      inert={(sheet.step === "closed" && drawn !== null) || undefined}
       role={alert ? "alertdialog" : undefined}
       aria-labelledby={sheet.step === "closed" ? undefined : "token-sheet-heading"}
       // Only the warning: the token itself is never part of a description.

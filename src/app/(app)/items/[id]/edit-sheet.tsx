@@ -210,6 +210,8 @@ export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChange
 
       <dialog
         ref={dialog}
+        // While it slides out, nothing in it can be reached (USE-332).
+        inert={(!open && view !== null) || undefined}
         aria-labelledby={ids.heading}
         onKeyDown={(event: KeyboardEvent<HTMLDialogElement>) => {
           if (event.key !== "Escape") return;

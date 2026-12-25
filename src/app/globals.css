@@ -97,7 +97,8 @@
    focus has moved and the page is usable again. The dialog stays drawn
    until the slide ends, kept in the top layer by `display` and `overlay`
    moving as discrete steps, but it is inert, so a tap goes through to
-   the page under it. Opening again, or closing, part way through turns the
+   the page under it. The six sheets of USE-332 also set the `inert`
+   attribute while they slide out, for browsers without `interactivity`. Opening again, or closing, part way through turns the
    movement round from where it is. A browser without `overlay` closes the
    sheet at once, as before. Only translate and opacity move. While a sheet
    slides out it draws what it showed at its last moment open

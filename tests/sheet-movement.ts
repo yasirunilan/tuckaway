@@ -1,62 +1,61 @@
 import { vi } from "vitest";
 
 // A sheet's slide out, for page tests (USE-332). happy-dom runs no CSS
-// transitions, so a dialog's are stood in for by movements whose ends each
-// test chooses, given as Chrome gives them: from getAnimations() on the
-// dialog itself, once close() has started them. showModal() turns them round,
-// which rejects their `finished`, as opening a sheet part way down does.
+// transitions. Here a dialog's are stood in for as Chrome shows them:
+// close() starts them, read from getAnimations() on the dialog, and they end
+// with a `transitionend` on it when the test calls `slidOut`, or never.
+// showModal() turns them round, which ends them without one.
 
-export type Movement = { playState: AnimationPlayState; finished: Promise<Animation>; end(): void; cancel(): void };
-
-export function movement(): Movement {
-  let end!: () => void;
-  let cancel!: () => void;
-  const moving: Movement = { playState: "running", finished: Promise.resolve(null as unknown as Animation), end: () => end(), cancel: () => cancel() };
-  moving.finished = new Promise<Animation>((resolve, reject) => {
-    end = () => {
-      moving.playState = "finished";
-      resolve(moving as unknown as Animation);
-    };
-    cancel = () => {
-      moving.playState = "idle";
-      reject(new DOMException("turned round", "AbortError"));
-    };
-  });
-  // Nothing waits on a turned-round movement but the sheet.
-  moving.finished.catch(() => {});
-  return moving;
-}
+type Running = { playState: AnimationPlayState };
+let running = new WeakMap<HTMLDialogElement, Running>();
 
 /**
- * From here on, each close() of a dialog starts `movements()` on it, and each
- * showModal() turns round what is still running. Gives back every set
- * started, in order. `restoreSheetMovement` puts the dialog back.
+ * From here on, each close() of an open dialog starts a slide on it, unless
+ * `moving` is false, as in a browser without `overlay`. With `reduced`, the
+ * page asks for less motion. `restoreSheetMovement` puts the dialog back.
  */
-export function slideSheets(movements: () => Movement[] = () => [movement()]): Movement[][] {
-  const started: Movement[][] = [];
-  const running = new WeakMap<HTMLDialogElement, Movement[]>();
+export function slideSheets({ moving = true, reduced = false }: { moving?: boolean; reduced?: boolean } = {}): void {
+  running = new WeakMap();
   const realClose = HTMLDialogElement.prototype.close;
   const realShowModal = HTMLDialogElement.prototype.showModal;
   vi.spyOn(HTMLDialogElement.prototype, "close").mockImplementation(function (this: HTMLDialogElement, ...args: [string?]) {
     const wasOpen = this.open;
     realClose.apply(this, args);
-    if (!wasOpen) return;
-    const set = movements();
-    started.push(set);
-    running.set(this, set);
+    if (wasOpen && moving) running.set(this, { playState: "running" });
   });
   vi.spyOn(HTMLDialogElement.prototype, "showModal").mockImplementation(function (this: HTMLDialogElement) {
     realShowModal.apply(this);
-    for (const moving of running.get(this) ?? []) if (moving.playState === "running") moving.cancel();
     running.delete(this);
   });
   Object.defineProperty(HTMLDialogElement.prototype, "getAnimations", {
     configurable: true,
     value(this: HTMLDialogElement) {
-      return (running.get(this) ?? []) as unknown as Animation[];
+      const slide = running.get(this);
+      return (slide ? [slide] : []) as unknown as Animation[];
     },
   });
-  return started;
+  const realMatchMedia = window.matchMedia.bind(window);
+  vi.spyOn(window, "matchMedia").mockImplementation((query: string) => {
+    const list = realMatchMedia(query);
+    if (query === "(prefers-reduced-motion: reduce)") Object.defineProperty(list, "matches", { value: reduced });
+    return list;
+  });
+}
+
+/** Whether a slide is under way on `dialog`. */
+export const sliding = (dialog: HTMLDialogElement): boolean => running.get(dialog)?.playState === "running";
+
+/** The slide on `dialog` ends, as Chrome tells it: `transitionend` on the dialog itself. */
+export function slidOut(dialog: HTMLDialogElement): void {
+  const slide = running.get(dialog);
+  if (slide) slide.playState = "finished";
+  dialog.dispatchEvent(new Event("transitionend", { bubbles: true }));
+}
+
+/** The document is hidden, as switching apps or locking the phone does. */
+export function hideDocument(): void {
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  document.dispatchEvent(new Event("visibilitychange"));
 }
 
 export function restoreSheetMovement(): void {

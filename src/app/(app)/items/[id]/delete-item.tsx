@@ -157,6 +157,8 @@ export function DeleteItem({ item, owner, onDeleted, onAccountChanged, backups =
 
       <dialog
         ref={dialog}
+        // While it slides out, nothing in it can be reached (USE-332).
+        inert={(!open && shown !== null) || undefined}
         role="alertdialog"
         aria-labelledby={ids.heading}
         aria-describedby={describedBy}

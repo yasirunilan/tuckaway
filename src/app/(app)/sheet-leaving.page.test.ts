@@ -1,20 +1,28 @@
 import { act, render } from "@testing-library/react";
-import { Activity, createElement, StrictMode, useEffect, useRef, type ActivityProps } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { Activity, createElement, StrictMode, useEffect, useLayoutEffect, useRef, type ActivityProps } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { movement, restoreSheetMovement, slideSheets } from "../../../tests/sheet-movement";
+import { hideDocument, restoreSheetMovement, slideSheets, slidOut } from "../../../tests/sheet-movement";
 
-import { useLeavingSheet } from "./sheet-leaving";
+import { FADE_OUT_MS, SLIDE_OUT_MS, SLIDE_OUT_SPARE_MS, useLeavingSheet } from "./sheet-leaving";
 
 // USE-332: what a sheet draws while it slides out, with its slide stood in
-// for (tests/sheet-movement.ts).
+// for (tests/sheet-movement.ts), and when it lets go of it (threats 57 and
+// 156: what it drew may be a token or a setup key).
 
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+});
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   restoreSheetMovement();
 });
 
 type Words = { heading: string; line: string };
+
+/** What the dialog held after each commit. */
+let commits: string[] = [];
 
 /** A sheet as the six draw theirs: it opens and closes with `open`, and draws what the hook gives. */
 function Sheet({ open, words }: { open: boolean; words: Words }) {
@@ -26,6 +34,9 @@ function Sheet({ open, words }: { open: boolean; words: Words }) {
     if (open && !element?.open) element?.showModal();
     else if (!open && element?.open) element.close();
   }, [open]);
+  useLayoutEffect(() => {
+    commits.push(dialog.current?.textContent ?? "");
+  });
   // `<dialog ref={dialog}>`, which the rule reads as a call that might read the ref.
   // eslint-disable-next-line react-hooks/refs
   return createElement("dialog", { ref: dialog }, shown ? createElement("p", null, `${shown.heading}: ${shown.line}`) : null);
@@ -35,28 +46,35 @@ const sheet = (open: boolean, words: Words, mode: "visible" | "hidden" = "visibl
   const page = createElement(Activity, { mode } as ActivityProps, createElement(Sheet, { open, words }));
   return strict ? createElement(StrictMode, null, page) : page;
 };
-const drawn = () => document.querySelector("dialog")?.textContent ?? null;
+const dialog = () => document.querySelector("dialog")!;
+const drawn = () => dialog().textContent;
 const ASKING: Words = { heading: "Delete this item?", line: "Couldn't delete this item." };
+const KEPT = "Delete this item?: Couldn't delete this item.";
 // What the screen behind says once the sheet has closed: its problem line cleared, a heading for what comes next.
 const MOVED_ON: Words = { heading: "Leave the import?", line: "" };
+/** Time passes. */
+const wait = (ms: number) => act(async () => void vi.advanceTimersByTime(ms));
 
 describe.each([
   ["without Strict Mode", false],
   ["in Strict Mode", true],
 ])("a sheet sliding out, %s", (_mode, strict) => {
-  it("draws what it showed at its last moment open until its movements end, then nothing", async () => {
-    const started = slideSheets(() => [movement(), movement()]);
+  beforeEach(() => {
+    commits = [];
+  });
+
+  it("draws what it showed at its last moment open until its own transitionend, then nothing", async () => {
+    slideSheets();
     const view = render(sheet(true, ASKING, "visible", strict));
-    expect(drawn()).toBe("Delete this item?: Couldn't delete this item.");
+    expect(drawn()).toBe(KEPT);
 
     await act(async () => view.rerender(sheet(false, MOVED_ON, "visible", strict)));
-    expect(started).toHaveLength(1);
-    expect(drawn()).toBe("Delete this item?: Couldn't delete this item.");
-
-    // One of the two ending is not enough.
-    await act(async () => started[0][0].end());
-    expect(drawn()).toBe("Delete this item?: Couldn't delete this item.");
-    await act(async () => started[0][1].end());
+    expect(dialog().open).toBe(false);
+    expect(drawn()).toBe(KEPT);
+    // A transition inside it ending is not its own.
+    await act(async () => void dialog().querySelector("p")!.dispatchEvent(new Event("transitionend", { bubbles: true })));
+    expect(drawn()).toBe(KEPT);
+    await act(async () => slidOut(dialog()));
     expect(drawn()).toBe("");
   });
 
@@ -68,48 +86,64 @@ describe.each([
     expect(drawn()).toBe("Stop this import?: 4 of 9 are saved.");
   });
 
-  it("opened again part way down, draws what it shows now at once, and stays drawn as its old movement is turned round", async () => {
-    const started = slideSheets();
+  it(`with no transitionend, draws nothing ${SLIDE_OUT_MS + SLIDE_OUT_SPARE_MS}ms after the close`, async () => {
+    expect(SLIDE_OUT_MS + SLIDE_OUT_SPARE_MS).toBe(230);
+    slideSheets();
     const view = render(sheet(true, ASKING, "visible", strict));
     await act(async () => view.rerender(sheet(false, MOVED_ON, "visible", strict)));
-    const reopened: Words = { heading: "Delete this item?", line: "" };
-    await act(async () => view.rerender(sheet(true, reopened, "visible", strict)));
-    expect(started[0][0].playState).toBe("idle");
-    expect(drawn()).toBe("Delete this item?: ");
-    await act(async () => view.rerender(sheet(true, { heading: "Delete this item?", line: "Deleting…" }, "visible", strict)));
-    expect(drawn()).toBe("Delete this item?: Deleting…");
-  });
-
-  it("closed again part way up, waits for the new movement, not the turned-round one", async () => {
-    const started = slideSheets();
-    const view = render(sheet(true, ASKING, "visible", strict));
-    await act(async () => view.rerender(sheet(false, MOVED_ON, "visible", strict)));
-    await act(async () => view.rerender(sheet(true, ASKING, "visible", strict)));
-    await act(async () => view.rerender(sheet(false, MOVED_ON, "visible", strict)));
-    expect(started).toHaveLength(2);
-    expect(drawn()).toBe("Delete this item?: Couldn't delete this item.");
-    await act(async () => started[1][0].end());
+    await wait(229);
+    expect(drawn()).toBe(KEPT);
+    await wait(1);
     expect(drawn()).toBe("");
   });
 
-  it("closed again, isn't ended by an older movement that ends late", async () => {
-    const started = slideSheets();
-    // Opening again here leaves the old movement running, to end after the second close.
-    vi.spyOn(HTMLDialogElement.prototype, "showModal").mockImplementation(function (this: HTMLDialogElement) {
-      this.setAttribute("open", "");
-    });
+  it(`with less motion asked for, draws nothing ${FADE_OUT_MS + SLIDE_OUT_SPARE_MS}ms after the close`, async () => {
+    expect(FADE_OUT_MS + SLIDE_OUT_SPARE_MS).toBe(150);
+    slideSheets({ reduced: true });
     const view = render(sheet(true, ASKING, "visible", strict));
     await act(async () => view.rerender(sheet(false, MOVED_ON, "visible", strict)));
-    await act(async () => view.rerender(sheet(true, ASKING, "visible", strict)));
+    await wait(149);
+    expect(drawn()).toBe(KEPT);
+    await wait(1);
+    expect(drawn()).toBe("");
+  });
+
+  it("opened again part way down, draws what it shows now from that render on, never what it kept", async () => {
+    slideSheets();
+    const view = render(sheet(true, ASKING, "visible", strict));
     await act(async () => view.rerender(sheet(false, MOVED_ON, "visible", strict)));
-    await act(async () => started[0][0].end());
-    expect(drawn()).toBe("Delete this item?: Couldn't delete this item.");
-    await act(async () => started[1][0].end());
+    await wait(100);
+    commits = [];
+    const reopened: Words = { heading: "Create a token", line: "" };
+    await act(async () => view.rerender(sheet(true, reopened, "visible", strict)));
+    expect(drawn()).toBe("Create a token: ");
+    expect(commits.length).toBeGreaterThan(0);
+    expect(commits.filter((text) => text !== "Create a token: ")).toEqual([]);
+    // Neither the old backstop nor the old slide's end empties it.
+    await wait(200);
+    await act(async () => slidOut(dialog()));
+    expect(drawn()).toBe("Create a token: ");
+  });
+
+  it("closed again part way up, waits for its new close, not the first one's backstop", async () => {
+    slideSheets();
+    const view = render(sheet(true, ASKING, "visible", strict));
+    await act(async () => view.rerender(sheet(false, MOVED_ON, "visible", strict)));
+    await wait(100);
+    await act(async () => view.rerender(sheet(true, ASKING, "visible", strict)));
+    await wait(50);
+    await act(async () => view.rerender(sheet(false, MOVED_ON, "visible", strict)));
+    // 230ms after the first close.
+    await wait(80);
+    expect(drawn()).toBe(KEPT);
+    await wait(149);
+    expect(drawn()).toBe(KEPT);
+    await wait(1);
     expect(drawn()).toBe("");
   });
 
   it("draws nothing once closed when nothing moves, as in a browser without `overlay`", async () => {
-    slideSheets(() => []);
+    slideSheets({ moving: false });
     const view = render(sheet(true, ASKING, "visible", strict));
     await act(async () => view.rerender(sheet(false, MOVED_ON, "visible", strict)));
     expect(drawn()).toBe("");
@@ -127,17 +161,55 @@ describe.each([
     expect(drawn()).toBe("");
   });
 
-  it("lets go of what it kept as the page is hidden mid-slide, and draws nothing when it is shown again", async () => {
-    const started = slideSheets();
+  it("lets go at once when the document is hidden mid-slide, drawn before the event is done with", async () => {
+    slideSheets();
     const view = render(sheet(true, ASKING, "visible", strict));
     await act(async () => view.rerender(sheet(false, MOVED_ON, "visible", strict)));
-    expect(drawn()).toBe("Delete this item?: Couldn't delete this item.");
+    // Still shown: nothing is let go.
+    await act(async () => void document.dispatchEvent(new Event("visibilitychange")));
+    expect(drawn()).toBe(KEPT);
+    let then: string | null = null;
+    await act(async () => {
+      hideDocument();
+      then = drawn();
+    });
+    expect(then).toBe("");
+    expect(drawn()).toBe("");
+  });
+
+  it("lets go at once when the page is put away mid-slide (`pagehide`), drawn before the event is done with", async () => {
+    slideSheets();
+    const view = render(sheet(true, ASKING, "visible", strict));
+    await act(async () => view.rerender(sheet(false, MOVED_ON, "visible", strict)));
+    let then: string | null = null;
+    await act(async () => {
+      window.dispatchEvent(new Event("pagehide"));
+      then = drawn();
+    });
+    expect(then).toBe("");
+    expect(drawn()).toBe("");
+  });
+
+  it("keeps nothing when the document is already hidden at the close", async () => {
+    slideSheets();
+    const view = render(sheet(true, ASKING, "visible", strict));
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    await act(async () => view.rerender(sheet(false, MOVED_ON, "visible", strict)));
+    expect(drawn()).toBe("");
+  });
+
+  it("lets go of what it kept as the page is hidden mid-slide, and draws nothing when it is shown again", async () => {
+    slideSheets();
+    const view = render(sheet(true, ASKING, "visible", strict));
+    await act(async () => view.rerender(sheet(false, MOVED_ON, "visible", strict)));
+    expect(drawn()).toBe(KEPT);
     await act(async () => view.rerender(sheet(false, MOVED_ON, "hidden", strict)));
     expect(drawn()).toBe("");
     await act(async () => view.rerender(sheet(false, MOVED_ON, "visible", strict)));
     expect(drawn()).toBe("");
-    // The old slide ending later draws nothing back.
-    await act(async () => started[0][0].end());
+    // The old slide ending later, or its backstop, draws nothing back.
+    await act(async () => slidOut(dialog()));
+    await wait(300);
     expect(drawn()).toBe("");
   });
 
@@ -146,6 +218,6 @@ describe.each([
     const view = render(sheet(true, ASKING, "visible", strict));
     // A new object with the same fields, as a parent makes each render.
     for (let n = 0; n < 3; n += 1) await act(async () => view.rerender(sheet(true, { ...ASKING }, "visible", strict)));
-    expect(drawn()).toBe("Delete this item?: Couldn't delete this item.");
+    expect(drawn()).toBe(KEPT);
   });
 });

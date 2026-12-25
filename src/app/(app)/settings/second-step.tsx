@@ -200,13 +200,17 @@ export function SecondStep({ owner, screen, act, signedInAt, activeTokens, impor
 
   // The QR code's `blob:` address is revoked as soon as it leaves the value:
   // the sheet closed, the setup ended, the page was left or changed account.
+  // It is the value's, not what the sheet draws: at a close it goes then,
+  // while the sheet slides out with the picture it has (USE-332, threat 156).
   const qrUrl = setupOf(sheet)?.qrUrl ?? null;
   useEffect(() => () => void (qrUrl && URL.revokeObjectURL(qrUrl)), [qrUrl]);
 
   // Next.js keeps a page the person has left, hidden. This runs as it is
   // hidden (and as it unmounts): the setup is given up and its key dropped,
   // and the native dialog, which keeps its own open state, is closed.
-  // Switching apps does not hide the page; nothing here acts on that.
+  // Switching apps does not hide the page; while the sheet is open nothing
+  // here acts on that. Once it has closed, the key and the QR code it still
+  // draws as it slides out go at once if the document is hidden (USE-332).
   useLayoutEffect(() => {
     hidden.current = false;
     const element = dialog.current;
@@ -445,6 +449,8 @@ export function SecondStep({ owner, screen, act, signedInAt, activeTokens, impor
 
       <dialog
         ref={dialog}
+        // While it slides out, nothing in it, the key and its link included, can be reached (USE-332).
+        inert={(!open && shown !== null) || undefined}
         role={open && alert ? "alertdialog" : undefined}
         aria-labelledby={open ? "second-step-sheet-heading" : undefined}
         aria-describedby={open ? describedBy(sheet, importOnDevice) : undefined}
