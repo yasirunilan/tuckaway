@@ -2,6 +2,7 @@
 
 import { createContext, use, useEffect, useMemo, useReducer, useState, type Dispatch, type ReactNode } from "react";
 
+import { forgetHome } from "@/lib/items/kept-home";
 import { previewKeeper, type PreviewKeeper } from "@/lib/save/previews";
 import { INITIAL_SAVE_STATE, saveReducer, type SaveAction, type SaveState } from "@/lib/save/state";
 
@@ -20,6 +21,11 @@ export function SaveProvider({ children, initial = INITIAL_SAVE_STATE }: { child
   // Image previews held in memory, let go when the state passes to another account.
   const [previews] = useState(() => previewKeeper((url) => URL.revokeObjectURL(url)));
   useEffect(() => previews.ownerIs(state.owner), [previews, state.owner]);
+  // Once the page is out of date, home made again by Back draws nothing it kept (USE-193).
+  const stale = state.stale;
+  useEffect(() => {
+    if (stale) forgetHome();
+  }, [stale]);
   const value = useMemo(() => ({ state, dispatch, previews }), [state, previews]);
   return <SaveContext value={value}>{children}</SaveContext>;
 }
