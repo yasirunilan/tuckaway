@@ -44,6 +44,7 @@ import { explainFailure } from "@/lib/tokens/call";
 
 import { LostAuthenticatorApp } from "../../sign-in/app-code/lost-app";
 import { ReviewAccountLine } from "../review-account-line";
+import { useLeavingSheet } from "../sheet-leaving";
 import { ErrorLine, InfoLine, SignedOut } from "./messages";
 import { copyText } from "./token-sheet";
 
@@ -193,6 +194,9 @@ export function SecondStep({ owner, screen, act, signedInAt, activeTokens, impor
 
   const sheet = screen.sheet;
   const open = sheet.step !== "closed";
+  // What the sheet draws. While it slides out it keeps the view it had, as it was (USE-332).
+  const shown = useLeavingSheet(dialog, open, { screen, activeTokens, importOnDevice, isPhone });
+  const drawn = shown?.screen.sheet;
 
   // The QR code's `blob:` address is revoked as soon as it leaves the value:
   // the sheet closed, the setup ended, the page was left or changed account.
@@ -466,20 +470,20 @@ export function SecondStep({ owner, screen, act, signedInAt, activeTokens, impor
         onClick={(event) => {
           if (event.target === event.currentTarget && closable(sheet)) act({ type: "close" });
         }}
-        className="fixed inset-0 m-0 mt-auto max-h-[calc(100dvh-1.5rem)] w-full max-w-none overflow-y-auto rounded-t-sheet border-t border-border bg-background text-foreground backdrop:bg-scrim max-md:motion-safe:open:animate-sheet-up md:m-auto md:w-[480px] md:rounded-sheet md:border"
+        className="sheet-motion fixed inset-0 m-0 mt-auto max-h-[calc(100dvh-1.5rem)] w-full max-w-none overflow-y-auto rounded-t-sheet border-t border-border bg-background text-foreground backdrop:bg-scrim md:m-auto md:w-[480px] md:rounded-sheet md:border"
       >
-        {open ? (
+        {shown && drawn ? (
           <div className="px-4 pt-5 pb-[calc(1rem+env(safe-area-inset-bottom))] md:p-6">
-            {sheet.step === "confirm" ? (
-              <ConfirmView sheet={sheet} activeTokens={activeTokens} importOnDevice={importOnDevice} act={act} onContinue={() => void startSetup()} />
+            {drawn.step === "confirm" ? (
+              <ConfirmView sheet={drawn} activeTokens={shown.activeTokens} importOnDevice={shown.importOnDevice} act={act} onContinue={() => void startSetup()} />
             ) : null}
-            {sheet.step === "key" ? <KeyView sheet={sheet} phone={isPhone} act={act} onTryAgain={() => void startSetup()} onGiveUp={giveUp} /> : null}
-            {sheet.step === "code" ? <CodeView sheet={sheet} act={act} onSubmit={() => void confirm()} onGiveUp={giveUp} /> : null}
-            {sheet.step === "ended" ? <EndedView sheet={sheet} importOnDevice={importOnDevice} act={act} onStartAgain={startAgain} /> : null}
-            {sheet.step === "off" ? <OffView sheet={sheet} activeTokens={activeTokens} act={act} onSubmit={() => void turnOff()} /> : null}
+            {drawn.step === "key" ? <KeyView sheet={drawn} phone={shown.isPhone} act={act} onTryAgain={() => void startSetup()} onGiveUp={giveUp} /> : null}
+            {drawn.step === "code" ? <CodeView sheet={drawn} act={act} onSubmit={() => void confirm()} onGiveUp={giveUp} /> : null}
+            {drawn.step === "ended" ? <EndedView sheet={drawn} importOnDevice={shown.importOnDevice} act={act} onStartAgain={startAgain} /> : null}
+            {drawn.step === "off" ? <OffView sheet={drawn} activeTokens={shown.activeTokens} act={act} onSubmit={() => void turnOff()} /> : null}
             {/* After the content. While the sheet is open the page behind it is inert, so "Getting your setup key…" and "Copied…" are read out from in here, and only while they are true. */}
             <p role="status" className="sr-only">
-              {sheetAnnouncement(screen)}
+              {sheetAnnouncement(shown.screen)}
             </p>
           </div>
         ) : null}

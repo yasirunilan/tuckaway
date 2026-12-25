@@ -9,6 +9,8 @@ import type { ItemDetail } from "@/lib/items/detail";
 import { deleteItem, type Fetcher } from "@/lib/items/detail-client";
 import { detailTitle } from "@/lib/items/detail-view";
 
+import { useLeavingSheet } from "../../sheet-leaving";
+
 // "Delete item" at the end of the item page, and its one confirmation
 // (USE-45, docs/DESIGN.md "Delete an item"). No undo and no toast.
 //
@@ -85,6 +87,8 @@ export function DeleteItem({ item, owner, onDeleted, onAccountChanged, backups =
   // Hidden pages stay in the document, so every id is this sheet's own.
   const ids = { heading: useId(), text: useId(), pending: useId(), provider: useId() };
   const describedBy = [ids.text, item.status === "pending" ? ids.pending : null, item.skipAi ? null : ids.provider].filter(Boolean).join(" ");
+  // What is drawn. While the sheet slides out it keeps "Deleting…", its problem line and the item as they were (USE-332).
+  const shown = useLeavingSheet(dialog, open, { item, busy, problem, backups });
 
   // Whether the sheet is open follows the state and nothing else. Focus
   // starts on "Cancel", and goes back to "Delete item" when the sheet closes
@@ -179,32 +183,32 @@ export function DeleteItem({ item, owner, onDeleted, onAccountChanged, backups =
         onClick={(event) => {
           if (event.target === event.currentTarget) close();
         }}
-        className="fixed inset-0 m-0 mt-auto max-h-[calc(100dvh-1.5rem)] w-full max-w-none overflow-y-auto rounded-t-sheet border-t border-border bg-background text-foreground backdrop:bg-scrim max-md:motion-safe:open:animate-sheet-up md:m-auto md:w-[480px] md:rounded-sheet md:border"
+        className="sheet-motion fixed inset-0 m-0 mt-auto max-h-[calc(100dvh-1.5rem)] w-full max-w-none overflow-y-auto rounded-t-sheet border-t border-border bg-background text-foreground backdrop:bg-scrim md:m-auto md:w-[480px] md:rounded-sheet md:border"
       >
-        {open ? (
+        {shown ? (
           <div className="px-4 pt-5 pb-[calc(1rem+env(safe-area-inset-bottom))] md:p-6">
             <div className="flex items-center justify-between gap-3">
               <h2 id={ids.heading} className="font-serif text-heading font-medium">
                 Delete this item?
               </h2>
-              <button type="button" onClick={close} aria-label="Close" aria-disabled={busy || undefined} className={`-mr-2 flex size-11 shrink-0 items-center justify-center rounded-control text-muted ${FOCUS}`}>
+              <button type="button" onClick={close} aria-label="Close" aria-disabled={shown.busy || undefined} className={`-mr-2 flex size-11 shrink-0 items-center justify-center rounded-control text-muted ${FOCUS}`}>
                 <CloseIcon size={20} />
               </button>
             </div>
             {/* Which item: a text node, with its own reading direction, and not part of the description. */}
             <p className="mt-3 line-clamp-2 font-serif text-title font-medium wrap-anywhere">
-              <bdi>{detailTitle(item)}</bdi>
+              <bdi>{detailTitle(shown.item)}</bdi>
             </p>
             <p id={ids.text} className="mt-2 text-body-sm text-muted">
-              {deleteParagraph(item.kind, backups)}
+              {deleteParagraph(shown.item.kind, shown.backups)}
             </p>
-            {item.status === "pending" ? (
+            {shown.item.status === "pending" ? (
               <p id={ids.pending} className="mt-2 flex items-start gap-2 text-meta text-muted">
                 <ClockIcon className="mt-px" />
                 <span>{DELETE_PENDING_LINE}</span>
               </p>
             ) : null}
-            {item.skipAi ? null : (
+            {shown.item.skipAi ? null : (
               <p id={ids.provider} className="mt-2 flex items-start gap-2 text-meta text-muted">
                 <InfoIcon className="mt-px" />
                 <span>{DELETE_PROVIDER_LINE}</span>
@@ -213,7 +217,7 @@ export function DeleteItem({ item, owner, onDeleted, onAccountChanged, backups =
             <div className="mt-6">
               {/* Always present, so a screen reader announces a problem when it appears. */}
               <div role="alert" className="mb-3 empty:hidden">
-                {problem === "signed_out" ? (
+                {shown.problem === "signed_out" ? (
                   <>
                     <ErrorLine>You&apos;ve been signed out, so this item wasn&apos;t deleted. Sign in again to continue.</ErrorLine>
                     {/* A plain link, so the sign-in page loads as a new document. */}
@@ -221,15 +225,15 @@ export function DeleteItem({ item, owner, onDeleted, onAccountChanged, backups =
                       Sign in again
                     </a>
                   </>
-                ) : problem ? (
-                  <ErrorLine>{PROBLEM_TEXT[problem]}</ErrorLine>
+                ) : shown.problem ? (
+                  <ErrorLine>{PROBLEM_TEXT[shown.problem]}</ErrorLine>
                 ) : null}
               </div>
-              <Button ref={danger} variant="danger" onClick={() => void confirm()} aria-disabled={busy || undefined} className={BUSY}>
-                {busy ? "Deleting…" : "Delete"}
+              <Button ref={danger} variant="danger" onClick={() => void confirm()} aria-disabled={shown.busy || undefined} className={BUSY}>
+                {shown.busy ? "Deleting…" : "Delete"}
               </Button>
             </div>
-            <Button ref={cancel} variant="outlined" onClick={close} aria-disabled={busy || undefined} className="mt-3 aria-disabled:text-muted">
+            <Button ref={cancel} variant="outlined" onClick={close} aria-disabled={shown.busy || undefined} className="mt-3 aria-disabled:text-muted">
               Cancel
             </Button>
           </div>

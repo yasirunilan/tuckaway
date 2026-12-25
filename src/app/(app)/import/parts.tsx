@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { Button } from "@/components/button";
 import { ClockIcon, ErrorIcon, EyeOffIcon, InfoIcon, PauseCircleIcon } from "@/components/icons";
@@ -10,6 +10,8 @@ import type { DataBudget } from "@/lib/limits/data-budget";
 import { allowanceTime, importNote, type NoticeLines } from "@/lib/limits/data-budget-words";
 import { displayName } from "@/lib/import/names";
 import { REASON_TEXT, type FailureRow } from "@/lib/import/state";
+
+import { useLeavingSheet } from "../sheet-leaving";
 
 // The pieces of the import screen (docs/DESIGN.md, "Screenshot import"):
 // status line, progress bar, counts, notes, failure lists and the
@@ -273,6 +275,10 @@ export function Confirm({ open, heading, text, primary, secondary, safe, onPrima
   const opener = useRef<Element | null>(null);
   const primaryButton = useRef<HTMLButtonElement>(null);
   const secondaryButton = useRef<HTMLButtonElement>(null);
+  // While it slides out it keeps the words it had, though the screen behind has moved on (USE-332).
+  const shown = useLeavingSheet(dialog, open, { heading, text, primary, secondary });
+  // Each confirmation's own: one sliding out can still be drawn as the next opens.
+  const ids = { heading: useId(), text: useId() };
 
   useEffect(() => {
     const element = dialog.current;
@@ -310,8 +316,8 @@ export function Confirm({ open, heading, text, primary, secondary, safe, onPrima
     <dialog
       ref={dialog}
       role="alertdialog"
-      aria-labelledby="import-confirm-heading"
-      aria-describedby="import-confirm-text"
+      aria-labelledby={ids.heading}
+      aria-describedby={ids.text}
       onCancel={(event) => {
         event.preventDefault();
         dismiss();
@@ -319,15 +325,15 @@ export function Confirm({ open, heading, text, primary, secondary, safe, onPrima
       onClick={(event) => {
         if (event.target === event.currentTarget) dismiss();
       }}
-      className="fixed inset-0 m-0 mt-auto max-h-[calc(100dvh-3rem)] w-full max-w-none overflow-y-auto rounded-t-sheet border-t border-border bg-background text-foreground backdrop:bg-scrim max-md:motion-safe:open:animate-sheet-up md:m-auto md:w-[480px] md:rounded-sheet md:border"
+      className="sheet-motion fixed inset-0 m-0 mt-auto max-h-[calc(100dvh-3rem)] w-full max-w-none overflow-y-auto rounded-t-sheet border-t border-border bg-background text-foreground backdrop:bg-scrim md:m-auto md:w-[480px] md:rounded-sheet md:border"
     >
-      {open ? (
+      {shown ? (
         <div className="px-4 pt-5 pb-[calc(1rem+env(safe-area-inset-bottom))] md:p-6">
-          <h2 id="import-confirm-heading" className="font-serif text-heading font-medium">
-            {heading}
+          <h2 id={ids.heading} className="font-serif text-heading font-medium">
+            {shown.heading}
           </h2>
-          <p id="import-confirm-text" className="mt-3 text-body-sm">
-            {text}
+          <p id={ids.text} className="mt-3 text-body-sm">
+            {shown.text}
           </p>
           <Button
             ref={primaryButton}
@@ -338,7 +344,7 @@ export function Confirm({ open, heading, text, primary, secondary, safe, onPrima
             }}
             className="mt-6"
           >
-            {primary}
+            {shown.primary}
           </Button>
           <Button
             ref={secondaryButton}
@@ -349,7 +355,7 @@ export function Confirm({ open, heading, text, primary, secondary, safe, onPrima
             }}
             className="mt-3"
           >
-            {secondary}
+            {shown.secondary}
           </Button>
         </div>
       ) : null}
