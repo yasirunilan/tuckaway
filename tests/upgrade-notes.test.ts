@@ -237,8 +237,8 @@ const NOTES: { issue: string; heading: string; migration: string; applied: strin
   },
   // In UTC the records place this push on 11 Dec 2026. The migration first
   // appears in #134's first commit, at 18:46 UTC on 11 Dec 2026, and the
-  // coordinator's handoff notes, the entry for part 2's merge, about 19:27 UTC
-  // on 11 Dec, record it applied. #134 merged at 19:26 (USE-264).
+  // coordinator's check of the hosted project at 19:26 UTC on 11 Dec, also in
+  // the coordinator's handoff notes, shows it applied (USE-264).
   {
     issue: "USE-137, part 2",
     heading: "### USE-137, part 2: links and notes are stored encrypted, whichever way they are saved",
