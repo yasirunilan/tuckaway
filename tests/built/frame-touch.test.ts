@@ -210,6 +210,12 @@ async function settled(tab: ChromeTab) {
 async function touch(tab: ChromeTab, href: string, gesture: Gesture) {
   await settled(tab);
   const { x, y } = await pointOf(tab, href);
+  if (gesture === "long-press") {
+    // A held touch sent as touch events is a click in headless Chrome. Its own
+    // gesture is a long press as on a phone: the link's menu, and no click.
+    await tab.send("Input.synthesizeTapGesture", { x, y, duration: 900, tapCount: 1, gestureSourceType: "touch" });
+    return;
+  }
   await tab.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
   if (gesture === "scroll") {
     for (let step = 1; step <= 6; step++) {
@@ -217,7 +223,6 @@ async function touch(tab: ChromeTab, href: string, gesture: Gesture) {
       await sleep(16);
     }
   }
-  if (gesture === "long-press") await sleep(900);
   if (gesture === "late-tap") await sleep(50);
   await tab.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
 }
