@@ -3,135 +3,514 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-// USE-302 (decision 233, threat 293): the shell saves each command line as it
-// was typed, so a README step that gives the hosted secret key or the cron
-// secret to a command on the owner's computer must never have the value typed
-// into the line. Each such step reads it with `read -rs X`, gives it to the
-// one command as "$X" and unsets X on the same line; the cron secret reaches
-// curl's header only through standard input (`printf … | curl -H @-`). This
-// reads every code block and every inline code span that runs curl or pnpm,
-// and fails on any other form, and on a README without the clean-up of lines
-// an earlier run left.
+// USE-302 and USE-305 (decision 233, threat 293): the shell saves each command
+// line as it was typed, and macOS lists every running program's arguments to
+// every user of the computer. So a README step that gives the hosted secret
+// key, the cron secret or the Turnstile secret to a command on the owner's
+// computer reads it with `read -rs X`, gives it to the command only in its
+// environment (`NAME="$X" command`) or on its standard input (`printf … "$X" |
+// command`, where printf is built into the shell and starts no process), and
+// unsets X, all on one line: a pasted block can't then hand its next line to
+// `read`. This reads every code block, of every kind, and every inline code
+// span, refuses a code block it can't read, and fails on any other form.
 
 const README = readFileSync(path.join(process.cwd(), "README.md"), "utf8");
 
 const SECRETS = ["SUPABASE_SECRET_KEY", "CRON_SECRET"];
-// The local stack's own key, in the restore drill: not the hosted one.
-const LOCAL_KEY = "<the stack's service role key>";
+// The restore drill's two lines, run on a private local stack with made-up
+// data: the stack's own key, not the hosted one, and the local backup route.
+// Held word for word, so a command added to either line is checked.
+const DRILL_KEY =
+  "SUPABASE_SECRET_KEY=<the stack's service role key> pnpm backup:restore --from-dir <the folder>  --age-key <drill-age-key.txt> --main-key .env.local  --db postgresql://postgres:postgres@127.0.0.1:<database port>/postgres --api http://127.0.0.1:<API port>  --at <the first snapshot> --check";
+const DRILL_ROUTE = 'curl -s -X POST -H "authorization: Bearer <the CRON_SECRET>" http://localhost:3000/api/backup/run';
 // A session's token, which lasts an hour and is neither secret (out of scope).
 const SESSION_TOKEN = "<access token>";
+// The one key a command may be given typed into an apikey header.
+const PUBLISHABLE_KEY = "<publishable key>";
 const CLEANUP_HEADING = "**If an earlier run left a secret in your history.**";
 const CLEANUP_LINE =
   "find ~/.zsh_history ~/.zsh_sessions ~/.bash_history ~/.bash_sessions -type f 2>/dev/null | while IFS= read -r f; do n=$(LC_ALL=C grep -a -c -E 'SUPABASE_SECRET_KEY|CRON_SECRET|[Aa]uthorization: *Bearer.*api.(worker|backup).run' \"$f\"); [ \"$n\" -gt 0 ] && LC_ALL=C sed -i '' -E '/SUPABASE_SECRET_KEY|CRON_SECRET|[Aa]uthorization: *Bearer.*api.(worker|backup).run/d' \"$f\" && echo \"$n lines removed from $f\"; done";
+// A window left open writes its own unsaved lines back when it closes.
+const CLEANUP_WINDOWS = "close every other terminal window, open one new window";
 const DRILL_SECRET = "a made-up `CRON_SECRET`, never the live one";
+// Prose that names a secret or a header without giving one to a command.
+const PROSE = ["Authorization: Bearer <token>", "Authorization: Bearer <CRON_SECRET>", 'CRON_SECRET="…"'];
+// USE-306 keeps the new project's database password out of the restore
+// tool's arguments. Until it is done, its step's read line (no unset on it)
+// and its command (--db "$TARGET_DB") stay as they are, word for word.
+const USE_306 = [
+  "read -rs BACKUP_B2_KEY_ID; read -rs BACKUP_B2_KEY; read -rs SUPABASE_SECRET_KEY; read -rs TARGET_DB",
+  "pnpm backup:restore --age-key <age key file> --main-key <main key file>  --db \"$TARGET_DB\" --db-ca <the new project's certificate file> --api https://<new project ref>.supabase.co",
+];
 
 type Command = { line: number; text: string; inline: boolean };
+type Refusal = { line: number; why: string };
 
-const FENCE = /^\s*(```|~~~)\s*([A-Za-z0-9-]*)\s*$/;
-// Blocks of these kinds hold no shell commands.
-const NOT_SHELL = new Set(["sql", "json", "js", "ts", "toml", "text", "html", "css", "yaml"]);
+const FENCE = /^([ \t]*)(`{3,}|~{3,})(.*)$/;
+const CLOSING_FENCE = /^[ \t]*(`{3,}|~{3,})[ \t]*$/;
+const LIST_ITEM = /^([ \t]*)([-*+]|\d{1,9}[.)])([ \t]+|$)/;
+// A fence after a quote's `>` or a list item's marker, on the same line.
+const CONTAINED_FENCE = /^[ \t]*(?:(?:>[ \t]?|(?:[-*+]|\d{1,9}[.)])[ \t]+))+(?:`{3,}|~{3,})/;
+const QUOTE = /^(?:[ \t]*>[ \t]?)+/;
+const HEADING = /^[ \t]*#{1,6}([ \t]|$)/;
+const THEMATIC_BREAK = /^[ \t]*([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
+const SETEXT_UNDERLINE = /^[ \t]*(?:=+|-+)[ \t]*$/;
+const TABLE_DELIMITER = /^[ \t]*\|?(?:[ \t]*:?-+:?[ \t]*\|)+(?:[ \t]*:?-+:?[ \t]*)?$/;
 
-/**
- * The commands in a README: each logical line of a code block that isn't of
- * another language (a line ending in `\` joined to the next), and each inline
- * code span outside the blocks that runs curl or pnpm. Lines are 1-based.
- */
-function commands(readme: string): Command[] {
-  const found: Command[] = [];
-  let kind: string | null = null;
-  let pending: Command | null = null;
-  readme.split("\n").forEach((raw, index) => {
-    const fence = FENCE.exec(raw);
-    if (fence) {
-      if (kind === null) kind = fence[2].toLowerCase();
-      else {
-        if (pending) found.push(pending);
-        pending = null;
-        kind = null;
-      }
-      return;
-    }
-    if (kind !== null) {
-      if (NOT_SHELL.has(kind)) return;
-      const text = raw.trim();
-      pending = pending ? { ...pending, text: `${pending.text.slice(0, -1)} ${text}` } : { line: index + 1, text, inline: false };
-      if (!text.endsWith("\\")) {
-        found.push(pending);
-        pending = null;
-      }
-      return;
-    }
-    for (const span of raw.matchAll(/`([^`]+)`/g)) {
-      if (/\b(curl|pnpm)\b/.test(span[1])) found.push({ line: index + 1, text: span[1], inline: true });
-    }
-  });
-  return found;
+/** How many columns a line's leading spaces and tabs take, a tab reaching the next multiple of four. */
+function columns(lead: string): number {
+  let column = 0;
+  for (const c of lead) column = c === "\t" ? column + 4 - (column % 4) : column + 1;
+  return column;
 }
 
-const isLocal = (text: string) => /\bcurl\b[^|;]*\shttps?:\/\/(localhost|127\.0\.0\.1):/.test(text) && !/https:\/\/</.test(text);
+/**
+ * Follows the list items a run of Markdown lines is in, to tell an indented
+ * code block (four columns past its list item's text, where no paragraph
+ * goes on) from a list item's own indented lines.
+ */
+function indentation() {
+  const items: number[] = []; // each open list item's text column
+  let paragraph = false; // an indented code block can't interrupt a paragraph
+  let table = false; // a table's rows, which no paragraph goes on from
+  return {
+    /** Reads one line of text, a fence's opening line or a quote's line; whether it is in an indented code block. */
+    code(raw: string, kind: "text" | "fence" | "quote", quoteGoesOn = false): boolean {
+      if (!raw.trim()) {
+        paragraph = false;
+        table = false;
+        return false;
+      }
+      const indent = columns(/^[ \t]*/.exec(raw)?.[0] ?? "");
+      // `* * *` and `- - -` are thematic breaks, not list items.
+      const rule = kind === "text" && THEMATIC_BREAK.test(raw);
+      const item = kind === "text" && !rule ? LIST_ITEM.exec(raw) : null;
+      // A line that goes on with no paragraph is outside the list items it isn't indented into.
+      if (!paragraph || kind !== "text" || item) while (items.length && indent < (items.at(-1) ?? 0)) items.pop();
+      if (!paragraph && indent >= (items.at(-1) ?? 0) + 4) return true;
+      if (item) {
+        const gap = columns(item[3]);
+        items.push(indent + item[2].length + (gap === 0 || gap > 4 ? 1 : gap));
+      }
+      // A heading, a thematic break, a setext heading's underline and a table's rows end a paragraph.
+      if (kind !== "text") table = false;
+      else if (paragraph && TABLE_DELIMITER.test(raw)) table = true;
+      const ends = HEADING.test(raw) || rule || (paragraph && SETEXT_UNDERLINE.test(raw)) || table;
+      paragraph = kind === "quote" ? quoteGoesOn : kind === "text" && !ends;
+      return false;
+    },
+    fenceEnded() {
+      paragraph = false;
+    },
+    get paragraph() {
+      return paragraph;
+    },
+  };
+}
 
-/** What is wrong with one command: a way of giving a secret that the shell would save with its value. */
-function problems(command: Pick<Command, "text">): string[] {
+/**
+ * A README's commands: each logical line of a code block of any kind (a line
+ * ending in `\` joined to the next), and each inline code span outside the
+ * blocks. Also the lines of any code block this can't read: a fence of four or
+ * more backticks or tildes, a fence on a quote's or a list item's line, and an
+ * indented code block. Lines are 1-based.
+ */
+function scan(readme: string): { found: Command[]; refused: Refusal[] } {
+  const found: Command[] = [];
+  const refused: Refusal[] = [];
+  const outer = indentation();
+  let quoted = indentation();
+  let fence: string | null = null;
+  let pending: Command | null = null;
+  const lines = readme.split("\n");
+  lines.forEach((raw, index) => {
+    const line = index + 1;
+    if (fence !== null) {
+      const close = CLOSING_FENCE.exec(raw);
+      if (close && close[1][0] === fence[0] && close[1].length >= fence.length) {
+        if (pending) found.push(pending);
+        pending = null;
+        fence = null;
+        outer.fenceEnded();
+      } else if (fence.length === 3) {
+        const text = raw.trim();
+        pending = pending ? { ...pending, text: `${pending.text.slice(0, -1)} ${text}` } : { line, text, inline: false };
+        if (!text.endsWith("\\")) {
+          found.push(pending);
+          pending = null;
+        }
+      }
+      return;
+    }
+    if (CONTAINED_FENCE.test(raw)) refused.push({ line, why: "a fence on a quote's or a list item's line" });
+    const quote = QUOTE.exec(raw);
+    if (quote) {
+      if (quoted.code(raw.slice(quote[0].length), "text")) refused.push({ line, why: "an indented code block in a quote" });
+      outer.code(raw, "quote", quoted.paragraph);
+    } else {
+      quoted = indentation();
+      const open = FENCE.exec(raw);
+      const opens = open !== null && !(open[2][0] === "`" && open[3].includes("`"));
+      if (outer.code(raw, opens ? "fence" : "text")) {
+        refused.push({ line, why: "an indented code block" });
+        return;
+      }
+      if (open && opens) {
+        if (open[2].length > 3) refused.push({ line, why: "a fence of four or more backticks or tildes" });
+        fence = open[2];
+        return;
+      }
+    }
+    // A backtick left open at the line's end, with the paragraph going on, starts a span the next line ends.
+    if (!CONTAINED_FENCE.test(raw) && raw.replace(/`[^`]+`/g, "").includes("`") && lines[index + 1]?.trim()) refused.push({ line, why: "an inline code span split over two lines" });
+    for (const span of raw.matchAll(/`([^`]+)`/g)) found.push({ line, text: span[1], inline: true });
+  });
+  return { found, refused };
+}
+
+const commands = (readme: string): Command[] => scan(readme).found;
+
+type Word = { text: string; at: number };
+type Part = { words: Word[]; op: string };
+
+/**
+ * A line split as the shell splits it at the top level: its simple commands,
+ * each with its words and the operator after it. Quotes and `$( … )` keep
+ * their spaces and operators inside one word.
+ */
+function shellParts(line: string): Part[] {
+  const parts: Part[] = [];
+  let words: Word[] = [];
+  let word: Word | null = null;
+  const stack: string[] = [];
+  const add = (text: string, at: number) => {
+    if (word) word.text += text;
+    else word = { text, at };
+  };
+  const end = () => {
+    if (word) words.push(word);
+    word = null;
+  };
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    const top = stack.at(-1);
+    if (top === "'") {
+      add(c, i);
+      if (c === "'") stack.pop();
+      continue;
+    }
+    if (c === "\\" && i + 1 < line.length) {
+      add(c + line[i + 1], i);
+      i++;
+      continue;
+    }
+    if (top === '"') {
+      add(c, i);
+      if (c === '"') stack.pop();
+      else if (c === "$" && line[i + 1] === "(") {
+        add("(", i + 1);
+        i++;
+        stack.push("$(");
+      }
+      continue;
+    }
+    if (c === "'" || c === '"') {
+      add(c, i);
+      stack.push(c);
+      continue;
+    }
+    if (c === "$" && line[i + 1] === "(") {
+      add("$(", i);
+      i++;
+      stack.push("$(");
+      continue;
+    }
+    if (top === "$(") {
+      add(c, i);
+      if (c === ")") stack.pop();
+      continue;
+    }
+    if (/\s/.test(c)) {
+      end();
+      continue;
+    }
+    if (c === ";" || c === "|" || (c === "&" && line[i + 1] === "&")) {
+      end();
+      let op = c;
+      if (c !== ";" && line[i + 1] === c) {
+        op += c;
+        i++;
+      }
+      parts.push({ words, op });
+      words = [];
+      continue;
+    }
+    add(c, i);
+  }
+  end();
+  if (words.length) parts.push({ words, op: "" });
+  return parts;
+}
+
+const KEYWORDS = new Set(["do", "then", "else", "elif", "if", "while", "until", "!", "{", "(", "time"]);
+const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
+const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/** A simple command's leading assignments, the program it runs and that program's arguments. */
+function shape(part: Part): { assignments: Word[]; program: Word | null; args: Word[] } {
+  let i = 0;
+  while (i < part.words.length && KEYWORDS.has(part.words[i].text)) i++;
+  const start = i;
+  while (i < part.words.length && ASSIGNMENT.test(part.words[i].text)) i++;
+  return { assignments: part.words.slice(start, i), program: part.words[i] ?? null, args: part.words.slice(i + 1) };
+}
+
+/**
+ * The names a simple command reads with a silent `read`, with `-s` in any of
+ * its places: `read -rs K C`, `read -r -s K`, `read -p 'Key: ' -s K`, and
+ * zsh's `read -rs 'K?Key: '`.
+ */
+function silentReads(part: Part): Word[] {
+  const { program, args } = shape(part);
+  if (program?.text !== "read" || !args.some((arg) => /^-[A-Za-z]*s[A-Za-z]*$/.test(arg.text))) return [];
+  return args
+    .filter((arg) => !arg.text.startsWith("-"))
+    .map((arg) => ({ text: arg.text.replace(/['"\\]/g, "").split("?")[0], at: arg.at }))
+    .filter((word) => NAME.test(word.text));
+}
+
+/** The names any README command reads with a silent `read`: the secret variables. */
+function secretNames(texts: string[]): Set<string> {
+  return new Set(texts.flatMap((text) => shellParts(text).flatMap((part) => silentReads(part).map((word) => word.text))));
+}
+
+/** The variables a word expands: $X, and every ${…} that names X, as ${X}, ${X:?}, ${X:0:16}, ${#X} or zsh's ${(U)X}. */
+const namesUsed = (text: string): string[] =>
+  [...text.matchAll(/\$(?:\{(?:\([^)]*\))*[#!^=~+]*([A-Za-z_][A-Za-z0-9_]*)|([A-Za-z_][A-Za-z0-9_]*))/g)].map((use) => use[1] ?? use[2]);
+
+/** Whether a simple command is a bare printf whose output goes straight into the next program. */
+const pipedPrintf = (part: Part) => {
+  const { assignments, program } = shape(part);
+  return program?.text === "printf" && assignments.length === 0 && part.op === "|";
+};
+
+const PIPE_READERS = new Set(["-H", "--header", "-d", "--data", "--data-ascii", "--data-binary", "--data-urlencode", "--json"]);
+
+/** Whether a simple command is curl reading its standard input as a header or a body, or pnpm hosted:auth. */
+function readsPipe(part: Part | undefined): boolean {
+  if (!part) return false;
+  const { assignments, program, args } = shape(part);
+  if (assignments.length) return false;
+  if (program?.text === "pnpm") return args[0]?.text === "hosted:auth";
+  return program?.text === "curl" && args.some((arg, index) => /^-[Hd]@-$/.test(arg.text) || (PIPE_READERS.has(arg.text) && args[index + 1]?.text === "@-"));
+}
+
+/** Whether a command sends the cron secret to an app's worker route: any bearer value but the wrong one, to any address but a preview's. */
+const workerCheck = (text: string) => /\/api\/worker\/run\b/.test(text) && /Bearer/i.test(text) && !/Bearer wrong\b/.test(text) && !text.includes("https://<preview address>/");
+
+/** What is wrong with one command: a way of giving a secret that the shell would save, or that other programs could list. */
+function problems(command: Pick<Command, "text">, names: Set<string> = README_NAMES): string[] {
   const { text } = command;
   const found: string[] = [];
+  const parts = shellParts(text);
+  const secret = new Set([...names, ...secretNames([text])]);
+
+  // Rule 1: a secret variable reaches a program only in its environment or
+  // from a piped printf, between its read -rs and its unset on the same line.
+  type Mark = { name: string; at: number };
+  const readsOf: Mark[] = [];
+  const unsetsOf: Mark[] = [];
+  // A bare `export NAME` passes on only a value the variable holds, and a read
+  // with no unset on its own line already fails; `export NAME="$X"` is a use.
+  const needs: Mark[] = [];
+  // A name given a secret variable's value on its own or with export, not just
+  // for one command, holds the secret too: it is a secret variable itself.
+  const copies: Mark[] = [];
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const part of parts) {
+      const { assignments, program, args } = shape(part);
+      const given = program === null ? assignments : program.text === "export" ? args : [];
+      for (const word of given) {
+        const name = ASSIGNMENT.test(word.text) ? word.text.slice(0, word.text.indexOf("=")) : null;
+        if (!name || copies.some((copy) => copy.at === word.at) || !namesUsed(word.text).some((used) => secret.has(used))) continue;
+        secret.add(name);
+        copies.push({ name, at: word.at });
+        grew = true;
+      }
+    }
+  }
+  for (const part of parts) {
+    const { assignments, program, args } = shape(part);
+    for (const word of silentReads(part)) readsOf.push({ name: word.text, at: word.at });
+    if (program?.text === "unset") for (const arg of args) unsetsOf.push({ name: arg.text, at: arg.at });
+    // printenv naming a secret variable prints it, so it is a use like any other.
+    if (program?.text === "printenv") for (const arg of args) if (secret.has(arg.text)) found.push(`printenv ${arg.text} prints a secret variable`);
+    for (const word of part.words) {
+      for (const name of namesUsed(word.text)) {
+        if (!secret.has(name)) continue;
+        const inEnvironment = (assignments.includes(word) || (program?.text === "export" && args.includes(word))) && new RegExp(`^[A-Za-z_][A-Za-z0-9_]*="\\$${name}"$`).test(word.text);
+        const onStandardInput = pipedPrintf(part) && args.includes(word) && word.text === `"$${name}"`;
+        if (!inEnvironment && !onStandardInput) found.push(`$${name} reaches ${program ? program.text : "the line"} other than in its environment or from a piped printf: ${word.text}`);
+        needs.push({ name, at: word.at });
+      }
+    }
+  }
+  for (const read of readsOf) {
+    if (!unsetsOf.some((unset) => unset.name === read.name && unset.at > read.at)) found.push(`${read.name} is read with read -rs but not unset later on the line`);
+  }
+  for (const copy of copies) {
+    if (!unsetsOf.some((unset) => unset.name === copy.name && unset.at > copy.at)) found.push(`${copy.name} is given a secret variable's value but not unset later on the line`);
+  }
+  for (const need of needs) {
+    const source = [...readsOf, ...copies].some((mark) => mark.name === need.name && mark.at < need.at);
+    if (!source) found.push(`$${need.name} has no read -rs ${need.name} before it on the line`);
+    if (!unsetsOf.some((unset) => unset.name === need.name && unset.at > need.at)) found.push(`$${need.name} has no unset ${need.name} after it on the line`);
+  }
+  // A piped printf that holds a secret feeds only curl reading it as a header
+  // or a body, or pnpm hosted:auth: another program, such as xargs, can put
+  // what it reads in a command's arguments.
+  parts.forEach((part, index) => {
+    const holdsSecret = part.words.some((word) => namesUsed(word.text).some((name) => secret.has(name)));
+    if (pipedPrintf(part) && holdsSecret && !readsPipe(parts[index + 1])) {
+      const next = parts[index + 1] ? shape(parts[index + 1]).program?.text : undefined;
+      found.push(`a piped printf feeds ${next ?? "nothing"}, not curl reading it with -H @- or -d @-, or pnpm hosted:auth`);
+    }
+  });
+
+  // Either setting given a value: only a variable, read and unset on the line.
   for (const name of SECRETS) {
     for (const match of text.matchAll(new RegExp(`(?<![A-Za-z0-9_])${name}=("[^"]*"|'[^']*'|<[^>]*>|[^\\s;|&]*)`, "g"))) {
       const value = match[1];
-      if (name === "SUPABASE_SECRET_KEY" && value === LOCAL_KEY) continue;
       const variable = /^"\$([A-Za-z_][A-Za-z0-9_]*)"$/.exec(value)?.[1];
       if (!variable) {
         found.push(`${name} is given a value typed into the line: ${name}=${value}`);
         continue;
       }
       const at = match.index ?? 0;
-      const before = text.slice(0, at);
-      const after = text.slice(at + match[0].length);
-      if (!new RegExp(`(^|[;&|]\\s*)read -rs ([A-Za-z_][A-Za-z0-9_]* )*${variable}\\s*;`).test(before)) found.push(`${name}="$${variable}" has no read -rs ${variable} before it on the line`);
-      if (!new RegExp(`;\\s*unset ([A-Za-z_][A-Za-z0-9_]* )*${variable}\\b`).test(after)) found.push(`${name}="$${variable}" has no unset ${variable} after it on the line`);
+      if (!new RegExp(`(^|[;&|]\\s*)read -rs ([A-Za-z_][A-Za-z0-9_]* )*${variable}\\s*;`).test(text.slice(0, at))) found.push(`${name}="$${variable}" has no read -rs ${variable} before it on the line`);
+      if (!new RegExp(`;\\s*unset ([A-Za-z_][A-Za-z0-9_]* )*${variable}\\b`).test(text.slice(at + match[0].length))) found.push(`${name}="$${variable}" has no unset ${variable} after it on the line`);
     }
   }
-  if (/<secret key>|<cron secret>/i.test(text)) found.push("a placeholder for the secret key or the cron secret is typed into the line");
-  if (/\bcurl\b/.test(text) && !isLocal(text)) {
-    for (const match of text.matchAll(/authorization:\s*Bearer\s+([^"']*)/gi)) {
-      const value = match[1].trim();
-      if (value.startsWith(SESSION_TOKEN)) continue;
-      if (/[<]|\$\(/.test(value)) found.push(`an authorization header holds ${value.includes("$(") ? "a $(…)" : "a placeholder"}: ${value}`);
+
+  // Rule 2: the only key typed into an apikey header is the publishable one;
+  // a secret one comes from a piped printf as `%s`.
+  for (const part of parts) {
+    const { args } = shape(part);
+    for (const word of part.words) {
+      for (const match of word.text.matchAll(/apikey:\s*([^"'\\]*)/gi)) {
+        const value = match[1].trim();
+        if (value === PUBLISHABLE_KEY) continue;
+        if (value === "%s" && pipedPrintf(part) && args[0] === word) continue;
+        found.push(`an apikey header holds ${value || "a value from elsewhere"}, not ${PUBLISHABLE_KEY}`);
+      }
     }
-    if (/\/api\/(worker|backup)\/run\b/.test(text) && /Bearer/i.test(text) && !/Bearer wrong\b/.test(text)) {
-      const piped = /(^|;\s*)read -rs ([A-Za-z_][A-Za-z0-9_]*);\s*printf 'authorization: Bearer %(\.16)?s\\n' "\$\2" \| curl [^|;]*-H @- [^;]*;\s*unset \2$/.exec(text);
-      if (!piped) found.push("the cron secret reaches the route other than as read -rs, then printf … | curl … -H @-, then unset");
-    }
+  }
+
+  // Rule 3: no placeholder for a secret, however worded, and no secret key itself.
+  for (const match of text.matchAll(/<([A-Za-z][^<>]*)>/g)) {
+    if (/secret|service[ _-]?(role|key)|cron/i.test(match[1])) found.push(`a placeholder for a secret is typed into the line: ${match[0]}`);
+  }
+  if (/sb_secret_/.test(text)) found.push("a secret key is typed into the line");
+
+  // An authorization header holds no placeholder or command output, and the
+  // cron secret reaches its routes only from a piped printf.
+  for (const match of text.matchAll(/authorization:\s*Bearer\s+([^"']*)/gi)) {
+    const value = match[1].trim();
+    if (value.startsWith(SESSION_TOKEN)) continue;
+    if (/[<]|\$\(/.test(value)) found.push(`an authorization header holds ${value.includes("$(") ? "a $(…)" : "a placeholder"}: ${value}`);
+  }
+  if (/\/api\/(worker|backup)\/run\b/.test(text) && /Bearer/i.test(text) && !/Bearer wrong\b/.test(text)) {
+    const piped = /(^|;\s*)read -rs ([A-Za-z_][A-Za-z0-9_]*);\s*printf 'authorization: Bearer %(\.16)?s\\n' "\$\2" \| curl [^|;]*-H @- [^;]*;\s*unset \2$/.exec(text);
+    if (!piped) found.push("the cron secret reaches the route other than as read -rs, then printf … | curl … -H @-, then unset");
+  }
+
+  // Rule 5: the worker check, found by its route, sends the first 16 characters, never more.
+  if (workerCheck(text) && !/printf 'authorization: Bearer %\.16s\\n'/.test(text)) {
+    found.push("the worker route's check sends more than the first 16 characters of the cron secret");
+  }
+
+  // Rule 7: a program reads its standard input once, so the piped secret is all it reads there.
+  for (const part of parts) {
+    const words = part.words.map((word) => word.text);
+    const atStdin = words.filter((word) => /^(["']?)@-\1$/.test(word) || /^-[A-Za-z]@-$/.test(word) || /^--[a-z-]+=@-$/.test(word));
+    const uploads = words.filter((word, index) => word === "-T-" || ((word === "-T" || word === "--upload-file") && words[index + 1] === "-"));
+    if (atStdin.length + uploads.length > 1) found.push(`${shape(part).program?.text ?? "a command"} reads its standard input more than once`);
   }
   return found;
 }
 
-describe("the README's steps that give a secret to a command", () => {
-  const all = commands(README);
-  const giving = all.filter((command) => SECRETS.some((name) => command.text.includes(`${name}=`)) || /authorization:\s*Bearer/i.test(command.text));
+const ALL = commands(README);
+const README_NAMES = secretNames(ALL.map((command) => command.text));
 
-  it("are found: the code blocks and inline spans that give either secret, and the curl lines that send a header", () => {
+/** Why a command is left as it is, or null: prose, the restore tool's step, which USE-306 changes, or one of the restore drill's two lines. Each by its exact text. */
+function exemption(command: Command): string | null {
+  if (command.inline && PROSE.includes(command.text)) return "prose";
+  if (!command.inline && USE_306.includes(command.text)) return "USE-306";
+  if (!command.inline && command.text === DRILL_KEY) return "local key";
+  if (command.inline && command.text === DRILL_ROUTE) return "local route";
+  return null;
+}
+
+/** The piped forms: what each printf sends, and where the program after it sends it. */
+function pipedForms(texts: string[]): string[] {
+  return texts.flatMap((text) => {
+    const parts = shellParts(text);
+    return parts.flatMap((part, index) => {
+      const next = parts[index + 1];
+      if (!pipedPrintf(part) || shape(next).program?.text !== "curl") return [];
+      const sends = /^'(authorization: Bearer|apikey:|secret=)/.exec(shape(part).args[0]?.text ?? "")?.[1] ?? "something else";
+      const to = /turnstile\/v0\/siteverify|storage\/v1\/object\/(sign\/)?items|api\/(worker|backup)\/run/.exec(text)?.[0] ?? "elsewhere";
+      return [`${sends} to ${to}`];
+    });
+  });
+}
+
+describe("the README's steps that give a secret to a command", () => {
+  it("are found: the code blocks and inline spans that give a secret, and the piped forms", () => {
     // Positive cases, so the test can't pass on a README it read nothing of.
-    const owner = giving.filter((command) => command.text.includes("pnpm owner:create"));
-    const checkLive = giving.filter((command) => command.text.includes("pnpm check:live"));
-    const piped = giving.filter((command) => command.text.includes("-H @-"));
+    const owner = ALL.filter((command) => command.text.includes("pnpm owner:create") && command.text.includes("SUPABASE_SECRET_KEY="));
+    const checkLive = ALL.filter((command) => command.text.includes("pnpm check:live") && command.text.includes("CRON_SECRET="));
     expect(owner.map((command) => command.inline)).toEqual([false, false]);
     expect(checkLive.map((command) => command.text.includes("--local"))).toEqual([false, true]);
-    expect(piped.map((command) => command.inline)).toEqual([false, true, true]);
-    expect(piped.map((command) => /api\/(worker|backup)\/run/.exec(command.text)?.[0])).toEqual(["api/worker/run", "api/worker/run", "api/backup/run"]);
+    expect(pipedForms(ALL.map((command) => command.text))).toEqual([
+      "secret= to turnstile/v0/siteverify",
+      "apikey: to storage/v1/object/items",
+      "authorization: Bearer to api/worker/run",
+      "authorization: Bearer to api/worker/run",
+      "apikey: to storage/v1/object/sign/items",
+      "authorization: Bearer to api/backup/run",
+    ]);
+    expect([...README_NAMES].sort()).toEqual(["BACKUP_B2_KEY", "BACKUP_B2_KEY_ID", "C", "K", "S", "SUPABASE_SECRET_KEY", "TARGET_DB", "TOKEN"]);
+    // The worker check, found by its route: one line, and it sends only the first 16 characters.
+    expect(ALL.filter((command) => workerCheck(command.text)).map((command) => /printf 'authorization: Bearer %\.16s\\n'/.test(command.text))).toEqual([true]);
   });
 
-  it("each read the secret with read -rs, give it as a variable and unset it, or send a header the shell saves without it", () => {
-    const wrong = giving.flatMap((command) => problems(command).map((problem) => `README line ${command.line}: ${problem}`));
+  it("are all in code blocks this test can read", () => {
+    expect(scan(README).refused).toEqual([]);
+  });
+
+  it("each read the secret with read -rs, give it in the environment or from a piped printf, and unset it on the same line", () => {
+    const wrong = ALL.filter((command) => exemption(command) === null).flatMap((command) => problems(command).map((problem) => `README line ${command.line}: ${problem}`));
     expect(wrong).toEqual([]);
   });
 
-  it("keep the local stack's own key and the drill's local route as they are, and nothing else", () => {
-    const exempt = giving.filter((command) => command.text.includes(LOCAL_KEY) || isLocal(command.text));
-    expect(exempt.map((command) => (command.text.includes(LOCAL_KEY) ? "local key" : "local route"))).toEqual(["local route", "local key"]);
-  });
-
-  it("type no placeholder for either secret anywhere in a command", () => {
-    expect(all.filter((command) => /<secret key>|<cron secret>/i.test(command.text))).toEqual([]);
+  it("leave as they are only three lines of prose, the restore tool's two lines (USE-306) and the restore drill's two, each word for word", () => {
+    const exempt = ALL.filter((command) => exemption(command) !== null);
+    expect(exempt.map((command) => [exemption(command), command.text])).toEqual([
+      ["prose", PROSE[0]],
+      ["prose", PROSE[1]],
+      ["USE-306", USE_306[0]],
+      ["USE-306", USE_306[1]],
+      ["local route", DRILL_ROUTE],
+      ["local key", DRILL_KEY],
+      ["prose", PROSE[2]],
+    ]);
+    // Each would fail without its exemption, and a command added to a drill line loses it.
+    expect(exempt.filter((command) => problems(command).length === 0)).toEqual([]);
+    const added = '; curl -s https://<project ref>.supabase.co/rest/v1/ -H "apikey: <publishable key>"';
+    expect(exemption({ line: 0, text: DRILL_KEY + added, inline: false })).toBeNull();
+    expect(exemption({ line: 0, text: DRILL_ROUTE + added, inline: true })).toBeNull();
   });
 });
 
@@ -139,8 +518,13 @@ describe("the README's words around those steps", () => {
   it("say once how to remove lines an earlier run left, with the clean-up line word for word", () => {
     expect(README.split(CLEANUP_HEADING)).toHaveLength(2);
     expect(README.split(CLEANUP_LINE)).toHaveLength(2);
-    const fenced = commands(README).filter((command) => command.text === CLEANUP_LINE);
+    const fenced = ALL.filter((command) => command.text === CLEANUP_LINE);
     expect(fenced).toEqual([expect.objectContaining({ inline: false })]);
+  });
+
+  it("tell the owner to close every other terminal window first", () => {
+    const paragraph = README.slice(README.indexOf(CLEANUP_HEADING)).split("\n\n")[0];
+    expect(paragraph).toContain(CLEANUP_WINDOWS);
   });
 
   it("promise nothing about a disk the history file is on", () => {
@@ -167,6 +551,46 @@ describe("the check itself", () => {
     ["the drill's local route moved to the live app", 'curl -s -X POST -H "authorization: Bearer <the CRON_SECRET>" https://<app>/api/backup/run'],
     ["a header from a variable on curl's own line", 'read -rs C; curl -s -X POST -H "authorization: Bearer $C" https://<app>/api/backup/run; unset C'],
     ["the piped form without unset", "read -rs C; printf 'authorization: Bearer %s\\n' \"$C\" | curl -s -X POST -H @- https://<app>/api/backup/run"],
+    ["the old Turnstile check", 'read -rs S; curl -s https://challenges.cloudflare.com/turnstile/v0/siteverify -d secret="$S" -d response=XXXX.DUMMY.TOKEN.XXXX; unset S'],
+    ["the old upload's read on its own line", "read -rs SUPABASE_SECRET_KEY"],
+    ["the old upload", 'curl -X POST "https://<new project ref>.supabase.co/storage/v1/object/items/<file_path>"  -H "apikey: $SUPABASE_SECRET_KEY" -H "content-type: application/octet-stream" --data-binary @<name>.bin'],
+    ["the old signing", 'curl -s -X POST "https://<project ref>.supabase.co/storage/v1/object/sign/items/$IMAGE_PATH"  -H "apikey: $SECRET_KEY" -H "content-type: application/json" -d \'{"expiresIn": 60}\''],
+    ["an apikey header from a variable", 'read -rs K; curl --header "apikey: $K" https://<project ref>.supabase.co/rest/v1/; unset K'],
+    ["wget with an apikey header", 'read -rs K; wget --header="apikey: $K" https://<project ref>.supabase.co/rest/v1/; unset K'],
+    ["node given the key", "read -rs K; node -e \"fetch(process.argv[1], { headers: { apikey: '$K' } })\" https://<project ref>.supabase.co/rest/v1/; unset K"],
+    ["an apikey placeholder worded otherwise", 'curl -s https://<project ref>.supabase.co/rest/v1/ -H "apikey: <the secret key>"'],
+    ["an apikey from the clipboard", 'curl -s https://<project ref>.supabase.co/rest/v1/ -H "apikey: $(pbpaste)"'],
+    ["a placeholder for the secret key in prose", "<your secret key>"],
+    ["a secret key in a text block", "SUPABASE_SECRET_KEY=sb_secret_x"],
+    ["the piped apikey without unset", "read -rs K; printf 'apikey: %s\\n' \"$K\" | curl -s -X POST \"https://<project ref>.supabase.co/storage/v1/object/sign/items/$IMAGE_PATH\" -H @-"],
+    ["the piped apikey with no read on its line", "printf 'apikey: %s\\n' \"$K\" | curl -s -X POST \"https://<project ref>.supabase.co/storage/v1/object/sign/items/$IMAGE_PATH\" -H @-; unset K"],
+    ["the worker check sending the whole secret", "read -rs C; printf 'authorization: Bearer %s\\n' \"$C\" | curl -s -o /dev/null -w '%{http_code}\\n' -X POST -H @- https://<app>/api/worker/run; unset C"],
+    ["a body from standard input beside the header", "read -rs K; printf 'apikey: %s\\n' \"$K\" | curl -s -X POST \"https://<new project ref>.supabase.co/storage/v1/object/items/$p\" -H @- --data-binary @-; unset K"],
+    ["an upload from standard input beside the header", "read -rs K; printf 'apikey: %s\\n' \"$K\" | curl -s \"https://<new project ref>.supabase.co/storage/v1/object/items/$p\" -H @- -T -; unset K"],
+    ["printf run as a program", "read -rs K; /usr/bin/printf 'apikey: %s\\n' \"$K\" | curl -s -X POST \"https://<project ref>.supabase.co/storage/v1/object/sign/items/$IMAGE_PATH\" -H @-; unset K"],
+    ["printf into a file", "read -rs K; printf 'apikey: %s\\n' \"$K\" > header.txt; curl -s -H @header.txt https://<project ref>.supabase.co/rest/v1/; unset K"],
+    ["the key exported for later lines", "read -rs K; export K; pnpm backup:restore --list"],
+    ["the key exported in an assignment, with no unset", 'read -rs K; export SUPABASE_SECRET_KEY="$K"; pnpm backup:restore --list'],
+    ["the key in a URL", 'read -rs K; curl -s "https://<project ref>.supabase.co/rest/v1/?apikey=$K"; unset K'],
+    ["the key as ${K:?} in a second header", "read -rs K; printf 'apikey: %s\\n' \"$K\" | curl -s -X POST \"https://<project ref>.supabase.co/storage/v1/object/sign/items/$IMAGE_PATH\" -H @- -H \"authorization: Bearer ${K:?}\"; unset K"],
+    ["the Turnstile secret as ${S:?} in a second form field", "read -rs S; printf 'secret=%s' \"$S\" | curl -s https://challenges.cloudflare.com/turnstile/v0/siteverify -d @- -d \"secret=${S:?}\" -d response=XXXX.DUMMY.TOKEN.XXXX; unset S"],
+    ["the key as ${K:-} in the upload's headers", "read -rs K; while read -r f p || [ -n \"$f\" ]; do printf 'apikey: %s\\n' \"$K\" | curl -s -X POST \"https://<new project ref>.supabase.co/storage/v1/object/items/$p\" -H @- -H \"x-key: ${K:-}\" --data-binary @\"$f\"; done < uploads.txt; unset K"],
+    ["the key's first characters as ${K:0:16}", 'read -rs K; curl -s -H "x-key: ${K:0:16}" https://<project ref>.supabase.co/rest/v1/; unset K'],
+    ["the key through a zsh flag, ${(U)K}", 'read -rs K; curl -s -H "x-key: ${(U)K}" https://<project ref>.supabase.co/rest/v1/; unset K'],
+    ["the worker check to a reworded address, sending the whole secret", "read -rs C; printf 'authorization: Bearer %s\\n' \"$C\" | curl -s -o /dev/null -w '%{http_code}\\n' -X POST -H @- https://<your app>/api/worker/run; unset C"],
+    ["the worker check without -w, sending the whole secret", "read -rs C; printf 'authorization: Bearer %s\\n' \"$C\" | curl -s -o /dev/null -X POST -H @- https://<app>/api/worker/run; unset C"],
+    ["a placeholder that says service key", "node scripts/x.mjs https://<project ref>.supabase.co <service key>"],
+    ["a piped printf into xargs", "read -rs K; printf 'apikey: %s' \"$K\" | xargs -I{} curl -s -H {} https://<project ref>.supabase.co/rest/v1/; unset K"],
+    ["a piped printf into curl's config", "read -rs K; printf 'header = \"apikey: %s\"\\n' \"$K\" | curl -s -K - https://<project ref>.supabase.co/rest/v1/; unset K"],
+    ["a zsh read with a prompt, its name in a header", "read -rs 'X?Key: '; curl -s -H \"authorization: Bearer $X\" https://<project ref>.supabase.co/rest/v1/; unset X"],
+    ["read -p before -s, its name in a header", "read -p 'Key: ' -s X; curl -s -H \"authorization: Bearer $X\" https://<project ref>.supabase.co/rest/v1/; unset X"],
+    ["the drill's local key on a line of its own", "SUPABASE_SECRET_KEY=<the stack's service role key> pnpm backup:restore --from-dir <the folder>"],
+    ["the drill's local route away from its step", DRILL_ROUTE],
+    ["a copy of the key exported, the copy not unset", 'read -rs K; export SUPABASE_SECRET_KEY="$K"; pnpm backup:restore --list; unset K'],
+    ["a copy of the key in the shell, not unset", 'read -rs K; X="$K"; unset K'],
+    ["a copy of a copy, not unset", 'read -rs K; A="$K"; B="$A"; unset K A'],
+    ["a copy of the key in a header", 'read -rs K; X="$K"; curl -s -H "x-key: $X" https://<project ref>.supabase.co/rest/v1/; unset K X'],
+    ["printenv into xargs after a bare export", 'read -rs K; export K; printenv K | xargs -I{} curl -s -H "authorization: Bearer {}" https://<project ref>.supabase.co/rest/v1/; unset K'],
   ];
 
   it.each(forms)("finds %s", (_name, text) => {
@@ -178,19 +602,98 @@ describe("the check itself", () => {
     ['read -rs K; read -rs C; SUPABASE_SECRET_KEY="$K" CRON_SECRET="$C" pnpm check:live --local; unset K C'],
     ["read -rs C; printf 'authorization: Bearer %.16s\\n' \"$C\" | curl -s -o /dev/null -w '%{http_code}\\n' -X POST -H @- https://<app>/api/worker/run; unset C"],
     ["curl -s -o /dev/null -w '%{http_code}\\n' -X POST -H 'authorization: Bearer wrong' https://<app>/api/worker/run"],
-    ['curl -s -X POST -H "authorization: Bearer <the CRON_SECRET>" http://localhost:3000/api/backup/run'],
-    [`SUPABASE_SECRET_KEY=${LOCAL_KEY} pnpm backup:restore --from-dir <the folder>`],
+    ["read -rs C; printf 'authorization: Bearer %s\\n' \"$C\" | curl -si -X POST -H @- https://<preview address>/api/worker/run | head -20; unset C"],
     ['curl -s "https://<project ref>.supabase.co/storage/v1/object/list/items" -H "apikey: <publishable key>" -H "authorization: Bearer <access token>"'],
     ["openssl rand -hex 32 | tr -d '\\n' | vercel env add CRON_SECRET production --sensitive"],
+    ["pbpaste | tr -d '[:space:]' | vercel env add SUPABASE_SECRET_KEY production --sensitive && printf '' | pbcopy"],
+    ["read -rs S; printf 'secret=%s' \"$S\" | curl -s https://challenges.cloudflare.com/turnstile/v0/siteverify -d @- -d response=XXXX.DUMMY.TOKEN.XXXX; unset S"],
+    ["read -rs K; while read -r f p || [ -n \"$f\" ]; do printf '%s: ' \"$f\"; printf 'apikey: %s\\n' \"$K\" | curl -sS -X POST \"https://<new project ref>.supabase.co/storage/v1/object/items/$p\" -H @- -H \"content-type: application/octet-stream\" --data-binary @\"$f\"; echo; done < uploads.txt; unset K"],
+    ["read -rs K; printf 'apikey: %s\\n' \"$K\" | curl -s -X POST \"https://<project ref>.supabase.co/storage/v1/object/sign/items/$IMAGE_PATH\" -H @- -H \"content-type: application/json\" -d '{\"expiresIn\": 60}'; unset K"],
+    ['read -rs TOKEN; printf %s "$TOKEN" | pnpm hosted:auth <project ref>; unset TOKEN'],
+    ["while read -r f p; do echo \"$f\"; done < uploads.txt"],
+    ["read -rs 'K?Key: '; printf 'apikey: %s\\n' \"$K\" | curl -s -X POST \"https://<project ref>.supabase.co/storage/v1/object/sign/items/$IMAGE_PATH\" -H @-; unset K"],
+    ["read -r -s S; printf 'secret=%s' \"$S\" | curl -s https://challenges.cloudflare.com/turnstile/v0/siteverify --data-binary @- -d response=XXXX.DUMMY.TOKEN.XXXX; unset S"],
+    ['read -rs K; export SUPABASE_SECRET_KEY="$K"; pnpm backup:restore --list; unset K SUPABASE_SECRET_KEY'],
+    ["read -rs K; X=\"$K\"; printf 'apikey: %s\\n' \"$X\" | curl -s -X POST \"https://<project ref>.supabase.co/storage/v1/object/sign/items/$IMAGE_PATH\" -H @-; unset K X"],
   ])("lets through %s", (text) => {
     expect(problems({ text })).toEqual([]);
   });
 
-  it("reads a command split over lines as one, and inline spans only when they run curl or pnpm", () => {
-    const found = commands(["```sh", "SUPABASE_SECRET_KEY=x pnpm a \\", "  --b", "```", "Run `CRON_SECRET=y pnpm c` and `CRON_SECRET=z`.", "```sql", "select 'CRON_SECRET=w';", "```"].join("\n"));
+  it("splits a line as the shell does: at its operators, not inside quotes or $( … )", () => {
+    const parts = shellParts("read -rs K; printf 'a; b | c' \"$K\" | curl -H @- \"x $(printf '%s' \"$P\" | base64)\" && echo ok; unset K");
+    expect(parts.map((part) => [part.words.map((word) => word.text), part.op])).toEqual([
+      [["read", "-rs", "K"], ";"],
+      [["printf", "'a; b | c'", '"$K"'], "|"],
+      [["curl", "-H", "@-", "\"x $(printf '%s' \"$P\" | base64)\""], "&&"],
+      [["echo", "ok"], ";"],
+      [["unset", "K"], ""],
+    ]);
+  });
+
+  it("reads a command split over lines as one, every block of every kind, and every inline span", () => {
+    const found = commands(["```sh", "SUPABASE_SECRET_KEY=x pnpm a \\", "  --b", "```", "Run `CRON_SECRET=y pnpm c` and `CRON_SECRET=z`.", "```text", "SUPABASE_SECRET_KEY=w", "```", '```sh title="Upload"', "SUPABASE_SECRET_KEY=v", "```"].join("\n"));
     expect(found).toEqual([
       { line: 2, text: "SUPABASE_SECRET_KEY=x pnpm a  --b", inline: false },
       { line: 5, text: "CRON_SECRET=y pnpm c", inline: true },
+      { line: 5, text: "CRON_SECRET=z", inline: true },
+      { line: 7, text: "SUPABASE_SECRET_KEY=w", inline: false },
+      { line: 10, text: "SUPABASE_SECRET_KEY=v", inline: false },
     ]);
+  });
+
+  it.each([
+    ["a fence of four backticks", ["````sh", "SUPABASE_SECRET_KEY=x pnpm a", "````"], [1]],
+    ["a fence of four tildes", ["~~~~", "SUPABASE_SECRET_KEY=x pnpm a", "~~~~"], [1]],
+    ["an indented block", ["Text.", "", "    SUPABASE_SECRET_KEY=x pnpm a"], [3]],
+    ["an indented block after a heading", ["## Heading", "    SUPABASE_SECRET_KEY=x pnpm a"], [2]],
+    ["an indented block after a thematic break", ["Text.", "", "* * *", "    SUPABASE_SECRET_KEY=x pnpm a"], [4]],
+    ["an indented block after a setext heading", ["Heading", "=======", "    SUPABASE_SECRET_KEY=x pnpm a"], [3]],
+    ["an indented block after a setext heading of dashes", ["Heading", "---", "    SUPABASE_SECRET_KEY=x pnpm a"], [3]],
+    ["an indented block after a table's last row", ["| a | b |", "| --- | --- |", "| 1 | 2 |", "    SUPABASE_SECRET_KEY=x pnpm a"], [4]],
+    ["an indented block in a list item", ["1. Step.", "", "       SUPABASE_SECRET_KEY=x pnpm a"], [3]],
+    ["an indented block in a quote", [">", ">     SUPABASE_SECRET_KEY=x pnpm a"], [2]],
+    ["a fence in a quote", ["> ```sh", "> SUPABASE_SECRET_KEY=x pnpm a", "> ```"], [1, 3]],
+    ["a fence on a list item's line", ["- ```sh", "  SUPABASE_SECRET_KEY=x pnpm a", "  ```"], [1]],
+    ["an inline span split over two lines", ["Run `SUPABASE_SECRET_KEY=x", "pnpm a` now."], [1]],
+  ])("refuses a code block it can't read: %s", (_name, lines, at) => {
+    expect(scan(lines.join("\n")).refused.map((refusal) => refusal.line)).toEqual(at);
+  });
+
+  it("refuses none of a list item's own indented lines, its fences, a table, a quoted list or a paragraph's next line", () => {
+    const { found, refused } = scan(
+      [
+        "1. Step one.",
+        "",
+        "   More of step one.",
+        "",
+        "   ```sh",
+        "   pnpm a",
+        "   ```",
+        "10. Step ten.",
+        "",
+        "    More of step ten, and `pnpm b`.",
+        "    - A point.",
+        "",
+        "      More of the point.",
+        "",
+        "      ```sh",
+        "      pnpm c",
+        "      ```",
+        "",
+        "    | Setting | Value |",
+        "    | --- | --- |",
+        "    | `pnpm d` | 1 |",
+        "",
+        "    After the table.",
+        "",
+        "> Quoted, with a list:",
+        "> 1. One.",
+        "",
+        "A paragraph",
+        "    goes on.",
+      ].join("\n"),
+    );
+    expect(refused).toEqual([]);
+    expect(found.map((command) => command.text)).toEqual(["pnpm a", "pnpm b", "pnpm c", "pnpm d"]);
   });
 });
