@@ -23,8 +23,10 @@ export const STEP_MARK = "data-page-step";
  * React draws it in the same task, so that the browser can put the view back
  * where it was (S1), and the page it lands on then fades in where it is
  * (`watchPageChanges`). A part of the page that loads later just appears
- * (`default="none"`). Browsers without view transitions, and reduced motion,
- * swap at once.
+ * (`default="none"`), once the change has ended: React holds a deferred
+ * render, such as the item's answer replacing its first frame, until the
+ * change it is running ends. Browsers without view transitions, and reduced
+ * motion, swap at once.
  */
 export function PageChange({ children }: { children: ReactNode }) {
   useEffect(watchPageChanges, []);
