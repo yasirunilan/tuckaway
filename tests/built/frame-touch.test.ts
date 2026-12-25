@@ -23,7 +23,7 @@ import { startBuiltApp, type BuiltApp } from "./start-app";
 //   React would hold an item that replaced the boundary's fallback until
 //   300 ms after it showed;
 // - with the page change running (USE-310, A6 moment 1), the change ends
-//   within a frame of its arriving page's 180ms, and the rest of the page is
+//   within two frames of its arriving page's 180ms, and the rest of the page is
 //   drawn as it ends, within 80 ms of the later of that and the answer (S3);
 // - a key or a touch that ends the change early ends that wait with it;
 // - a tap 50 ms after the touch, before the frame has come, is no later
@@ -531,10 +531,12 @@ it("with a page change running, shows the whole page as the change ends, within 
   expect(run.releasedAfter).toBeGreaterThanOrEqual(100);
   expect(run.releasedAfter).toBeLessThan(130);
   expectHeadingThroughout(run);
-  // The change ends as its arriving page's 180ms ends, within a frame
-  // (docs/DESIGN.md, A6 moment 1), and the rest of the page is drawn as it
-  // ends, never part-way through it (S3).
-  expect(run.changeEnd! - run.changeReady!, numbers).toBeLessThanOrEqual(180 + FRAME);
+  // The change ends as its arriving page's 180ms ends (docs/DESIGN.md, A6
+  // moment 1), and the rest of the page is drawn as it ends, never part-way
+  // through it (S3). Two frames past 180ms: the animations start on the frame
+  // after the change is ready, and it ends on a frame after they do. The
+  // browser's own 0.25s for the root would end it 257ms or more after ready.
+  expect(run.changeEnd! - run.changeReady!, numbers).toBeLessThanOrEqual(180 + 2 * FRAME);
   expect(run.whole, numbers).toBeGreaterThanOrEqual(run.changeEnd!);
   expect(run.whole - Math.max(run.answerIn, run.changeEnd!), numbers).toBeLessThan(80);
 }, 60_000);
