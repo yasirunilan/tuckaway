@@ -354,7 +354,7 @@ function SearchView({ owner, search, slow, now, timeZone, onClear, onRetry }: Se
         {/* The server's order, best first. Not sorted again here. */}
         <ul>
           {found.map((item) => (
-            <ItemRow key={item.id} item={item} now={now} timeZone={timeZone} reason={reasonLine(item)} />
+            <ItemRow key={item.id} item={item} now={now} timeZone={timeZone} reason={reasonLine(item)} firstFrame />
           ))}
         </ul>
         {view.more ? <p className="px-4 pt-4 text-body-sm text-muted md:px-0">These are the 50 best matches. More items matched, so add a word to narrow it down.</p> : null}
