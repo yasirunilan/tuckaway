@@ -2,7 +2,7 @@
 
 Status: 7 December 2026. The design system is set and the sign-in, home, search, item detail and settings screens are designed. Built so far: the authenticator app as a second step at sign-in (USE-49, see [Authenticator app second step (USE-49)](#authenticator-app-second-step-use-49)), the sign-in code changes of USE-31 (see [Sign-in codes that can't be used against you](#sign-in-codes-that-cant-be-used-against-you-use-31)), the export page's wording for images whose files can't be cleaned (USE-58, see [its section](#export-files-that-couldnt-be-cleaned-use-58)), the export page (USE-46), the states for turning "Don't analyze new items" on over waiting items (USE-54, see [its section](#turning-dont-analyze-on-stops-waiting-items-use-54)), sign out everywhere (USE-48, see [Built in USE-48](#built-in-use-48)), deleting an item (USE-45, see [Built in USE-45](#built-in-use-45)), the screenshot import (USE-24) and its big imports that leave room for new saves (USE-56, see [Built in USE-56](#built-in-use-56)), Android share and install (USE-22), "don't analyze" by default (USE-25), the theme, the fonts, the sign-in screens and the top bar (USE-12), home with its add control (USE-18), search on home (USE-20), the item page (USE-21), and the settings page with capture tokens, where "Sign out" now is (USE-17). Where the build differs from this file is listed under [Built in USE-18](#built-in-use-18), [Built in USE-21](#built-in-use-21) and [Built in USE-17](#built-in-use-17).
 
-**Chosen direction: Quiet Paper** (team default on the designer's recommendation; the owner may still change it).
+**Chosen direction: Quiet Paper, refined** (USE-296, the owner's choice of 25 December 2026). It keeps Quiet Paper's palette and fonts, and is built in parts, one issue at a time. Until a part is built, the app is Quiet Paper as the sections below describe it. See [Quiet Paper, refined (USE-296)](#quiet-paper-refined-use-296). Quiet Paper itself was the team default on the designer's recommendation, in December 2026.
 
 Also built: big screenshot imports that leave room in the day for new saves, with the owner told it may take days (USE-56), see [Big imports leave room for new saves (USE-56)](#big-imports-leave-room-for-new-saves-use-56) and [Built in USE-56](#built-in-use-56); items held at the daily AI limit resuming when room returns, with the pause's time given "at the latest" (USE-69), see [Built in USE-69](#built-in-use-69); and correcting an item's title and tags (USE-50), not yet checked on the owner's phone, see [Correcting an item's title and tags (USE-50)](#correcting-an-items-title-and-tags-use-50).
 
@@ -43,7 +43,10 @@ Designed on 22 December 2026, with the words awaiting the owner's approval on US
 | Project | Tuckaway |
 | Project id | `8161054487235058509` |
 | Open | https://stitch.withgoogle.com/projects/8161054487235058509 |
-| Design system asset | `assets/fbe5982c3dd2450caaac5a2e03c44165` (Quiet Paper) |
+| Design system asset | `assets/4595f6a55dc0424684e8fa9b875c9cdd` (Quiet Paper, refined; USE-296, 25 December 2026) |
+| Earlier design system | `assets/fbe5982c3dd2450caaac5a2e03c44165` (Quiet Paper), for the screens below that were drawn with it |
+| Look A's boards (USE-308) | In this project, titled "A - …", one board per state with light and dark side by side. Ids under [A11. In Stitch](#a11-in-stitch) |
+| USE-296's study | Project `13475683181058887039`, https://stitch.withgoogle.com/projects/13475683181058887039: the screens the owner chose from, kept as they were. See A11 |
 
 Screens, all at mobile width and light theme unless marked otherwise:
 
@@ -173,7 +176,635 @@ Housekeeping in the Stitch project, for whoever next opens it:
 - Three USE-50 generations timed out on 7 December 2026 and returned no id: "Item - Edit title and tags" (a first try, from a prompt), "Item - Image, not analyzed, your title and tags" and "Item - Edit title and tags, desktop". The sheet in the table above was then made as a variant of "Item - Delete confirm", and the not-analyzed state as a link instead of an image. If screens with those three titles appear later: the sheet copy can be deleted (`cc859a53d5eb4a2291ff29322fef4ce2` is the one to use); the image and desktop ones may be kept and added to the table if they match [the USE-50 section](#correcting-an-items-title-and-tags-use-50), which specifies both in words either way.
 - USE-174, 19 December 2026: four tries timed out and returned no id. Two were the dark invitation, as an edit titled "Home - Play test invitation, dark" and as a colour-scheme variant; a third try succeeded, titled "Home - Play test invitation, dark (B)". Two were the two-link invitation with the final words, titled "Home - Play test invitation, two links" and "…, two links (B)". Copies with those titles may appear later and can be deleted; the ids in the table are the ones to use. None of the eleven USE-174 screens was in `list_screens` on 19 December 2026; each opens by its id.
 
+## Quiet Paper, refined (USE-296)
+
+*Designer, 25 December 2026, for USE-308.* The owner chose direction A, **Quiet Paper, refined, with the motion changes**, at about 02:57 UTC on 25 December 2026 (USE-296, Linear comment 0625ce24). B ("Label shelf"), C ("Ink index") and "today's look with only the motion changes" were not taken: see [Directions considered](#directions-considered). The study behind it is in the five "Design study" comments on USE-296. A is the study's ranked improvements 1 to 13 and 17.
+
+The product owner split A into the build issues USE-309 to USE-324 (comment e82418af on USE-296). Every one of them is blocked by USE-308, which writes A into this section and into the Stitch design system.
+
+**How to read this section.**
+* It is the target for those build issues. Each part names the issue that builds it ([A9. Build issues](#a9-build-issues)).
+* Until a part is built, the rest of this file describes what is built, and stays true. Nothing in A is built yet.
+* When a part lands, its build issue moves the values from here into the sections they belong to, such as [Components](#components) or [Home (USE-18)](#home-use-18). It then marks the part here "Built in USE-nnn".
+* Where this section and another disagree about a part that isn't built yet, this section is the plan and the other is the app.
+
+The owner's choice keeps accessibility as it is: TalkBack, large text, focus, contrast and reduced motion, Android first ([A7. Accessibility](#a7-accessibility)).
+
+### A1. What changes and what stays
+
+**Changes.**
+1. Motion that confirms each tap, and page changes that fade (A6). USE-309 to USE-312, USE-318.
+2. Labels in sentence case instead of 12px capitals, larger titles and headings, and serif section headings in Settings (A2, A3). USE-314.
+3. One family of shapes and sizes: 10px corners, pills for the search box and the Save button, a handle on the sheet, and nothing tappable under 48px (A2, A3). USE-320.
+4. A site tile, the site's first letter on a soft square, instead of a grey box with a link icon, and 64px pictures (A3). USE-323.
+5. Home in date groups instead of one "Recent" list (A4). USE-319. This needs new words (A8).
+6. The logo mark beside the wordmark in the top bar and above the sign-in form (A3, A5). USE-315.
+7. Single screens (A5):
+   * the item page's title, buttons and tags (USE-321);
+   * a block for "Don't analyze new items" at the top of Settings (USE-322);
+   * a tinted block for the AI note on the empty home, and the ways to save as steps (USE-316);
+   * an icon on search's reason line (USE-317).
+
+**Stays.**
+* The palette in [Colour](#colour), light and dark, and every contrast figure there. Two colours are added (A2).
+* Newsreader, Geist and Geist Mono. No new font.
+* Flat: no cards, no shadows, no gradients, no blur.
+* Every word in the app, except the names of the date groups and a heading for "Don't analyze new items", both approved by the owner (A8).
+* The floating Save button's height, 3.5rem, and its place, 1rem from the bottom and right edges. USE-184's padding and the checks of USE-258 and USE-297 therefore hold as written.
+* Every focus, announcement and keep-clear rule in this file. Motion never changes where focus goes.
+* The search box at the top of home, the whole row as the link, status in words plus an icon, and capture in two taps.
+* The share page, the add sheet and the import page, apart from the tokens, labels, sizes, tiles and motion that every page takes.
+
+### A2. Tokens
+
+**Colour, added.** Built with the first issue that uses each one: `accent-tint` with USE-312 (moment 6) or USE-316, whichever lands first, and `tile` with USE-323.
+
+| Token | Use | Light | Dark |
+|---|---|---|---|
+| `tile` | A link's site tile (USE-323) | `#EDE6DA` | `#2E2924` |
+| `accent-tint` | Tag chips (USE-321); the AI note block on the empty home (USE-316); the first moment of a row that has just arrived (USE-312) | `#E4EEE9` | `#24352F` |
+
+In dark, `tile` and `sunken` are the same colour. A link's tile and an image's placeholder then differ by what is in them, a letter or the image icon. That is enough, because neither one is a status.
+
+**Contrast of the new pairs.** Computed by script with the WCAG 2.x formula, as in USE-296's part 3. Text needs 4.5 to 1. Borders, the focus ring and other parts of controls need 3 to 1.
+
+| Pair | Light | Dark | Where |
+|---|---|---|---|
+| `muted` on `tile` | 4.82 | 5.53 | The site tile's letter, which is 24px (large text), and its fallback icon |
+| `foreground` on `accent-tint` | 14.43 | 10.71 | Tag chip text; the AI note's line 1; a row's title while its tint shows |
+| `muted` on `accent-tint` | 5.04 | 4.96 | The AI note's line 2; a row's metadata while its tint shows |
+| `accent` on `accent-tint` | 6.32 | 6.77 | The AI note's links and icon; the focus ring on a link inside the note |
+| `pending` on `accent-tint` | 6.01 | 6.75 | "Reading this page…" on a row while its tint shows |
+| `danger` on `accent-tint` | 6.17 | 6.60 | An error line on a row while its tint shows |
+| `foreground` on `sunken` | 14.55 | 11.93 | The "Don't analyze" block's label; a pressed row's or button's text (moments 2 and 3) |
+| `muted` on `sunken` | 5.08 | 5.53 | The block's helper lines; a pressed row's metadata |
+| `accent` on `sunken` | 6.37 | 7.54 | The switch's track when on, inside the block; a pressed outlined or text button's label |
+| `pending` on `sunken` | 6.06 | 7.52 | A pressed row that is still being read |
+| `danger` on `sunken` | 6.22 | 7.35 | A pressed outlined danger button's label |
+| `border-strong` on `sunken` (not text) | 3.21 | 3.81 | The switch's track when off, inside the block |
+| `on-accent` on `accent-hover` | 9.45 | 10.06 | A pressed primary button and the pressed Save pill (moment 3) |
+| `border-strong` on `background` (not text) | 3.53 | 4.73 | The sheet's handle. It is decoration, so it needs none, but it meets 3 to 1 |
+| The logo mark `#FAF7F2` on its tile `#2F5D50` | 7.01 | 7.01 | The top bar and sign-in (USE-315) |
+| The logo tile `#2F5D50` on `background` (not text) | 7.01 | 2.38 | The tile's edge. A logo has no contrast requirement (WCAG 1.4.3 and 1.4.11), and the mark is read against its own tile. The app icon stays green in dark, as [Logo (USE-73)](#logo-use-73) says |
+
+Every text in a tinted row stays above 4.5 to 1 for the whole of its fade: the tint fades straight to `background`, so the contrast moves steadily from one end's figure to the other's.
+
+**Type.** Build issue: USE-314.
+
+| Style | Today | Refined | Use |
+|---|---|---|---|
+| `heading` | Newsreader 22px, line height 1.3 | Newsreader **24px** (1.5rem), weight 500, line height **1.25** | Page and sheet headings, the item page's title, empty states |
+| `title` | Newsreader 17px | Newsreader **18px** (1.125rem), weight 500, line height 1.3 | Item titles in rows |
+| `label` | Geist 14px, weight 500, line height 1.4 | Unchanged | It now also sets every section label (A3), in sentence case |
+| `section` (new) | – | Newsreader 20px (1.25rem), weight 500, line height 1.3 | Settings' section headings only. Awaiting po111 ([A10](#a10-open-points) point 1) |
+| `caps` | Geist 12px, uppercase, 0.06em | **Retired** | Every use becomes `label` or `section` (A3) |
+
+`display`, `wordmark`, `body`, `body-sm`, `meta` and `code` don't change.
+
+**Shape.** Build issue: USE-320.
+
+| Token | Today | Refined | Where |
+|---|---|---|---|
+| `--radius-control` | 6px | **10px** | Everything that uses it today (fields, buttons, thumbnails), and the site tile, the "Don't analyze" block, the AI note block and the skeleton square |
+| `--radius-sheet` | 12px | **20px** | The sheet's top corners and the desktop dialog's corners |
+| Pill | – | `rounded-full` | The search box, the floating Save button, tag chips and the sheet's handle. The switch is fully rounded already |
+
+Rows and dividers stay square. A part that this file gives its own radius keeps it, such as the progress bar and "Continue with Google".
+
+**Sizes.** Build issue: USE-320, except the row and its picture, which USE-323 builds.
+
+| What | Today | Refined |
+|---|---|---|
+| Search box | 3.25rem field, 6px corners | **3.5rem pill** |
+| Floating Save button | 3.5rem, 6px corners | 3.5rem **pill**. Same height and place |
+| Fields; primary and danger buttons | 3.25rem | 3.25rem, 10px corners |
+| Outlined and outlined danger buttons | 48px | **3.25rem** |
+| Outlined button inside a row | 44px | **3rem** |
+| Text buttons, including the top bar's actions | At least 44px | At least **3rem** tall and **48px** wide |
+| Icon buttons: the sheet's and the full-size view's close, search's clear, the edit sheet's tag crosses | 44px square | **48px** square |
+| Item row (USE-323) | 14px top and bottom padding, 56px picture | **16px** padding, **64px** picture |
+| Switch row | At least 56px | Unchanged |
+
+**Nothing tappable is under 48px**, except a link inside a sentence, as today (WCAG 2.5.8 exempts inline links). Heights in rem grow with the text size, as today. Icons, pictures, tiles, the logo mark and the switch stay in px.
+
+**Motion.** The three tokens and two curves of USE-296's part 4, and the saved row's own length. Each build issue adds the ones it uses.
+
+| Token | Value | Use |
+|---|---|---|
+| `motion-fast` | 100ms | Presses, colour changes, messages fading in, rows replacing loading bars, and every reduced-motion fade |
+| `motion-base` | 180ms | A page arriving, pictures, the switch, a swiped row settling |
+| `motion-sheet` | 240ms in, 180ms out | Sheets and the desktop dialog |
+| `motion-saved` | 600ms | A row's tint when it has just arrived (moment 6). The one change longer than 240ms, and it moves nothing |
+| `ease-arrive` | `cubic-bezier(0.2, 0, 0, 1)` | Things arriving: fast start, gentle stop |
+| `ease-leave` | `cubic-bezier(0.3, 0, 1, 1)` | Things leaving: gentle start, fast exit. Leaving is always shorter than arriving |
+
+**Theme changes for `src/app/globals.css`.** These are additions and changes to the block under [Theme for `src/app/globals.css`](#theme-for-srcappglobalscss), each added by the issue that first uses it. Tailwind v4 syntax: check the names against the installed version.
+
+```css
+:root {
+  color-scheme: light dark;
+  --tile: #ede6da;
+  --accent-tint: #e4eee9;
+  --motion-fast: 100ms;
+  --motion-base: 180ms;
+  --motion-sheet-in: 240ms;
+  --motion-sheet-out: 180ms;
+  --motion-saved: 600ms;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --tile: #2e2924;
+    --accent-tint: #24352f;
+  }
+}
+
+@theme inline {
+  --color-tile: var(--tile);
+  --color-accent-tint: var(--accent-tint);
+
+  --text-heading: 1.5rem;
+  --text-heading--line-height: 1.25;
+  --text-title: 1.125rem;
+  --text-section: 1.25rem;
+  --text-section--line-height: 1.3;
+  /* --text-caps goes once nothing uses it. */
+
+  --radius-control: 10px;
+  --radius-sheet: 20px;
+
+  --ease-arrive: cubic-bezier(0.2, 0, 0, 1);
+  --ease-leave: cubic-bezier(0.3, 0, 1, 1);
+}
+```
+
+`color-scheme` changes how the browser draws anything the app leaves unstyled. USE-310 adds it and checks that no control changes because of it.
+
+### A3. Components
+
+**Each part, its build issue, and what reduced motion shows.** Reduced motion means Android's "Remove animations", read as `prefers-reduced-motion: reduce`.
+
+| Part | Built in | With reduced motion |
+|---|---|---|
+| Row press (moment 2) | USE-309 | The same: it is colour only |
+| Button press, the Save pill's included (moment 3) | USE-309 | The colour only. Nothing shrinks |
+| Page change (moment 1) | USE-310 | An instant swap, as today |
+| The sheet's slide and the scrim (moments 4 and 5) | USE-311 | The sheet and scrim fade over 100ms, with no slide |
+| The sheet's 20px corners and grab handle | USE-320 | Nothing moves: the handle is still |
+| The switch (moment 12) | USE-311 | The thumb and the colour change at once |
+| Loading rows (moment 9) | USE-312 | Still bars, and rows at once |
+| A row arriving (moment 6) | USE-312 | The same tint fade, because it moves nothing |
+| Pictures fading in (moment 8) | USE-312 | They show at once |
+| Messages fading in (moment 14) | USE-312 | They show at once |
+| Pictures at 64px, and the site tile | USE-323 | Nothing moves: a tile is there from the first paint |
+| The tag chip | USE-321 | Nothing moves |
+| The Save pill's shape | USE-320 | Nothing moves; its press is as above |
+| The top bar's logo mark | USE-315 | Nothing moves |
+| A swiped row settling (moment 13) | USE-318 | It follows the finger, then goes to where it settles at once |
+| Labels and headings | USE-314 | Nothing moves |
+
+**Top bar** (USE-315).
+* The wordmark link, "Tuckaway, home", gets the logo mark before the word.
+  * The mark is the app icon tile from [Logo (USE-73)](#logo-use-73): `docs/design/logo/icon.svg`, a `#FAF7F2` mark on a `#2F5D50` tile, green in both themes, as the launcher icon is.
+  * It is 28px square, and sits 10px before the wordmark, centred on the word's line. Its size is in px, so it doesn't grow with the text. 28px is above the tile's 16px minimum, and the tile's own margin is its clear space. It isn't one of the grid's whole-pixel sizes (16, 32 and 48), which on a phone's screen, at 2.6 or 3 device pixels to the px, softens its edges very slightly. USE-315's Done when asks for 32px, a grid size, as this file's first draft did; that is open with the gear ([A10](#a10-open-points) point 6).
+  * It is an inline SVG shipped with the app, `aria-hidden`, with no text of its own. The link's name stays "Tuckaway, home".
+  * The link's focus ring goes around the mark and the word together, whole, at 200% text too (USE-273's rule).
+* "Settings" and "Back" don't change here. A's render 01 draws a gear before "Settings", and USE-315's Done when asks for one (po111, comment cea23986 on USE-296). Whether it is added is open ([A10](#a10-open-points) point 6). This file's first draft had it: a 20px outline gear 8px before the word, in `muted`, `aria-hidden`.
+* The hairline below the bar stays. A's render 01 draws none.
+* The bar's other rules stay:
+  * it is 56px tall;
+  * at least 12px separates the wordmark from the action;
+  * the action moves to its own line when the two don't fit, as at 320px with 200% text.
+* On an out-of-date page the bar keeps the wordmark with its mark.
+
+**Search box** (USE-320).
+* A 3.5rem (56px) pill: `surface` fill, 1px `border-strong` border, fully rounded.
+* The magnifier is 20px, in `muted`, 16px from the left edge. The text starts 48px from the left edge, as today.
+* Once the box holds text, a clear button shows: 48px square (was 44px), 4px inside the right edge, with a 20px cross. The text stops 52px from the right edge.
+* When focused it has the 2px `accent` border, and the text doesn't move (USE-75's rule).
+* At 200% text the pill grows taller with its text and stays a pill. The icons and the spaces kept for them stay in px.
+* On home's first load it is stood in for by a 3.5rem `sunken` pill.
+
+**Item row.**
+* 16px top and bottom padding (was 14px), and 16px side padding, as today (USE-323).
+* Hairlines between rows stop 16px short of each edge on a phone. From 768px they stop at the row's own 12px padding, so they line up with the text. There is no hairline above a list's first row or below its last (USE-320).
+* The title is in `title`, now 18px (USE-314).
+* On the right, 12px from the text, a 64px square with 10px corners (was 56px with 6px corners) (USE-323):
+  * an image: its small copy (USE-115) or the placeholder, as today;
+  * a link: its site tile (below);
+  * a note: nothing, as today.
+* With a picture or a tile the row is 96px tall at the default text size (was 84px). A note row is at least 64px, as today.
+* The small copy is about 400px on its longest side. On a 3× screen the 64px box takes 192 device pixels, so a very tall screenshot cropped to the square can look slightly soft. This is accepted.
+* Pressed: moment 2 (USE-309).
+
+**Site tile** (new; links only; USE-323).
+* A 64px square with 10px corners and a `tile` fill.
+* In its centre, one character in Newsreader 24px, weight 500, `muted`, line height 1. It is worked out from the saved address, never from the title or anything fetched:
+  1. Take the host that the row's metadata shows (`siteName`: the host as the address parser prints it, in ASCII and lower case, without a leading "www.").
+  2. If there is no host, show the fallback.
+  3. If the host's first label starts with "xn--", show the fallback. That is a name with letters outside a to z, held in its encoded form, whose first letter would be "X" for every such site.
+  4. If the host's first character is a letter from a to z, show it as a capital, A to Z. If it is a digit, show the digit.
+  5. Anything else, such as the "[" of an IPv6 address or a "-", shows the fallback.
+* So only one of 36 fixed characters is ever drawn, in an element of its own. Nothing from the address can change the text around the tile, its direction or its size.
+* The **fallback** is the same tile with a 20px globe icon in `muted`: a new outline icon, drawn in the app's own style (a circle, one meridian and the equator) and shipped with the app. It is not the link icon, so no tile looks like a picture that failed.
+* Examples, all made up:
+
+| Saved address | Host shown | Tile |
+|---|---|---|
+| `https://news.example/today` | news.example | N |
+| `https://www.garden.example/roses` | garden.example | G |
+| `https://WWW.Garden.Example/` | garden.example | G |
+| `https://www.www.example/` | www.example | W |
+| `https://3d-prints.example/` | 3d-prints.example | 3 |
+| `https://192.0.2.7/notes` | 192.0.2.7 | 1 |
+| `https://bücher.example/` | xn--bcher-kva.example | Fallback |
+| `https://[2001:db8::1]/` | [2001:db8::1] | Fallback |
+| An address the parser can't read | None | Fallback |
+
+* It is decoration: `aria-hidden`, because the site's name is already in the row's metadata, read once. It is text, not a picture, so nothing is loaded for it from anywhere.
+* It shows from the moment a link is saved, in every status (pending, ready, failed, not analyzed), because the host is known at once. Status stays in words.
+* It shows wherever a link's row has a picture box: home's list, in its date groups (USE-319) and before them; "Saved in this visit"; search results; and the share page's saved row. Not on the item page, where a link shows no picture; not in the edit sheet; not on the import page.
+* Link thumbnails are not built. If they are built later, the tile is their placeholder, and their USE-148 cover uses `tile`, not `sunken`.
+
+**Thumbnail placeholder** (images; USE-323). 64px square, 10px corners, `sunken`, with the 20px image icon in `muted`. The USE-148 cover, the pause circle (USE-166) and the other rules stay. The share page's 56px preview of a shared image becomes 64px with 10px corners too.
+
+**Labels** (the `caps` style goes; USE-314).
+* Every 12px capital label becomes `label` (Geist 14px, weight 500) in `muted`, sentence case, with no letter spacing.
+* The words don't change. The markup already holds them in sentence case, and only CSS turns them into capitals.
+* The hairline under a label goes. What follows starts 8px below the label, and blocks keep the space they have between them.
+* Each label stays the element it is, such as an `h2`.
+* This covers:
+  * home: "Recent" until USE-319 replaces it with the date groups (A4), and "Saved in this visit";
+  * search: the count line ("3 matches", "Searching…", "Best 50 matches");
+  * the item page: "Your note", "Summary", "Tags", "Text from the page" and "Text in the image";
+  * the share page: "What was shared", whose block keeps its hairlines above and below;
+  * the import page's failure lists;
+  * the delete-account page's labels.
+
+**Settings section headings** (USE-314; po111 took the serif for Settings, comment cea23986 on USE-296).
+* Settings' section headings, including the install section's, take the new `section` style: Newsreader 20px, weight 500, `foreground`, sentence case. Each stays an `h2`.
+* Why not `label`: Settings' paragraphs are `body-sm`, 15px, in `muted`. A 14px label in `muted` would be smaller than the text it heads. USE-296's improvement 3 allowed 14 to 28px, and A's render 09 draws these headings in the serif.
+* A 1px `border` hairline sits above each section except the first, 40px below the previous section's content. The heading sits 24px below the hairline, and the section's content starts 16px below the heading.
+* There is no hairline under a heading.
+* The first section sits 24px below the page heading, with no hairline above it. Once USE-322 is built, its heading is "What's sent to an AI provider", the owner's words (A8), in place of "New items", and the "Don't analyze new items" block sits under it (A5).
+* Side padding stays as today: 16px on a phone, none from 768px.
+
+**Buttons** (USE-320; presses USE-309).
+* Primary, outlined, danger and outlined danger buttons have 10px corners (was 6px).
+* Heights are as in A2: 3.25rem for each of these, 3rem for an outlined button inside a row, and at least 3rem for a text button.
+* The pressed state is moment 3 in A6. Hover, disabled and busy stay as they are.
+* "Continue with Google" grows with the outlined button to 3.25rem. It keeps its 4px corners, which are Google's rectangular shape ([Continue with Google (USE-119)](#continue-with-google-use-119)).
+* **Two buttons side by side stack when they don't fit.** The only pair A adds is on the item page (A5).
+
+**Save button** (floating; the pill in USE-320, the press in USE-309). Fully rounded. Its height, padding, icon, place and keep-clear rules stay. Pressed: moment 3.
+* From 768px, the Save button in the top bar is a full pill too. It grows from 44px to 3rem tall, as every control does, and keeps its 16px side padding, 20px plus icon and `body-sm` label. The bar's 56px minimum height holds it.
+
+**Sheet** (shape and handle in USE-320; motion in USE-311).
+* The top corners are 20px (was 12px). The desktop dialog's corners are 20px too.
+* A handle: 32 by 4px, fully rounded, in `border-strong`, centred, 12px from the top edge. The header row starts 16px below it, so the sheet's top padding becomes 32px (was 20px).
+* The handle shows only on a sheet that a tap on the scrim closes.
+  * A sheet that can't be dismissed that way has no handle and keeps 20px top padding. Examples are the token reveal, and a confirmation while it works.
+  * The desktop dialog has no handle.
+* The handle is decoration: `aria-hidden`, and not a control. Dragging the sheet is not designed ([A10](#a10-open-points) point 7). The close button, Escape and a tap on the scrim close it, as today.
+* The fill stays `background`, with its 1px `border` top line. A's render 03 draws the sheet white.
+* Motion: moments 4 and 5 in A6.
+
+**Switch** (USE-311). Its sizes and colours stay. The thumb slides and the track's colour cross-fades (moment 12). Its 52 by 32px stays fixed at every text size.
+
+**"Don't analyze new items" block** (new; USE-322). In Settings. USE-322's Done when also puts it on the add sheet's and the import page's "Don't analyze" switches (po111, cea23986), as this file's first draft did. That is open ([A10](#a10-open-points) point 6); until it is settled, this section describes the Settings block only.
+* The switch row sits on a `sunken` block with 10px corners and 16px padding on every side.
+* The block is the switch row: the whole block is the touch target, as the row is today. The label, the switch and the helper lines keep their places and styles inside the padding.
+* There is no pressed fill, because the switch's own slide shows the press.
+* The focus ring is the usual 2px `accent` outline with a 2px offset. It goes where today's goes, which is now around the block.
+* For contrast on `sunken`, see A2. Its states and place are under Settings in A5.
+
+**Tag chip** (new; USE-321).
+* On the item page each tag is a pill:
+  * at least 2rem tall, with 12px side padding;
+  * `accent-tint` fill, fully rounded, no border;
+  * text in `label` size, weight 400, `foreground`;
+  * 8px between chips, across and down.
+* They are words, not controls. They are not links or buttons, not in the tab order, have no hover or pressed state, keep the default cursor, and do nothing when tapped, which is what tags do on this page today.
+* In the markup they are a list, as today, so a screen reader says how many there are, and each chip reads as its tag. Each tag is a text node.
+* A long tag wraps inside its chip, which grows taller. Each tag sets its own reading direction. At 200% text the chips grow with their text and wrap onto new lines.
+* A's render draws the chip text in `accent`. The spec uses `foreground`, because in this app `accent` text means a link or a button.
+* The edit sheet's tags (USE-50) are a different part. Each has a remove cross, so they are controls, not chips. They keep their look, with 10px corners and 48px crosses.
+* po111 chose the chips in USE-321. When USE-321 lands, it changes the two lines that say tags are never styled as controls (in [Accessibility checks](#accessibility-checks) and the item page's tags) to: "Tags are words, not controls: no accent colour, no border, no hover or pressed state, not in the tab order, and nothing happens on a tap."
+
+**Skeleton row.** A 64px `sunken` square with 10px corners (was 56px) (USE-323). The bars are as today. Moment 9 adds a moving band (USE-312). The stand-in for the first date group's label is in A4 (USE-319).
+
+### A4. Home in date groups
+
+Build issue: USE-319. The owner approved the words in this part on 25 December 2026 (A8).
+
+**The groups.** In place of the one "Recent" list, home's rows are grouped by the day they were saved, newest first:
+
+1. "Today".
+2. "Yesterday".
+3. "Earlier this week": from this week's Monday to the day before yesterday.
+4. Then one group per calendar month, named by the month: "December". A month in an earlier year adds the year: "December 2025".
+
+* A group with no rows doesn't show. On a Monday or a Tuesday there is no "Earlier this week".
+* When the week started in the month before, "Earlier this week" still holds those days, and that month's group starts after them. On Wednesday 2 December, Monday 30 November is under "Earlier this week" and "November" starts at Sunday 29 November.
+* Days, weeks and months are in the device's time zone, which the row times use too.
+* The names are written out in a fixed list, as the short month names are in `src/lib/items/time.ts`, so the server's words match the browser's.
+* The groups never change the order of the rows. They only put labels between them.
+
+**Layout.**
+* Each group's label is an `h2` in `label`, `muted` (A3).
+* The first label sits 16px below the search box, or below a notice or the deleted line, where "Recent" sits today. Each later label sits 24px below the last row of the group before it. A group's first row starts 8px below its label.
+* Each group is its own list (`ul`), named by its label (`aria-labelledby`). TalkBack's heading navigation then jumps between groups and says how many rows each one has.
+* Hairlines go between the rows of a group, never between a label and its rows.
+* The import row (USE-161) stays the first row, above the first label, in a list of its own and in no group. It stands for work going on now, not for a day.
+* The notices above the list stay above everything, as today. These are the paused notice, the image allowance, the Play test invitation and the deleted line.
+* At 320px with 200% text a label wraps onto a second line. Nothing is cut off.
+
+**Loading, errors and the other states.**
+* On home's first load, a `sunken` bar 64px wide and 10px tall stands in for the first label, 16px below the search box's stand-in and 8px above the six skeleton rows.
+* "Couldn't load your items", the out-of-date notice, an empty library (the guide) and offline are as today. Only a list with rows has groups.
+* Rows inside a group keep every state they have today: pending with "Reading this page…", failed, not analyzed, uploading, and the image allowance's pause.
+
+**"Show more".**
+* It brings in the next page as today. Rows that belong to the last group continue it. Rows that don't start new groups below it. A label never repeats.
+* "Show more", its "Loading…", its failures and their lines stay at the end of the list, as today.
+
+**When the groups change.**
+* Home works out the groups each time it draws its list:
+  * on load and on a reload;
+  * when it reads its first page again after Back (USE-154), or keeps its rows from "Show more" (USE-193), which then shows the same groups as before unless the day has changed;
+  * when a save adds a row.
+* Never on the 30-second tick of the row times, so a label never changes while the person is looking at it.
+* A row added at the top goes into "Today". That may be a row saved here (USE-172) or one saved elsewhere (USE-154). If there is no "Today" group yet, its label appears with the row. That is a change of height above the focused control, and USE-297's rule applies to the label and the row together.
+* A page left open past midnight keeps its labels until home next draws its list, while the row times keep ticking. A row saved before midnight can then read "5 hours ago" under "Today". This is accepted: both were true when they were drawn, and the next draw puts them right.
+* After the device's time zone changes, home keeps the zone it was drawn in, for its labels and its row times, until it next draws its list. This is the midnight rule again (arch207, 25 December 2026).
+
+**At the first paint.**
+* The groups must be right in the first paint, and never rearranged after it.
+* Today the server draws row times in UTC, and the browser swaps in its own time zone once it starts. Only a date can change then, and it changes in place.
+* A group can't work that way. Moving a label to another row after the first paint moves the page under the person, and can move a row that has focus.
+* The architect's answer (arch207, comment b46832ec on USE-319): a cookie that holds only the device's time zone, so the server draws the groups right in the first paint. The owner chose it on 25 December 2026 (comment f7e78f3e on USE-319). The cookie is USE-330 and the privacy page's words are USE-329. Both come before USE-319.
+* With no usable cookie, which happens once per browser (for example the first home after the cookie ships, or the first after "Continue with Google", as arch207's reply de99d283 says), the server draws the first-load skeleton above in place of the list: the `sunken` label bar and six rows. The browser then draws the groups. No other state is needed.
+
+**Row times inside the groups.**
+* Row times keep their words, and their steps by time passed.
+* One rule stops a time from contradicting its label: a row says "Yesterday" only in the "Yesterday" group. po111 accepted it as existing words (comment cea23986), so it isn't an owner question.
+  * An item between 24 and 48 hours old that falls under "Earlier this week" says "2 days ago" instead. For example, one saved at 20:00 on Monday and seen at 08:00 on Wednesday.
+  * The words already exist: today's pattern gives "3 days ago".
+* Rows in "Today" are all less than 24 hours old, so their times always agree with the label. A row in "Yesterday" that is less than 24 hours old says, for example, "9 hours ago", which is also true.
+* Search results and "Saved in this visit" aren't grouped, and keep today's times.
+
+**Search and other lists.**
+* Search keeps its ranked list and its count line. Clearing the box brings back the grouped list exactly as it was.
+* "Saved in this visit", shown when the list couldn't load, stays one list with its label.
+* Focus on a Back follows USE-192's rule, unchanged. The labels are not focusable.
+* A large library makes many month groups, each drawn only when "Show more" reaches it. Nothing is counted per group, so no label says how many items its group holds.
+
+Wherever this file says "Recent" or "the recent list", it means home's list, grouped once USE-319 is built.
+
+### A5. Screen by screen
+
+The screens are in Stitch ([A11](#a11-in-stitch)). Where a screen and this section differ, this section wins.
+
+**Home.**
+* The top bar with its mark (USE-315), the search pill (USE-320), and the rows with their tiles and 64px pictures (USE-323).
+* The date groups (A4, USE-319). "Recent" goes.
+* "Show more" as a 3.25rem outlined button, and the Save button as a pill (USE-320).
+
+**Empty home: the guide** (USE-316; [First screen: ways to save (USE-107)](#first-screen-ways-to-save-use-107)). The same on home and on `/guide`.
+* The AI note sits on an `accent-tint` block, with 10px corners and 16px padding.
+  * Its 16px icon is in `accent`.
+  * Line 1 stays an `h3` (an `h2` on `/guide`), in `label` weight 500, `foreground`. A's render 02 leaves line 1 out; it stays.
+  * Line 2 stays in `body-sm`, `muted`. Its links stay `accent` and underlined.
+  * The block sits 20px below the paragraph, as the note does today, and the ways start 24px below it.
+  * This replaces "No box and no colour" in the guide's section 3.
+* **Each way is a step of its own.** The three rows keep their order, words, icons and hairlines (above the first, between them and below the last). Each row's top and bottom padding grows from 16px to **20px**, and its icon from 20px to **22px**, so each step stands apart. The text column keeps its 12px gap from the icon. The buttons are 3.25rem outlined, with 10px corners (USE-320).
+* When the text column would be narrower than 200px, the icon moves above the heading, as today.
+* **Not measured:** whether row 1's button still fits the first screen at 390×844 with the block and the taller rows. It did without them. USE-316 checks it. If it doesn't fit, the rows' padding goes back to 16px first, then the block's padding drops to 12px.
+
+**Add sheet.**
+* The sheet with its handle (A3).
+* Fields and the Save button with 10px corners. A's render draws Save as a pill; it isn't one.
+* The "Don't analyze" switch row is as today, with no block.
+
+**Search** (USE-317).
+* The pill, and the count line as a label (A3).
+* **The reason line** ("Found in your note", "Similar in meaning") gets a 16px magnifier, the app's search icon, in `muted`, before its words, 6px apart. The icon sits on the first line of the words, centred on it, and the words wrap beside it, not under it.
+  * The same icon for every reason. The words say which reason it is.
+  * The line moves 4px below the metadata line (was 2px).
+  * Its words and their colour, `muted`, stay, so its contrast is today's: 5.6 to 1 in light and 6.9 in dark.
+  * The icon is `aria-hidden`. TalkBack reads the line once, as today.
+* Results stay one ranked list, with no groups.
+
+**Item page** (USE-321, with the title's size from USE-314).
+* The title is an `h1` in `heading`, now 24px, `foreground`. It is the largest and darkest thing on the page.
+* The link block:
+  * "Open link" (primary) and "Copy link" sit side by side, 16px under the address. "Copy link" becomes an outlined button, 3.25rem. Each takes half the column, 12px apart.
+  * They stack, with "Copy link" full width 12px below a full-width "Open link", when either button's widest label doesn't fit its half on one line. For the first that is "Open link" with its icon, or the host that USE-57 puts on it. For the second it is "Couldn't copy". So the layout never changes when "Copy link" reads "Copied" or "Couldn't copy".
+  * At 320px with 200% text they stack.
+  * USE-57's second part keeps its outlined "Open" and "Copy address", now 3.25rem.
+* A link shows no picture. A's render 05 draws a large one, which the app doesn't have.
+* The section labels are in `label` (A3). Tags are chips (A3).
+* The image block's picture gets 10px corners and fades in (moment 8, USE-312).
+* Heights:
+  * "View full size", "Show full address", "Check now" and the other text buttons are at least 48px tall;
+  * "Show all" and "Delete item" are 3.25rem.
+* Pending, failed and not-analyzed items keep their blocks and order, as today.
+
+**Sign-in, and the steps that share its header** (USE-315; [Sign-in (USE-12)](#sign-in-use-12), [Create an account (USE-106)](#create-an-account-use-106)).
+* The column still starts 96px from the top. From the top:
+  * the logo mark tile, 48px, one of the grid's whole-pixel sizes, `aria-hidden`. A's render draws it at 40px;
+  * the wordmark in `display`, 16px below the tile;
+  * the tagline 8px below, and the heading 40px below, as today.
+* The form is therefore 64px lower than today.
+* This is the email step, the code step and "Create an account". The tile and the wordmark don't move between the steps, as the wordmark and tagline don't today.
+* Fields and buttons have 10px corners (USE-320). A's render 07 draws the field square and the button as a pill.
+
+**Settings** (USE-322, with the headings from USE-314).
+* Top to bottom:
+  1. The page heading "Settings", the `h1`.
+  2. 24px below, the block's heading, "What's sent to an AI provider" (the owner's words, A8), in `section`, an `h2`. It takes the place of "New items". The guide's AI note links to it, at `/settings#new-items`, as it links to "New items" today: the heading comes to the top and takes focus. The fragment stays `#new-items`.
+  3. 16px below the heading, the "Don't analyze new items" block (A3).
+  4. The could-not-save error, 8px below the block, outside it, as today.
+  5. The line about searching (USE-55), 8px below the block or the error, at the page's margin, as today.
+  6. "Save from other apps", the next section, with the hairline above it (A3). So the block stands apart from every section below it.
+* While the page loads the setting, the block shows at its full size with nothing in it. When the setting couldn't be read, the could-not-load line and its outlined "Try again" take the block's place, as today, with no block.
+* Saving, saved and could-not-save are as today ([Don't analyze by default (USE-25)](#dont-analyze-by-default-use-25)), inside the block.
+* Focus: when Settings opens, focus goes where it does today. TalkBack reads the block first, after the page heading.
+* At 320px with 200% text the label and helper lines wrap inside the block, and the switch moves above the label when the text column would be narrower than 160px, as today.
+
+**Share page** ([Android share and install (USE-22)](#android-share-and-install-use-22)).
+* Its layout and words stay. It takes the labels (USE-314), the saved row's tile and the 64px preview (USE-323), the press on its row and buttons (USE-309) and the new corners (USE-320).
+* A's render 04 draws a tinted circle behind the "Saved" check, and "Saved" in `accent`. USE-325 (po111, cea23986) asks for the circle and a status line of one height, from this file's first draft, with "Saved" keeping its colour. That is open ([A10](#a10-open-points) point 6); until it is settled, the status line stays as today here.
+
+**Other pages.** The import, export, delete-account, guide and limit pages take the new tokens, labels and sizes, and nothing else changes on them. Their words stay.
+
+### A6. Motion
+
+**Rules every movement keeps.**
+* Motion confirms something the person did, and never plays on its own.
+  * One change lasts at most 240ms. The exception is a row's 600ms tint, which moves nothing.
+  * A loop runs only while something really waits.
+* Nothing waits for an animation.
+  * A save is sent on the tap, and its row shown at the tap (USE-172).
+  * A page change starts on the tap.
+  * A second tap during a change ends the change at once, and does what it would have done.
+* Focus never moves because of motion. It moves at the start of a change, not after it. Something that is animating can already be focused and read.
+* Only opacity and transforms move, which the phone's graphics chip draws. No size or position in the layout is animated.
+* Arriving uses `ease-arrive` and leaving uses `ease-leave`. Leaving is always the shorter.
+* With reduced motion every movement becomes nothing, or a fade of 100ms or less with no change of position. The spinner stays the still clock.
+* Nothing that arrives above a focused control pushes it under the floating Save button. The rules of USE-184, USE-258 and USE-297 hold as written, and motion adds no exception to them.
+
+**The moments.**
+
+| # | Moment | What happens | Time and curve | Reduced motion | Built in |
+|---|---|---|---|---|---|
+| 1 | A page change: home to an item, Back, home to Settings, Settings to its pages | Forward, the new page fades in, rising from 8px below, while the old one fades out. Back plays it in reverse: the old page fades out, sinking 8px, while home fades in where it is. The top bar doesn't move; only its right-hand action cross-fades. Same-document View Transitions. A browser without them swaps at once. On a Back, the transition's first frame shows home at its kept scroll position, with focus on its row (USE-154, USE-188), never at the top first. TalkBack reads the new page once | New page 180ms `ease-arrive`, old page 100ms `ease-leave`, starting together | An instant swap, as today | USE-310 |
+| 2 | Tapping a row, on home, in search and on the share page | The `sunken` fill shows at once on touch and fades out after release, so even a quick tap is seen. Nothing moves | 0ms in, 100ms out | The same: it is colour only | USE-309 |
+| 3 | Pressing a button: filled, outlined, text, and the Save button | A filled button turns `accent-hover`. A danger button takes its own pressed colour, as today. Outlined and text buttons get the `sunken` fill. Every button shrinks to 98%, and comes back on release | 100ms `ease-arrive` | The colour only, with no shrinking | USE-309 |
+| 4 | A sheet opening | It slides up from below while the scrim fades in. Focus goes into the sheet at the start, as today, and typing works at once. The desktop dialog doesn't slide: it fades in while rising 8px, over the same time and curve | 240ms `ease-arrive` | The sheet and scrim fade in over 100ms | USE-311 |
+| 5 | A sheet closing: Save, the close button, Escape, or the scrim | It slides down while the scrim fades out. Focus moves at the start. On Save, the new row is already in the list before the sheet leaves. The desktop dialog fades out, sinking 8px | 180ms `ease-leave` | A 100ms fade | USE-311 |
+| 6 | A row arriving at the top of home: saved here (USE-172), or saved elsewhere and brought in when home reads its first page again (USE-154) | It appears in place at once, at full height. Its background starts at `accent-tint` and fades to none. What is below moves once, in the same frame. Rows from "Show more" and from the first load don't get the tint. Focus follows USE-297's rule as written: Chrome keeps a focused control in place when the change is above the screen, and the page moves only when the control would end under the button or below the screen | 600ms, linear | The same fade, because it moves nothing | USE-312 |
+| 7 | Waiting ("Reading this page…") | The spinner turns as today | 1 second a turn | The still clock, as today | Unchanged |
+| 8 | A picture arriving, on home, in search and on the item page | It fades in over the placeholder, in its fixed box. A picture already loaded when its box is drawn, as on a Back, shows at once with no fade. USE-148's retry states settle as they do today. This replaces USE-115's "no fade" | 180ms `ease-arrive` | It shows at once | USE-312 |
+| 9 | Loading bars, on home's first load and on the item page | After 300ms of waiting, a lighter band crosses the bars from left to right. It is `background` at 50% opacity, 40% of a bar's width, and moved by a transform. A fast load never shows it. Rows then replace the bars with a fade. "Show more" has no loading rows: it says "Loading…" in its button, as today | A band crossing every 1.6s, linear; the rows 100ms | Still bars, and rows at once | USE-312 |
+| 10 | The floating Save button while scrolling | It stays put. It doesn't hide on scroll and has no entrance animation. Only moment 3 applies to it | – | – | – |
+| 11 | Search results while typing | They are replaced, as today, with no animation. Focus stays in the box | – | – | – |
+| 12 | The switch, in the add sheet, in Settings and on the import page | The thumb slides and the track's colour cross-fades. TalkBack reads the new state as soon as it changes, as today | 180ms `ease-arrive` | An instant change | USE-311 |
+| 13 | Swiping a row to delete (USE-214, held in #188) | The row follows the finger exactly. On release it settles onto Delete or back closed, by USE-214's rules | 180ms `ease-arrive` | It still follows the finger, but goes to where it settles at once | USE-318 |
+| 14 | Messages appearing: errors, notices, "Saved." lines and the deleted line | They fade in and never slide. A notice that adds height above a focused control follows moment 6's focus rule. Nothing fades away on its own: the lines that say they don't fade still don't | 100ms `ease-arrive` | They show at once | USE-312 |
+
+**Smoothness that isn't animation.**
+* **S1. Back keeps home's place and focus** (USE-154, USE-188). Moment 1 must keep it exactly. USE-310.
+* **S2. Fixed boxes.** Pictures and tiles keep their 64px box. The item page's picture box keeps its loading shape until the picture arrives, as today. USE-312 and USE-323.
+* **S3. The item page starts loading on touch,** not on release, when its row isn't loaded ahead already. How is the developer's and the architect's choice. It must never load an item the person didn't touch. USE-313.
+* **S4. No white flash in dark.** The page declares `color-scheme: light dark` in its head, through Next's viewport `colorScheme`, so the browser's own canvas is dark before the styles load. The theme colour already matches. USE-310.
+* **S5. Android's grey tap box** is turned off (`-webkit-tap-highlight-color: transparent`), but only on rows and buttons that show moments 2 and 3. Every other control keeps it, so no control shows both and none shows neither. USE-309.
+
+### A7. Accessibility
+
+These hold from when each part is built. Their lasting rules are in [Accessibility checks](#accessibility-checks), marked as A's.
+* **Targets.** Nothing tappable is under 48px tall and wide, except a link inside a sentence, as today. Stitch draws some controls smaller, such as the switch track and the text inside the search pill. The spec holds, not the drawing.
+* **Contrast.** Text stays at least 4.5 to 1 in every state, in both themes.
+  * The new pairs are in A2. The lowest text pair is 4.82, the site tile's letter, which is 24px.
+  * Every text in a tinted row stays above 4.5 for the whole fade.
+* **Focus.** The 2px `accent` outline with a 2px offset on every control, and the 2px border on a focused field, as today. The ring shows whole around every pill and rounded control. On a tinted or sunken block, the ring is at least 6.32 to 1 against the block.
+* **Decoration is hidden from screen readers.** That is the logo mark in the top bar and on sign-in, the site tile, the sheet's handle and the reason line's icon. Their meaning is already in words.
+* **Headings.** Date group labels are `h2`s and each group is a list, so TalkBack can jump between groups and hears how many rows each one has.
+* **Tags are words, not controls** (A3).
+* **Large text.**
+  * Sizes stay in rem and grow with Android's font size.
+  * Pictures, tiles, the logo mark, the switch and icons stay in px.
+  * The search pill, chips and buttons grow with their text.
+  * The top bar's action wraps to its own line when it doesn't fit beside the wordmark.
+  * Two buttons side by side stack when they don't fit.
+* **Reduced motion** is as in A3's table and A6. Moment 6's tint and moment 2's fill are colour only, so they stay.
+* **Nothing is said by colour alone.** The new colours carry no meaning.
+
+### A8. Words
+
+* No word in the app changes, except as listed here. The labels keep their words; only their case on screen changes, because the markup already holds them in sentence case.
+* **The owner's words,** approved on 25 December 2026 at 11:38 UTC (comment d255da5c on USE-308, answering the questions in comment 95cb1811). The owner took the recommended option for each:
+  1. The date group names: "Today", "Yesterday", "Earlier this week".
+  2. How a month is written: "December" in the current year, and "December 2025" in an earlier year.
+  3. The week starts on Monday, whatever the phone's region.
+  4. The heading of the "Don't analyze new items" block in Settings: "What's sent to an AI provider", the AI note's own line 1. It takes the place of "New items".
+  5. Dragging the add sheet down to close it: not now ([A10](#a10-open-points) point 7).
+* "2 days ago" (A4) was not asked: po111 accepted it as existing words (comment cea23986).
+* **Words in A's study renders are not proposals.** Stitch shortened some paragraphs, made up the numbers under Limits, and added a "Show all" under the page text. This file's copy tables are the text.
+
+### A9. Build issues
+
+po111's order (comment e82418af on USE-296). Each is Low priority, in After MVP, and blocked by USE-308.
+
+| Order | Issue | What | From this section | Needs the designer's screens first | Waits on |
+|---|---|---|---|---|---|
+| 1 | USE-309 | Every tap shows at once | Moments 2 and 3, S5 | No | – |
+| 2 | USE-310 | Pages fade in; no white flash in dark | Moment 1, S1, S4; `color-scheme` | No | USE-193 and USE-249, for line 3 |
+| 3 | USE-311 | The add sheet and the switch move | Moments 4, 5 and 12 | No | – |
+| 4 | USE-312 | Rows, pictures and notices fade in | Moments 6, 8, 9 and 14, S2; `accent-tint` | No | – |
+| 5 | USE-314 | Sentence-case labels; larger titles and headings | A2's type; A3's labels and Settings headings | No | po111 on the Settings headings ([A10](#a10-open-points) point 1) |
+| 6 | USE-320 | One shape family; the Save pill | A2's shape and sizes; A3's search box, hairlines, buttons, Save button, sheet and handle | No | USE-309, USE-311 |
+| 7 | USE-323 | Site tiles; 64px pictures | A3's item row, site tile, placeholder, skeleton square; `tile` | Yes | USE-312, USE-320 |
+| 8 | USE-319 | Home in date groups | A4 | Yes. The owner's words are in A8 | USE-314, USE-193, USE-249; USE-330 (the time-zone cookie) and USE-329 (its privacy page words) |
+| 9 | USE-321 | The item page | A3's tag chip; A5's item page | Yes | USE-201, USE-226 |
+| 10 | USE-315 | The logo mark in the top bar and on sign-in | A3's top bar; A5's sign-in | Yes | – |
+| 11 | USE-322 | "Don't analyze new items" in its own block | A3's block; A5's Settings | Yes. The owner's heading is in A8 | USE-162, USE-226 |
+| 12 | USE-316 | The empty home | A5's empty home | Yes | – |
+| 13 | USE-317 | Search's reason line | A5's search | Yes | – |
+| Alongside | USE-313 | The item page loads on touch | S3 | No | The architect first |
+| Later | USE-318 | A swiped row settles | Moment 13 | No | USE-214 |
+| Later | USE-324 | The Play listing's screenshots retaken in A | – | No | USE-215, and the parts that show in screenshots |
+
+* After USE-320 and again after USE-323, run the checks of USE-184, USE-258 and USE-297 again. "Show more", "Try again" and the rows get taller, though the rules and the Save button don't change.
+* Each issue updates the sections it touches and [Stitch drift](#stitch-drift), and marks itself built here.
+
+### A10. Open points
+
+| # | Point | For | Designer's recommendation |
+|---|---|---|---|
+| 1 | Settings' section headings: USE-314 line 1 asked for 14px weight 500 everywhere, Settings included. A3 gives Settings the serif `section` style, because a 14px `muted` label is smaller than the 15px paragraphs it heads | Decided: po111 took the serif (comment cea23986 on USE-296) | As decided |
+| 2 | The words in A8 | Owner: decided (d255da5c) | The owner took every recommendation |
+| 3 | How the server knows the device's time zone, and so the date groups, before the first paint (A4) | Decided: arch207's time-zone cookie (b46832ec), chosen by the owner (f7e78f3e on USE-319). USE-330 and USE-329 | Agreed. A4 has the no-cookie first load |
+| 4 | USE-312 line 3 says loading rows show "for Show more" too. "Show more" has none: it says "Loading…" in its button | po111 | Drop "and for Show more" from that line |
+| 5 | USE-311 line 6 says the desktop dialog "moves the same way" as the sheet | po111 | Read it as moments 4 and 5 say: the same times and curves, fading in while rising 8px, not sliding from the bottom of the screen |
+| 6 | A's renders draw three things this section leaves out: a gear before "Settings" (and the top bar's tile at 32px), the "Don't analyze" block in the add sheet and on the import page, and a tinted circle behind the share page's "Saved". po111's issues already ask for all three (USE-315, USE-322 and the new USE-325, comment cea23986), from this file's first draft (bc039a5) | team-lead and po111 (des207's message, 25 December 2026) | Put the first draft's spec back for all three, to match those issues |
+| 7 | Dragging the sheet to close it | Owner: decided, not now (d255da5c) | Not now. The handle is decoration, as the study accepted (part 3) |
+
+Decided, in the first draft's numbering (bc039a5): points 1, 2, 6 and 7 (the date group words, the week starting on Monday, dragging the sheet, and the Settings heading) by the owner on 25 December 2026 (d255da5c on USE-308); points 4 and 5 (tag chips, and "2 days ago") by po111 (cea23986 on USE-296); point 3 (the time zone) by the owner (f7e78f3e on USE-319).
+
+### A11. In Stitch
+
+**Design system.**
+* `assets/4595f6a55dc0424684e8fa9b875c9cdd`, "Quiet Paper, refined", in the Tuckaway project (`8161054487235058509`). Made from this section's tokens on 25 December 2026. Its version 5, saved for USE-308, has this section's parts: the 28px logo tile, no gear, tag chips in `foreground`, the "Don't analyze new items" block in Settings only, and Settings headings in `section`. The tile's size, the gear and the block's other two places follow [A10](#a10-open-points) point 6 when it is settled.
+* Stitch works out its own colour roles from the accent and the paper colour, so they differ a little from the tokens. Stitch offers corners of 4, 8 or 12px only, so it is set to 8px. 10px is the spec.
+* The earlier "Quiet Paper" (`assets/fbe5982c3dd2450caaac5a2e03c44165`) stays, for the screens drawn with it.
+* "Study A - Quiet Paper, refined", "Study B - Label shelf" and "Study C - Ink index" are the study's copies in the same project. They can be deleted.
+
+**Boards (USE-308).** Look A's build references are 24 boards in the Tuckaway project, made on 25 December 2026. Each is 1280 by 1024 and shows one state at 412px wide, mostly light and dark side by side, with a caption naming its build issues. Every name, site and item on them is made up, and every site ends in `.example`.
+* Each board was drawn from this section's own HTML, not by Stitch, so its colours, sizes and words are the spec's. A board marked "Board, not a screen" carries a line of explanation that is not in the app.
+* Stitch's screen list for the project stopped updating, so a board may be missing from the canvas and from the list, but every one opens by its id below.
+* Some boards timed out while Stitch made them and were sent again, so a title can appear more than once. The ids here are the ones to use.
+
+| Board title in Stitch | Screen id | Issues |
+|---|---|---|
+| A - Home, date groups - light and dark | `54778568a8464593acbdb8de66792697` | USE-319, USE-323, USE-315 |
+| A - Home, date groups after Show more - light and dark | `a1cad1a4bec04aadab5054f73cdc77a8` | USE-319 |
+| A - Home, first load - light | `c5037150987a46c1bea08b701e947c0f` | USE-319, USE-312 |
+| A - Home, 320px at 200% text - light | `e158971eb2174213969246f106bd88f4` | USE-319, USE-323 |
+| A - Home on a computer - light | `d73cb99a12e047a79f6aa0316b34fc5c` | USE-319, USE-320 |
+| A - Home on a computer, first load - light | `117668a640f44175b53c81ece4223521` | USE-319 |
+| A - Site tiles, every case - light and dark | `13cadb2d86eb454a960cf0e7221fd36d` | USE-323 |
+| A - Empty home - light, dark, and Don't analyze on | `8446fc4d2de542f2867ea3720a94139b` | USE-316 |
+| A - Empty home, 320px at 200% text - light | `ef189945c5ff4852b6ce30a9e624f486` | USE-316 |
+| A - Add sheet - light and dark | `d60428bc24494eeab28b2e651d725fa8` | USE-320, USE-311 |
+| A - Share, saved - light and dark | `ac3d7a179ea54e1d9753caf937b771f0` | USE-323 |
+| A - Item page, link - light, dark, and pending | `b316d61ce50a4068956bfabc04bda770` | USE-321 |
+| A - Item page, 320px at 200% text - light | `34793b7fbc7147cdaf133f49490d2297` | USE-321 |
+| A - Search results - light and dark | `60eeb595c9f34e489ad96b29dc397ab3` | USE-317 |
+| A - Search, every reason - light and dark | `c1ee0fb80da641358c7ad1e3a92ee6c1` | USE-317 |
+| A - Search on a computer - light | `075c95e5a61b4990b4a1131f52217e77` | USE-317 |
+| A - Search, 320px at 200% text - light | `414c166eee43427593e552c92fe1d944` | USE-317 |
+| A - Sign in, email and code - light and dark | `2d593be7db6e4bf6818e3cd6000468ff` | USE-315 |
+| A - Create an account - light | `edf835d14aae44569270897e1b75d195` | USE-315 |
+| A - Sign in, 320px at 200% text - dark | `2e0b9bc7f15f4196b8f8b10ffc1065cc` | USE-315 |
+| A - Settings - light and dark | `aa616be141f9492cbfc8a4278478e7c5` | USE-322, USE-314 |
+| A - Settings, Don't analyze states - light and dark | `a79993fd44134d6fb7548c3d531d1c2b` | USE-322 |
+| A - Settings, heading choices - light | `dc7010b7d680437398585057fbffa099` | USE-322 |
+| A - Settings, 320px at 200% text - light | `3aa3abf71a8740da88d377e771d4cef9` | USE-322 |
+
+**Where the boards differ from this section.** Build to this section.
+* Stitch draws the boards with its own copies of the fonts. Some paragraphs wrap a line later than in the app, and the sign-in code's Geist Mono comes out lighter and thinner (the "A - Sign in" boards).
+* "A - Settings, heading choices - light" draws each heading the owner could choose. The owner chose the first, "What's sent to an AI provider", which the other Settings boards show.
+* "A - Site tiles, every case - light and dark" shows only its light frame: Stitch moved the dark frame below the board's edge. The dark tiles are on "A - Home, date groups - light and dark" and "A - Share, saved - light and dark", and the full board is on USE-323.
+* The boards are still pictures, so the 30-second tick, moving bands and fades don't show.
+
+**USE-296's study.** Its screens stay in their own project, https://stitch.withgoogle.com/projects/13475683181058887039, as the record of what the owner chose from. Build nothing from them. Where they differ from this section, this section wins (A3, A5). 23 slots made there for USE-308 and not used say "Unused slot".
+
+**What Stitch can't show.** The screens are still pictures. Motion, focus, TalkBack and large text are specified in words above and in the sections each issue updates.
+
 ## Design system
+
+USE-296 changes parts of this section: two colours, the type, the corners, the sizes and the motion. Until each part is built, this section describes the app as built. The target is [Quiet Paper, refined (USE-296)](#quiet-paper-refined-use-296).
 
 ### Principles
 
@@ -1226,7 +1857,7 @@ Line 2 by state. Bracketed words are links. Since USE-175 (18 December 2026), "N
 | Not known | Yes | info | What you save and what you type in search are sent to an AI provider, so that your items can be described and found. If [Don't analyze new items] is on in Settings, what you save isn't sent, but what you type in search is still sent; the [privacy policy] names the providers. |
 | Not known | No | info | Unless [Don't analyze new items] is on in Settings, what you save is sent to an AI provider, so that it can be described and found by search. The [privacy policy] names the providers. |
 
-* **[Don't analyze new items]** links to Settings, with the "New items" heading at the top and focused (`tabindex="-1"`, no outline), as "See your capture tokens" does. It sits in a line of text, so it is underlined, in `accent`.
+* **[Don't analyze new items]** links to Settings, with the "New items" heading at the top and focused (`tabindex="-1"`, no outline), as "See your capture tokens" does. Once USE-322 is built, that heading is "What's sent to an AI provider" (A8), at the same `#new-items`. It sits in a line of text, so it is underlined, in `accent`.
 * **[privacy policy]** goes to the deployment's privacy policy address (USE-99) in a new tab. Its name is "privacy policy", then " (opens in a new tab)" as visually hidden text. Underlined, in `accent`. When the deployment has no address, only the words that hold that link are left out; what is said about search always stays. Line 2 then ends at "in Settings." (Off), "by its link and your note." (On, search not sent), "to find items by meaning." (On, search sent), "is still sent." (Not known, search sent) or "found by search." (Not known, search not sent).
 * **"Search sends what is typed"** is the same test as the Settings line about searching (USE-55): an embedding model is set.
 * **The note never changes while the page is open.** If the setting is changed in another tab, it is right at the next load.
@@ -1276,7 +1907,7 @@ Line 2 by state. Bracketed words are links. Since USE-175 (18 December 2026), "N
 
 * **A1.** Home already holds the setting (`skipAi`). It also needs whether search sends what is typed (as Settings has `searchSendsQueries`), and the privacy policy address. Both are deployment values with no per-user data.
 * **A2.** The Play listing address is a deployment value (USE-74). Without it, the "Install from Google Play" action is not drawn.
-* **A3.** Settings' "New items" heading takes `tabindex="-1"`, and the link that lands on it focuses it, as the "Capture tokens" heading does.
+* **A3.** Settings' "New items" heading takes `tabindex="-1"`, and the link that lands on it focuses it, as the "Capture tokens" heading does. USE-322 renames that heading "What's sent to an AI provider" (A8), and it keeps both.
 * **A4.** Nothing new is stored, in the browser or on the server.
 * **A5.** The share page's privacy line (USE-22) is unchanged. A new account's first share, made straight after signing up through a share, is still told there, while the item is pending, before it is read.
 
@@ -7171,7 +7802,7 @@ Built to the sections above, with the words word for word. Where the build settl
 
 - Text contrast is at least 4.5 to 1 for every pair in the colour table, in both themes.
 - Field and outlined button borders are at least 3 to 1 against the page.
-- Every control is at least 44px tall and wide. The smallest are the 44px text buttons and the close button. Text links inside a sentence, such as "Don't analyze new items" in the guide's AI note, "Settings" in a privacy line and the contact address in "Lost your authenticator app?", are the one exception (WCAG 2.5.8 exempts inline links). Each is underlined, has the visible focus ring, and is the only control on its line.
+- Every control is at least 44px tall and wide (48px once USE-296's sizes are built: [A7. Accessibility](#a7-accessibility)). The smallest are the 44px text buttons and the close button. Text links inside a sentence, such as "Don't analyze new items" in the guide's AI note, "Settings" in a privacy line and the contact address in "Lost your authenticator app?", are the one exception (WCAG 2.5.8 exempts inline links). Each is underlined, has the visible focus ring, and is the only control on its line.
 - At 200% text size: fields, buttons and rows grow taller and thumbnails keep their size. "Try again" drops below the text when the row is narrower than 320px. Buttons never clip their label, and a field never clips the height of its text.
 - A list never shows a picture from a file that won't open and never falls back to a larger file. A thumbnail alone never turns a row into "This item can't be shown" (USE-115).
 - Screen readers: each row reads kind, title, status, then time; a failed row reads its site, when it was saved, then its status, as a not-analyzed row does (USE-207). The countdown button announces only when it becomes available. Errors are announced when they appear.
@@ -7185,7 +7816,7 @@ Built to the sections above, with the words word for word. Where the build settl
 - A step that cannot create accounts says so to everyone, the same way, whatever address is typed.
 - Two buttons with the same visible label on one page ("Show all", "Try again") have different accessible names.
 - An accessible name that includes saved data is made of text nodes, visible or visually hidden, never of an attribute.
-- Words that are not controls, such as tags, are never styled as controls.
+- Words that are not controls, such as tags, are never styled as controls. po111 chose tag chips for USE-321 ([A3. Components](#a3-components), "Tag chip"). When USE-321 lands, this line becomes: "Tags are words, not controls: no accent colour, no border, no hover or pressed state, not in the tab order, and nothing happens on a tap."
 - Search announces each settled result once through a polite status region: the number of matches, "No matches", or the failure. It never announces while typing and never reads the query back.
 - Content that is being replaced stays readable at full contrast until its replacement arrives; waiting is said in words ("Searching…"), not by dimming.
 - A secret shown on screen, such as a capture token, is never placed in a live region or a description, so it is not read out unasked.
@@ -7219,12 +7850,18 @@ Built to the sections above, with the words word for word. Where the build settl
 - Something the app found rather than the owner, such as the address a link led to, says when and how it was found and never claims to be checked. A button that leaves the app for it names the host it opens, in words on the button, whenever two such buttons share a page.
 - A control that sends to an AI provider something the owner kept from it says so in words above it, before it is pressed. Every refusal starts "Not started.", so the owner knows nothing was sent.
 - A third-party check that most people never see takes no space and says nothing until it is needed. When it shows, it sits just before the one button it gates, is named in our words ("Security check"), and never disables that button (USE-103).
+- Look A's rules ([A7. Accessibility](#a7-accessibility)), each applying once its build issue is built:
+  - Pictures, site tiles and the switch keep their size in px at every text size (USE-323, USE-311). Everything with words grows.
+  - The top bar's action moves to a line of its own, still on the right, when it doesn't fit beside the logo mark and the wordmark (USE-315), as it does beside the wordmark today.
+  - Two buttons side by side stack, full width, when either one's widest label doesn't fit its half on one line (USE-321's "Open link" and "Copy link").
+  - The logo mark is decoration: TalkBack skips it, and the home link is read as "Tuckaway, home" (USE-315). A site tile is decoration too, and its letter is at least 4.5 to 1 (USE-323).
 - An invitation to do something outside the app says, before each of its links, what that step takes and who will see what (USE-174). Its steps come in order, each with its own link. Only the last step's link and "No thanks" end it, for good on every device, and after the last link every step stays on screen until home is next loaded.
 
 ## Stitch drift
 
 Differences between the renders and this specification. Build to the specification.
 
+- The renders of USE-296's direction A, Quiet Paper, refined, have their own list under [A11. In Stitch](#a11-in-stitch).
 - Background renders as `#FCF9F4`; it is `#FAF7F2`.
 - Pending status text renders red-brown; it is `pending`.
 - Error text renders a brighter red; it is `danger`.
@@ -7307,8 +7944,19 @@ Three looks were shown on the same home screen before Quiet Paper was taken.
 | Workbench | A precise index: dense rows, monospaced metadata | Geist, Geist Mono | 8px | `#2F4FD8` | Reads like a developer tool. About 30% less height per item, which can be borrowed later as a compact list |
 | Soft Shelf | Rounded tiles on a tinted background | Geist | 16px | `#B4471F` | Lowest density, least contrast headroom, looks like many card-based apps |
 
+In USE-296 (24 and 25 December 2026), three refinements were each drawn on nine screens, in light and dark. The owner chose A on 25 December 2026.
+
+| Direction | Idea | What it changes | Why not |
+|---|---|---|---|
+| A. Quiet Paper, refined | Today's notebook, finished | Softer shapes, sentence-case labels, date groups, site tiles, tag chips, the logo in the top bar, and motion | Chosen. See [Quiet Paper, refined (USE-296)](#quiet-paper-refined-use-296) |
+| B. Label shelf | Each item a paper slip on a shelf, with a small kind label | A warmer page with slips, a second clay colour, Literata for titles, 72px pictures, a 64px Save pill | The biggest change: a new font, a second colour, kind labels on every row, and a taller Save button that means measuring the keep-clear checks again. It takes 60% more height than A for the same items. Its rounded slips on a tinted page come close to Soft Shelf, set aside above |
+| C. Ink index | An index printed in light ink, designed dark first | A cool near-black palette with a white light theme, Atkinson Hyperlegible Next for the app's words, 4px corners, pictures only for images | It replaces the warm palette the owner chose, adds a font, and links lose their pictures |
+| Today's look, with only the motion changes | – | Motion only | It leaves the rough spots that the study's part 1 found: the plain look, 12px capitals, grey boxes, mixed shapes and no logo |
+
 ## Not designed yet
 
+- Dragging a sheet to close it: the owner chose not now (USE-308, comment d255da5c; [A10. Open points](#a10-open-points), point 7).
+- Kind labels on rows, a third font, a new palette and larger pictures: USE-296's B and C, not taken. Any of them can still be added to A as an issue of its own.
 - Sign-up with Google, invite codes and a waiting list (out of scope in USE-106).
 - An undo or grace period for a deleted account, and deleting accounts in bulk (out of scope in USE-105).
 - Importing an export back in, scheduled exports, and an export of only some items (out of scope in USE-46).
@@ -7323,4 +7971,4 @@ Three looks were shown on the same home screen before Quiet Paper was taken.
 - Search filters, dates, history and suggestions.
 - A way back to the Play test invitation once it's closed or followed, keeping it out of the Play app, and any invitation on iPhone (USE-174).
 - The offline state and live updates when an item becomes ready.
-- Desktop renders other than "Export - Ready, one part, desktop", and dark renders other than "Item - Delete confirm, pending, dark" and "Export - Building part 2 of 5, dark". Both are specified in words above. Home is built for both and has been looked at in a browser; neither has a Stitch render to compare with.
+- Desktop renders other than "Export - Ready, one part, desktop", and dark renders other than "Item - Delete confirm, pending, dark" and "Export - Building part 2 of 5, dark". Both are specified in words above. Home is built for both and has been looked at in a browser; neither has a Stitch render to compare with. Look A's boards (A11) draw most screens in dark too, and home and search on a computer.
