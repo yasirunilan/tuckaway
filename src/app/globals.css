@@ -299,6 +299,16 @@ body {
   background-color: var(--background);
 }
 
+/* The browser cross-fades the document's root over its own 0.25s, unseen:
+   React hides the root's old picture. A change ends only when every part of
+   it has, and React holds what comes later (the rest of a tapped item, S3)
+   until then, so the root takes the arriving page's 180ms too: the change
+   ends when it looks ended (A6, moment 1). The root's pictures take their
+   timing from its group. */
+::view-transition-group(root) {
+  animation-duration: var(--motion-base);
+}
+
 ::view-transition-old(.page-out) {
   animation: page-out var(--motion-fast) var(--ease-leave) both;
 }

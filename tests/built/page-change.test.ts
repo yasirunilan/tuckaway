@@ -27,7 +27,10 @@ import { startBuiltApp, type BuiltApp } from "./start-app";
 // - with reduced motion nothing moves or fades;
 // - a touch during a change ends it, and does what it would have done;
 // - while a change runs, the page is in the accessibility tree once;
-// - in dark, no frame of a change is lighter than both of its pages;
+// - in dark, no frame of a change is lighter than both of its pages, with
+//   a click and with a touch that shows the row or link pressed;
+// - every change ends as its arriving page's 180ms ends: no animation, the
+//   document root's included, runs longer, forward or on a link back;
 // - declaring both themes changes nothing drawn on any page, in dark;
 // - each page's <main> reaches the bottom of the screen, which changes
 //   nothing drawn on any page, and a short page never scrolls;
@@ -99,8 +102,8 @@ const shown = (path: string) => `location.pathname === ${JSON.stringify(path)} &
 const LAST_ENDED = `window.__changes.length > 0 && window.__changes.at(-1).ended !== null`;
 
 type Keyframe = { offset: number; opacity: string | null; transform: string | null; easing: string };
-type Moving = { pseudo: string; name: string; duration: number; start: number | null; keyframes: Keyframe[]; blend: string; background: string };
-type Change = { animations: Moving[] | "not ready" | null; ended: number | null };
+type Moving = { pseudo: string; name: string; duration: number; end: number; start: number | null; keyframes: Keyframe[]; blend: string; background: string };
+type Change = { animations: Moving[] | "not ready" | null; ready: number | null; ended: number | null };
 type Step = { path: string; scrollY: number; marked: boolean; fades: { target: string; shown: boolean; duration: number; keyframes: Keyframe[] }[] };
 
 /**
@@ -111,7 +114,7 @@ type Step = { path: string; scrollY: number; marked: boolean; fades: { target: s
 const pageMoving = (animations: Moving[]) => animations.filter((a) => !a.pseudo.endsWith("(root)") && a.pseudo !== "::view-transition" && !(a.duration === 0 && a.name === ""));
 
 // Watches every change between pages from now on: each animation the change
-// runs, and when it ends. With `window.__holdChange`, the change is held
+// runs, and when the change is ready and when it ends. With `window.__holdChange`, the change is held
 // still once it is ready, and `window.__changeAt(ms)` shows it at a time.
 const RECORD = `(() => {
   window.__changes = [];
@@ -121,16 +124,18 @@ const RECORD = `(() => {
   const start = document.startViewTransition.bind(document);
   document.startViewTransition = (...given) => {
     const transition = start(...given);
-    const change = { animations: null, ended: null };
+    const change = { animations: null, ready: null, ended: null };
     window.__changes.push(change);
     transition.ready.then(
       () => {
+        change.ready = performance.now();
         const all = moving();
         if (window.__holdChange) all.forEach((a) => a.pause());
         change.animations = all.map((a) => ({
           pseudo: a.effect.pseudoElement,
           name: a.animationName ?? "",
           duration: a.effect.getTiming().duration,
+          end: a.effect.getComputedTiming().endTime,
           start: a.startTime,
           keyframes: a.effect.getKeyframes().map((k) => ({ offset: k.computedOffset, opacity: k.opacity ?? null, transform: k.transform ?? null, easing: k.easing })),
           blend: getComputedStyle(document.documentElement, a.effect.pseudoElement).mixBlendMode,
@@ -139,7 +144,7 @@ const RECORD = `(() => {
       },
       () => { change.animations = "not ready"; },
     );
-    transition.finished.then(() => { change.ended = Math.round(performance.now()); });
+    transition.finished.then(() => { change.ended = performance.now(); });
     return transition;
   };
   return true;
@@ -367,6 +372,39 @@ it("looks like a step back on a link back: the old page and the top bar's old pi
   }
 }, 120_000);
 
+it("ends each change, forward or a link back, as its arriving page's 180ms ends: no animation runs longer, the document root's included", async () => {
+  const tab = await home();
+  const seen: { to: string; root: number; longer: { pseudo: string; name: string; end: number }[] }[] = [];
+  const look = async (n: number, to: string) => {
+    await tab.waitFor(LAST_ENDED, `the change to ${to} to end`);
+    const all = await changes(tab);
+    expect(all.length).toBe(n + 1);
+    const { animations } = all[n];
+    if (!Array.isArray(animations)) throw new Error(`${to}: the change was not ready: ${JSON.stringify(animations)}`);
+    seen.push({
+      to,
+      root: animations.filter((a) => a.pseudo.endsWith("(root)")).length,
+      longer: animations.filter((a) => a.end > 180).map(({ pseudo, name, end }) => ({ pseudo, name, end })),
+    });
+  };
+  await tab.run(`(${ROWS}[0].click(), true)`);
+  await tab.waitFor(ITEM_SHOWN, "the item page");
+  await look(0, "an item");
+  await tab.run("(history.back(), true)");
+  await tab.waitFor(HOME_SHOWN, "home again");
+  await tab.run(`(${SETTINGS_LINK}.click(), true)`);
+  await tab.waitFor(shown("/settings"), "Settings");
+  await look(1, "Settings");
+  // Settings' "Back" is a link back.
+  await tab.run(`(${HEADER_BACK}.click(), true)`);
+  await tab.waitFor(HOME_SHOWN, "home, by Settings' Back");
+  await look(2, "home, by a link back");
+  // The browser cross-fades the document's root in every change, unseen;
+  // React holds what comes later until all of it has ended.
+  expect(seen.map(({ to, root }) => ({ to, root: root > 0 }))).toEqual(seen.map(({ to }) => ({ to, root: true })));
+  expect(seen.map(({ to, longer }) => ({ to, longer }))).toEqual(seen.map(({ to }) => ({ to, longer: [] })));
+}, 120_000);
+
 /** The first frame after a step: on `path`, marked, and the page it landed on fading in where it is over 180ms. */
 function expectStep(step: Step | undefined, path: string) {
   expect(step).toMatchObject({ path, marked: true });
@@ -459,12 +497,20 @@ it("keeps one page in the accessibility tree while a change runs", async () => {
   await tab.waitFor(LAST_ENDED, "the change to end");
 }, 120_000);
 
-it("in dark, draws no frame of a change lighter than both of its pages", async () => {
+/**
+ * In dark, no frame of a change from home to an item or to Settings, each
+ * started by `start`, is lighter than both of its pages. A touch shows the
+ * press (moments 2 and 3) on the row or on the top bar's link at once, so
+ * the page that leaves is drawn with it.
+ */
+async function expectNoLighterFrame(start: "click" | "touch") {
   for (const go of ["row", "settings"] as const) {
     await freshChrome();
     const tab = await home({ theme: "dark" });
     await hold(tab);
-    await tab.run(go === "row" ? `(${ROWS}[0].click(), true)` : `(${SETTINGS_LINK}.click(), true)`);
+    const target = go === "row" ? `${ROWS}[0]` : SETTINGS_LINK;
+    if (start === "click") await tab.run(`(${target}.click(), true)`);
+    else await touch(tab, target);
     await whenHeld(tab, 0, go === "row" ? ON_ITEM : `location.pathname === "/settings"`, `the ${go === "row" ? "item page" : "Settings page"}, its change held`);
     // The page arriving is drawn live during the change, so a part of it
     // that is still coming (a font, say) would differ between frames. The
@@ -484,10 +530,18 @@ it("in dark, draws no frame of a change lighter than both of its pages", async (
       measured = frames.map(({ ms, frame }) => ({ ms, lighter: lighterPixels(readPng(frame), readPng(first), readPng(last)) }));
     }
     if (measured === null) throw new Error(`${go}: the page kept changing while its change was held`);
-    for (const { ms, lighter } of measured) expect({ go, ms, lighter }).toEqual({ go, ms, lighter: { count: 0, box: null } });
+    for (const { ms, lighter } of measured) expect({ go, start, ms, lighter }).toEqual({ go, start, ms, lighter: { count: 0, box: null } });
     await tab.run("window.__changeGo()");
     await tab.waitFor(LAST_ENDED, "the change to end");
   }
+}
+
+it("in dark, draws no frame of a change lighter than both of its pages", async () => {
+  await expectNoLighterFrame("click");
+}, 180_000);
+
+it("in dark, draws no frame of a change started by a touch, with the row or the top bar's link pressed, lighter than both of its pages", async () => {
+  await expectNoLighterFrame("touch");
 }, 180_000);
 
 it("in dark, draws every page exactly as it did before both themes were declared", async () => {
