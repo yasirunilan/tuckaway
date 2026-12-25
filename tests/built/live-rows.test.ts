@@ -86,6 +86,8 @@ async function home(): Promise<ChromeTab> {
   await tab.setCookies(app.base, a.jar);
   await tab.open(`${app.base}/`, { until: `(() => { ${PARTS} return !!shownSave() && !!sheet(); })()` });
   await tab.run(`(() => {
+    // Gone if the document is loaded again.
+    window.sameDocument = true;
     window.asks = [];
     const real = window.fetch.bind(window);
     window.fetch = (input, init) => {
@@ -146,7 +148,7 @@ describe("a note saved from home, finished by the worker", () => {
     // The same row, turned: its link still leads to the item, and the note's words gave way to the title.
     expect(await tab.run(`(() => { ${PARTS} return rowSaying(${JSON.stringify(FINISHED)}).getAttribute("href"); })()`)).toBe(`/items/${id}`);
     expect(await tab.run(`location.pathname`)).toBe("/");
-    expect(tab.requests().filter(({ url }) => new URL(url).pathname === "/").length, "no reload").toBeLessThanOrEqual(1);
+    expect(await tab.run(`window.sameDocument === true`), "no reload").toBe(true);
   }, 60_000);
 
   it("asks nothing while the tab is hidden, and once at once when it is shown again, which turns the row finished meanwhile", async () => {
