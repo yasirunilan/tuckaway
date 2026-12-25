@@ -194,8 +194,21 @@ async function pointOf(tab: ChromeTab, href: string): Promise<{ x: number; y: nu
 
 type Gesture = "scroll" | "long-press" | "tap" | "late-tap";
 
+/** Once the page has stopped moving: a tap on a page still coasting from a scroll only stops it, and opens nothing. */
+async function settled(tab: ChromeTab) {
+  let last: number | null = null;
+  for (let poll = 0; poll < 50; poll++) {
+    const now = Number(await tab.run("window.scrollY"));
+    if (now === last) return;
+    last = now;
+    await sleep(200);
+  }
+  throw new Error("the page was still scrolling after 10 seconds");
+}
+
 /** A finger on the row at `href`: a scroll up the page, a long press, a tap, or a tap held 50 ms. */
 async function touch(tab: ChromeTab, href: string, gesture: Gesture) {
+  await settled(tab);
   const { x, y } = await pointOf(tab, href);
   await tab.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
   if (gesture === "scroll") {
@@ -243,7 +256,7 @@ it("asks for the empty frame once, in 2 requests, for 20 touches that scroll or 
   expect(sent.filter(({ pathname }) => ITEM_DATA.test(pathname))).toEqual([]);
   expect(await counts(owner)).toEqual(before);
   expect(await tab.run("window.__frame.csp")).toEqual([]);
-});
+}, 60_000);
 
 it("draws the tapped row's heading within 50 ms with the frame kept, and the answer keeps it in place, announced once", async () => {
   const tab = await phoneHome(owner);
@@ -252,6 +265,7 @@ it("draws the tapped row's heading within 50 ms with the frame kept, and the ans
   await askedFor(tab);
   await tab.run(`(window.__holdAnswer = true, ${WATCH_PAGE})`);
   await touch(tab, href, "tap");
+  await tab.waitFor(`location.pathname === ${JSON.stringify(href)}`, "the tap's step to the item's address");
   const read = `Note: ${TITLE(3)}`;
   await tab.waitFor(`window.__frame.headings.some((h) => h.text === ${JSON.stringify(read)})`, "the first frame's heading");
   const first = (await tab.run(`(() => {
@@ -308,7 +322,7 @@ it("opens no later with a tap 50 ms after the touch, before the frame has come, 
   const median = (values: number[]) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
   // Room for a busy machine; a router that waited for the held frame would be seconds late.
   expect(median(late)).toBeLessThanOrEqual(median(plain) + 50);
-});
+}, 60_000);
 
 it("asks for nothing on a press by keyboard, which makes no touch", async () => {
   const tab = await phoneHome(owner);
