@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
-import { Button, FOCUS, TEXT_LINK } from "@/components/button";
+import { Button, FOCUS, PRESS, TEXT_LINK } from "@/components/button";
 import { CloseIcon, ErrorIcon, PadlockIcon, PencilIcon } from "@/components/icons";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import {
@@ -199,7 +199,7 @@ export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChange
 
   return (
     <>
-      <button ref={opener} type="button" onClick={openIt} className={`mt-1 inline-flex min-h-11 items-start gap-1.5 py-3 text-left text-label font-medium text-accent hover:text-accent-hover active:text-accent-hover ${FOCUS}`}>
+      <button ref={opener} type="button" onClick={openIt} className={`mt-1 inline-flex min-h-11 items-start gap-1.5 rounded-control py-3 text-left text-label font-medium text-accent hover:text-accent-hover ${PRESS} ${FOCUS}`}>
         <PencilIcon className="mt-0.5" />
         <span>Edit title and tags</span>
       </button>
@@ -238,7 +238,7 @@ export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChange
               <h2 ref={heading} id={ids.heading} tabIndex={-1} className="font-serif text-heading font-medium outline-none">
                 Edit title and tags
               </h2>
-              <button type="button" onClick={close} aria-label="Close" aria-disabled={busy || undefined} className={`-mr-2 flex size-11 shrink-0 items-center justify-center rounded-control text-muted ${FOCUS}`}>
+              <button type="button" onClick={close} aria-label="Close" aria-disabled={busy || undefined} className={`-mr-2 flex size-11 shrink-0 items-center justify-center rounded-control text-muted ${PRESS} ${FOCUS}`}>
                 <CloseIcon size={20} />
               </button>
             </div>
@@ -294,7 +294,7 @@ export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChange
                         type="button"
                         onClick={() => setSheet((now) => (now ? removeTag(now, index) : now))}
                         aria-disabled={busy || undefined}
-                        className={`flex size-11 shrink-0 items-center justify-center rounded-control text-muted hover:bg-sunken hover:text-foreground active:bg-sunken active:text-foreground ${FOCUS}`}
+                        className={`flex size-11 shrink-0 items-center justify-center rounded-control text-muted hover:bg-sunken hover:text-foreground active:text-foreground ${PRESS} ${FOCUS}`}
                       >
                         <span className="sr-only">
                           Remove <bdi>{tag}</bdi>

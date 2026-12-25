@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
-import { Button, FOCUS, TEXT_LINK } from "@/components/button";
+import { Button, FOCUS, PRESS, TEXT_LINK } from "@/components/button";
 import { CloseIcon, ErrorIcon, SearchIcon } from "@/components/icons";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { searchSlowDownView } from "@/lib/limits/slow-down";
@@ -310,7 +310,7 @@ export function SearchArea({ owner, now, timeZone, children, initial, kept, onKe
               type="button"
               aria-label="Clear search"
               onClick={clearAndFocus}
-              className={`absolute top-1/2 right-[4px] flex size-[44px] -translate-y-1/2 items-center justify-center rounded-control text-muted ${FOCUS}`}
+              className={`absolute top-1/2 right-[4px] flex size-[44px] -translate-y-1/2 items-center justify-center rounded-control text-muted ${PRESS} ${FOCUS}`}
             >
               <CloseIcon size={20} />
             </button>
@@ -400,7 +400,7 @@ function SearchView({ owner, search, slow, now, timeZone, onClear, onRetry }: Se
                   type="button"
                   onClick={onRetry}
                   disabled={pending !== null || search.state.slowed !== null}
-                  className={`min-h-11 rounded-control border border-border-strong px-4 text-body-sm font-medium text-accent disabled:text-muted ${FOCUS}`}
+                  className={`min-h-11 rounded-control border border-border-strong px-4 text-body-sm font-medium text-accent disabled:text-muted ${PRESS} ${FOCUS}`}
                 >
                   Try again
                 </button>

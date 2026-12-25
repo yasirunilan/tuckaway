@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 
-import { Button, FOCUS, TEXT_LINK } from "@/components/button";
+import { Button, FOCUS, PRESS, TEXT_LINK } from "@/components/button";
 import { ClockIcon, CloseIcon, KeyIcon, PhoneIcon, UploadIcon } from "@/components/icons";
 import { signOutEverywhere } from "@/lib/auth/actions";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
@@ -201,7 +201,7 @@ export function SignOutEverywhere({ owner, activeTokens, importOnDevice, authent
               <h2 id={ids.heading} className="min-w-0 font-serif text-heading font-medium wrap-anywhere">
                 Sign out everywhere?
               </h2>
-              <button type="button" onClick={() => close()} aria-label="Close" aria-disabled={busy || undefined} className={`-mr-2 flex size-11 shrink-0 items-center justify-center rounded-control text-muted ${FOCUS}`}>
+              <button type="button" onClick={() => close()} aria-label="Close" aria-disabled={busy || undefined} className={`-mr-2 flex size-11 shrink-0 items-center justify-center rounded-control text-muted ${PRESS} ${FOCUS}`}>
                 <CloseIcon size={20} />
               </button>
             </div>

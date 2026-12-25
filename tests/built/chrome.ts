@@ -178,13 +178,22 @@ export function hostAllowed(host: string): boolean {
 }
 
 /**
+ * Blink's own settings for a computer with a mouse: a fine pointer (4) that
+ * hovers (2). Chrome takes both from the computer's devices, and CI's has
+ * none, so its Chrome has no hover and the app's `hover:` styles never apply
+ * there. DevTools' media emulation leaves both alone (USE-309).
+ */
+export const MOUSE = "--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4";
+
+/**
  * Chrome's arguments: headless, the debugging pipe and no port, and the new
  * profile folder given, never another. --use-mock-keychain stops macOS from
  * holding an unattended run at a Keychain prompt. `hosts`: host names that
  * resolve besides this computer's own, for check:live's load of a deployed
- * page; each must pass `hostAllowed`.
+ * page; each must pass `hostAllowed`. `mouse`: hover applies, whatever the
+ * computer has (`MOUSE`).
  */
-export function chromeArguments(profileDir: string, hosts: readonly string[] = []): string[] {
+export function chromeArguments(profileDir: string, hosts: readonly string[] = [], mouse = false): string[] {
   if (!path.isAbsolute(profileDir)) throw new Error("Chrome needs a new profile folder of its own, as an absolute path.");
   const refused = hosts.find((host) => !hostAllowed(host));
   if (refused !== undefined) throw new Error("Chrome may be let reach only plain host names that aren't Google's.");
@@ -222,6 +231,7 @@ export function chromeArguments(profileDir: string, hosts: readonly string[] = [
     // off (PROFILE_PREFERENCES).
     `--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost${reached}`,
     "--disable-features=AutofillServerCommunication",
+    ...(mouse ? [MOUSE] : []),
     "about:blank",
   ];
 }
@@ -454,9 +464,9 @@ export type Chrome = {
 
 /**
  * Starts Chrome headless with a new empty profile, and waits until it answers.
- * `hosts`: as in `chromeArguments`, checked before anything is made.
+ * `hosts` and `mouse`: as in `chromeArguments`; `hosts` is checked before anything is made.
  */
-export async function launchChrome(options: { hosts?: readonly string[] } = {}): Promise<Chrome> {
+export async function launchChrome(options: { hosts?: readonly string[]; mouse?: boolean } = {}): Promise<Chrome> {
   const program = findChrome();
   // Checked before the profile folder is made, so a refusal leaves nothing behind.
   chromeArguments(path.resolve(tmpdir()), options.hosts);
@@ -466,7 +476,7 @@ export async function launchChrome(options: { hosts?: readonly string[] } = {}):
   const home = path.join(profile, "home");
   mkdirSync(home);
   writeProfilePreferences(profile);
-  const child = spawn(program, chromeArguments(profile, options.hosts), { env: chromeEnvironment(home), stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"] });
+  const child = spawn(program, chromeArguments(profile, options.hosts, options.mouse), { env: chromeEnvironment(home), stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"] });
   let stderrTail = "";
   const keepStderr = (chunk: Buffer) => {
     stderrTail = (stderrTail + chunk.toString("utf8")).slice(-STDERR_KEPT);

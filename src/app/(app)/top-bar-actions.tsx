@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { MouseEvent, ReactNode } from "react";
 
-import { FOCUS } from "@/components/button";
+import { FOCUS, PRESS } from "@/components/button";
 import { ArrowLeftIcon } from "@/components/icons";
 import { noteLeftBy, openedFromList } from "@/lib/items/opened";
 
@@ -35,7 +35,7 @@ export function HistoryBack({ fallback = "/" }: { fallback?: string }) {
   }
 
   return (
-    <Link href={fallback} prefetch={false} onClick={back} className={`inline-flex min-h-11 items-center gap-1.5 text-label font-medium text-muted ${FOCUS}`}>
+    <Link href={fallback} prefetch={false} onClick={back} className={`inline-flex min-h-11 items-center gap-1.5 rounded-control text-label font-medium text-muted ${PRESS} ${FOCUS}`}>
       <ArrowLeftIcon />
       Back
     </Link>
@@ -60,7 +60,7 @@ export function BackAction() {
   }
 
   return (
-    <Link href="/" prefetch={false} onClick={back} className={`inline-flex min-h-11 items-center gap-1.5 text-label font-medium text-muted ${FOCUS}`}>
+    <Link href="/" prefetch={false} onClick={back} className={`inline-flex min-h-11 items-center gap-1.5 rounded-control text-label font-medium text-muted ${PRESS} ${FOCUS}`}>
       <ArrowLeftIcon />
       Back
     </Link>

@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 
-import { Button, FOCUS, TEXT_LINK } from "@/components/button";
+import { Button, FOCUS, PRESS, PRESS_FILLED, TEXT_LINK } from "@/components/button";
 import { CloseIcon, ErrorIcon, InfoIcon, PauseCircleIcon, PlusIcon } from "@/components/icons";
 import { Switch } from "@/components/switch";
 import { TextArea } from "@/components/text-field";
@@ -38,7 +38,7 @@ const UNUSABLE_IMAGE = "That file can't be saved as an image. Choose a different
 // never has to refuse a note for its length.
 const MAX_NOTE_LENGTH = 10_000;
 
-const SAVE_BUTTON = `items-center gap-2 rounded-control bg-accent font-medium text-on-accent hover:bg-accent-hover active:bg-accent-hover ${FOCUS}`;
+const SAVE_BUTTON = `items-center gap-2 rounded-control bg-accent font-medium text-on-accent hover:bg-accent-hover ${PRESS_FILLED} ${FOCUS}`;
 /** A busy button keeps focus: it is marked aria-disabled, never disabled. */
 const BUSY = "aria-disabled:bg-disabled aria-disabled:text-muted";
 /** The two Save buttons on the page, the floating one and the top bar's: one of them is shown at any width. */
@@ -411,7 +411,7 @@ function AddForm({ initial, setting, error, busy, onSubmit, onDraft, onClose }: 
         <h2 id="save-heading" className="font-serif text-heading font-medium">
           Save something
         </h2>
-        <button type="button" onClick={onClose} aria-label="Close" className={`-mr-2 flex size-11 items-center justify-center rounded-control text-muted ${FOCUS}`}>
+        <button type="button" onClick={onClose} aria-label="Close" className={`-mr-2 flex size-11 items-center justify-center rounded-control text-muted ${PRESS} ${FOCUS}`}>
           <CloseIcon size={20} />
         </button>
       </div>

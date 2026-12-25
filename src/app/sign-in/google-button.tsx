@@ -1,6 +1,6 @@
 import { Google_Sans } from "next/font/google";
 
-import { FOCUS } from "@/components/button";
+import { FOCUS, PRESS } from "@/components/button";
 import { googleStartPath } from "@/lib/auth/google";
 
 // "Continue with Google" (USE-119), as docs/DESIGN.md "Continue with Google"
@@ -20,8 +20,11 @@ const googleSans = Google_Sans({
 // Google's Light and Dark themes. The 8% overlay of the label's colour is
 // drawn over the whole button, the G included, on hover and press. Google's
 // 12px before the G and after the label count from the outer edge, and the
-// 1px border sits inside them, so the padding is 11px.
+// 1px border sits inside them, so the padding is 11px. The press of look A
+// (USE-309) adds only the shrink: its fill is the button's own, so Google's
+// overlay stays the pressed colour.
 const LOOK =
+  `${PRESS} [--press-fill:#FFFFFF] dark:[--press-fill:#131314] ` +
   "relative inline-flex min-h-12 max-w-full items-center gap-2.5 rounded-[4px] border py-1 pr-[11px] pl-[11px] text-left " +
   "border-[#747775] bg-[#FFFFFF] text-[#1F1F1F] dark:border-[#8E918F] dark:bg-[#131314] dark:text-[#E3E3E3] " +
   "after:pointer-events-none after:absolute after:-inset-px after:rounded-[4px] " +
