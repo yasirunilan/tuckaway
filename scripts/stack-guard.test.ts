@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { ODD_CHARACTERS, oddName, onlyPrintable } from "../tests/odd-names";
 import { envFileProblems, listBunConfigs as drillBunConfigs, listEnvFiles as drillEnvFiles } from "./backup-drill.mjs";
 import {
   bunConfigProblems,
@@ -13,17 +14,21 @@ import {
   fileProblems,
   flagLine,
   flagName,
+  JOINED,
   LEFT_OUT,
   leftOutLine,
+  lineShown,
   listBunConfigs,
   listEnvFiles,
   main,
   namesSet,
   NOTHING_RUN,
+  plainName,
   PODMAN_NAMES,
   REFUSED,
   refusal,
   shellProblems,
+  shown,
   untakenWords,
 } from "./stack-guard.mjs";
 
@@ -422,6 +427,168 @@ describe("a command's flags", () => {
     expect(refusal(["A file."])).toBe(`${REFUSED}\n  A file.\n${NOTHING_RUN}`);
     expect(refusal(["A file.", "The shell."], "Flags.", "No test was run.")).toBe(`${REFUSED}\n  A file.\n  The shell.\nFlags.\nNo test was run.`);
   });
+});
+
+// USE-304: a file's or a variable's name that isn't plain is printed in
+// quotes, with each character outside printable ASCII escaped, so that a
+// control character or a direction mark in it can't act on the terminal.
+describe("a name that isn't plain", () => {
+  const unread = (file: string) => `${file} can't be read, so this can't tell what it sets, and the Supabase CLI may read it. Make it readable, or move it out of this checkout.`;
+  const bunfig = (file: string) =>
+    `${file} is in this checkout's folder: the Bun the Supabase CLI is built with reads it, and its preload could set variables inside the CLI. Move it out of this checkout.`;
+  const inShell = (name: string) =>
+    `Your shell sets ${name}. Unset it, then run this again. The Supabase CLI would take it in place of supabase/config.toml's settings, and this never drops it and carries on: a command meant for another stack would then run on the one this checkout names.`;
+  const c = (point: number) => String.fromCodePoint(point);
+
+  // Line 2: every name the earlier tests print, and the rest of the set.
+  it.each([".env", ".env.local", ".ENV.LOCAL", ".envrc", ".env.production.local", "supabase/.env", "supabase/.env.example", "bunfig.toml", "BUNFIG.TOML", "SUPABASE_PROJECT_ID", "supabase_workdir", ".env.qa-1:2$x"])(
+    "prints the plain name %s as it is",
+    (name) => {
+      expect(shown(name)).toBe(name);
+    },
+  );
+
+  it.each(ODD_CHARACTERS)("prints a name holding %s in quotes, with the character escaped", (...kind) => {
+    const { name, printed } = oddName(".env.local", kind);
+    expect(shown(name)).toBe(printed);
+    expect(onlyPrintable(printed)).toBe(true);
+  });
+
+  it("escapes a quote and a backslash, and quotes a name with a space or with a character outside ASCII", () => {
+    expect(shown(`.env${c(0x1b)}[2J`)).toBe('".env\\u001b[2J"');
+    expect(shown('.env"x')).toBe('".env\\"x"');
+    expect(shown(".env\\x")).toBe('".env\\\\x"');
+    expect(shown(".env copy")).toBe('".env copy"');
+    expect(shown(`.env.caf${c(0xe9)}`)).toBe('".env.caf\\u00e9"');
+    expect(shown(`.env${c(0x1f600)}`)).toBe('".env\\ud83d\\ude00"');
+    expect(shown(`.env${c(0x7f)}`)).toBe('".env\\u007f"');
+  });
+
+  it.each(ODD_CHARACTERS)("names an .env file whose name holds %s by its printed name, in both folders and in each line that names a file", (...kind) => {
+    const inRoot = oddName(".env.local", kind);
+    const inSupabase = oddName("supabase/.env", kind);
+    const { root } = checkout({ [inRoot.name]: `SUPABASE_PROJECT_ID=${MARKER}\n`, [inSupabase.name]: `DOCKER_HOST=${MARKER}\n` });
+
+    expect(listEnvFiles(root)).toEqual([inRoot.name, inSupabase.name]);
+    const found = problems(root);
+    expect(found).toEqual([inFile(inRoot.printed, "SUPABASE_PROJECT_ID"), inFile(inSupabase.printed, "DOCKER_HOST")]);
+    expect(found.every(onlyPrintable)).toBe(true);
+    expect(fileProblems([inSupabase.name], () => null)).toEqual([unread(inSupabase.printed)]);
+    const config = oddName("bunfig.toml", kind);
+    expect(bunConfigProblems([config.name])).toEqual([bunfig(config.printed)]);
+  });
+
+  it.each(ODD_CHARACTERS)("names a variable in the shell whose name holds %s by its printed name", (...kind) => {
+    const { name, printed } = oddName("SUPABASE_", kind);
+    const found = shellProblems({ ...SHELL, [name]: MARKER });
+    expect(found).toEqual([inShell(printed)]);
+    expect(found.every(onlyPrintable)).toBe(true);
+  });
+
+  // Line 4: a name read from a file stops at the first character that can't
+  // be in one, so it is always plain.
+  it.each(ODD_CHARACTERS)("reads only plain names from a file, even from a line that holds %s", (...kind) => {
+    const odd = c(kind[1]);
+    const names = namesSet(`SUPABASE_DB${odd}PORT=${MARKER}\n${odd}DOCKER_HOST=${MARKER}\nexport ${odd}CONTAINER_HOST=${MARKER}\n`);
+    expect(names).toContain("SUPABASE_DB");
+    expect(names.every((name) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) && shown(name) === name)).toBe(true);
+  });
+
+  // Line 4: a flag is named by ASCII letters, digits and hyphens alone, and
+  // any other word is never shown.
+  it.each(ODD_CHARACTERS)("never prints %s from a command's words", (...kind) => {
+    const odd = c(kind[1]);
+    const takes = { "--no-seed": false, "--version": true, "-h": false };
+    const argv = [`--remote${odd}`, `--re${odd}mote`, `-h${odd}`, `-${odd}`, `--${odd}`, `${odd}--remote`, `--remote=${odd}`, `--no-seed=${odd}`, odd, "--version"];
+    const untaken = untakenWords(argv, takes);
+
+    expect(untaken).toEqual({ flags: ["--no-seed with a value", "--remote", `-h${JOINED}`], words: true });
+    const line = flagLine("`pnpm db:made-up` acts only on this checkout's local stack", untaken, ["--no-seed", "--version"]);
+    expect(onlyPrintable(String(line).replaceAll(JOINED, "..."))).toBe(true);
+  });
+
+  it("is how the check prints a name when run on its own, and it still exits 1", () => {
+    const [kind] = ODD_CHARACTERS;
+    const { name, printed } = oddName(".env.local", kind);
+    const { root } = checkout({ [name]: `DOCKER_HOST=${MARKER}\n` });
+    const said: string[] = [];
+
+    expect(main({ root, env: SHELL, log: () => expect.fail(), error: (line) => said.push(line) })).toBe(1);
+    expect(said.join("\n")).toBe(`${REFUSED}\n  ${inFile(printed, "DOCKER_HOST")}`);
+  });
+});
+
+// USE-307: a line another program wrote, such as one of Docker's, isn't a
+// name. It is repeated with only its control characters and bidi marks
+// escaped, never in quotes, so the rest of it prints as it came.
+describe("a line from another program", () => {
+  const c = (point: number) => String.fromCodePoint(point);
+  // Unicode's control characters (C0, DEL, C1) and its Bidi_Control marks.
+  const ESCAPED = [
+    ...Array.from({ length: 0x20 }, (_, point) => point),
+    ...Array.from({ length: 0x21 }, (_, n) => 0x7f + n),
+    0x061c,
+    0x200e,
+    0x200f,
+    0x202a,
+    0x202b,
+    0x202c,
+    0x202d,
+    0x202e,
+    0x2066,
+    0x2067,
+    0x2068,
+    0x2069,
+  ];
+
+  it.each([
+    "Error response from daemon: network supabase_network_tuckaway-qa9 not found",
+    "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?",
+    'Error response from daemon: error while removing network: network "supabase_network_x" has active endpoints (id: f00d)',
+    "permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock: dial unix /var/run/docker.sock: connect: permission denied",
+    `Error: r${c(0xe9)}seau introuvable \\ C:\\docker ~ \\u001b ${c(0xa0)}${c(0x65e5)}${c(0x672c)} ${c(0x1f600)} ${c(0x2028)}`,
+    "",
+  ])("repeats %j exactly as it came", (line) => {
+    expect(lineShown(line)).toBe(line);
+  });
+
+  it.each(ODD_CHARACTERS)("escapes %s in place, and nothing else, with no quotes", (...[, point, hex]) => {
+    const line = `Error response from daemon: network "x${c(point)}[2J" not found`;
+    const repeated = lineShown(line);
+    expect(repeated).toBe(`Error response from daemon: network "x\\u${hex}[2J" not found`);
+    expect(onlyPrintable(repeated)).toBe(true);
+  });
+
+  it("escapes exactly the control characters and bidi marks, in the whole of the Basic Multilingual Plane", () => {
+    const found: number[] = [];
+    for (let point = 0; point <= 0xffff; point++) {
+      if (point >= 0xd800 && point <= 0xdfff) continue;
+      const repeated = lineShown(c(point));
+      if (repeated !== c(point)) {
+        expect(repeated).toBe(`\\u${point.toString(16).padStart(4, "0")}`);
+        found.push(point);
+      }
+    }
+    expect(found).toEqual(ESCAPED);
+  });
+
+  it("escapes every one in a line, however many", () => {
+    expect(lineShown(`a${c(0x1b)}${c(0x1b)}b${c(0x202e)}c${c(0x9b)}`)).toBe("a\\u001b\\u001bb\\u202ec\\u009b");
+  });
+});
+
+describe("a plain name", () => {
+  it.each([".env", ".env.local", "supabase/.env.qa-1:2$x", "bunfig.toml", "BUNFIG.TOML", "tuckaway", "-tuckaway", "Tuckaway", "SUPABASE_PROJECT_ID"])("is %s", (name) => {
+    expect(plainName(name)).toBe(true);
+    expect(shown(name)).toBe(name);
+  });
+
+  it.each([" tuckaway", ".env copy", ".env~", `.env.caf${String.fromCodePoint(0xe9)}`, '.env"x', ".env\\x", "", ...ODD_CHARACTERS.map(([, point]) => `.env${String.fromCodePoint(point)}`)])(
+    "isn't %j",
+    (name) => {
+      expect(plainName(name)).toBe(false);
+    },
+  );
 });
 
 // Line 4: the drill refuses every .env file and any bunfig.toml (USE-260), so

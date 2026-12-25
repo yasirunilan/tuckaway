@@ -5,8 +5,9 @@ import path from "node:path";
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
+import { ODD_CHARACTERS, type OddCharacter, oddName, onlyPrintable, type PrintedName } from "../tests/odd-names";
 import { PROJECT_LABEL } from "./db-ports.mjs";
-import { BINDING_OPTION, networkName } from "./db-start.mjs";
+import { BINDING_OPTION, ensureNetwork, networkName, notTakenLine } from "./db-start.mjs";
 import { REFUSED } from "./stack-guard.mjs";
 
 // `pnpm db:start` (USE-219), run as a developer runs it, in a process of its
@@ -255,6 +256,91 @@ describe("the stack's network", () => {
   );
 });
 
+// USE-307: a line Docker wrote is repeated with any control character or
+// bidi mark escaped and nothing else changed, never in quotes. These call
+// ensureNetwork with a stand-in for Docker; the last one runs the script.
+describe("Docker's own words, when it refuses", () => {
+  type Ran = { status: number | null; stdout: string; stderr: string; error?: NodeJS.ErrnoException };
+  const c = (point: number) => String.fromCodePoint(point);
+  const failed = (stderr: string): Ran => ({ status: 1, stdout: "", stderr });
+  const described = { status: 0, stdout: JSON.stringify([{ Name: NETWORK, Options: {}, Containers: {} }]), stderr: "" };
+  const notFound = failed(`Error response from daemon: network ${NETWORK} not found\n`);
+
+  /** Each refusal that repeats Docker's line: Docker's replies in turn, and the message before the line. */
+  const PATHS: [string, (reply: Ran) => Ran[], string][] = [
+    ["describing the network", (reply) => [reply], "Docker didn't answer, so nothing was started: "],
+    ["removing it", (reply) => [described, reply], `Docker couldn't remove the network ${NETWORK}, which publishes ports on every network, so nothing was started: `],
+    ["making it", (reply) => [notFound, reply], `Docker couldn't make the network ${NETWORK}, so nothing was started: `],
+  ];
+
+  /** ensureNetwork's message, with Docker answering `replies` in turn. */
+  function refused(replies: Ran[]) {
+    const asked: string[][] = [];
+    const message = ensureNetwork(NETWORK, {
+      run: (command, args) => {
+        asked.push([command, ...args]);
+        const reply = replies.shift();
+        if (reply === undefined) throw new Error(`unexpected ${command} ${args.join(" ")}`);
+        return reply;
+      },
+      log: () => expect.fail("nothing is made"),
+    });
+    expect(replies).toEqual([]);
+    return { message, asked };
+  }
+
+  const USUAL = [
+    "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?",
+    `Error response from daemon: error while removing network: network "${NETWORK}" has active endpoints (id: f00d)`,
+    "Error response from daemon: all predefined address pools have been fully subnetted",
+    `Error: r${c(0xe9)}seau \\ "introuvable" ${c(0x65e5)}${c(0x672c)}`,
+  ];
+
+  it.each(PATHS.flatMap(([what, replies, before]) => USUAL.map((line): [string, string, Ran[], string] => [what, line, replies(failed(`${line}\n`)), before])))(
+    "repeats Docker's usual line exactly, %s: %j",
+    (_, line, replies, before) => {
+      expect(refused(replies).message).toBe(`${before}${line}`);
+    },
+  );
+
+  it.each(PATHS.flatMap(([what, replies, before]) => ODD_CHARACTERS.map((kind): [string, string, OddCharacter, Ran[], string] => [what, kind[0], kind, replies(failed(`Error response from daemon: x${c(kind[1])}[2J\n`)), before])))(
+    "escapes a line's character, %s, when it holds %s, and changes nothing else",
+    (_, _kind, [, point, hex], replies, before) => {
+      const { message } = refused(replies);
+      // A newline ends Docker's line, and only its first line is repeated.
+      expect(message).toBe(point === 0x0a ? `${before}Error response from daemon: x` : `${before}Error response from daemon: x\\u${hex}[2J`);
+      expect(onlyPrintable(String(message))).toBe(true);
+    },
+  );
+
+  // With no line from Docker, the message repeats Node's error instead.
+  it.each(ODD_CHARACTERS)("escapes %s in the error repeated when Docker wrote nothing", (...[, point, hex]) => {
+    const error = Object.assign(new Error(`spawnSync docker x${c(point)}[2J`), { code: "EACCES" });
+    const { message } = refused([{ status: null, stdout: "", stderr: "", error }]);
+    expect(message).toBe(`Docker didn't answer, so nothing was started: spawnSync docker x\\u${hex}[2J`);
+    expect(onlyPrintable(String(message))).toBe(true);
+  });
+
+  it("repeats Node's usual error, and says when the docker command wasn't found", () => {
+    const error = Object.assign(new Error("spawnSync docker EACCES"), { code: "EACCES" });
+    expect(refused([{ status: null, stdout: "", stderr: "", error }]).message).toBe("Docker didn't answer, so nothing was started: spawnSync docker EACCES");
+    const gone = Object.assign(new Error(`spawnSync docker ENOENT${c(0x1b)}`), { code: "ENOENT" });
+    expect(refused([{ status: null, stdout: "", stderr: "", error: gone }]).message).toBe("Docker didn't answer, so nothing was started: the docker command wasn't found");
+  });
+
+  it(
+    "is what the script prints, and it still exits 1 with nothing started",
+    () => {
+      const run = dbStart([answer(INSPECT, { status: 1, stderr: `Cannot connect to the Docker daemon at unix:///var/run/docker.sock.${c(0x1b)}[2J${c(0x202e)}\n` })]);
+      expect(run.status).toBe(1);
+      expect(run.calls).toEqual([INSPECT]);
+      expect(run.err).toBe("Docker didn't answer, so nothing was started: Cannot connect to the Docker daemon at unix:///var/run/docker.sock.\\u001b[2J\\u202e\n");
+      expect(onlyPrintable(run.err)).toBe(true);
+    },
+    SLOW,
+  );
+});
+
 describe("the start", () => {
   it(
     "names the network to supabase start, and passes the script's own flags on after it",
@@ -395,6 +481,43 @@ describe("a setting that could point the CLI elsewhere", () => {
     },
     SLOW,
   );
+
+  // USE-304: a name that holds a control character or a direction mark is
+  // printed in quotes, escaped, and a plain one as it was.
+  it.each<[string, PrintedName]>([
+    ["only plain characters", { name: "supabase/.env", printed: "supabase/.env" }],
+    ...ODD_CHARACTERS.map((kind, index): [string, PrintedName] => [kind[0], oddName(index % 2 === 0 ? ".env.local" : "supabase/.env", kind)]),
+  ])(
+    "for an .env file whose name holds %s stops the start before any command, and prints the name so that nothing in it acts on the terminal",
+    (_, { name, printed }) => {
+      writeFileSync(path.join(folder, name), `CONTAINER_HOST=${MARKER}\n`);
+      const run = dbStart([missing, created, started(), ...portsOn("127.0.0.1")]);
+      expect(run.status).toBe(1);
+      expect(run.calls).toEqual([]);
+      expect(run.out).toBe("");
+      expect(run.err).toBe(
+        `${REFUSED}\n  ${printed} sets CONTAINER_HOST. The Supabase CLI takes every name in this file, so this could point it at another stack, or at another Docker or Podman. Remove it from the file.\nNothing was run.\n`,
+      );
+      expect(onlyPrintable(run.err)).toBe(true);
+    },
+    SLOW,
+  );
+
+  it.each(ODD_CHARACTERS.filter(([, point]) => [0x1b, 0x07, 0x202e].includes(point)))(
+    "for a variable in the shell whose name holds %s stops the start before any command, and prints the name escaped",
+    (...kind) => {
+      const { name, printed } = oddName("SUPABASE_", kind);
+      const run = dbStart([missing, created, started(), ...portsOn("127.0.0.1")], [], { [name]: MARKER });
+      expect(run.status).toBe(1);
+      expect(run.calls).toEqual([]);
+      expect(run.err).toBe(
+        `${REFUSED}\n  Your shell sets ${printed}. Unset it, then run this again. The Supabase CLI would take it in place of supabase/config.toml's settings, and this never drops it and carries on: a command meant for another stack would then run on the one this checkout names.\nNothing was run.\n`,
+      );
+      expect(onlyPrintable(run.err)).toBe(true);
+      expect(run.out + run.err).not.toContain(MARKER);
+    },
+    SLOW,
+  );
 });
 
 // USE-298: --workdir makes the CLI read another folder's config and .env
@@ -444,6 +567,15 @@ describe("a flag that could point the CLI elsewhere", () => {
     },
     SLOW,
   );
+
+  // USE-304: only NOT_TAKEN's own names are ever printed.
+  it.each(ODD_CHARACTERS)("names only NOT_TAKEN's flags when a word holds %s", (...kind) => {
+    const odd = String.fromCodePoint(kind[1]);
+    const line = notTakenLine([`--workdir${odd}`, `--stack=${odd}`, `--network-id`, odd, `--${odd}stack`]);
+    expect(line).toBe(
+      "`pnpm db:start` starts only this checkout's local stack, on the network it makes for it, so it doesn't take --network-id or --stack. Its other flags, such as --exclude, go on to `supabase start`.",
+    );
+  });
 
   it(
     "passes on a flag that only looks like one of them",

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TestProject } from "vitest/node";
 
 import { REFUSED } from "../scripts/stack-guard.mjs";
+import { ODD_CHARACTERS, oddName, onlyPrintable, type PrintedName } from "./odd-names";
 
 // The first global setup of `pnpm test:db`, `pnpm test:built` and
 // `pnpm test:live` (USE-298): stack-guard's check runs before the CLI is
@@ -82,6 +83,34 @@ describe("the stack's test runs", () => {
       expect(failed.message).toContain(said);
       expect(lines.at(-1)).toBe("No test was run.");
       expect(failed.message).not.toContain(MARKER);
+    },
+  );
+
+  // USE-304: a name that holds a control character or a direction mark is
+  // printed in quotes, escaped, and a plain one as it was.
+  it.each<[string, PrintedName, PrintedName]>([
+    ["only plain characters", { name: ".env.local", printed: ".env.local" }, { name: "SUPABASE_PROJECT_ID", printed: "SUPABASE_PROJECT_ID" }],
+    ...ODD_CHARACTERS.map((kind, index): [string, PrintedName, PrintedName] => [kind[0], oddName(index % 2 === 0 ? ".env.local" : "supabase/.env", kind), oddName("SUPABASE_", kind)]),
+  ])(
+    "stop before the status call for an .env file and a variable in the shell whose names hold %s, and print each name so that nothing in it acts on the terminal",
+    async (_, file, variable) => {
+      writeFileSync(path.join(root, file.name), `SUPABASE_DB_PORT=${MARKER}\n`);
+      vi.stubEnv(variable.name, MARKER);
+
+      const failed = await setup(project()).then(
+        () => expect.unreachable("the setup went on"),
+        (problem: unknown) => problem as Error,
+      );
+      expect(execFileSync).not.toHaveBeenCalled();
+      expect(failed.message).toBe(
+        [
+          REFUSED,
+          `  ${file.printed} sets SUPABASE_DB_PORT. The Supabase CLI takes every name in this file, so this could point it at another stack, or at another Docker or Podman. Remove it from the file.`,
+          `  Your shell sets ${variable.printed}. Unset it, then run this again. The Supabase CLI would take it in place of supabase/config.toml's settings, and this never drops it and carries on: a command meant for another stack would then run on the one this checkout names.`,
+          "No test was run.",
+        ].join("\n"),
+      );
+      expect(onlyPrintable(failed.message)).toBe(true);
     },
   );
 
