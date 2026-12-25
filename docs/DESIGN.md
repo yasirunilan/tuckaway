@@ -468,7 +468,7 @@ Rows and dividers stay square. A part that this file gives its own radius keeps 
 **Save button** (floating; the pill in USE-320, the press in USE-309). Fully rounded. Its height, padding, icon, place and keep-clear rules stay. Pressed: moment 3.
 * From 768px, the Save button in the top bar is a full pill too. It grows from 44px to 3rem tall, as every control does, and keeps its 16px side padding, 20px plus icon and `body-sm` label. The bar's 56px minimum height holds it.
 
-**Sheet** (shape and handle in USE-320; motion built in USE-311, for the add sheet). The other sheets keep today's slide-up until they take it ([Spacing, shape and motion](#spacing-shape-and-motion)).
+**Sheet** (shape and handle in USE-320; motion built in USE-311, for the add sheet). The other sheets keep today's slide-up until they take it in USE-332 ([Spacing, shape and motion](#spacing-shape-and-motion)).
 * The top corners are 20px (was 12px). The desktop dialog's corners are 20px too.
 * A handle: 32 by 4px, fully rounded, in `border-strong`, centred, 12px from the top edge. The header row starts 16px below it, so the sheet's top padding becomes 32px (was 20px).
 * The handle shows only on a sheet that a tap on the scrim closes.
@@ -1004,7 +1004,7 @@ Field text is never smaller than 16px, so phones do not zoom the page on focus.
 - **Focus:** 2px `accent` outline with a 2px offset, on every interactive element, shown for keyboard focus. A focused text field instead changes its border to 2px `accent`. A focused text field that is in error keeps its 2px `danger` border and also shows the 2px `accent` outline with a 2px offset, so focus can still be seen.
 - **Motion:** lengths and curves are the tokens of [A2](#a2-tokens): `motion-fast` 100ms, `motion-base` 180ms, `motion-sheet-in` 240ms and `motion-sheet-out` 180ms, with `ease-arrive` for what arrives and `ease-leave` for what leaves. Only translate and opacity move, and nothing waits for a movement.
   - **The add sheet** (USE-311) slides up over 240ms `ease-arrive` while the scrim fades in, and slides down over 180ms `ease-leave` while it fades out, by Save, the close button, Escape or a tap on the scrim. From 768px the dialog doesn't slide: it fades in rising 8px and fades out sinking 8px, over the same times and curves. Focus moves at the start of each, as it does without motion. The leaving sheet is still drawn until it has gone, but takes no taps and no focus, so a tap on Save behind it opens it again at once. Opening or closing part way through turns the movement round from where the sheet is.
-  - **The other sheets** still slide up in 200ms and close at once, until they take the add sheet's movement.
+  - **The other sheets** still slide up in 200ms and close at once, until they take the add sheet's movement in USE-332.
   - **The switch** (USE-311): the thumb slides and the track's colour fades, over 180ms `ease-arrive`. The state changes at the press, so a screen reader hears it at once.
   - The pending spinner turns once a second.
   - With "reduce motion" on, the add sheet and its scrim fade in and out over 100ms and nothing moves, the other sheets appear without sliding, the switch changes at once, and the spinner is replaced by a still clock icon.
@@ -2280,7 +2280,7 @@ The settings page is built to this section. These are the places where the build
 - **Buttons at work** ("Creating…", "Revoking…", "Try again" while it asks) are marked `aria-disabled`, not `disabled`, so they keep focus, as the accessibility checks ask. A sheet's close button and "Cancel" are marked the same way while it works and do nothing.
 - **Line 2 of a row** is built like the item row's metadata line: each part keeps its own separator, and no line starts or ends with " · ".
 - **Dates** are drawn in UTC by the server and in the device's time zone as soon as the page runs.
-- **Desktop dialog.** As the add sheet's, a 1px `border` on all sides. It appears at once: the add sheet's movement (USE-311) isn't used here yet.
+- **Desktop dialog.** As the add sheet's, a 1px `border` on all sides. It appears at once: the add sheet's movement (USE-311) comes here in USE-332.
 - **A copy that gets no answer.** If the browser has not said whether the copy worked after 3 seconds, the failure line shows. Chrome was seen leaving the request unanswered.
 - **Leaving the page while a sheet is open.** Next.js keeps a page that is left, hidden, and shows it again on Back, Forward or a link. As the settings page is hidden, its sheet is closed and given up, whatever step it was on, and a token on it is dropped from the page. Coming back shows the list, with a token made meanwhile as a row reading "Never used", never the token. Leaving the token step by the browser's Back does not ask "Leave without copying?" first: the browser does not let a page hold up its own Back. No link on the page can be pressed while the token step is open, because the sheet is modal.
 - **Returning by "Settings" after leaving by "Back"** in the same visit otherwise shows the page as it was left, so "Last used" is not read again until the page is loaded again.

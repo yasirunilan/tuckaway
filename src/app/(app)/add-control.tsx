@@ -132,6 +132,13 @@ export function AddControl() {
   // What had focus when the sheet opened: the Save button that was pressed.
   const opener = useRef<HTMLElement | null>(null);
   const [busy, setBusy] = useState(false);
+  // What the sheet showed while it was last open. It slides down after it
+  // has closed (USE-311), and leaves as it was: a save's "Saving…" and an
+  // error line stay until it has gone, so the sheet doesn't change or shrink
+  // on its way out. Taken during the render, like `noted` in the form.
+  const [leaving, setLeaving] = useState({ error: sheet.error, busy });
+  if (sheet.open && (leaving.error !== sheet.error || leaving.busy !== busy)) setLeaving({ error: sheet.error, busy });
+  const shown = sheet.open ? { error: sheet.error, busy } : leaving;
   const setting = skipAiSetting(sheet);
   // The state knows the dialog is closed: true while it is, false from each
   // showModal(). Kept here and not read from the state, which a second event
@@ -286,7 +293,7 @@ export function AddControl() {
         }}
         className="sheet-motion fixed inset-0 m-0 mt-auto max-h-[calc(100dvh-3rem)] w-full max-w-none overflow-y-auto rounded-t-sheet border-t border-border bg-background text-foreground backdrop:bg-scrim md:m-auto md:w-[480px] md:rounded-sheet md:border"
       >
-        <AddForm key={sheet.key} initial={sheet.draft} setting={setting} error={sheet.error} busy={busy} onSubmit={(draft) => void submit(draft, sheet.key)}
+        <AddForm key={sheet.key} initial={sheet.draft} setting={setting} error={shown.error} busy={shown.busy} onSubmit={(draft) => void submit(draft, sheet.key)}
           onDraft={(draft) => {
             current.current = draft;
           }}
