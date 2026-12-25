@@ -330,8 +330,9 @@ describe("the weekly totals, from accounts made 30 to 40 weeks ago", () => {
 
   // The owner runs the README's check with their own address to see whether
   // their account is counted (an account made before sign-ups opened, or
-  // with `pnpm owner:create`, has no terms record).
-  it("has the README's check of one's own account say `true` for an account the sign-up page made and `false` for one without the terms record", async () => {
+  // with `pnpm owner:create`, has no terms record), and its statement to
+  // leave it out when it is.
+  it("has the README's check of one's own account say `true` for an account the sign-up page made and `false` for one without the terms record, and its statement leave out that one account", async () => {
     const readme = readFileSync(fileURLToPath(new URL("../../README.md", import.meta.url)), "utf8");
     const checks = readme
       .split("\n")
@@ -343,6 +344,23 @@ describe("the weekly totals, from accounts made 30 to 40 weeks ago", () => {
     expect(await counted(emails[0])).toEqual([true]);
     expect(await counted(emails[0].toUpperCase())).toEqual([true]);
     expect(await counted(noTermsEmail)).toEqual([false]);
+
+    const removals = readme
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line.startsWith("update auth.users set raw_app_meta_data = raw_app_meta_data - 'tuckaway_terms'"));
+    expect(removals).toHaveLength(1);
+    expect(removals[0].split("'you@example.com'")).toHaveLength(2);
+    // An account made this week, which no week shown holds, so the totals the other cases read stay as they are.
+    const own = await account(`${monday}T00:00:00Z`);
+    const ownEmail = emails[ids.indexOf(own)];
+    const before = await sql`select id, raw_app_meta_data from auth.users where id = any(${ids}::uuid[]) and id <> ${own} order by id`;
+    expect(await counted(ownEmail)).toEqual([true]);
+    await sql.unsafe(removals[0].replace("'you@example.com'", `'${ownEmail}'`));
+    expect(await counted(ownEmail)).toEqual([false]);
+    const [left] = await sql`select raw_app_meta_data from auth.users where id = ${own}`;
+    expect(left.raw_app_meta_data).toEqual({ provider: "email", providers: ["email"] });
+    expect(await sql`select id, raw_app_meta_data from auth.users where id = any(${ids}::uuid[]) and id <> ${own} order by id`).toEqual(before);
   });
 
   it("drops a deleted account out of past weeks", async () => {

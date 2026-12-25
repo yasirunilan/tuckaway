@@ -1700,7 +1700,11 @@ Each row is a week, Monday 00:00 to Sunday 23:59 UTC, newest first. The week you
   ```sql
   select raw_app_meta_data ? 'tuckaway_terms' as counted from auth.users where lower(email) = private.plain_address('you@example.com');
   ```
-  `false` means it is left out. If it gives `true`, tell the team.
+  `false` means it is left out. `true` means you made it on the sign-up page, so it is counted like anyone's. To leave it out, run this once, with the same address:
+  ```sql
+  update auth.users set raw_app_meta_data = raw_app_meta_data - 'tuckaway_terms' where lower(email) = private.plain_address('you@example.com');
+  ```
+  Then run the check again: it gives `false`. This removes only the record, made when the account was made, that you agreed to the terms. Nothing else reads it, and the account works as before.
 - **Searches from the push.** Searches are counted from the day the migration was pushed, so earlier weeks show `hidden` searches. Accounts, saves and second weeks go back as far as the accounts do.
 - **Test accounts.** An account you make on the sign-up page to try something is counted like anyone's. Delete it when you are done (Settings, "Delete account"), and it leaves the totals.
 - **What they can't tell you.** One account can make up most of a week's items or searches, and a person who calls the search count straight through the database API adds to their own searches. Comparing weeks with what you already know, such as the day a friend signed up, can narrow a group down: read the totals as trends, not as people.
