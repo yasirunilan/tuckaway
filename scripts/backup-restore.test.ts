@@ -6,7 +6,7 @@ import path from "node:path";
 import { Writable } from "node:stream";
 
 import { armor, Encrypter, generateX25519Identity, identityToRecipient } from "age-encryption";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { newWrappedCandidate } from "@/lib/crypto";
 import { sealFileCopy, sealSnapshot, sealText } from "@/lib/worker/backup/crypt";
@@ -18,6 +18,7 @@ import { objectName, PAYLOAD_HEADER as WRITTEN_HEADER, payloadText, sha256Hex, t
 import { mainKeySettings, withMainKey, type MainKeySettings } from "../tests/content-key-env";
 import {
   ACCOUNT_OBJECT_TABLES,
+  askHiddenPassphrase,
   askHiddenPassword,
   byteaFromText,
   checkSnapshotVersion,
@@ -1871,8 +1872,12 @@ describe("the new project's database password (USE-306, decision 235)", () => {
     setEncoding() {}
   }
 
-  /** A terminal that types `typed` once the tool listens, with what the tool showed on it and the raw modes it set. */
-  function terminal(typed: string, isTTY = true) {
+  /**
+   * A terminal that types `typed` once the tool listens, with what the tool
+   * showed on it and the raw modes it set. `reader` is the tool's own hidden
+   * reader that asks on it: the database password's, unless told.
+   */
+  function terminal(typed: string, isTTY = true, reader = askHiddenPassword) {
     const input = new Keyboard(isTTY, typed);
     const { raw } = input;
     const shown: string[] = [];
@@ -1882,7 +1887,7 @@ describe("the new project's database password (USE-306, decision 235)", () => {
         return true;
       },
     };
-    const ask = (question: string): Promise<string> => askHiddenPassword(question, input as unknown as typeof process.stdin, output as unknown as typeof process.stdout);
+    const ask = (question: string): Promise<string> => reader(question, input as unknown as typeof process.stdin, output as unknown as typeof process.stdout);
     return { raw, shown, ask };
   }
 
@@ -2079,6 +2084,115 @@ describe("the new project's database password (USE-306, decision 235)", () => {
     expect(run.project.opened).toEqual([]);
     expectNothingLoaded(run);
     if (isTTY) expect(tty.raw).toEqual([true, false]);
+  });
+
+  // The plan's "--list never asks" (USE-334): a listing reads no database, so
+  // a --db beside it, even one the tool would ask about, changes nothing.
+  it.each([
+    ["--db with no password", () => ["--db", HOSTED_DB]],
+    ["--db with an empty password", () => ["--db", "postgresql://postgres.new-ref:@db.example.com:5432/postgres"]],
+    [
+      "every other argument of a restore",
+      (files: string) => ["--age-key", path.join(files, "age-key.txt"), "--main-key", path.join(files, "main-key.txt"), "--db", HOSTED_DB, "--api", HOSTED_API],
+    ],
+  ])("--list given %s still lists, asks nothing and reads nothing from the terminal", async (_, given) => {
+    const { dir } = await writeBackup();
+    const files = folder();
+    writeFileSync(path.join(files, "age-key.txt"), ageKeyText(identity, recipient));
+    const argv = ["--list", "--from-dir", dir, ...given(files)];
+    const env = { SUPABASE_SECRET_KEY: "made-up-secret-key" };
+    const stackConfig = () => {
+      throw new Error("supabase/config.toml was read");
+    };
+    // Any read of the terminal goes through standard input. None is let through.
+    const stdin = process.stdin as NodeJS.ReadStream & { setRawMode?: (on: boolean) => unknown };
+    const reads = [
+      vi.spyOn(stdin, "on").mockImplementation(() => stdin),
+      vi.spyOn(stdin, "once").mockImplementation(() => stdin),
+      vi.spyOn(stdin, "resume").mockImplementation(() => stdin),
+      vi.spyOn(stdin, "read").mockImplementation(() => null),
+      ...(typeof stdin.setRawMode === "function" ? [vi.spyOn(stdin, "setRawMode").mockImplementation(() => stdin)] : []),
+    ];
+    try {
+      const asked: string[] = [];
+      const out: string[] = [];
+      const errors: string[] = [];
+      const code = await main(argv, {
+        env,
+        log: (line: string) => out.push(line),
+        error: (line: string) => errors.push(line),
+        stackConfig,
+        askPassword: async (question: string) => {
+          asked.push(question);
+          return DB_PASSWORD;
+        },
+        askPassphrase: async (question: string) => {
+          asked.push(question);
+          return "made-up passphrase";
+        },
+      });
+
+      expect(errors).toEqual([]);
+      expect(code).toBe(0);
+      expect(out.join("\n")).toContain("Snapshots, oldest first");
+      expect(out.join("\n")).toMatch(/^\d{8}T\d{6}Z$/m);
+      expect(asked).toEqual([]);
+
+      // With the tool's own readers, which off a terminal refuse rather than ask.
+      const own: string[] = [];
+      const ownErrors: string[] = [];
+      expect(await main(argv, { env, log: (line: string) => own.push(line), error: (line: string) => ownErrors.push(line), stackConfig })).toBe(0);
+      expect(ownErrors).toEqual([]);
+      expect(own).toEqual(out);
+
+      for (const read of reads) expect(read).not.toHaveBeenCalled();
+    } finally {
+      for (const read of reads) read.mockRestore();
+    }
+  });
+
+  // The plan's "the two questions must differ" (USE-334): both readers hide
+  // what is typed, so the words are how the owner knows which secret to paste.
+  it("asks for the database password and the age key's passphrase in different words, as the terminal shows them", async () => {
+    const { dir } = await writeBackup();
+    const files = folder();
+    const ageFile = path.join(files, "age-key.age");
+    const keyFile = path.join(files, "main-key.txt");
+    const encrypter = new Encrypter();
+    encrypter.setPassphrase("made-up passphrase");
+    encrypter.setScryptWorkFactor(10);
+    writeFileSync(ageFile, await encrypter.encrypt(ageKeyText(identity, recipient)));
+    const mainKey = mainKeySettings();
+    writeFileSync(keyFile, keyFileText(mainKey.key!, mainKey.check!));
+    const password = terminal(`${DB_PASSWORD}\r`);
+    const passphrase = terminal("made-up passphrase\r", true, askHiddenPassphrase);
+    const stand = project();
+    const out: string[] = [];
+    const errors: string[] = [];
+
+    const code = await main(["--age-key", ageFile, "--main-key", keyFile, "--db", HOSTED_DB, "--api", HOSTED_API, "--from-dir", dir], {
+      env: { SUPABASE_SECRET_KEY: "made-up-secret-key" },
+      log: (line: string) => out.push(line),
+      error: (line: string) => errors.push(line),
+      askPassword: password.ask,
+      askPassphrase: passphrase.ask,
+      target: stand.target,
+      uploader: stand.uploader,
+      stackConfig: () => OWN_CONFIG,
+    });
+
+    expect(errors).toEqual([]);
+    expect(code).toBe(0);
+    expect(out.join("\n")).toContain("Result: complete.");
+    expect(stand.opened).toEqual([{ address: HOSTED_DB, ca: null, password: DB_PASSWORD }]);
+    // Each terminal showed one question, then the line the reader ends it with.
+    expect(password.shown).toHaveLength(2);
+    expect(passphrase.shown).toHaveLength(2);
+    // The words alone, as the owner reads them: case, spaces and punctuation aside.
+    const words = (shown: string[]) => shown.join(" ").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+    expect(words(password.shown).length).toBeGreaterThan(1);
+    expect(words(passphrase.shown).length).toBeGreaterThan(1);
+    expect(words(password.shown)).not.toEqual(words(passphrase.shown));
   });
 
   it("takes a password in --db only on this computer, where the drill's stack is", () => {
