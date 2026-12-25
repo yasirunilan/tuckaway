@@ -22,7 +22,7 @@ export default function SettingsPage() {
       <SettingsTopBar />
       {/* No side padding here: hairlines run to the screen's edges on a phone, as on home, and each block keeps its own margins. */}
       <PageChange>
-        <main className="mx-auto w-full pb-[calc(2.5rem+env(safe-area-inset-bottom))] md:w-[640px]">
+        <main className="mx-auto w-full grow pb-[calc(2.5rem+env(safe-area-inset-bottom))] md:w-[640px]">
           {/* Reading the session needs the request, so the page sits inside a boundary. */}
           <Suspense fallback={<SettingsLoading policyLinks={policyLinks} />}>
             <Settings policyLinks={policyLinks} />

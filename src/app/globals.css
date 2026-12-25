@@ -230,9 +230,16 @@ body {
    leaving goes at once, with the top bar's old picture, and the page it
    returns to fades in where it is. A link back is a view transition of type
    page-back; a step through history is none, and fades by the mark that
-   src/app/(app)/page-change.tsx puts on the document. Each page's picture is
-   blended normally over the page's own background, never added to the other
-   one, so no frame in dark is lighter than the page. The top bar's two
+   src/app/(app)/page-change.tsx puts on the document. Forward, the two pages'
+   pictures are each painted on the page colour and blended normally, the new
+   one over the old: where they overlap, the page arriving covers the page
+   leaving instead of both showing at once. A picture is otherwise see-through
+   wherever its page draws nothing, and two letters' soft edges, one over the
+   other, would come out lighter than either page has them. Each page's <main>
+   reaches the bottom of the screen (the body's column, ../document.tsx), so
+   the picture arriving covers all of it, with no edge where a short page
+   ends. The page a Back returns to is the only picture in its change, over
+   the page colour, so it needs none of its own. The top bar's two
    pictures are one true cross-fade instead: the same time and curve, one
    going as the other comes, added together, so what the two share (the
    wordmark) stays exactly as it is and the rest is a mix of the two, never
@@ -246,6 +253,11 @@ body {
 ::view-transition-old(*),
 ::view-transition-new(*) {
   mix-blend-mode: normal;
+}
+
+::view-transition-old(.page-out),
+::view-transition-new(.page-in) {
+  background-color: var(--background);
 }
 
 ::view-transition-old(.page-out) {

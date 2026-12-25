@@ -58,7 +58,12 @@ export function Document({ children }: { children: ReactNode }) {
       lang="en"
       className={`${geistSans.variable} ${geistMono.variable} ${newsreader.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col">
+      {/* A column at least as tall as the visible screen (dvh), whether or
+          not Android's address bar shows: a short page fills the screen and
+          never scrolls. A page's <main> takes what the top bar leaves, so the
+          page arriving in a change covers the whole screen below the bar
+          (USE-310, globals.css). */}
+      <body className="min-h-dvh flex flex-col">
         <ShareWorker />
         {children}
       </body>

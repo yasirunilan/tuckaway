@@ -14,8 +14,9 @@ import { startBuiltApp, type BuiltApp } from "./start-app";
 //   even with no stylesheet at all;
 // - from home to an item, to Settings, and from Settings to its pages, the
 //   next page fades in as it rises 8px over 180ms while the page before
-//   fades out over 100ms, all from one moment, and the top bar doesn't move:
-//   its two pictures cross-fade, adding up to one at every moment;
+//   fades out over 100ms, all from one moment, each page's picture painted
+//   on the page colour, and the top bar doesn't move: its two pictures
+//   cross-fade, adding up to one at every moment;
 // - every way back looks the same, and nothing moves: a link back (Settings'
 //   Back, or an item's when this visit has no step back) leaves the old page
 //   out of the change and fades the page it returns to in where it is, and
@@ -27,7 +28,9 @@ import { startBuiltApp, type BuiltApp } from "./start-app";
 // - a touch during a change ends it, and does what it would have done;
 // - while a change runs, the page is in the accessibility tree once;
 // - in dark, no frame of a change is lighter than both of its pages;
-// - declaring both themes changes nothing drawn on any page, in dark.
+// - declaring both themes changes nothing drawn on any page, in dark;
+// - each page's <main> reaches the bottom of the screen, which changes
+//   nothing drawn on any page, and a short page never scrolls.
 // Needs `pnpm build`, the local stack, and Google Chrome or Chromium (README,
 // "Checks").
 
@@ -37,6 +40,9 @@ const NOTE = "Made-up change note";
 const BASE = Date.parse("2026-12-05T12:00:00Z");
 // The page's background in dark (docs/DESIGN.md, "Colour").
 const DARK_BACKGROUND = [0x1a, 0x17, 0x14];
+// The page colour in light, and no colour, as the browser gives them.
+const LIGHT_PAGE = "rgb(250, 247, 242)";
+const CLEAR = "rgba(0, 0, 0, 0)";
 const ARRIVE = "cubic-bezier(0.2, 0, 0, 1)";
 const LEAVE = "cubic-bezier(0.3, 0, 1, 1)";
 
@@ -91,7 +97,7 @@ const shown = (path: string) => `location.pathname === ${JSON.stringify(path)} &
 const LAST_ENDED = `window.__changes.length > 0 && window.__changes.at(-1).ended !== null`;
 
 type Keyframe = { offset: number; opacity: string | null; transform: string | null; easing: string };
-type Moving = { pseudo: string; name: string; duration: number; start: number | null; keyframes: Keyframe[]; blend: string };
+type Moving = { pseudo: string; name: string; duration: number; start: number | null; keyframes: Keyframe[]; blend: string; background: string };
 type Change = { animations: Moving[] | "not ready" | null; ended: number | null };
 type Step = { path: string; scrollY: number; marked: boolean; fades: { target: string; shown: boolean; duration: number; keyframes: Keyframe[] }[] };
 
@@ -126,6 +132,7 @@ const RECORD = `(() => {
           start: a.startTime,
           keyframes: a.effect.getKeyframes().map((k) => ({ offset: k.computedOffset, opacity: k.opacity ?? null, transform: k.transform ?? null, easing: k.easing })),
           blend: getComputedStyle(document.documentElement, a.effect.pseudoElement).mixBlendMode,
+          background: getComputedStyle(document.documentElement, a.effect.pseudoElement).backgroundColor,
         }));
       },
       () => { change.animations = "not ready"; },
@@ -227,10 +234,12 @@ async function lastChange(tab: ChromeTab, before: number): Promise<Moving[]> {
 const named = (animations: Moving[], name: string) => animations.filter((a) => a.name === name);
 
 /**
- * Forward: the next page rises 8px as it fades in over 180ms, and the page
- * before fades out over 100ms, both blended normally. The top bar doesn't
- * move: its two pictures are one cross-fade, each over 180ms on the same
- * curve and added together. All start together, and nothing else moves.
+ * Forward, in light: the next page rises 8px as it fades in over 180ms, and
+ * the page before fades out over 100ms, both blended normally and each
+ * painted on the page colour, so the page arriving covers the page leaving.
+ * The top bar doesn't move: its two pictures are one cross-fade, each over
+ * 180ms on the same curve, added together, and clear wherever the bar draws
+ * nothing. All start together, and nothing else moves.
  */
 function expectForward(animations: Moving[]) {
   const bar = animations.filter((a) => a.pseudo.endsWith("(top-bar)"));
@@ -247,13 +256,14 @@ function expectForward(animations: Moving[]) {
   expect(leave.keyframes.at(-1)).toMatchObject({ offset: 1, opacity: "0" });
   expect(leave.keyframes.every((k) => k.transform === null)).toBe(true);
   expect(page.map((a) => a.blend)).toEqual(["normal", "normal"]);
+  expect(page.map((a) => a.background)).toEqual([LIGHT_PAGE, LIGHT_PAGE]);
 
   expect(bar.map((a) => [a.pseudo, a.name]).sort()).toEqual([
     ["::view-transition-new(top-bar)", "fade-in"],
     ["::view-transition-old(top-bar)", "page-out"],
   ]);
   for (const picture of bar) {
-    expect(picture).toMatchObject({ duration: 180, blend: "plus-lighter" });
+    expect(picture).toMatchObject({ duration: 180, blend: "plus-lighter", background: CLEAR });
     expect(picture.keyframes[0].easing).toBe(ARRIVE);
     expect(picture.keyframes.every((k) => k.transform === null)).toBe(true);
   }
@@ -301,7 +311,7 @@ it("from home to an item, to Settings, and from Settings to Export: the next pag
   expectForward(await lastChange(tab, 2));
 }, 120_000);
 
-/** A link back: the page it returns to fades in where it is over 180ms, and nothing else is animated. */
+/** A link back: the page it returns to fades in where it is over 180ms, over nothing but the page colour, and nothing else is animated. */
 function expectBack(animations: Moving[]) {
   expect(animations.map((a) => a.name)).toEqual(["fade-in"]);
   const [arrive] = animations;
@@ -311,6 +321,7 @@ function expectBack(animations: Moving[]) {
   expect(arrive.keyframes[0]).toMatchObject({ offset: 0, opacity: "0", transform: null, easing: ARRIVE });
   expect(arrive.keyframes.every((k) => k.transform === null)).toBe(true);
   expect(arrive.blend).toBe("normal");
+  expect(arrive.background).toBe(CLEAR);
 }
 
 it("looks like a step back on a link back: the old page and the top bar's old picture go at once, and the page it returns to fades in where it is, without rising", async () => {
@@ -511,6 +522,90 @@ it("in dark, draws every page exactly as it did before both themes were declared
     expect({ path, sheet, same: declared.equals(undeclared) }).toEqual({ path, sheet, same: true });
   }
 }, 180_000);
+
+// The page as it was before each <main> took the rest of the screen: the
+// body at least the page's height, and <main> only as tall as what is in it.
+const UNSTRETCHED = `(() => {
+  document.body.style.minHeight = "100%";
+  const main = document.querySelector("main");
+  if (main) main.style.flexGrow = "0";
+  return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))));
+})()`;
+// Where <main> ends, from the top of the page, the page's whole height, and the screen's.
+const ENDS = `(() => ({ main: Math.round(document.querySelector("main").getBoundingClientRect().bottom + scrollY), page: document.documentElement.scrollHeight, screen: innerHeight }))()`;
+type Ends = { main: number; page: number; screen: number };
+const SIGNED_OUT = ["/sign-in", "/sign-in/create"];
+const signedOutShown = (path: string) => `location.pathname === ${JSON.stringify(path)} && [...document.querySelectorAll("main h1, main form")].some((e) => e.checkVisibility())`;
+
+/** Every page there is, the first item's among them, and how to tell it is shown. */
+async function everyPage(signedOut: boolean): Promise<[string, string][]> {
+  const first = String(await (await home()).run(`${ROWS}[0].getAttribute("href")`));
+  const pages: [string, string][] = [
+    ["/", HOME_SHOWN],
+    [first, ITEM_SHOWN],
+    ["/settings", shown("/settings")],
+    ["/export", shown("/export")],
+    ["/import", shown("/import")],
+    ["/guide", shown("/guide")],
+    ["/delete-account", shown("/delete-account")],
+  ];
+  if (signedOut) for (const path of SIGNED_OUT) pages.push([path, signedOutShown(path)]);
+  return pages;
+}
+
+it("lets each page's <main> reach the bottom of the screen, which changes nothing drawn on any page, in light and dark, on a phone and a desktop", async () => {
+  const short: string[] = [];
+  for (const [path, until] of await everyPage(true)) {
+    await freshChrome();
+    for (const theme of ["light", "dark"] as const) {
+      for (const screen of ["phone", "desktop"] as const) {
+        const label = `${path}, ${theme}, ${screen}`;
+        const tab = await phone({ theme, signedOut: SIGNED_OUT.includes(path) });
+        if (screen === "desktop") await tab.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+        await tab.open(`${app.base}${path}`, { until });
+        await tab.waitFor(`document.fonts.status === "loaded"`, "the fonts");
+        const ends = (await tab.run(ENDS)) as Ends;
+        // A page in a change ends where its <main> does, at the bottom of the screen or below.
+        if (!SIGNED_OUT.includes(path)) expect({ label, main: ends.main, below: ends.page >= ends.screen }).toEqual({ label, main: ends.page, below: true });
+        const stretched = await screenshot(tab);
+        await tab.run(UNSTRETCHED);
+        const before = (await tab.run(ENDS)) as Ends;
+        if (!SIGNED_OUT.includes(path) && before.main < before.screen) short.push(label);
+        expect({ label, same: stretched.equals(await screenshot(tab)) }).toEqual({ label, same: true });
+      }
+    }
+  }
+  // At least one page shorter than the screen, so that a <main> stretched
+  // to the bottom was drawn and compared.
+  expect(short.length).toBeGreaterThan(0);
+}, 240_000);
+
+it("keeps a short page from scrolling, at 320×640 with 100% and 200% text", async () => {
+  const short: string[] = [];
+  for (const [path, until] of await everyPage(false)) {
+    await freshChrome();
+    for (const percent of [100, 200]) {
+      const label = `${path} at ${percent}%`;
+      const tab = await phone();
+      await tab.send("Emulation.setDeviceMetricsOverride", { width: 320, height: 640, deviceScaleFactor: 1, mobile: true });
+      await tab.open(`${app.base}${path}`, { until });
+      if (percent !== 100) await tab.run(`(document.documentElement.style.fontSize = "${percent}%", document.fonts.ready.then(() => true))`);
+      await tab.run("new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))");
+      const ends = (await tab.run(ENDS)) as Ends;
+      await tab.run(UNSTRETCHED);
+      const natural = (await tab.run(ENDS)) as Ends;
+      if (natural.main <= ends.screen) {
+        // Shorter than the screen: <main> stops at its bottom, and the page can't scroll even 1px.
+        short.push(label);
+        expect({ label, ...ends }).toEqual({ label, main: 640, page: 640, screen: 640 });
+      } else {
+        // Longer: the page is as tall as what is in it, and no taller.
+        expect({ label, atEnd: Math.abs(ends.main - ends.page) <= 1, asTall: Math.abs(ends.page - natural.main) <= 1 }).toEqual({ label, atEnd: true, asTall: true });
+      }
+    }
+  }
+  expect(short.length).toBeGreaterThan(0);
+}, 240_000);
 
 async function screenshot(tab: ChromeTab): Promise<Buffer> {
   await tab.bringToFront();

@@ -18,7 +18,7 @@ export default function ExportPage() {
     <>
       <ExportTopBar />
       <PageChange>
-        <main className="mx-auto w-full md:w-[640px]">
+        <main className="mx-auto w-full grow md:w-[640px]">
           {/* Reading the session needs the request, so the page sits inside a boundary. */}
           <Suspense fallback={<ExportIntro counting />}>
             <Export />

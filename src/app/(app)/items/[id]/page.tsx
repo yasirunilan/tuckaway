@@ -20,7 +20,7 @@ export default function ItemPage({ params }: PageProps<"/items/[id]">) {
     <>
       <ItemTopBar />
       <PageChange>
-        <main className="mx-auto w-full pb-16 md:w-[640px]">
+        <main className="mx-auto w-full grow pb-16 md:w-[640px]">
           {/* The id and the session both need the request, so the item sits inside a boundary. */}
           <Suspense fallback={<ItemSkeleton />}>{params.then(({ id }) => <SavedItem id={id} />)}</Suspense>
         </main>

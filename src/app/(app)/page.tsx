@@ -25,7 +25,7 @@ export default function Home() {
 function HomeMain() {
   return (
     <PageChange>
-      <main className="mx-auto w-full md:w-[640px]">
+      <main className="mx-auto w-full grow md:w-[640px]">
         {/* Hidden from view. Focus goes to it when the control that led away is gone (USE-188). */}
         <HomeHeading />
         {/* Reading the session needs the request, so the list sits inside a boundary. */}

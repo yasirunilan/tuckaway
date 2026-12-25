@@ -28,7 +28,7 @@ export default function GuidePage() {
       <GuideTopBar />
       {/* The import page's layout: 16px side margins on a phone, the 640px column from 768px. */}
       <PageChange>
-        <main className="mx-auto w-full px-4 pb-[calc(2.5rem+env(safe-area-inset-bottom))] md:w-[640px] md:px-0">
+        <main className="mx-auto w-full grow px-4 pb-[calc(2.5rem+env(safe-area-inset-bottom))] md:w-[640px] md:px-0">
           <h1 className="mt-6 font-serif text-heading font-medium">Ways to save</h1>
           {/* Reading the session needs the request, so the rest sits inside a boundary. */}
           <Suspense fallback={<div aria-hidden="true" className="mt-6 h-14 rounded-control bg-sunken" />}>
