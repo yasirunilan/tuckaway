@@ -1,9 +1,10 @@
-import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { signIn, type SessionUser } from "../db/app-session";
 import { createUserWithData, deleteUser, parkQueuedJobs } from "../db/helpers";
 
 import { type Chrome, type ChromeTab, launchChrome } from "./chrome";
+import { startBuiltApp, type BuiltApp } from "./start-app";
 
 // The add sheet and the "Don't analyze" switch move (USE-311; docs/DESIGN.md,
 // look A's moments 4, 5 and 12), in Chrome with the built app's styles:
@@ -29,17 +30,21 @@ import { type Chrome, type ChromeTab, launchChrome } from "./chrome";
 // Needs `pnpm build`, the local stack, and Google Chrome or Chromium (README,
 // "Checks").
 
-const SHARED = inject("builtApp");
 const ARRIVE = "cubic-bezier(0.2, 0, 0, 1)";
 const LEAVE = "cubic-bezier(0.3, 0, 1, 1)";
 const NOTE = "Made-up note for the sheet's slide";
 const THEMES = ["light", "dark"] as const;
 type Theme = (typeof THEMES)[number];
 
+let app: BuiltApp;
 let chrome: Chrome;
 let user: SessionUser;
 
 beforeAll(async () => {
+  // A server of its own with this run's made-up main key: the seeded
+  // account's key is wrapped with it, so a save from the sheet can be sealed
+  // there. The shared server's key can't open it, and refuses the save.
+  app = await startBuiltApp({ CONTENT_KEY: process.env.CONTENT_KEY!, CONTENT_KEY_CHECK: process.env.CONTENT_KEY_CHECK! });
   user = await signIn(await createUserWithData("sheet-motion"), { secure: true });
   await parkQueuedJobs(user);
   chrome = await launchChrome();
@@ -47,6 +52,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await chrome?.close();
+  app?.stop();
   if (user) await deleteUser(user);
 });
 
@@ -100,8 +106,8 @@ async function tabOn(page: string, options: { width?: number; theme?: Theme; red
   });
   // Of several tabs only the one in front has focus; this one is given it.
   await tab.send("Emulation.setFocusEmulationEnabled", { enabled: true });
-  await tab.setCookies(SHARED, user.jar);
-  await tab.open(`${SHARED}${page}`, { until });
+  await tab.setCookies(app.base, user.jar);
+  await tab.open(`${app.base}${page}`, { until });
   if (percent !== 100) await tab.run(`(document.documentElement.style.fontSize = "${percent}%", document.fonts.ready.then(() => true))`);
   await tab.send("Animation.enable");
   await tab.send("Animation.setPlaybackRate", { playbackRate: 0.01 });
