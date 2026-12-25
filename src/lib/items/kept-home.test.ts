@@ -14,7 +14,7 @@ const row = (n: number) =>
   toListItem({ id: `00000000-0000-4000-8000-0000000000${String(n).padStart(2, "0")}`, kind: "note", status: "ready", sourceUrl: null, note: null, skipAi: true, createdAt: "2026-12-05T12:00:00+00:00", title: `Item ${n}` });
 const listOf = (owner: string, ...ns: number[]): ListState => startList(owner, { items: ns.map(row), nextCursor: "after" });
 const around = (owner: string): Around => ({ owner, importBacklog: null, budget: null, importPace: undefined, dataBudget: null });
-const SEEN: ReadonlyMap<string, SeenRow> = new Map([[row(1).id, { status: "pending", title: "Not read yet", titleFrom: "note", site: null, notAnalyzed: false, unreadable: false }]]);
+const SEEN: ReadonlyMap<string, SeenRow> = new Map([[row(1).id, { status: "pending", title: "Not read yet", titleFrom: "note", site: null, notAnalyzed: false, unreadable: false, heading: "Note" }]]);
 const search = (text: string): KeptSearch => keptSearch({ ...startSearch(ALICE), text });
 
 beforeEach(() => resetOpened());

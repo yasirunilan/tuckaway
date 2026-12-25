@@ -6,7 +6,7 @@ import { KeyStoreError } from "@/lib/keys/session";
 import { encodeCursor, isUuid, toCursorTime, type Cursor } from "./cursor";
 import { smallImageUrlOf } from "./image-url";
 import { isUnreadable, openFields, readKeyOnce, type ReadKey } from "./sealed-read";
-import { toListItem, unreadableListItem, type ItemsPage, type ListItem } from "./summary";
+import { pageTitle, toListItem, unreadableListItem, type ItemsPage, type ListItem } from "./summary";
 
 export const PAGE_SIZE = 30;
 // The home list is one indexed read. A database that has not answered by now
@@ -97,6 +97,8 @@ async function listRow(row: Row, userId: string, key: ReadKey, writeLine: (line:
       note: opened.note,
       // The owner's title when they gave one (USE-50).
       title: opened.ownerTitle ?? opened.title,
+      // The item page's, for its heading (USE-313).
+      pageTitle: pageTitle(opened.ownerTitle, opened.title, row.skip_ai),
     },
     smallImageUrlOf(userId, row),
   );
