@@ -1,4 +1,5 @@
 import { isUuid } from "./cursor";
+import { forgetHome } from "./kept-home";
 import type { ListItem, TitleSource } from "./summary";
 
 // What the list and the item page tell each other, in this document's memory
@@ -298,8 +299,9 @@ export function replacementPath(rows: readonly { id: string }[], path: string, i
   return next ? itemPath(next.id) : null;
 }
 
-/** For tests: forget everything. */
+/** For tests: forget everything, home's kept copy too. */
 export function resetOpened(): void {
+  forgetHome();
   opened = null;
   leftBy.clear();
   traversed = null;

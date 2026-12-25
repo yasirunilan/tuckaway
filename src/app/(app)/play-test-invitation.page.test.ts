@@ -150,7 +150,8 @@ describe("the invitation to the Play test", () => {
     const view = render(home());
     expect(invitation()!.className).toMatch(/(^| )mt-4 mb-5 /);
     view.unmount();
-    render(home("visible", { dataBudget: { usedBytes: 302_000_000, budgetBytes: 300_000_000, resetsAt: "2026-12-24T00:00:00.000Z", reached: true } }));
+    // A newer page from the server: one drawn before would be home made again, from what it held (USE-193).
+    render(home("visible", { serverNow: LOADED_AT + 1_000, dataBudget: { usedBytes: 302_000_000, budgetBytes: 300_000_000, resetsAt: "2026-12-24T00:00:00.000Z", reached: true } }));
     expect(screen.getByText(/^Images are paused/)).toBeTruthy();
     // The notice's 20px and this -4px collapse to 16px.
     expect(invitation()!.className).toMatch(/(^| )-mt-1 mb-5 /);
