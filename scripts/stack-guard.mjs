@@ -34,7 +34,10 @@
 // pass.
 //
 // Messages name files and variables, never a value: .env.local holds the
-// local secret key and the content key.
+// local secret key and the content key. A name that isn't plain is printed
+// in quotes, with every character outside printable ASCII escaped (shown,
+// below), so that a file's name can't change what the terminal shows
+// (USE-304).
 //
 // A flag can choose another stack too: `--remote`, `--linked`, `--db-url` and
 // `--project-ref` send `db reset` to a hosted database, `--workdir` makes the
@@ -166,6 +169,27 @@ const refusedInFile = (name) => {
 };
 
 /**
+ * Text with every character outside printable ASCII escaped as `\u` and four
+ * hex digits, so that none reaches the terminal as itself.
+ * @param {string} text
+ */
+const printable = (text) => text.replace(/[^\x20-\x7e]/g, (unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`);
+
+/**
+ * A file's or a variable's name as a message prints it: as it is when it is
+ * plain, made of ASCII letters, digits and `_ . $ : / -` alone, and otherwise
+ * in double quotes, with a quote or a backslash escaped by a backslash and
+ * every character outside printable ASCII escaped. A file's name can hold a
+ * control character, such as ESC or a newline, or a direction mark, such as
+ * U+202E, and so can a variable's name in the shell. Printed as it is, such a
+ * character could change what the terminal shows around the refusal
+ * (USE-304). The model is android-permissions.mjs's (USE-210).
+ * @param {string} name
+ * @returns {string}
+ */
+export const shown = (name) => (/^[\w.$:/-]+$/.test(name) ? name : `"${printable(name.replace(/["\\]/g, "\\$&"))}"`);
+
+/**
  * "A", "A and B", "A, B and C".
  * @param {readonly string[]} names
  */
@@ -184,13 +208,13 @@ export function fileProblems(files, read) {
   for (const file of files) {
     const text = read(file);
     if (text === null) {
-      problems.push(`${file} can't be read, so this can't tell what it sets, and the Supabase CLI may read it. Make it readable, or move it out of this checkout.`);
+      problems.push(`${shown(file)} can't be read, so this can't tell what it sets, and the Supabase CLI may read it. Make it readable, or move it out of this checkout.`);
       continue;
     }
     const names = namesSet(text).filter(refusedInFile);
     if (names.length > 0) {
       problems.push(
-        `${file} sets ${andList(names)}. The Supabase CLI takes every name in this file, so ${names.length > 1 ? "these" : "this"} could point it at another stack, or at another Docker or Podman. Remove ${names.length > 1 ? "them" : "it"} from the file.`,
+        `${shown(file)} sets ${andList(names.map(shown))}. The Supabase CLI takes every name in this file, so ${names.length > 1 ? "these" : "this"} could point it at another stack, or at another Docker or Podman. Remove ${names.length > 1 ? "them" : "it"} from the file.`,
       );
     }
   }
@@ -204,7 +228,7 @@ export function fileProblems(files, read) {
  */
 export function bunConfigProblems(configs) {
   return configs.map(
-    (file) => `${file} is in this checkout's folder: the Bun the Supabase CLI is built with reads it, and its preload could set variables inside the CLI. Move it out of this checkout.`,
+    (file) => `${shown(file)} is in this checkout's folder: the Bun the Supabase CLI is built with reads it, and its preload could set variables inside the CLI. Move it out of this checkout.`,
   );
 }
 
@@ -222,7 +246,7 @@ export function shellProblems(env) {
   if (supabase.length > 0) {
     const it = supabase.length > 1 ? "them" : "it";
     problems.push(
-      `Your shell sets ${andList(supabase)}. Unset ${it}, then run this again. The Supabase CLI would take ${it} in place of supabase/config.toml's settings, and this never drops ${it} and carries on: a command meant for another stack would then run on the one this checkout names.`,
+      `Your shell sets ${andList(supabase.map(shown))}. Unset ${it}, then run this again. The Supabase CLI would take ${it} in place of supabase/config.toml's settings, and this never drops ${it} and carries on: a command meant for another stack would then run on the one this checkout names.`,
     );
   }
   if (env.BUN_OPTIONS !== undefined && env.BUN_OPTIONS !== "") {

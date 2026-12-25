@@ -677,7 +677,7 @@ describe("the rest of the schema", () => {
     const [row] = await sql`select prosrc as body, prosecdef as definer, proconfig::text[] as config from pg_proc where oid = 'private.refresh_takes_account_first()'::regprocedure`;
     expect({ definer: row.definer, config: row.config }).toEqual({ definer: false, config: ['search_path=""'] });
     const body = (row.body as string).replace(/--[^\n]*/g, "");
-    expect(body).toMatch(/\bif\s+coalesce\(old\.revoked,\s*false\)\s+or\s+not\s+coalesce\(new\.revoked,\s*false\)\s+then\s+return\s+new;\s+end\s+if;/);
+    expect(body).toMatch(/\bif\s+not\s+coalesce\(new\.revoked,\s*false\)\s+then\s+return\s+new;\s+end\s+if;/);
     expect(body).toMatch(/\bfrom\s+auth\.users\s+u\s+where\s+u\.id\s*=\s*new\.user_id::uuid\s+for\s+key\s+share\s+nowait\s*;/);
     expect(body.match(/\bfor\s+(key\s+share|share|no\s+key\s+update|update)\b/g)).toEqual(["for key share"]);
 
