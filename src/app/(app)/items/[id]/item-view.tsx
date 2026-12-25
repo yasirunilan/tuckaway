@@ -3,7 +3,7 @@
 import { notFound, useRouter } from "next/navigation";
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from "react";
 
-import { Button, FOCUS, TEXT_LINK } from "@/components/button";
+import { Button, FOCUS, PRESS, PRESS_FILLED, TEXT_LINK } from "@/components/button";
 import { ClockIcon, CloseIcon, ErrorIcon, ExternalLinkIcon, EyeOffIcon, ImageIcon, InfoIcon, LinkIcon, NoteIcon, PauseCircleIcon, SpinnerIcon } from "@/components/icons";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { pausedNow } from "@/lib/budget/notice";
@@ -1221,7 +1221,7 @@ function AddressPart({ address, part, announce }: { address: string; part: Addre
         {short === null ? null : (
           <>
             {" "}
-            <button type="button" onClick={() => setFull((now) => !now)} aria-expanded={full} className={`inline-flex min-h-11 items-center text-label font-medium text-accent underline ${FOCUS}`}>
+            <button type="button" onClick={() => setFull((now) => !now)} aria-expanded={full} className={`inline-flex min-h-11 items-center rounded-control text-label font-medium text-accent underline ${PRESS} ${FOCUS}`}>
               {full ? "Show less" : "Show full address"}
               {showFullName ? <span className="sr-only">{showFullName}</span> : null}
             </button>
@@ -1241,8 +1241,8 @@ function AddressPart({ address, part, announce }: { address: string; part: Addre
           referrerPolicy="no-referrer"
           className={
             final
-              ? `mt-4 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-control border border-border-strong px-4 text-center text-body-sm font-medium text-accent md:w-auto md:min-w-48 ${FOCUS}`
-              : `mt-4 inline-flex min-h-[3.25rem] w-full items-center justify-center gap-2 rounded-control bg-accent px-4 text-center text-body font-medium text-on-accent hover:bg-accent-hover active:bg-accent-hover md:w-auto md:min-w-48 ${FOCUS}`
+              ? `mt-4 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-control border border-border-strong px-4 text-center text-body-sm font-medium text-accent md:w-auto md:min-w-48 ${PRESS} ${FOCUS}`
+              : `mt-4 inline-flex min-h-[3.25rem] w-full items-center justify-center gap-2 rounded-control bg-accent px-4 text-center text-body font-medium text-on-accent hover:bg-accent-hover md:w-auto md:min-w-48 ${PRESS_FILLED} ${FOCUS}`
           }
         >
           {part === "only" ? (
@@ -1585,7 +1585,7 @@ function Picture({ id, owner, initialUrl, needsSmall, settle, onUnreadable }: Pi
         className="fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none flex-col bg-background text-foreground open:flex"
       >
         <div className="flex min-h-14 shrink-0 items-center justify-end px-4">
-          <button type="button" onClick={() => setFull(false)} aria-label="Close" className={`-mr-2 flex size-11 items-center justify-center rounded-control text-muted ${FOCUS}`}>
+          <button type="button" onClick={() => setFull(false)} aria-label="Close" className={`-mr-2 flex size-11 items-center justify-center rounded-control text-muted ${PRESS} ${FOCUS}`}>
             <CloseIcon size={20} />
           </button>
         </div>

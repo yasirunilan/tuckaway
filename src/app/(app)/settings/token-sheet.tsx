@@ -2,7 +2,7 @@
 
 import type { FormEvent, KeyboardEvent, Ref } from "react";
 
-import { Button, FOCUS } from "@/components/button";
+import { Button, FOCUS, PRESS, PRESS_DANGER } from "@/components/button";
 import { CheckIcon, CloseIcon, CopyIcon, WarningIcon } from "@/components/icons";
 import { TextField } from "@/components/text-field";
 import { isLabelProblem, type CreateError, type LabelProblem, type Sheet, type TokenScreenAction } from "@/lib/tokens/screen";
@@ -37,7 +37,7 @@ export const REVIEW_TOKENS_TEXT = "Couldn't create the token: capture tokens are
 const HEADING = "font-serif text-heading font-medium outline-none";
 /** A busy button keeps focus: it is marked aria-disabled, never disabled. */
 const BUSY = "aria-disabled:bg-disabled aria-disabled:text-muted";
-const DANGER = `min-h-[3.25rem] w-full rounded-control bg-danger px-4 text-body font-medium text-background hover:bg-[color-mix(in_srgb,var(--danger)_88%,var(--foreground))] active:bg-[color-mix(in_srgb,var(--danger)_88%,var(--foreground))] ${BUSY} ${FOCUS}`;
+const DANGER = `min-h-[3.25rem] w-full rounded-control bg-danger px-4 text-body font-medium text-background hover:bg-[color-mix(in_srgb,var(--danger)_88%,var(--foreground))] ${PRESS_DANGER} ${BUSY} ${FOCUS}`;
 
 /** A copy that has not finished by then is reported as failed, so the person is told to copy it by hand. */
 export const COPY_TIMEOUT_MS = 3_000;
@@ -143,7 +143,7 @@ function Header({ title, onClose, busy = false }: { title: string; onClose(): vo
         }}
         aria-label="Close"
         aria-disabled={busy || undefined}
-        className={`-mr-2 flex size-11 shrink-0 items-center justify-center rounded-control text-muted ${FOCUS}`}
+        className={`-mr-2 flex size-11 shrink-0 items-center justify-center rounded-control text-muted ${PRESS} ${FOCUS}`}
       >
         <CloseIcon size={20} />
       </button>

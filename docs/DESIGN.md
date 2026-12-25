@@ -189,7 +189,7 @@ The product owner split A into the build issues USE-309 to USE-324 (comment e824
 
 **How to read this section.**
 * It is the target for those build issues. Each part names the issue that builds it ([A9. Build issues](#a9-build-issues)).
-* Until a part is built, the rest of this file describes what is built, and stays true. Built so far: the add sheet's movement and the switch's (USE-311).
+* Until a part is built, the rest of this file describes what is built, and stays true. Built so far: the add sheet's movement and the switch's (USE-311), and moments 2 and 3, a press that shows at once, and S5 (USE-309).
 * When a part lands, its build issue moves the values from here into the sections they belong to, such as [Components](#components) or [Home (USE-18)](#home-use-18). It then marks the part here "Built in USE-nnn".
 * Where this section and another disagree about a part that isn't built yet, this section is the plan and the other is the app.
 
@@ -352,8 +352,8 @@ Rows and dividers stay square. A part that this file gives its own radius keeps 
 
 | Part | Built in | With reduced motion |
 |---|---|---|
-| Row press (moment 2) | USE-309 | The same: it is colour only |
-| Button press, the Save pill's included (moment 3) | USE-309 | The colour only. Nothing shrinks |
+| Row press (moment 2) | Built in USE-309 | The same: it is colour only |
+| Button press, the Save pill's included (moment 3) | Built in USE-309 | The colour only. Nothing shrinks |
 | Page change (moment 1) | USE-310 | An instant swap, as today |
 | The sheet's slide and the scrim (moments 4 and 5) | Built in USE-311, for the add sheet | The sheet and scrim fade over 100ms, with no slide |
 | The sheet's 20px corners and grab handle | USE-320 | Nothing moves: the handle is still |
@@ -404,7 +404,7 @@ Rows and dividers stay square. A part that this file gives its own radius keeps 
   * a note: nothing, as today.
 * With a picture or a tile the row is 96px tall at the default text size (was 84px). A note row is at least 64px, as today.
 * The small copy is about 400px on its longest side. On a 3× screen the 64px box takes 192 device pixels, so a very tall screenshot cropped to the square can look slightly soft. This is accepted.
-* Pressed: moment 2 (USE-309).
+* Pressed: moment 2. Built in USE-309.
 
 **Site tile** (new; links only; USE-323).
 * A 64px square with 10px corners and a `tile` fill.
@@ -458,14 +458,14 @@ Rows and dividers stay square. A part that this file gives its own radius keeps 
 * The first section sits 24px below the page heading, with no hairline above it. Once USE-322 is built, its heading is "What's sent to an AI provider", the owner's words (A8), in place of "New items", and the "Don't analyze new items" block sits under it (A5).
 * Side padding stays as today: 16px on a phone, none from 768px.
 
-**Buttons** (USE-320; presses USE-309).
+**Buttons** (USE-320; presses built in USE-309).
 * Primary, outlined, danger and outlined danger buttons have 10px corners (was 6px).
 * Heights are as in A2: 3.25rem for each of these, 3rem for an outlined button inside a row, and at least 3rem for a text button.
-* The pressed state is moment 3 in A6. Hover, disabled and busy stay as they are.
+* The pressed state is moment 3 in A6. Hover, disabled and busy stay as they are. Built in USE-309: **Press** under [Components](#components).
 * "Continue with Google" grows with the outlined button to 3.25rem. It keeps its 4px corners, which are Google's rectangular shape ([Continue with Google (USE-119)](#continue-with-google-use-119)).
 * **Two buttons side by side stack when they don't fit.** The only pair A adds is on the item page (A5).
 
-**Save button** (floating; the pill in USE-320, the press in USE-309). Fully rounded. Its height, padding, icon, place and keep-clear rules stay. Pressed: moment 3.
+**Save button** (floating; the pill in USE-320, the press built in USE-309). Fully rounded. Its height, padding, icon, place and keep-clear rules stay. Pressed: moment 3.
 * From 768px, the Save button in the top bar is a full pill too. It grows from 44px to 3rem tall, as every control does, and keeps its 16px side padding, 20px plus icon and `body-sm` label. The bar's 56px minimum height holds it.
 
 **Sheet** (shape and handle in USE-320; motion built in USE-311, for the add sheet). The other sheets keep today's slide-up until they take it in USE-332 ([Spacing, shape and motion](#spacing-shape-and-motion)).
@@ -666,7 +666,7 @@ The screens are in Stitch ([A11](#a11-in-stitch)). Where a screen and this secti
 * At 320px with 200% text the label and helper lines wrap inside the block, and the switch moves above the label when the text column would be narrower than 160px, as today.
 
 **Share page** ([Android share and install (USE-22)](#android-share-and-install-use-22)).
-* Its layout and words stay. It takes the labels (USE-314), the saved row's tile and the 64px preview (USE-323), the press on its row and buttons (USE-309) and the new corners (USE-320).
+* Its layout and words stay. It takes the labels (USE-314), the saved row's tile and the 64px preview (USE-323), the press on its row and buttons (built in USE-309) and the new corners (USE-320).
 * **The status line** (USE-325) is 40px tall in every state, so the heading and the shared item don't move when "Saving…" becomes "Saved" or "Not saved". Its icon sits in a 40px box, 12px before the words, and the heading stays 8px below the line. The status words are short, so the line stays one line in every state, up to 200% text.
 * In the saved state, the box is an `accent-tint` circle, fully rounded, holding a 24px check in `accent`: 6.32 to 1 in light and 6.77 in dark, where 3 is needed. It takes the place of today's check-circle icon. It is `aria-hidden`, and the status region announces "Saved." as today.
 * The circle fades in over 100ms (moment 14). With reduced motion it shows at once.
@@ -700,8 +700,8 @@ The screens are in Stitch ([A11](#a11-in-stitch)). Where a screen and this secti
 | # | Moment | What happens | Time and curve | Reduced motion | Built in |
 |---|---|---|---|---|---|
 | 1 | A page change: home to an item, Back, home to Settings, Settings to its pages | **Forward,** the new page fades in, rising from 8px below, while the old one fades out. The top bar doesn't move; only its right-hand action cross-fades. Same-document View Transitions. A browser without them swaps at once. **Back,** by any way (the app's "Back", Android's back gesture, the browser's buttons, leaving a deleted item): the old page goes at once, and the page it returns to fades in where it is, with opacity only. Nothing moves, so home's kept scroll position and focus are exactly as today (S1): its first frame shows home at that place, with focus on its row (USE-154, USE-188), never at the top first. A "Back" that is a plain link, because this visit has no step to go back to, looks the same and never rises. On every Back the top bar's action changes at once, with the old page. When the browser has already drawn its own change for a step, as Chrome does for a swipe back on Android, the page isn't faded again. The browser's Forward button is a history step too, and looks like Back. TalkBack reads the new page once | Forward: new page 180ms `ease-arrive`, old page 100ms `ease-leave`, starting together. The top bar's old and new pictures both take 180ms `ease-arrive`, blended with `plus-lighter` so they always add up to whole: what the two bars share never changes, and the old action is under 10% by 100ms. Both page pictures have the page colour behind their content, and every page's main part reaches at least the bottom of the screen, so the arriving page covers the leaving one evenly, with no edge where a short page ends. At rest this changes nothing on any page. Back: the page returned to, 180ms `ease-arrive` | An instant swap, as today | USE-310 |
-| 2 | Tapping a row, on home, in search and on the share page | The `sunken` fill shows at once on touch and fades out after release, so even a quick tap is seen. Nothing moves | 0ms in, 100ms out | The same: it is colour only | USE-309 |
-| 3 | Pressing a button: filled, outlined, text, and the Save button | A filled button turns `accent-hover`. A danger button takes its own pressed colour, as today. Outlined and text buttons get the `sunken` fill. Every button shrinks to 98%, and comes back on release | 100ms `ease-arrive` | The colour only, with no shrinking | USE-309 |
+| 2 | Tapping a row, on home, in search and on the share page | The `sunken` fill shows at once on touch and fades out after release, so even a quick tap is seen. Nothing moves | 0ms in, 100ms out | The same: it is colour only | Built in USE-309 |
+| 3 | Pressing a button: filled, outlined, text, and the Save button | A filled button turns `accent-hover`. A danger button takes its own pressed colour, as today. Outlined and text buttons get the `sunken` fill. Every button shrinks to 98%, and comes back on release | 100ms `ease-arrive` | The colour only, with no shrinking | Built in USE-309 |
 | 4 | A sheet opening (the add sheet in USE-311; the other six in USE-332) | It slides up from below while the scrim fades in. Focus goes into the sheet at the start, as today, and typing works at once. The desktop dialog doesn't slide: it fades in while rising 8px, over the same time and curve | 240ms `ease-arrive` | The sheet and scrim fade in over 100ms | Built in USE-311, for the add sheet |
 | 5 | A sheet closing: Save, the close button, Escape, or the scrim (the add sheet in USE-311; the other six in USE-332) | It slides down while the scrim fades out. Focus moves at the start. On Save, the new row is already in the list before the sheet leaves. The desktop dialog fades out, sinking 8px | 180ms `ease-leave` | A 100ms fade | Built in USE-311, for the add sheet |
 | 6 | A row arriving at the top of home: saved here (USE-172), or saved elsewhere and brought in when home reads its first page again (USE-154) | It appears in place at once, at full height. Its background starts at `accent-tint` and fades to none. What is below moves once, in the same frame. Rows from "Show more" and from the first load don't get the tint. Focus follows USE-297's rule as written: Chrome keeps a focused control in place when the change is above the screen, and the page moves only when the control would end under the button or below the screen | 600ms, linear | The same fade, because it moves nothing | USE-312 |
@@ -721,7 +721,7 @@ The screens are in Stitch ([A11](#a11-in-stitch)). Where a screen and this secti
 * **S2. Fixed boxes.** Pictures and tiles keep their 64px box. The item page's picture box keeps its loading shape until the picture arrives, as today. USE-312 and USE-323.
 * **S3. A tapped item opens at once with its title.** A tap on a row, on home or in search, opens the item page at the tap with the title the page will give it, from the row this tab already drew. The rest of the page fills in when the server answers, as today, and the answer always wins. Nothing is read for a row before its tap: a scroll, a swipe or a long-press that starts on a row reads nothing. The item page's empty frame holds nothing of any item or account, and asking for it reads no item and counts nothing. It may load before a tap, at most once every 5 minutes, at 2 requests each time, and never once per row, so the first frame keeps working for the whole visit. A5's "Item page, first frame" has the spec. dev207's check of the empty frame passed (dc039c9d). USE-313 (rewritten by po111 on 25 December 2026, from arch207's plan 2df44f05 and its correction fa87df24).
 * **S4. No white flash in dark.** The page declares `color-scheme: light dark` in its head, through Next's viewport `colorScheme`, so the browser's own canvas is dark before the styles load. The theme colour already matches. In dark, no frame of a page change is lighter than both of its pages, beyond 2 levels of rounding. USE-310.
-* **S5. Android's grey tap box** is turned off (`-webkit-tap-highlight-color: transparent`), but only on rows and buttons that show moments 2 and 3. Every other control keeps it, so no control shows both and none shows neither. USE-309.
+* **S5. Chrome's tap box stays off everywhere.** The app's base styles (Tailwind's) already turn it off for the whole page, with `-webkit-tap-highlight-color: transparent` on `html`, so no control shows it, today or after USE-309. Rows and buttons show moments 2 and 3 instead. Every other control keeps what it shows today: a field shows its focus ring when tapped, and a link inside a sentence shows nothing extra on a press. A press of their own for those links may come in a later issue. USE-309.
 
 ### A7. Accessibility
 
@@ -761,7 +761,7 @@ po111's order (comment e82418af on USE-296), with USE-325, which po111 added wit
 
 | Order | Issue | What | From this section | Needs the designer's screens first | Waits on |
 |---|---|---|---|---|---|
-| 1 | USE-309 | Every tap shows at once | Moments 2 and 3, S5 | No | – |
+| 1 | USE-309, built | Every tap shows at once | Moments 2 and 3, S5 | No | – |
 | 2 | USE-310 | Pages fade in; no white flash in dark | Moment 1, S1, S4; `color-scheme` | No | USE-193 and USE-249, for line 3 |
 | 3 | USE-311 | The add sheet and the switch move. **Built** | Moments 4 and 5, for the add sheet only, and 12 | No | – |
 | 4 | USE-312 | Rows, pictures and notices fade in | Moments 6, 8, 9 and 14, S2; `accent-tint` | No | – |
@@ -1031,12 +1031,13 @@ Field text is never smaller than 16px, so phones do not zoom the page on focus.
 - **Borders:** 1px. A field in error has a 2px `danger` border.
 - **Shadows:** none.
 - **Focus:** 2px `accent` outline with a 2px offset, on every interactive element, shown for keyboard focus. A focused text field instead changes its border to 2px `accent`. A focused text field that is in error keeps its 2px `danger` border and also shows the 2px `accent` outline with a 2px offset, so focus can still be seen.
-- **Motion:** lengths and curves are the tokens of [A2](#a2-tokens): `motion-fast` 100ms, `motion-base` 180ms, `motion-sheet-in` 240ms and `motion-sheet-out` 180ms, with `ease-arrive` for what arrives and `ease-leave` for what leaves. Only translate and opacity move, and nothing waits for a movement.
+- **Motion:** lengths and curves are the tokens of [A2](#a2-tokens): `motion-fast` 100ms, `motion-base` 180ms, `motion-sheet-in` 240ms and `motion-sheet-out` 180ms, with `ease-arrive` for what arrives and `ease-leave` for what leaves. Only translate, scale and opacity move, and nothing waits for a movement.
+  - **A press** (USE-309) starts at the touch. A row's fill shows at once and fades out over 100ms `ease-leave` after release. A button's fill and its shrink to 98% take 100ms `ease-arrive`, in and back (**Press** under [Components](#components)).
   - **The add sheet** (USE-311) slides up over 240ms `ease-arrive` while the scrim fades in, and slides down over 180ms `ease-leave` while it fades out, by Save, the close button, Escape or a tap on the scrim. From 768px the dialog doesn't slide: it fades in rising 8px and fades out sinking 8px, over the same times and curves. Focus moves at the start of each, as it does without motion. The leaving sheet is still drawn until it has gone, but takes no taps and no focus, so a tap on Save behind it opens it again at once. Opening or closing part way through turns the movement round from where the sheet is.
   - **The other sheets** still slide up in 200ms and close at once, until they take the add sheet's movement in USE-332.
   - **The switch** (USE-311): the thumb slides and the track's colour fades, over 180ms `ease-arrive`. The state changes at the press, so a screen reader hears it at once.
   - The pending spinner turns once a second.
-  - With "reduce motion" on, the add sheet and its scrim fade in and out over 100ms and nothing moves, the other sheets appear without sliding, the switch changes at once, and the spinner is replaced by a still clock icon.
+  - With "reduce motion" on, the add sheet and its scrim fade in and out over 100ms and nothing moves, the other sheets appear without sliding, a pressed button doesn't shrink, the switch changes at once, and the spinner is replaced by a still clock icon.
 - **Icons:** outline style, 16px beside metadata and 20px in buttons and placeholders, drawn in the colour of the text beside them. Icons ship with the app; none are loaded from another site.
 
 ### Components
@@ -1045,11 +1046,19 @@ Field text is never smaller than 16px, so phones do not zoom the page on focus.
 
 When the wordmark and the action do not fit on one line, as on a 320px screen at 200% text, the action moves to a line of its own, still on the right, and the bar grows taller. Nothing runs off the edge.
 
-**Button, primary.** At least 3.25rem tall, which is 52px at the default text size, `accent` fill, `on-accent` label in `body` weight 500, 6px radius. The height is set in rem so the button grows with the person's text size. Hover and pressed: `accent-hover`. Disabled: `disabled` fill, `muted` label. Busy: the label changes to the "-ing" wording given per screen, on the `disabled` fill with a `muted` label, and the button is marked busy, never `disabled` (**Busy button**, below).
+**Button, primary.** At least 3.25rem tall, which is 52px at the default text size, `accent` fill, `on-accent` label in `body` weight 500, 6px radius. The height is set in rem so the button grows with the person's text size. Hover and pressed: `accent-hover`, and pressed it also shrinks (**Press**, below). Disabled: `disabled` fill, `muted` label. Busy: the label changes to the "-ing" wording given per screen, on the `disabled` fill with a `muted` label, and the button is marked busy, never `disabled` (**Busy button**, below).
 
-**Button, outlined.** 48px tall, transparent, 1px `border-strong` border, `accent` label in `body-sm` weight 500. In a list row it is 44px tall with 16px side padding and a `label` size label. Disabled: `muted` label. Busy: the busy label in `muted`, marked busy (**Busy button**, below).
+**Button, outlined.** 48px tall, transparent, 1px `border-strong` border, `accent` label in `body-sm` weight 500. Pressed: `sunken` fill (**Press**, below). In a list row it is 44px tall with 16px side padding and a `label` size label. Disabled: `muted` label. Busy: the busy label in `muted`, marked busy (**Busy button**, below).
 
-**Button, text.** No border or fill, `label` size, weight 500, at least 44px tall. Colour `accent`, or `muted` for low-priority actions such as "Settings" and "Back" in the top bar. A text button that sits in a line of text, such as "Change" beside the address, is underlined, so it does not rely on colour to be seen as a link. A text button that stands alone is not underlined. Busy: the busy label in `muted`, marked busy (**Busy button**, below).
+**Button, text.** No border or fill, `label` size, weight 500, at least 44px tall. Colour `accent`, or `muted` for low-priority actions such as "Settings" and "Back" in the top bar. A text button that sits in a line of text, such as "Change" beside the address, is underlined, so it does not rely on colour to be seen as a link. A text button that stands alone is not underlined. Pressed: `sunken` fill, with the 6px radius (**Press**, below). Busy: the busy label in `muted`, marked busy (**Busy button**, below).
+
+**Press** (look A, moments 2 and 3, built in USE-309). A tap shows at once, so even a quick one is seen. Nothing waits for it: the tap opens, saves or starts its action as it always has, and focus goes where it always went.
+* **A row that is a link,** an item row or home's import row, fills with `sunken` as soon as it is pressed. The fill fades out over 100ms `ease-leave` after release. Nothing on the row moves.
+* **Every button, and every link drawn as one,** takes its pressed fill and shrinks to 98% over 100ms `ease-arrive`, and comes back on release. A primary button, the Save button among them, turns `accent-hover`. A danger button takes its hover colour. An outlined, outlined danger, text or icon button, such as a sheet's close button, gets the `sunken` fill. A text button's fill has the 6px radius and is the size of the button, so it sits close to its label and icon. USE-320 gives it 8px of room on each side, without moving the label.
+* **"Continue with Google"** keeps Google's own pressed overlay ([Continue with Google (USE-119)](#continue-with-google-use-119)) and only shrinks.
+* **With reduced motion,** a press changes colour only. Nothing shrinks.
+* **A disabled or busy button** shows no press, as before.
+* **Contrast** on every pressed fill is in A2's table: `on-accent` on `accent-hover` is 9.45 to 1 light and 10.06 dark, and every text colour on `sunken` is at least 5.08.
 
 **Save button.** The floating primary action on home. 56px tall, 20px side padding, plus icon and "Save", fixed 16px from the bottom and right edges, above the safe area. These sizes are set in rem, so they grow with the text size: at 200% text the button is 112px tall and 32px from the edges.
 
@@ -1070,7 +1079,7 @@ When the wordmark and the action do not fit on one line, as on a 320px screen at
 
 **Item row.** Flat row, 16px side padding, 14px top and bottom padding, at least 64px tall, 1px `border` hairline between rows. Title on the first line in `title`, at most two lines, then an ellipsis. Metadata line below in `meta`: kind icon, then text parts separated by " · ". When the metadata line wraps, no line starts or ends with the " · " separator. A 56px thumbnail with 6px radius sits on the right, 12px from the text, when the item has one or is waiting for one. In search results a row can carry one more line under the metadata, the reason it matched, in `meta` and `muted`. See [Search](#search-use-20).
 
-Every row is a link to its item. The link is the title, and its hit area is stretched over the whole row, so the row itself is the target. The title is not underlined. Hover with a mouse and pressed: the row fills with `sunken`. Keyboard focus: the 2px `accent` outline drawn just inside the row's edges. There is no chevron. A screen reader hears the kind and the title as the link's name, then the metadata and the status. The row of an image that is still uploading is not a link. Text in a row cannot be selected by dragging: the row is one link, so a drag on it drags the link, and on a phone it scrolls. Nothing is added to change that either way. To copy a title, a note or an address, open the item: everything there can be selected, and "Copy link" copies the address. Search result rows behave the same. (Designer's decision, USE-32.)
+Every row is a link to its item. The link is the title, and its hit area is stretched over the whole row, so the row itself is the target. The title is not underlined. Hover with a mouse and pressed: the row fills with `sunken`. Pressed, the fill shows at once and fades out over 100ms after release (**Press**, above). Keyboard focus: the 2px `accent` outline drawn just inside the row's edges. There is no chevron. A screen reader hears the kind and the title as the link's name, then the metadata and the status. The row of an image that is still uploading is not a link. Text in a row cannot be selected by dragging: the row is one link, so a drag on it drags the link, and on a phone it scrolls. Nothing is added to change that either way. To copy a title, a note or an address, open the item: everything there can be selected, and "Copy link" copies the address. Search result rows behave the same. (Designer's decision, USE-32.)
 
 | Kind | Title | Metadata when ready | Right side |
 |---|---|---|---|
@@ -1112,7 +1121,7 @@ A pending or failed item with no title shows its raw link or note as the title. 
 
 **Security check slot.** Specified under [Security check (USE-103)](#security-check-use-103).
 
-**Button, outlined danger.** The outlined button with its label and its 20px icon in `danger` instead of `accent`; border `border-strong`, transparent fill, 48px tall, `body-sm` weight 500, 6px radius. Hover and pressed: `sunken` fill. Focus: the usual 2px `accent` outline. Label contrast 6.9 to 1 light, 9.1 dark. It opens the confirmation of an action that cannot be undone, and is used twice: "Delete item" at the end of the item page (USE-45) and "Delete account" at the end of Settings (USE-105).
+**Button, outlined danger.** The outlined button with its label and its 20px icon in `danger` instead of `accent`; border `border-strong`, transparent fill, 48px tall, `body-sm` weight 500, 6px radius. Hover and pressed: `sunken` fill, and pressed it also shrinks (**Press**). Focus: the usual 2px `accent` outline. Label contrast 6.9 to 1 light, 9.1 dark. It opens the confirmation of an action that cannot be undone, and is used twice: "Delete item" at the end of the item page (USE-45) and "Delete account" at the end of Settings (USE-105).
 
 **Busy button.** One rule for every button that shows a busy label, such as "Saving…", "Signing in…" or "Loading…" (USE-239):
 
@@ -1323,7 +1332,7 @@ It is a link, not a form button: `/sign-in/google`, with the page's `next` value
 - **The G:** 20 by 20px, Google's standard-colour G, vertically centred. It keeps its size at every text size. Never monochrome, recoloured, redrawn or stretched, and never the older flat G.
 - **Label:** Google Sans, weight 500, 0.875rem on a 1.25rem line (14/20px at the default text size), as Google's page says. Self-host it through `next/font/google` with weight 500 and the `latin` subset, loaded only on the sign-in page. It is downloaded at build time and served by the app, as Newsreader is. Fallback: the app's Geist stack.
 - **Focus:** the app's 2px `accent` outline with a 2px offset.
-- **Pressed:** the button doesn't change its words or disable itself. The label is Google's fixed text, and the browser shows that the next page is loading. Pressing twice starts the flow twice, which does no harm.
+- **Pressed:** Google's overlay, as on hover, and the button shrinks to 98% as every button does (**Press** under [Components](#components), USE-309). It doesn't change its words or disable itself. The label is Google's fixed text, and the browser shows that the next page is loading. Pressing twice starts the flow twice, which does no harm.
 - **Contrast:** label 16.5 to 1 light and 14.5 to 1 dark. The border is 4.2 to 1 on `background` light and 5.6 to 1 on `background` dark. Its text says what it is, so it never relies on colour.
 
 **The G file.** The G comes from Google's asset bundle, "Android + Web", "Show text=No, Shape=Square", in the Light and Dark themes. Use the PNG @2x or @4x, cut to the 20 by 20px square the G occupies in that button (x 10 to 30, y 10 to 30 at 1x). There is one file for each theme, because the G's square keeps that theme's fill. Don't use the bundle's SVG as it is: it draws the G's gradient with an inline `style` inside a `foreignObject`. The app's `style-src 'self'` blocks that, so the G would show without its colours. Use the SVG only if the developer shows it rendering identically under the production headers. Serve the files from the app, as `img-src 'self'` needs. They must load for a signed-out visitor, so add them to the proxy's list of public files. `alt=""`: the label names the link.
@@ -2106,7 +2115,7 @@ Hairlines start and end where they do on home, so the two pages line up.
 
 **Token box.** Shows the token once, in the reveal step. `sunken` fill, 1px `border` border, 6px radius, 16px padding. Text in Geist Mono at `body` size (16px), weight 400, line height 1.5, colour `foreground`, no letter spacing. The token is 47 characters and wraps onto two or three lines, breaking anywhere (`overflow-wrap: anywhere; word-break: break-all`). It is never cut, shortened, hidden behind dots or scrolled sideways. A tap or click selects the whole token (`user-select: all`). It is a text element, not a form field, so no browser or password manager offers to save it, and spell checking and translation are off (`translate="no"`). Contrast: `foreground` on `sunken` is 14.5 to 1 in light and 11.9 to 1 in dark.
 
-**Button, danger.** The primary button with a `danger` fill and a `background` label, for the confirming step of an action that cannot be undone. 52px tall, `body` weight 500, 6px radius. Hover and pressed: the fill is 88% `danger` mixed with 12% `foreground`. Busy and focus as the primary button. Label contrast is 6.8 to 1 in light and 9.1 to 1 in dark. Used once on this screen, for "Revoke token". It never appears on the page itself, only inside a confirmation.
+**Button, danger.** The primary button with a `danger` fill and a `background` label, for the confirming step of an action that cannot be undone. 52px tall, `body` weight 500, 6px radius. Hover and pressed: the fill is 88% `danger` mixed with 12% `foreground`, and pressed it also shrinks (**Press** under [Components](#components)). Busy and focus as the primary button. Label contrast is 6.8 to 1 in light and 9.1 to 1 in dark. Used once on this screen, for "Revoke token". It never appears on the page itself, only inside a confirmation.
 
 No other new components. The sheets are the Sheet; the label field is the Text field; "Create a token", "Revoke", "Done", "Cancel" and "Sign out" are outlined buttons; "Create token", "Copy token" and "Back to the token" are primary buttons.
 
@@ -7976,6 +7985,7 @@ Built to the sections above, with the words word for word. Where the build settl
 - A control that sends to an AI provider something the owner kept from it says so in words above it, before it is pressed. Every refusal starts "Not started.", so the owner knows nothing was sent.
 - A third-party check that most people never see takes no space and says nothing until it is needed. When it shows, it sits just before the one button it gates, is named in our words ("Security check"), and never disables that button (USE-103).
 - Look A's rules ([A7. Accessibility](#a7-accessibility)), each applying once its build issue is built:
+  - A press shows in colour, at least 4.5 to 1 for the text on its fill in both themes. With reduced motion it is colour only: nothing shrinks (USE-309).
   - Pictures, site tiles and the switch keep their size in px at every text size (USE-323, USE-311). Everything with words grows.
   - Movement never moves focus or waits: the add sheet's focus moves at the start of its opening and its closing, and the leaving sheet takes no taps and no focus. With "reduce motion" on, the sheet and its scrim fade over 100ms with no slide, and the switch changes at once (USE-311).
   - The top bar's action moves to a line of its own, still on the right, when it doesn't fit beside the logo mark and the wordmark (USE-315), as it does beside the wordmark today.
