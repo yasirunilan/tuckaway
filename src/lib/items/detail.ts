@@ -9,7 +9,7 @@ import { imageUrlOf } from "./image-url";
 import { BACKEND_TIMEOUT_MS, ItemsBackendError } from "./list";
 import { toReadFailure, type ReadFailure } from "./read-failure";
 import { isUnreadable, openFields, type ReadKey, type Unreadable } from "./sealed-read";
-import type { ItemKind } from "./summary";
+import { pageTitle, type ItemKind } from "./summary";
 import { finalAddress } from "./url";
 
 // One saved item, read for its owner. `loadItem` decides whether the item
@@ -396,7 +396,7 @@ export function toItemDetail(row: ReadableItem, userId: string | null = null): I
     readFailure: toReadFailure(row.read_failure),
     createdAt: toCursorTime(row.created_at) ?? "",
     skipAi: row.skip_ai,
-    title: filled(owner?.owner_title) ?? filled(content?.title),
+    title: pageTitle(owner?.owner_title, owner?.title, row.skip_ai),
     titleChanged: owner?.owner_title != null,
     tagsChanged: owner?.owner_tags_added != null || owner?.owner_tags_removed != null,
     url: row.kind === "link" ? filled(row.source_url) : null,

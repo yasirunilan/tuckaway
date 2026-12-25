@@ -4,6 +4,8 @@ import {
   clearDeletedNotice,
   deletedFor,
   deletedNoticeFor,
+  dropHandOff,
+  handOffFor,
   isItemPath,
   itemPath,
   noteDeleted,
@@ -33,7 +35,7 @@ const BOB = "22222222-2222-4222-8222-222222222222";
 const ID = "3f2b8c1e-5d4a-4b6f-9a7e-0c1d2e3f4a5b";
 const ID2 = "00000000-0000-4000-8000-000000000002";
 
-const ready: SeenRow = { status: "ready", title: "Now it has a title", titleFrom: "title", site: "example.com", notAnalyzed: false, unreadable: false };
+const ready: SeenRow = { status: "ready", title: "Now it has a title", titleFrom: "title", site: "example.com", notAnalyzed: false, unreadable: false, heading: "Now it has a title" };
 const row = (id: string, change: Partial<ListItem> = {}) =>
   ({ id, kind: "link", status: "pending", title: "example.com/x", site: null, notAnalyzed: false, createdAt: "2026-12-05T11:00:00.000000Z", unreadable: false, ...change }) as ListItem;
 
@@ -188,6 +190,81 @@ describe("the row that was opened", () => {
     noteOpened(ID2);
     noteLeftBy("/settings");
     expect(listeners.length).toBeLessThanOrEqual(1);
+  });
+});
+
+// USE-313: the words a row hands its item page for the first frame.
+describe("what a row hands the item page at a tap", () => {
+  const tapped = { kind: "link", heading: "Now it has a title", unreadable: false } as const;
+
+  it("is for that item only", () => {
+    noteOpened(ID, tapped);
+    expect(handOffFor(ID)).toEqual({ id: ID, kind: "link", heading: "Now it has a title", unreadable: false });
+    expect(handOffFor(ID2)).toBeNull();
+  });
+
+  it("is nothing for a row whose heading is too long, a row that hands nothing, or an id that is not a UUID", () => {
+    noteOpened(ID, { ...tapped, heading: null });
+    expect(handOffFor(ID)).toBeNull();
+    noteOpened(ID);
+    expect(handOffFor(ID)).toBeNull();
+    noteOpened("../x", tapped);
+    expect(handOffFor("../x")).toBeNull();
+  });
+
+  it("goes with the next tap, which hands its own or nothing", () => {
+    noteOpened(ID, tapped);
+    noteOpened(ID2, { ...tapped, heading: "Another" });
+    expect(handOffFor(ID)).toBeNull();
+    expect(handOffFor(ID2)?.heading).toBe("Another");
+    // As from the share page's row, which hands nothing.
+    noteOpened(ID2);
+    expect(handOffFor(ID2)).toBeNull();
+    noteOpened(ID, tapped);
+    noteOpened("../x", tapped);
+    expect(handOffFor(ID)).toBeNull();
+  });
+
+  it("is dropped by a step through history, Back and Forward alike", () => {
+    const history = withEntryKeys();
+    noteOpened(ID, tapped);
+    history.push(`/items/${ID}`);
+    history.step(-1);
+    expect(handOffFor(ID)).toBeNull();
+    // Forward to the item finds nothing either: the tap was for the first visit.
+    noteOpened(ID, tapped);
+    history.step(1);
+    expect(handOffFor(ID)).toBeNull();
+  });
+
+  it("is used up once that item's page is drawn, and not by another's", () => {
+    noteOpened(ID, tapped);
+    dropHandOff(ID2);
+    expect(handOffFor(ID)).not.toBeNull();
+    dropHandOff(ID);
+    expect(handOffFor(ID)).toBeNull();
+  });
+
+  it("keeps the fixed state's kind and words for a row that can't be read", () => {
+    noteOpened(ID, { kind: "note", heading: "This item can't be shown", unreadable: true });
+    expect(handOffFor(ID)).toEqual({ id: ID, kind: "note", heading: "This item can't be shown", unreadable: true });
+  });
+
+  it("is forgotten with everything else", () => {
+    noteOpened(ID, tapped);
+    resetOpened();
+    expect(handOffFor(ID)).toBeNull();
+  });
+
+  it("is never given out on the server, nor kept from a tap there", () => {
+    noteOpened(ID, tapped);
+    vi.stubGlobal("window", undefined);
+    expect(handOffFor(ID)).toBeNull();
+    noteOpened(ID2, tapped);
+    vi.stubGlobal("window", { location, addEventListener: (_type: string, listener: () => void) => listeners.push(listener) });
+    // The tap on the server kept nothing, and took the earlier one away as every tap does.
+    expect(handOffFor(ID2)).toBeNull();
+    expect(handOffFor(ID)).toBeNull();
   });
 });
 
@@ -385,7 +462,24 @@ describe("what the item page saw", () => {
 
   it("holds no picture link, note or address", () => {
     noteSeen(ALICE, ID, ready);
-    expect(Object.keys(seenFor(ALICE).get(ID) ?? {}).sort()).toEqual(["notAnalyzed", "site", "status", "title", "titleFrom", "unreadable"]);
+    expect(Object.keys(seenFor(ALICE).get(ID) ?? {}).sort()).toEqual(["heading", "notAnalyzed", "site", "status", "title", "titleFrom", "unreadable"]);
+  });
+
+  it("lays the page's heading over home's rows and search's results (USE-313)", () => {
+    noteSeen(ALICE, ID, { ...ready, heading: "The page's own heading" });
+    expect(withSeen([row(ID, { heading: "Before" })], seenFor(ALICE))[0].heading).toBe("The page's own heading");
+    expect(withSeen([{ ...row(ID, { heading: "Before" }), titleFrom: "note" as const }], seenFor(ALICE))[0].heading).toBe("The page's own heading");
+    noteSeen(ALICE, ID, { ...ready, heading: null });
+    expect(withSeen([row(ID, { heading: "Before" })], seenFor(ALICE))[0].heading).toBeNull();
+  });
+
+  it("tells watchers when only the heading changed", () => {
+    const heard = vi.fn();
+    const stop = watchSeen(heard);
+    noteSeen(ALICE, ID, ready);
+    noteSeen(ALICE, ID, { ...ready, heading: "Another heading" });
+    expect(heard).toHaveBeenCalledTimes(2);
+    stop();
   });
 
   it("carries where the title came from onto a search row, and leaves a home row without it (USE-50)", () => {

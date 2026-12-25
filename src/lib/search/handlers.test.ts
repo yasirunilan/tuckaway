@@ -327,9 +327,9 @@ describe("POST /api/search: the reply", () => {
     expect(body.owner).toBe(USER);
     expect(body.more).toBe(false);
     expect(body.items).toEqual([
-      { id: link.id, kind: "link", status: "ready", title: "www.example.com/blog/pricing-guide", site: "example.com", notAnalyzed: false, createdAt: link.created_at, thumbUrl: null, unreadable: false, titleFrom: "link", match: { in: ["link"], meaning: false } },
-      { id: image.id, kind: "image", status: "ready", title: "Boarding pass", site: null, notAnalyzed: false, createdAt: image.created_at, thumbUrl: `/api/items/${image.id}/image?size=small`, unreadable: false, titleFrom: "title", match: { in: ["text"], meaning: true } },
-      { id: note.id, kind: "note", status: "ready", title: "sell the automobile", site: null, notAnalyzed: true, createdAt: note.created_at, thumbUrl: null, unreadable: false, titleFrom: "note", match: { in: [], meaning: true } },
+      { id: link.id, kind: "link", status: "ready", title: "www.example.com/blog/pricing-guide", site: "example.com", notAnalyzed: false, createdAt: link.created_at, thumbUrl: null, unreadable: false, heading: "www.example.com", titleFrom: "link", match: { in: ["link"], meaning: false } },
+      { id: image.id, kind: "image", status: "ready", title: "Boarding pass", site: null, notAnalyzed: false, createdAt: image.created_at, thumbUrl: `/api/items/${image.id}/image?size=small`, unreadable: false, heading: "Boarding pass", titleFrom: "title", match: { in: ["text"], meaning: true } },
+      { id: note.id, kind: "note", status: "ready", title: "sell the automobile", site: null, notAnalyzed: true, createdAt: note.created_at, thumbUrl: null, unreadable: false, heading: "Note", titleFrom: "note", match: { in: [], meaning: true } },
     ]);
     // Not the note beyond the title, not the path of the file, not a score,
     // and storage was not asked: a picture is shown through its image route (USE-130).
