@@ -52,6 +52,10 @@ const LIST_ITEM = /^([ \t]*)([-*+]|\d{1,9}[.)])([ \t]+|$)/;
 // A fence after a quote's `>` or a list item's marker, on the same line.
 const CONTAINED_FENCE = /^[ \t]*(?:(?:>[ \t]?|(?:[-*+]|\d{1,9}[.)])[ \t]+))+(?:`{3,}|~{3,})/;
 const QUOTE = /^(?:[ \t]*>[ \t]?)+/;
+const HEADING = /^[ \t]*#{1,6}([ \t]|$)/;
+const THEMATIC_BREAK = /^[ \t]*([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
+const SETEXT_UNDERLINE = /^[ \t]*(?:=+|-+)[ \t]*$/;
+const TABLE_DELIMITER = /^[ \t]*\|?(?:[ \t]*:?-+:?[ \t]*\|)+(?:[ \t]*:?-+:?[ \t]*)?$/;
 
 /** How many columns a line's leading spaces and tabs take, a tab reaching the next multiple of four. */
 function columns(lead: string): number {
@@ -68,15 +72,19 @@ function columns(lead: string): number {
 function indentation() {
   const items: number[] = []; // each open list item's text column
   let paragraph = false; // an indented code block can't interrupt a paragraph
+  let table = false; // a table's rows, which no paragraph goes on from
   return {
     /** Reads one line of text, a fence's opening line or a quote's line; whether it is in an indented code block. */
     code(raw: string, kind: "text" | "fence" | "quote", quoteGoesOn = false): boolean {
       if (!raw.trim()) {
         paragraph = false;
+        table = false;
         return false;
       }
       const indent = columns(/^[ \t]*/.exec(raw)?.[0] ?? "");
-      const item = kind === "text" ? LIST_ITEM.exec(raw) : null;
+      // `* * *` and `- - -` are thematic breaks, not list items.
+      const rule = kind === "text" && THEMATIC_BREAK.test(raw);
+      const item = kind === "text" && !rule ? LIST_ITEM.exec(raw) : null;
       // A line that goes on with no paragraph is outside the list items it isn't indented into.
       if (!paragraph || kind !== "text" || item) while (items.length && indent < (items.at(-1) ?? 0)) items.pop();
       if (!paragraph && indent >= (items.at(-1) ?? 0) + 4) return true;
@@ -84,7 +92,11 @@ function indentation() {
         const gap = columns(item[3]);
         items.push(indent + item[2].length + (gap === 0 || gap > 4 ? 1 : gap));
       }
-      paragraph = kind === "quote" ? quoteGoesOn : kind === "text" && !/^[ \t]*#{1,6}([ \t]|$)/.test(raw);
+      // A heading, a thematic break, a setext heading's underline and a table's rows end a paragraph.
+      if (kind !== "text") table = false;
+      else if (paragraph && TABLE_DELIMITER.test(raw)) table = true;
+      const ends = HEADING.test(raw) || rule || (paragraph && SETEXT_UNDERLINE.test(raw)) || table;
+      paragraph = kind === "quote" ? quoteGoesOn : kind === "text" && !ends;
       return false;
     },
     fenceEnded() {
@@ -110,7 +122,8 @@ function scan(readme: string): { found: Command[]; refused: Refusal[] } {
   let quoted = indentation();
   let fence: string | null = null;
   let pending: Command | null = null;
-  readme.split("\n").forEach((raw, index) => {
+  const lines = readme.split("\n");
+  lines.forEach((raw, index) => {
     const line = index + 1;
     if (fence !== null) {
       const close = CLOSING_FENCE.exec(raw);
@@ -148,6 +161,8 @@ function scan(readme: string): { found: Command[]; refused: Refusal[] } {
         return;
       }
     }
+    // A backtick left open at the line's end, with the paragraph going on, starts a span the next line ends.
+    if (!CONTAINED_FENCE.test(raw) && raw.replace(/`[^`]+`/g, "").includes("`") && lines[index + 1]?.trim()) refused.push({ line, why: "an inline code span split over two lines" });
     for (const span of raw.matchAll(/`([^`]+)`/g)) found.push({ line, text: span[1], inline: true });
   });
   return { found, refused };
@@ -308,10 +323,29 @@ function problems(command: Pick<Command, "text">, names: Set<string> = README_NA
   // A bare `export NAME` passes on only a value the variable holds, and a read
   // with no unset on its own line already fails; `export NAME="$X"` is a use.
   const needs: Mark[] = [];
+  // A name given a secret variable's value on its own or with export, not just
+  // for one command, holds the secret too: it is a secret variable itself.
+  const copies: Mark[] = [];
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const part of parts) {
+      const { assignments, program, args } = shape(part);
+      const given = program === null ? assignments : program.text === "export" ? args : [];
+      for (const word of given) {
+        const name = ASSIGNMENT.test(word.text) ? word.text.slice(0, word.text.indexOf("=")) : null;
+        if (!name || copies.some((copy) => copy.at === word.at) || !namesUsed(word.text).some((used) => secret.has(used))) continue;
+        secret.add(name);
+        copies.push({ name, at: word.at });
+        grew = true;
+      }
+    }
+  }
   for (const part of parts) {
     const { assignments, program, args } = shape(part);
     for (const word of silentReads(part)) readsOf.push({ name: word.text, at: word.at });
     if (program?.text === "unset") for (const arg of args) unsetsOf.push({ name: arg.text, at: arg.at });
+    // printenv naming a secret variable prints it, so it is a use like any other.
+    if (program?.text === "printenv") for (const arg of args) if (secret.has(arg.text)) found.push(`printenv ${arg.text} prints a secret variable`);
     for (const word of part.words) {
       for (const name of namesUsed(word.text)) {
         if (!secret.has(name)) continue;
@@ -325,8 +359,12 @@ function problems(command: Pick<Command, "text">, names: Set<string> = README_NA
   for (const read of readsOf) {
     if (!unsetsOf.some((unset) => unset.name === read.name && unset.at > read.at)) found.push(`${read.name} is read with read -rs but not unset later on the line`);
   }
+  for (const copy of copies) {
+    if (!unsetsOf.some((unset) => unset.name === copy.name && unset.at > copy.at)) found.push(`${copy.name} is given a secret variable's value but not unset later on the line`);
+  }
   for (const need of needs) {
-    if (!readsOf.some((read) => read.name === need.name && read.at < need.at)) found.push(`$${need.name} has no read -rs ${need.name} before it on the line`);
+    const source = [...readsOf, ...copies].some((mark) => mark.name === need.name && mark.at < need.at);
+    if (!source) found.push(`$${need.name} has no read -rs ${need.name} before it on the line`);
     if (!unsetsOf.some((unset) => unset.name === need.name && unset.at > need.at)) found.push(`$${need.name} has no unset ${need.name} after it on the line`);
   }
   // A piped printf that holds a secret feeds only curl reading it as a header
@@ -548,6 +586,11 @@ describe("the check itself", () => {
     ["read -p before -s, its name in a header", "read -p 'Key: ' -s X; curl -s -H \"authorization: Bearer $X\" https://<project ref>.supabase.co/rest/v1/; unset X"],
     ["the drill's local key on a line of its own", "SUPABASE_SECRET_KEY=<the stack's service role key> pnpm backup:restore --from-dir <the folder>"],
     ["the drill's local route away from its step", DRILL_ROUTE],
+    ["a copy of the key exported, the copy not unset", 'read -rs K; export SUPABASE_SECRET_KEY="$K"; pnpm backup:restore --list; unset K'],
+    ["a copy of the key in the shell, not unset", 'read -rs K; X="$K"; unset K'],
+    ["a copy of a copy, not unset", 'read -rs K; A="$K"; B="$A"; unset K A'],
+    ["a copy of the key in a header", 'read -rs K; X="$K"; curl -s -H "x-key: $X" https://<project ref>.supabase.co/rest/v1/; unset K X'],
+    ["printenv into xargs after a bare export", 'read -rs K; export K; printenv K | xargs -I{} curl -s -H "authorization: Bearer {}" https://<project ref>.supabase.co/rest/v1/; unset K'],
   ];
 
   it.each(forms)("finds %s", (_name, text) => {
@@ -564,12 +607,14 @@ describe("the check itself", () => {
     ["openssl rand -hex 32 | tr -d '\\n' | vercel env add CRON_SECRET production --sensitive"],
     ["pbpaste | tr -d '[:space:]' | vercel env add SUPABASE_SECRET_KEY production --sensitive && printf '' | pbcopy"],
     ["read -rs S; printf 'secret=%s' \"$S\" | curl -s https://challenges.cloudflare.com/turnstile/v0/siteverify -d @- -d response=XXXX.DUMMY.TOKEN.XXXX; unset S"],
-    ["read -rs K; while read -r f p || [ -n \"$f\" ]; do printf '%s: ' \"$f\"; printf 'apikey: %s\\n' \"$K\" | curl -s -X POST \"https://<new project ref>.supabase.co/storage/v1/object/items/$p\" -H @- -H \"content-type: application/octet-stream\" --data-binary @\"$f\"; echo; done < uploads.txt; unset K"],
+    ["read -rs K; while read -r f p || [ -n \"$f\" ]; do printf '%s: ' \"$f\"; printf 'apikey: %s\\n' \"$K\" | curl -sS -X POST \"https://<new project ref>.supabase.co/storage/v1/object/items/$p\" -H @- -H \"content-type: application/octet-stream\" --data-binary @\"$f\"; echo; done < uploads.txt; unset K"],
     ["read -rs K; printf 'apikey: %s\\n' \"$K\" | curl -s -X POST \"https://<project ref>.supabase.co/storage/v1/object/sign/items/$IMAGE_PATH\" -H @- -H \"content-type: application/json\" -d '{\"expiresIn\": 60}'; unset K"],
     ['read -rs TOKEN; printf %s "$TOKEN" | pnpm hosted:auth <project ref>; unset TOKEN'],
     ["while read -r f p; do echo \"$f\"; done < uploads.txt"],
     ["read -rs 'K?Key: '; printf 'apikey: %s\\n' \"$K\" | curl -s -X POST \"https://<project ref>.supabase.co/storage/v1/object/sign/items/$IMAGE_PATH\" -H @-; unset K"],
     ["read -r -s S; printf 'secret=%s' \"$S\" | curl -s https://challenges.cloudflare.com/turnstile/v0/siteverify --data-binary @- -d response=XXXX.DUMMY.TOKEN.XXXX; unset S"],
+    ['read -rs K; export SUPABASE_SECRET_KEY="$K"; pnpm backup:restore --list; unset K SUPABASE_SECRET_KEY'],
+    ["read -rs K; X=\"$K\"; printf 'apikey: %s\\n' \"$X\" | curl -s -X POST \"https://<project ref>.supabase.co/storage/v1/object/sign/items/$IMAGE_PATH\" -H @-; unset K X"],
   ])("lets through %s", (text) => {
     expect(problems({ text })).toEqual([]);
   });
@@ -601,15 +646,20 @@ describe("the check itself", () => {
     ["a fence of four tildes", ["~~~~", "SUPABASE_SECRET_KEY=x pnpm a", "~~~~"], [1]],
     ["an indented block", ["Text.", "", "    SUPABASE_SECRET_KEY=x pnpm a"], [3]],
     ["an indented block after a heading", ["## Heading", "    SUPABASE_SECRET_KEY=x pnpm a"], [2]],
+    ["an indented block after a thematic break", ["Text.", "", "* * *", "    SUPABASE_SECRET_KEY=x pnpm a"], [4]],
+    ["an indented block after a setext heading", ["Heading", "=======", "    SUPABASE_SECRET_KEY=x pnpm a"], [3]],
+    ["an indented block after a setext heading of dashes", ["Heading", "---", "    SUPABASE_SECRET_KEY=x pnpm a"], [3]],
+    ["an indented block after a table's last row", ["| a | b |", "| --- | --- |", "| 1 | 2 |", "    SUPABASE_SECRET_KEY=x pnpm a"], [4]],
     ["an indented block in a list item", ["1. Step.", "", "       SUPABASE_SECRET_KEY=x pnpm a"], [3]],
     ["an indented block in a quote", [">", ">     SUPABASE_SECRET_KEY=x pnpm a"], [2]],
     ["a fence in a quote", ["> ```sh", "> SUPABASE_SECRET_KEY=x pnpm a", "> ```"], [1, 3]],
     ["a fence on a list item's line", ["- ```sh", "  SUPABASE_SECRET_KEY=x pnpm a", "  ```"], [1]],
+    ["an inline span split over two lines", ["Run `SUPABASE_SECRET_KEY=x", "pnpm a` now."], [1]],
   ])("refuses a code block it can't read: %s", (_name, lines, at) => {
     expect(scan(lines.join("\n")).refused.map((refusal) => refusal.line)).toEqual(at);
   });
 
-  it("refuses none of a list item's own indented lines, its fences, a quoted list or a paragraph's next line", () => {
+  it("refuses none of a list item's own indented lines, its fences, a table, a quoted list or a paragraph's next line", () => {
     const { found, refused } = scan(
       [
         "1. Step one.",
@@ -630,6 +680,12 @@ describe("the check itself", () => {
         "      pnpm c",
         "      ```",
         "",
+        "    | Setting | Value |",
+        "    | --- | --- |",
+        "    | `pnpm d` | 1 |",
+        "",
+        "    After the table.",
+        "",
         "> Quoted, with a list:",
         "> 1. One.",
         "",
@@ -638,6 +694,6 @@ describe("the check itself", () => {
       ].join("\n"),
     );
     expect(refused).toEqual([]);
-    expect(found.map((command) => command.text)).toEqual(["pnpm a", "pnpm b", "pnpm c"]);
+    expect(found.map((command) => command.text)).toEqual(["pnpm a", "pnpm b", "pnpm c", "pnpm d"]);
   });
 });

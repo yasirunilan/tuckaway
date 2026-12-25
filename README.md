@@ -1600,7 +1600,7 @@ If the tool can't run, the same steps work with B2's tool, age and psql. With th
    ```
 5. After the rows, upload each file object to the `items` bucket at the path its item's `file_path` names (`<account id>/<item id>.jpg`, `.png` or `.webp`). Write a file `uploads.txt` with one line per file object: its file's name, a space, and the path its item's `file_path` names. Then run the line below, paste the new project's secret key when the shell waits, and press Enter. Each upload prints its answer.
    ```sh
-   read -rs K; while read -r f p || [ -n "$f" ]; do printf '%s: ' "$f"; printf 'apikey: %s\n' "$K" | curl -s -X POST "https://<new project ref>.supabase.co/storage/v1/object/items/$p" -H @- -H "content-type: application/octet-stream" --data-binary @"$f"; echo; done < uploads.txt; unset K
+   read -rs K; while read -r f p || [ -n "$f" ]; do printf '%s: ' "$f"; printf 'apikey: %s\n' "$K" | curl -sS -X POST "https://<new project ref>.supabase.co/storage/v1/object/items/$p" -H @- -H "content-type: application/octet-stream" --data-binary @"$f"; echo; done < uploads.txt; unset K
    ```
 
 This checks neither the snapshot's proof nor the sign-in rows, and skips the main-key check. After step 3, in SQL Editor, `select count(*) from auth.users where role is distinct from 'authenticated' or aud is distinct from 'authenticated' or coalesce(encrypted_password, '') <> '';` must answer 0; if it doesn't, the snapshot isn't one your deployment made: delete the new project and start again from an older snapshot. Before relying on it, start the app with the main key and open a few items.
