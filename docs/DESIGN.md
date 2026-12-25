@@ -621,7 +621,7 @@ The screens are in Stitch ([A11](#a11-in-stitch)). Where a screen and this secti
 * Pending, failed and not-analyzed items keep their blocks and order, as today.
 
 **Item page, first frame** (USE-313, S3). What the item page draws at a tap on a row on home or in search, before the server answers. Boards: "A - Item page, first frame" (A11).
-* **Provisional.** It holds once dev207's check of the empty frame on a production build is posted on USE-313 and passes. If the check fails, USE-313 goes back to po111, and this part changes or comes out.
+* **The check passed.** dev207 checked the empty frame on a production build (comment dc039c9d on USE-313). One empty frame serves every row. Asking for it costs two requests, reads no item and counts nothing. A tap with the frame already in the tab showed the loading shape 2 to 5 ms after the tap. The router keeps the frame for 5 minutes.
 * **Parts.** The top bar with "Back", as today. Then the title, then the loading shape. Nothing else comes early: no metadata words, no "Edit title and tags", no status block, no picture box and no link block.
 * **The title** is the loaded page's title, in the same place, style and accessible name: the `h1` in `heading`, `foreground`, 24px below the top bar, with the hidden kind word before it ("Link: ", "Note: ", "Image: "). It wraps whole and long words break. It is never cut to two lines as on the row, and never `muted`, even for a waiting item.
 * **Its words** are those the loaded page's heading would show, worked out from the row this tab drew for the same account and item, as [Header](#header)'s "Title when the item has none" says:
@@ -633,6 +633,7 @@ The screens are in Stitch ([A11](#a11-in-stitch)). Where a screen and this secti
   * When the tab can't work out these words exactly as the page will, such as a host it can't read from the row, the first frame draws today's 70% title bar in the title's place. It never guesses.
 * **The loading shape under the title.** The metadata bar, `sunken`, 40% wide and 10px tall, centred in a box one `meta` line tall, 8px below the title, where the metadata line will be. 32px below it a bar 100% wide, and 10px below that one 60% wide, both 14px tall. Moment 9's band crosses the bars only, never the title, and the title never fades.
 * **Every other way in** (a reload, an address typed or opened from elsewhere, the share page's row, the browser's Forward) draws today's loading state, with the title bar.
+* **A tap the empty frame hasn't reached yet** opens as today, with no first frame. That is a tap before the frame has arrived, such as the first of a visit, or one after the router has let the frame go.
 * **TalkBack and focus** are as today. The tab's title stays "Saved item · Tuckaway" and is read once, the hidden "Loading this item…" stays, and focus doesn't move to the title. `aria-busy` is on the bars only, never on the title.
 * **When the server answers:**
   * the same title: the title isn't drawn again, doesn't move and isn't read again. The rest replaces the bars with moment 9's 100ms fade, or at once with reduced motion;
@@ -718,7 +719,7 @@ The screens are in Stitch ([A11](#a11-in-stitch)). Where a screen and this secti
 **Smoothness that isn't animation.**
 * **S1. Back keeps home's place and focus** (USE-154, USE-188). Moment 1 must keep it exactly. USE-310.
 * **S2. Fixed boxes.** Pictures and tiles keep their 64px box. The item page's picture box keeps its loading shape until the picture arrives, as today. USE-312 and USE-323.
-* **S3. A tapped item opens at once with its title.** A tap on a row, on home or in search, opens the item page at the tap with the title the page will give it, from the row this tab already drew. The rest of the page fills in when the server answers, as today, and the answer always wins. Nothing is read for a row before its tap: a scroll, a swipe or a long-press that starts on a row reads nothing. The item page's empty frame holds nothing of any item or account; it may load before a tap, at most once per visit. A5's "Item page, first frame" has the spec, provisional until dev207's check on USE-313 passes. USE-313 (rewritten by po111 on 25 December 2026, from arch207's plan 2df44f05 and its correction fa87df24).
+* **S3. A tapped item opens at once with its title.** A tap on a row, on home or in search, opens the item page at the tap with the title the page will give it, from the row this tab already drew. The rest of the page fills in when the server answers, as today, and the answer always wins. Nothing is read for a row before its tap: a scroll, a swipe or a long-press that starts on a row reads nothing. The item page's empty frame holds nothing of any item or account; it may load before a tap, at most once per visit. A5's "Item page, first frame" has the spec. dev207's check of the empty frame passed (dc039c9d). USE-313 (rewritten by po111 on 25 December 2026, from arch207's plan 2df44f05 and its correction fa87df24).
 * **S4. No white flash in dark.** The page declares `color-scheme: light dark` in its head, through Next's viewport `colorScheme`, so the browser's own canvas is dark before the styles load. The theme colour already matches. USE-310.
 * **S5. Android's grey tap box** is turned off (`-webkit-tap-highlight-color: transparent`), but only on rows and buttons that show moments 2 and 3. Every other control keeps it, so no control shows both and none shows neither. USE-309.
 
@@ -775,7 +776,7 @@ po111's order (comment e82418af on USE-296), with USE-325, which po111 added wit
 | 13 | USE-317 | Search's reason line | A5's search | Yes | – |
 | 14 | USE-325 | The share page's check in a tinted circle, on a line of one height | A5's share page; moment 14; `accent-tint` | No | – |
 | Later | USE-332 | The six other sheets move as the add sheet does | Moments 4 and 5; "Which sheets move" | No | USE-311 |
-| Alongside | USE-313 | A tapped item opens at once with its title | S3; A5's item page, first frame (provisional) | Yes, done (A11) | dev207's check of the empty frame on a production build, then arch207's plan |
+| Alongside | USE-313 | A tapped item opens at once with its title | S3; A5's item page, first frame | Yes, done (A11) | arch207's plan; dev207's check of the empty frame passed (dc039c9d) |
 | Later | USE-318 | A swiped row settles | Moment 13 | No | USE-214 |
 | Later | USE-324 | The Play listing's screenshots retaken in A | – | No | USE-215, and the parts that show in screenshots |
 
