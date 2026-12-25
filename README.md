@@ -205,7 +205,7 @@ Apply the migrations to the hosted database too (`pnpm exec supabase db push --r
 
 ```sql
 select count(*) from auth.users where coalesce(encrypted_password, '') <> '' or phone is not null; -- expect 0
-select tgname, tgrelid::regclass from pg_trigger where tgrelid in ('auth.users'::regclass, 'auth.refresh_tokens'::regclass, 'auth.sessions'::regclass, 'auth.mfa_factors'::regclass, 'auth.mfa_challenges'::regclass, 'auth.identities'::regclass, 'auth.flow_state'::regclass) and not tgisinternal order by 2, 1; -- expect 12 rows: count_sign_in_email, refuse_account_password, sign_up_claim, refresh_takes_account_first, google_identity_allowed, second_step_in_time, one_authenticator, removal_needs_code, removal_takes_account_first, review_account_no_factor, confirm_takes_account_first, flow_state_account_exists
+select tgname, tgrelid::regclass from pg_trigger where tgrelid in ('auth.users'::regclass, 'auth.refresh_tokens'::regclass, 'auth.sessions'::regclass, 'auth.mfa_factors'::regclass, 'auth.mfa_challenges'::regclass, 'auth.identities'::regclass, 'auth.flow_state'::regclass) and not tgisinternal order by tgname; -- expect 12 rows, sorted by name: confirm_takes_account_first, count_sign_in_email, flow_state_account_exists, google_identity_allowed, one_authenticator, refresh_takes_account_first, refuse_account_password, removal_needs_code, removal_takes_account_first, review_account_no_factor, second_step_in_time, sign_up_claim
 select rolconfig from pg_roles where rolname = 'authenticator'; -- expect it to contain pgrst.db_pre_request=guard.check_request
 select tablename, policyname from pg_policies where permissive = 'RESTRICTIVE' order by 1; -- expect 13 rows: the nine *_guard policies (account_keys_guard among them), items_files_guard, items_files_app_names, items_files_no_download_links and items_files_no_direct_reads
 select user_id, factor_type, status, created_at from auth.mfa_factors; -- expect nothing before you turn the authenticator app on, and later only yours
@@ -641,7 +641,7 @@ Do the steps in this order. Each one says what you should see. If you see someth
    Supabase CLI 3 works on your local stack unless a command says `--remote`. Without it, `db push` and `migration list` go to the local stack, and the hosted database is left as it was. With it, they go to the linked project, unless a `SUPABASE_PROJECT_ID` variable is set, in your shell or as a line in a `.env` file (such as `.env` or `.env.local`) in the checkout or in its `supabase` folder. That variable names the project instead of the link, and the CLI then never shows its project picker. So before these commands, check that `printenv SUPABASE_PROJECT_ID` prints nothing and that no such `.env` line is there. Never run `supabase config push`, through pnpm or otherwise. It would copy the local test settings to the hosted project (threat 90).
 
    **Never turn on versioning for the `items` bucket** (Storage, the bucket's settings). Storage would then keep every replaced and deleted file's bytes, so the worker's clean copy and every delete would leave the earlier file behind (threats 48 and 134). Storage can't turn it off again. The USE-140 migration refuses to run while it is on.
-3. **Check the migrations took.** Open SQL Editor in the dashboard and run the five checks under "On a hosted Supabase project" above. The first should give `0`; the second twelve rows, `count_sign_in_email`, `refuse_account_password`, `sign_up_claim`, `refresh_takes_account_first`, `google_identity_allowed`, `second_step_in_time`, `one_authenticator`, `removal_needs_code`, `removal_takes_account_first`, `review_account_no_factor`, `confirm_takes_account_first` and `flow_state_account_exists`; the third a list that contains `pgrst.db_pre_request=guard.check_request`; the fourth thirteen rows, the nine `*_guard` policies (`account_keys_guard` among them), `items_files_guard`, `items_files_app_names`, `items_files_no_download_links` and `items_files_no_direct_reads`; the fifth no rows yet.
+3. **Check the migrations took.** Open SQL Editor in the dashboard and run the five checks under "On a hosted Supabase project" above. The first should give `0`; the second twelve rows, sorted by name: `confirm_takes_account_first`, `count_sign_in_email`, `flow_state_account_exists`, `google_identity_allowed`, `one_authenticator`, `refresh_takes_account_first`, `refuse_account_password`, `removal_needs_code`, `removal_takes_account_first`, `review_account_no_factor`, `second_step_in_time` and `sign_up_claim`; the third a list that contains `pgrst.db_pre_request=guard.check_request`; the fourth thirteen rows, the nine `*_guard` policies (`account_keys_guard` among them), `items_files_guard`, `items_files_app_names`, `items_files_no_download_links` and `items_files_no_direct_reads`; the fifth no rows yet.
 4. **Set up your own mail provider.** Follow "Sign-in emails" below: verify your domain with the provider, then enter its SMTP settings under Authentication > Emails > SMTP Settings. Do this before step A5: on the free plan Supabase refuses every change to the email templates (`entitlement_required`) until custom SMTP is set.
 5. **Apply the sign-in settings.** Work through every row of the table under "On a hosted Supabase project" above, under Authentication in the dashboard, then run `pnpm hosted:auth <project ref>`, as described below the table, and check what it prints. Leave Site URL and Redirect URLs until step B5, when you know the address.
 6. **Leave the JWT expiry as it is** (Project Settings > JWT Keys, 3600 seconds), unless you have decided to lower it (threat 89). For the project's own deployment it stays at 3600, decided by the owner on 6 December 2026. A shorter expiry multiplies the session refreshes the app's server makes, which share one allowance at the sign-in service (threat 253). Each comes 90 seconds before the token runs out, so 600 seconds makes nearly seven times as many: one every 510 seconds of use, against one every 3,510.
@@ -2128,7 +2128,7 @@ Do these after the first deployment and after any change to the settings. Use on
 
 ## Upgrade notes
 
-Newest first.
+Newest first. Dates in these notes are UTC.
 
 **Catching up an older copy.** If your copy is several versions behind, apply the notes oldest first, from the bottom of this section up. A push from `main` lists every migration your project lacks at once, and deploying `main` brings the newest version, which needs all of them. So read each note before you push, and do what it asks before its push. Then push, then deploy `main` straight after, whatever order a note gives for its own version: a note's order is for a copy one version behind. Then run each note's checks.
 
@@ -2769,7 +2769,7 @@ From then on, move `TERMS_VERSION` whenever either page's "Last changed" date ch
 
 ### USE-166: one account can't use up everyone's free data transfer in a billing month
 
-**The owner applied `20261217110000_data_budget.sql` to the hosted project on 18 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. It goes after USE-133's `20261217100000_image_reads_through_the_app.sql`, and the new app needs it: **push it before you deploy this version.**
+**The owner applied `20261217110000_data_budget.sql` to the hosted project by 18 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. It goes after USE-133's `20261217100000_image_reads_through_the_app.sql`, and the new app needs it: **push it before you deploy this version.**
 
 **Why the app before it keeps working on the new database.** The migration adds columns to two `private` tables the app never reads, adds new functions, and changes four the app before it calls, each with the same name, arguments, answer and grant:
 
@@ -3040,7 +3040,7 @@ Pictures saved before this show "This item can't be shown" on their page, are le
 
 ### USE-137, part 2: links and notes are stored encrypted, whichever way they are saved
 
-**The owner applied `20261212090000_sealed_notes_and_links.sql` to the hosted project on 12 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. Apply it before you deploy this version. There is nothing to delete first, and no Vercel setting to change.
+**The owner applied `20261212090000_sealed_notes_and_links.sql` to the hosted project on 11 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. Apply it before you deploy this version. There is nothing to delete first, and no Vercel setting to change.
 
 1. **Apply it** from `main`, from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
    ```sh
@@ -3057,7 +3057,7 @@ From here on, fix forward: an older version of the app can't describe the items 
 
 ### USE-137, part 1: descriptions, final links and corrections are stored encrypted, and search uses fingerprints
 
-**The owner applied `20261211110000_search_fingerprints.sql` (USE-138) and `20261211120000_sealed_descriptions.sql` to the hosted project on 12 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. Apply both before you deploy this version. The first turns on `intarray`, which comes with Postgres and needs no setting. **From this version on, losing both copies of the main key loses saved content for good.**
+**The owner applied `20261211110000_search_fingerprints.sql` (USE-138) and `20261211120000_sealed_descriptions.sql` to the hosted project on 11 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. Apply both before you deploy this version. The first turns on `intarray`, which comes with Postgres and needs no setting. **From this version on, losing both copies of the main key loses saved content for good.**
 
 1. **Check both offline copies of the main key** with `pnpm content-key:check` ("The content key"). Each must print `match`.
 2. **Delete every saved item in the app, then save nothing until step 5.** In SQL Editor, this should show `0`:
