@@ -1388,7 +1388,7 @@ To stop an abusive account at once, open SQL Editor in the Supabase dashboard an
 select * from private.stop_account('someone@example.com');
 ```
 
-In one step it bans the account from signing in, ends every session it has, revokes its capture tokens and turns on its "Don't analyze new items", which also stops its items still waiting to be read, so no more AI is spent for it. It answers with how many sessions it ended and tokens it revoked. If it answers "deadlock detected" instead, nothing was changed. Run it again. If it fails with `That address is not plain.`, nothing changed: tell the team, without the address. Nothing is deleted. While it is stopped, the database refuses the account at every request and every capture, whatever session or capture token it comes with (USE-265), and nothing can turn "Don't analyze new items" off. Its browser is signed out at its next click. The sign-in page then shows "This account can't sign in. If you think this is a mistake, ask whoever runs this Tuckaway." If the browser comes back only after its sign-in has run out, the page shows it once a new code is entered. A new sign-in gets the same words. A ban lasts 100 years, the sign-in service's own form; it is not "infinity", which the sign-in service cannot read and which would break its account list.
+In one step it bans the account from signing in, ends every session it has, revokes its capture tokens and turns on its "Don't analyze new items", which also stops its items still waiting to be read, so no more AI is spent for it. It answers with how many sessions it ended and tokens it revoked. It completes on its first run. If it fails with `That address is not plain.`, nothing changed: tell the team, without the address. Nothing is deleted. While it is stopped, the database refuses the account at every request and every capture, whatever session or capture token it comes with (USE-265), and nothing can turn "Don't analyze new items" off. Its browser is signed out at its next click. The sign-in page then shows "This account can't sign in. If you think this is a mistake, ask whoever runs this Tuckaway." If the browser comes back only after its sign-in has run out, the page shows it once a new code is entered. A new sign-in gets the same words. A ban lasts 100 years, the sign-in service's own form; it is not "infinity", which the sign-in service cannot read and which would break its account list.
 
 A request about a stopped account, the "ask whoever runs this Tuckaway" of that message, goes through "Requests about an account" before you act on it.
 
@@ -2124,6 +2124,29 @@ Newest first.
 
 **Catching up an older copy.** If your copy is several versions behind, apply the notes oldest first, from the bottom of this section up. A push from `main` lists every migration your project lacks at once, and deploying `main` brings the newest version, which needs all of them. So read each note before you push, and do what it asks before its push. Then push, then deploy `main` straight after, whatever order a note gives for its own version: a note's order is for a copy one version behind. Then run each note's checks.
 
+### USE-262: stopping an account completes on its first run
+
+The migration is `20261223150000_stop_in_deletion_order.sql`. It replaces two functions: `private.stop_account`, which now takes its locks in an account deletion's order from the deletion's first step, and `private.refresh_takes_account_first`, the function of the sign-in service's trigger on `auth.refresh_tokens`. Each keeps its argument, answers, rights and grants, and the trigger itself is unchanged. It adds no table, column or policy, and changes no function the app calls, so both orders work, as USE-110's note says. **Merge first, then push from `main`.** Until the push, a stop works as before.
+
+1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
+2. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. If the backup's check sent its `signInVersion` emails within the last day, as "The sign-in service's version" describes, don't push: tell the team, which reads the new release first. Otherwise run the first line, then the second:
+   ```sh
+   git fetch origin && git switch main && git pull --ff-only && pnpm install
+   pnpm exec supabase db push --remote
+   ```
+   It asks for the database password and lists the migrations to apply: `20261223150000_stop_in_deletion_order.sql`, with the USE-301 note's `20261223130000_plain_address.sql` before it if that note below isn't done yet. Both can go in this one push. Then answer yes, and if that one was in the list, do step 3 of that note too.
+   - If it lists any other migration, answer no. If that one belongs to another change that has merged and whose note you haven't done yet, do that note first, then start this one again; otherwise tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
+   - If it stops with anything else, tell the team.
+3. **Check it took,** in the SQL Editor:
+   ```sql
+   select s.prosrc like '%USE-262%' as stop_in_order, r.prosrc like '%USE-262%' as trigger_in_order from pg_proc s, pg_proc r where s.oid = 'private.stop_account(text)'::regprocedure and r.oid = 'private.refresh_takes_account_first()'::regprocedure;
+   ```
+   gives `true` twice. Tell the team it is applied.
+
+- **What changes now.** Nothing anyone sees, except that a stop completes on its first run.
+- **Rolling the app back** in Vercel after the push: keep the migration. The older app calls nothing it changed.
+
 ### USE-301: deleting, stopping or restarting an account refuses an address that isn't plain
 
 The migration is `20261223130000_plain_address.sql`. It adds one function, `private.plain_address`, the one check of an address by the rule in "Requests about an account", and has `private.delete_account`, `private.stop_account` and `private.restart_account` call it before they look up any account. Each of the three keeps its argument, answer, caller's rights and grants: for an address that isn't plain, `delete_account` answers `not_plain`, and the other two fail with `That address is not plain.`, and nothing changes. It adds no table, column or policy, and changes no function the app calls, so both orders work, as USE-110's note says. **Merge first, then push from `main`.** Until the push, the three functions work as before, and the project has no `private.plain_address`, so use the second lookup in step 2 of "Requests about an account" and in step 1 of "If you lose your authenticator app".
@@ -2134,7 +2157,7 @@ The migration is `20261223130000_plain_address.sql`. It adds one function, `priv
    git fetch origin && git switch main && git pull --ff-only && pnpm install
    pnpm exec supabase db push --remote
    ```
-   It asks for the database password and lists the migrations to apply: `20261223130000_plain_address.sql`, with the USE-242 note's `20261223120000_flow_state_account_exists.sql` before it if that note below isn't done yet. Both can go in this one push. Then answer yes, and if that one was in the list, do steps 4 and 5 of that note too.
+   It asks for the database password and lists the migrations to apply: `20261223130000_plain_address.sql`, with the USE-242 note's `20261223120000_flow_state_account_exists.sql` before it if that note below isn't done yet. Both can go in this one push. Then answer yes, and if that one was in the list, do steps 4 and 5 of that note too. If the USE-262 note above isn't done yet, its `20261223150000_stop_in_deletion_order.sql` is listed after this one: answer no, and do that note from its step 2 instead. Its push takes this one too.
    - If it lists any other migration, answer no. If that one belongs to another change that has merged and whose note you haven't done yet, do that note first, then start this one again; otherwise tell the team.
    - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
    - If it stops with anything else, tell the team.

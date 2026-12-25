@@ -175,3 +175,57 @@ describe("20261223130000_plain_address.sql", () => {
     expect(defining).toEqual(["20261223130000_plain_address.sql"]);
   });
 });
+
+// USE-262 (decision 234): the stop takes the deletion's step 0 first and the
+// account's row `for update` after the setting, and removes the count rows it
+// made; the renewal's trigger takes the account's row at every write that
+// sets revoked. Each keeps the rest of its source, and its grants.
+describe("20261223150000_stop_in_deletion_order.sql", () => {
+  const inOrder = migration("20261223150000_stop_in_deletion_order.sql");
+
+  it("copies private.stop_account from 20261223130000_plain_address.sql, adding only the deletion's step 0, its removal of the rows it made, and the lock on the account's row", () => {
+    const changes = [
+      [" v_user uuid; v_made text[]; begin", " v_user uuid; begin"],
+      [
+        " v_user := v_users[1]; with made as ( insert into private.request_counts (user_id, kind, minute_start, minute_count, day, day_count)" +
+          " select v_user, k.kind, pg_catalog.now(), 0, (pg_catalog.now() at time zone 'utc')::date, 0" +
+          " from pg_catalog.unnest(array['capture', 'export', 'image', 'item', 'review', 'search']) as k(kind) order by k.kind" +
+          " on conflict (user_id, kind) do nothing returning kind ) select coalesce(pg_catalog.array_agg(m.kind), '{}') into v_made from made m;" +
+          " perform 1 from private.request_counts r where r.user_id = v_user order by r.kind for update; perform 1 from public.capture_tokens",
+        " v_user := v_users[1]; perform 1 from public.capture_tokens",
+      ],
+      [" do update set skip_ai_by_default = true; perform 1 from auth.users u where u.id = v_user for update; update auth.users", " do update set skip_ai_by_default = true; update auth.users"],
+      [
+        " get diagnostics sessions_ended = row_count; delete from private.request_counts r where r.user_id = v_user and r.kind = any (v_made); end;",
+        " get diagnostics sessions_ended = row_count; end;",
+      ],
+    ] as const;
+    let copy = code(definition(inOrder, "private.stop_account"));
+    for (const [made, was] of changes) {
+      expect(copy.split(made).length - 1, made).toBe(1);
+      copy = copy.replace(made, was);
+    }
+    expect(copy).toBe(code(definition(migration("20261223130000_plain_address.sql"), "private.stop_account")));
+  });
+
+  it("copies private.refresh_takes_account_first from 20261222140000_delete_account_forgets_last.sql, changing only its first condition", () => {
+    const made = " begin if not coalesce(new.revoked, false) then return new; end if;";
+    const was = " begin if coalesce(old.revoked, false) or not coalesce(new.revoked, false) then return new; end if;";
+    const copy = code(definition(inOrder, "private.refresh_takes_account_first"));
+    expect(copy.split(made).length - 1).toBe(1);
+    expect(copy.replace(made, was)).toBe(code(definition(migration("20261222140000_delete_account_forgets_last.sql"), "private.refresh_takes_account_first")));
+  });
+
+  it("keeps their grants as they were, and leaves the trigger to its source", () => {
+    const grants = inOrder.split("\n").filter((line) => /^(?:grant|revoke)\b/.test(line));
+    expect(grants).toEqual([
+      "revoke all on function private.stop_account(text) from public, anon, authenticated, service_role;",
+      "revoke all on function private.refresh_takes_account_first() from public, anon, authenticated, service_role;",
+      "grant execute on function private.refresh_takes_account_first() to supabase_auth_admin;",
+    ]);
+    const source = migration("20261222140000_delete_account_forgets_last.sql");
+    for (const line of grants.slice(1)) expect(source).toContain(line);
+    expect(migration("20261223130000_plain_address.sql")).toContain(grants[0]);
+    expect(inOrder).not.toMatch(/^\s*(create|drop) trigger\b/im);
+  });
+});

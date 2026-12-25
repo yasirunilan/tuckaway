@@ -1112,6 +1112,8 @@ describe("a deletion and the account's request counts (USE-168, threat 92)", () 
       "private.count_request_units",
       // USE-181: it makes the account's missing rows, then locks them all, as its step 0.
       "private.delete_account_now",
+      // USE-262: its first lock follows the deletion's step 0 (decision 171).
+      "private.stop_account",
       "public.count_file_read",
       // USE-110: its count first, after reads that lock nothing, then the store on the mark's row (below).
       "public.review_sign_in",
@@ -1803,6 +1805,67 @@ function stopBefore(): Control {
   };
 }
 
+/** stop_account as USE-195 left it, in the deletion's order from the tokens on, without its step 0, as a temporary function. */
+function stopBeforeCounts(): Control {
+  const body = migrationBody("20261222150000_deletion_rows_first.sql", "private.stop_account");
+  return {
+    sql: `create or replace function pg_temp.stop_account_before_counts(p_email text, out sessions_ended integer, out tokens_revoked integer) returns record language plpgsql set search_path = '' as $old$${body}$old$`,
+    fn: "pg_temp.stop_account_before_counts",
+  };
+}
+
+/** The deletion's step-0 rows as stop_account makes them (USE-262): COUNTS_MADE for v_user, returning the kinds it made, as its migration writes it. */
+const STOP_COUNTS_MADE = [
+  "  with made as (",
+  ...COUNTS_MADE.split("\n")
+    .filter((line) => !line.trim().startsWith("--"))
+    .map((line) => line.replace("p_user", "v_user").replace(/;$/, "")),
+  "    returning kind",
+  "  )",
+  "  select coalesce(pg_catalog.array_agg(m.kind), '{}') into v_made from made m;",
+].join("\n");
+/** Its lock on them, COUNTS_FIRST for v_user. */
+const STOP_COUNTS_FIRST = COUNTS_FIRST.replace("p_user", "v_user");
+/** Its lock on the account's row, as the deletion's delete takes it. */
+const STOP_ROW = "perform 1 from auth.users u where u.id = v_user for update;";
+/** Its removal of the rows it made, at its end. */
+const STOP_UNMADE = "delete from private.request_counts r where r.user_id = v_user and r.kind = any (v_made);";
+/** The write that turns its setting on, whose trigger takes the account's lock (3). */
+const STOP_SETTING = "insert into public.user_settings (user_id, skip_ai_by_default) values (v_user, true)";
+
+/** private.stop_account as it is now, changed by exact text, as a temporary function with the caller's rights it has. */
+async function stopChanged(name: string, change: (body: string) => string): Promise<Control> {
+  const [row] = await sql`select prosrc from pg_proc where oid = 'private.stop_account(text)'::regprocedure`;
+  const body = change(row.prosrc as string);
+  expect(body).not.toContain("$old$");
+  return {
+    sql: `create or replace function pg_temp.${name}(p_email text, out sessions_ended integer, out tokens_revoked integer) returns record language plpgsql set search_path = '' as $old$${body}$old$`,
+    fn: `pg_temp.${name}`,
+  };
+}
+
+/** `body` without `part`, which it holds exactly once. */
+function without(body: string, part: string): string {
+  expect(body.split(part), part).toHaveLength(2);
+  return body.replace(part, "");
+}
+
+/** The stop with its lock on the account's row but without the deletion's step 0: no rows made, none locked, none removed. */
+const stopWithoutCounts = () =>
+  stopChanged("stop_account_without_counts", (body) => {
+    const old = without(without(without(body, STOP_COUNTS_MADE), STOP_COUNTS_FIRST), STOP_UNMADE);
+    expect(old).not.toContain("private.request_counts");
+    return old;
+  });
+
+/** The stop with its lock on the account's row moved before the setting's write. */
+const stopRowBeforeSetting = () =>
+  stopChanged("stop_account_row_before_setting", (body) => {
+    const old = without(body, STOP_ROW);
+    expect(old.split(STOP_SETTING)).toHaveLength(2);
+    return old.replace(STOP_SETTING, `${STOP_ROW}\n  ${STOP_SETTING}`);
+  });
+
 /** private.delete_account_now as it is now with the rows of one step not made, taken out by exact text, as a temporary function. */
 async function withoutMade(made: string, name: string): Promise<Control> {
   const [row] = await sql`select prosrc from pg_proc where oid = 'private.delete_account_now(uuid)'::regprocedure`;
@@ -1941,7 +2004,7 @@ describe("a deletion makes the rows it locks, and stopping an account takes the 
       const stopping = await startStop(r.email, stop);
       await blockedBy(third, stopping.pid, h.pid, stopping.answer, { what: "the stop" });
       const deleting = await startDeletion(r.id);
-      // With the fix at its first token; against the stop that bans first, at auth.users (8).
+      // With the stop's order at the account's request counts; against the stop that bans first, at auth.users (8).
       await blockedBy(third, deleting.pid, stopping.pid, deleting.answer, { what: "the deletion" });
       expect(await h.finish()).toBe("released");
       return await Promise.all([stopping.answer, deleting.answer]);
@@ -1970,6 +2033,89 @@ describe("a deletion makes the rows it locks, and stopping an account takes the 
   }
 
   const STOPPED = /^sessions:[1-9]\d* tokens:[1-9]\d*$/;
+
+  /** A control's end between two calls: exactly one aborted, by the deadlock check that finds the cycle; the other finishes as it would alone. */
+  function oneOfTwoAborted(a: string, aFinished: RegExp, b: string, bFinished: RegExp) {
+    expect([a, b].filter((answer) => answer === "error:40P01")).toHaveLength(1);
+    if (a === "error:40P01") expect(b).toMatch(bFinished);
+    else expect(a).toMatch(aFinished);
+  }
+
+  /** Two of the account's request counts, other than zero, as its own calls leave them; the other four kinds stay missing. */
+  async function countTwo(id: string) {
+    await sql`insert into private.request_counts (user_id, kind, minute_start, minute_count, day, day_count)
+              values (${id}, 'capture', now() - interval '20 seconds', 3, (now() at time zone 'utc')::date, 5),
+                     (${id}, 'search', now() - interval '40 seconds', 2, (now() at time zone 'utc')::date, 7)`;
+  }
+
+  const countsOf = (id: string) => sql`select * from private.request_counts where user_id = ${id} order by kind`;
+
+  /**
+   * N1's steps: "Don't analyze" is off and H holds the account's lock (3), so
+   * the stop makes and locks its request counts, locks its tokens and
+   * settings row, and waits for H at the setting's trigger; a deletion then
+   * waits for the stop, and H lets go. Resolves with the stop's answer and
+   * the deletion's.
+   */
+  async function stopAtSetting(r: Racer, stop?: Control): Promise<[string, string]> {
+    const h = await holdLock((tx) => tx`select pg_advisory_xact_lock(private.skip_ai_lock_key(${r.id}::uuid))`);
+    try {
+      const stopping = await startStop(r.email, stop);
+      await blockedBy(third, stopping.pid, h.pid, stopping.answer, { what: "the stop" });
+      const deleting = await startDeletion(r.id);
+      // With the stop's order at its new request counts; without its step 0, at its tokens.
+      await blockedBy(third, deleting.pid, stopping.pid, deleting.answer, { what: "the deletion" });
+      expect(await h.finish()).toBe("released");
+      return await Promise.all([stopping.answer, deleting.answer]);
+    } finally {
+      await h.finish();
+    }
+  }
+
+  /**
+   * N2's steps, T1's with the stop in the deletion's place: the account's
+   * first counted capture with a token holds its new count row on `fourth`,
+   * then the stop waits for it, then the capture writes its token and
+   * commits. Resolves with the capture's answer and the stop's.
+   */
+  async function captureThroughStop(r: Counted, stop?: Control): Promise<[string, string]> {
+    const held = await holdBetween(fourth, tokenCapture, r);
+    try {
+      expect(held.first).toBe("wait:0");
+      const stopping = await startStop(r.email, stop);
+      await blockedBy(third, stopping.pid, held.pid, stopping.answer, { what: "the stop" });
+      return await Promise.all([held.finish(), stopping.answer]);
+    } finally {
+      await held.finish();
+    }
+  }
+
+  /**
+   * N5's steps: "Don't analyze" is off and H takes the account's lock (3)
+   * shared, as a save does, so the stop waits for H at the setting's
+   * trigger; H then saves its item, which names the account, and commits.
+   * Resolves with the save's answer and the stop's.
+   */
+  async function saveDuringStop(r: Racer, stop?: Control): Promise<[string, string]> {
+    const h = await holdSteps(
+      fourth,
+      async (tx) => {
+        await tx`select pg_advisory_xact_lock_shared(private.skip_ai_lock_key(${r.id}::uuid))`;
+        return "shared";
+      },
+      async (tx) => {
+        await tx`insert into public.items (user_id, kind, user_note_sealed, skip_ai) values (${r.id}, 'note', ${SEALED}, true)`;
+        return "saved";
+      },
+    );
+    try {
+      const stopping = await startStop(r.email, stop);
+      await blockedBy(third, stopping.pid, h.pid, stopping.answer, { what: "the stop" });
+      return await Promise.all([h.finish(), stopping.answer]);
+    } finally {
+      await h.finish();
+    }
+  }
 
   it("T1. an account's first counted capture with a token, held between its count and its token until the deletion waits for it: the deletion's insert meets the new row, and both finish", async () => {
     const r = await uncounted();
@@ -2001,7 +2147,7 @@ describe("a deletion makes the rows it locks, and stopping an account takes the 
     oneAborted(changed, deleted, /^changed$/);
   }, 60_000);
 
-  it("T3. a stop held at the account's sessions, then a deletion: the deletion waits at the account's first token, the stop finishes, and the deletion ends `deleted`", async () => {
+  it("T3. a stop held at the account's sessions, then a deletion: the deletion waits at the account's request counts, the stop finishes, and the deletion ends `deleted`", async () => {
     const r = await newRacer();
     const [stopped, deleted] = await stopFirst(r);
     expect(stopped).toMatch(STOPPED);
@@ -2015,7 +2161,7 @@ describe("a deletion makes the rows it locks, and stopping an account takes the 
     oneAborted(stopped, deleted, STOPPED);
   }, 60_000);
 
-  it("T4. a deletion held at the AI admission lock, then a stop: the stop waits at the account's first token, the deletion ends `deleted`, and the stop fails its foreign key", async () => {
+  it("T4. a deletion held at the AI admission lock, then a stop: the stop waits at the account's request counts, the deletion ends `deleted`, and the stop fails its foreign key", async () => {
     const r = await newRacer();
     const [stopped, deleted] = await deletionFirst(r);
     expect(stopped).toBe("error:23503");
@@ -2029,7 +2175,7 @@ describe("a deletion makes the rows it locks, and stopping an account takes the 
     oneAborted(stopped, deleted, STOPPED);
   }, 60_000);
 
-  it("T5. the same with no token and no settings row: the stop's insert meets the deletion's new settings row, the deletion ends `deleted`, and the stop fails its foreign key", async () => {
+  it("T5. the same with no token and no settings row: the stop's insert meets the deletion's new request counts, the deletion ends `deleted`, and the stop fails its foreign key", async () => {
     const r = await unset();
     await sql`delete from public.capture_tokens where user_id = ${r.id}`;
     const [stopped, deleted] = await deletionFirst(r);
@@ -2038,13 +2184,16 @@ describe("a deletion makes the rows it locks, and stopping an account takes the 
     expect(await leftOf(r.id)).toEqual({});
   }, 60_000);
 
-  // The stop's new order needs the deletion's settings row: without it, the
-  // stop's new row takes auth.users (8), and its trigger waits for (3).
+  // USE-195's stop needed the deletion's settings row: without it, the
+  // stop's new row takes auth.users (8), and its trigger waits for (3). Since
+  // USE-262 the stop waits for the deletion at the request counts, its first
+  // step, and never reaches that row, so this runs against a copy of the stop
+  // as USE-195 left it (stopBeforeCounts).
   it("T5 against the deletion that does not make the settings row: they deadlock, and Postgres aborts one side", async () => {
     const control = await withoutMade(SETTINGS_MADE, "delete_account_settings_not_made");
     const r = await unset();
     await sql`delete from public.capture_tokens where user_id = ${r.id}`;
-    const [stopped, deleted] = await deletionFirst(r, { deletion: control });
+    const [stopped, deleted] = await deletionFirst(r, { deletion: control, stop: stopBeforeCounts() });
     oneAborted(stopped, deleted, /^sessions:[1-9]\d* tokens:0$/);
   }, 60_000);
 
@@ -2189,6 +2338,188 @@ describe("a deletion makes the rows it locks, and stopping an account takes the 
     expect(body.match(/\bexception\b/gi)).toHaveLength(1);
     expect(body).toMatch(/exception\s+when\s+foreign_key_violation\s+then\s+return\s+'not_found';\s+end;/i);
     expect(body).not.toMatch(/when\s+others/i);
+  });
+
+  // USE-262 (decision 234): the stop takes the deletion's step 0 first, and
+  // the account's auth.users row `for update` after the setting and before
+  // the ban, as the deletion's delete takes it, so it meets every other call
+  // as a deletion does.
+
+  it("N1. a stop held at the setting's trigger, then a deletion of an account missing every count row: the deletion waits at the stop's new request counts, the stop finishes, and the deletion ends `deleted`", async () => {
+    const r = await uncounted();
+    const [stopped, deleted] = await stopAtSetting(r);
+    expect(stopped).toMatch(STOPPED);
+    expect(deleted).toBe("deleted");
+    expect(await leftOf(r.id)).toEqual({});
+  }, 60_000);
+
+  it("N1 against the stop without the deletion's step 0: the deletion makes its count rows and waits at the tokens, the stop waits for those rows at auth.users, they deadlock, and Postgres aborts one side", async () => {
+    const r = await uncounted();
+    const [stopped, deleted] = await stopAtSetting(r, await stopWithoutCounts());
+    oneAborted(stopped, deleted, STOPPED);
+  }, 60_000);
+
+  it("N2. an account's first counted capture with a token, held between its count and its token, then a stop: the stop waits at the capture's new count row, the capture finishes and is counted, and the stop then revokes its token", async () => {
+    const r = await uncounted();
+    const [touched, stopped] = await captureThroughStop(r);
+    expect(touched).toBe("touched:true");
+    expect(stopped).toMatch(STOPPED);
+    expect((await countsOf(r.id)).map((row) => [row.kind, row.day_count])).toEqual([["capture", 1]]);
+    expect(await sql`select 1 from public.capture_tokens where id = ${r.tokenId} and revoked_at is null`).toHaveLength(0);
+  }, 60_000);
+
+  it("N2 against the stop without the deletion's step 0: the stop waits for the capture's new row at auth.users, the capture waits for its token, they deadlock, and Postgres aborts one side", async () => {
+    const r = await uncounted();
+    const [touched, stopped] = await captureThroughStop(r, await stopWithoutCounts());
+    oneOfTwoAborted(touched, /^touched:true$/, stopped, STOPPED);
+  }, 60_000);
+
+  it("N3. a deletion held at the AI admission lock, for an account with two kinds counted and four missing: the stop waits at the account's request counts, the deletion ends `deleted`, and the stop fails its foreign key", async () => {
+    const r = await newRacer();
+    await countTwo(r.id);
+    const [stopped, deleted] = await deletionFirst(r);
+    expect(stopped).toBe("error:23503");
+    expect(deleted).toBe("deleted");
+    expect(await leftOf(r.id)).toEqual({});
+  }, 60_000);
+
+  it("N4. a stop leaves the account's request counts as they were: the two kinds counted keep their rows as they were, and the four it made are gone", async () => {
+    const r = await newRacer();
+    await countTwo(r.id);
+    const before = await countsOf(r.id);
+    expect(before.map((row) => row.kind)).toEqual(["capture", "search"]);
+    const [row] = await sql`select sessions_ended, tokens_revoked from private.stop_account(${r.email})`;
+    expect(`sessions:${row.sessions_ended} tokens:${row.tokens_revoked}`).toMatch(STOPPED);
+    expect(await countsOf(r.id)).toEqual(before);
+  }, 60_000);
+
+  it("N5. a save that holds the account's lock (3) shared while the stop waits for it at the setting's trigger: the save's item is written and committed, and the stop then finishes", async () => {
+    const r = await newRacer();
+    const [saved, stopped] = await saveDuringStop(r);
+    expect(saved).toBe("saved");
+    expect(stopped).toMatch(STOPPED);
+  }, 60_000);
+
+  it("N5 against the stop that takes auth.users before the setting: the save's item waits for the stop at auth.users, the stop waits for the save at (3), they deadlock, and Postgres aborts one side", async () => {
+    const r = await newRacer();
+    const [saved, stopped] = await saveDuringStop(r, await stopRowBeforeSetting());
+    oneOfTwoAborted(saved, /^saved$/, stopped, STOPPED);
+  }, 60_000);
+
+  it("R4. a stop and the account's first counted capture with a token at the same moment, 25 times: the stop always finishes, and never a deadlock", async () => {
+    const before = await settledDeadlocks();
+    const seen: Record<string, number> = {};
+    for (let round = 0; round < ROUNDS; round += 1) {
+      const r = await uncounted();
+      const [stopped, capture] = await Promise.all([
+        outcome(
+          sql.begin(async (tx) => {
+            await tx`set local lock_timeout = '20s'`;
+            const [row] = await tx`select sessions_ended, tokens_revoked from private.stop_account(${r.email})`;
+            return `sessions:${row.sessions_ended} tokens:${row.tokens_revoked}`;
+          }),
+        ),
+        outcome(
+          other.begin(async (tx) => {
+            await tx`set local lock_timeout = '20s'`;
+            const [row] = await tx`select user_id from public.verify_capture_token(${r.tokenHash}, ${NO_LIMIT}, ${NO_LIMIT})`;
+            return row.user_id === r.id ? "found" : row.user_id === null ? "none" : "another account";
+          }),
+        ),
+      ]);
+      expect(stopped).toMatch(STOPPED);
+      tally(seen, capture);
+    }
+    // The capture comes first and finds its token, or after the stop and finds no owner.
+    expect(Object.keys(seen).filter((key) => !/^(found|none)$/.test(key))).toEqual([]);
+    expect(await settledDeadlocks()).toBe(before);
+  }, 180_000);
+
+  it("L1. one account's stop, held at its sessions, locks no other account: the other's request count, token capture, first-ever setting change and renewal each finish at once, and none waits for the stop", async () => {
+    const a = await newRacer();
+    const b = await unset();
+    const bDevice = await signInWithCode(b.email);
+    const h = await holdLock((tx) => tx`select 1 from auth.sessions where user_id = ${a.id} for update`);
+    try {
+      const stopping = await startStop(a.email);
+      // The stop then holds everything it takes but the sessions.
+      await blockedBy(third, stopping.pid, h.pid, stopping.answer, { what: "the stop" });
+      const waited = new Set<number>();
+      let watching = true;
+      const watch = (async () => {
+        while (watching) {
+          const rows = await third`select pid from pg_stat_activity where ${stopping.pid}::int = any(pg_blocking_pids(pid))`;
+          for (const row of rows) waited.add(row.pid as number);
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+      })();
+      const quick = (step: Step) =>
+        outcome(
+          sql.begin(async (tx) => {
+            await tx`set local lock_timeout = '2s'`;
+            return step(tx);
+          }),
+        );
+      const answers = {
+        count: await quick(async (tx) => {
+          await tx`select set_config('request.jwt.claims', ${JSON.stringify(b.claims)}, true)`;
+          await tx`set local role authenticated`;
+          const [row] = await tx`select allowed from public.take_request('search', ${NO_LIMIT}, ${NO_LIMIT})`;
+          return `allowed:${row.allowed}`;
+        }),
+        capture: await quick(async (tx) => {
+          const [row] = await tx`select user_id from public.verify_capture_token(${b.tokenHash}, ${NO_LIMIT}, ${NO_LIMIT})`;
+          return row.user_id === b.id ? "found" : "not found";
+        }),
+        setting: await quick(firstSettingChange(b)),
+        renewal: await within(
+          2_000,
+          bDevice.auth.refreshSession().then(({ error }) => (error ? `error:${error.status ?? "none"}:${error.code ?? "none"}` : "renewed")),
+        ),
+      };
+      watching = false;
+      await watch;
+      expect(answers).toEqual({ count: "allowed:true", capture: "found", setting: "changed", renewal: "renewed" });
+      expect([...waited]).toEqual([]);
+      expect(await h.finish()).toBe("released");
+      expect(await stopping.answer).toMatch(STOPPED);
+    } finally {
+      await h.finish();
+    }
+  }, 60_000);
+
+  it("P5. stop_account makes and locks the account's request counts first, as the deletion's step 0 does, takes auth.users `for update` after the setting and before the ban, and at its end removes only the count rows it made", async () => {
+    const [row] = await sql`select prosrc as body, prosecdef as definer, proconfig::text[] as config from pg_proc where oid = 'private.stop_account(text)'::regprocedure`;
+    const flat = (text: string) => text.replace(/--[^\n]*/g, "").replace(/\s+/g, " ").trim();
+    const body = flat(row.body as string);
+    const steps = [
+      // USE-301's check and lookup.
+      "v_email := private.plain_address(p_email);",
+      "where pg_catalog.lower(u.email) = v_email;",
+      // The deletion's own statement and lock, for v_user.
+      flat(STOP_COUNTS_MADE),
+      STOP_COUNTS_FIRST,
+      // USE-195's order.
+      "perform 1 from public.capture_tokens t where t.user_id = v_user order by t.id for update;",
+      "perform 1 from public.user_settings s where s.user_id = v_user for update;",
+      "update public.capture_tokens t set revoked_at = pg_catalog.now() where t.user_id = v_user and t.revoked_at is null;",
+      `${STOP_SETTING} on conflict (user_id) do update set skip_ai_by_default = true;`,
+      STOP_ROW,
+      "update auth.users set banned_until = pg_catalog.now() + interval '100 years' where id = v_user;",
+      "delete from auth.sessions s where s.user_id = v_user;",
+      STOP_UNMADE,
+    ];
+    for (const step of steps) expect(body.split(step), step).toHaveLength(2);
+    const at = steps.map((step) => body.indexOf(step));
+    expect([...at].sort((x, y) => x - y)).toEqual(at);
+    // Its one lock on the account's row is `for update`.
+    expect(body.match(/\bfrom auth\.users u where u\.id = v_user for [a-z ]+;/g)).toEqual([STOP_ROW.replace("perform 1 ", "")]);
+    // Its kinds are the deletion's, so a new kind fails this until the stop makes its row too (P1).
+    const [fn] = await sql`select prosrc from pg_proc where oid = 'private.delete_account_now(uuid)'::regprocedure`;
+    const kinds = (text: string) => /unnest\(array\[([^\]]*)\]\)/.exec(text)?.[1];
+    expect(kinds(row.body as string)).toBeDefined();
+    expect(kinds(row.body as string)).toBe(kinds(fn.prosrc as string));
+    expect({ definer: row.definer, config: row.config }).toEqual({ definer: false, config: ['search_path=""'] });
   });
 });
 
