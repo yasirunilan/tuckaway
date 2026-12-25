@@ -13,6 +13,12 @@ import { describe, expect, it } from "vitest";
 // unsets X, all on one line: a pasted block can't then hand its next line to
 // `read`. This reads every code block, of every kind, and every inline code
 // span, refuses a code block it can't read, and fails on any other form.
+//
+// USE-306 (decision 235): a restore's database password reaches the restore
+// tool and psql only at their own hidden questions. So no database address a
+// command is given holds a password, but a local stack's own; the tool and
+// psql are given an address written out; and no line follows, in its block,
+// one that reads from the terminal, which a block pasted at once would answer.
 
 const README = readFileSync(path.join(process.cwd(), "README.md"), "utf8");
 
@@ -35,13 +41,16 @@ const CLEANUP_WINDOWS = "close every other terminal window, open one new window"
 const DRILL_SECRET = "a made-up `CRON_SECRET`, never the live one";
 // Prose that names a secret or a header without giving one to a command.
 const PROSE = ["Authorization: Bearer <token>", "Authorization: Bearer <CRON_SECRET>", 'CRON_SECRET="…"'];
-// USE-306 keeps the new project's database password out of the restore
-// tool's arguments. Until it is done, its step's read line (no unset on it)
-// and its command (--db "$TARGET_DB") stay as they are, word for word.
-const USE_306 = [
-  "read -rs BACKUP_B2_KEY_ID; read -rs BACKUP_B2_KEY; read -rs SUPABASE_SECRET_KEY; read -rs TARGET_DB",
-  "pnpm backup:restore --age-key <age key file> --main-key <main key file>  --db \"$TARGET_DB\" --db-ca <the new project's certificate file> --api https://<new project ref>.supabase.co",
+// Settings' values the README shows, each with its address's password in it,
+// which are pasted into a settings page or a file, never typed into a shell.
+const SETTING_VALUES = [
+  "postgresql://tuckaway_backup.<project ref>:<password>@<pooler host>:5432/postgres",
+  "postgresql://tuckaway_backup.<project ref>:<the password>@<pooler host>:5432/postgres",
+  "BACKUP_DATABASE_URL=postgresql://tuckaway_backup:<a made-up password>@127.0.0.1:<the stack's database port>/postgres",
 ];
+// The one password a database address a command is given may hold: a local stack's own, the same on every one.
+const LOCAL_HOSTS = new Set(["127.0.0.1", "localhost"]);
+const LOCAL_PASSWORD = "postgres";
 
 type Command = { line: number; text: string; inline: boolean };
 type Refusal = { line: number; why: string };
@@ -113,22 +122,28 @@ function indentation() {
  * ending in `\` joined to the next), and each inline code span outside the
  * blocks. Also the lines of any code block this can't read: a fence of four or
  * more backticks or tildes, a fence on a quote's or a list item's line, and an
- * indented code block. Lines are 1-based.
+ * indented code block. Lines are 1-based. Each fenced block it reads is also
+ * given as its logical lines, in order.
  */
-function scan(readme: string): { found: Command[]; refused: Refusal[] } {
+function scan(readme: string): { found: Command[]; refused: Refusal[]; blocks: Command[][] } {
   const found: Command[] = [];
   const refused: Refusal[] = [];
+  const blocks: Command[][] = [];
   const outer = indentation();
   let quoted = indentation();
   let fence: string | null = null;
   let pending: Command | null = null;
   const lines = readme.split("\n");
+  const add = (command: Command) => {
+    found.push(command);
+    blocks.at(-1)?.push(command);
+  };
   lines.forEach((raw, index) => {
     const line = index + 1;
     if (fence !== null) {
       const close = CLOSING_FENCE.exec(raw);
       if (close && close[1][0] === fence[0] && close[1].length >= fence.length) {
-        if (pending) found.push(pending);
+        if (pending) add(pending);
         pending = null;
         fence = null;
         outer.fenceEnded();
@@ -136,7 +151,7 @@ function scan(readme: string): { found: Command[]; refused: Refusal[] } {
         const text = raw.trim();
         pending = pending ? { ...pending, text: `${pending.text.slice(0, -1)} ${text}` } : { line, text, inline: false };
         if (!text.endsWith("\\")) {
-          found.push(pending);
+          add(pending);
           pending = null;
         }
       }
@@ -157,6 +172,7 @@ function scan(readme: string): { found: Command[]; refused: Refusal[] } {
       }
       if (open && opens) {
         if (open[2].length > 3) refused.push({ line, why: "a fence of four or more backticks or tildes" });
+        else blocks.push([]);
         fence = open[2];
         return;
       }
@@ -165,7 +181,7 @@ function scan(readme: string): { found: Command[]; refused: Refusal[] } {
     if (!CONTAINED_FENCE.test(raw) && raw.replace(/`[^`]+`/g, "").includes("`") && lines[index + 1]?.trim()) refused.push({ line, why: "an inline code span split over two lines" });
     for (const span of raw.matchAll(/`([^`]+)`/g)) found.push({ line, text: span[1], inline: true });
   });
-  return { found, refused };
+  return { found, refused, blocks };
 }
 
 const commands = (readme: string): Command[] => scan(readme).found;
@@ -437,19 +453,76 @@ function problems(command: Pick<Command, "text">, names: Set<string> = README_NA
     const uploads = words.filter((word, index) => word === "-T-" || ((word === "-T" || word === "--upload-file") && words[index + 1] === "-"));
     if (atStdin.length + uploads.length > 1) found.push(`${shape(part).program?.text ?? "a command"} reads its standard input more than once`);
   }
+
+  // Rule 8 (USE-306): a database address holds no password but a local
+  // stack's own, and the restore tool's --db and psql's address are written
+  // out, never a variable or a placeholder for one with a password in it.
+  for (const password of addressPasswords(text)) found.push(`a database address holds a password: ${password}`);
+  for (const part of parts) {
+    const { program, args } = shape(part);
+    const given =
+      program?.text === "pnpm" && args[0]?.text === "backup:restore"
+        ? args.flatMap((arg, index) => (arg.text === "--db" ? [{ flag: "--db", word: args[index + 1] }] : []))
+        : program?.text === "psql" && args.length > 0
+          ? [{ flag: "psql", word: args[0] }]
+          : [];
+    for (const { flag, word } of given) {
+      const address = word?.text.replace(/^(['"])(.*)\1$/, "$2") ?? "";
+      if (!/^postgres(?:ql)?:\/\/[^$`]*$/.test(address)) found.push(`${flag} is given ${word?.text ?? "nothing"}, not a database address written out`);
+    }
+  }
   return found;
+}
+
+// A Postgres address and its user part, up to the @, where a placeholder may hold spaces.
+const POSTGRES_ADDRESS = /postgres(?:ql)?:\/\/((?:<[^<>]*>|[^\s@/<>'"`?#])*)@((?:<[^<>]*>|[^\s/:?#'"`<>])*)/g;
+
+/** The passwords the database addresses in a command hold, but a local stack's own. */
+function addressPasswords(text: string): string[] {
+  return [...text.matchAll(POSTGRES_ADDRESS)].flatMap((match) => {
+    // The first colon outside a placeholder ends the user's name.
+    const colon = match[1].replace(/<[^<>]*>/g, (placeholder) => "x".repeat(placeholder.length)).indexOf(":");
+    const password = colon === -1 ? "" : match[1].slice(colon + 1);
+    if (password === "" || (LOCAL_HOSTS.has(match[2]) && password === LOCAL_PASSWORD)) return [];
+    return [password];
+  });
+}
+
+/** Whether a command reads from the terminal: a silent read, the restore tool's question or psql's. */
+const readsTerminal = (text: string) =>
+  shellParts(text).some((part) => {
+    const { program, args } = shape(part);
+    return silentReads(part).length > 0 || (program?.text === "pnpm" && args[0]?.text === "backup:restore") || program?.text === "psql";
+  });
+
+/** Each line of a block that follows one reading from the terminal: a block pasted at once hands that line to the question, and the answer pasted next to the shell. */
+function blockProblems(blocks: Command[][]): string[] {
+  return blocks.flatMap((block) =>
+    block.slice(1).flatMap((command, at) => (readsTerminal(block[at].text) ? [`README line ${command.line}: follows, in its block, line ${block[at].line}, which reads from the terminal`] : [])),
+  );
 }
 
 const ALL = commands(README);
 const README_NAMES = secretNames(ALL.map((command) => command.text));
 
-/** Why a command is left as it is, or null: prose, the restore tool's step, which USE-306 changes, or one of the restore drill's two lines. Each by its exact text. */
+/** Why a command is left as it is, or null: prose, a setting's value, or one of the restore drill's two lines. Each by its exact text. */
 function exemption(command: Command): string | null {
   if (command.inline && PROSE.includes(command.text)) return "prose";
-  if (!command.inline && USE_306.includes(command.text)) return "USE-306";
+  if (command.inline && SETTING_VALUES.includes(command.text)) return "setting's value";
   if (!command.inline && command.text === DRILL_KEY) return "local key";
   if (command.inline && command.text === DRILL_ROUTE) return "local route";
   return null;
+}
+
+/** Everything wrong with a README: the code blocks it can't read, each command's problems and each block's. */
+function readmeProblems(readme: string): string[] {
+  const { found, refused, blocks } = scan(readme);
+  const names = secretNames(found.map((command) => command.text));
+  return [
+    ...refused.map((refusal) => `README line ${refusal.line}: ${refusal.why}`),
+    ...found.filter((command) => exemption(command) === null).flatMap((command) => problems(command, names).map((problem) => `README line ${command.line}: ${problem}`)),
+    ...blockProblems(blocks),
+  ];
 }
 
 /** The piped forms: what each printf sends, and where the program after it sends it. */
@@ -481,9 +554,20 @@ describe("the README's steps that give a secret to a command", () => {
       "apikey: to storage/v1/object/sign/items",
       "authorization: Bearer to api/backup/run",
     ]);
-    expect([...README_NAMES].sort()).toEqual(["BACKUP_B2_KEY", "BACKUP_B2_KEY_ID", "C", "K", "S", "SUPABASE_SECRET_KEY", "TARGET_DB", "TOKEN"]);
+    expect([...README_NAMES].sort()).toEqual(["B", "C", "I", "K", "S", "TOKEN"]);
     // The worker check, found by its route: one line, and it sends only the first 16 characters.
     expect(ALL.filter((command) => workerCheck(command.text)).map((command) => /printf 'authorization: Bearer %\.16s\\n'/.test(command.text))).toEqual([true]);
+    // USE-306: the restore tool's two steps read their values with read -rs, its --list first, and restoring by
+    // hand gives psql the new project's address with no password and the certificate check.
+    const restores = ALL.filter((command) => command.text.includes("pnpm backup:restore") && command.text.startsWith("read -rs "));
+    expect(restores.map((command) => [command.inline, command.text.includes("--list"), command.text.includes("--db 'postgresql://postgres.<new project ref>@<pooler host>:5432/postgres'")])).toEqual([
+      [false, true, false],
+      [false, false, true],
+    ]);
+    const byHand = ALL.filter((command) => command.text.startsWith("psql ") && command.text.includes("--single-transaction"));
+    expect(byHand.map((command) => command.text.split(" --single-transaction")[0])).toEqual([
+      'psql "postgresql://postgres.<new project ref>@<pooler host>:5432/postgres?sslmode=verify-full&sslrootcert=<new project certificate file>"',
+    ]);
   });
 
   it("are all in code blocks this test can read", () => {
@@ -495,13 +579,21 @@ describe("the README's steps that give a secret to a command", () => {
     expect(wrong).toEqual([]);
   });
 
-  it("leave as they are only three lines of prose, the restore tool's two lines (USE-306) and the restore drill's two, each word for word", () => {
+  it("hold no line after one that reads from the terminal, in each block (USE-306)", () => {
+    const { blocks } = scan(README);
+    // Positive cases: the blocks this reads include the restore tool's two steps and a psql block.
+    expect(blocks.filter((block) => block.some((command) => readsTerminal(command.text))).length).toBeGreaterThanOrEqual(3);
+    expect(blockProblems(blocks)).toEqual([]);
+  });
+
+  it("leave as they are only three lines of prose, three settings' values and the restore drill's two lines, each word for word", () => {
     const exempt = ALL.filter((command) => exemption(command) !== null);
     expect(exempt.map((command) => [exemption(command), command.text])).toEqual([
       ["prose", PROSE[0]],
+      ["setting's value", SETTING_VALUES[0]],
       ["prose", PROSE[1]],
-      ["USE-306", USE_306[0]],
-      ["USE-306", USE_306[1]],
+      ["setting's value", SETTING_VALUES[1]],
+      ["setting's value", SETTING_VALUES[2]],
       ["local route", DRILL_ROUTE],
       ["local key", DRILL_KEY],
       ["prose", PROSE[2]],
@@ -695,5 +787,81 @@ describe("the check itself", () => {
     );
     expect(refused).toEqual([]);
     expect(found.map((command) => command.text)).toEqual(["pnpm a", "pnpm b", "pnpm c", "pnpm d"]);
+  });
+});
+
+describe("the check on a database address and on a block (USE-306)", () => {
+  const STEP_3 =
+    "read -rs I; read -rs B; read -rs K; BACKUP_B2_KEY_ID=\"$I\" BACKUP_B2_KEY=\"$B\" BACKUP_B2_BUCKET=<your-backup-bucket> SUPABASE_SECRET_KEY=\"$K\" pnpm backup:restore --age-key <age key file> --main-key <main key file>  --db 'postgresql://postgres.<new project ref>@<pooler host>:5432/postgres' --db-ca <new project certificate file> --api https://<new project ref>.supabase.co; unset I B K";
+  const LIST = 'read -rs I; read -rs B; BACKUP_B2_KEY_ID="$I" BACKUP_B2_KEY="$B" BACKUP_B2_BUCKET=<your-backup-bucket> pnpm backup:restore --list; unset I B';
+  const BY_HAND = 'psql "postgresql://postgres.<new project ref>@<pooler host>:5432/postgres?sslmode=verify-full&sslrootcert=<new project certificate file>" --single-transaction -v ON_ERROR_STOP=1 -f <account>.sql';
+
+  it.each([
+    ["the restore's --db from a variable", "pnpm backup:restore --age-key <age key file> --main-key <main key file> --db \"$TARGET_DB\" --api https://<new project ref>.supabase.co", /--db is given "\$TARGET_DB"/],
+    ["the restore's --db as a placeholder", "pnpm backup:restore --age-key <age key file> --main-key <main key file> --db <new project address> --api https://<new project ref>.supabase.co", /--db is given <new/],
+    ["the restore's --db with nothing after it", "pnpm backup:restore --age-key <age key file> --main-key <main key file> --db", /--db is given nothing/],
+    ["psql given a placeholder", "psql '<new project address>' --single-transaction -f <account>.sql", /psql is given '<new project address>'/],
+    ["psql given a variable", 'psql "$DB" -c "select 1"', /psql is given "\$DB"/],
+    ["psql given its address after -d", 'psql -d "postgresql://postgres.<new project ref>@<pooler host>:5432/postgres"', /psql is given -d/],
+    ["a password in the restore's address", STEP_3.replace("postgres.<new project ref>@", "postgres.<new project ref>:<database password>@"), /holds a password: <database password>/],
+    ["a password in psql's address", BY_HAND.replace("postgres.<new project ref>@", "postgres.<new project ref>:<database password>@"), /holds a password: <database password>/],
+    ["a percent-encoded password", "psql 'postgresql://postgres.ref:made%40up@db.example.com:5432/postgres'", /holds a password: made%40up/],
+    ["a made-up password for a local stack", "pnpm backup:restore --db postgresql://postgres:made-up@127.0.0.1:56722/postgres --api http://127.0.0.1:56721", /holds a password: made-up/],
+    ["the local password on another host", "pnpm backup:restore --db postgresql://postgres:postgres@db.example.com:5432/postgres --api https://<new project ref>.supabase.co", /holds a password: postgres$/],
+    ["a password in a span of prose", "postgresql://postgres.<new project ref>:<database password>@<pooler host>:5432/postgres", /holds a password: <database password>/],
+  ])("finds %s", (_name, text, why) => {
+    const found = problems({ text });
+    expect(found.some((problem) => why.test(problem))).toBe(true);
+  });
+
+  it.each([
+    [STEP_3],
+    [LIST],
+    [BY_HAND],
+    ["--db postgresql://postgres:postgres@127.0.0.1:58322/postgres --api http://127.0.0.1:58321"],
+    ['psql "postgresql://tuckaway_backup.<project ref>@<pooler host>:5432/postgres?sslmode=verify-full&sslrootcert=<certificate file>"  -c "select count(*) from backup.accounts();"'],
+    ["postgresql://postgres.ref:@db.example.com:5432/postgres"],
+    ["psql"],
+  ])("lets through %s", (text) => {
+    expect(problems({ text })).toEqual([]);
+  });
+
+  it("finds a line after one that reads from the terminal, in the same block, and only there", () => {
+    const readme = ["```sh", "read -rs K; X=\"$K\" pnpm a; unset K", "pnpm b", "```", "```sh", "psql \"postgresql://postgres.<ref>@<host>:5432/postgres\"", "  \\password x", "```", "```sh", "pnpm c", "pnpm d", "read -rs K; X=\"$K\" pnpm e; unset K", "```"].join("\n");
+    expect(blockProblems(scan(readme).blocks)).toEqual([
+      "README line 3: follows, in its block, line 2, which reads from the terminal",
+      "README line 7: follows, in its block, line 6, which reads from the terminal",
+    ]);
+  });
+
+  // Each change to the README the check must catch, applied to the README itself.
+  const mutations: [string, string, string, RegExp][] = [
+    [
+      "the restore step's block before USE-306",
+      STEP_3.replace("  --db", " \\\n     --db").replace(/^/, "   "),
+      [
+        "   read -rs BACKUP_B2_KEY_ID; read -rs BACKUP_B2_KEY; read -rs SUPABASE_SECRET_KEY; read -rs TARGET_DB",
+        "   export BACKUP_B2_KEY_ID BACKUP_B2_KEY SUPABASE_SECRET_KEY BACKUP_B2_BUCKET=<your-backup-bucket>",
+        "   pnpm backup:restore --age-key <age key file> --main-key <main key file> \\",
+        '     --db "$TARGET_DB" --db-ca <new project certificate file> --api https://<new project ref>.supabase.co',
+      ].join("\n"),
+      /--db is given "\$TARGET_DB"/,
+    ],
+    ["the restore's --db as a variable", "--db 'postgresql://postgres.<new project ref>@<pooler host>:5432/postgres'", '--db "$TARGET_DB"', /--db is given "\$TARGET_DB", not a database address written out/],
+    ["restoring by hand's psql given a placeholder", BY_HAND.split(" --single-transaction")[0], "psql '<new project address>'", /psql is given '<new project address>'/],
+    ["a password put back into the restore step's address", "--db 'postgresql://postgres.<new project ref>@", "--db 'postgresql://postgres.<new project ref>:<database password>@", /holds a password: <database password>/],
+    ["a password put into restoring by hand's address", 'psql "postgresql://postgres.<new project ref>@', 'psql "postgresql://postgres.<new project ref>:<database password>@', /holds a password: <database password>/],
+    ["a second line under the restore step's line", "supabase.co; unset I B K\n   ```", "supabase.co; unset I B K\n   echo done\n   ```", /follows, in its block, line \d+, which reads from the terminal/],
+    ["the --list step split over two lines", "read -rs I; read -rs B; BACKUP_B2_KEY_ID", "read -rs I; read -rs B\n   BACKUP_B2_KEY_ID", /follows, in its block, line \d+, which reads from the terminal/],
+  ];
+
+  it("passes on the README as it is", () => {
+    expect(readmeProblems(README)).toEqual([]);
+  });
+
+  it.each(mutations)("fails on the README with %s", (_name, from, to, why) => {
+    expect(README.split(from)).toHaveLength(2);
+    const found = readmeProblems(README.replace(from, () => to));
+    expect(found.some((problem) => why.test(problem))).toBe(true);
   });
 });
