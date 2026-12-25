@@ -37,7 +37,9 @@
 // local secret key and the content key. A name that isn't plain is printed
 // in quotes, with every character outside printable ASCII escaped (shown,
 // below), so that a file's name can't change what the terminal shows
-// (USE-304).
+// (USE-304). `pnpm db:start` and the backup drill repeat lines from Docker
+// with lineShown, below, which escapes only control characters and bidi
+// marks (USE-307).
 //
 // A flag can choose another stack too: `--remote`, `--linked`, `--db-url` and
 // `--project-ref` send `db reset` to a hosted database, `--workdir` makes the
@@ -169,11 +171,36 @@ const refusedInFile = (name) => {
 };
 
 /**
+ * One UTF-16 unit as `\u` and its four hex digits.
+ * @param {string} unit
+ */
+const escaped = (unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`;
+
+/**
  * Text with every character outside printable ASCII escaped as `\u` and four
  * hex digits, so that none reaches the terminal as itself.
  * @param {string} text
  */
-const printable = (text) => text.replace(/[^\x20-\x7e]/g, (unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`);
+const printable = (text) => text.replace(/[^\x20-\x7e]/g, escaped);
+
+/**
+ * Whether a name prints as it is: made of ASCII letters, digits and
+ * `_ . $ : / -` alone, the set android-permissions.mjs uses (USE-210).
+ * @param {string} name
+ */
+export const plainName = (name) => /^[\w.$:/-]+$/.test(name);
+
+/**
+ * A line another program wrote, such as one of Docker's, as a message
+ * repeats it: with each control character (C0, DEL and C1) and each bidi
+ * mark, such as U+202E, escaped as `\u` and four hex digits, and nothing
+ * else changed. A line isn't a name, so it is never put in quotes, and its
+ * spaces, punctuation and other letters print as they came (USE-307, the
+ * product owner's note of 25 December 2026).
+ * @param {string} line
+ * @returns {string}
+ */
+export const lineShown = (line) => line.replace(/[\p{Cc}\p{Bidi_Control}]/gu, escaped);
 
 /**
  * A file's or a variable's name as a message prints it: as it is when it is
@@ -187,7 +214,7 @@ const printable = (text) => text.replace(/[^\x20-\x7e]/g, (unit) => `\\u${unit.c
  * @param {string} name
  * @returns {string}
  */
-export const shown = (name) => (/^[\w.$:/-]+$/.test(name) ? name : `"${printable(name.replace(/["\\]/g, "\\$&"))}"`);
+export const shown = (name) => (plainName(name) ? name : `"${printable(name.replace(/["\\]/g, "\\$&"))}"`);
 
 /**
  * "A", "A and B", "A, B and C".
