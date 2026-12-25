@@ -8,7 +8,7 @@ import { AccountKeyError, ContentKeyError, isScramblable, type AccountKey, type 
 import { isUuid, toCursorTime } from "@/lib/items/cursor";
 import { smallImageUrlOf } from "@/lib/items/image-url";
 import { isUnreadable, openFields } from "@/lib/items/sealed-read";
-import { displayTitle, toListItem, unreadableListItem, type ItemSource } from "@/lib/items/summary";
+import { displayTitle, pageTitle, toListItem, unreadableListItem, type ItemSource } from "@/lib/items/summary";
 import { KeyStoreError, sessionAccountKey } from "@/lib/keys/session";
 
 import type { SearchSettings } from "./config";
@@ -273,6 +273,8 @@ async function toSearchItem(row: Row, userId: string, key: AccountKey, writeLine
     createdAt: row.created_at,
     // The owner's title when they gave one (USE-50).
     title: opened.ownerTitle ?? opened.title,
+    // The item page's, for its heading (USE-313).
+    pageTitle: pageTitle(opened.ownerTitle, opened.title, row.skip_ai),
   };
   // A picture is shown by its small copy, through the app's own image route
   // (USE-115), or not at all: never the original. Storage is not asked.

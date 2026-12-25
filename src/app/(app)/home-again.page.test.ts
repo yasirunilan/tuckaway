@@ -275,7 +275,7 @@ describe("home shown again by Back", () => {
     const start = { initial: { items: [item(3, { status: "pending", title: "Not read yet" }), item(2), item(1)], nextCursor: null } };
     const view = render(home("visible", start));
     await leave(view, start);
-    noteSeen(OWNER, item(3).id, { status: "pending", title: "Not read yet", titleFrom: "note", site: null, notAnalyzed: false, unreadable: false });
+    noteSeen(OWNER, item(3).id, { status: "pending", title: "Not read yet", titleFrom: "note", site: null, notAnalyzed: false, unreadable: false, heading: "Note" });
     await back(view, start);
     expect(titles()[0]).toBe("Not read yet");
     await network.answer();
@@ -284,7 +284,7 @@ describe("home shown again by Back", () => {
 
   it("nor over what the server sent for a home drawn for the first time", async () => {
     server();
-    noteSeen(OWNER, item(3).id, { status: "pending", title: "Not read yet", titleFrom: "note", site: null, notAnalyzed: false, unreadable: false });
+    noteSeen(OWNER, item(3).id, { status: "pending", title: "Not read yet", titleFrom: "note", site: null, notAnalyzed: false, unreadable: false, heading: "Note" });
     render(home("visible"));
     expect(titles()[0]).toBe("Item 3");
   });
@@ -293,13 +293,13 @@ describe("home shown again by Back", () => {
   it("lays over what the item page sees once the answer has come", async () => {
     const network = server(firstPage(pageOf([3, 2, 1])));
     const view = render(home("visible"));
-    noteSeen(OWNER, item(3).id, { status: "ready", title: "Item 3", titleFrom: "note", site: null, notAnalyzed: false, unreadable: false });
+    noteSeen(OWNER, item(3).id, { status: "ready", title: "Item 3", titleFrom: "note", site: null, notAnalyzed: false, unreadable: false, heading: "Note" });
     await leave(view);
     await back(view);
     await network.answer();
     expect(titles()[0]).toBe("Item 3");
     // The correction's reply lands on the hidden item page.
-    await act(async () => noteSeen(OWNER, item(3).id, { status: "ready", title: "Corrected", titleFrom: "title", site: null, notAnalyzed: false, unreadable: false }));
+    await act(async () => noteSeen(OWNER, item(3).id, { status: "ready", title: "Corrected", titleFrom: "title", site: null, notAnalyzed: false, unreadable: false, heading: "Corrected" }));
     expect(titles()[0]).toBe("Corrected");
   });
 
@@ -308,10 +308,10 @@ describe("home shown again by Back", () => {
   it("lays over what the item page sees while the answer is on its way", async () => {
     const network = server(firstPage(pageOf([3, 2, 1])));
     const view = render(home("visible"));
-    await act(async () => noteSeen(OWNER, item(3).id, { status: "ready", title: "Item 3", titleFrom: "note", site: null, notAnalyzed: false, unreadable: false }));
+    await act(async () => noteSeen(OWNER, item(3).id, { status: "ready", title: "Item 3", titleFrom: "note", site: null, notAnalyzed: false, unreadable: false, heading: "Note" }));
     await leave(view);
     await back(view);
-    await act(async () => noteSeen(OWNER, item(3).id, { status: "ready", title: "Corrected", titleFrom: "title", site: null, notAnalyzed: false, unreadable: false }));
+    await act(async () => noteSeen(OWNER, item(3).id, { status: "ready", title: "Corrected", titleFrom: "title", site: null, notAnalyzed: false, unreadable: false, heading: "Corrected" }));
     expect(titles()[0]).toBe("Corrected");
     await network.answer();
     expect(titles()[0]).toBe("Corrected");
@@ -326,7 +326,7 @@ describe("home shown again by Back", () => {
     const view = render(home("visible", start));
     noteOpened(image.id);
     await leave(view, start);
-    noteSeen(OWNER, image.id, { status: "pending", title: "Image", titleFrom: "kind", site: null, notAnalyzed: false, unreadable: false });
+    noteSeen(OWNER, image.id, { status: "pending", title: "Image", titleFrom: "kind", site: null, notAnalyzed: false, unreadable: false, heading: "Image" });
     // The browser's history step back to home.
     window.dispatchEvent(new PopStateEvent("popstate"));
     await back(view, start);
@@ -1236,7 +1236,7 @@ describe("home shown again with an item saved in this visit", () => {
 // again by Back, from what the server first drew it with.
 describe("home that the router has let go of, made again by Back", () => {
   const gone = () => createElement(SaveProvider);
-  const READY = { status: "ready", title: "Read now", titleFrom: "title", site: null, notAnalyzed: false, unreadable: false } as const;
+  const READY = { status: "ready", title: "Read now", titleFrom: "title", site: null, notAnalyzed: false, unreadable: false, heading: "Read now" } as const;
 
   it("asks for what is saved now", async () => {
     const network = server(firstPage(pageOf([4, 3, 2, 1])), firstPage(pageOf([5, 4, 3, 2, 1])));
@@ -1802,7 +1802,7 @@ describe("home that the router has let go of, made again by Back, with a search"
       view.rerender(home("hidden", PROPS));
       await flush();
       // While the person is away, the item page corrects item 3's title and deletes item 5.
-      noteSeen(OWNER, item(3).id, { status: "ready", title: "Corrected", titleFrom: "title", site: null, notAnalyzed: false, unreadable: false });
+      noteSeen(OWNER, item(3).id, { status: "ready", title: "Corrected", titleFrom: "title", site: null, notAnalyzed: false, unreadable: false, heading: "Corrected" });
       noteDeleted(OWNER, item(5).id, "announce");
       view.rerender(gone());
       replaceAddress("/");

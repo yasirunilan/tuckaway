@@ -25,7 +25,7 @@ import {
   shortAddress,
   UNREADABLE_PARAGRAPH,
 } from "@/lib/items/detail-view";
-import { noteDeleted, noteSeen, openedFromList } from "@/lib/items/opened";
+import { dropHandOff, noteDeleted, noteSeen, openedFromList } from "@/lib/items/opened";
 import { offersTryAgain } from "@/lib/items/read-failure";
 import { displayTitle, rowView, toListItem, UNREADABLE_TITLE, unreadableListItem, type ItemSource } from "@/lib/items/summary";
 import type { DataBudget } from "@/lib/limits/data-budget";
@@ -44,6 +44,7 @@ import { SlowDownLine } from "../../slow-down-line";
 import { StaleNotice } from "../../stale-notice";
 import { DeleteItem } from "./delete-item";
 import { EditTitleAndTags } from "./edit-sheet";
+import { ItemHeading } from "./heading";
 
 // The item page. Everything saved is untrusted, whoever wrote it: a person, a
 // fetched page or a model (threats 17 and 19). The rules, which the render
@@ -151,7 +152,7 @@ function noteRow(owner: string, item: ItemDetail) {
   // An item that can't be read shows the same fixed state in its row (USE-136).
   const row = item.unreadable ? unreadableListItem(source) : toListItem(source);
   const titleFrom = item.unreadable ? "kind" : displayTitle(source).from;
-  noteSeen(owner, item.id, { status: row.status, title: row.title, titleFrom, site: row.site, notAnalyzed: row.notAnalyzed, unreadable: row.unreadable });
+  noteSeen(owner, item.id, { status: row.status, title: row.title, titleFrom, site: row.site, notAnalyzed: row.notAnalyzed, unreadable: row.unreadable, heading: row.heading });
 }
 
 type ItemScreenProps = {
@@ -217,6 +218,8 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
 
   // The list, if the person came from it, shows this item as it is now.
   useEffect(() => noteRow(owner, item), [owner, item]);
+  // The page is drawn: what its row handed over for the first frame is used up (USE-313).
+  useEffect(() => dropHandOff(initial.id), [initial.id]);
 
   // A reply that turns the open item into one that can't be shown (USE-136),
   // after "Check now", "Try again", "Analyze this", a save or the page's own
@@ -433,10 +436,7 @@ function Header({ item, focus }: { item: ItemDetail; focus: FocusRequest }) {
   return (
     <header>
       {/* Focusable from script only, for when the item becomes ready under a control that had focus. */}
-      <h1 ref={title} tabIndex={-1} className="font-serif text-heading font-medium wrap-anywhere outline-none">
-        <span className="sr-only">{KIND_WORD[item.kind]}: </span>
-        <bdi>{detailTitle(item)}</bdi>
-      </h1>
+      <ItemHeading ref={title} kind={item.kind} words={detailTitle(item)} focusable />
       <p className="mt-2 overflow-hidden text-meta text-muted">
         <span className="-ml-4 flex flex-wrap items-center">
           <MetaPart>
@@ -489,10 +489,7 @@ function UnreadableHeader({ item, ref }: { item: ItemDetail; ref: Ref<HTMLHeadin
   return (
     <header>
       {/* Focusable from script only, for when a reply turns the open item into this state. */}
-      <h1 ref={ref} tabIndex={-1} className="font-serif text-heading font-medium outline-none">
-        <span className="sr-only">{KIND_WORD[item.kind]}: </span>
-        {UNREADABLE_TITLE}
-      </h1>
+      <ItemHeading ref={ref} kind={item.kind} words={UNREADABLE_TITLE} unreadable focusable />
       <p className="mt-2 overflow-hidden text-meta text-muted">
         <span className="-ml-4 flex flex-wrap items-center">
           <MetaPart>
