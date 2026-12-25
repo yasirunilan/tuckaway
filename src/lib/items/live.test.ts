@@ -4,6 +4,7 @@ import type { BudgetStatus } from "@/lib/budget/status";
 
 import { askedRows, askStatus, finishedLine, floor, LIVE_PACE, nextAsk, resetLiveHalt, startPace, WaitingRowsWatch, type LiveHandlers, type PaceState, type WaitingRow } from "./live";
 import type { SeenRow } from "./opened";
+import { MAX_TITLE_LENGTH, UNREADABLE_TITLE } from "./summary";
 
 const OWNER = "11111111-1111-4111-8111-111111111111";
 const OTHER = "22222222-2222-4222-8222-222222222222";
@@ -98,7 +99,7 @@ describe("what a screen reader hears (USE-336, des207's spec, section 8)", () =>
 });
 
 const PAUSED: BudgetStatus = { spentUsd: 0.3, ceilingUsd: 0.3, paused: "user", resumesAt: "2026-12-26T00:00:00.000Z" };
-const READY: SeenRow = { status: "ready", title: "A made-up title", titleFrom: "title", site: null, notAnalyzed: false, unreadable: false };
+const READY: SeenRow = { status: "ready", title: "A made-up title", titleFrom: "title", site: null, notAnalyzed: false, unreadable: false, heading: "A made-up title" };
 const SAVED = "2026-12-25T00:00:01.000000Z";
 
 describe("askStatus (USE-336)", () => {
@@ -143,6 +144,9 @@ describe("askStatus (USE-336)", () => {
     ["an entry with more than its fields", ok({ items: [{ id: id(1), status: "pending", savedAt: SAVED, note: "made-up" }] }), "failed"],
     ["a row with more than a row's fields", ok({ items: [{ id: id(1), status: "ready", savedAt: SAVED, row: { ...READY, thumbUrl: "/api/items/x/image" } }] }), "failed"],
     ["a row whose title isn't text", ok({ items: [{ id: id(1), status: "ready", savedAt: SAVED, row: { ...READY, title: { html: "<b>" } } }] }), "failed"],
+    ["a row without its heading", ok({ items: [{ id: id(1), status: "ready", savedAt: SAVED, row: { ...READY, heading: undefined } }] }), "failed"],
+    ["a row whose heading is past a title's length", ok({ items: [{ id: id(1), status: "ready", savedAt: SAVED, row: { ...READY, heading: "x".repeat(MAX_TITLE_LENGTH + 1) } }] }), "failed"],
+    ["a row whose heading is only spaces", ok({ items: [{ id: id(1), status: "ready", savedAt: SAVED, row: { ...READY, heading: "   " } }] }), "failed"],
     ["no server time", ok({ now: undefined }), "failed"],
     ["no list", ok({ items: "none" }), "failed"],
     ["a body that isn't JSON", async () => new Response("<html>", { status: 200 }), "failed"],
@@ -155,6 +159,14 @@ describe("askStatus (USE-336)", () => {
     ],
   ])("reads %s", async (_what, fetcher, expected) => {
     expect(await askStatus(fetcher, [id(1)], OWNER)).toEqual(expected);
+  });
+
+  it("keeps a heading of none, and keeps nothing of a row that can't be shown but the fixed words (USE-313's heading)", async () => {
+    const none = await askStatus(ok({ items: [{ id: id(1), status: "ready", savedAt: SAVED, row: { ...READY, heading: null } }] }), [id(1)], OWNER);
+    expect(none).toMatchObject({ items: [{ row: { heading: null } }] });
+    const unreadable = { ...READY, title: "made-up words it must not keep", site: "example.com", unreadable: true, heading: "made-up words it must not keep" };
+    const answer = await askStatus(ok({ items: [{ id: id(1), status: "ready", savedAt: SAVED, row: unreadable }] }), [id(1)], OWNER);
+    expect(answer).toMatchObject({ items: [{ row: { title: "", site: null, unreadable: true, heading: UNREADABLE_TITLE } }] });
   });
 
   it("reads a refusal over the limit with its wait, for the minute or the day", async () => {

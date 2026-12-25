@@ -3,8 +3,8 @@ import { Activity, createElement, type ActivityProps, type ComponentProps, type 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { resetLiveHalt } from "@/lib/items/live";
-import { resetOpened, type SeenRow } from "@/lib/items/opened";
-import { toListItem, type ListItem } from "@/lib/items/summary";
+import { handOffFor, resetOpened, type SeenRow } from "@/lib/items/opened";
+import { toListItem, UNREADABLE_TITLE, type ListItem } from "@/lib/items/summary";
 import { INITIAL_SAVE_STATE } from "@/lib/save/state";
 
 import { AddControl } from "./add-control";
@@ -40,10 +40,10 @@ function item(n: number, change: Partial<ListItem> = {}): ListItem {
 }
 
 /** What the list itself would draw for row `n` finished: the row an answer carries. */
-const READY: (n: number) => SeenRow = (n) => ({ status: "ready", title: `Made-up page ${n}`, titleFrom: "title", site: "example.com", notAnalyzed: false, unreadable: false });
-const FAILED: (n: number) => SeenRow = (n) => ({ status: "failed", title: `example.com/made-up-${n}`, titleFrom: "link", site: "example.com", notAnalyzed: false, unreadable: false });
-const UNREADABLE: SeenRow = { status: "ready", title: "", titleFrom: "kind", site: null, notAnalyzed: false, unreadable: true };
-const asListItem = (n: number, row: SeenRow): ListItem => ({ ...item(n), status: row.status, title: row.title, site: row.site, notAnalyzed: row.notAnalyzed, unreadable: row.unreadable, thumbUrl: null });
+const READY: (n: number) => SeenRow = (n) => ({ status: "ready", title: `Made-up page ${n}`, titleFrom: "title", site: "example.com", notAnalyzed: false, unreadable: false, heading: `Made-up page ${n}` });
+const FAILED: (n: number) => SeenRow = (n) => ({ status: "failed", title: `example.com/made-up-${n}`, titleFrom: "link", site: "example.com", notAnalyzed: false, unreadable: false, heading: "example.com" });
+const UNREADABLE: SeenRow = { status: "ready", title: "", titleFrom: "kind", site: null, notAnalyzed: false, unreadable: true, heading: UNREADABLE_TITLE };
+const asListItem = (n: number, row: SeenRow): ListItem => ({ ...item(n), status: row.status, title: row.title, site: row.site, notAnalyzed: row.notAnalyzed, unreadable: row.unreadable, thumbUrl: null, heading: row.heading });
 
 type ListProps = ComponentProps<typeof ItemList>;
 const HOME: ListProps = { owner: OWNER, initial: { items: [item(3), item(2, { status: "ready", title: "Made-up ready page" }), item(1)], nextCursor: null }, serverNow: LOADED_AT, importBacklog: null };
@@ -190,6 +190,19 @@ describe("home's waiting rows turn by themselves (USE-336)", () => {
     expect(document.activeElement).toBe(link);
     expect(li.textContent).toContain("This item can't be shown");
     expect(li.outerHTML).toBe(drawnFinished(3, UNREADABLE));
+  });
+
+  it("hands the item page, at a tap on a row an answer finished, the heading the answer carries (USE-313)", async () => {
+    const network = server();
+    render(home("visible"));
+    expect(item(3).heading).toBe("example.com");
+    network.world.finished[idOf(3)] = READY(3);
+    network.world.finished[idOf(1)] = UNREADABLE;
+    await wait(10_000);
+    act(() => linkOf(3).click());
+    expect(handOffFor(idOf(3))).toEqual({ id: idOf(3), kind: "link", heading: "Made-up page 3", unreadable: false });
+    act(() => linkOf(1).click());
+    expect(handOffFor(idOf(1))).toEqual({ id: idOf(1), kind: "link", heading: UNREADABLE_TITLE, unreadable: true });
   });
 
   it("turns a row from a \"Show more\" page too", async () => {

@@ -8,7 +8,7 @@ import { readSlowDown, type SlowDown } from "@/lib/limits/slow-down";
 import { isCursorTime, isUuid } from "./cursor";
 import type { Fetcher } from "./detail-client";
 import type { SeenRow } from "./opened";
-import { MAX_TITLE_LENGTH, type ItemKind } from "./summary";
+import { MAX_TITLE_LENGTH, UNREADABLE_TITLE, withinTitleLength, type ItemKind } from "./summary";
 
 // Home asks about its waiting rows while it is on screen, so a row turns into
 // its finished row by itself (USE-336, decision 237). This holds the pace, as
@@ -155,14 +155,22 @@ const TIMEOUT_MS = 15_000;
 
 // A finished row as the list draws it, and nothing more: an entry with any
 // other field, or a row with one, is not an answer this page can use.
-const seenRowSchema = z.strictObject({
-  status: z.enum(["ready", "failed"]),
-  title: z.string().max(MAX_TITLE_LENGTH * 2),
-  titleFrom: z.enum(["title", "link", "note", "kind"]),
-  site: z.string().max(MAX_TITLE_LENGTH).nullable(),
-  notAnalyzed: z.boolean(),
-  unreadable: z.boolean(),
-});
+const seenRowSchema = z
+  .strictObject({
+    status: z.enum(["ready", "failed"]),
+    title: z.string().max(MAX_TITLE_LENGTH * 2),
+    titleFrom: z.enum(["title", "link", "note", "kind"]),
+    site: z.string().max(MAX_TITLE_LENGTH).nullable(),
+    notAnalyzed: z.boolean(),
+    unreadable: z.boolean(),
+    // The item page's heading for its first frame (USE-313): within the row's own bound, or none.
+    heading: z
+      .string()
+      .refine((text) => text.trim() !== "" && withinTitleLength(text))
+      .nullable(),
+  })
+  // As the list's rows are read (client.ts): a row that can't be shown keeps nothing of its content, and its heading is the fixed words.
+  .transform((row) => (row.unreadable ? { ...row, title: "", site: null, heading: UNREADABLE_TITLE } : row));
 const savedAt = z.string().refine(isCursorTime);
 const rowStateSchema = z.union([
   z.strictObject({ id: z.string().refine(isUuid), status: z.literal("pending"), savedAt }),

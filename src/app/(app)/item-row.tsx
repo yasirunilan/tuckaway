@@ -25,6 +25,7 @@ import { midSentence, relativeTime } from "@/lib/items/time";
 
 import { ImagesPaused } from "./allowance-notice";
 import { WaitingIcon } from "./budget-notice";
+import { AskForItemFrame } from "./item-frame-ask";
 import { focusShowsWholeRow } from "./whole-row";
 
 // One row of saved items, as the home list and the search results both draw
@@ -311,23 +312,44 @@ type ItemRowProps = {
   timeZone: string | undefined;
   /** In search results: why the row matched, in the app's own fixed words. Never text from the item or the query. */
   reason?: string | null;
+  /**
+   * A tap opens the item page at once, with the heading this row carries
+   * (USE-313): home and search. The share page's row doesn't.
+   */
+  firstFrame?: boolean;
 };
+
+/**
+ * What a row's link does for the item page's first frame (USE-313), when
+ * `firstFrame` is set: a touch asks for the page's empty frame, which holds
+ * no item, where home provides the ask, and the tap hands the page this
+ * row's heading. Without it the row only notes that it was opened, as
+ * before.
+ */
+function useFirstFrame(item: ListItem, href: string | null, firstFrame: boolean) {
+  const ask = useContext(AskForItemFrame);
+  return {
+    onPointerDown: firstFrame && href && ask ? () => ask(href) : undefined,
+    onNavigate: () => noteOpened(item.id, firstFrame ? item : undefined),
+  };
+}
 
 // A row that is a link: filled on hover and press, and outlined just inside
 // its own edges when its link has keyboard focus.
 const ROW_LINK = "hover:bg-sunken active:bg-sunken has-[a:focus-visible]:outline-2 has-[a:focus-visible]:-outline-offset-2 has-[a:focus-visible]:outline-accent";
 
-export function ItemRow({ item, now, timeZone, reason }: ItemRowProps) {
+export function ItemRow({ item, now, timeZone, reason, firstFrame = false }: ItemRowProps) {
   const imagesPaused = useContext(ImagesPaused);
-  // Called, not drawn as its own component: a row that turns "can't be
-  // shown" by itself keeps its `li` and its link, and so focus (USE-336).
-  if (item.unreadable) return unreadableRow({ item, now, timeZone });
-  const view = rowView(item);
-  const Icon = KIND_ICON[item.kind];
-  const time = item.status === "uploading" ? "" : relativeTime(item.createdAt, now, timeZone);
   // Where the row leads: the item's own page, by an id of the fixed shape and
   // nothing else from the item. An image still on its way has no page yet.
   const href = item.status === "uploading" ? null : itemPath(item.id);
+  const opens = useFirstFrame(item, href, firstFrame);
+  // Called, not drawn as its own component: a row that turns "can't be
+  // shown" by itself keeps its `li` and its link, and so focus (USE-336).
+  if (item.unreadable) return unreadableRow({ item, now, timeZone, opens });
+  const view = rowView(item);
+  const Icon = KIND_ICON[item.kind];
+  const time = item.status === "uploading" ? "" : relativeTime(item.createdAt, now, timeZone);
   // A waiting image is not read while the image allowance is reached
   // (USE-166): the still clock, as under the AI's pauses. Links and notes are
   // still read, and keep the spinner.
@@ -353,10 +375,12 @@ export function ItemRow({ item, now, timeZone, reason }: ItemRowProps) {
           {href ? (
             // The title is the link, and its hit area is stretched over the
             // whole row, above the thumbnail. Not prefetched: no item is read
-            // until the row is pressed. The same in the home list and in
-            // search results. The link itself is cut at two lines, so that
-            // its box holds only the lines shown (whole-row.ts).
-            <Link ref={focusShowsWholeRow} href={href} prefetch={false} onNavigate={() => noteOpened(item.id)} className="line-clamp-2 outline-none after:absolute after:inset-0 after:z-1">
+            // until the row is tapped. A touch asks only for the item page's
+            // empty frame, which holds no item (USE-313). The same in the
+            // home list and in search results. The link itself is cut at two
+            // lines, so that its box holds only the lines shown
+            // (whole-row.ts).
+            <Link ref={focusShowsWholeRow} href={href} prefetch={false} {...opens} className="line-clamp-2 outline-none after:absolute after:inset-0 after:z-1">
               {title}
             </Link>
           ) : (
@@ -429,9 +453,10 @@ export function ItemRow({ item, now, timeZone, reason }: ItemRowProps) {
  *
  * Its elements are the other rows' in the same places (the `li`, then the
  * text's `div`, its `p` and the link), and it uses no hooks, so `ItemRow`
- * calls it as a plain function.
+ * calls it as a plain function, with what its link does for the first frame
+ * from `ItemRow`'s own `useFirstFrame`.
  */
-function unreadableRow({ item, now, timeZone }: Pick<ItemRowProps, "item" | "now" | "timeZone">) {
+function unreadableRow({ item, now, timeZone, opens }: Pick<ItemRowProps, "item" | "now" | "timeZone"> & { opens: ReturnType<typeof useFirstFrame> }) {
   const Icon = KIND_ICON[item.kind];
   const kindLabel = rowView(item).kindLabel;
   const time = relativeTime(item.createdAt, now, timeZone);
@@ -447,7 +472,7 @@ function unreadableRow({ item, now, timeZone }: Pick<ItemRowProps, "item" | "now
       <div className="min-w-0 flex-1">
         <p className="text-body-sm font-medium text-muted">
           {href ? (
-            <Link ref={focusShowsWholeRow} href={href} prefetch={false} onNavigate={() => noteOpened(item.id)} className="outline-none after:absolute after:inset-0 after:z-1">
+            <Link ref={focusShowsWholeRow} href={href} prefetch={false} {...opens} className="outline-none after:absolute after:inset-0 after:z-1">
               {title}
             </Link>
           ) : (

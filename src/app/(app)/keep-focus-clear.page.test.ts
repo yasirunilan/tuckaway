@@ -424,7 +424,7 @@ describe("home's focused control, when a waiting row fills in by itself (USE-336
   /** What an answer brings for row `n`: a longer title, or only "Not analyzed" on its metadata line. */
   const fill = (n: number, by: "title" | "metadata line") =>
     act(() =>
-      noteSeen(OWNER, item(n).id, by === "title" ? { status: "ready", title: LONG, titleFrom: "title", site: null, notAnalyzed: false, unreadable: false } : { status: "ready", title: `Item ${n}`, titleFrom: "title", site: null, notAnalyzed: true, unreadable: false }, { fresh: true }),
+      noteSeen(OWNER, item(n).id, by === "title" ? { status: "ready", title: LONG, titleFrom: "title", site: null, notAnalyzed: false, unreadable: false, heading: LONG } : { status: "ready", title: `Item ${n}`, titleFrom: "title", site: null, notAnalyzed: true, unreadable: false, heading: `Item ${n}` }, { fresh: true }),
     );
   const movesOn = () => moves.map((move) => ({ on: move.on, options: move.options, focused: move.focused }));
 

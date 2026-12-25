@@ -7,7 +7,7 @@ import { encodeCursor, isUuid, toCursorTime, type Cursor } from "./cursor";
 import { smallImageUrlOf } from "./image-url";
 import { isUnreadable, openFields, readKeyOnce, type ReadKey } from "./sealed-read";
 import type { SeenRow } from "./opened";
-import { displayTitle, toListItem, unreadableListItem, type ItemsPage, type ListItem, type TitleSource } from "./summary";
+import { displayTitle, pageTitle, toListItem, unreadableListItem, type ItemsPage, type ListItem, type TitleSource } from "./summary";
 
 export const PAGE_SIZE = 30;
 // The home list is one indexed read. A database that has not answered by now
@@ -98,6 +98,8 @@ async function listRow(row: Row, userId: string, key: ReadKey, writeLine: (line:
     note: opened.note,
     // The owner's title when they gave one (USE-50).
     title: opened.ownerTitle ?? opened.title,
+    // The item page's, for its heading (USE-313).
+    pageTitle: pageTitle(opened.ownerTitle, opened.title, row.skip_ai),
   };
   // A picture's address is its small copy's on the app's own image route
   // (USE-115), or none, never the original's; storage is not asked here.
@@ -213,7 +215,7 @@ export async function readRows(supabase: SupabaseClient, userId: string, ids: re
         continue;
       }
       const { item, titleFrom } = await listRow(row, userId, key, writeLine);
-      rows.push({ ...answer, row: { status: item.status, title: item.title, titleFrom, site: item.site, notAnalyzed: item.notAnalyzed, unreadable: item.unreadable } });
+      rows.push({ ...answer, row: { status: item.status, title: item.title, titleFrom, site: item.site, notAnalyzed: item.notAnalyzed, unreadable: item.unreadable, heading: item.heading } });
     }
   } catch (error) {
     if (error instanceof KeyStoreError) throw new ItemsBackendError();

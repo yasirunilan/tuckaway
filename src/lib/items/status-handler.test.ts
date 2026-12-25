@@ -20,8 +20,8 @@ const SENTINEL = "secret-note-text-7d41";
 /** The database's rows: whose each is, and what the read gives for it. */
 type Stored = ItemStatusRow & { owner: string };
 
-const READY_ROW: SeenRow = { status: "ready", title: "A made-up page title", titleFrom: "title", site: "example.com", notAnalyzed: false, unreadable: false };
-const FAILED_ROW: SeenRow = { status: "failed", title: "example.com/made-up", titleFrom: "link", site: "example.com", notAnalyzed: false, unreadable: false };
+const READY_ROW: SeenRow = { status: "ready", title: "A made-up page title", titleFrom: "title", site: "example.com", notAnalyzed: false, unreadable: false, heading: "A made-up page title" };
+const FAILED_ROW: SeenRow = { status: "failed", title: "example.com/made-up", titleFrom: "link", site: "example.com", notAnalyzed: false, unreadable: false, heading: "example.com" };
 const STORED: Stored[] = [
   { id: id(1), owner: A, status: "pending", savedAt: "2026-12-25T18:29:50.000000Z" },
   { id: id(2), owner: A, status: "ready", savedAt: "2026-12-25T18:20:00.000000Z", row: READY_ROW },
@@ -201,7 +201,7 @@ describe("GET /api/items/status (USE-336): the reply", () => {
     expect(Object.keys(body.items[0]).sort()).toEqual(["id", "savedAt", "status"]);
     for (const finished of body.items.slice(1)) {
       expect(Object.keys(finished).sort()).toEqual(["id", "row", "savedAt", "status"]);
-      expect(Object.keys(finished.row).sort()).toEqual(["notAnalyzed", "site", "status", "title", "titleFrom", "unreadable"]);
+      expect(Object.keys(finished.row).sort()).toEqual(["heading", "notAnalyzed", "site", "status", "title", "titleFrom", "unreadable"]);
     }
   });
 
@@ -327,7 +327,7 @@ describe("readRows (USE-336)", () => {
       id: id(n),
       status: row.status,
       savedAt: "2026-12-25T18:00:00.000000Z",
-      row: { status: drawn.status, title: drawn.title, titleFrom, site: drawn.site, notAnalyzed: drawn.notAnalyzed, unreadable: drawn.unreadable },
+      row: { status: drawn.status, title: drawn.title, titleFrom, site: drawn.site, notAnalyzed: drawn.notAnalyzed, unreadable: drawn.unreadable, heading: drawn.heading },
     });
     // No address, picture link or note beyond what the row's title shows: a note's title is its first 300 characters.
     const text = JSON.stringify(answer);

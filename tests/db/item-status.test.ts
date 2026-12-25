@@ -197,6 +197,7 @@ describe("readRows, with the caller's own session", () => {
         site: item.site,
         notAnalyzed: item.notAnalyzed,
         unreadable: item.unreadable,
+        heading: item.heading,
       });
     }
     expect(answered.get(a.rows.ready)!.row).toMatchObject({ title: "alice ready title", titleFrom: "title", site: "alice.example.com", notAnalyzed: false, unreadable: false });

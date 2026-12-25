@@ -554,7 +554,7 @@ function RecentList({ list, items, importBacklog, importPaused, importDays, now,
         {/* Always the first row while any imported image waits to be read. */}
         {importBacklog ? <ImportRow backlog={importBacklog} paused={importPaused} days={importDays} now={now} timeZone={timeZone} /> : null}
         {items.map((item) => (
-          <ItemRow key={item.id} item={item} now={now} timeZone={timeZone} />
+          <ItemRow key={item.id} item={item} now={now} timeZone={timeZone} firstFrame />
         ))}
       </ul>
       {list.nextCursor ? (
@@ -653,7 +653,7 @@ function LoadErrorBlock({ added, now, timeZone, searching }: { added: ListItem[]
           <SectionLabel>{searching ? SEARCHING_LABEL : "Saved in this visit"}</SectionLabel>
           <ul>
             {added.map((item) => (
-              <ItemRow key={item.id} item={item} now={now} timeZone={timeZone} />
+              <ItemRow key={item.id} item={item} now={now} timeZone={timeZone} firstFrame />
             ))}
           </ul>
         </section>
