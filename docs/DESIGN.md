@@ -189,7 +189,7 @@ The product owner split A into the build issues USE-309 to USE-324 (comment e824
 
 **How to read this section.**
 * It is the target for those build issues. Each part names the issue that builds it ([A9. Build issues](#a9-build-issues)).
-* Until a part is built, the rest of this file describes what is built, and stays true. Nothing in A is built yet.
+* Until a part is built, the rest of this file describes what is built, and stays true. Built so far: the add sheet's movement and the switch's (USE-311).
 * When a part lands, its build issue moves the values from here into the sections they belong to, such as [Components](#components) or [Home (USE-18)](#home-use-18). It then marks the part here "Built in USE-nnn".
 * Where this section and another disagree about a part that isn't built yet, this section is the plan and the other is the app.
 
@@ -355,9 +355,9 @@ Rows and dividers stay square. A part that this file gives its own radius keeps 
 | Row press (moment 2) | USE-309 | The same: it is colour only |
 | Button press, the Save pill's included (moment 3) | USE-309 | The colour only. Nothing shrinks |
 | Page change (moment 1) | USE-310 | An instant swap, as today |
-| The sheet's slide and the scrim (moments 4 and 5) | USE-311 | The sheet and scrim fade over 100ms, with no slide |
+| The sheet's slide and the scrim (moments 4 and 5) | Built in USE-311, for the add sheet | The sheet and scrim fade over 100ms, with no slide |
 | The sheet's 20px corners and grab handle | USE-320 | Nothing moves: the handle is still |
-| The switch (moment 12) | USE-311 | The thumb and the colour change at once |
+| The switch (moment 12) | Built in USE-311 | The thumb and the colour change at once |
 | Loading rows (moment 9) | USE-312 | Still bars, and rows at once |
 | A row arriving (moment 6) | USE-312 | The same tint fade, because it moves nothing |
 | Pictures fading in (moment 8) | USE-312 | They show at once |
@@ -468,7 +468,7 @@ Rows and dividers stay square. A part that this file gives its own radius keeps 
 **Save button** (floating; the pill in USE-320, the press in USE-309). Fully rounded. Its height, padding, icon, place and keep-clear rules stay. Pressed: moment 3.
 * From 768px, the Save button in the top bar is a full pill too. It grows from 44px to 3rem tall, as every control does, and keeps its 16px side padding, 20px plus icon and `body-sm` label. The bar's 56px minimum height holds it.
 
-**Sheet** (shape and handle in USE-320; motion in USE-311).
+**Sheet** (shape and handle in USE-320; motion built in USE-311, for the add sheet). The other sheets keep today's slide-up until they take it in USE-332 ([Spacing, shape and motion](#spacing-shape-and-motion)).
 * The top corners are 20px (was 12px). The desktop dialog's corners are 20px too.
 * A handle: 32 by 4px, fully rounded, in `border-strong`, centred, 12px from the top edge. The header row starts 16px below it, so the sheet's top padding becomes 32px (was 20px).
 * The handle shows only on a sheet that a tap on the scrim closes.
@@ -478,7 +478,7 @@ Rows and dividers stay square. A part that this file gives its own radius keeps 
 * The fill stays `background`, with its 1px `border` top line. A's render 03 draws the sheet white.
 * Motion: moments 4 and 5 in A6.
 
-**Switch** (USE-311). Its sizes and colours stay. The thumb slides and the track's colour cross-fades (moment 12). Its 52 by 32px stays fixed at every text size.
+**Switch** (built in USE-311). Its sizes and colours stay. The thumb slides and the track's colour cross-fades (moment 12). Its 52 by 32px stays fixed at every text size.
 
 **"Don't analyze" block** (new; USE-322). Every "Don't analyze" switch row sits on a block. There are three: in the add sheet, in Settings ("Don't analyze new items") and on the import page.
 * The switch row sits on a `sunken` block with 10px corners and 16px padding on every side.
@@ -702,15 +702,15 @@ The screens are in Stitch ([A11](#a11-in-stitch)). Where a screen and this secti
 | 1 | A page change: home to an item, Back, home to Settings, Settings to its pages | Forward, the new page fades in, rising from 8px below, while the old one fades out. Back plays it in reverse: the old page fades out, sinking 8px, while home fades in where it is. The top bar doesn't move; only its right-hand action cross-fades. Same-document View Transitions. A browser without them swaps at once. On a Back, the transition's first frame shows home at its kept scroll position, with focus on its row (USE-154, USE-188), never at the top first. TalkBack reads the new page once | New page 180ms `ease-arrive`, old page 100ms `ease-leave`, starting together | An instant swap, as today | USE-310 |
 | 2 | Tapping a row, on home, in search and on the share page | The `sunken` fill shows at once on touch and fades out after release, so even a quick tap is seen. Nothing moves | 0ms in, 100ms out | The same: it is colour only | USE-309 |
 | 3 | Pressing a button: filled, outlined, text, and the Save button | A filled button turns `accent-hover`. A danger button takes its own pressed colour, as today. Outlined and text buttons get the `sunken` fill. Every button shrinks to 98%, and comes back on release | 100ms `ease-arrive` | The colour only, with no shrinking | USE-309 |
-| 4 | A sheet opening (the add sheet in USE-311; the other six in USE-332) | It slides up from below while the scrim fades in. Focus goes into the sheet at the start, as today, and typing works at once. The desktop dialog doesn't slide: it fades in while rising 8px, over the same time and curve | 240ms `ease-arrive` | The sheet and scrim fade in over 100ms | USE-311 |
-| 5 | A sheet closing: Save, the close button, Escape, or the scrim (the add sheet in USE-311; the other six in USE-332) | It slides down while the scrim fades out. Focus moves at the start. On Save, the new row is already in the list before the sheet leaves. The desktop dialog fades out, sinking 8px | 180ms `ease-leave` | A 100ms fade | USE-311 |
+| 4 | A sheet opening (the add sheet in USE-311; the other six in USE-332) | It slides up from below while the scrim fades in. Focus goes into the sheet at the start, as today, and typing works at once. The desktop dialog doesn't slide: it fades in while rising 8px, over the same time and curve | 240ms `ease-arrive` | The sheet and scrim fade in over 100ms | Built in USE-311, for the add sheet |
+| 5 | A sheet closing: Save, the close button, Escape, or the scrim (the add sheet in USE-311; the other six in USE-332) | It slides down while the scrim fades out. Focus moves at the start. On Save, the new row is already in the list before the sheet leaves. The desktop dialog fades out, sinking 8px | 180ms `ease-leave` | A 100ms fade | Built in USE-311, for the add sheet |
 | 6 | A row arriving at the top of home: saved here (USE-172), or saved elsewhere and brought in when home reads its first page again (USE-154) | It appears in place at once, at full height. Its background starts at `accent-tint` and fades to none. What is below moves once, in the same frame. Rows from "Show more" and from the first load don't get the tint. Focus follows USE-297's rule as written: Chrome keeps a focused control in place when the change is above the screen, and the page moves only when the control would end under the button or below the screen | 600ms, linear | The same fade, because it moves nothing | USE-312 |
 | 7 | Waiting ("Reading this page…") | The spinner turns as today | 1 second a turn | The still clock, as today | Unchanged |
 | 8 | A picture arriving, on home, in search and on the item page | It fades in over the placeholder, in its fixed box. A picture already loaded when its box is drawn, as on a Back, shows at once with no fade. USE-148's retry states settle as they do today. This replaces USE-115's "no fade" | 180ms `ease-arrive` | It shows at once | USE-312 |
 | 9 | Loading bars, on home's first load and on the item page | After 300ms of waiting, a lighter band crosses the bars from left to right. It is `background` at 50% opacity, 40% of a bar's width, and moved by a transform. A fast load never shows it. Rows then replace the bars with a fade. "Show more" has no loading rows: it says "Loading…" in its button, as today | A band crossing every 1.6s, linear; the rows 100ms | Still bars, and rows at once | USE-312 |
 | 10 | The floating Save button while scrolling | It stays put. It doesn't hide on scroll and has no entrance animation. Only moment 3 applies to it | – | – | – |
 | 11 | Search results while typing | They are replaced, as today, with no animation. Focus stays in the box | – | – | – |
-| 12 | The switch, in the add sheet, in Settings and on the import page | The thumb slides and the track's colour cross-fades. TalkBack reads the new state as soon as it changes, as today | 180ms `ease-arrive` | An instant change | USE-311 |
+| 12 | The switch, in the add sheet, in Settings and on the import page | The thumb slides and the track's colour cross-fades. TalkBack reads the new state as soon as it changes, as today | 180ms `ease-arrive` | An instant change | Built in USE-311 |
 | 13 | Swiping a row to delete (USE-214, held in #188) | The row follows the finger exactly. On release it settles onto Delete or back closed, by USE-214's rules | 180ms `ease-arrive` | It still follows the finger, but goes to where it settles at once | USE-318 |
 | 14 | Messages appearing: errors, notices, "Saved." lines, the deleted line, and the share page's circle (USE-325) | They fade in and never slide. A notice that adds height above a focused control follows moment 6's focus rule. Nothing fades away on its own: the lines that say they don't fade still don't | 100ms `ease-arrive` | They show at once | USE-312 |
 
@@ -763,7 +763,7 @@ po111's order (comment e82418af on USE-296), with USE-325, which po111 added wit
 |---|---|---|---|---|---|
 | 1 | USE-309 | Every tap shows at once | Moments 2 and 3, S5 | No | – |
 | 2 | USE-310 | Pages fade in; no white flash in dark | Moment 1, S1, S4; `color-scheme` | No | USE-193 and USE-249, for line 3 |
-| 3 | USE-311 | The add sheet and the switch move | Moments 4 and 5, for the add sheet only, and 12 | No | – |
+| 3 | USE-311 | The add sheet and the switch move. **Built** | Moments 4 and 5, for the add sheet only, and 12 | No | – |
 | 4 | USE-312 | Rows, pictures and notices fade in | Moments 6, 8, 9 and 14, S2; `accent-tint` | No | – |
 | 5 | USE-314 | Sentence-case labels; larger titles and headings | A2's type; A3's labels and Settings headings | No | – |
 | 6 | USE-320 | One shape family; the Save pill | A2's shape and sizes; A3's search box, hairlines, buttons, Save button, sheet and handle | No | USE-309, USE-311 |
@@ -922,6 +922,10 @@ This replaces the current contents. Tailwind v4 syntax; check the names against 
   --danger: #a3271f;
   --disabled: #e4ddd1;
   --scrim: rgb(31 27 22 / 0.4);
+  --motion-fast: 100ms;
+  --motion-base: 180ms;
+  --motion-sheet-in: 240ms;
+  --motion-sheet-out: 180ms;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -986,6 +990,9 @@ This replaces the current contents. Tailwind v4 syntax; check the names against 
 
   --radius-control: 6px;
   --radius-sheet: 12px;
+
+  --ease-arrive: cubic-bezier(0.2, 0, 0, 1);
+  --ease-leave: cubic-bezier(0.3, 0, 1, 1);
 }
 
 body {
@@ -1024,7 +1031,12 @@ Field text is never smaller than 16px, so phones do not zoom the page on focus.
 - **Borders:** 1px. A field in error has a 2px `danger` border.
 - **Shadows:** none.
 - **Focus:** 2px `accent` outline with a 2px offset, on every interactive element, shown for keyboard focus. A focused text field instead changes its border to 2px `accent`. A focused text field that is in error keeps its 2px `danger` border and also shows the 2px `accent` outline with a 2px offset, so focus can still be seen.
-- **Motion:** the sheet slides up in 200ms; the pending spinner turns once a second. With "reduce motion" on, the sheet appears without sliding and the spinner is replaced by a still clock icon.
+- **Motion:** lengths and curves are the tokens of [A2](#a2-tokens): `motion-fast` 100ms, `motion-base` 180ms, `motion-sheet-in` 240ms and `motion-sheet-out` 180ms, with `ease-arrive` for what arrives and `ease-leave` for what leaves. Only translate and opacity move, and nothing waits for a movement.
+  - **The add sheet** (USE-311) slides up over 240ms `ease-arrive` while the scrim fades in, and slides down over 180ms `ease-leave` while it fades out, by Save, the close button, Escape or a tap on the scrim. From 768px the dialog doesn't slide: it fades in rising 8px and fades out sinking 8px, over the same times and curves. Focus moves at the start of each, as it does without motion. The leaving sheet is still drawn until it has gone, but takes no taps and no focus, so a tap on Save behind it opens it again at once. Opening or closing part way through turns the movement round from where the sheet is.
+  - **The other sheets** still slide up in 200ms and close at once, until they take the add sheet's movement in USE-332.
+  - **The switch** (USE-311): the thumb slides and the track's colour fades, over 180ms `ease-arrive`. The state changes at the press, so a screen reader hears it at once.
+  - The pending spinner turns once a second.
+  - With "reduce motion" on, the add sheet and its scrim fade in and out over 100ms and nothing moves, the other sheets appear without sliding, the switch changes at once, and the spinner is replaced by a still clock icon.
 - **Icons:** outline style, 16px beside metadata and 20px in buttons and placeholders, drawn in the colour of the text beside them. Icons ship with the app; none are loaded from another site.
 
 ### Components
@@ -1054,7 +1066,7 @@ When the wordmark and the action do not fit on one line, as on a 320px screen at
 
 **Search box.** A text field with a 20px magnifier icon on the left and, once it holds text, a 44px clear button on the right. Placeholder "Search everything you've saved". Full spec under [Search](#search-use-20).
 
-**Switch.** Track 52 by 32px, fully rounded. Off: `border-strong` track, white thumb on the left. On: `accent` track, thumb on the right with a check mark inside it. The whole row is the touch target and is at least 56px tall. Label in `body` weight 500, helper text below in `meta`. The track and thumb keep these sizes at every text size; only the label and helper text grow.
+**Switch.** Track 52 by 32px, fully rounded. The 24px thumb sits 4px inside the track on every side, at every text size, so it slides 20px. Off: `border-strong` track, white thumb on the left. On: `accent` track, thumb on the right with a check mark inside it. The thumb slides between them and the track's colour fades, over 180ms (USE-311; [Spacing, shape and motion](#spacing-shape-and-motion)). The whole row is the touch target and is at least 56px tall. Label in `body` weight 500, helper text below in `meta`. The track and thumb keep these sizes at every text size; only the label and helper text grow.
 
 **Item row.** Flat row, 16px side padding, 14px top and bottom padding, at least 64px tall, 1px `border` hairline between rows. Title on the first line in `title`, at most two lines, then an ellipsis. Metadata line below in `meta`: kind icon, then text parts separated by " · ". When the metadata line wraps, no line starts or ends with the " · " separator. A 56px thumbnail with 6px radius sits on the right, 12px from the text, when the item has one or is waiting for one. In search results a row can carry one more line under the metadata, the reason it matched, in `meta` and `muted`. See [Search](#search-use-20).
 
@@ -1090,7 +1102,7 @@ A pending or failed item with no title shows its raw link or note as the title. 
 
 **Empty state.** Left aligned, 24px side margins, about 120px below the top bar. Heading in `heading`, one paragraph in `body-sm` colour `muted`, then an optional quiet line with an icon in `meta`. No illustration. The empty home is the guide of USE-107, 40px below the top bar.
 
-**Sheet.** Slides up from the bottom over a `scrim`. `background` fill, 12px top radius, 1px `border` top line, 16px side padding, 20px top padding, bottom padding 16px plus the safe area. Height fits its content. Header row: heading on the left, a 44px close button on the right. Focus moves into the sheet when it opens and returns to the control that opened it. Escape, the close button and a tap on the scrim all close it.
+**Sheet.** Slides up from the bottom over a `scrim`, and the add sheet slides back down as it closes ([Spacing, shape and motion](#spacing-shape-and-motion)). `background` fill, 12px top radius, 1px `border` top line, 16px side padding, 20px top padding, bottom padding 16px plus the safe area. Height fits its content. Header row: heading on the left, a 44px close button on the right. Focus moves into the sheet when it opens and returns to the control that opened it. Escape, the close button and a tap on the scrim all close it.
 
 **Skeleton row.** Same height as an item row. Two `sunken` bars (60% and 35% wide, 14px and 10px tall) and a `sunken` 56px square. No animation. On home's first load a skeleton block also stands in for the search box: 52px tall, full width, 6px radius, `sunken`.
 
@@ -1870,7 +1882,7 @@ Home is built to this section. These are the places where the build differs from
 - **Screen readers.** A row reads its kind before the title ("Link: …"). "Uploading…" and "Saved." are announced after a save. The helper text under the field is announced when it changes between link and note. Every save announces, also when two in a row say the same "Saved.": the second differs by a trailing no-break space, which is not shown or spoken. Checked in the page's markup only, not with a screen reader.
 - **Sizes in rem.** The Save button is at least 3.5rem tall (56px) on a phone and at least 2.75rem (44px) in the desktop top bar, and the top bar is at least 3.5rem tall. They grow with the person's text size. Thumbnails, the skeleton square, the image preview and the switch do not: they are fixed in px.
 - **Switch.** The check mark on the white thumb is `#1F1B16` in both themes, since the thumb does not change with the theme.
-- **Desktop dialog.** It has a 1px `border` line on all sides. It does not slide; it appears at once.
+- **Desktop dialog.** It has a 1px `border` line on all sides. It does not slide: it fades in rising 8px, and fades out sinking 8px (USE-311; [Spacing, shape and motion](#spacing-shape-and-motion)).
 - **Top bar on desktop.** The Save button sits 8px to the left of "Settings" ("Sign out" until USE-17).
 - **The wordmark is a link to home** with the accessible name "Tuckaway, home", not underlined.
 - **Image size.** A chosen image is redrawn so its longest side is at most 2000px and saved as WebP, or as JPEG where the browser cannot write WebP.
@@ -2297,7 +2309,7 @@ The settings page is built to this section. These are the places where the build
 - **Buttons at work** ("Creating…", "Revoking…", "Try again" while it asks) are marked `aria-disabled`, not `disabled`, so they keep focus, as the accessibility checks ask. A sheet's close button and "Cancel" are marked the same way while it works and do nothing.
 - **Line 2 of a row** is built like the item row's metadata line: each part keeps its own separator, and no line starts or ends with " · ".
 - **Dates** are drawn in UTC by the server and in the device's time zone as soon as the page runs.
-- **Desktop dialog.** As the add sheet: a 1px `border` on all sides, and it appears at once.
+- **Desktop dialog.** As the add sheet's, a 1px `border` on all sides. It appears at once: the add sheet's movement (USE-311) comes here in USE-332.
 - **A copy that gets no answer.** If the browser has not said whether the copy worked after 3 seconds, the failure line shows. Chrome was seen leaving the request unanswered.
 - **Leaving the page while a sheet is open.** Next.js keeps a page that is left, hidden, and shows it again on Back, Forward or a link. As the settings page is hidden, its sheet is closed and given up, whatever step it was on, and a token on it is dropped from the page. Coming back shows the list, with a token made meanwhile as a row reading "Never used", never the token. Leaving the token step by the browser's Back does not ask "Leave without copying?" first: the browser does not let a page hold up its own Back. No link on the page can be pressed while the token step is open, because the sheet is modal.
 - **Returning by "Settings" after leaving by "Back"** in the same visit otherwise shows the page as it was left, so "Last used" is not read again until the page is loaded again.
@@ -7965,6 +7977,7 @@ Built to the sections above, with the words word for word. Where the build settl
 - A third-party check that most people never see takes no space and says nothing until it is needed. When it shows, it sits just before the one button it gates, is named in our words ("Security check"), and never disables that button (USE-103).
 - Look A's rules ([A7. Accessibility](#a7-accessibility)), each applying once its build issue is built:
   - Pictures, site tiles and the switch keep their size in px at every text size (USE-323, USE-311). Everything with words grows.
+  - Movement never moves focus or waits: the add sheet's focus moves at the start of its opening and its closing, and the leaving sheet takes no taps and no focus. With "reduce motion" on, the sheet and its scrim fade over 100ms with no slide, and the switch changes at once (USE-311).
   - The top bar's action moves to a line of its own, still on the right, when it doesn't fit beside the logo mark and the wordmark (USE-315), as it does beside the wordmark today.
   - Two buttons side by side stack, full width, when either one's widest label doesn't fit its half on one line (USE-321's "Open link" and "Copy link").
   - The logo mark and the gear are decoration: TalkBack skips them, the home link is read as "Tuckaway, home", and the button as "Settings" (USE-315). The share page's circle and check are decoration too, and "Saved." is announced as today (USE-325). A site tile is decoration too, and its letter is at least 4.5 to 1 (USE-323).

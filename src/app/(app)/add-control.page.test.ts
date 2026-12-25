@@ -514,6 +514,78 @@ describe("the add sheet, while a note saves", () => {
   });
 });
 
+// USE-311: the sheet slides down after it has closed, so what it showed at
+// that moment stays until it has gone: "Saving…" after a save, and an error
+// line after a close by any route. The next opening starts fresh.
+describe("the add sheet, as it leaves", () => {
+  /** Each save waits until the test answers it. */
+  function server() {
+    const waiting: ((response: Response) => void)[] = [];
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => waiting.push(resolve))));
+    return async (response: Response) => {
+      await act(async () => {
+        for (const answer of waiting.splice(0)) answer(response);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    };
+  }
+
+  const submitButton = (dialog: HTMLDialogElement) => dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+  // The alert is always there, empty without an error, so a line read out is announced.
+  const errorLine = (dialog: HTMLDialogElement) => dialog.querySelector('[role="alert"]')!.textContent;
+  const FAILED = "Couldn't save. Something went wrong on our side. Try again.";
+
+  it("still reads Saving… and is still marked busy once a save has closed it, and opens next time with Save", async () => {
+    const answer = server();
+    const user = userEvent.setup();
+    const page = draw();
+    await user.click(page.floating);
+    await user.keyboard("a made-up note");
+    await user.click(submitButton(page.dialog));
+    expect(submitButton(page.dialog).textContent).toBe("Saving…");
+
+    await answer(Response.json({ skipAi: false }, { status: 201 }));
+    expect(page.dialog.open).toBe(false);
+    expect(screen.getByRole("status").textContent).toBe("Saved.");
+    expect(submitButton(page.dialog).textContent).toBe("Saving…");
+    expect(submitButton(page.dialog).getAttribute("aria-disabled")).toBe("true");
+
+    await user.click(page.floating);
+    expect(page.dialog.open).toBe(true);
+    expect(submitButton(page.dialog).textContent).toBe("Save");
+    expect(submitButton(page.dialog).hasAttribute("aria-disabled")).toBe(false);
+  });
+
+  const CLOSES = [
+    ["the close button", async (_dialog: HTMLDialogElement, user: ReturnType<typeof userEvent.setup>) => user.click(screen.getByRole("button", { name: "Close" }))],
+    ["Escape", async (dialog: HTMLDialogElement) => act(() => void dialog.dispatchEvent(new Event("cancel", { cancelable: true })))],
+    ["a tap on the scrim", async (dialog: HTMLDialogElement) => act(() => void fireEvent.click(dialog))],
+  ] as const;
+
+  it.each(CLOSES)("closed by %s with an error showing, keeps the error line, and opens next time without it", async (_route, closeBy) => {
+    const answer = server();
+    const user = userEvent.setup();
+    const page = draw();
+    await user.click(page.floating);
+    await user.keyboard("a made-up note");
+    await user.click(submitButton(page.dialog));
+    await answer(new Response(null, { status: 500 }));
+    expect(page.dialog.open).toBe(true);
+    expect(errorLine(page.dialog)).toBe(FAILED);
+    expect(submitButton(page.dialog).textContent).toBe("Save");
+
+    await closeBy(page.dialog, user);
+    expect(page.dialog.open).toBe(false);
+    expect(errorLine(page.dialog)).toBe(FAILED);
+    expect(submitButton(page.dialog).textContent).toBe("Save");
+
+    await user.click(page.floating);
+    expect(page.dialog.open).toBe(true);
+    expect(errorLine(page.dialog)).toBe("");
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Link or note" }).value).toBe("a made-up note");
+  });
+});
+
 // Where focus goes when the image button or "Remove" goes (USE-240,
 // docs/DESIGN.md, "Where focus goes when the image button goes"): to the one
 // that takes its place, only if focus was on the one that went, and in the
