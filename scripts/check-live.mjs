@@ -7,7 +7,11 @@
 //     security headers of the sign-in page. It covers only what a signed-out
 //     visitor downloads: the scripts of the pages behind sign-in (home,
 //     settings, an item) are named only in those pages, so they are not
-//     reached. It sends only GET requests to the address given.
+//     reached. It reads them with GET requests only. Then it loads the
+//     sign-in page once in headless Chrome, as a signed-out visitor's browser
+//     would, and fails on any content security policy violation there
+//     (USE-186, ./live-policy.mjs). Chrome is found as for `pnpm test:built`:
+//     CHROME_PATH, or where it is usually installed.
 //
 //   pnpm check:live --local
 //     A production build on this computer (`pnpm build` first, with the same
@@ -46,8 +50,9 @@
 //
 // Exit code 1 means a secret or a marker was found, a file could not be read,
 // a setting was given in one of the forms above that aren't searched for, or
-// (live mode) the sign-in page has no content security policy, or no
-// strict-transport-security header on an https address.
+// (live mode) the sign-in page has no content security policy, no
+// strict-transport-security header on an https address, or broke its policy
+// in Chrome, or the check in Chrome could not be run.
 
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -180,6 +185,26 @@ async function collectLive(raw) {
   console.log("This covers only what a signed-out visitor downloads. For the scripts of the pages behind sign-in, use --local.");
   if (scripts.length === 0) problems.push("No scripts were found on the sign-in page. Check the address.");
   if (unreadable > 0) problems.push("Some scripts could not be read, so the check is incomplete.");
+
+  // One load in Chrome, where only this host and the hosts the policy names
+  // resolve. Imported here, so that --local loads nothing of the browser's.
+  console.log("\nThe sign-in page in Chrome, under its content security policy:");
+  const policy = page.response.headers.get("content-security-policy");
+  if (!policy) {
+    console.log("  NOT RUN (the page has no policy)");
+  } else {
+    const { checkPagePolicy } = await import("./live-policy.mjs");
+    const checked = await checkPagePolicy(`${origin}/sign-in`, policy);
+    if (!checked.ran) {
+      console.log(`  NOT RUN: ${checked.reason}`);
+      problems.push("The policy check in Chrome was not run, so it is not known whether the sign-in page keeps to its policy.");
+    } else if (checked.violations.length > 0) {
+      for (const line of checked.violations) console.log(`  VIOLATION: ${line}`);
+      problems.push("Chrome refused something on the sign-in page under its content security policy.");
+    } else {
+      console.log("  no violation, in one load of the sign-in page");
+    }
+  }
   return { bodies, problems };
 }
 

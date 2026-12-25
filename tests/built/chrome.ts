@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import type { Readable, Writable } from "node:stream";
@@ -23,7 +23,10 @@ import type { Readable, Writable } from "node:stream";
 // to the live app. It is driven through the pipe alone, never a debugging
 // port, which any process on the computer could use. It is given only the
 // part of the environment it needs, and reaches no host but the app's and the
-// share check's other site, both on this computer.
+// share check's other site, both on this computer. `pnpm check:live`
+// (scripts/live-policy.mjs, USE-186) also loads the deployed sign-in page in
+// it: then the deployed app's host and the hosts its policy names resolve
+// too, and nothing else does.
 
 export const NO_CHROME =
   'No Chrome for the page check. Install Google Chrome, or set CHROME_PATH to a Chrome or Chromium program (README, "Checks").';
@@ -63,8 +66,10 @@ const LISTENER = `addEventListener("securitypolicyviolation", (event) => {
 // Next.js's bootstrap has run (it sets window.next), and React has taken over
 // the page (it marks each element it hydrates, the body among them).
 const READY = `Boolean(window.next?.version) && Object.keys(document.body ?? {}).some((key) => key.startsWith("__reactFiber$"))`;
-// The only events read; the rest (responses, frames, the console) are dropped.
+// The only events read; the rest (other responses, frames, the console) are dropped.
 const KEPT = new Set(["Page.lifecycleEvent", "Runtime.bindingCalled", "Audits.issueAdded", "Runtime.exceptionThrown", "Network.requestWillBeSent"]);
+/** Whether an event is kept: one of those, or the answer to a document's load, which says where the page came from. */
+const kept = (message: Message) => KEPT.has(message.method ?? "") || (message.method === "Network.responseReceived" && message.params?.type === "Document");
 // How long a new tab, or the service worker's own target, may take to appear.
 const TARGET_MS = 10_000;
 
@@ -89,6 +94,17 @@ export const APP_WINDOW = `(() => {
 export type SentRequest = { method: string; url: string };
 /** The fields of a document's navigation timing entry that the share page reads. */
 export type NavigationEntry = { type: string; redirectCount: number; name: string };
+/**
+ * What answered a page's load, as Chrome's network events tell it: the
+ * address that answered, its HTTP status, and how many redirects led there.
+ * Not read from the page, whose own script could say otherwise.
+ */
+export type DocumentAnswer = { url: string; status: number; redirects: number };
+
+/** What a page's own script threw while Chrome evaluated something in it. Its message quotes the page. */
+export class PageThrew extends Error {
+  override name = "PageThrew";
+}
 
 // Removes the profile folder after a run that could not: vitest's watchdog
 // kills a test process with SIGKILL as soon as Ctrl-C ends the main one, so
@@ -149,13 +165,34 @@ export function findChrome(
   return found;
 }
 
+// One host name, written out: no wildcard, port, scheme or space, and no
+// comma, which would start another of Chrome's host rules.
+const HOST_NAME = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+// Google's own names, so that no host let through could be one of Google's
+// services: google.com, google.co.uk, dns.google and the like.
+const GOOGLE_NAME = /(?:^|\.)(?:google(?:\.[a-z]{2,3}){1,2}|[a-z0-9-]+\.google|googleapis\.com|gstatic\.com|googleusercontent\.com|ggpht\.com|gvt1\.com|gvt2\.com|doubleclick\.net|google-analytics\.com|googletagmanager\.com|googlesyndication\.com|recaptcha\.net|youtube\.com|ytimg\.com|googlevideo\.com|withgoogle\.com|goo\.gl|firebaseio\.com|appspot\.com)$/;
+
+/** Whether `host` may be let through Chrome's host rules: one plain host name that isn't Google's. */
+export function hostAllowed(host: string): boolean {
+  return HOST_NAME.test(host) && !GOOGLE_NAME.test(host);
+}
+
 /**
  * Chrome's arguments: headless, the debugging pipe and no port, and the new
  * profile folder given, never another. --use-mock-keychain stops macOS from
- * holding an unattended run at a Keychain prompt.
+ * holding an unattended run at a Keychain prompt. `hosts`: host names that
+ * resolve besides this computer's own, for check:live's load of a deployed
+ * page; each must pass `hostAllowed`.
  */
-export function chromeArguments(profileDir: string): string[] {
+export function chromeArguments(profileDir: string, hosts: readonly string[] = []): string[] {
   if (!path.isAbsolute(profileDir)) throw new Error("Chrome needs a new profile folder of its own, as an absolute path.");
+  const refused = hosts.find((host) => !hostAllowed(host));
+  if (refused !== undefined) throw new Error("Chrome may be let reach only plain host names that aren't Google's.");
+  // This computer's own two always resolve; each other host is named once.
+  const reached = [...new Set(hosts)]
+    .filter((host) => host !== "127.0.0.1" && host !== "localhost")
+    .map((host) => `, EXCLUDE ${host}`)
+    .join("");
   return [
     "--headless",
     "--remote-debugging-pipe",
@@ -178,10 +215,26 @@ export function chromeArguments(profileDir: string): string[] {
     // 127.0.0.1, and the share check's other site on localhost. A tab sent to
     // any other host would still have Chrome look up google.com, outside this
     // rule, for its error page: the pages here never leave this computer.
-    "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost",
+    // check:live's one page is on a host it lets through, which has just
+    // answered check:live's own request for it. Chrome's error page for a
+    // name that didn't resolve would look up google.com and ask Google's
+    // public DNS why, outside this rule: the profile's preferences turn that
+    // off (PROFILE_PREFERENCES).
+    `--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost${reached}`,
     "--disable-features=AutofillServerCommunication",
     "about:blank",
   ];
+}
+
+// The new profile's preferences, which Chrome reads as it starts. Off: the
+// error page's check of why a name didn't resolve, which looks up google.com
+// and sends a query to Google's public DNS, past the host rules (USE-186).
+export const PROFILE_PREFERENCES = { alternate_error_pages: { enabled: false } };
+
+/** Writes PROFILE_PREFERENCES into the new profile folder `profile`, before Chrome starts with it. */
+export function writeProfilePreferences(profile: string): void {
+  mkdirSync(path.join(profile, "Default"));
+  writeFileSync(path.join(profile, "Default", "Preferences"), JSON.stringify(PROFILE_PREFERENCES));
 }
 
 // All that Chrome needs of the test process's environment: PATH, for Linux's
@@ -263,7 +316,7 @@ function connect(toChrome: Writable, fromChrome: Readable) {
       else pending.resolve(message.result ?? {});
       return;
     }
-    if (!message.method || !KEPT.has(message.method)) return;
+    if (!message.method || !kept(message)) return;
     events.push(message);
     for (const waiter of [...waiters]) {
       if (!waiter.match(message)) continue;
@@ -352,9 +405,10 @@ export type ChromeTab = {
    * watches the page for a violation instead, until the first one or a
    * deadline (`afterLoad`). `then` (an expression) is run in the page once
    * it is ready, before that: the check's own test causes a late violation
-   * with it.
+   * with it. Also where the tab is then (`pathname`, `origin`), and what
+   * answered the load itself (`answer`).
    */
-  open: (url: string, options?: { until?: string; then?: string; watchLate?: boolean }) => Promise<PageReport & { pathname: string }>;
+  open: (url: string, options?: { until?: string; then?: string; watchLate?: boolean }) => Promise<PageReport & { pathname: string; origin: string; answer: DocumentAnswer | null }>;
   /** Hands the page's timer a string, which the page's policy must refuse, and returns whether it ran and what was reported. */
   refuseStringTimer: () => Promise<PageReport & { ran: boolean }>;
   /** Loads `url`, which need not be the app's, and waits until `until` (an expression) holds. */
@@ -398,15 +452,21 @@ export type Chrome = {
   close: () => Promise<void>;
 };
 
-/** Starts Chrome headless with a new empty profile, and waits until it answers. */
-export async function launchChrome(): Promise<Chrome> {
+/**
+ * Starts Chrome headless with a new empty profile, and waits until it answers.
+ * `hosts`: as in `chromeArguments`, checked before anything is made.
+ */
+export async function launchChrome(options: { hosts?: readonly string[] } = {}): Promise<Chrome> {
   const program = findChrome();
+  // Checked before the profile folder is made, so a refusal leaves nothing behind.
+  chromeArguments(path.resolve(tmpdir()), options.hosts);
   // Resolved, so the profile's path begins with exactly what the reaper is told is the temporary folder.
   const temp = path.resolve(tmpdir());
   const profile = mkdtempSync(path.join(temp, "tuckaway-chrome-"));
   const home = path.join(profile, "home");
   mkdirSync(home);
-  const child = spawn(program, chromeArguments(profile), { env: chromeEnvironment(home), stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"] });
+  writeProfilePreferences(profile);
+  const child = spawn(program, chromeArguments(profile, options.hosts), { env: chromeEnvironment(home), stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"] });
   let stderrTail = "";
   const keepStderr = (chunk: Buffer) => {
     stderrTail = (stderrTail + chunk.toString("utf8")).slice(-STDERR_KEPT);
@@ -534,7 +594,7 @@ export async function launchChrome(): Promise<Chrome> {
       });
       if (reply.exceptionDetails) {
         const said = text(reply.exceptionDetails.exception?.description) || text(reply.exceptionDetails.text);
-        throw new Error(`The page threw while Chrome evaluated ${expression}: ${said.split("\n")[0]}`);
+        throw new PageThrew(`The page threw while Chrome evaluated ${expression}: ${said.split("\n")[0]}`);
       }
       return reply.result?.value;
     }
@@ -615,7 +675,19 @@ export async function launchChrome(): Promise<Chrome> {
         message.params?.loaderId === navigation.loaderId &&
         message.params?.name === name;
       await pipe.waitFor(`load event for ${url}`, ofThisLoad("load"), since, LOAD_MS);
-      return { since, ofThisLoad };
+      return { since, ofThisLoad, frameId: navigation.frameId, loaderId: navigation.loaderId };
+    }
+
+    /** What answered the load `loaderId` started in `frameId`; null unless Chrome reported exactly one answer. */
+    function answerTo(since: number, frameId: string, loaderId: string): DocumentAnswer | null {
+      const mine = pipe.events
+        .slice(since)
+        .filter((message) => message.sessionId === sessionId && message.params?.frameId === frameId && message.params?.loaderId === loaderId && message.params?.type === "Document");
+      const answers = mine.filter((message) => message.method === "Network.responseReceived");
+      if (answers.length !== 1) return null;
+      const response = record(answers[0].params?.response);
+      const redirects = mine.filter((message) => message.method === "Network.requestWillBeSent" && message.params?.redirectResponse !== undefined).length;
+      return { url: text(response.url), status: count(response.status), redirects };
     }
 
     return {
@@ -629,7 +701,7 @@ export async function launchChrome(): Promise<Chrome> {
       },
 
       async open(url, options = {}) {
-        const { since, ofThisLoad } = await navigate(url);
+        const { since, ofThisLoad, frameId, loaderId } = await navigate(url);
         await until(READY, READY_MS, `${url} did not run Next.js's bootstrap and get hydrated by React`, since);
         if (options.until) await until(options.until, READY_MS, `${url} did not reach ${options.until}`, since);
         if (options.then) await evaluate(options.then);
@@ -641,7 +713,12 @@ export async function launchChrome(): Promise<Chrome> {
         if (wait.watch) await pipe.waitFor(`violation on ${url}`, (message) => reportedByPage(message) || listedByChrome(message), since, wait.ms).catch(() => {});
         else await sleep(wait.ms);
         // Evaluating after the wait also takes in whatever the page sent before it.
-        return { pathname: text(await evaluate("location.pathname")), ...reportsSince(since) };
+        return {
+          pathname: text(await evaluate("location.pathname")),
+          origin: text(await evaluate("location.origin")),
+          answer: answerTo(since, frameId, loaderId),
+          ...reportsSince(since),
+        };
       },
 
       async refuseStringTimer() {
