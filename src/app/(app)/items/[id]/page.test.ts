@@ -71,8 +71,8 @@ describe("the item page's backups flag", () => {
 });
 
 describe("the item's own drawing (USE-313)", () => {
-  // After a tap, ItemArrival draws the first frame and the item replaces it
-  // in a deferred render, which React does not hold. A boundary of the
+  // After a tap with the frame kept, ItemArrival draws the first frame and the
+  // item replaces it in a deferred render, which React does not hold. A boundary of the
   // item's own that showed its fallback would be held again: content that
   // replaces a fallback waits until 300ms after the fallback showed. Add one
   // only with that looked at again (docs/ARCHITECTURE.md, USE-313).

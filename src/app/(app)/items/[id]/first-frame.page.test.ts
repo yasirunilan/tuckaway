@@ -19,9 +19,10 @@ import { ItemSkeleton } from "./skeleton";
 // A5): the page's own boundary, as page.tsx draws it, with the row's
 // heading over the loading shape until the answer takes its place. The
 // router's part, drawing the kept frame at the tap, is checked in
-// tests/built/. After a tap the first frame is the boundary's content, never
-// its fallback: React holds what replaces a fallback until 300ms after the
-// fallback showed.
+// tests/built/. After a tap with the frame kept, the first frame is the
+// boundary's content, not its fallback: React holds what replaces a fallback
+// until 300ms after the fallback showed. Before the frame has arrived the
+// router can draw the fallback, which draws the same first frame.
 
 const params: { id: string } = { id: "" };
 vi.mock("next/navigation", () => ({
@@ -98,9 +99,10 @@ function Fallback() {
   return createElement(ItemFirstFrame);
 }
 
-/** The item page's `main` as page.tsx draws it: the boundary, with the loading state as its fallback, and the item inside ItemArrival. */
-function pageOf(Answer: () => ReactNode, state?: SaveState) {
-  return createElement(SaveProvider, state ? { initial: state } : null, createElement("main", null, createElement(Suspense, { fallback: createElement(Fallback) }, createElement(ItemArrival, null, createElement(Answer)))));
+/** The item page's `main` as page.tsx draws it: the boundary, with the loading state as its fallback, and the item inside ItemArrival (or, with `arrival` false, straight inside the boundary). */
+function pageOf(Answer: () => ReactNode, state?: SaveState, arrival = true) {
+  const item = arrival ? createElement(ItemArrival, null, createElement(Answer)) : createElement(Answer);
+  return createElement(SaveProvider, state ? { initial: state } : null, createElement("main", null, createElement(Suspense, { fallback: createElement(Fallback) }, item)));
 }
 
 async function drawPage(Answer: () => ReactNode, state?: SaveState, strict = false) {
@@ -155,6 +157,24 @@ describe("the item page's first frame, after a tap on a row", () => {
     expect(main().textContent).not.toMatch(/the note's own words|https:|Reading this/);
     // Drawn as the boundary's content: its fallback never showed.
     expect(drawn.fallbacks).toBe(0);
+  });
+
+  it("draws the same first frame from the boundary's fallback, as on a tap before the frame has arrived", async () => {
+    const row = rowOf("note", { title: "A made-up title" });
+    noteOpened(ID, row);
+    await drawPage(heldAnswer().Answer);
+    const asContent = main().innerHTML;
+    expect(drawn.fallbacks).toBe(0);
+    cleanup();
+
+    noteOpened(ID, row);
+    const { Answer } = heldAnswer();
+    await act(async () => {
+      render(pageOf(Answer, undefined, false));
+    });
+    expect(drawn.fallbacks).toBe(1);
+    expect(heading().textContent).toBe("Note: A made-up title");
+    expect(main().innerHTML).toBe(asContent);
   });
 
   it("shows the heading under StrictMode too, where React draws it twice", async () => {

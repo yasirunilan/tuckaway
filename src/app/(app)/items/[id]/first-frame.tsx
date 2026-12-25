@@ -33,13 +33,16 @@ export function ItemFirstFrame() {
 const FIRST = Symbol("the first frame");
 
 /**
- * The item, inside the page's boundary (USE-313). After a tap, with a heading
- * handed over, the first frame is drawn here as the page's content, and the
- * item takes its place in a deferred render as soon as it has arrived. React
- * holds content that replaces a boundary's fallback until 300ms after the
- * fallback first showed, so a first frame drawn as the fallback would hold
- * up an item that arrives sooner. With nothing handed over, the item is
- * drawn as before: the boundary's fallback, then the item.
+ * The item, inside the page's boundary (USE-313). After a tap with the frame
+ * kept, with a heading handed over, the first frame is drawn here as the
+ * page's content, and the item takes its place in a deferred render as soon
+ * as it has arrived. React holds content that replaces a boundary's fallback
+ * until 300ms after the fallback first showed, so a first frame drawn as the
+ * fallback would hold up an item that arrives sooner. On a tap before the
+ * frame has arrived the router can draw the fallback instead, which draws
+ * the same first frame, and the item then waits for that hold, as before.
+ * With nothing handed over, the item is drawn as before: the boundary's
+ * fallback, then the item.
  */
 export function ItemArrival({ children }: { children: ReactNode }) {
   const given = useHandOff();
