@@ -9,7 +9,7 @@ import { MINUTE_TEXT } from "@/lib/limits/slow-down";
 import type { ShrunkImage } from "@/lib/save/shrink";
 import { SEARCH_PAUSE_MS } from "@/lib/search/state";
 
-import { focusWhenGone, whenGone } from "../../../tests/focus-when-gone";
+import { focusWhenClosed, focusWhenGone, whenGone } from "../../../tests/focus-when-gone";
 import { AddControl } from "./add-control";
 import { ItemList } from "./item-list";
 import { SaveProvider } from "./save-provider";
@@ -449,6 +449,8 @@ describe("home's Show more, when a line above Try again would push it under the 
 // the sheet closes.
 describe("the out-of-date notice on home", () => {
   const PARAGRAPH = "You're signed in to a different account now. Reload to see that account's items.";
+  // The add sheet's own words for it, and its Reload.
+  const SHEET_SAID = "This tab is signed in to a different account now. Copy your text, then reload.Reload";
 
   beforeEach(() => {
     resetOpened();
@@ -478,8 +480,12 @@ describe("the out-of-date notice on home", () => {
     expect(screen.getByRole("heading", { name: "This tab is out of date", description: PARAGRAPH })).toBe(own);
     expect(own.getAttribute("tabindex")).toBe("-1");
     expect(own.closest("section")?.hasAttribute("role")).toBe(false);
-    // The add sheet's alert region stays, closed and empty.
-    for (const region of document.querySelectorAll('[role="alert"]')) expect(region.textContent).toBe("");
+    // No alert on the page has words. A closed add sheet's region keeps what it said while the sheet slides
+    // away (USE-311), inert there, so nothing in it is read: the built sheet-motion test checks that.
+    for (const region of document.querySelectorAll('[role="alert"]')) {
+      const leaving = region.closest("dialog:not([open])") !== null;
+      expect(leaving ? ["", SHEET_SAID] : [""]).toContain(region.textContent);
+    }
   }
 
   /** The add sheet opened from the floating Save, with a note typed and its Save pressed: the save is on its way. */
@@ -562,10 +568,11 @@ describe("the out-of-date notice on home", () => {
     wholeHome();
     const { dialog } = await saveNote(user);
     await network.answer();
-    // The sheet's Reload goes with its message as the sheet closes.
+    // The sheet's message and Reload stay while it slides away (USE-311), so the task that closes it is the dialog's.
     const reload = within(dialog).getByRole("button", { name: "Reload" });
-    const focused = await focusWhenGone(reload, () => close(dialog));
+    const focused = await focusWhenClosed(dialog, () => close(dialog));
     expect(dialog.open).toBe(false);
+    expect(reload.isConnected).toBe(true);
     expectReadFromHeading(focused);
   });
 
@@ -608,8 +615,7 @@ describe("the out-of-date notice on home", () => {
       expect(dialog.contains(document.activeElement)).toBe(true);
       expect(within(dialog).getByRole("alert").textContent).toContain("This tab is signed in to a different account now. Copy your text, then reload.");
 
-      const reload = within(dialog).getByRole("button", { name: "Reload" });
-      expectReadFromHeading(await focusWhenGone(reload, () => within(dialog).getByRole("button", { name: "Close" }).click()));
+      expectReadFromHeading(await focusWhenClosed(dialog, () => within(dialog).getByRole("button", { name: "Close" }).click()));
     });
   });
   // A page the router keeps hidden after Back can show the notice too.
@@ -633,8 +639,7 @@ describe("the out-of-date notice on home", () => {
     await network.answer();
     const headings = [...document.querySelectorAll<HTMLElement>("main [data-stale-heading]")];
     expect(headings.map((heading) => heading.checkVisibility())).toEqual([false, true]);
-    const reload = within(dialog).getByRole("button", { name: "Reload" });
-    const focused = await focusWhenGone(reload, () => within(dialog).getByRole("button", { name: "Close" }).click());
+    const focused = await focusWhenClosed(dialog, () => within(dialog).getByRole("button", { name: "Close" }).click());
     expect(dialog.open).toBe(false);
     expect(focused).toBe(headings[1]);
     expect(document.activeElement).toBe(headings[1]);
