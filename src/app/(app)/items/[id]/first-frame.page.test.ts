@@ -1,5 +1,6 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
-import { createElement, StrictMode, Suspense, use, type ReactNode } from "react";
+import { createElement, startTransition, StrictMode, Suspense, use, useLayoutEffect, type ReactNode } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -10,7 +11,7 @@ import { toListItem, unreadableListItem, type ItemKind, type ListItem } from "@/
 
 import NotFound from "../../not-found";
 import { SaveProvider } from "../../save-provider";
-import { ItemFirstFrame } from "./first-frame";
+import { ItemArrival, ItemFirstFrame } from "./first-frame";
 import { ItemLoadError, ItemScreen } from "./item-view";
 import { ItemSkeleton } from "./skeleton";
 
@@ -18,7 +19,9 @@ import { ItemSkeleton } from "./skeleton";
 // A5): the page's own boundary, as page.tsx draws it, with the row's
 // heading over the loading shape until the answer takes its place. The
 // router's part, drawing the kept frame at the tap, is checked in
-// tests/built/.
+// tests/built/. After a tap the first frame is the boundary's content, never
+// its fallback: React holds what replaces a fallback until 300ms after the
+// fallback showed.
 
 const params: { id: string } = { id: "" };
 vi.mock("next/navigation", () => ({
@@ -82,9 +85,26 @@ function heldAnswer() {
   };
 }
 
-/** The item page's `main` as page.tsx draws it: the boundary, with the first frame as its fallback. */
+/**
+ * How many times the boundary's fallback has been put in the page. Counted
+ * when it is committed, not when it is rendered: React also renders a
+ * fallback while it tries a deferred render, and throws that away.
+ */
+const drawn = { fallbacks: 0 };
+function Fallback() {
+  useLayoutEffect(() => {
+    drawn.fallbacks += 1;
+  }, []);
+  return createElement(ItemFirstFrame);
+}
+
+/** The item page's `main` as page.tsx draws it: the boundary, with the loading state as its fallback, and the item inside ItemArrival. */
+function pageOf(Answer: () => ReactNode, state?: SaveState) {
+  return createElement(SaveProvider, state ? { initial: state } : null, createElement("main", null, createElement(Suspense, { fallback: createElement(Fallback) }, createElement(ItemArrival, null, createElement(Answer)))));
+}
+
 async function drawPage(Answer: () => ReactNode, state?: SaveState, strict = false) {
-  const page = createElement(SaveProvider, state ? { initial: state } : null, createElement("main", null, createElement(Suspense, { fallback: createElement(ItemFirstFrame) }, createElement(Answer))));
+  const page = pageOf(Answer, state);
   await act(async () => {
     render(strict ? createElement(StrictMode, null, page) : page);
   });
@@ -95,6 +115,7 @@ const main = () => document.querySelector("main")!;
 
 beforeEach(() => {
   resetOpened();
+  drawn.fallbacks = 0;
   params.id = ID;
   history.replaceState(null, "", "/");
 });
@@ -132,6 +153,8 @@ describe("the item page's first frame, after a tap on a row", () => {
     expect(bars).toHaveLength(3);
     // Never the note's words, the address or "Reading this page…".
     expect(main().textContent).not.toMatch(/the note's own words|https:|Reading this/);
+    // Drawn as the boundary's content: its fallback never showed.
+    expect(drawn.fallbacks).toBe(0);
   });
 
   it("shows the heading under StrictMode too, where React draws it twice", async () => {
@@ -166,6 +189,7 @@ describe("the item page's loading state, with nothing usable handed over", () =>
     await drawPage(Answer);
     expect(main().innerHTML).toBe(skeleton);
     expect(screen.queryByRole("heading")).toBeNull();
+    expect(drawn.fallbacks).toBeGreaterThan(0);
   });
 
   it("is today's after a step through history onto the item", async () => {
@@ -238,5 +262,66 @@ describe("the server's answer to the first frame", () => {
       render(createElement(SaveProvider, null, createElement(ItemScreen, { owner: OWNER, initial: detail() })));
     });
     expect(handOffFor(ID)).toBeNull();
+  });
+});
+
+describe("the item arriving after the first frame (USE-313, line 5)", () => {
+  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  const loaded = () => document.querySelector('main h1[tabindex="-1"]');
+
+  /**
+   * Draws the page as the router does at a tap, in a transition, and gives
+   * the item 50ms after the first drawing. Outside `act`, which skips React's
+   * hold on a fallback: React schedules the work itself, as in the browser.
+   * Returns what was drawn first, and how long after it the item showed.
+   */
+  async function arriving() {
+    let give!: (node: ReactNode) => void;
+    const answer = new Promise<ReactNode>((resolve) => (give = resolve));
+    const Answer = () => use(answer);
+    const globals = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    globals.IS_REACT_ACT_ENVIRONMENT = false;
+    const container = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(container);
+    const times: { first: number | null; loaded: number | null } = { first: null, loaded: null };
+    const observer = new MutationObserver(() => {
+      const now = performance.now();
+      if (times.first === null && document.querySelector("main")?.firstChild) times.first = now;
+      if (times.loaded === null && loaded()) times.loaded = now;
+    });
+    observer.observe(container, { childList: true, subtree: true, characterData: true });
+    try {
+      startTransition(() => root.render(pageOf(Answer)));
+      while (times.first === null) await sleep(1);
+      const first = { heading: screen.queryByRole("heading", { level: 1 })?.textContent ?? null, html: main().innerHTML };
+      await sleep(50);
+      give(createElement(ItemScreen, { owner: OWNER, initial: detail() }));
+      const until = performance.now() + 1000;
+      while (times.loaded === null && performance.now() < until) await sleep(5);
+      return { first, after: times.loaded === null ? null : times.loaded - times.first, heading: loaded()?.textContent ?? null };
+    } finally {
+      observer.disconnect();
+      root.unmount();
+      container.remove();
+      globals.IS_REACT_ACT_ENVIRONMENT = true;
+    }
+  }
+
+  it("shows the item as soon as it arrives after a tap, never held for 300ms, and never draws the fallback", async () => {
+    noteOpened(ID, rowOf("note", { title: "A made-up title" }));
+    const { first, after, heading } = await arriving();
+    expect(first.heading).toBe("Note: A made-up title");
+    expect(heading).toBe("Note: A made-up title");
+    // Given 50ms after the first drawing; React would hold it until 300ms.
+    expect(after).toBeLessThan(150);
+    expect(drawn.fallbacks).toBe(0);
+  });
+
+  it("draws today's loading state, then the item, with nothing handed over", async () => {
+    const { first, after, heading } = await arriving();
+    expect(first).toEqual({ heading: null, html: renderToString(createElement(ItemSkeleton)) });
+    expect(drawn.fallbacks).toBeGreaterThan(0);
+    expect(after).not.toBeNull();
+    expect(heading).toBe("Note: A made-up title");
   });
 });

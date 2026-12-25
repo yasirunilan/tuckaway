@@ -107,6 +107,21 @@ describe("a touch on a row on home", () => {
     expect(handOffFor(idOf(30))).toEqual({ id: idOf(30), kind: "image", heading: "This item can't be shown", unreadable: true });
   });
 
+  // A row's own words are not the page's heading: an untitled note's row
+  // shows its words, and an untitled link's row its address.
+  it.each([
+    ["an untitled note: the kind's word, never its words", { kind: "note" as const, sourceUrl: null, note: "the note's own words" }, "Note"],
+    ["an untitled link: its host, as the link block writes it", { kind: "link" as const, sourceUrl: "https://www.walks.example:8443/a/b?c=1", note: null }, "www.walks.example:8443"],
+  ])("hands over the page's own heading for %s", (_what, saved, heading) => {
+    const untitled = toListItem({ id: idOf(40), status: "ready", skipAi: true, createdAt: "2026-12-05T11:00:00+00:00", title: null, ...saved });
+    expect(untitled.title).not.toBe(heading);
+    drawHome([untitled, ...ROWS.slice(0, 2)]);
+    const link = linkTo(idOf(40));
+    fireEvent.pointerDown(link);
+    fireEvent.click(link);
+    expect(handOffFor(idOf(40))).toEqual({ id: idOf(40), kind: saved.kind, heading, unreadable: false });
+  });
+
   it("asks for nothing and hands nothing over for an image still uploading, which has no page", () => {
     const uploading = { ...row(31), kind: "image", status: "uploading" } as ListItem;
     drawHome([uploading]);

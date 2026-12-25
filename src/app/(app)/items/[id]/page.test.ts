@@ -1,3 +1,6 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
 import { isValidElement, Suspense, type ReactElement, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -14,6 +17,7 @@ vi.mock("@/lib/items/deps", () => ({
 
 const { default: ItemPage } = await import("./page");
 const { ItemScreen } = await import("./item-view");
+const { ItemArrival } = await import("./first-frame");
 
 /** The first element of `type` in an element tree, as written: no component is run. */
 function find(node: ReactNode, type: unknown): ReactElement<Record<string, unknown>> | null {
@@ -32,10 +36,13 @@ function find(node: ReactNode, type: unknown): ReactElement<Record<string, unkno
 /** The `backups` the page gives the item's screen, for one request. */
 async function backupsGiven(): Promise<unknown> {
   const page = ItemPage({ params: Promise.resolve({ id: ID }) } as Parameters<typeof ItemPage>[0]);
-  const boundary = find(page, Suspense) as ReactElement<{ children: Promise<ReactElement<{ id: string }>> }> | null;
+  const boundary = find(page, Suspense);
   if (!boundary) throw new Error("The page has no Suspense boundary.");
-  const saved = await boundary.props.children;
-  const drawn = await (saved.type as (props: { id: string }) => Promise<ReactNode>)(saved.props);
+  // The item, inside ItemArrival, inside the boundary (USE-313).
+  const arrival = find(boundary.props.children as ReactNode, ItemArrival) as ReactElement<{ children: ReactElement<Record<string, unknown>> }> | null;
+  if (!arrival) throw new Error("The page's boundary has no ItemArrival.");
+  const saved = arrival.props.children;
+  const drawn = await (saved.type as (props: Record<string, unknown>) => Promise<ReactNode>)(saved.props);
   const screen = find(drawn, ItemScreen);
   if (!screen) throw new Error("The page drew no item screen.");
   return screen.props.backups;
@@ -60,5 +67,19 @@ describe("the item page's backups flag", () => {
 
     vi.stubEnv("BACKUP_AGE_RECIPIENT", "");
     expect(await backupsGiven()).toBe(false);
+  });
+});
+
+describe("the item's own drawing (USE-313)", () => {
+  // After a tap, ItemArrival draws the first frame and the item replaces it
+  // in a deferred render, which React does not hold. A boundary of the
+  // item's own that showed its fallback would be held again: content that
+  // replaces a fallback waits until 300ms after the fallback showed. Add one
+  // only with that looked at again (docs/ARCHITECTURE.md, USE-313).
+  it("has no Suspense boundary of its own in the item page's files", () => {
+    const folder = fileURLToPath(new URL(".", import.meta.url));
+    const files = readdirSync(folder).filter((name) => name.endsWith(".tsx") && name !== "page.tsx" && name !== "first-frame.tsx");
+    expect(files).toContain("item-view.tsx");
+    for (const name of files) expect(readFileSync(`${folder}${name}`, "utf8"), name).not.toMatch(/\bSuspense\b|\blazy\(/);
   });
 });

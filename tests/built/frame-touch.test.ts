@@ -17,8 +17,12 @@ import { startBuiltApp, type BuiltApp } from "./start-app";
 // - with the frame kept and the answer held, a tap draws the row's heading
 //   within 50 ms, and the answer keeps the same words in place, with the
 //   router's announcement made once;
+// - with the answer given 100 ms after the first frame, the whole page shows
+//   within 150 ms of it, with the heading in every frame between: React
+//   would hold an answer that replaced the boundary's fallback until 300 ms;
 // - a tap 50 ms after the touch, before the frame has come, is no later
-//   than a tap with no frame;
+//   than a tap with no frame, and both draw the row's heading over the
+//   loading shape first, never the title bar;
 // - a press by keyboard makes no touch and asks for nothing;
 // - search results do the same as home's rows;
 // - a reload, a typed address and Forward show today's loading state.
@@ -131,6 +135,7 @@ const WATCH = `(() => {
     const send = () =>
       original(input, init).then((response) => {
         if (ask) response.clone().text().then((text) => frame.answers.push({ path: url.pathname, segment, status: response.status, cacheControl: response.headers.get("cache-control"), text }));
+        else if (window.__timeAnswer) response.clone().arrayBuffer().then(() => (frame.answerInAt = performance.now()), () => {});
         return response;
       });
     if (ask) frame.asks.push({ path: url.pathname, segment });
@@ -168,6 +173,26 @@ const WATCH_PAGE = `(() => {
   new MutationObserver(look).observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
   return true;
 })()`;
+
+// Each animation frame from now until the whole page has been drawn: the
+// item page's heading then on screen, if any, and whether it is the page's
+// own.
+const SAMPLE_FRAMES = `(() => {
+  const frame = window.__frame;
+  frame.samples = [];
+  const until = performance.now() + 10000;
+  const sample = () => {
+    const h1 = [...document.querySelectorAll("main section > h1, main article h1")].find((h) => h.checkVisibility());
+    const whole = Boolean(h1 && h1.getAttribute("tabindex") === "-1");
+    frame.samples.push({ at: performance.now(), text: h1 ? h1.textContent : null, whole });
+    if (!whole && performance.now() < until) requestAnimationFrame(sample);
+  };
+  requestAnimationFrame(sample);
+  return true;
+})()`;
+
+// The whole page: the page's own heading, which can take focus from script.
+const WHOLE_PAGE = `[...document.querySelectorAll("main article h1")].some((h) => h.checkVisibility() && h.getAttribute("tabindex") === "-1")`;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -249,6 +274,13 @@ async function askedFor(tab: ChromeTab) {
   return (await tab.run(`window.__frame.asks`)) as { path: string; segment: string | null }[];
 }
 
+/** That the item page's first drawing was the row's heading `read`, over the loading shape, and not the title bar before it (docs/DESIGN.md, A5). */
+async function headingDrawnFirst(tab: ChromeTab, read: string) {
+  const first = (await tab.run(`({ heading: window.__frame.headings[0] ?? null, shownAt: window.__frame.shownAt })`)) as { heading: { text: string; focusable: boolean; at: number } | null; shownAt: number | null };
+  expect(first.heading).toMatchObject({ text: read, focusable: false });
+  expect(first.heading?.at).toBe(first.shownAt);
+}
+
 it("asks for the empty frame once, in 2 requests, for 20 touches that scroll or press long, and reads, counts and opens nothing", async () => {
   const tab = await phoneHome(owner);
   const before = await counts(owner);
@@ -309,6 +341,63 @@ it("draws the tapped row's heading within 50 ms with the frame kept, and the ans
   expect(after.csp).toEqual([]);
 });
 
+it("shows the whole page within 150 ms of an answer given 100 ms after the first frame, with the heading in every frame between", async () => {
+  const tab = await phoneHome(owner);
+  // One item page first, so that the one timed is not the server's first.
+  const before = await rowTitled(tab, TITLE(7));
+  await touch(tab, before, "tap");
+  await tab.waitFor(`location.pathname === ${JSON.stringify(before)} && ${WHOLE_PAGE}`, "the first item page");
+  await tab.run(`(history.back(), true)`);
+  await tab.waitFor(`location.pathname === "/" && ${ROWS}.length >= ${ROW_COUNT}`, "home shown again");
+
+  const href = await rowTitled(tab, TITLE(6));
+  await touch(tab, href, "scroll");
+  await askedFor(tab);
+  await tab.run(`(window.__holdAnswer = true, window.__timeAnswer = true, ${WATCH_PAGE}, ${SAMPLE_FRAMES})`);
+  await touch(tab, href, "tap");
+  const read = `Note: ${TITLE(6)}`;
+  await tab.waitFor(`window.__frame.headings.some((h) => h.text === ${JSON.stringify(read)})`, "the first frame's heading");
+  // Timed in the page: the answer is sent 100 ms after the first frame.
+  const releasedAfter = Number(
+    await tab.run(`new Promise((done) => {
+      const frame = window.__frame;
+      frame.firstAt = frame.headings.find((h) => h.text === ${JSON.stringify(read)}).at;
+      setTimeout(() => {
+        frame.releasedAt = performance.now();
+        window.__holdAnswer = false;
+        frame.held.splice(0).forEach((go) => go());
+        done(frame.releasedAt - frame.firstAt);
+      }, Math.max(0, frame.firstAt + 100 - performance.now()));
+    })`),
+  );
+  await tab.waitFor(WHOLE_PAGE, "the item page");
+  await sleep(300);
+  const seen = (await tab.run(`(() => {
+    const frame = window.__frame;
+    const whole = frame.headings.find((h) => h.focusable);
+    return {
+      headings: frame.headings.map((h) => ({ text: h.text, focusable: h.focusable })),
+      afterRelease: whole.at - frame.releasedAt,
+      touchToWhole: whole.at - frame.touchedAt,
+      answerIn: frame.answerInAt === undefined ? null : frame.answerInAt - frame.releasedAt,
+      between: frame.samples.filter((s) => s.at >= frame.firstAt && s.at <= whole.at).map((s) => s.text),
+    };
+  })()`)) as { headings: { text: string; focusable: boolean }[]; afterRelease: number; touchToWhole: number; answerIn: number | null; between: (string | null)[] };
+
+  expect(releasedAfter).toBeGreaterThanOrEqual(100);
+  expect(releasedAfter).toBeLessThan(130);
+  expect(seen.headings).toEqual([
+    { text: read, focusable: false },
+    { text: read, focusable: true },
+  ]);
+  // The answer, read by the server after the release, and drawn: an answer
+  // held until 300 ms after the first frame would come 200 ms after it.
+  expect(seen.afterRelease, JSON.stringify({ touchToWhole: seen.touchToWhole, answerIn: seen.answerIn })).toBeLessThan(150);
+  // About 6 frames at 60 a second; never one without the heading.
+  expect(seen.between.length).toBeGreaterThanOrEqual(3);
+  expect(seen.between.filter((text) => text !== read)).toEqual([]);
+}, 60_000);
+
 it("opens no later with a tap 50 ms after the touch, before the frame has come, than with no frame at all", async () => {
   const late: number[] = [];
   const plain: number[] = [];
@@ -320,6 +409,7 @@ it("opens no later with a tap 50 ms after the touch, before the frame has come, 
     await touch(touched, href, "late-tap");
     await touched.waitFor(`window.__frame.shownAt !== null`, "the item page's first drawing after a late tap");
     late.push(Number(await touched.run(`window.__frame.shownAt - window.__frame.clickedAt`)));
+    await headingDrawnFirst(touched, `Note: ${TITLE(5)}`);
     // Asked for, and still held: the frame never came.
     expect(await touched.run(`window.__frame.asks.length > 0 && window.__frame.answers.length === 0`)).toBe(true);
 
@@ -331,20 +421,23 @@ it("opens no later with a tap 50 ms after the touch, before the frame has come, 
     await pressed.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
     await pressed.waitFor(`window.__frame.shownAt !== null`, "the item page's first drawing after a press by keyboard");
     plain.push(Number(await pressed.run(`window.__frame.shownAt - window.__frame.clickedAt`)));
+    await headingDrawnFirst(pressed, `Note: ${TITLE(5)}`);
   }
   const median = (values: number[]) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
   // Room for a busy machine; a router that waited for the held frame would be seconds late.
   expect(median(late)).toBeLessThanOrEqual(median(plain) + 50);
 }, 60_000);
 
-it("asks for nothing on a press by keyboard, which makes no touch", async () => {
+it("asks for nothing on a press by keyboard, which makes no touch, and draws the row's heading first", async () => {
   const tab = await phoneHome(owner);
   const href = await rowTitled(tab, TITLE(2));
+  await tab.run(WATCH_PAGE);
   await tab.run(`(${ROWS}.find((a) => a.getAttribute("href") === ${JSON.stringify(href)}).focus(), true)`);
   await tab.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" });
   await tab.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
   await tab.waitFor(`location.pathname === ${JSON.stringify(href)} && [...document.querySelectorAll("main article h1")].some((h) => h.checkVisibility())`, "the item page");
   expect(await tab.run(`window.__frame.asks`)).toEqual([]);
+  await headingDrawnFirst(tab, `Note: ${TITLE(2)}`);
 });
 
 it("does the same for search results: one ask for many touches, and the heading at the tap", async () => {

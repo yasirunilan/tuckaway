@@ -7,7 +7,7 @@ import { loadItemPage } from "@/lib/items/deps";
 
 import { SessionWatch } from "../../session-watch";
 import { ItemTopBar } from "../../top-bar";
-import { ItemFirstFrame } from "./first-frame";
+import { ItemArrival, ItemFirstFrame } from "./first-frame";
 import { ItemLoadError, ItemScreen } from "./item-view";
 
 // A fixed title, the same for every item. The item's own title is saved
@@ -21,17 +21,26 @@ export default function ItemPage({ params }: PageProps<"/items/[id]">) {
       <ItemTopBar />
       <main className="mx-auto w-full pb-16 md:w-[640px]">
         {/* The id and the session both need the request, so the item sits
-            inside a boundary. Its fallback is the page's empty frame, the
-            same for every item, which the router keeps and draws at a tap
-            (USE-313). */}
-        <Suspense fallback={<ItemFirstFrame />}>{params.then(({ id }) => <SavedItem id={id} />)}</Suspense>
+            inside a boundary. The boundary and ItemArrival are the page's
+            empty frame, the same for every item, which the router keeps and
+            draws at a tap (USE-313): ItemArrival draws the tapped row's
+            heading there, and the fallback is the loading state for every
+            other way in. */}
+        <Suspense fallback={<ItemFirstFrame />}>
+          <ItemArrival>
+            <SavedItem params={params} />
+          </ItemArrival>
+        </Suspense>
       </main>
     </>
   );
 }
 
-// Read for each request and never cached: one person's private data.
-async function SavedItem({ id }: { id: string }) {
+// Read for each request and never cached: one person's private data. It
+// reads the address itself, so the page's own drawing reads nothing of the
+// request, and the empty frame holds ItemArrival.
+async function SavedItem({ params }: { params: PageProps<"/items/[id]">["params"] }) {
+  const { id } = await params;
   // Checks the session itself before it reads anything.
   const loaded = await loadItemPage(id);
   // One screen for every way of not having the item: an id that is not well

@@ -1,9 +1,9 @@
 "use client";
 
 import { useParams } from "next/navigation";
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useDeferredValue, useEffect, useState, type ReactNode } from "react";
 
-import { dropHandOff, handOffFor } from "@/lib/items/opened";
+import { dropHandOff, handOffFor, type HandOff } from "@/lib/items/opened";
 
 import { ItemHeading } from "./heading";
 import { ItemSkeleton } from "./skeleton";
@@ -29,15 +29,45 @@ export function ItemFirstFrame() {
   );
 }
 
-function FirstFrame() {
+/** The value `ItemArrival` stands for its first frame with. */
+const FIRST = Symbol("the first frame");
+
+/**
+ * The item, inside the page's boundary (USE-313). After a tap, with a heading
+ * handed over, the first frame is drawn here as the page's content, and the
+ * item takes its place in a deferred render as soon as it has arrived. React
+ * holds content that replaces a boundary's fallback until 300ms after the
+ * fallback first showed, so a first frame drawn as the fallback would hold
+ * up an item that arrives sooner. With nothing handed over, the item is
+ * drawn as before: the boundary's fallback, then the item.
+ */
+export function ItemArrival({ children }: { children: ReactNode }) {
+  const given = useHandOff();
+  // The first frame first, then the item when it has arrived; until then
+  // the first frame stays, and the boundary's fallback is never drawn.
+  const shown = useDeferredValue<ReactNode | typeof FIRST>(children, given ? FIRST : undefined);
+  if (shown === FIRST) return given ? <FrameDrawing given={given} /> : children;
+  return shown;
+}
+
+/** What the tapped row handed this page, read once, for this drawing; then used up, so a later drawing of this page (a refresh, say) has the title bar. */
+function useHandOff(): HandOff | null {
   const { id } = useParams<{ id: string }>();
-  // Read once, for this drawing; then used up, so a later drawing of this
-  // page (a refresh, say) has the title bar.
   const [given] = useState(() => (typeof id === "string" ? handOffFor(id) : null));
   useEffect(() => {
     if (typeof id === "string") dropHandOff(id);
   }, [id]);
+  return given;
+}
+
+function FirstFrame() {
+  const given = useHandOff();
   if (!given) return <ItemSkeleton />;
+  return <FrameDrawing given={given} />;
+}
+
+/** The heading the row handed over, over the loading shape: the same drawing whether `ItemArrival` or the boundary's fallback draws it. */
+function FrameDrawing({ given }: { given: HandOff }) {
   return (
     <section className="px-4 pt-6 md:px-0">
       {/* Outside the busy part, and takes no focus: the tab's title is what is read out. */}
