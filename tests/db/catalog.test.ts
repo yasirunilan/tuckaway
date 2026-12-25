@@ -1017,6 +1017,33 @@ describe("the rest of the schema", () => {
     ]);
   });
 
+  // USE-109: the owner's weekly totals, run in the SQL Editor as the
+  // database owner. Nobody else may run them, the service role and the backup
+  // role included, and they run with the caller's rights, so a grant made by
+  // mistake would still read only what its role already can
+  // (tests/db/weekly-counts.test.ts).
+  it("lets no role but its owner run the weekly totals, with the caller's rights and a pinned search path (USE-109, threat 278)", async () => {
+    const functions = await sql`
+      select p.oid::regprocedure::text as name, pg_get_function_result(p.oid) as result, p.prosecdef as definer, p.provolatile as volatility,
+             p.proconfig as config,
+             array(select distinct case when acl.grantee = 0 then 'PUBLIC' else pg_get_userbyid(acl.grantee) end
+                     from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) acl
+                    where acl.privilege_type = 'EXECUTE' and acl.grantee <> p.proowner
+                    order by 1) as grantees
+        from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+       where p.proname = 'weekly_counts'`;
+    expect(functions.map((row) => ({ ...row }))).toEqual([
+      {
+        name: "private.weekly_counts(integer)",
+        result: "TABLE(week_starting date, new_accounts text, saving_accounts text, items_saved text, searches text, second_week text)",
+        definer: false,
+        volatility: "s",
+        config: ['search_path=""'],
+        grantees: [],
+      },
+    ]);
+  });
+
   it("keeps embed-only jobs to one open per account, and to the background lane (USE-51)", async () => {
     const indexes = await sql`select indexname, indexdef from pg_indexes where schemaname = 'public' and tablename = 'jobs' and indexname in ('jobs_one_open_reindex_per_user_idx', 'jobs_item_kind_created_idx') order by 1`;
     expect(indexes.map((row) => row.indexname)).toEqual(["jobs_item_kind_created_idx", "jobs_one_open_reindex_per_user_idx"]);

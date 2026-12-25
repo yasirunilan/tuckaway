@@ -853,9 +853,32 @@ const COUNTS_CALLS: CountsCall[] = [
       return `touched:${row.touched}`;
     },
   },
+  // take_request's two steps for a search since USE-109: the search counted,
+  // then the day's searches, as its body writes them (pinned below).
+  {
+    name: "a search's count, then the day's searches",
+    asAccount: false,
+    first: async (tx, r) => {
+      const [row] = await tx`select private.count_request(${r.id}::uuid, 'search', ${NO_LIMIT}, ${NO_LIMIT}) as wait`;
+      return `wait:${row.wait}`;
+    },
+    second: async (tx, r) => {
+      const [row] = await tx`
+        insert into public.usage (user_id, day, searches) values (${r.id}::uuid, (now() at time zone 'utc')::date, 1)
+        on conflict (user_id, day) do update set searches = public.usage.searches + 1
+        returning searches > 0 as searched`;
+      return `searched:${row.searched}`;
+    },
+  },
 ];
 
 type Step = (tx: postgres.TransactionSql) => Promise<string>;
+
+/** The search route's one call (USE-109): take_request counts the search, then adds it to the day's searches. */
+const search = async (tx: postgres.TransactionSql) => {
+  const [row] = await tx`select allowed from public.take_request('search', ${NO_LIMIT}, ${NO_LIMIT})`;
+  return `allowed:${row.allowed}`;
+};
 
 /**
  * Run `first` in a transaction on `conn` and keep it open, as holdOpen does;
@@ -987,14 +1010,16 @@ describe("a deletion and the account's request counts (USE-168, threat 92)", () 
   });
 
   /**
-   * A racer() account with both its request_counts rows, capture and image,
-   * each made and committed before the case, so that the held call writes a
-   * row the deletion locks at step 0. Without them the call would make the
-   * row, which the deletion meets at its insert instead (USE-181; the
-   * account's first counted capture, tested below). Its token has never been
-   * used, so a capture writes it. Its picture has storage's record of a
-   * 1 MiB file, with no file behind it, so the file's count lets it in
-   * (USE-183).
+   * A racer() account with its request_counts rows, capture, image and
+   * search, each made and committed before the case, so that the held call
+   * writes a row the deletion locks at step 0. Without them the call would
+   * make the row, which the deletion meets at its insert instead (USE-181;
+   * the account's first counted capture and its first counted search, tested
+   * below). Its token has never been used, so a capture writes it. Its
+   * picture has storage's record of a 1 MiB file, with no file behind it, so
+   * the file's count lets it in (USE-183). racer() made its usage row for
+   * today, so a search adds to that row, as every search after an account's
+   * first that day does.
    */
   async function counted(): Promise<Counted> {
     const r = await racer();
@@ -1006,8 +1031,9 @@ describe("a deletion and the account's request counts (USE-168, threat 92)", () 
       await tx`select * from public.take_image_units(1, 0, ${NO_LIMIT}, ${NO_LIMIT})`;
     });
     await sql`select private.count_request(${r.id}::uuid, 'capture', ${NO_LIMIT}, ${NO_LIMIT})`;
+    await sql`select private.count_request(${r.id}::uuid, 'search', ${NO_LIMIT}, ${NO_LIMIT})`;
     const rows = await sql`select kind from private.request_counts where user_id = ${r.id} order by kind`;
-    expect(rows.map((row) => row.kind)).toEqual(["capture", "image"]);
+    expect(rows.map((row) => row.kind)).toEqual(["capture", "image", "search"]);
     const [token] = await sql`select id, last_used_at from public.capture_tokens where user_id = ${r.id}`;
     expect(token.last_used_at).toBeNull();
     return { ...r, tokenId: token.id as string };
@@ -1018,7 +1044,7 @@ describe("a deletion and the account's request counts (USE-168, threat 92)", () 
     async (_name, call) => {
       const r = await counted();
       const [second, deleted] = await heldThroughDeletion(call, r);
-      expect(second).toMatch(/^(allowed:true|touched:true)$/);
+      expect(second).toMatch(/^(allowed:true|touched:true|searched:true)$/);
       expect(deleted).toBe("deleted");
       expect(await leftOf(r.id)).toEqual({});
     },
@@ -1036,7 +1062,7 @@ describe("a deletion and the account's request counts (USE-168, threat 92)", () 
       const [second, deleted] = await heldThroughDeletion(call, r, control);
       // Either side may be the one aborted: the one whose deadlock check finds the cycle.
       if (deleted === "error:40P01") {
-        expect(second).toMatch(/^(allowed:true|touched:true)$/);
+        expect(second).toMatch(/^(allowed:true|touched:true|searched:true)$/);
       } else {
         expect(second).toBe("error:40P01");
         expect(deleted).toBe("deleted");
@@ -1045,10 +1071,11 @@ describe("a deletion and the account's request counts (USE-168, threat 92)", () 
     60_000,
   );
 
-  it("a deletion, three picture counts and a token capture of the account at the same moment, 25 times: always `deleted`, and never a deadlock", async () => {
+  it("a deletion, three picture counts, a search and a token capture of the account at the same moment, 25 times: always `deleted`, and never a deadlock", async () => {
     const seen: Record<string, number> = {};
-    // Two of the route's file counts since USE-183, and the second call of the app before it.
-    const calls: ((tx: postgres.TransactionSql, r: Counted) => Promise<string>)[] = [imageFile, imageUnits(1, 2), imageFile];
+    // Two of the route's file counts since USE-183, and the second call of the
+    // app before it; and since USE-109, a search, whose count adds to the day's searches.
+    const calls: ((tx: postgres.TransactionSql, r: Counted) => Promise<string>)[] = [imageFile, search, imageUnits(1, 2), imageFile];
     for (let round = 0; round < ROUNDS; round += 1) {
       const r = await counted();
       const pictures = async () => {
@@ -1143,6 +1170,24 @@ describe("a deletion and the account's request counts (USE-168, threat 92)", () 
     const lock = body.search(/\bfrom\s+private\.review_account\s+r\s+where\s+r\.user_id\s*=\s*v_user\s+for\s+update\b/i);
     expect(lock).toBeGreaterThan(count);
     expect(body.search(/\bupdate\s+private\.review_account\b/)).toBeGreaterThan(lock);
+    expect(body).not.toMatch(/\bprivate\.(count_request_units|count_image_sent)\b/);
+  });
+
+  // USE-109: take_request's first lock is the account's request_counts row,
+  // taken by its count; a search it lets through then adds to the account's
+  // usage row for the day, which a deletion takes only after the counts. The
+  // held case above splits a search at the same place.
+  it("lets take_request write its count first, then a search's usage row, and nothing else", async () => {
+    const [row] = await sql`select prosrc as body from pg_proc where oid = 'public.take_request(text,integer,integer)'::regprocedure`;
+    const body = (row.body as string).replace(/--[^\n]*/g, "");
+    expect(body.match(/\bprivate\.count_request\s*\(/g)).toHaveLength(1);
+    expect(body.match(/\bfor\s+(update|no\s+key\s+update|share|key\s+share)\b/gi)).toBeNull();
+    expect(body.match(/\b(insert\s+into|update|delete\s+from|merge\s+into)\s+[a-z_.]+/gi)).toEqual(["insert into public.usage", "update set"]);
+    const count = body.search(/\bprivate\.count_request\s*\(/);
+    expect(body.search(/\binsert\s+into\s+public\.usage\b/)).toBeGreaterThan(count);
+    expect(body.replace(/\s+/g, " ")).toContain(
+      "insert into public.usage (user_id, day, searches) values (v_user, (pg_catalog.now() at time zone 'utc')::date, 1) on conflict (user_id, day) do update set searches = public.usage.searches + 1;",
+    );
     expect(body).not.toMatch(/\bprivate\.(count_request_units|count_image_sent)\b/);
   });
 });
@@ -1972,6 +2017,24 @@ describe("a deletion makes the rows it locks, and stopping an account takes the 
   }
 
   const tokenCapture = COUNTS_CALLS.find((call) => call.name === "a token capture's count, then its token")!;
+  const searchCall = COUNTS_CALLS.find((call) => call.name === "a search's count, then the day's searches")!;
+
+  /** The account's search, as the search route's one call runs through the Data API: as the account, with no limit it reaches. */
+  const searchAs =
+    (r: Racer): Step =>
+    async (tx) => {
+      await tx`set local lock_timeout = '20s'`;
+      await tx`select set_config('request.jwt.claims', ${JSON.stringify(r.claims)}, true)`;
+      await tx`set local role authenticated`;
+      const [row] = await tx`select allowed from public.take_request('search', ${NO_LIMIT}, ${NO_LIMIT})`;
+      return `allowed:${row.allowed}`;
+    };
+
+  /** The account's searches today, in its usage row for the UTC day (USE-109). */
+  const searchesToday = async (id: string) => {
+    const [row] = await sql`select searches from public.usage where user_id = ${id} and day = (now() at time zone 'utc')::date`;
+    return row.searches as number;
+  };
 
   /**
    * T2's steps: H holds the account's lock (3), so the deletion waits there;
@@ -2075,12 +2138,13 @@ describe("a deletion makes the rows it locks, and stopping an account takes the 
 
   /**
    * N2's steps, T1's with the stop in the deletion's place: the account's
-   * first counted capture with a token holds its new count row on `fourth`,
-   * then the stop waits for it, then the capture writes its token and
-   * commits. Resolves with the capture's answer and the stop's.
+   * first counted capture with a token (or `call`, another call split between
+   * its two writes) holds its count row on `fourth`, then the stop waits for
+   * it, then the call makes its second write and commits. Resolves with the
+   * call's answer and the stop's.
    */
-  async function captureThroughStop(r: Counted, stop?: Control): Promise<[string, string]> {
-    const held = await holdBetween(fourth, tokenCapture, r);
+  async function captureThroughStop(r: Counted, stop?: Control, call: CountsCall = tokenCapture): Promise<[string, string]> {
+    const held = await holdBetween(fourth, call, r);
     try {
       expect(held.first).toBe("wait:0");
       const stopping = await startStop(r.email, stop);
@@ -2433,6 +2497,82 @@ describe("a deletion makes the rows it locks, and stopping an account takes the 
     }
     // The capture comes first and finds its token, or after the stop and finds no owner.
     expect(Object.keys(seen).filter((key) => !/^(found|none)$/.test(key))).toEqual([]);
+    expect(await settledDeadlocks()).toBe(before);
+  }, 180_000);
+
+  // USE-109: a search adds to the account's usage row for the day after its
+  // count, in the same call. The deletion and the stop each make and lock the
+  // account's request counts first, the search's among them, and take the
+  // usage row only after, so a search held between its two writes holds
+  // nothing either waits for first. Each case's account has its usage row for
+  // the day (racer()), so the search's second write is the update every
+  // search after an account's first that day makes.
+  it("S1. an account's first counted search, held between its count and the day's searches until the deletion waits for it: the deletion's insert meets the new row, the search is counted, and the deletion ends `deleted`", async () => {
+    const r = await uncounted();
+    const [searched, deleted] = await heldThroughDeletion(searchCall, r);
+    expect(searched).toBe("searched:true");
+    expect(deleted).toBe("deleted");
+    expect(await leftOf(r.id)).toEqual({});
+  }, 60_000);
+
+  // The deletion without its step-0 rows does not see the search's new row,
+  // takes the usage row, and waits for the search's key share at auth.users,
+  // while the search waits for the usage row.
+  it("S1 against the deletion that does not make the count rows: they deadlock, and Postgres aborts one side", async () => {
+    const control = await withoutMade(COUNTS_MADE, "delete_account_counts_not_made");
+    const r = await uncounted();
+    const [searched, deleted] = await heldThroughDeletion(searchCall, r, control);
+    oneAborted(searched, deleted, /^searched:true$/);
+  }, 60_000);
+
+  it.each([
+    ["its first counted search", false],
+    ["a later search", true],
+  ])("S2. %s, held between its count and the day's searches, then a stop: the stop waits for the search, the search is counted, and the stop then finishes and keeps the search's count", async (_name, searchedBefore) => {
+    const r = await uncounted();
+    if (searchedBefore) await sql`select private.count_request(${r.id}::uuid, 'search', ${NO_LIMIT}, ${NO_LIMIT})`;
+    const [searched, stopped] = await captureThroughStop(r, undefined, searchCall);
+    expect(searched).toBe("searched:true");
+    expect(stopped).toMatch(STOPPED);
+    // The count rows it made are gone; the search's, which it didn't make, stays.
+    expect((await countsOf(r.id)).map((row) => [row.kind, row.day_count])).toEqual([["search", searchedBefore ? 2 : 1]]);
+    expect(await searchesToday(r.id)).toBe(1);
+  }, 60_000);
+
+  it("R5. a deletion and the account's first counted search at the same moment, 25 times: always `deleted`, and never a deadlock", async () => {
+    const seen: Record<string, number> = {};
+    for (let round = 0; round < ROUNDS; round += 1) {
+      const r = await uncounted();
+      const [deleted, searched] = await Promise.all([deletion(r.id), outcome(other.begin(searchAs(r)))]);
+      expect(deleted).toBe("deleted");
+      tally(seen, searched);
+      expect(await leftOf(r.id)).toEqual({});
+    }
+    // The search comes first and is counted, or after the deletion and fails its foreign key.
+    expect(Object.keys(seen).filter((key) => !/^(allowed:true|error:23503)$/.test(key))).toEqual([]);
+  }, 120_000);
+
+  it("R6. a stop and the account's first counted search at the same moment, 25 times: the stop always finishes, the search is always counted, and never a deadlock", async () => {
+    const before = await settledDeadlocks();
+    const seen: Record<string, number> = {};
+    for (let round = 0; round < ROUNDS; round += 1) {
+      const r = await uncounted();
+      const [stopped, searched] = await Promise.all([
+        outcome(
+          sql.begin(async (tx) => {
+            await tx`set local lock_timeout = '20s'`;
+            const [row] = await tx`select sessions_ended, tokens_revoked from private.stop_account(${r.email})`;
+            return `sessions:${row.sessions_ended} tokens:${row.tokens_revoked}`;
+          }),
+        ),
+        outcome(other.begin(searchAs(r))),
+      ]);
+      expect(stopped).toMatch(STOPPED);
+      tally(seen, searched);
+      expect(await searchesToday(r.id)).toBe(1);
+    }
+    // A stop leaves the account, so its search is counted before the stop or after it.
+    expect(Object.keys(seen)).toEqual(["allowed:true"]);
     expect(await settledDeadlocks()).toBe(before);
   }, 180_000);
 
