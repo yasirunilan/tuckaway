@@ -6,6 +6,7 @@ import { readPolicyLinks, type PolicyLinks } from "@/lib/auth/sign-up-settings";
 import { loadSettings } from "@/lib/tokens/settings";
 
 import { ImportRecordGuard } from "../import-guard";
+import { PageChange } from "../page-change";
 import { SessionWatch } from "../session-watch";
 import { SettingsTopBar } from "../top-bar";
 import { SettingsLoading, SettingsScreen } from "./settings-screen";
@@ -20,12 +21,14 @@ export default function SettingsPage() {
     <>
       <SettingsTopBar />
       {/* No side padding here: hairlines run to the screen's edges on a phone, as on home, and each block keeps its own margins. */}
-      <main className="mx-auto w-full pb-[calc(2.5rem+env(safe-area-inset-bottom))] md:w-[640px]">
-        {/* Reading the session needs the request, so the page sits inside a boundary. */}
-        <Suspense fallback={<SettingsLoading policyLinks={policyLinks} />}>
-          <Settings policyLinks={policyLinks} />
-        </Suspense>
-      </main>
+      <PageChange>
+        <main className="mx-auto w-full pb-[calc(2.5rem+env(safe-area-inset-bottom))] md:w-[640px]">
+          {/* Reading the session needs the request, so the page sits inside a boundary. */}
+          <Suspense fallback={<SettingsLoading policyLinks={policyLinks} />}>
+            <Settings policyLinks={policyLinks} />
+          </Suspense>
+        </main>
+      </PageChange>
     </>
   );
 }

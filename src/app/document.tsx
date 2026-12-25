@@ -41,7 +41,11 @@ export const documentMetadata: Metadata = {
 };
 
 // The browser's own bars, in the page's background colour for each theme.
+// `colorScheme` is the `color-scheme` meta tag, which the browser reads before
+// any stylesheet: in dark, the page's canvas is dark from its first frame,
+// with no white flash while globals.css loads (USE-310).
 export const documentViewport: Viewport = {
+  colorScheme: "light dark",
   themeColor: [
     { media: "(prefers-color-scheme: light)", color: "#FAF7F2" },
     { media: "(prefers-color-scheme: dark)", color: "#1A1714" },

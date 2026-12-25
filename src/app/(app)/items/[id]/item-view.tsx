@@ -38,6 +38,7 @@ import { useBlobAddress } from "../../blob-address";
 import { PausedNotice, usePauseClock } from "../../budget-notice";
 import { useDialogClosed } from "../../dialog-closed";
 import { MetaPart, useDeleted } from "../../item-row";
+import { BACK_CHANGE } from "../../page-change-types";
 import { useSave } from "../../save-provider";
 import { SlowDownLine } from "../../slow-down-line";
 import { StaleNotice } from "../../stale-notice";
@@ -196,13 +197,14 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
 
   // Deleted, or already gone. Came from home or search in this visit: one
   // step back, exactly as "Back" does. Opened directly: home takes this
-  // entry's place, so the browser's Back does not land on the deleted address.
+  // entry's place, so the browser's Back does not land on the deleted address,
+  // and it looks like a step back (BACK_CHANGE).
   function leaveDeleted() {
     setLeaving(true);
     const back = openedFromList(window.location.pathname);
     noteDeleted(owner, item.id, back ? "announce" : "focus");
     if (back) router.back();
-    else router.replace("/");
+    else router.replace("/", { transitionTypes: BACK_CHANGE });
   }
   // When an answer removes the control that had focus, where focus goes. A new
   // object each time, so asking twice for the same place still moves it.

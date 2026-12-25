@@ -12,6 +12,7 @@ import { readSkipAiByDefault } from "@/lib/settings/read";
 import { createClient } from "@/lib/supabase/server";
 import { namesBearerScheme } from "@/lib/tokens/format";
 
+import { PageChange } from "../page-change";
 import { GuideTopBar } from "../top-bar";
 import { WaysToSave } from "../ways-to-save";
 
@@ -26,13 +27,15 @@ export default function GuidePage() {
     <>
       <GuideTopBar />
       {/* The import page's layout: 16px side margins on a phone, the 640px column from 768px. */}
-      <main className="mx-auto w-full px-4 pb-[calc(2.5rem+env(safe-area-inset-bottom))] md:w-[640px] md:px-0">
-        <h1 className="mt-6 font-serif text-heading font-medium">Ways to save</h1>
-        {/* Reading the session needs the request, so the rest sits inside a boundary. */}
-        <Suspense fallback={<div aria-hidden="true" className="mt-6 h-14 rounded-control bg-sunken" />}>
-          <Guide />
-        </Suspense>
-      </main>
+      <PageChange>
+        <main className="mx-auto w-full px-4 pb-[calc(2.5rem+env(safe-area-inset-bottom))] md:w-[640px] md:px-0">
+          <h1 className="mt-6 font-serif text-heading font-medium">Ways to save</h1>
+          {/* Reading the session needs the request, so the rest sits inside a boundary. */}
+          <Suspense fallback={<div aria-hidden="true" className="mt-6 h-14 rounded-control bg-sunken" />}>
+            <Guide />
+          </Suspense>
+        </main>
+      </PageChange>
     </>
   );
 }

@@ -14,6 +14,7 @@ import { readSkipAiByDefault } from "@/lib/settings/read";
 import { createClient } from "@/lib/supabase/server";
 import { namesBearerScheme } from "@/lib/tokens/format";
 
+import { PageChange } from "../page-change";
 import { ImportTopBar } from "../top-bar";
 import { ImportScreen } from "./import-screen";
 
@@ -23,12 +24,14 @@ export default function ImportPage() {
   return (
     <>
       <ImportTopBar />
-      <main className="mx-auto w-full md:w-[640px]">
-        {/* Reading the session needs the request, so the page sits inside a boundary. */}
-        <Suspense fallback={<ImportLoading />}>
-          <Import />
-        </Suspense>
-      </main>
+      <PageChange>
+        <main className="mx-auto w-full md:w-[640px]">
+          {/* Reading the session needs the request, so the page sits inside a boundary. */}
+          <Suspense fallback={<ImportLoading />}>
+            <Import />
+          </Suspense>
+        </main>
+      </PageChange>
     </>
   );
 }

@@ -5,6 +5,7 @@ import { Suspense } from "react";
 import { backupsKept } from "@/lib/backups-kept";
 import { loadItemPage } from "@/lib/items/deps";
 
+import { PageChange } from "../../page-change";
 import { SessionWatch } from "../../session-watch";
 import { ItemTopBar } from "../../top-bar";
 import { ItemLoadError, ItemScreen } from "./item-view";
@@ -18,10 +19,12 @@ export default function ItemPage({ params }: PageProps<"/items/[id]">) {
   return (
     <>
       <ItemTopBar />
-      <main className="mx-auto w-full pb-16 md:w-[640px]">
-        {/* The id and the session both need the request, so the item sits inside a boundary. */}
-        <Suspense fallback={<ItemSkeleton />}>{params.then(({ id }) => <SavedItem id={id} />)}</Suspense>
-      </main>
+      <PageChange>
+        <main className="mx-auto w-full pb-16 md:w-[640px]">
+          {/* The id and the session both need the request, so the item sits inside a boundary. */}
+          <Suspense fallback={<ItemSkeleton />}>{params.then(({ id }) => <SavedItem id={id} />)}</Suspense>
+        </main>
+      </PageChange>
     </>
   );
 }

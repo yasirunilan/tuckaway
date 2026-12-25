@@ -3,6 +3,10 @@
 /* The Quiet Paper tokens. docs/DESIGN.md is the source; change it there first. */
 
 :root {
+  /* The browser's own canvas and controls follow the theme, so a page in dark
+     is dark from its first frame, before this file has loaded (USE-310). The
+     same is declared in the page's head: src/app/document.tsx. */
+  color-scheme: light dark;
   --background: #faf7f2;
   --surface: #ffffff;
   --sunken: #f1ece3;
@@ -217,4 +221,107 @@ body {
   background: var(--background);
   color: var(--foreground);
   font-family: var(--font-geist-sans), system-ui, sans-serif;
+}
+
+/* A change between pages (USE-310; docs/DESIGN.md, A6 moment 1). Forward,
+   by a link, the next page fades in as it rises 8px while the one before
+   fades out, both from the commit; the top bar stays where it is and only
+   what differs in it cross-fades. Back, by any way, nothing moves: the page
+   leaving goes at once, with the top bar's old picture, and the page it
+   returns to fades in where it is. A link back is a view transition of type
+   page-back; a step through history is none, and fades by the mark that
+   src/app/(app)/page-change.tsx puts on the document. Each page's picture is
+   blended normally over the page's own background, never added to the other
+   one, so no frame in dark is lighter than the page. The top bar's two
+   pictures are one true cross-fade instead: the same time and curve, one
+   going as the other comes, added together, so what the two share (the
+   wordmark) stays exactly as it is and the rest is a mix of the two, never
+   lighter than both. Blended normally, the half-covered edges of shared text
+   would be covered more mid-fade than in either picture. A touch passes
+   through to the page underneath, which ends the change (page-change.tsx). */
+::view-transition {
+  pointer-events: none;
+}
+
+::view-transition-old(*),
+::view-transition-new(*) {
+  mix-blend-mode: normal;
+}
+
+::view-transition-old(.page-out) {
+  animation: page-out var(--motion-fast) var(--ease-leave) both;
+}
+
+::view-transition-new(.page-in) {
+  animation: page-in var(--motion-base) var(--ease-arrive) both;
+}
+
+::view-transition-new(.page-back-in) {
+  animation: fade-in var(--motion-base) var(--ease-arrive) both;
+}
+
+::view-transition-group(top-bar) {
+  animation: none;
+}
+
+::view-transition-old(top-bar),
+::view-transition-new(top-bar) {
+  mix-blend-mode: plus-lighter;
+}
+
+::view-transition-old(top-bar) {
+  animation: page-out var(--motion-base) var(--ease-arrive) both;
+}
+
+::view-transition-new(top-bar) {
+  animation: fade-in var(--motion-base) var(--ease-arrive) both;
+}
+
+:root:active-view-transition-type(page-back)::view-transition-old(top-bar) {
+  animation: none;
+  opacity: 0;
+}
+
+:root:active-view-transition-type(page-back)::view-transition-new(top-bar) {
+  animation: none;
+}
+
+:root[data-page-step] main {
+  animation: page-step var(--motion-base) var(--ease-arrive) both;
+}
+
+@keyframes page-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes page-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+@keyframes page-step {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Reduced motion, which Android's "Remove animations" turns on: the pages
+   swap at once, as before. */
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*),
+  :root[data-page-step] main {
+    animation: none !important;
+  }
 }
