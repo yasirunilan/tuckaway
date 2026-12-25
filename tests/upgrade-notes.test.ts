@@ -1301,11 +1301,14 @@ describe("the README's upgrade note for USE-236", () => {
   });
 
   // The lost-app SQL now fails at once during that account's deletion, where
-  // it could deadlock before, and the README says what to do then.
+  // it could deadlock before, and the README says what to do then. Since
+  // USE-300 that is the function's own step 1, the one way left.
   it("points the owner to the lost-app section, which quotes the lock error and says what to do", () => {
-    expect(text).toContain('If step 1 of "If you lose your authenticator app", or the statements by id under it, fail with a lock error');
+    expect(text).toContain('If step 1 of "If you lose your authenticator app" fails with a lock error, the account is being deleted at that moment: that section says what to do.');
     const lost = section("### If you lose your authenticator app").join("\n");
-    expect(lost).toContain('If it fails with `could not obtain lock on row in relation "users"`, the account is being deleted at that moment.');
+    expect(lost).toContain(
+      'If it stops with `could not obtain lock on row in relation "users"`, the account is being deleted at that moment: run it again, and it answers `not_found` once the deletion is done.',
+    );
   });
 });
 
@@ -1476,7 +1479,7 @@ describe("the README's upgrade note for USE-222", () => {
     expect(statement).not.toMatch(/\b(insert|update|delete)\s+(into|from|auth|public|private)\b/i);
     expect(text).toContain("gives `not_found`, `true` and `false`, and for `tables_it_reaches` exactly:");
     expect(note).toContain(`   \`${TABLES_IT_REACHES}\``);
-    expect(text).toContain("If any of the four differs, tell the team, and keep using the two statements under step 1 of \"If you lose your authenticator app\" until the team says. Otherwise tell the team it is applied.");
+    expect(text).toContain("If any of the four differs, tell the team, and remove no authenticator app until the team says. Otherwise tell the team it is applied.");
   });
 
   it("names the function the migration makes, with no grant, and how to take it away", () => {
@@ -1486,15 +1489,17 @@ describe("the README's upgrade note for USE-222", () => {
       "revoke all on function private.remove_authenticator(text) from public, anon, authenticated, service_role;",
     ]);
     expect(sql).toContain("--   drop function private.remove_authenticator(text);");
-    expect(text).toContain("- **Rolling it back:** `drop function private.remove_authenticator(text);` in the SQL Editor, then use the two statements under step 1 again.");
+    expect(text).toContain("- **Rolling it back:** `drop function private.remove_authenticator(text);` in the SQL Editor. After it, remove no authenticator app until the team says.");
   });
 
-  it("says to use the two statements by id until the push, and the lost-app section shows them under the function's step", () => {
-    expect(text).toContain('Until the push, the project has no `private.remove_authenticator`, so use the two statements under step 1 of "If you lose your authenticator app".');
-    const lost = section("### If you lose your authenticator app").join("\n");
-    expect(lost).toContain("   select private.remove_authenticator('you@example.com');");
-    expect(lost).toContain('**Until USE-222\'s upgrade is done on this project** (its note under "Upgrade notes"), it stops with `function private.remove_authenticator(text) does not exist`. Then use these two statements instead:');
-    expect(lost.indexOf("select private.remove_authenticator(")).toBeLessThan(lost.indexOf("delete from auth.mfa_factors where user_id = '<id>';"));
+  // USE-300: the owner has done this note, so the statements by id are gone,
+  // and nothing in it sends the owner to them.
+  it("says to remove no authenticator app until the push, and the function is the one way it names", () => {
+    expect(text).toContain("Until the push, the project has no `private.remove_authenticator`: remove no authenticator app until the push is done.");
+    expect(text).toContain(
+      '- **What changes now.** Nothing anyone sees. A lost authenticator app is removed by the account\'s address, with the function in step 1 of "If you lose your authenticator app". It never waits for a lock:',
+    );
+    expect(text).not.toMatch(/two statements|statements by id|statements under step 1/);
   });
 });
 
@@ -1565,9 +1570,12 @@ describe("the README's upgrade note for USE-301", () => {
     expect(sql).toMatch(/^create function private\.plain_address\(p_email text\)$/m);
   });
 
-  it("says that the first lookups of step 2 and of the lost-app step 1 are the ones to use once it is applied, and that the older app calls nothing it changed", () => {
-    expect(text).toContain('Until the push, the three functions work as before, and the project has no `private.plain_address`, so use the second lookup in step 2 of "Requests about an account" and in step 1 of "If you lose your authenticator app".');
-    expect(text).toContain('From now on, use only the first lookup there, and the first one in step 1 of "If you lose your authenticator app".');
+  // USE-300: the owner has done this note, so step 2 has one lookup, and the
+  // note points at no other.
+  it("says to act on no request about an account until the push, names the one lookup of step 2, and that the older app calls nothing it changed", () => {
+    expect(text).toContain("Until the push, the three functions work as before, and the project has no `private.plain_address`: act on no request about an account until the push is done.");
+    expect(text).toContain('the lookup in step 2 of "Requests about an account" finds no row for one, so it gets email 1.');
+    expect(text).not.toMatch(/first lookup|second lookup|first one in step 1/);
     expect(text).toContain("- **Rolling the app back** in Vercel after the push: keep the migration. The older app calls nothing it changed.");
   });
 });
