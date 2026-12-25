@@ -89,8 +89,11 @@ const MOST_PAGES = 5;
 /**
  * What is saved now, for home shown again with `held` (USE-154): the first
  * page, and those after it only as far as they are needed to join it to the
- * rows held (`readsOn`), one after the other, as one long page. All of it or
- * none: with one missing, home stays as it was left.
+ * rows held, one after the other, as one long page. It reads on when
+ * `readsOn` says so: more than a page was saved meanwhile, or the first
+ * page's imported images say one has been read since the rows held were
+ * (decision 214). Otherwise one request. All of it or none: with one
+ * missing, home stays as it was left.
  */
 export async function fetchAgain(fetcher: Fetcher, owner: string, held: ListState): Promise<MoreResult> {
   let read = await fetchFirst(fetcher, owner);
