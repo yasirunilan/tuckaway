@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -101,38 +101,27 @@ describe('the command in "Making an account for someone else"', () => {
   });
 });
 
-// The lookups an address goes into. Step 2 of the check and step 1 of "If you
-// lose your authenticator app" use USE-301's check, so an address that isn't
-// plain finds no row, and each keeps today's lookup only until that upgrade is
-// done (USE-299, B; USE-301, line 5's note). Since USE-222, step 1's lookups
-// are in its statements by id, under the function that takes the address,
-// until USE-222's upgrade is done too.
+// The lookups an address goes into. Step 2 of the check uses USE-301's check,
+// so an address that isn't plain finds no row (USE-299, B; USE-301, line 5's
+// note). Since USE-300, the owner having done both upgrades, it is the only
+// lookup there, and step 1 of "If you lose your authenticator app" looks
+// nothing up itself: it gives the address to private.remove_authenticator.
 describe("the README's lookups of an account by its address", () => {
   const check = blocks(section("### Requests about an account")).map(({ code }) => code.trim());
   const where = (code: string) => code.match(/\bwhere (.+);$/)?.[1];
 
-  it("look the account up in step 2 of the check through private.plain_address, before today's lookup, which waits only for the upgrade", () => {
+  it("look the account up in step 2 of the check through private.plain_address alone", () => {
     const lookups = check.filter((code) => code.startsWith("select u.id, exists (select 1 from auth.mfa_factors f"));
-    expect(lookups.map(where)).toEqual(["lower(u.email) = private.plain_address('someone@example.com')", "lower(u.email) = lower('someone@example.com')"]);
-    expect(lookups[0].replace("private.plain_address(", "lower(")).toBe(lookups[1]);
-    expect(section("### Requests about an account").join("\n")).toContain(
-      "For an address that isn't plain, this lookup finds no row, unless the address changes the statement itself, which the rule above is there to prevent. Until USE-301's upgrade is done (its note under \"Upgrade notes\"), the project has no `private.plain_address`, so use this lookup instead, with the same address:",
-    );
+    expect(lookups.map(where)).toEqual(["lower(u.email) = private.plain_address('someone@example.com')"]);
+    const text = section("### Requests about an account").join("\n");
+    expect(text).toContain("For an address that isn't plain, this lookup finds no row, unless the address changes the statement itself, which the rule above is there to prevent.");
+    expect(text).not.toContain("Until USE-301's upgrade is done");
   });
 
-  it("find the account in step 1 of \"If you lose your authenticator app\", under the function, with the same two lookups as the check's step 2, in the same order", () => {
-    const lost = blocks(section("### If you lose your authenticator app")).map(({ code }) => code.trim());
-    expect(lost[0]).toBe("select private.remove_authenticator('you@example.com');");
-    const step1 = lost.filter((code) => code.startsWith("select id from auth.users"));
-    expect(step1).toEqual([
-      "select id from auth.users where lower(email) = private.plain_address('you@example.com');",
-      "select id from auth.users where lower(email) = lower('you@example.com');",
-    ]);
-    const lookups = check.filter((code) => code.startsWith("select u.id, exists (select 1 from auth.mfa_factors f"));
-    expect(step1.map((code) => where(code)?.replaceAll("you@", "someone@"))).toEqual(lookups.map((code) => where(code)?.replaceAll("u.email", "email")));
-    expect(section("### If you lose your authenticator app").join("\n")).toContain(
-      "For an address that isn't plain, this lookup finds no row, unless the address changes the statement itself, which the rule in \"Requests about an account\" is there to prevent. Until USE-301's upgrade is done (its note under \"Upgrade notes\"), the project has no `private.plain_address`, so use this lookup instead, with the same address (a plain address only: see \"Requests about an account\"):",
-    );
+  it("look nothing up in step 1 of \"If you lose your authenticator app\", which runs the function with the address", () => {
+    const lost = section("### If you lose your authenticator app").join("\n");
+    expect(blocks(section("### If you lose your authenticator app")).map(({ code }) => code.trim())).toEqual(["select private.remove_authenticator('you@example.com');"]);
+    for (const gone of ["select id from auth.users", "Until USE-222's upgrade is done", "Until USE-301's upgrade is done", "user_id = '<id>'"]) expect(lost).not.toContain(gone);
   });
 
   // The check guards the value a statement passes on, not the statement the
@@ -141,9 +130,57 @@ describe("the README's lookups of an account by its address", () => {
   it("say, with USE-301's upgrade note, that only the rule keeps out an address that changes the statement itself", () => {
     const note = section("### USE-301: deleting, stopping or restarting an account refuses an address that isn't plain").join("\n");
     expect(note).toContain(
-      'The three functions refuse an address that isn\'t plain, and change nothing, and the first lookup in step 2 of "Requests about an account" finds no row for one, so it gets email 1. None of them can stop an address that changes the statement itself: the rule in that section is still what keeps such an address out.',
+      'The three functions refuse an address that isn\'t plain, and change nothing, and the lookup in step 2 of "Requests about an account" finds no row for one, so it gets email 1. None of them can stop an address that changes the statement itself: the rule in that section is still what keeps such an address out.',
     );
     const text = readme.join("\n");
     for (const claim of ["finds no row here", "slips past the rule", "can't reach an account"]) expect(text).not.toContain(claim);
+  });
+});
+
+// USE-300 (line 6): the function is the one way to remove a lost authenticator
+// app, so step 1's statement and each answer it lists are pinned, against the
+// answers the function gives, and so is the request's statement that runs it
+// (QA on #266, finding 1).
+describe('step 1 of the README\'s "If you lose your authenticator app"', () => {
+  const lost = section("### If you lose your authenticator app");
+  const start = lost.findIndex((line) => line.startsWith("1. "));
+  const end = lost.findIndex((line, index) => index > start && line.startsWith("2. "));
+  const step1 = lost.slice(start, end);
+  const ANSWERS = [
+    "   It removes the account's authenticator app and ends every session the account has, on every device, in one go, and answers `removed`. No other account changes. It changes nothing when it answers:",
+    "   - `not_found`: no account has that address;",
+    "   - `ambiguous`: more than one account has it. Stop, and tell the team;",
+    "   - `no_authenticator`: the account has no authenticator app, so a code from its email is already enough. A setup that was started and never finished doesn't count, and stays;",
+    "   - `not_plain`: the address isn't plain. Stop, and tell the team, without the address.",
+  ];
+
+  it("is found, before step 2", () => {
+    expect(start).toBeGreaterThan(0);
+    expect(end).toBeGreaterThan(start);
+  });
+
+  it("runs private.remove_authenticator with the account's address, its one statement", () => {
+    expect(blocks(step1).map(({ code }) => code.trim())).toEqual(["select private.remove_authenticator('you@example.com');"]);
+  });
+
+  it("lists every answer the function gives, each with what it means", () => {
+    for (const line of ANSWERS) expect(step1).toContain(line);
+    const dir = path.join(process.cwd(), "supabase", "migrations");
+    const [latest] = readdirSync(dir)
+      .filter((name) => /^create (?:or replace )?function private\.remove_authenticator\(/m.test(readFileSync(path.join(dir, name), "utf8")))
+      .sort()
+      .reverse();
+    const given = new Set(readFileSync(path.join(dir, latest), "utf8").match(/\breturn '[a-z_]+'/g)?.map((found) => found.slice("return '".length, -1)));
+    const listed = new Set(ANSWERS.flatMap((line) => line.match(/`[a-z_]+`/g) ?? []).map((found) => found.slice(1, -1)));
+    expect([...listed].sort()).toEqual([...given].sort());
+    expect(listed.size).toBe(5);
+  });
+});
+
+describe('the lost-app request in the README\'s "Requests about an account"', () => {
+  it("runs private.remove_authenticator with the account's address", () => {
+    expect(section("### Requests about an account")).toContain(
+      "- **A lost authenticator app.** Run `select private.remove_authenticator('someone@example.com');` with the account's address (step 1 of \"If you lose your authenticator app\"). Then, by its answer:",
+    );
   });
 });

@@ -17,11 +17,13 @@ import {
   JOINED,
   LEFT_OUT,
   leftOutLine,
+  lineShown,
   listBunConfigs,
   listEnvFiles,
   main,
   namesSet,
   NOTHING_RUN,
+  plainName,
   PODMAN_NAMES,
   REFUSED,
   refusal,
@@ -514,6 +516,79 @@ describe("a name that isn't plain", () => {
     expect(main({ root, env: SHELL, log: () => expect.fail(), error: (line) => said.push(line) })).toBe(1);
     expect(said.join("\n")).toBe(`${REFUSED}\n  ${inFile(printed, "DOCKER_HOST")}`);
   });
+});
+
+// USE-307: a line another program wrote, such as one of Docker's, isn't a
+// name. It is repeated with only its control characters and bidi marks
+// escaped, never in quotes, so the rest of it prints as it came.
+describe("a line from another program", () => {
+  const c = (point: number) => String.fromCodePoint(point);
+  // Unicode's control characters (C0, DEL, C1) and its Bidi_Control marks.
+  const ESCAPED = [
+    ...Array.from({ length: 0x20 }, (_, point) => point),
+    ...Array.from({ length: 0x21 }, (_, n) => 0x7f + n),
+    0x061c,
+    0x200e,
+    0x200f,
+    0x202a,
+    0x202b,
+    0x202c,
+    0x202d,
+    0x202e,
+    0x2066,
+    0x2067,
+    0x2068,
+    0x2069,
+  ];
+
+  it.each([
+    "Error response from daemon: network supabase_network_tuckaway-qa9 not found",
+    "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?",
+    'Error response from daemon: error while removing network: network "supabase_network_x" has active endpoints (id: f00d)',
+    "permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock: dial unix /var/run/docker.sock: connect: permission denied",
+    `Error: r${c(0xe9)}seau introuvable \\ C:\\docker ~ \\u001b ${c(0xa0)}${c(0x65e5)}${c(0x672c)} ${c(0x1f600)} ${c(0x2028)}`,
+    "",
+  ])("repeats %j exactly as it came", (line) => {
+    expect(lineShown(line)).toBe(line);
+  });
+
+  it.each(ODD_CHARACTERS)("escapes %s in place, and nothing else, with no quotes", (...[, point, hex]) => {
+    const line = `Error response from daemon: network "x${c(point)}[2J" not found`;
+    const repeated = lineShown(line);
+    expect(repeated).toBe(`Error response from daemon: network "x\\u${hex}[2J" not found`);
+    expect(onlyPrintable(repeated)).toBe(true);
+  });
+
+  it("escapes exactly the control characters and bidi marks, in the whole of the Basic Multilingual Plane", () => {
+    const found: number[] = [];
+    for (let point = 0; point <= 0xffff; point++) {
+      if (point >= 0xd800 && point <= 0xdfff) continue;
+      const repeated = lineShown(c(point));
+      if (repeated !== c(point)) {
+        expect(repeated).toBe(`\\u${point.toString(16).padStart(4, "0")}`);
+        found.push(point);
+      }
+    }
+    expect(found).toEqual(ESCAPED);
+  });
+
+  it("escapes every one in a line, however many", () => {
+    expect(lineShown(`a${c(0x1b)}${c(0x1b)}b${c(0x202e)}c${c(0x9b)}`)).toBe("a\\u001b\\u001bb\\u202ec\\u009b");
+  });
+});
+
+describe("a plain name", () => {
+  it.each([".env", ".env.local", "supabase/.env.qa-1:2$x", "bunfig.toml", "BUNFIG.TOML", "tuckaway", "-tuckaway", "Tuckaway", "SUPABASE_PROJECT_ID"])("is %s", (name) => {
+    expect(plainName(name)).toBe(true);
+    expect(shown(name)).toBe(name);
+  });
+
+  it.each([" tuckaway", ".env copy", ".env~", `.env.caf${String.fromCodePoint(0xe9)}`, '.env"x', ".env\\x", "", ...ODD_CHARACTERS.map(([, point]) => `.env${String.fromCodePoint(point)}`)])(
+    "isn't %j",
+    (name) => {
+      expect(plainName(name)).toBe(false);
+    },
+  );
 });
 
 // Line 4: the drill refuses every .env file and any bunfig.toml (USE-260), so

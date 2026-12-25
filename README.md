@@ -1014,24 +1014,6 @@ There are no backup codes. If you kept the setup key on a second device or in a 
    - `not_plain`: the address isn't plain. Stop, and tell the team, without the address.
 
    Running it again is safe: it then answers `no_authenticator`. If it stops with `could not obtain lock on row in relation "users"`, the account is being deleted at that moment: run it again, and it answers `not_found` once the deletion is done. If the same words name another table, the account was signing in or changing its authenticator app at that moment: run it again. Either way, nothing changed.
-
-   **Until USE-222's upgrade is done on this project** (its note under "Upgrade notes"), it stops with `function private.remove_authenticator(text) does not exist`. Then use these two statements instead:
-   1. Find the account's id, with the account's address (a plain address only: see "Requests about an account"):
-      ```sql
-      select id from auth.users where lower(email) = private.plain_address('you@example.com');
-      ```
-      For an address that isn't plain, this lookup finds no row, unless the address changes the statement itself, which the rule in "Requests about an account" is there to prevent. Until USE-301's upgrade is done (its note under "Upgrade notes"), the project has no `private.plain_address`, so use this lookup instead, with the same address (a plain address only: see "Requests about an account"):
-      ```sql
-      select id from auth.users where lower(email) = lower('you@example.com');
-      ```
-   2. Remove the account's authenticator app and end every session of the account, in one go. Put the id from the step before in both places:
-      ```sql
-      begin;
-      delete from auth.mfa_factors where user_id = '<id>';
-      delete from auth.sessions where user_id = '<id>';
-      commit;
-      ```
-      If it fails with `could not obtain lock on row in relation "users"`, the account is being deleted at that moment. Run the step before again: if the account is still there, run this one again.
 2. Sign in with a code from your email. A code from your email is now enough.
 3. Turn the authenticator app on again in Settings > Sign-in, with the new phone.
 4. If a capture token was on the lost phone, revoke it in Settings.
@@ -1299,11 +1281,7 @@ People write to the contact address about their account: a lost authenticator ap
    select u.id, exists (select 1 from auth.mfa_factors f where f.user_id = u.id and f.status = 'verified') as has_authenticator
      from auth.users u where lower(u.email) = private.plain_address('someone@example.com');
    ```
-   For an address that isn't plain, this lookup finds no row, unless the address changes the statement itself, which the rule above is there to prevent. Until USE-301's upgrade is done (its note under "Upgrade notes"), the project has no `private.plain_address`, so use this lookup instead, with the same address:
-   ```sql
-   select u.id, exists (select 1 from auth.mfa_factors f where f.user_id = u.id and f.status = 'verified') as has_authenticator
-     from auth.users u where lower(u.email) = lower('someone@example.com');
-   ```
+   For an address that isn't plain, this lookup finds no row, unless the address changes the statement itself, which the rule above is there to prevent.
    - No row: send email 1, in a new email to that address, never with Reply. A forged request's reply address would otherwise learn which addresses have no account (threat 37).
    - Two rows: stop, and tell the team.
    - A lost authenticator app, and `has_authenticator` is false: there is nothing to remove. Send email 5 in a new email to that address, never with Reply, and do nothing else.
@@ -2172,7 +2150,7 @@ The migration is `20261223150000_stop_in_deletion_order.sql`. It replaces two fu
 
 ### USE-222: you remove a lost authenticator app by typing the account's address
 
-The migration is `20261223140000_remove_authenticator.sql`. It adds one function, `private.remove_authenticator`, which step 1 of "If you lose your authenticator app" runs with the account's address: it removes the account's authenticator app and ends every session the account has, for exactly one account, and answers why when it changes nothing. It runs with the caller's rights and has no grant, so only the database owner can run it. It adds no table, column, trigger or policy, and the app doesn't call it, so both orders work, as USE-110's note says. **Merge first, then push from `main`.** Until the push, the project has no `private.remove_authenticator`, so use the two statements under step 1 of "If you lose your authenticator app".
+The migration is `20261223140000_remove_authenticator.sql`. It adds one function, `private.remove_authenticator`, which step 1 of "If you lose your authenticator app" runs with the account's address: it removes the account's authenticator app and ends every session the account has, for exactly one account, and answers why when it changes nothing. It runs with the caller's rights and has no grant, so only the database owner can run it. It adds no table, column, trigger or policy, and the app doesn't call it, so both orders work, as USE-110's note says. **Merge first, then push from `main`.** Until the push, the project has no `private.remove_authenticator`: remove no authenticator app until the push is done.
 
 1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
 2. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. If the USE-242 note below isn't done yet, run its step 2 check first. Run the first line, then the second:
@@ -2203,14 +2181,14 @@ The migration is `20261223140000_remove_authenticator.sql`. It adds one function
 
    `mfa_amr_claims.session_id -> sessions (cascade), mfa_challenges.factor_id -> mfa_factors (cascade), mfa_recovery_code_sets.mfa_factor_id -> mfa_factors (cascade), mfa_recovery_codes.mfa_recovery_code_set_id -> mfa_recovery_code_sets (cascade), refresh_tokens.session_id -> sessions (cascade)`
 
-   `can_remove` says the SQL Editor may remove an authenticator app on the live project, before anyone is locked out and needs it. `tables_it_reaches` lists every table the function's deletes reach, all of which it takes first. If any of the four differs, tell the team, and keep using the two statements under step 1 of "If you lose your authenticator app" until the team says. Otherwise tell the team it is applied.
+   `can_remove` says the SQL Editor may remove an authenticator app on the live project, before anyone is locked out and needs it. `tables_it_reaches` lists every table the function's deletes reach, all of which it takes first. If any of the four differs, tell the team, and remove no authenticator app until the team says. Otherwise tell the team it is applied.
 
-- **What changes now.** Nothing anyone sees. A lost authenticator app is removed by the account's address, with the function in step 1 of "If you lose your authenticator app", not by copying its id into two statements. It never waits for a lock: while the account is being deleted, or is signing in or changing its app at that moment, it stops at once, changes nothing and says to run it again.
-- **Rolling it back:** `drop function private.remove_authenticator(text);` in the SQL Editor, then use the two statements under step 1 again. Rolling the app back in Vercel needs nothing: the app calls nothing it adds.
+- **What changes now.** Nothing anyone sees. A lost authenticator app is removed by the account's address, with the function in step 1 of "If you lose your authenticator app". It never waits for a lock: while the account is being deleted, or is signing in or changing its app at that moment, it stops at once, changes nothing and says to run it again.
+- **Rolling it back:** `drop function private.remove_authenticator(text);` in the SQL Editor. After it, remove no authenticator app until the team says. Rolling the app back in Vercel needs nothing: the app calls nothing it adds.
 
 ### USE-301: deleting, stopping or restarting an account refuses an address that isn't plain
 
-The migration is `20261223130000_plain_address.sql`. It adds one function, `private.plain_address`, the one check of an address by the rule in "Requests about an account", and has `private.delete_account`, `private.stop_account` and `private.restart_account` call it before they look up any account. Each of the three keeps its argument, answer, caller's rights and grants: for an address that isn't plain, `delete_account` answers `not_plain`, and the other two fail with `That address is not plain.`, and nothing changes. It adds no table, column or policy, and changes no function the app calls, so both orders work, as USE-110's note says. **Merge first, then push from `main`.** Until the push, the three functions work as before, and the project has no `private.plain_address`, so use the second lookup in step 2 of "Requests about an account" and in step 1 of "If you lose your authenticator app".
+The migration is `20261223130000_plain_address.sql`. It adds one function, `private.plain_address`, the one check of an address by the rule in "Requests about an account", and has `private.delete_account`, `private.stop_account` and `private.restart_account` call it before they look up any account. Each of the three keeps its argument, answer, caller's rights and grants: for an address that isn't plain, `delete_account` answers `not_plain`, and the other two fail with `That address is not plain.`, and nothing changes. It adds no table, column or policy, and changes no function the app calls, so both orders work, as USE-110's note says. **Merge first, then push from `main`.** Until the push, the three functions work as before, and the project has no `private.plain_address`: act on no request about an account until the push is done.
 
 1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes.
 2. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. If the USE-242 note below isn't done yet, run its step 2 check first. Run the first line, then the second:
@@ -2228,7 +2206,7 @@ The migration is `20261223130000_plain_address.sql`. It adds one function, `priv
    ```
    gives `true` four times. Tell the team it is applied.
 
-- **What changes now.** Nothing anyone sees. The three functions refuse an address that isn't plain, and change nothing, and the first lookup in step 2 of "Requests about an account" finds no row for one, so it gets email 1. None of them can stop an address that changes the statement itself: the rule in that section is still what keeps such an address out. From now on, use only the first lookup there, and the first one in step 1 of "If you lose your authenticator app". A plain address, in any case and with spaces at either end, works as before. A real address that isn't plain needs the team's help; to delete such an account, the team uses `private.delete_account_now` with its id.
+- **What changes now.** Nothing anyone sees. The three functions refuse an address that isn't plain, and change nothing, and the lookup in step 2 of "Requests about an account" finds no row for one, so it gets email 1. None of them can stop an address that changes the statement itself: the rule in that section is still what keeps such an address out. A plain address, in any case and with spaces at either end, works as before. A real address that isn't plain needs the team's help; to delete such an account, the team uses `private.delete_account_now` with its id.
 - **Rolling the app back** in Vercel after the push: keep the migration. The older app calls nothing it changed.
 
 ### USE-221: "Lost your authenticator app?" says whom to email, once you set the contact address
@@ -2357,7 +2335,7 @@ The migration is `20261223080000_removal_takes_account_first.sql`. It adds one t
    ```
    gives `1`. Tell the team it is applied.
 
-- **What changes now.** Nothing anyone sees. Turning off the authenticator app at the moment its account is deleted fails at once, or waits a moment. Deleting an account no longer meets the removal of its authenticator app in a deadlock, whoever deletes or removes, the Supabase dashboard and the SQL Editor included. If step 1 of "If you lose your authenticator app", or the statements by id under it, fail with a lock error, the account is being deleted at that moment: that section says what to do.
+- **What changes now.** Nothing anyone sees. Turning off the authenticator app at the moment its account is deleted fails at once, or waits a moment. Deleting an account no longer meets the removal of its authenticator app in a deadlock, whoever deletes or removes, the Supabase dashboard and the SQL Editor included. If step 1 of "If you lose your authenticator app" fails with a lock error, the account is being deleted at that moment: that section says what to do.
 - **Rolling the app back** in Vercel after the push: keep the migration. The older app calls nothing it changed.
 
 ### USE-265: a stopped account is refused at every request and every capture
