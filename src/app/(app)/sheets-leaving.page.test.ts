@@ -1,5 +1,5 @@
 import { act, fireEvent, render } from "@testing-library/react";
-import { Activity, createElement, useEffect, useLayoutEffect, useReducer, useRef, useState, type ActivityProps } from "react";
+import { Activity, createElement, Profiler, useEffect, useLayoutEffect, useReducer, useRef, useState, type ActivityProps, type ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { initialSecondStepScreen, secondStepReducer, type SecondStepAction, type Setup } from "@/lib/auth/second-step-screen";
@@ -15,6 +15,7 @@ import { EditTitleAndTags } from "./items/[id]/edit-sheet";
 import { SecondStep } from "./settings/second-step";
 import { SignOutEverywhere } from "./settings/sign-out-everywhere";
 import { TokenSheet } from "./settings/token-sheet";
+import { SLIDE_OUT_MS, SLIDE_OUT_SPARE_MS } from "./sheet-leaving";
 
 // USE-332: each of the six sheets that take the add sheet's movement keeps
 // what it showed at its last moment open while it slides out, inert, and
@@ -193,50 +194,82 @@ describe("each sheet, closed, keeps what it showed until it has slid out (USE-33
 });
 
 describe("what changes as a sheet closes is not drawn while it slides out (USE-332)", () => {
-  it('the second step\'s status line still says "Copied…", so its live region says nothing new', async () => {
-    const key = ["JBSW", "Y3DP", "EHPK", "3PXP", "MFRG", "GZDF", "MZTW", "Q2LK"].join("");
-    const setup: Setup = { factorId: "5f0c6c3e-1d2b-4a5c-9e8f-7a6b5c4d3e2f", key, qrUrl: "blob:http://tuckaway.test/0b9f3c1e-2a4d-4c5e-8f6a-7b8c9d0e1f2a", link: `otpauth://totp/Tuckaway:you?issuer=Tuckaway&secret=${key}`, replacedUnfinished: false };
-    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
-    const steps: SecondStepAction[] = [{ type: "open_on", old: false }, { type: "key_start", request: 1 }, { type: "key_ready", request: 1, setup }, { type: "copied", ok: true }];
-    const start = steps.reduce(secondStepReducer, initialSecondStepScreen({ on: false, since: null }));
-    function Section() {
-      const [screen, act] = useReducer(secondStepReducer, start);
-      return createElement(SecondStep, { owner: OWNER, screen, act, signedInAt: null, activeTokens: 0, importOnDevice: false, timeZone: "UTC", headingClassName: "", onAccountChanged: noop, onSeeTokens: noop, phone: false, contactEmail: null });
-    }
-    render(createElement(Section));
-    const status = () => dialog().querySelector('[role="status"]')!.textContent;
-    expect(status()).toBe("Copied. Paste it into your authenticator app.");
-    await act(async () => press("Close"));
-    expect(sliding(dialog())).toBe(true);
-    expect(status()).toBe("Copied. Paste it into your authenticator app.");
-    await slid();
-    expect(dialog().textContent).toBe("");
+  /**
+   * `read()` at every commit of anything in `element`, the sheet's own
+   * included: its hook lets go in a commit of the sheet alone, which no
+   * effect of a parent sees.
+   */
+  function recorded(element: ReactElement, read: () => string | null) {
+    const seen: (string | null)[] = [];
+    return { seen, element: createElement(Profiler, { id: "sheet", onRender: () => void seen.push(read()) }, element) };
+  }
+  /** The sheet's words, or null once it has gone. */
+  const words = () => (dialog().textContent === "" ? null : drawn());
+
+  const COPIED = "Copied. Paste it into your authenticator app.";
+  describe.each([
+    ["its transitionend", () => slid()],
+    ["its backstop", () => wait(SLIDE_OUT_MS + SLIDE_OUT_SPARE_MS)],
+  ])('the second step\'s status line still says "Copied…" at every commit until the sheet has gone, at %s, so its live region says nothing new', (_end, end) => {
+    it("and then leaves with the sheet", async () => {
+      const key = ["JBSW", "Y3DP", "EHPK", "3PXP", "MFRG", "GZDF", "MZTW", "Q2LK"].join("");
+      const setup: Setup = { factorId: "5f0c6c3e-1d2b-4a5c-9e8f-7a6b5c4d3e2f", key, qrUrl: "blob:http://tuckaway.test/0b9f3c1e-2a4d-4c5e-8f6a-7b8c9d0e1f2a", link: `otpauth://totp/Tuckaway:you?issuer=Tuckaway&secret=${key}`, replacedUnfinished: false };
+      vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+      const steps: SecondStepAction[] = [{ type: "open_on", old: false }, { type: "key_start", request: 1 }, { type: "key_ready", request: 1, setup }, { type: "copied", ok: true }];
+      const start = steps.reduce(secondStepReducer, initialSecondStepScreen({ on: false, since: null }));
+      function Section() {
+        const [screen, act] = useReducer(secondStepReducer, start);
+        return createElement(SecondStep, { owner: OWNER, screen, act, signedInAt: null, activeTokens: 0, importOnDevice: false, timeZone: "UTC", headingClassName: "", onAccountChanged: noop, onSeeTokens: noop, phone: false, contactEmail: null });
+      }
+      const status = () => document.querySelector('dialog [role="status"]')?.textContent ?? null;
+      const view = recorded(createElement(Section), status);
+      render(view.element);
+      expect(status()).toBe(COPIED);
+      view.seen.length = 0;
+      await act(async () => press("Close"));
+      expect(sliding(dialog())).toBe(true);
+      await end();
+      expect(dialog().textContent).toBe("");
+      // Some commits while it slid, each with the same words, then one with the sheet gone.
+      expect(view.seen.length).toBeGreaterThan(1);
+      expect(view.seen.slice(0, -1)).toEqual(view.seen.slice(0, -1).map(() => COPIED));
+      expect(view.seen.at(-1)).toBeNull();
+    });
   });
 
-  it("sign out everywhere's tokens line keeps its count, though the page's count changes", async () => {
-    const sheet = (activeTokens: number) => createElement(SignOutEverywhere, { owner: OWNER, activeTokens, importOnDevice: false, authenticator: "off", onAccountChanged: noop, onSeeTokens: noop, initial: { open: true } });
-    const view = render(sheet(2));
+  it("sign out everywhere's tokens line keeps its count at every commit until the sheet has gone, though the page's count changes", async () => {
+    const sheet = (activeTokens: number) => recorded(createElement(SignOutEverywhere, { owner: OWNER, activeTokens, importOnDevice: false, authenticator: "off", onAccountChanged: noop, onSeeTokens: noop, initial: { open: true } }), words);
+    const first = sheet(2);
+    const view = render(first.element);
     const before = drawn();
     expect(before).toContain("Your 2 active capture tokens keep working.");
     await act(async () => press("Cancel"));
-    await act(async () => view.rerender(sheet(0)));
+    const second = sheet(0);
+    await act(async () => view.rerender(second.element));
     expect(sliding(dialog())).toBe(true);
-    expect(drawn()).toBe(before);
+    await slid();
+    const seen = [...first.seen.slice(1), ...second.seen];
+    expect(seen.length).toBeGreaterThan(2);
+    expect(seen.slice(0, -1)).toEqual(seen.slice(0, -1).map(() => before));
+    expect(seen.at(-1)).toBeNull();
   });
 
-  it('the delete confirmation, deleted, slides out still reading "Deleting…"', async () => {
+  it('the delete confirmation, deleted, reads "Deleting…" at every commit until the sheet has gone', async () => {
     let answer: (result: Awaited<ReturnType<typeof deleteItem>>) => void = noop;
     vi.mocked(deleteItem).mockImplementation(() => new Promise((resolve) => (answer = resolve)));
-    render(createElement(DeleteItem, { item: item(), owner: OWNER, onDeleted: noop, onAccountChanged: noop, initial: { open: true } }));
+    const view = recorded(createElement(DeleteItem, { item: item(), owner: OWNER, onDeleted: noop, onAccountChanged: noop, initial: { open: true } }), words);
+    render(view.element);
     await act(async () => press("Delete"));
-    expect(drawn()).toMatch(/Deleting…Cancel$/);
     const before = drawn();
+    expect(before).toMatch(/Deleting…Cancel$/);
+    view.seen.length = 0;
     await act(async () => answer("deleted"));
     expect(dialog().open).toBe(false);
     expect(sliding(dialog())).toBe(true);
-    expect(drawn()).toBe(before);
     await slid();
-    expect(dialog().textContent).toBe("");
+    expect(view.seen.length).toBeGreaterThan(1);
+    expect(view.seen.slice(0, -1)).toEqual(view.seen.slice(0, -1).map(() => before));
+    expect(view.seen.at(-1)).toBeNull();
   });
 
   it("two import confirmations drawn at once, one sliding out as the next opens, are each named by their own heading and text", async () => {

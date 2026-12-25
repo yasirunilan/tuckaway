@@ -4263,7 +4263,7 @@ None of these says the item was deleted: the same answer is given for an id used
 ### Phone, desktop, 320px, 200% text and dark theme
 
 - **Phone.** "Delete item" is reached by scrolling to the end of the page; with long text collapsed at 1,200 characters, the page stays a few screens long. The confirmation's buttons are in the lower half of the screen, in thumb reach.
-- **Desktop.** From 768px the page is the 640px column; "Delete item" stays as wide as its label. The confirmation is the 480px dialog, 12px radius, 24px padding, buttons full width inside it, fading in as it rises 8px (moment 4) with a 1px `border` on all sides, as the other dialogs are built.
+- **Desktop.** From 768px the page is the 640px column; "Delete item" stays as wide as its label. The confirmation is the 480px dialog, 12px radius, 24px padding, buttons full width inside it, fading in as it rises 8px (moment 4), with a 1px `border` on all sides, as the other dialogs are built.
 - **320px.** The title in the sheet wraps to two lines then ends with an ellipsis; long words break. Nothing scrolls sideways.
 - **200% text.** The button and every line of the sheet grow; icons keep their size and align with the first line. When the sheet is taller than the screen less 24px, the whole sheet scrolls inside its frame, header row included, as every other sheet does, and focus on "Cancel" scrolls it into view. Buttons never clip their labels.
 - **Dark theme.** Tokens only. Stitch: Item - Delete confirm, pending, dark (the first dark render in the project). The danger button is `#F2A69E` with a `#1A1714` label, 9.1 to 1. "Delete item" is `#F2A69E` on `#1A1714`, 9.1 to 1. Its border `#8C8275` is 4.7 to 1.
@@ -7977,7 +7977,7 @@ Built to the sections above, with the words word for word. Where the build settl
 - A third-party check that most people never see takes no space and says nothing until it is needed. When it shows, it sits just before the one button it gates, is named in our words ("Security check"), and never disables that button (USE-103).
 - Look A's rules ([A7. Accessibility](#a7-accessibility)), each applying once its build issue is built:
   - Pictures, site tiles and the switch keep their size in px at every text size (USE-323, USE-311). Everything with words grows.
-  - Movement never moves focus or waits: every sheet's focus moves at the start of its opening and its closing, and the leaving sheet takes no taps and no focus. With "reduce motion" on, the sheet and its scrim fade over 100ms with no slide, and the switch changes at once (USE-311, USE-332).
+  - Movement never moves focus or waits: every sheet's focus moves at the start of its opening and its closing, and the leaving sheet takes no taps and no focus. With "reduce motion" on, every sheet and its scrim fade over 100ms with no slide, and the switch changes at once (USE-311, USE-332).
   - The top bar's action moves to a line of its own, still on the right, when it doesn't fit beside the logo mark and the wordmark (USE-315), as it does beside the wordmark today.
   - Two buttons side by side stack, full width, when either one's widest label doesn't fit its half on one line (USE-321's "Open link" and "Copy link").
   - The logo mark and the gear are decoration: TalkBack skips them, the home link is read as "Tuckaway, home", and the button as "Settings" (USE-315). The share page's circle and check are decoration too, and "Saved." is announced as today (USE-325). A site tile is decoration too, and its letter is at least 4.5 to 1 (USE-323).
