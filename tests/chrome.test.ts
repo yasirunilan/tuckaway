@@ -16,6 +16,7 @@ import {
   findChrome,
   hostAllowed,
   launchChrome,
+  MOUSE,
   NO_CHROME,
   PROFILE_PREFERENCES,
   reaperCommand,
@@ -107,6 +108,16 @@ describe("Chrome's arguments", () => {
   it("let the host names given resolve too, each once, and no other", () => {
     const rules = chromeArguments("/tmp/tuckaway-chrome-abc123", ["app.example", "challenges.cloudflare.com", "app.example", "127.0.0.1", "localhost"]).filter((arg) => arg.startsWith("--host-resolver-rules"));
     expect(rules).toEqual(["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost, EXCLUDE app.example, EXCLUDE challenges.cloudflare.com"]);
+  });
+
+  // USE-309: CI's computer has no mouse, so its Chrome has no hover unless told.
+  it("leave hover and the pointer to the computer, and say there is a mouse only when asked, with the page still last", () => {
+    expect(args.filter((arg) => arg.startsWith("--blink-settings"))).toEqual([]);
+    expect(MOUSE).toBe("--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4");
+    const mouse = chromeArguments("/tmp/tuckaway-chrome-abc123", [], true);
+    expect(mouse.filter((arg) => arg.startsWith("--blink-settings"))).toEqual([MOUSE]);
+    expect(mouse.at(-1)).toBe("about:blank");
+    expect(mouse.filter((arg) => arg !== MOUSE)).toEqual(args);
   });
 
   it.each([

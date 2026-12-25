@@ -499,10 +499,10 @@ describe("every press shows at once, in the built app (USE-309)", () => {
     // `sunken` fill, never the primary's `accent-hover`. Its classes, as the
     // import page gives them, on a button put into the built sign-in page.
     it(`the import's first button at 768px, ${theme}: drawn outlined, pressed and hovered it takes the sunken fill, and its label reads on it`, async () => {
-      const chrome = await launchChrome();
+      // A window with a mouse, where hover applies, on CI's computer too.
+      const chrome = await launchChrome({ mouse: true });
       try {
         const tab = await chrome.newTab();
-        // A window with a mouse, where hover applies.
         await tab.send("Emulation.setDeviceMetricsOverride", { width: 768, height: 900, deviceScaleFactor: 1, mobile: false });
         await media(tab, theme);
         await tab.open(`${app.base}/sign-in`, { until: `document.querySelector('input[type="email"]') !== null` });
