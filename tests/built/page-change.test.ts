@@ -629,6 +629,8 @@ const WATCH_CONFIRMATION = `(() => {
   return true;
 })()`;
 const SHEET_OPEN = `[...document.querySelectorAll("dialog")].some((d) => d.open)`;
+// The item page's title comes first and the rest of it, this button too, after (USE-313).
+const DELETE_ITEM = `[...document.querySelectorAll("main button")].find((b) => b.textContent.trim() === "Delete item")`;
 const LIGHT_BACKGROUND = [0xfa, 0xf7, 0xf2];
 
 it("draws nothing of a deleted item or its confirmation once the way back starts, by a link back or a step, in light and dark", async () => {
@@ -650,7 +652,8 @@ it("draws nothing of a deleted item or its confirmation once the way back starts
         await tab.waitFor(`${ITEM_SHOWN} && ${LAST_ENDED}`, `${label}: the item page`);
         await tab.run(HOLD_STEP);
       }
-      await tab.run(`([...document.querySelectorAll("main button")].find((b) => b.textContent.trim() === "Delete item").click(), true)`);
+      await tab.waitFor(`${DELETE_ITEM}?.checkVisibility() === true`, `${label}: "Delete item"`);
+      await tab.run(`(${DELETE_ITEM}.click(), true)`);
       await tab.waitFor(`document.querySelector("dialog[open]")?.checkVisibility() === true`, `${label}: the confirmation`);
       await tab.run(WATCH_CONFIRMATION);
       if (way === "link") await hold(tab);
