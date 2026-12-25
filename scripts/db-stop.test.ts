@@ -5,6 +5,7 @@ import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { ODD_CHARACTERS, oddName, onlyPrintable, type PrintedName } from "../tests/odd-names";
 import { REFUSED } from "./stack-guard.mjs";
 
 // `pnpm db:stop` (USE-298), run as a developer runs it, in a process of its
@@ -121,6 +122,47 @@ describe("pnpm db:stop", () => {
       expect(run.err.split("\n")[0]).toBe(REFUSED);
       expect(run.err).toContain(said);
       expect(run.err.trimEnd().split("\n").at(-1)).toBe("Nothing was run.");
+      expect(run.out + run.err).not.toContain(MARKER);
+    },
+    SLOW,
+  );
+
+  // USE-304: a name that holds a control character or a direction mark is
+  // printed in quotes, escaped, and a plain one as it was.
+  it.each<[string, PrintedName]>([
+    ["only plain characters", { name: ".env.local", printed: ".env.local" }],
+    ...ODD_CHARACTERS.map((kind, index): [string, PrintedName] => [kind[0], oddName(index % 2 === 0 ? ".env.local" : "supabase/.env", kind)]),
+  ])(
+    "stops nothing for an .env file whose name holds %s, and prints the name so that nothing in it acts on the terminal",
+    (_, { name, printed }) => {
+      standIn("checkout/node_modules/.bin/supabase");
+      writeFileSync(path.join(checkout(), name), `SUPABASE_PROJECT_ID=${MARKER}\n`);
+      const run = dbStop(["--no-backup"]);
+
+      expect(run.status).toBe(1);
+      expect(run.ranCli).toBe(false);
+      expect(run.out).toBe("");
+      expect(run.err).toBe(
+        `${REFUSED}\n  ${printed} sets SUPABASE_PROJECT_ID. The Supabase CLI takes every name in this file, so this could point it at another stack, or at another Docker or Podman. Remove it from the file.\nNothing was run.\n`,
+      );
+      expect(onlyPrintable(run.err)).toBe(true);
+    },
+    SLOW,
+  );
+
+  it.each(ODD_CHARACTERS.filter(([, point]) => [0x1b, 0x0a, 0x202e].includes(point)))(
+    "stops nothing for a variable in the shell whose name holds %s, and prints the name escaped",
+    (...kind) => {
+      standIn("checkout/node_modules/.bin/supabase");
+      const { name, printed } = oddName("SUPABASE_", kind);
+      const run = dbStop([], { [name]: MARKER });
+
+      expect(run.status).toBe(1);
+      expect(run.ranCli).toBe(false);
+      expect(run.err).toBe(
+        `${REFUSED}\n  Your shell sets ${printed}. Unset it, then run this again. The Supabase CLI would take it in place of supabase/config.toml's settings, and this never drops it and carries on: a command meant for another stack would then run on the one this checkout names.\nNothing was run.\n`,
+      );
+      expect(onlyPrintable(run.err)).toBe(true);
       expect(run.out + run.err).not.toContain(MARKER);
     },
     SLOW,

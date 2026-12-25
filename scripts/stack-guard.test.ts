@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { ODD_CHARACTERS, oddName, onlyPrintable } from "../tests/odd-names";
 import { envFileProblems, listBunConfigs as drillBunConfigs, listEnvFiles as drillEnvFiles } from "./backup-drill.mjs";
 import {
   bunConfigProblems,
@@ -13,6 +14,7 @@ import {
   fileProblems,
   flagLine,
   flagName,
+  JOINED,
   LEFT_OUT,
   leftOutLine,
   listBunConfigs,
@@ -24,6 +26,7 @@ import {
   REFUSED,
   refusal,
   shellProblems,
+  shown,
   untakenWords,
 } from "./stack-guard.mjs";
 
@@ -421,6 +424,95 @@ describe("a command's flags", () => {
     expect(refusal([], "Flags.")).toBe(`Flags.\n${NOTHING_RUN}`);
     expect(refusal(["A file."])).toBe(`${REFUSED}\n  A file.\n${NOTHING_RUN}`);
     expect(refusal(["A file.", "The shell."], "Flags.", "No test was run.")).toBe(`${REFUSED}\n  A file.\n  The shell.\nFlags.\nNo test was run.`);
+  });
+});
+
+// USE-304: a file's or a variable's name that isn't plain is printed in
+// quotes, with each character outside printable ASCII escaped, so that a
+// control character or a direction mark in it can't act on the terminal.
+describe("a name that isn't plain", () => {
+  const unread = (file: string) => `${file} can't be read, so this can't tell what it sets, and the Supabase CLI may read it. Make it readable, or move it out of this checkout.`;
+  const bunfig = (file: string) =>
+    `${file} is in this checkout's folder: the Bun the Supabase CLI is built with reads it, and its preload could set variables inside the CLI. Move it out of this checkout.`;
+  const inShell = (name: string) =>
+    `Your shell sets ${name}. Unset it, then run this again. The Supabase CLI would take it in place of supabase/config.toml's settings, and this never drops it and carries on: a command meant for another stack would then run on the one this checkout names.`;
+  const c = (point: number) => String.fromCodePoint(point);
+
+  // Line 2: every name the earlier tests print, and the rest of the set.
+  it.each([".env", ".env.local", ".ENV.LOCAL", ".envrc", ".env.production.local", "supabase/.env", "supabase/.env.example", "bunfig.toml", "BUNFIG.TOML", "SUPABASE_PROJECT_ID", "supabase_workdir", ".env.qa-1:2$x"])(
+    "prints the plain name %s as it is",
+    (name) => {
+      expect(shown(name)).toBe(name);
+    },
+  );
+
+  it.each(ODD_CHARACTERS)("prints a name holding %s in quotes, with the character escaped", (...kind) => {
+    const { name, printed } = oddName(".env.local", kind);
+    expect(shown(name)).toBe(printed);
+    expect(onlyPrintable(printed)).toBe(true);
+  });
+
+  it("escapes a quote and a backslash, and quotes a name with a space or with a character outside ASCII", () => {
+    expect(shown(`.env${c(0x1b)}[2J`)).toBe('".env\\u001b[2J"');
+    expect(shown('.env"x')).toBe('".env\\"x"');
+    expect(shown(".env\\x")).toBe('".env\\\\x"');
+    expect(shown(".env copy")).toBe('".env copy"');
+    expect(shown(`.env.caf${c(0xe9)}`)).toBe('".env.caf\\u00e9"');
+    expect(shown(`.env${c(0x1f600)}`)).toBe('".env\\ud83d\\ude00"');
+    expect(shown(`.env${c(0x7f)}`)).toBe('".env\\u007f"');
+  });
+
+  it.each(ODD_CHARACTERS)("names an .env file whose name holds %s by its printed name, in both folders and in each line that names a file", (...kind) => {
+    const inRoot = oddName(".env.local", kind);
+    const inSupabase = oddName("supabase/.env", kind);
+    const { root } = checkout({ [inRoot.name]: `SUPABASE_PROJECT_ID=${MARKER}\n`, [inSupabase.name]: `DOCKER_HOST=${MARKER}\n` });
+
+    expect(listEnvFiles(root)).toEqual([inRoot.name, inSupabase.name]);
+    const found = problems(root);
+    expect(found).toEqual([inFile(inRoot.printed, "SUPABASE_PROJECT_ID"), inFile(inSupabase.printed, "DOCKER_HOST")]);
+    expect(found.every(onlyPrintable)).toBe(true);
+    expect(fileProblems([inSupabase.name], () => null)).toEqual([unread(inSupabase.printed)]);
+    const config = oddName("bunfig.toml", kind);
+    expect(bunConfigProblems([config.name])).toEqual([bunfig(config.printed)]);
+  });
+
+  it.each(ODD_CHARACTERS)("names a variable in the shell whose name holds %s by its printed name", (...kind) => {
+    const { name, printed } = oddName("SUPABASE_", kind);
+    const found = shellProblems({ ...SHELL, [name]: MARKER });
+    expect(found).toEqual([inShell(printed)]);
+    expect(found.every(onlyPrintable)).toBe(true);
+  });
+
+  // Line 4: a name read from a file stops at the first character that can't
+  // be in one, so it is always plain.
+  it.each(ODD_CHARACTERS)("reads only plain names from a file, even from a line that holds %s", (...kind) => {
+    const odd = c(kind[1]);
+    const names = namesSet(`SUPABASE_DB${odd}PORT=${MARKER}\n${odd}DOCKER_HOST=${MARKER}\nexport ${odd}CONTAINER_HOST=${MARKER}\n`);
+    expect(names).toContain("SUPABASE_DB");
+    expect(names.every((name) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) && shown(name) === name)).toBe(true);
+  });
+
+  // Line 4: a flag is named by ASCII letters, digits and hyphens alone, and
+  // any other word is never shown.
+  it.each(ODD_CHARACTERS)("never prints %s from a command's words", (...kind) => {
+    const odd = c(kind[1]);
+    const takes = { "--no-seed": false, "--version": true, "-h": false };
+    const argv = [`--remote${odd}`, `--re${odd}mote`, `-h${odd}`, `-${odd}`, `--${odd}`, `${odd}--remote`, `--remote=${odd}`, `--no-seed=${odd}`, odd, "--version"];
+    const untaken = untakenWords(argv, takes);
+
+    expect(untaken).toEqual({ flags: ["--no-seed with a value", "--remote", `-h${JOINED}`], words: true });
+    const line = flagLine("`pnpm db:made-up` acts only on this checkout's local stack", untaken, ["--no-seed", "--version"]);
+    expect(onlyPrintable(String(line).replaceAll(JOINED, "..."))).toBe(true);
+  });
+
+  it("is how the check prints a name when run on its own, and it still exits 1", () => {
+    const [kind] = ODD_CHARACTERS;
+    const { name, printed } = oddName(".env.local", kind);
+    const { root } = checkout({ [name]: `DOCKER_HOST=${MARKER}\n` });
+    const said: string[] = [];
+
+    expect(main({ root, env: SHELL, log: () => expect.fail(), error: (line) => said.push(line) })).toBe(1);
+    expect(said.join("\n")).toBe(`${REFUSED}\n  ${inFile(printed, "DOCKER_HOST")}`);
   });
 });
 
