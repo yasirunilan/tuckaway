@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
-import { Button, FOCUS, TEXT_LINK } from "@/components/button";
+import { Button, FOCUS, PRESS, TEXT_LINK } from "@/components/button";
 import { ClockIcon, CloseIcon, ErrorIcon, InfoIcon, TrashIcon } from "@/components/icons";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import type { ItemDetail } from "@/lib/items/detail";
@@ -187,7 +187,7 @@ export function DeleteItem({ item, owner, onDeleted, onAccountChanged, backups =
               <h2 id={ids.heading} className="font-serif text-heading font-medium">
                 Delete this item?
               </h2>
-              <button type="button" onClick={close} aria-label="Close" aria-disabled={busy || undefined} className={`-mr-2 flex size-11 shrink-0 items-center justify-center rounded-control text-muted ${FOCUS}`}>
+              <button type="button" onClick={close} aria-label="Close" aria-disabled={busy || undefined} className={`-mr-2 flex size-11 shrink-0 items-center justify-center rounded-control text-muted ${PRESS} ${FOCUS}`}>
                 <CloseIcon size={20} />
               </button>
             </div>

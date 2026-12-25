@@ -315,7 +315,7 @@ type ItemRowProps = {
 
 // A row that is a link: filled on hover and press, and outlined just inside
 // its own edges when its link has keyboard focus.
-const ROW_LINK = "hover:bg-sunken active:bg-sunken has-[a:focus-visible]:outline-2 has-[a:focus-visible]:-outline-offset-2 has-[a:focus-visible]:outline-accent";
+const ROW_LINK = "press-row hover:bg-sunken has-[a:focus-visible]:outline-2 has-[a:focus-visible]:-outline-offset-2 has-[a:focus-visible]:outline-accent";
 
 export function ItemRow({ item, now, timeZone, reason }: ItemRowProps) {
   const imagesPaused = useContext(ImagesPaused);

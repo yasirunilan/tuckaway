@@ -3,7 +3,7 @@
 import Link from "next/link";
 import type { ComponentType, ReactNode } from "react";
 
-import { FOCUS } from "@/components/button";
+import { FOCUS, PRESS } from "@/components/button";
 import { EyeOffIcon, ImagesIcon, InfoIcon, KeyIcon, PhoneIcon, PlusIcon, ShareIcon } from "@/components/icons";
 import { AI_NOTE_HEADING, aiNote, type AiNoteFacts } from "@/lib/guide/ai-note";
 import { noteLeftBy } from "@/lib/items/opened";
@@ -33,7 +33,7 @@ const TEXT_IN_LINE = `text-accent underline underline-offset-2 ${FOCUS}`;
  * ture token"). The invitation to the Play test (USE-174) draws its links
  * with it too.
  */
-export const ACTION = `inline-flex min-h-12 max-w-full items-center gap-[8px] rounded-control border border-border-strong px-[16px] text-left text-body-sm font-medium wrap-anywhere text-accent ${FOCUS}`;
+export const ACTION = `inline-flex min-h-12 max-w-full items-center gap-[8px] rounded-control border border-border-strong px-[16px] text-left text-body-sm font-medium wrap-anywhere text-accent ${PRESS} ${FOCUS}`;
 
 type Heading = "h2" | "h3";
 
