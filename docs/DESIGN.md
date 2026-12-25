@@ -1046,7 +1046,7 @@ Stitch: Home - Made again, back at the place (C) (USE-193), and Home - Made agai
 7. **When a search was on screen as the router let home go,** home made again shows the search, as a kept home does: see [Home made again with a search (USE-249)](#home-made-again-with-a-search-use-249).
 
 Not part of this:
-* What shows above the list: notices and the invitation show as they do today when home is made again.
+* A new design for what shows above the list. The import row, its estimate, the paused notice and the image allowance's notice come back with the rows, as home held them, so that the first frame has the same height (rule 2). They are then brought up to date as on a kept home (rule 4). The invitation and the other notices show as they do today when home is made again.
 
 | Variant | Home made again with rows from "Show more" | Verdict |
 |---|---|---|
