@@ -198,7 +198,7 @@ The owner's choice keeps accessibility as it is: TalkBack, large text, focus, co
 ### A1. What changes and what stays
 
 **Changes.**
-1. Motion that confirms each tap, and page changes that fade (A6). USE-309 to USE-312, USE-318.
+1. Motion that confirms each tap, and page changes that fade (A6). USE-309 to USE-312, USE-318. A tapped item opens at once with its title (S3, and A5's first frame). USE-313.
 2. Labels in sentence case instead of 12px capitals, larger titles and headings, and serif section headings in Settings (A2, A3). USE-314.
 3. One family of shapes and sizes: 10px corners, pills for the search box and the Save button, a handle on the sheet, and nothing tappable under 48px (A2, A3). USE-320.
 4. A site tile, the site's first letter on a soft square, instead of a grey box with a link icon, and 64px pictures (A3). USE-323.
@@ -262,7 +262,7 @@ Every text in a tinted row stays above 4.5 to 1 for the whole of its fade: the t
 | `heading` | Newsreader 22px, line height 1.3 | Newsreader **24px** (1.5rem), weight 500, line height **1.25** | Page and sheet headings, the item page's title, empty states |
 | `title` | Newsreader 17px | Newsreader **18px** (1.125rem), weight 500, line height 1.3 | Item titles in rows |
 | `label` | Geist 14px, weight 500, line height 1.4 | Unchanged | It now also sets every section label (A3), in sentence case |
-| `section` (new) | – | Newsreader 20px (1.25rem), weight 500, line height 1.3 | Settings' section headings only. Awaiting po111 ([A10](#a10-open-points) point 1) |
+| `section` (new) | – | Newsreader 20px (1.25rem), weight 500, line height 1.3 | Settings' section headings only |
 | `caps` | Geist 12px, uppercase, 0.06em | **Retired** | Every use becomes `label` or `section` (A3) |
 
 `display`, `wordmark`, `body`, `body-sm`, `meta` and `code` don't change.
@@ -620,6 +620,29 @@ The screens are in Stitch ([A11](#a11-in-stitch)). Where a screen and this secti
   * "Show all" and "Delete item" are 3.25rem.
 * Pending, failed and not-analyzed items keep their blocks and order, as today.
 
+**Item page, first frame** (USE-313, S3). What the item page draws at a tap on a row on home or in search, before the server answers. Boards: "A - Item page, first frame" (A11).
+* **The check passed.** dev207 checked the empty frame on a production build (comment dc039c9d on USE-313). One empty frame serves every row. Asking for it costs two requests, reads no item and counts nothing. A tap with the frame already in the tab showed the loading shape 2 to 5 ms after the tap. The router keeps a frame for 5 minutes by itself. The first frame still works for the whole visit; whether by a longer keep or by asking again is arch207's choice.
+* **Parts.** The top bar with "Back", as today. Then the title, then the loading shape. Nothing else comes early: no metadata words, no "Edit title and tags", no status block, no picture box and no link block.
+* **The title** is the loaded page's title, in the same place, style and accessible name: the `h1` in `heading`, `foreground`, 24px below the top bar, with the hidden kind word before it ("Link: ", "Note: ", "Image: "). It wraps whole and long words break. It is never cut to two lines as on the row, and never `muted`, even for a waiting item.
+* **Its words** are those the loaded page's heading would show, worked out from the row this tab drew for the same account and item, as [Header](#header)'s "Title when the item has none" says:
+  * the item's own title, the AI's or the owner's, whole;
+  * a link with no title: its host, written as the link block writes it, never the address the row showed;
+  * a note with no title: "Note", never the note's words; an image with no title: "Image";
+  * an item that can't be read: "This item can't be shown" (USE-136).
+  * A waiting row's "Reading this page…" is its status line, not its title, and doesn't come early.
+  * When the tab can't work out these words exactly as the page will, the first frame draws today's 70% title bar in the title's place. It never guesses. Two cases: a host it can't read from the row, and a title longer than the row's 300 characters, which the row cut and the tab doesn't hold whole.
+* **The loading shape under the title.** The metadata bar, `sunken`, 40% wide and 10px tall, centred in a box one `meta` line tall, 8px below the title, where the metadata line will be. 32px below it a bar 100% wide, and 10px below that one 60% wide, both 14px tall. Moment 9's band crosses the bars only, never the title, and the title never fades.
+* **Every other way in** (a reload, an address typed or opened from elsewhere, the share page's row, the browser's Forward) draws today's loading state, with the title bar.
+* **A tap before the empty frame has arrived,** such as the first of a visit, opens at today's moment, when the server's first part arrives. That part then draws the title over the loading shape, as the first frame does, not the title bar. Every tap once the frame is in the tab has the first frame at the tap, more than 5 minutes into a visit too.
+* **TalkBack and focus** are as today. The tab's title stays "Saved item · Tuckaway" and is read once, the hidden "Loading this item…" stays, and focus doesn't move to the title. The first frame's title takes no focus (it has no `tabindex`). `aria-busy` is on the bars only, never on the title.
+* **When the server answers:**
+  * the same title: the loaded page's own title takes the first frame's place, drawn the same, so nothing flickers or moves and it isn't read again. The rest replaces the bars with moment 9's 100ms fade, or at once with reduced motion;
+  * a different title (edited elsewhere, given by the AI since home drew the row, or a host replaced by a title): the words change in place, at once, in the same frame as the rest arrives. No fade, no highlight, no notice and no announcement. The title's top doesn't move; what's below starts where the new title ends;
+  * TalkBack's cursor on the first frame's title is treated as a cursor on today's loading state is: the loaded page's title replaces it, and the cursor isn't kept on it. Keeping one title across the answer would leave a title for every other answer to clear, such as an account change, so it waits for QA to find TalkBack losing its place in practice;
+  * gone, never existed, or not this account's: "Page not found" replaces everything at once, as today. Couldn't load: "Couldn't load this item" replaces the title and the bars, as today. Can't be read now: "This item can't be shown". Signed out, or the tab out of date: as today.
+* **The page change** (moment 1) fades in the first frame, title included. The answer never restarts or holds up the transition.
+* **At 320px with 200% text** the title wraps whole, the bars keep their px heights and their widths, and nothing scrolls sideways. On a computer it is the same, in the 640px column.
+
 **Sign-in, and the steps that share its header** (USE-315; [Sign-in (USE-12)](#sign-in-use-12), [Create an account (USE-106)](#create-an-account-use-106)).
 * The column still starts 96px from the top. From the top:
   * the logo mark tile, 48px, one of the grid's whole-pixel sizes, `aria-hidden`. A's render draws it at 40px;
@@ -679,8 +702,8 @@ The screens are in Stitch ([A11](#a11-in-stitch)). Where a screen and this secti
 | 1 | A page change: home to an item, Back, home to Settings, Settings to its pages | Forward, the new page fades in, rising from 8px below, while the old one fades out. Back plays it in reverse: the old page fades out, sinking 8px, while home fades in where it is. The top bar doesn't move; only its right-hand action cross-fades. Same-document View Transitions. A browser without them swaps at once. On a Back, the transition's first frame shows home at its kept scroll position, with focus on its row (USE-154, USE-188), never at the top first. TalkBack reads the new page once | New page 180ms `ease-arrive`, old page 100ms `ease-leave`, starting together | An instant swap, as today | USE-310 |
 | 2 | Tapping a row, on home, in search and on the share page | The `sunken` fill shows at once on touch and fades out after release, so even a quick tap is seen. Nothing moves | 0ms in, 100ms out | The same: it is colour only | USE-309 |
 | 3 | Pressing a button: filled, outlined, text, and the Save button | A filled button turns `accent-hover`. A danger button takes its own pressed colour, as today. Outlined and text buttons get the `sunken` fill. Every button shrinks to 98%, and comes back on release | 100ms `ease-arrive` | The colour only, with no shrinking | USE-309 |
-| 4 | A sheet opening | It slides up from below while the scrim fades in. Focus goes into the sheet at the start, as today, and typing works at once. The desktop dialog doesn't slide: it fades in while rising 8px, over the same time and curve | 240ms `ease-arrive` | The sheet and scrim fade in over 100ms | USE-311 |
-| 5 | A sheet closing: Save, the close button, Escape, or the scrim | It slides down while the scrim fades out. Focus moves at the start. On Save, the new row is already in the list before the sheet leaves. The desktop dialog fades out, sinking 8px | 180ms `ease-leave` | A 100ms fade | USE-311 |
+| 4 | A sheet opening (the add sheet in USE-311; the other six in USE-332) | It slides up from below while the scrim fades in. Focus goes into the sheet at the start, as today, and typing works at once. The desktop dialog doesn't slide: it fades in while rising 8px, over the same time and curve | 240ms `ease-arrive` | The sheet and scrim fade in over 100ms | USE-311 |
+| 5 | A sheet closing: Save, the close button, Escape, or the scrim (the add sheet in USE-311; the other six in USE-332) | It slides down while the scrim fades out. Focus moves at the start. On Save, the new row is already in the list before the sheet leaves. The desktop dialog fades out, sinking 8px | 180ms `ease-leave` | A 100ms fade | USE-311 |
 | 6 | A row arriving at the top of home: saved here (USE-172), or saved elsewhere and brought in when home reads its first page again (USE-154) | It appears in place at once, at full height. Its background starts at `accent-tint` and fades to none. What is below moves once, in the same frame. Rows from "Show more" and from the first load don't get the tint. Focus follows USE-297's rule as written: Chrome keeps a focused control in place when the change is above the screen, and the page moves only when the control would end under the button or below the screen | 600ms, linear | The same fade, because it moves nothing | USE-312 |
 | 7 | Waiting ("Reading this page…") | The spinner turns as today | 1 second a turn | The still clock, as today | Unchanged |
 | 8 | A picture arriving, on home, in search and on the item page | It fades in over the placeholder, in its fixed box. A picture already loaded when its box is drawn, as on a Back, shows at once with no fade. USE-148's retry states settle as they do today. This replaces USE-115's "no fade" | 180ms `ease-arrive` | It shows at once | USE-312 |
@@ -691,10 +714,12 @@ The screens are in Stitch ([A11](#a11-in-stitch)). Where a screen and this secti
 | 13 | Swiping a row to delete (USE-214, held in #188) | The row follows the finger exactly. On release it settles onto Delete or back closed, by USE-214's rules | 180ms `ease-arrive` | It still follows the finger, but goes to where it settles at once | USE-318 |
 | 14 | Messages appearing: errors, notices, "Saved." lines, the deleted line, and the share page's circle (USE-325) | They fade in and never slide. A notice that adds height above a focused control follows moment 6's focus rule. Nothing fades away on its own: the lines that say they don't fade still don't | 100ms `ease-arrive` | They show at once | USE-312 |
 
+**Which sheets move.** USE-311 builds moments 4 and 5 for the add sheet only. The six other sheets keep today's 200ms slide-up and close at once until USE-332 gives them the add sheet's motion. They are the import confirmation, "Edit title and tags", the delete confirmation, the authenticator app's second step, "Sign out everywhere", and the capture token sheets. With USE-332, moments 4 and 5 hold for every sheet.
+
 **Smoothness that isn't animation.**
 * **S1. Back keeps home's place and focus** (USE-154, USE-188). Moment 1 must keep it exactly. USE-310.
 * **S2. Fixed boxes.** Pictures and tiles keep their 64px box. The item page's picture box keeps its loading shape until the picture arrives, as today. USE-312 and USE-323.
-* **S3. The item page starts loading on touch,** not on release, when its row isn't loaded ahead already. How is the developer's and the architect's choice. It must never load an item the person didn't touch. USE-313.
+* **S3. A tapped item opens at once with its title.** A tap on a row, on home or in search, opens the item page at the tap with the title the page will give it, from the row this tab already drew. The rest of the page fills in when the server answers, as today, and the answer always wins. Nothing is read for a row before its tap: a scroll, a swipe or a long-press that starts on a row reads nothing. The item page's empty frame holds nothing of any item or account, and asking for it reads no item and counts nothing. It may load before a tap, at most once every 5 minutes, at 2 requests each time, and never once per row, so the first frame keeps working for the whole visit. A5's "Item page, first frame" has the spec. dev207's check of the empty frame passed (dc039c9d). USE-313 (rewritten by po111 on 25 December 2026, from arch207's plan 2df44f05 and its correction fa87df24).
 * **S4. No white flash in dark.** The page declares `color-scheme: light dark` in its head, through Next's viewport `colorScheme`, so the browser's own canvas is dark before the styles load. The theme colour already matches. USE-310.
 * **S5. Android's grey tap box** is turned off (`-webkit-tap-highlight-color: transparent`), but only on rows and buttons that show moments 2 and 3. Every other control keeps it, so no control shows both and none shows neither. USE-309.
 
@@ -738,7 +763,7 @@ po111's order (comment e82418af on USE-296), with USE-325, which po111 added wit
 |---|---|---|---|---|---|
 | 1 | USE-309 | Every tap shows at once | Moments 2 and 3, S5 | No | – |
 | 2 | USE-310 | Pages fade in; no white flash in dark | Moment 1, S1, S4; `color-scheme` | No | USE-193 and USE-249, for line 3 |
-| 3 | USE-311 | The add sheet and the switch move | Moments 4, 5 and 12 | No | – |
+| 3 | USE-311 | The add sheet and the switch move | Moments 4 and 5, for the add sheet only, and 12 | No | – |
 | 4 | USE-312 | Rows, pictures and notices fade in | Moments 6, 8, 9 and 14, S2; `accent-tint` | No | – |
 | 5 | USE-314 | Sentence-case labels; larger titles and headings | A2's type; A3's labels and Settings headings | No | – |
 | 6 | USE-320 | One shape family; the Save pill | A2's shape and sizes; A3's search box, hairlines, buttons, Save button, sheet and handle | No | USE-309, USE-311 |
@@ -750,7 +775,8 @@ po111's order (comment e82418af on USE-296), with USE-325, which po111 added wit
 | 12 | USE-316 | The empty home | A5's empty home | Yes | – |
 | 13 | USE-317 | Search's reason line | A5's search | Yes | – |
 | 14 | USE-325 | The share page's check in a tinted circle, on a line of one height | A5's share page; moment 14; `accent-tint` | No | – |
-| Alongside | USE-313 | The item page loads on touch | S3 | No | The architect first |
+| Later | USE-332 | The six other sheets move as the add sheet does | Moments 4 and 5; "Which sheets move" | No | USE-311 |
+| Alongside | USE-313 | A tapped item opens at once with its title | S3; A5's item page, first frame | Yes, done (A11) | arch207's plan; dev207's check of the empty frame passed (dc039c9d) |
 | Later | USE-318 | A swiped row settles | Moment 13 | No | USE-214 |
 | Later | USE-324 | The Play listing's screenshots retaken in A | – | No | USE-215, and the parts that show in screenshots |
 
@@ -764,8 +790,8 @@ po111's order (comment e82418af on USE-296), with USE-325, which po111 added wit
 | 1 | Settings' section headings: USE-314 line 1 asked for 14px weight 500 everywhere, Settings included. A3 gives Settings the serif `section` style, because a 14px `muted` label is smaller than the 15px paragraphs it heads | Decided: po111 took the serif, in USE-314's line 2 (25 December 2026, 05:01 UTC; comment cea23986 on USE-296) | As decided |
 | 2 | The words in A8 | Owner: decided (d255da5c) | The owner took every recommendation |
 | 3 | How the server knows the device's time zone, and so the date groups, before the first paint (A4) | Decided: arch207's time-zone cookie (b46832ec), chosen by the owner (f7e78f3e on USE-319). USE-330 and USE-329 | Agreed. A4 has the no-cookie first load |
-| 4 | USE-312 line 3 says loading rows show "for Show more" too. "Show more" has none: it says "Loading…" in its button | po111 | Drop "and for Show more" from that line |
-| 5 | USE-311 line 6 says the desktop dialog "moves the same way" as the sheet | po111 | Read it as moments 4 and 5 say: the same times and curves, fading in while rising 8px, not sliding from the bottom of the screen |
+| 4 | USE-312 line 3 says loading rows show "for Show more" too. "Show more" has none: it says "Loading…" in its button | Decided: po111, as recommended (25 December 2026, 12:20 UTC). Line 3 now names home's first load and the item page | As decided |
+| 5 | USE-311 line 6 says the desktop dialog "moves the same way" as the sheet | Decided: po111, as recommended (25 December 2026, 12:20 UTC). Line 6 now says the dialog fades in rising 8px and out sinking 8px, with the sheet's times and curves | As decided: moments 4 and 5 |
 | 7 | Dragging the sheet to close it | Owner: decided, not now (d255da5c) | Not now. The handle is decoration, as the study accepted (part 3) |
 
 Decided, in the first draft's numbering (bc039a5): points 1, 2, 6 and 7 (the date group words, the week starting on Monday, dragging the sheet, and the Settings heading) by the owner on 25 December 2026 (d255da5c on USE-308); points 4 and 5 (tag chips, and "2 days ago") by po111 (cea23986 on USE-296); point 3 (the time zone) by the owner (f7e78f3e on USE-319). In this table's numbering, point 6 (the gear and the 32px tile, the "Don't analyze" block in the add sheet and on the import page, and the share page's circle) was decided by team-lead on 25 December 2026: the first draft's spec, which po111's USE-315, USE-322 and USE-325 already ask for, and which A3 and A5 now give.
@@ -778,7 +804,7 @@ Decided, in the first draft's numbering (bc039a5): points 1, 2, 6 and 7 (the dat
 * The earlier "Quiet Paper" (`assets/fbe5982c3dd2450caaac5a2e03c44165`) stays, for the screens drawn with it.
 * "Study A - Quiet Paper, refined", "Study B - Label shelf" and "Study C - Ink index" are the study's copies in the same project. They can be deleted.
 
-**Boards (USE-308).** Look A's build references are 24 boards in the Tuckaway project, made on 25 December 2026. Each is 1280 by 1024 and shows one state at 412px wide, mostly light and dark side by side, with a caption naming its build issues. Every name, site and item on them is made up, and every site ends in `.example`.
+**Boards (USE-308).** Look A's build references are 24 boards in the Tuckaway project, made on 25 December 2026, and USE-313's three, the last three rows below. Each is 1280 by 1024 and shows one state at 412px wide, mostly light and dark side by side, with a caption naming its build issues. Every name, site and item on them is made up, and every site ends in `.example`.
 * Each board was drawn from this section's own HTML, not by Stitch, so its colours, sizes and words are the spec's. A board marked "Board, not a screen" carries a line of explanation that is not in the app.
 * Stitch's screen list for the project stopped updating, so a board may be missing from the canvas and from the list, but every one opens by its id below.
 * Some boards timed out while Stitch made them and were sent again, so a title can appear more than once. The ids here are the ones to use.
@@ -809,6 +835,9 @@ Decided, in the first draft's numbering (bc039a5): points 1, 2, 6 and 7 (the dat
 | A - Settings, Don't analyze states - light and dark | `a79993fd44134d6fb7548c3d531d1c2b` | USE-322 |
 | A - Settings, heading choices - light | `dc7010b7d680437398585057fbffa099` | USE-322 |
 | A - Settings, 320px at 200% text - light | `3aa3abf71a8740da88d377e771d4cef9` | USE-322 |
+| A - Item page, first frame - light and dark | `854c939558944835b41e3ffb9460b114` | USE-313 |
+| A - Item page, first frame, the server's answer - light | `7dc449820775432e909356e2c1ed552c` | USE-313 |
+| A - Item page, first frame, 320px at 200% text - light and dark | `7c543a26152c4ff098a5d73893d19fdf` | USE-313 |
 
 **Where the boards differ from this section.** Build to this section.
 * Stitch draws the boards with its own copies of the fonts. Some paragraphs wrap a line later than in the app, and the sign-in code's Geist Mono comes out lighter and thinner (the "A - Sign in" boards).
@@ -2662,7 +2691,7 @@ Every block of saved text sets its own reading direction from its content, and l
 
 | State | What shows |
 |---|---|
-| Loading | Top bar with "Back". Below: `sunken` bars for the title (70% wide, 22px tall) and metadata (40%, 10px), then two bars (100% and 60%, 14px). No animation |
+| Loading | Top bar with "Back". Below: `sunken` bars for the title (70% wide, 22px tall) and metadata (40%, 10px), then two bars (100% and 60%, 14px). No animation. After a tap on a row on home or in search, the title takes the title bar's place (USE-313, [A5's first frame](#a5-screen-by-screen)) |
 | Could not load | Top bar with "Back". Heading in `heading`, paragraph in `body-sm` `muted`, outlined "Try again". Same layout as home's |
 | Not found | The app's existing "Page not found" screen, word for word, with one reply for every id and the top bar given under [Top bar per page](#top-bar-per-page). Used for an item that was deleted, an id that never existed, an id that is not well formed, and another account's item. Nothing tells these apart: no kind, no title, no different wording, no different top bar |
 | Signed out on arrival | The usual move to sign-in |
@@ -2818,7 +2847,7 @@ One search box at the top of home. While it holds a query, the results take the 
 ### Decisions
 
 - **Where the box lives.** On home, 12px below the top bar, inside the same 16px margins as the list, on phone and desktop alike. It is not in the top bar on desktop: the top bar already holds Save and "Settings", and a box that changes place between widths has to be found twice. It is not sticky; it scrolls away with the page.
-- **Searching happens while typing.** A search starts 400 ms after the last keystroke once the box holds at least two characters, and the earlier request is cancelled. Enter, or the search key on a phone keyboard, searches at once with one character or more. A query equal to the one already answered is not sent again.
+- **Searching happens while typing.** A search starts 400 ms after the last keystroke once the box holds at least two characters. A newer search gives the earlier one up. Its request isn't cut off, so a refusal in its reply for search's limits still holds (USE-116), but only an answer to the text now in the box is shown. Enter, or the search key on a phone keyboard, searches at once with one character or more. A query equal to the one already answered is not sent again.
 - **Results replace the list in place.** The section label and the rows change; nothing else on the screen moves. Clearing the box brings the "Recent" list back exactly as it was, with every page already loaded, without fetching it again.
 - **Why a row matched is said in words, on its own quiet line, only when the row does not already show it.** No highlighted words, no excerpt, no icon, no colour.
 - **The query is never stored and never in the address.** It lives in the page's memory, for one account, and comes back with home on a step back or forward through history, whether the router kept home or let it go (see [When rows become links](#when-rows-become-links-use-21) and [Home made again with a search (USE-249)](#home-made-again-with-a-search-use-249)). A reload, a sign-out, an account change, "This tab is out of date" or the wordmark drops it, and so does clearing the box. Once the router has let home go, a link to home, such as Settings' "Back", shows the box empty.
@@ -7939,6 +7968,7 @@ Built to the sections above, with the words word for word. Where the build settl
   - The top bar's action moves to a line of its own, still on the right, when it doesn't fit beside the logo mark and the wordmark (USE-315), as it does beside the wordmark today.
   - Two buttons side by side stack, full width, when either one's widest label doesn't fit its half on one line (USE-321's "Open link" and "Copy link").
   - The logo mark and the gear are decoration: TalkBack skips them, the home link is read as "Tuckaway, home", and the button as "Settings" (USE-315). The share page's circle and check are decoration too, and "Saved." is announced as today (USE-325). A site tile is decoration too, and its letter is at least 4.5 to 1 (USE-323).
+  - The item page's first frame (USE-313) changes nothing TalkBack hears: the tab's title is read once, the title is outside the busy part, the title takes no focus, and when the server's answer changes the title's words, nothing is announced. TalkBack's cursor on that title is treated as on today's loading state.
 - An invitation to do something outside the app says, before each of its links, what that step takes and who will see what (USE-174). Its steps come in order, each with its own link. Only the last step's link and "No thanks" end it, for good on every device, and after the last link every step stays on screen until home is next loaded.
 
 ## Stitch drift
