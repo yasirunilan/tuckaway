@@ -5,10 +5,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { BudgetStatus } from "@/lib/budget/status";
 import type { ImportBacklog } from "@/lib/import/backlog";
-import { noteDeleted, noteOpened, noteSeen, resetOpened } from "@/lib/items/opened";
+import { keptHome } from "@/lib/items/kept-home";
+import { noteDeleted, noteDrawn, noteOpened, noteSeen, resetOpened } from "@/lib/items/opened";
 import { toListItem, type ItemsPage, type ListItem } from "@/lib/items/summary";
+import type { SlowDown } from "@/lib/limits/slow-down";
 import { INITIAL_SAVE_STATE } from "@/lib/save/state";
-import { startSearch } from "@/lib/search/state";
+import { askForList } from "@/lib/search/home-action";
+import { forgetRefusals, noteRefusal } from "@/lib/search/refusal";
+import { SEARCH_PAUSE_MS, SEARCHING_LABEL, SEARCHING_LABEL_MS, startSearch, type SearchState } from "@/lib/search/state";
 import type { SearchItem } from "@/lib/search/types";
 
 import { AddControl } from "./add-control";
@@ -1237,14 +1241,43 @@ describe("home that the router has let go of, made again by Back", () => {
   it("asks for what is saved now", async () => {
     const network = server(firstPage(pageOf([4, 3, 2, 1])), firstPage(pageOf([5, 4, 3, 2, 1])));
     const view = render(home("visible"));
-    for (const newest of ["Item 4", "Item 5"]) {
+    for (const [newest, held] of [
+      ["Item 4", [3, 2, 1]],
+      ["Item 5", [4, 3, 2, 1]],
+    ] as const) {
       view.rerender(gone());
       await back(view);
-      expect(titles()).toEqual(["Item 3", "Item 2", "Item 1"]);
+      // The rows home held when it was let go of, until the answer (USE-193).
+      expect(titles()).toEqual(held.map((n) => `Item ${n}`));
       await network.answer();
       expect(titles()[0]).toBe(newest);
     }
     expect(network.asked).toHaveLength(2);
+  });
+
+  it("shows the import row and the notice it held when it was let go of, though the server drew it with neither", async () => {
+    const allowance = { usedBytes: 302_000_000, budgetBytes: 300_000_000, resetsAt: "2026-12-24T00:00:00.000Z", reached: true };
+    const around = { importBacklog: BACKLOG, dataBudget: allowance };
+    const network = server(firstPage(pageOf([3, 2, 1]), around), firstPage(pageOf([3, 2, 1]), around));
+    const importRow = () => screen.queryByRole("link", { name: /^Reading 10 imported images/ });
+    const paused = () => screen.queryByText(/^Images are paused until /);
+    const view = render(home("visible"));
+    await settle();
+    expect([importRow(), paused()]).toEqual([null, null]);
+    await leave(view);
+    await back(view);
+    await network.answer();
+    expect(importRow()).toBeTruthy();
+    expect(paused()).toBeTruthy();
+    view.rerender(gone());
+    await back(view);
+    // Before the answer.
+    expect(network.asked).toHaveLength(2);
+    expect(importRow()).toBeTruthy();
+    expect(paused()).toBeTruthy();
+    await network.answer();
+    expect(importRow()).toBeTruthy();
+    expect(paused()).toBeTruthy();
   });
 
   it("never says that nothing is saved before it knows", async () => {
@@ -1278,6 +1311,661 @@ describe("home that the router has let go of, made again by Back", () => {
     await back(view, { initial: pageOf([4, 3, 2, 1]), serverNow: LOADED_AT + 60_000 });
     expect(titles()[0]).toBe("Item 4");
     expect(network.asked).toEqual([]);
+  });
+
+  // USE-193: what home held comes back with it, every page of it, in the
+  // first render. The browser then puts the view back where it was, as for a
+  // kept home, which only headless Chrome can show (tests/built/home-again.test.ts).
+  describe("with every page it had loaded", () => {
+    /** Row `n` of a long list, saved `n` seconds before noon: the higher the number, the older. */
+    const row = (n: number, change: Partial<ListItem> = {}): ListItem => ({
+      ...item(1),
+      id: `00000000-0000-4000-8000-3${String(n).padStart(11, "0")}`,
+      createdAt: new Date(Date.parse("2026-12-05T12:00:00Z") - n * 1000).toISOString(),
+      title: `Row ${n}`,
+      ...change,
+    });
+    const rows = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_unused, n) => row(from + n));
+    const at = (from: number, to: number, nextCursor: string | null): ItemsPage => ({ items: rows(from, to), nextCursor });
+    const named = (from: number, to: number) => rows(from, to).map((row) => row.title);
+    const START: Partial<ListProps> = { initial: at(1, 30, "after 30") };
+    const FIRST = firstPage(at(1, 30, "after 30"));
+    const link = (row: ListItem) => document.querySelector<HTMLElement>(`main li a[href="/items/${row.id}"]`);
+    const replaceAddress = (pathname: string) => History.prototype.replaceState.call(window.history, null, "", pathname);
+
+    /** 75 rows on screen: the first page of 30, and "Show more" twice, for 30 and then 15. */
+    async function seventyFive(...answers: (() => Response)[]) {
+      const network = server(firstPage(at(31, 60, "after 60")), firstPage(at(61, 75, null)), ...answers);
+      const view = render(home("visible", START));
+      for (let press = 0; press < 2; press++) {
+        fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+        await network.answer();
+      }
+      expect(titles()).toEqual(named(1, 75));
+      network.asked.length = 0;
+      return { network, view };
+    }
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+      replaceAddress("/");
+    });
+
+    it("draws all of them before any answer, keeps them with it, and asks once, for the first page", async () => {
+      const { network, view } = await seventyFive(FIRST);
+      view.rerender(gone());
+      await back(view, START);
+      expect(titles()).toEqual(named(1, 75));
+      expect(network.asked).toEqual([{ url: "/api/items", account: OWNER }]);
+      await network.answer();
+      expect(titles()).toEqual(named(1, 75));
+      expect(network.asked).toHaveLength(1);
+    });
+
+    it("puts focus back on the row that was opened, far down the list", async () => {
+      const { network, view } = await seventyFive(FIRST);
+      const opened = row(50);
+      // The row's press notes it, as in the app; then the item page, the router lets home go, and Back.
+      fireEvent.click(link(opened)!);
+      replaceAddress(`/items/${opened.id}`);
+      await leave(view, START);
+      view.rerender(gone());
+      replaceAddress("/");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+      await back(view, START);
+      expect(document.activeElement).toBe(link(opened));
+      await network.answer();
+      expect(document.activeElement).toBe(link(opened));
+      expect(titles()).toEqual(named(1, 75));
+    });
+
+    it("writes nothing to storage, the address or the history entry", async () => {
+      const setItem = vi.spyOn(Storage.prototype, "setItem");
+      const pushState = vi.spyOn(window.history, "pushState");
+      const replaceState = vi.spyOn(window.history, "replaceState");
+      const address = window.location.href;
+      const { network, view } = await seventyFive(FIRST);
+      view.rerender(gone());
+      await back(view, START);
+      await network.answer();
+      expect(titles()).toEqual(named(1, 75));
+      expect(setItem).not.toHaveBeenCalled();
+      expect(pushState).not.toHaveBeenCalled();
+      expect(replaceState).not.toHaveBeenCalled();
+      expect(window.location.href).toBe(address);
+      expect(window.history.state).toBeNull();
+      // happy-dom has no IndexedDB: any use of it would throw and fail this test.
+      expect("indexedDB" in window).toBe(false);
+    });
+
+    it("draws a list longer than 150 rows whole, before any answer, and asks once", async () => {
+      const network = server(firstPage(at(31, 200, null)), FIRST);
+      const view = render(home("visible", START));
+      fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+      await network.answer();
+      view.rerender(gone());
+      await back(view, START);
+      expect(titles()).toEqual(named(1, 200));
+      await network.answer();
+      expect(titles()).toEqual(named(1, 200));
+      expect(network.asked.map(({ url }) => url)).toEqual(["/api/items?cursor=after%2030", "/api/items"]);
+    });
+
+    it("starts over from the newest, with Show more, once more than 150 were saved meanwhile, as a kept home does", async () => {
+      /** Saved `n` seconds after noon, since home was left. */
+      const newer = (n: number) => row(n, { id: `00000000-0000-4000-8000-4${String(n).padStart(11, "0")}`, createdAt: new Date(Date.parse("2026-12-05T12:00:00Z") + n * 1000).toISOString(), title: `New ${n}` });
+      const newPage = (top: number) => firstPage({ items: Array.from({ length: 30 }, (_unused, n) => newer(top - n)), nextCursor: `before ${top - 29}` });
+      const network = server(firstPage(at(31, 200, null)), ...[200, 170, 140, 110, 80].map(newPage));
+      const view = render(home("visible", START));
+      fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+      await network.answer();
+      view.rerender(gone());
+      await back(view, START);
+      expect(titles()).toEqual(named(1, 200));
+      for (let page = 0; page < 5; page++) await network.answer();
+      expect(titles()).toEqual(Array.from({ length: 150 }, (_unused, n) => `New ${200 - n}`));
+      expect(screen.getByRole("button", { name: "Show more" })).toBeTruthy();
+      expect(network.asked).toHaveLength(6);
+    });
+
+    it('brings back a "Show more" left on its way as not asked: its page is not drawn, and a press asks for it again', async () => {
+      const network = server(firstPage(at(31, 60, "after 60")));
+      const view = render(home("visible", START));
+      fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+      await settle();
+      expect(screen.getByRole("button", { name: "Loading…" })).toBeTruthy();
+      await leave(view, START);
+      // Its answer comes while home is hidden, then the router lets home go.
+      await network.answer();
+      view.rerender(gone());
+      await back(view, START);
+      expect(titles()).toEqual(named(1, 30));
+      const more = screen.getByRole("button", { name: "Show more" });
+      expect(more.getAttribute("aria-disabled")).toBeNull();
+      fireEvent.click(more);
+      expect(network.asked.map(({ url }) => url)).toEqual(["/api/items?cursor=after%2030", "/api/items", "/api/items?cursor=after%2030"]);
+    });
+
+    it("is not drawn by a link to home: only the link's page is, and nothing is asked", async () => {
+      const { network, view } = await seventyFive();
+      view.rerender(gone());
+      await back(view, { initial: at(1, 30, "after 30"), serverNow: LOADED_AT + 60_000 });
+      expect(titles()).toEqual(named(1, 30));
+      expect(network.asked).toEqual([]);
+    });
+
+    // Threat 53: the copy is for one account.
+    describe("and another account", () => {
+      const theirs = { items: [item(9, { id: "00000000-0000-4000-8000-900000000009", title: "Theirs" })], nextCursor: null };
+      /** Home's page with the top bar's "Settings", which stays when the list is taken down, as `page` above has it. */
+      const withBar = (props: Partial<ListProps>) =>
+        createElement(
+          SaveProvider,
+          null,
+          createElement(Activity, { mode: "visible" } as ActivityProps, createElement("header", null, createElement(SettingsLink, { className: "" })), createElement("main", null, createElement(ItemList, { ...HOME, ...props }))),
+        );
+      const notice = () => screen.queryByRole("heading", { name: "This tab is out of date" });
+
+      it.each([
+        ["drawn for the first time", false],
+        ["made again", true],
+      ])("draws none of the kept rows on the other account's home %s, and the copy is theirs from then on", async (_how, again) => {
+        const { view } = await seventyFive();
+        view.rerender(gone());
+        if (again) noteDrawn(OTHER, LOADED_AT);
+        await back(view, { owner: OTHER, initial: theirs });
+        expect(titles()).toEqual(["Theirs"]);
+        expect(keptHome(OWNER)).toBeNull();
+        expect(keptHome(OTHER)?.list.loaded.map(({ title }) => title)).toEqual(["Theirs"]);
+      });
+
+      it.each([
+        ["409 account_changed", () => Response.json({ error: "account_changed" }, { status: 409 })],
+        ["a reply for another account", firstPage(pageOf([9]), { owner: OTHER })],
+      ])("shows the out-of-date notice in place of the kept rows when the first ask gets %s, and the copy goes", async (_what, answer) => {
+        const { network, view } = await seventyFive(answer);
+        view.rerender(gone());
+        await back(view, START);
+        expect(titles()).toEqual(named(1, 75));
+        await network.answer();
+        expect(notice()).toBeTruthy();
+        expect(titles()).toEqual([]);
+        expect(keptHome(OWNER)).toBeNull();
+        // Focus was on the page itself: it moves to the notice's heading, which is then no alert (USE-248).
+        expect(document.activeElement).toBe(notice());
+        expect(notice()!.closest("section")!.getAttribute("role")).toBeNull();
+        // A further Back draws none of them either.
+        view.rerender(gone());
+        await back(view, START);
+        expect(notice()).toBeTruthy();
+        expect(titles()).toEqual([]);
+      });
+
+      it("leaves focus on a control that stays, and reads the notice out as an alert instead (USE-248)", async () => {
+        const network = server(firstPage(at(31, 60, null)), () => Response.json({ error: "account_changed" }, { status: 409 }));
+        const view = render(withBar(START));
+        fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+        await network.answer();
+        view.rerender(gone());
+        view.rerender(withBar(START));
+        await settle();
+        const settings = screen.getByRole("link", { name: "Settings" });
+        settings.focus();
+        await network.answer();
+        expect(notice()).toBeTruthy();
+        expect(titles()).toEqual([]);
+        expect(keptHome(OWNER)).toBeNull();
+        expect(document.activeElement).toBe(settings);
+        expect(notice()!.closest("section")!.getAttribute("role")).toBe("alert");
+      });
+
+      it("shows it too when Show more on home made again is answered for another account", async () => {
+        const network = server(firstPage(at(31, 60, "after 60")), FIRST, firstPage(at(61, 75, null), { owner: OTHER }));
+        const view = render(home("visible", START));
+        fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+        await network.answer();
+        view.rerender(gone());
+        await back(view, START);
+        await network.answer();
+        expect(titles()).toEqual(named(1, 60));
+        const more = screen.getByRole("button", { name: "Show more" });
+        // Pressed, it has focus; it goes with the list.
+        more.focus();
+        fireEvent.click(more);
+        await network.answer();
+        expect(notice()).toBeTruthy();
+        expect(titles()).toEqual([]);
+        expect(keptHome(OWNER)).toBeNull();
+        expect(document.activeElement).toBe(notice());
+        view.rerender(gone());
+        await back(view, START);
+        expect(titles()).toEqual([]);
+      });
+    });
+  });
+
+  it("shows a row as the server last sent it, not as the item page saw it before that", async () => {
+    const network = server(firstPage(pageOf([3, 2, 1])));
+    const start = { initial: { items: [item(3, { status: "pending", title: "Not read yet" }), item(2), item(1)], nextCursor: null } };
+    const view = render(home("visible", start));
+    noteSeen(OWNER, item(3).id, { ...READY, status: "pending", title: "Not read yet" });
+    await leave(view, start);
+    await back(view, start);
+    await network.answer();
+    expect(titles()[0]).toBe("Item 3");
+    // The router lets home go: Back draws the row as the server sent it, at once.
+    view.rerender(gone());
+    await back(view, start);
+    expect(titles()[0]).toBe("Item 3");
+  });
+});
+
+// USE-249: a search on screen as the router let home go comes back with home
+// made again by Back, as a kept home brings it back: the text, what was below
+// the box, the place and the focus, at once, with nothing sent by itself.
+describe("home that the router has let go of, made again by Back, with a search", () => {
+  const gone = () => createElement(SaveProvider);
+  // A made-up word, as typed: its spaces and capitals are kept.
+  const MARK = "  Quillwort ZEBRA ";
+  const QUERY = "Quillwort ZEBRA";
+  const LINKS = { optIn: "https://play.google.com/apps/testing/com.example.tuckaway", group: "https://groups.google.com/g/tuckaway-testers" };
+  const PROPS: Partial<ListProps> = { playTest: LINKS };
+  const slowed = (retryAfter: number): SlowDown => ({ retryAfter, forTheDay: retryAfter > 60, resetsAt: "2026-12-06T00:00:00.000Z", at: Date.now() });
+  /** Result `n`, found by its title, unless told otherwise. */
+  const found = (n: number, change: Partial<SearchItem> = {}): SearchItem => ({ ...item(n), titleFrom: "title", match: { in: ["title"], meaning: false }, ...change });
+  const best = (count: number) => Array.from({ length: count }, (_unused, n) => found(count - n));
+  const named = (items: SearchItem[]) => items.map(({ title }) => title);
+  const matches = (items: SearchItem[], more = false) => Response.json({ items, more, owner: OWNER });
+  const searched = (text: string, view: SearchState["view"], change: Partial<SearchState> = {}): SearchState => ({ ...startSearch(OWNER), text, view, ...change });
+  const resultsFor = (query: string, items: SearchItem[], more = false): SearchState["view"] => ({ kind: "results", query, items, more });
+
+  const flush = (ms = 0) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  const box = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Search everything you've saved" });
+  const enter = () => fireEvent.keyDown(box(), { key: "Enter" });
+  // Hidden, never unmounted, while the box holds text (USE-174).
+  const invitationHidden = () => screen.getByText("Help bring Tuckaway to Google Play").closest("[hidden]") !== null;
+  const resultLink = (result: SearchItem) => document.querySelector<HTMLElement>(`main li a[href="/items/${result.id}"]`);
+  const replaceAddress = (pathname: string) => History.prototype.replaceState.call(window.history, null, "", pathname);
+  // Every live region on home is silent: nothing is said again (DESIGN, USE-249 rule 9).
+  const said = () => [...document.querySelectorAll("main [role=status]")].map((region) => region.textContent).filter((text) => text !== "");
+
+  /** Requests held until a test answers them, by address. */
+  function network() {
+    const asked: string[] = [];
+    const open: { url: string; answer(response: Response): void }[] = [];
+    vi.stubGlobal("fetch", (url: string) => {
+      asked.push(url);
+      return new Promise<Response>((resolve) => open.push({ url, answer: resolve }));
+    });
+    return {
+      asked,
+      searches: () => asked.filter((url) => url === "/api/search").length,
+      /** The oldest request to `url` still open gets `response`. */
+      async answer(url: string, response: Response) {
+        const at = open.findIndex((request) => request.url === url);
+        expect(at).not.toBe(-1);
+        open.splice(at, 1)[0].answer(response);
+        await flush();
+      },
+    };
+  }
+
+  /** Home left for another page (an item's, when `opened` is given, through its row), let go of by the router, and made again by Back. */
+  async function awayAndBack(view: Drawn, props: Partial<ListProps> = PROPS, opened?: SearchItem) {
+    if (opened) {
+      fireEvent.click(resultLink(opened)!);
+      replaceAddress(`/items/${opened.id}`);
+    } else replaceAddress("/settings");
+    view.rerender(home("hidden", props));
+    await flush();
+    view.rerender(gone());
+    replaceAddress("/");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    view.rerender(home("visible", props));
+    await flush();
+  }
+
+  /** Home with `search` on screen, then away, and made again by Back. */
+  async function madeAgainWith(search: SearchState, props: Partial<ListProps> = PROPS) {
+    const view = render(home("visible", { ...props, search }));
+    await flush();
+    await awayAndBack(view, props);
+    return view;
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ now: LOADED_AT });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    forgetRefusals();
+    replaceAddress("/");
+  });
+
+  it("shows the text as typed, the matches and the person's place at once, with focus on the result opened, and sends no search", async () => {
+    const requests = network();
+    const scrollTo = vi.spyOn(window, "scrollTo");
+    const setItem = vi.spyOn(Storage.prototype, "setItem");
+    const pushState = vi.spyOn(window.history, "pushState");
+    const replaceState = vi.spyOn(window.history, "replaceState");
+    const view = render(home("visible", PROPS));
+    await flush();
+    fireEvent.change(box(), { target: { value: MARK } });
+    await flush(SEARCH_PAUSE_MS);
+    await requests.answer("/api/search", matches(best(20)));
+    // The label, and the status region saying so.
+    expect(screen.getAllByText("20 matches")).toHaveLength(2);
+    const opened = best(20)[5];
+    expect(opened.title).toBe("Item 15");
+
+    await awayAndBack(view, PROPS, opened);
+    // In the first render, before any answer. Only the label says it now.
+    expect(box().value).toBe(MARK);
+    expect(screen.getByText("20 matches").closest("[role=status]")).toBeNull();
+    expect(titles()).toEqual(named(best(20)));
+    expect(invitationHidden()).toBe(true);
+    expect(document.activeElement).toBe(resultLink(opened));
+    expect(said()).toEqual([]);
+    expect(scrollTo).not.toHaveBeenCalled();
+    await flush(3 * SEARCH_PAUSE_MS);
+    expect(requests.searches()).toBe(1);
+    // Home asks for its list, as for the list.
+    expect(requests.asked.filter((url) => url === "/api/items")).toHaveLength(1);
+    expect(document.activeElement).toBe(resultLink(opened));
+    // Nothing of it is kept anywhere but in memory.
+    expect(setItem).not.toHaveBeenCalled();
+    expect(pushState).not.toHaveBeenCalled();
+    expect(replaceState).not.toHaveBeenCalled();
+    expect(window.location.href).not.toContain("Quillwort");
+    expect(JSON.stringify(window.history.state ?? null)).not.toContain("Quillwort");
+  });
+
+  describe("in each state it was left in", () => {
+    it('"Best 50 matches", with its line', async () => {
+      network();
+      await madeAgainWith(searched(QUERY, resultsFor(QUERY, best(50), true)));
+      expect(screen.getByText("Best 50 matches")).toBeTruthy();
+      expect(screen.getByText(/^These are the 50 best matches\./)).toBeTruthy();
+      expect(titles()).toHaveLength(50);
+    });
+
+    it('"No matches"', async () => {
+      const requests = network();
+      await madeAgainWith(searched(QUERY, { kind: "none", query: QUERY }));
+      expect(screen.getByRole("heading", { name: "No matches" })).toBeTruthy();
+      await flush(3 * SEARCH_PAUSE_MS);
+      expect(requests.searches()).toBe(0);
+    });
+
+    it('"Search didn\'t work": Try again sends one', async () => {
+      const requests = network();
+      await madeAgainWith(searched(QUERY, { kind: "error", query: QUERY }));
+      expect(screen.getByRole("heading", { name: "Search didn't work" })).toBeTruthy();
+      await flush(3 * SEARCH_PAUSE_MS);
+      expect(requests.searches()).toBe(0);
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      expect(requests.searches()).toBe(1);
+    });
+
+    it("a minute's refusal: nothing while it lasts, then one search, 400 ms after it ends", async () => {
+      const requests = network();
+      const minute = slowed(30);
+      noteRefusal(OWNER, minute);
+      await madeAgainWith(searched(QUERY, { kind: "error", query: QUERY, slowDown: minute }, { slowed: minute }));
+      expect(screen.getByRole("heading", { name: "Too many searches" })).toBeTruthy();
+      await flush(30_000 - 1);
+      expect(requests.searches()).toBe(0);
+      await flush(1 + SEARCH_PAUSE_MS - 1);
+      expect(requests.searches()).toBe(0);
+      await flush(1);
+      expect(requests.searches()).toBe(1);
+      await flush(10 * SEARCH_PAUSE_MS);
+      expect(requests.searches()).toBe(1);
+    });
+
+    it("the day's refusal: nothing, however long", async () => {
+      const requests = network();
+      const day = slowed(43_200);
+      noteRefusal(OWNER, day);
+      await madeAgainWith(searched(QUERY, { kind: "error", query: QUERY, slowDown: day }, { slowed: day }));
+      expect(screen.getByRole("heading", { name: "Too many searches today" })).toBeTruthy();
+      await flush(60 * 60_000);
+      enter();
+      expect(requests.searches()).toBe(0);
+    });
+
+    it("signed out: the block, with the text in the box", async () => {
+      network();
+      await madeAgainWith(searched(MARK, { kind: "signed_out", query: QUERY }));
+      expect(screen.getByText("You've been signed out. Sign in again to search.")).toBeTruthy();
+      expect(box().value).toBe(MARK);
+    });
+
+    it("a search on its way: the earlier matches and label, no Searching… and no busy mark; its answer isn't drawn; Enter sends one", async () => {
+      const requests = network();
+      const view = render(home("visible", { ...PROPS, search: searched("cat", resultsFor("cat", best(3))) }));
+      await flush();
+      fireEvent.change(box(), { target: { value: "cats" } });
+      await flush(SEARCH_PAUSE_MS + SEARCHING_LABEL_MS);
+      expect(requests.searches()).toBe(1);
+      expect(screen.getByText(SEARCHING_LABEL)).toBeTruthy();
+      await awayAndBack(view);
+      expect(box().value).toBe("cats");
+      expect(screen.getByText("3 matches")).toBeTruthy();
+      expect(screen.queryByText(SEARCHING_LABEL)).toBeNull();
+      expect(document.querySelector("main [aria-busy]")).toBeNull();
+      // The answer to the search given up comes now: it goes to the home that was let go.
+      await requests.answer("/api/search", matches(best(9)));
+      expect(titles()).toEqual(named(best(3)));
+      enter();
+      expect(requests.searches()).toBe(2);
+    });
+
+    it("one character: the list, with the character in the box", async () => {
+      const requests = network();
+      const view = render(home("visible", PROPS));
+      await flush();
+      fireEvent.change(box(), { target: { value: "c" } });
+      await awayAndBack(view);
+      expect(box().value).toBe("c");
+      expect(titles()).toEqual(["Item 3", "Item 2", "Item 1"]);
+      await flush(3 * SEARCH_PAUSE_MS);
+      expect(requests.searches()).toBe(0);
+    });
+
+    it("text typed less than 400 ms before leaving: the list, with the text in the box, and nothing sent until Enter", async () => {
+      const requests = network();
+      const view = render(home("visible", PROPS));
+      await flush();
+      fireEvent.change(box(), { target: { value: "harb" } });
+      await flush(SEARCH_PAUSE_MS - 100);
+      await awayAndBack(view);
+      expect(box().value).toBe("harb");
+      expect(titles()).toEqual(["Item 3", "Item 2", "Item 1"]);
+      await flush(3 * SEARCH_PAUSE_MS);
+      expect(requests.searches()).toBe(0);
+      enter();
+      expect(requests.searches()).toBe(1);
+    });
+  });
+
+  describe("with what the item page saw meanwhile laid over", () => {
+    it("shows a result as it is now, with its reason line, and leaves out one deleted", async () => {
+      network();
+      const results = best(20).map((result) => (result.title === "Item 3" ? { ...result, titleFrom: "note" as const, title: "From the note", match: { in: ["note" as const], meaning: false } } : result));
+      const view = render(home("visible", { ...PROPS, search: searched(QUERY, resultsFor(QUERY, results)) }));
+      await flush();
+      // Its title is from its note, which is what matched: no reason line.
+      expect(screen.queryByText("Found in your note")).toBeNull();
+      replaceAddress("/settings");
+      view.rerender(home("hidden", PROPS));
+      await flush();
+      // While the person is away, the item page corrects item 3's title and deletes item 5.
+      noteSeen(OWNER, item(3).id, { status: "ready", title: "Corrected", titleFrom: "title", site: null, notAnalyzed: false, unreadable: false });
+      noteDeleted(OWNER, item(5).id, "announce");
+      view.rerender(gone());
+      replaceAddress("/");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+      view.rerender(home("visible", PROPS));
+      await flush();
+      expect(titles()).toContain("Corrected");
+      // The new title doesn't show the note that matched (USE-50).
+      expect(screen.getByText("Found in your note")).toBeTruthy();
+      expect(titles()).not.toContain("Item 5");
+      expect(screen.getByText("19 matches")).toBeTruthy();
+    });
+
+    it('shows "No matches", with focus on it, when the result opened was the only one and was deleted', async () => {
+      network();
+      const only = found(5);
+      const view = render(home("visible", { ...PROPS, search: searched(QUERY, resultsFor(QUERY, [only])) }));
+      await flush();
+      fireEvent.click(resultLink(only)!);
+      replaceAddress(`/items/${only.id}`);
+      view.rerender(home("hidden", PROPS));
+      await flush();
+      noteDeleted(OWNER, only.id, "announce");
+      view.rerender(gone());
+      replaceAddress("/");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+      view.rerender(home("visible", PROPS));
+      await flush();
+      const heading = screen.getByRole("heading", { name: "No matches" });
+      expect(document.activeElement).toBe(heading);
+    });
+  });
+
+  describe("what comes back is what home showed when it was last left", () => {
+    it("brings back no search that was cleared before leaving", async () => {
+      network();
+      const view = render(home("visible", { ...PROPS, search: searched(QUERY, resultsFor(QUERY, best(3))) }));
+      await flush();
+      fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+      await awayAndBack(view);
+      expect(box().value).toBe("");
+      expect(titles()).toEqual(["Item 3", "Item 2", "Item 1"]);
+    });
+
+    it("clears to the list it kept, from the top, with focus in the box", async () => {
+      const requests = network();
+      const start = { ...PROPS, initial: pageOf([9, 8], "after 8") };
+      const view = render(home("visible", start));
+      await flush();
+      fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+      await requests.answer("/api/items?cursor=after%208", firstPage(pageOf([7, 6]))());
+      fireEvent.change(box(), { target: { value: MARK } });
+      await flush(SEARCH_PAUSE_MS);
+      await requests.answer("/api/search", matches(best(3)));
+      await awayAndBack(view, start);
+      expect(titles()).toEqual(named(best(3)));
+      const scrollTo = vi.spyOn(window, "scrollTo");
+      fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+      expect(titles()).toEqual(["Item 9", "Item 8", "Item 7", "Item 6"]);
+      expect(scrollTo).toHaveBeenCalledWith({ top: 0 });
+      expect(document.activeElement).toBe(box());
+    });
+
+    it("shows the box empty on a link to home", async () => {
+      network();
+      const view = render(home("visible", { ...PROPS, search: searched(QUERY, resultsFor(QUERY, best(3))) }));
+      await flush();
+      view.rerender(gone());
+      view.rerender(home("visible", { ...PROPS, serverNow: LOADED_AT + 60_000 }));
+      await flush();
+      expect(box().value).toBe("");
+      expect(titles()).toEqual(["Item 3", "Item 2", "Item 1"]);
+    });
+
+    it("is cleared by the wordmark pressed on the item page", async () => {
+      network();
+      const view = render(home("visible", { ...PROPS, search: searched(QUERY, resultsFor(QUERY, best(3))) }));
+      await flush();
+      replaceAddress("/items/00000000-0000-4000-8000-000000000003");
+      view.rerender(home("hidden", PROPS));
+      await flush();
+      askForList();
+      view.rerender(gone());
+      view.rerender(home("visible", PROPS));
+      await flush();
+      expect(box().value).toBe("");
+      expect(titles()).toEqual(["Item 3", "Item 2", "Item 1"]);
+    });
+  });
+
+  // Threats 53 and 66: the search is part of the copy, for one account.
+  describe("and another account", () => {
+    const theirs = { items: [item(9, { id: "00000000-0000-4000-8000-900000000009", title: "Theirs" })], nextCursor: null };
+
+    it.each([
+      ["drawn for the first time", false],
+      ["made again", true],
+    ])("brings none of the search back on the other account's home %s", async (_how, again) => {
+      network();
+      const view = render(home("visible", { ...PROPS, search: searched(MARK, resultsFor(QUERY, best(3))) }));
+      await flush();
+      view.rerender(gone());
+      if (again) noteDrawn(OTHER, LOADED_AT);
+      view.rerender(home("visible", { ...PROPS, owner: OTHER, initial: theirs }));
+      await flush();
+      expect(box().value).toBe("");
+      expect(titles()).toEqual(["Theirs"]);
+      expect(keptHome(OWNER)).toBeNull();
+      expect(keptHome(OTHER)?.search?.text).toBe("");
+    });
+
+    it.each([
+      ["409 account_changed", () => Response.json({ error: "account_changed" }, { status: 409 })],
+      ["a reply for another account", () => Response.json({ ...pageOf([9]), importBacklog: null, budget: null, owner: OTHER })],
+    ])("shows the out-of-date notice, with no box and no result, when home's list ask gets %s, and the copy goes", async (_what, answer) => {
+      const requests = network();
+      const view = await madeAgainWith(searched(MARK, resultsFor(QUERY, best(3))));
+      expect(titles()).toEqual(named(best(3)));
+      await requests.answer("/api/items", answer());
+      const notice = screen.getByRole("heading", { name: "This tab is out of date" });
+      expect(screen.queryByRole("textbox")).toBeNull();
+      expect(titles()).toEqual([]);
+      expect(keptHome(OWNER)).toBeNull();
+      // Focus was on the page itself: it moves to the notice's heading, which is then no alert (USE-248).
+      expect(document.activeElement).toBe(notice);
+      expect(notice.closest("section")!.getAttribute("role")).toBeNull();
+      view.rerender(gone());
+      view.rerender(home("visible", PROPS));
+      await flush();
+      expect(screen.queryByRole("textbox")).toBeNull();
+      expect(titles()).toEqual([]);
+    });
+
+    it("moves focus from the result opened to the notice's heading, as the result goes with the screen (USE-248)", async () => {
+      const requests = network();
+      const opened = found(2);
+      const view = render(home("visible", { ...PROPS, search: searched(QUERY, resultsFor(QUERY, [found(3), opened, found(1)])) }));
+      await flush();
+      await awayAndBack(view, PROPS, opened);
+      expect(document.activeElement).toBe(resultLink(opened));
+      await requests.answer("/api/items", Response.json({ error: "account_changed" }, { status: 409 }));
+      // The result went with the screen: the heading takes focus.
+      const notice = screen.getByRole("heading", { name: "This tab is out of date" });
+      expect(document.activeElement).toBe(notice);
+      expect(notice.closest("section")!.getAttribute("role")).toBeNull();
+    });
+
+    it("doesn't hold back the other account's search with a refusal held for this one", async () => {
+      const requests = network();
+      const view = render(home("visible", { ...PROPS, owner: OTHER, initial: theirs, search: { ...startSearch(OTHER), text: "dogs", view: { kind: "none", query: "dogs" } } }));
+      await flush();
+      noteRefusal(OWNER, slowed(43_200));
+      view.rerender(home("hidden", { ...PROPS, owner: OTHER, initial: theirs }));
+      await flush();
+      view.rerender(gone());
+      view.rerender(home("visible", { ...PROPS, owner: OTHER, initial: theirs }));
+      await flush();
+      expect(box().value).toBe("dogs");
+      expect(screen.getByRole("heading", { name: "No matches" })).toBeTruthy();
+      fireEvent.change(box(), { target: { value: "dogs and cats" } });
+      await flush(SEARCH_PAUSE_MS);
+      expect(requests.searches()).toBe(1);
+    });
   });
 });
 
