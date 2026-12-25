@@ -97,7 +97,9 @@ export async function loadFirstPage(): Promise<FirstPage> {
   const invite = links !== null && isAndroidUserAgent((await headers()).get("user-agent"));
   const backlog = readImportBacklog(supabase);
   const [page, skipAi, importBacklog, budget, dataBudget, closed, reviewAccount] = await Promise.all([
-    list(),
+    // The rows once the imported images that wait have been read, never
+    // beside them, as in `GET /api/items` (decision 214).
+    backlog.then(list),
     readSkipAiByDefault(supabase, user.id),
     backlog,
     // The import pace only while imported images wait (USE-56): the import row's estimate.

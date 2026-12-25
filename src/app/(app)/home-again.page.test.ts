@@ -866,10 +866,11 @@ describe("home shown again while imported images are read", () => {
     expect(network.asked).toHaveLength(4);
   });
 
-  // QA's round 2: a list longer than Back reads again was cut off there.
+  // QA's round 2: a list longer than Back reads again was cut off there. An
+  // image is read before each Back, so each reads on (decision 214).
   it("keeps every row further down than five pages go, with the person's place, on each Back", async () => {
-    const pages = () => [20, 18, 16, 14, 12].map((n) => firstPage(pageOf([n, n - 1], `after ${n - 1}`), { importBacklog: BACKLOG }));
-    const network = server(firstPage(pageOf([18, 16, 14, 12, 10, 8, 6, 4, 3], "after 3")), ...pages(), ...pages());
+    const pages = (waiting: number) => [20, 18, 16, 14, 12].map((n) => firstPage(pageOf([n, n - 1], `after ${n - 1}`), { importBacklog: { ...BACKLOG, waiting } }));
+    const network = server(firstPage(pageOf([18, 16, 14, 12, 10, 8, 6, 4, 3], "after 3")), ...pages(9), ...pages(8));
     const start: Partial<ListProps> = { initial: pageOf([20, 19], "after 19"), importBacklog: BACKLOG };
     const view = render(home("visible", start));
     fireEvent.click(screen.getByRole("button", { name: "Show more" }));
@@ -919,6 +920,131 @@ describe("home shown again while imported images are read", () => {
     fireEvent.click(screen.getByRole("button", { name: "Show more" }));
     await network.answer();
     expect(titles()).toEqual(ALL);
+  });
+
+  // Decision 214 (USE-190): Back reads past the first page only when an
+  // imported image has been read since the rows held were, or more than a
+  // page was saved. Otherwise it is one request, however long the list.
+  describe("with a long list", () => {
+    const WAITING: ImportBacklog = { waiting: 3, total: 3, latest: "2026-12-05T12:59:00+00:00" };
+    /** Row `n` of 160, saved `n` seconds before noon: the higher the number, the older. */
+    const row = (n: number, change: Partial<ListItem> = {}): ListItem => ({
+      ...item(1),
+      id: `00000000-0000-4000-8000-1${String(n).padStart(11, "0")}`,
+      createdAt: new Date(Date.parse("2026-12-05T12:00:00Z") - n * 1000).toISOString(),
+      title: `Row ${n}`,
+      ...change,
+    });
+    const rows = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_unused, n) => row(from + n));
+    const at = (from: number, to: number, nextCursor: string | null) => ({ items: rows(from, to), nextCursor });
+    /** The first page as Back reads it, while `waiting` imported images wait. */
+    const first = (waiting: number | null) => firstPage(at(1, 30, "after 30"), { importBacklog: waiting === null ? null : { ...WAITING, waiting } });
+    const START: Partial<ListProps> = { initial: at(1, 30, "after 30"), importBacklog: WAITING };
+    const ALL = rows(1, 160).map((item) => item.title);
+    const opened = row(120);
+
+    /** The address becomes `pathname`: through history, as Back and Forward go, or by a link. */
+    function go(pathname: string, throughHistory = true) {
+      window.history.replaceState(null, "", pathname);
+      if (throughHistory) window.dispatchEvent(new PopStateEvent("popstate"));
+    }
+    afterEach(() => window.history.replaceState(null, "", "/"));
+
+    /** 160 rows on screen: the first page, and 130 more from Show more. */
+    async function longList(...answers: (() => Response)[]) {
+      const network = server(firstPage(at(31, 160, null)), ...answers);
+      const view = render(home("visible", START));
+      fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+      await network.answer();
+      expect(titles().slice(1)).toEqual(ALL);
+      network.asked.length = 0;
+      return { network, view };
+    }
+    /** Row 120 opened, and home shown again by Back from it, with the answers that come. */
+    async function backFromItem(view: Drawn, network: Awaited<ReturnType<typeof longList>>["network"], pages: number) {
+      noteOpened(opened.id);
+      go(`/items/${opened.id}`, false);
+      await leave(view, START);
+      go("/");
+      await back(view, START);
+      for (let page = 0; page < pages; page++) await network.answer();
+      const link = document.querySelector<HTMLElement>(`main li a[href="/items/${opened.id}"]`);
+      expect(link?.isConnected).toBe(true);
+      expect(document.activeElement).toBe(link);
+    }
+
+    // Done when 1 and 4: 15 Backs in a minute are 15 of the item page's 60 requests.
+    it("asks once for each Back while the same imported images wait, and keeps the place and focus each time", async () => {
+      const { network, view } = await longList(...Array.from({ length: 15 }, () => first(3)));
+      for (let times = 1; times <= 15; times++) {
+        await backFromItem(view, network, 1);
+        expect(titles().slice(1)).toEqual(ALL);
+        expect(network.asked).toHaveLength(times);
+      }
+      expect(new Set(network.asked.map(({ url }) => url))).toEqual(new Set(["/api/items"]));
+    }, 30_000);
+
+    // Done when 2: an image read between two Backs shows in its place.
+    it("reads on once an image has been read, shows it in its place, and asks once on the next Back", async () => {
+      const image = row(100, { id: "00000000-0000-4000-8000-200000000001", kind: "image", title: "Read meanwhile", createdAt: new Date(Date.parse("2026-12-05T12:00:00Z") - 100_500).toISOString() });
+      const { network, view } = await longList(
+        first(3),
+        first(2),
+        firstPage(at(31, 60, "after 60")),
+        firstPage(at(61, 90, "after 90")),
+        firstPage({ items: [...rows(91, 100), image, ...rows(101, 120)], nextCursor: "after 120" }),
+        firstPage(at(121, 150, "after 150")),
+        first(2),
+      );
+      await backFromItem(view, network, 1);
+      expect(network.asked).toHaveLength(1);
+      await backFromItem(view, network, 5);
+      const withImage = [...ALL.slice(0, 100), "Image: Read meanwhile", ...ALL.slice(100)];
+      expect(titles().slice(1)).toEqual(withImage);
+      expect(network.asked.map(({ url }) => url)).toEqual([
+        "/api/items",
+        "/api/items",
+        "/api/items?cursor=after%2030",
+        "/api/items?cursor=after%2060",
+        "/api/items?cursor=after%2090",
+        "/api/items?cursor=after%20120",
+      ]);
+      await backFromItem(view, network, 1);
+      expect(titles().slice(1)).toEqual(withImage);
+      expect(network.asked).toHaveLength(7);
+    }, 30_000);
+
+    // Done when 3: under decision 130 alone, each of these Backs read five pages.
+    it("asks once for each Back once no imported image waits, with more than 150 rows on screen", async () => {
+      const { network, view } = await longList(
+        first(null),
+        firstPage(at(31, 60, "after 60")),
+        firstPage(at(61, 90, "after 90")),
+        firstPage(at(91, 120, "after 120")),
+        firstPage(at(121, 150, "after 150")),
+        first(null),
+        first(null),
+        first(null),
+      );
+      await backFromItem(view, network, 5);
+      expect(network.asked).toHaveLength(5);
+      for (const times of [6, 7, 8]) {
+        await backFromItem(view, network, 1);
+        expect(titles()).toEqual(ALL);
+        expect(network.asked).toHaveLength(times);
+      }
+    }, 30_000);
+
+    it("shows nothing of the list once the session is another account's", async () => {
+      const { network, view } = await longList(() => Response.json({ ...at(1, 30, "after 30"), importBacklog: null, owner: OTHER }));
+      noteOpened(opened.id);
+      await leave(view, START);
+      await back(view, START);
+      await network.answer();
+      expect(screen.getByRole("heading", { name: "This tab is out of date" })).toBeTruthy();
+      expect(titles()).toEqual([]);
+      expect(network.asked).toEqual([{ url: "/api/items", account: OWNER }]);
+    });
   });
 
   // What home shows besides the rows.
