@@ -181,7 +181,7 @@ const NOTES: { issue: string; heading: string; migration: string; applied: strin
     migration: "20261218100000_sign_in_emails_sweep.sql",
     applied: "18 Dec 2026",
   },
-  // No record dates this push in UTC. It came from the branch before the
+  // No record gives the day of this push. It came from the branch before the
   // merge, at 02:19 UTC on 18 Dec 2026, and after the pull request was ready,
   // at 18:14 UTC on 17 Dec 2026 (USE-166, comments 3f96be21 and ca836b1b;
   // USE-264).
@@ -235,15 +235,15 @@ const NOTES: { issue: string; heading: string; migration: string; applied: strin
     migration: "20261216090000_sealed_images.sql",
     applied: "16 Dec 2026",
   },
-  // No record dates this push. The note asked for it just before the merge,
-  // at 19:26 UTC on 11 Dec 2026, and nothing says when it was done. The
-  // earliest day a record shows it applied is 15 Dec 2026 (USE-137, comment
-  // 8d2a75c7; USE-264).
+  // In UTC the records place this push on 11 Dec 2026. The migration first
+  // appears in #134's first commit, at 18:46 UTC on 11 Dec 2026, and the
+  // coordinator's handoff notes, the entry for part 2's merge, about 19:27 UTC
+  // on 11 Dec, record it applied. #134 merged at 19:26 (USE-264).
   {
     issue: "USE-137, part 2",
     heading: "### USE-137, part 2: links and notes are stored encrypted, whichever way they are saved",
     migration: "20261212090000_sealed_notes_and_links.sql",
-    applied: "by 15 Dec 2026",
+    applied: "11 Dec 2026",
   },
   // In UTC the records place this push on 11 Dec 2026. USE-138's migration
   // is in #131's commits from 15:41, this one first in #133's only commit at
@@ -496,7 +496,7 @@ describe("the README's upgrade note for USE-137, part 1", () => {
   });
 });
 
-// Part 2's push is done (by 15 Dec 2026); the note still names its own migration alone.
+// Part 2's push is done (11 Dec 2026); the note still names its own migration alone.
 describe("the README's upgrade note for USE-137, part 2", () => {
   const { heading, migration } = NOTES.find((note) => note.issue === "USE-137, part 2")!;
   const text = section(heading).join("\n");

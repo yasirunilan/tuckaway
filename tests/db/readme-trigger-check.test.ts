@@ -102,7 +102,15 @@ describe("the README's hosted trigger check", () => {
     const end = text.indexOf("\n## ", start + 1);
     return text.slice(0, start) + (end === -1 ? "" : text.slice(end));
   };
-  const COUNTED = new RegExp(String.raw`\b(?:${NUMBERS.slice(1).join("|")})\b(?:\s+[^\s.;:,()]+){0,3}?\s+triggers?\b|\b\d+\s+triggers\b`, "gi");
+  // A count in digits may have up to three words before "triggers", as one in
+  // words may. Those words hold no number, so "step 3 lists the twelve
+  // triggers" is a count of twelve. A number that is part of a name, such as
+  // USE-242 or v2.199, or has four digits, as a year does, is no count.
+  const NO_NUMBER = String.raw`(?!(?:${NUMBERS.join("|")})\b)[^\s.;:,()\d]+`;
+  const COUNTED = new RegExp(
+    String.raw`\b(?:${NUMBERS.slice(1).join("|")})\b(?:\s+[^\s.;:,()]+){0,3}?\s+triggers?\b|(?<![\w.-])\d{1,3}(?:\s+${NO_NUMBER}){0,3}?\s+triggers\b`,
+    "gi",
+  );
 
   it.each(COUNTS)("gives the check's count in $place", ({ file, words }) => {
     const found = [...outsideNotes(file).matchAll(words)];
@@ -133,6 +141,11 @@ describe("the README's hosted trigger check", () => {
     expect(counted("Twelve of the app's triggers stay")).toEqual(["Twelve of the app's triggers"]);
     expect(counted("it adds one trigger on auth.users")).toEqual(["one trigger"]);
     expect(counted("the check lists 13 triggers")).toEqual(["13 triggers"]);
+    expect(counted("the 11 auth triggers")).toEqual(["11 auth triggers"]);
+    expect(counted("12 of the app's triggers stay")).toEqual(["12 of the app's triggers"]);
+    expect(counted("step 3 lists the twelve triggers")).toEqual(["twelve triggers"]);
+    expect(counted("USE-242 adds two triggers")).toEqual(["two triggers"]);
+    expect(counted("its notice of 2025 supports customer triggers")).toEqual([]);
     expect(counted("Since USE-242 a trigger on auth.flow_state; the 25 MB trigger")).toEqual([]);
   });
 });

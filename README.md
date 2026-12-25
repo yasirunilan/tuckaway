@@ -2998,7 +2998,7 @@ Pictures saved before this show "This item can't be shown" on their page, are le
 
 ### USE-137, part 2: links and notes are stored encrypted, whichever way they are saved
 
-**The owner applied `20261212090000_sealed_notes_and_links.sql` to the hosted project by 15 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. Apply it before you deploy this version. There is nothing to delete first, and no Vercel setting to change.
+**The owner applied `20261212090000_sealed_notes_and_links.sql` to the hosted project on 11 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. Apply it before you deploy this version. There is nothing to delete first, and no Vercel setting to change.
 
 1. **Apply it** from `main`, from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
    ```sh
