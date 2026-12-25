@@ -195,6 +195,45 @@
   }
 }
 
+/* Look A, moments 2 and 3 (USE-309; docs/DESIGN.md, A6): a press shows at
+   once, so a quick tap is seen. Only colour and scale change, never the
+   layout, and nothing waits for them: the tap acts as it always has. Chrome's
+   own tap box stays off everywhere, as Tailwind's base styles turn it off on
+   `html` (S5). */
+
+/* A row that is a link. Chrome marks the row pressed along with its link. The
+   fill shows at once and fades over 100ms after release, as the transition
+   in force is the one of the state being entered. */
+@utility press-row {
+  transition: background-color var(--motion-fast) --theme(--ease-leave);
+
+  &:active {
+    background-color: var(--sunken);
+    transition-duration: 0s;
+  }
+}
+
+/* A button, or a link drawn as one. Pressed, it takes `--press-fill`
+   (`sunken` unless the button names its own) and shrinks to 98%, except with
+   reduced motion. A disabled or busy button keeps its look, as before. */
+@utility press {
+  &:not(:disabled, [aria-disabled="true"]) {
+    transition:
+      background-color var(--motion-fast) --theme(--ease-arrive),
+      scale var(--motion-fast) --theme(--ease-arrive);
+
+    &:active {
+      background-color: var(--press-fill, var(--sunken));
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      &:active {
+        scale: 0.98;
+      }
+    }
+  }
+}
+
 /* While the floating Save button shows (USE-184), a control that takes focus
    is scrolled clear of it: the button's 3.5rem, its 1rem from the bottom, the
    safe area, and 1rem to spare. From 48rem the button is hidden. The root

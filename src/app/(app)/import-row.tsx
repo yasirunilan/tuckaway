@@ -17,7 +17,7 @@ import { focusShowsWholeRow } from "./whole-row";
 // The counts come from the server when home loads; the row does not refresh
 // on its own.
 
-const ROW_LINK = "hover:bg-sunken active:bg-sunken has-[a:focus-visible]:outline-2 has-[a:focus-visible]:-outline-offset-2 has-[a:focus-visible]:outline-accent";
+const ROW_LINK = "press-row hover:bg-sunken has-[a:focus-visible]:outline-2 has-[a:focus-visible]:-outline-offset-2 has-[a:focus-visible]:outline-accent";
 
 const n = (value: number) => value.toLocaleString("en-GB");
 

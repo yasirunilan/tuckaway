@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
-import { Button, FOCUS } from "@/components/button";
+import { Button, FOCUS, PRESS } from "@/components/button";
 import { BlockedIcon, InfoIcon, PlusIcon } from "@/components/icons";
 import { hasPolicyLink, NO_POLICY_LINKS, PolicyLinksLine } from "@/components/policy-link";
 import { signOut } from "@/lib/auth/actions";
@@ -69,7 +69,7 @@ export const REVIEW_TOKENS_LINE = "Capture tokens are turned off for this shared
 /** The section label, as "Recent" is on home: its hairline runs to the screen's edges on a phone. */
 const SECTION_LABEL = "border-b border-border px-4 pb-2 text-caps font-medium tracking-[0.06em] text-muted uppercase md:px-0";
 /** An outlined button at list-row size: 44px tall, 16px side padding, `label` text. */
-const ROW_BUTTON =`inline-flex min-h-11 shrink-0 items-center rounded-control border border-border-strong px-4 text-label font-medium text-accent ${FOCUS}`;
+const ROW_BUTTON =`inline-flex min-h-11 shrink-0 items-center rounded-control border border-border-strong px-4 text-label font-medium text-accent ${PRESS} ${FOCUS}`;
 
 const never = () => () => {};
 const fetcher = (input: string, init: RequestInit) => fetch(input, init);

@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useLayoutEffect, useRef, useSyncExternalStore, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 
-import { BUTTON_LINK, Button, FOCUS, TEXT_LINK } from "@/components/button";
+import { BUTTON_LINK, Button, FOCUS, PRESS, TEXT_LINK } from "@/components/button";
 import { Disclosure } from "@/components/disclosure";
 import { CheckCircleIcon, CheckIcon, ClockIcon, CloseIcon, CopyIcon, InfoIcon, KeyIcon, OpenInAppIcon, PadlockIcon, UploadIcon } from "@/components/icons";
 import { TextField } from "@/components/text-field";
@@ -528,7 +528,7 @@ function Header({ title, onClose, disabled = false }: { title: string; onClose()
         }}
         aria-label="Close"
         aria-disabled={disabled || undefined}
-        className={`-mr-[8px] flex size-[44px] shrink-0 items-center justify-center rounded-control text-muted ${FOCUS}`}
+        className={`-mr-[8px] flex size-[44px] shrink-0 items-center justify-center rounded-control text-muted ${PRESS} ${FOCUS}`}
       >
         <CloseIcon size={20} />
       </button>
