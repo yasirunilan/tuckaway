@@ -1,5 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { FIRST_WIDE } from "@/app/(app)/import/batch-view";
+import { BUTTON_WIDTH } from "@/app/(app)/import/parts";
+import { BUTTON_LINK } from "@/components/button";
+
 import { signIn, type SessionUser } from "../db/app-session";
 import { admin, createUserWithData, deleteUser, parkQueuedJobs, sealedItem } from "../db/helpers";
 
@@ -487,6 +491,51 @@ describe("every press shows at once, in the built app (USE-309)", () => {
         await mouse(tab, "mouseReleased", at);
         await tab.waitFor(`document.activeElement === document.querySelector("dialog[open] textarea")`, "the add sheet, with focus on its text box");
       });
+    }, 60_000);
+
+    // The import's first button, "Resume" or "Try now", is the primary button
+    // below 768px and drawn as the outlined button from there. Its label is
+    // then `accent`, so pressed or hovered it takes the outlined button's
+    // `sunken` fill, never the primary's `accent-hover`. Its classes, as the
+    // import page gives them, on a button put into the built sign-in page.
+    it(`the import's first button at 768px, ${theme}: drawn outlined, pressed and hovered it takes the sunken fill, and its label reads on it`, async () => {
+      const chrome = await launchChrome();
+      try {
+        const tab = await chrome.newTab();
+        // A window with a mouse, where hover applies.
+        await tab.send("Emulation.setDeviceMetricsOverride", { width: 768, height: 900, deviceScaleFactor: 1, mobile: false });
+        await media(tab, theme);
+        await tab.open(`${app.base}/sign-in`, { until: `document.querySelector('input[type="email"]') !== null` });
+        const classes = `${BUTTON_LINK.primary} ${FIRST_WIDE} ${BUTTON_WIDTH}`;
+        await tab.run(`(() => {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.className = ${JSON.stringify(classes)};
+          button.textContent = "Resume";
+          button.setAttribute("data-press-probe", "0");
+          document.querySelector("main").append(button);
+          return matchMedia("(hover: hover) and (width >= 48rem)").matches;
+        })()`).then((wide) => expect(wide, "hover applies, and the window is 768px wide").toBe(true));
+        await tab.send("DOM.enable");
+        await tab.send("CSS.enable");
+        const { root } = await tab.send<{ root: { nodeId: number } }>("DOM.getDocument", { depth: 0 });
+        const { nodeId } = await tab.send<{ nodeId: number }>("DOM.querySelector", { nodeId: root.nodeId, selector: "[data-press-probe]" });
+        const read = async (state: string[]) => {
+          await tab.send("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: state });
+          await wait(tab, 300);
+          return ((await tab.run(READ)) as Read[])[0];
+        };
+        const rest = await read([]);
+        expect(rest.fill[3], "drawn outlined: no fill at rest").toBe(0);
+        for (const [what, state] of [["pressed", ["active"]], ["hovered", ["hover"]]] as const) {
+          const shown = await read([...state]);
+          expect(close(shown.fill, rest.tokens.sunken), `${what}, the fill is sunken`).toBe(true);
+          expect(shown.texts.length, `${what}, its label is read`).toBeGreaterThan(0);
+          for (const text of shown.texts) expect(text.ratio, `${what}, "${text.text}" on its fill`).toBeGreaterThanOrEqual(4.5);
+        }
+      } finally {
+        await chrome.close();
+      }
     }, 60_000);
   }
 });
