@@ -1,5 +1,5 @@
 import { act, render, screen } from "@testing-library/react";
-import { Activity, createElement, useState, type ActivityProps, type ComponentProps, type ReactNode } from "react";
+import { Activity, createElement, useLayoutEffect, useState, type ActivityProps, type ComponentProps, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { resetOpened } from "@/lib/items/opened";
@@ -324,6 +324,68 @@ describe("the room kept for the focused control, around anything drawn above it"
     act(() => screen.getByRole("button", { name: "Shrink" }).click());
     expect(lines()).toBe(1);
     expect(document.activeElement).toBe(below());
+    expect(moves).toEqual([]);
+  });
+});
+
+// The control was wholly above the screen when the change came: scrolled past,
+// so off screen (USE-297's "Done when" 3). Chrome's anchoring holds such a row
+// where it is; happy-dom has none, so the row is drawn lower by the change, as
+// it would be without anchoring, and only the component's own check keeps the
+// page still.
+describe("home's focused row, when it was above the screen", () => {
+  it.each(Object.entries(CHANGES))("leaves the page as it is for %s when the row was wholly above the screen", async (_name, answer) => {
+    // The last of three rows, its bottom edge at the window's top.
+    firstRowTop = -2 * ROW - 60;
+    const network = await backTo({}, answer);
+    rowLink(1).focus();
+    expect(placed.call(rowLink(1)).bottom).toBe(0);
+    await network.answer();
+    expect(placed.call(rowLink(1)).top).toBeGreaterThan(0);
+    expect(moves).toEqual([]);
+    expect(document.activeElement).toBe(rowLink(1));
+  });
+});
+
+// The change that draws something taller above the focused control also moves
+// focus elsewhere, in the same commit. The control that had focus is not moved
+// into view (docs/DESIGN.md: only while focus is still on it).
+describe("the room kept for the focused control, when focus moves in the same change", () => {
+  const LINE = 24;
+
+  function Grows({ lines }: { lines: number }) {
+    useLayoutEffect(() => {
+      if (lines > 1) document.querySelector<HTMLButtonElement>("#elsewhere")?.focus();
+    }, [lines]);
+    return createElement("div", null, createElement("p", { "data-lines": lines }, "Made-up words"), createElement("button", { type: "button" }, "Below"));
+  }
+  function Holder() {
+    const [lines, setLines] = useState(1);
+    return createElement(
+      "div",
+      null,
+      createElement("button", { type: "button", id: "elsewhere" }, "Elsewhere"),
+      createElement(Grows, { lines }),
+      createElement("button", { type: "button", onClick: () => setLines((count) => count + 1) }, "Grow"),
+      createElement(KeepFocusClearOfSave),
+    );
+  }
+  const below = () => screen.getByRole("button", { name: "Below" });
+  const lines = () => Number(document.querySelector("p")!.dataset.lines);
+
+  beforeEach(() => {
+    vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
+      if (this !== below()) return DOMRect.fromRect({ x: 0, y: 0, width: 0, height: 0 });
+      return DOMRect.fromRect({ x: 16, y: window.innerHeight - 84 + LINE * (lines() - 1), width: 120, height: 44 });
+    });
+  });
+
+  it("leaves the page as it is when the change that grows a line above the focused control also moves focus elsewhere", () => {
+    render(createElement(Holder));
+    below().focus();
+    act(() => screen.getByRole("button", { name: "Grow" }).click());
+    expect(lines()).toBe(2);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Elsewhere" }));
     expect(moves).toEqual([]);
   });
 });

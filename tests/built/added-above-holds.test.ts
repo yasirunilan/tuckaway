@@ -16,7 +16,7 @@ import { CHANGES, PARTS, SIZES, firstRowOnScreen, focusedRow, heldHome, pressEnt
 //   rows in above it, with the notice or with none: they are the ones asked
 //   for, and focus stays on it, as on main (USE-240).
 
-const { home, awayAndBack } = heldHome("added-above-clear-holds", { long: true });
+const { home, awayAndBack } = heldHome("added-above-holds", { long: true });
 
 describe("something drawn above home's focused control, where the page holds still", () => {
   describe("on a 320 by 640 phone at 100 per cent text, after Back, the page doesn't move", () => {

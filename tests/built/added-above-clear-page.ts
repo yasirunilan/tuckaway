@@ -10,7 +10,7 @@ import { admin, createUserWithData, deleteUser, parkQueuedJobs, sealedItem } fro
 import { type Chrome, type ChromeTab, launchChrome } from "./chrome";
 import { startBuiltApp, type BuiltApp } from "./start-app";
 
-// What added-above-clear.test.ts and added-above-clear-holds.test.ts share
+// What added-above-clear.test.ts and added-above-holds.test.ts share
 // (USE-297; docs/DESIGN.md, "Save button"): home on a 320 by 640 phone in
 // Chrome with the built app's styles, left for Settings and shown again by
 // Back, which reads its first page again (USE-154). That read is held while

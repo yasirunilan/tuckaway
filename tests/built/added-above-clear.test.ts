@@ -16,7 +16,7 @@ import { CHANGES, PARTS, SIZES, firstRowOnScreen, focusedRow, heldHome, pressTab
 // - the page doesn't move, within 1px, when focus is on nothing, or on "Show
 //   more" at the end of the list, where Chrome's scroll anchoring holds it.
 // The other cases where the page holds still are in
-// added-above-clear-holds.test.ts. A row that grows comes with USE-172's
+// added-above-holds.test.ts. A row that grows comes with USE-172's
 // titles, and its case with it.
 
 const { home, awayAndBack } = heldHome("added-above-clear");
