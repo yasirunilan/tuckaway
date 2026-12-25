@@ -52,6 +52,13 @@ export type SearchState = {
    * towards the day.
    */
   slowed: SlowDown | null;
+  /**
+   * The text the box held when home was left with this search (`leave`,
+   * USE-249). While the box still holds it, the pause after typing doesn't
+   * search it: coming back sends nothing by itself. Null once it is typed over
+   * or cleared.
+   */
+  leftWith: string | null;
 };
 
 /** What a finished request hands over: rows, or why there are none to show. */
@@ -69,10 +76,16 @@ export type SearchAction =
   | { type: "refused"; slowDown: SlowDown }
   /** A minute's refusal is over: the text in the box is searched once more. */
   | { type: "resume" }
-  | { type: "clear" };
+  | { type: "clear" }
+  /**
+   * Home is left, or made again from its copy (USE-249): the search on its
+   * way is given up, its rows are never drawn, and the text in the box is
+   * not searched again by itself.
+   */
+  | { type: "leave" };
 
 export function startSearch(owner: string): SearchState {
-  return { owner, text: "", view: { kind: "recent" }, pending: null, searching: false, announcement: "", slowed: null };
+  return { owner, text: "", view: { kind: "recent" }, pending: null, searching: false, announcement: "", slowed: null, leftWith: null };
 }
 
 /** The state to use for `owner`: what is held if it is theirs, otherwise an empty search. */
@@ -115,11 +128,11 @@ export function searchReducer(now: SearchState, action: SearchAction): SearchSta
       if (query === "") {
         // Deleting the text is one of the ways of clearing a search.
         const cleared = now.view.kind !== "recent";
-        return { ...now, text: action.text, view: { kind: "recent" }, pending: null, searching: false, announcement: cleared ? announce(now.announcement, CLEARED) : now.announcement };
+        return { ...now, text: action.text, view: { kind: "recent" }, pending: null, searching: false, announcement: cleared ? announce(now.announcement, CLEARED) : now.announcement, leftWith: null };
       }
       // While search is turned away, nothing is sent: what is typed shows the
       // same refusal at once, for the text now in the box.
-      if (now.slowed) return { ...now, text: action.text, view: { kind: "error", query, slowDown: now.slowed }, pending: null, searching: false };
+      if (now.slowed) return { ...now, text: action.text, view: { kind: "error", query, slowDown: now.slowed }, pending: null, searching: false, leftWith: null };
       // What is on screen stays until its replacement arrives, unless no
       // replacement is coming: one character is not searched until Enter.
       const keep = viewQuery(now.view) === query || length(query) >= MIN_TYPED_LENGTH;
@@ -129,6 +142,8 @@ export function searchReducer(now: SearchState, action: SearchAction): SearchSta
         view: keep ? now.view : { kind: "recent" as const },
         // An answer to a query that is no longer in the box is thrown away.
         pending: now.pending?.query === query ? now.pending : null,
+        // Typing, even back to the same text, is a search asked for.
+        leftWith: null,
       };
       // Once "Searching…" is showing it stays while a reply is still to come:
       // for the query in flight, or for the one typing is about to send. It
@@ -161,8 +176,12 @@ export function searchReducer(now: SearchState, action: SearchAction): SearchSta
       return now.slowed && !now.slowed.forTheDay ? { ...now, slowed: null } : now;
     case "clear": {
       if (now.text === "" && now.view.kind === "recent" && now.pending === null) return now;
-      return { ...now, text: "", view: { kind: "recent" }, pending: null, searching: false, announcement: announce(now.announcement, CLEARED) };
+      return { ...now, text: "", view: { kind: "recent" }, pending: null, searching: false, announcement: announce(now.announcement, CLEARED), leftWith: null };
     }
+    case "leave":
+      // The reply is still read: a refusal in it holds (USE-116). `settle`
+      // needs `pending`, so its rows are dropped.
+      return { ...now, pending: null, searching: false, leftWith: now.text };
   }
 }
 
@@ -185,6 +204,8 @@ export function queryToSearch(state: SearchState): string | null {
   if (state.pending?.query === query) return null;
   // Once a minute's refusal is over, the text it was shown for is searched once more.
   if (state.view.kind === "error" && state.view.slowDown && !state.view.slowDown.forTheDay && state.view.query === query) return query;
+  // Home was left with this text in the box: it is searched again only when asked (USE-249).
+  if (state.leftWith === state.text) return null;
   if (viewQuery(state.view) === query) return null;
   return query;
 }
@@ -227,6 +248,32 @@ export function resultsLabel(view: SearchView): string | null {
   if (view.kind !== "results") return null;
   if (view.more) return "Best 50 matches";
   return view.items.length === 1 ? "1 match" : `${view.items.length} matches`;
+}
+
+/**
+ * The search as home's copy holds it once the router has let home go
+ * (src/lib/items/kept-home.ts, USE-249): the text exactly as typed, what was
+ * below the box, and the refusal it held. Never the search on its way,
+ * "Searching…" or the announcement.
+ */
+export type KeptSearch = { text: string; view: SearchView; slowed: SlowDown | null };
+
+export function keptSearch(state: Pick<SearchState, "text" | "view" | "slowed">): KeptSearch {
+  return { text: state.text, view: state.view, slowed: state.slowed };
+}
+
+/**
+ * The search of a home made again from its copy, for `owner`: as it was
+ * left, given up (`leave`), with `held`, the refusal that holds the
+ * account's search now (src/lib/search/refusal.ts), applied as any refusal
+ * is. A refusal that came after home was left, in reply to the search given
+ * up, then shows for the text in the box, as on a kept home. Nothing is
+ * announced: the status region starts empty.
+ */
+export function searchFromKept(owner: string, kept: KeptSearch, held: SlowDown | null): SearchState {
+  const left = searchReducer({ ...startSearch(owner), text: kept.text, view: kept.view, slowed: kept.slowed }, { type: "leave" });
+  const refused = held ? searchReducer(left, { type: "refused", slowDown: held }) : left;
+  return { ...refused, announcement: "" };
 }
 
 /** Whether a search is in the box or on screen, so that "home" means "back to the list". */
