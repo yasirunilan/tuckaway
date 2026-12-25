@@ -743,26 +743,6 @@ describe("removing the authenticator app", () => {
     expect(deleted.error).toBeNull();
     expect((await sql`select count(*)::int as n from auth.users where id = ${ivy.id}`)[0].n).toBe(0);
   });
-
-  // The README shows these two statements by id under step 1 until the owner
-  // has pushed USE-222's migration. The follow-up that drops them from the
-  // README drops this test too.
-  it("the README's steps from before USE-222's upgrade: the two statements by id, as postgres, remove it and end every session", async () => {
-    const hal = await account("hal");
-    await turnOn(await signIn(hal));
-    const bBefore = await counts(b.id);
-    await ageAppCodes(hal.id);
-
-    await sql.begin(async (tx) => {
-      await tx`delete from auth.mfa_factors where user_id = ${hal.id}`;
-      await tx`delete from auth.sessions where user_id = ${hal.id}`;
-    });
-    expect(await counts(hal.id)).toEqual({ sessions: 0, factors: 0, verified: 0 });
-    expect(await counts(b.id)).toEqual(bBefore);
-    // An email code is then enough.
-    const back = await signIn(hal);
-    expect((await withToken(sessionOf(back.jar).access_token).from("items").select("id")).data?.length).toBe(2);
-  });
 });
 
 describe("the rules themselves", () => {
