@@ -5,8 +5,9 @@ import path from "node:path";
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
+import { ODD_CHARACTERS, oddName, onlyPrintable, type PrintedName } from "../tests/odd-names";
 import { PROJECT_LABEL } from "./db-ports.mjs";
-import { BINDING_OPTION, networkName } from "./db-start.mjs";
+import { BINDING_OPTION, networkName, notTakenLine } from "./db-start.mjs";
 import { REFUSED } from "./stack-guard.mjs";
 
 // `pnpm db:start` (USE-219), run as a developer runs it, in a process of its
@@ -395,6 +396,43 @@ describe("a setting that could point the CLI elsewhere", () => {
     },
     SLOW,
   );
+
+  // USE-304: a name that holds a control character or a direction mark is
+  // printed in quotes, escaped, and a plain one as it was.
+  it.each<[string, PrintedName]>([
+    ["only plain characters", { name: "supabase/.env", printed: "supabase/.env" }],
+    ...ODD_CHARACTERS.map((kind, index): [string, PrintedName] => [kind[0], oddName(index % 2 === 0 ? ".env.local" : "supabase/.env", kind)]),
+  ])(
+    "for an .env file whose name holds %s stops the start before any command, and prints the name so that nothing in it acts on the terminal",
+    (_, { name, printed }) => {
+      writeFileSync(path.join(folder, name), `CONTAINER_HOST=${MARKER}\n`);
+      const run = dbStart([missing, created, started(), ...portsOn("127.0.0.1")]);
+      expect(run.status).toBe(1);
+      expect(run.calls).toEqual([]);
+      expect(run.out).toBe("");
+      expect(run.err).toBe(
+        `${REFUSED}\n  ${printed} sets CONTAINER_HOST. The Supabase CLI takes every name in this file, so this could point it at another stack, or at another Docker or Podman. Remove it from the file.\nNothing was run.\n`,
+      );
+      expect(onlyPrintable(run.err)).toBe(true);
+    },
+    SLOW,
+  );
+
+  it.each(ODD_CHARACTERS.filter(([, point]) => [0x1b, 0x07, 0x202e].includes(point)))(
+    "for a variable in the shell whose name holds %s stops the start before any command, and prints the name escaped",
+    (...kind) => {
+      const { name, printed } = oddName("SUPABASE_", kind);
+      const run = dbStart([missing, created, started(), ...portsOn("127.0.0.1")], [], { [name]: MARKER });
+      expect(run.status).toBe(1);
+      expect(run.calls).toEqual([]);
+      expect(run.err).toBe(
+        `${REFUSED}\n  Your shell sets ${printed}. Unset it, then run this again. The Supabase CLI would take it in place of supabase/config.toml's settings, and this never drops it and carries on: a command meant for another stack would then run on the one this checkout names.\nNothing was run.\n`,
+      );
+      expect(onlyPrintable(run.err)).toBe(true);
+      expect(run.out + run.err).not.toContain(MARKER);
+    },
+    SLOW,
+  );
 });
 
 // USE-298: --workdir makes the CLI read another folder's config and .env
@@ -444,6 +482,15 @@ describe("a flag that could point the CLI elsewhere", () => {
     },
     SLOW,
   );
+
+  // USE-304: only NOT_TAKEN's own names are ever printed.
+  it.each(ODD_CHARACTERS)("names only NOT_TAKEN's flags when a word holds %s", (...kind) => {
+    const odd = String.fromCodePoint(kind[1]);
+    const line = notTakenLine([`--workdir${odd}`, `--stack=${odd}`, `--network-id`, odd, `--${odd}stack`]);
+    expect(line).toBe(
+      "`pnpm db:start` starts only this checkout's local stack, on the network it makes for it, so it doesn't take --network-id or --stack. Its other flags, such as --exclude, go on to `supabase start`.",
+    );
+  });
 
   it(
     "passes on a flag that only looks like one of them",
