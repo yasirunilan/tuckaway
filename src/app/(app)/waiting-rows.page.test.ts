@@ -48,9 +48,10 @@ const asListItem = (n: number, row: SeenRow): ListItem => ({ ...item(n), status:
 type ListProps = ComponentProps<typeof ItemList>;
 const HOME: ListProps = { owner: OWNER, initial: { items: [item(3), item(2, { status: "ready", title: "Made-up ready page" }), item(1)], nextCursor: null }, serverNow: LOADED_AT, importBacklog: null };
 
-let save: ReturnType<typeof useSave>["dispatch"] = () => {};
+const saver: { dispatch: ReturnType<typeof useSave>["dispatch"] } = { dispatch: () => {} };
+const save = (action: Parameters<ReturnType<typeof useSave>["dispatch"]>[0]) => saver.dispatch(action);
 function Saver() {
-  save = useSave().dispatch;
+  Object.assign(saver, { dispatch: useSave().dispatch });
   return null;
 }
 

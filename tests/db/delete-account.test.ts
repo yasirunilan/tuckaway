@@ -195,6 +195,9 @@ async function fullAccount(name: string): Promise<Full> {
             values (${randomUUID()}, ${user.id}, 'google', 'oauth', ${randomUUID()}, 's256', ${randomUUID()}, now(), now())`;
   const taken = await user.client.rpc("take_request", { p_kind: "search", p_per_minute: 100, p_per_day: 1000 });
   if (taken.error) throw new Error(`take_request: ${taken.error.message}`);
+  // Home's ask about its waiting rows (USE-336): the deletion takes this row too, and leaves another account's.
+  const asked = await user.client.rpc("take_request", { p_kind: "status", p_per_minute: 6, p_per_day: 600 });
+  if (asked.error) throw new Error(`take_request status: ${asked.error.message}`);
   const tokenHash = createHash("sha256").update(randomUUID()).digest("hex");
   await sql`insert into public.capture_tokens (user_id, token_hash, label) values (${user.id}, ${tokenHash}, 'delete test')`;
   await recordBackup(user.id);
@@ -788,7 +791,7 @@ const COUNTS_MADE = [
   "    -- USE-181: the missing request counts made, then all of them locked (0 in the comment above).",
   "    insert into private.request_counts (user_id, kind, minute_start, minute_count, day, day_count)",
   "    select p_user, k.kind, pg_catalog.now(), 0, (pg_catalog.now() at time zone 'utc')::date, 0",
-  "      from pg_catalog.unnest(array['capture', 'export', 'image', 'item', 'review', 'search']) as k(kind)",
+  "      from pg_catalog.unnest(array['capture', 'export', 'image', 'item', 'review', 'search', 'status']) as k(kind)",
   "     order by k.kind",
   "    on conflict (user_id, kind) do nothing;",
 ].join("\n");
@@ -1569,7 +1572,7 @@ describe("the sign-in log and Google sign-ins in progress, cleared after the acc
     const a = await logAccount();
     if (wasUsed) {
       for (const made of [COUNTS_MADE, SETTINGS_MADE]) await sql.unsafe(made.replaceAll("p_user", "$1::uuid"), [a.id]);
-      expect(await sql`select kind from private.request_counts where user_id = ${a.id}`).toHaveLength(6);
+      expect(await sql`select kind from private.request_counts where user_id = ${a.id}`).toHaveLength(7);
     }
     const t = await tokenOf(await signInWithCode(a.email));
     const renewed = await standIn(a, {
@@ -2042,7 +2045,7 @@ describe("a deletion makes the rows it locks, and stopping an account takes the 
     else expect(a).toMatch(aFinished);
   }
 
-  /** Two of the account's request counts, other than zero, as its own calls leave them; the other four kinds stay missing. */
+  /** Two of the account's request counts, other than zero, as its own calls leave them; the other five kinds stay missing. */
   async function countTwo(id: string) {
     await sql`insert into private.request_counts (user_id, kind, minute_start, minute_count, day, day_count)
               values (${id}, 'capture', now() - interval '20 seconds', 3, (now() at time zone 'utc')::date, 5),
@@ -2168,6 +2171,33 @@ describe("a deletion makes the rows it locks, and stopping an account takes the 
     expect(stopped).toBe("error:23503");
     expect(deleted).toBe("deleted");
     expect(await leftOf(r.id)).toEqual({});
+  }, 60_000);
+
+  // USE-336: the status kind is one the deletion makes and locks at step 0,
+  // so home's ask about its waiting rows, made during a deletion, meets the
+  // deletion's row and waits for it, as every other kind's count does.
+  it("T8. a deletion held at the AI admission lock, then the account's first status count: the count waits at the deletion's new status row, the deletion ends `deleted`, and the count is refused", async () => {
+    const r = await newRacer();
+    expect(await sql`select kind from private.request_counts where user_id = ${r.id}`).toHaveLength(0);
+    const h = await holdLock((tx) => tx`select pg_advisory_xact_lock(hashtext('tuckaway.ai_admit_job'))`);
+    try {
+      const deleting = await startDeletion(r.id);
+      await blockedBy(third, deleting.pid, h.pid, deleting.answer, { what: "the deletion" });
+      const counting = await startOn(fourth, async (tx) => {
+        await tx`select set_config('request.jwt.claims', ${JSON.stringify(r.claims)}, true)`;
+        await tx`set local role authenticated`;
+        const [row] = await tx`select allowed from public.take_request('status', 6, 600)`;
+        return `allowed:${row.allowed}`;
+      });
+      await blockedBy(third, counting.pid, deleting.pid, counting.answer, { what: "the status count" });
+      expect(await h.finish()).toBe("released");
+      const [counted, deleted] = await Promise.all([counting.answer, deleting.answer]);
+      expect(deleted).toBe("deleted");
+      expect(counted).toMatch(/^error:(23503|42501)$/);
+      expect(await leftOf(r.id)).toEqual({});
+    } finally {
+      await h.finish();
+    }
   }, 60_000);
 
   it("T4 against the stop that bans first: they deadlock, and Postgres aborts one side", async () => {
@@ -2298,17 +2328,21 @@ describe("a deletion makes the rows it locks, and stopping an account takes the 
     expect((seen.changed ?? 0) + (seen["error:23503"] ?? 0)).toBeGreaterThan(0);
   }, 120_000);
 
-  // A new kind fails this test until the deletion makes its row too.
-  it("P1. makes a row of every kind the request counts allow, in kind order", async () => {
+  // A new kind fails this test until the deletion, the stop and the counter all name it (USE-336's catalog check).
+  it("P1. makes a row of every kind the request counts allow, in kind order, and the stop and the counter name the same kinds", async () => {
     const [check] = await sql`
       select pg_get_constraintdef(c.oid) as def from pg_constraint c
        where c.conrelid = 'private.request_counts'::regclass and c.conname = 'request_counts_kind_check'`;
     const allowed = [...(check.def as string).matchAll(/'([a-z_]+)'::text/g)].map((match) => match[1]).sort();
     const [fn] = await sql`select prosrc from pg_proc where oid = 'private.delete_account_now(uuid)'::regprocedure`;
-    const list = /unnest\(array\[([^\]]*)\]\)/.exec(fn.prosrc as string)?.[1] ?? "";
-    const kinds = [...list.matchAll(/'([a-z_]+)'/g)].map((match) => match[1]);
-    expect(allowed.length).toBeGreaterThan(0);
+    const quoted = (list: string) => [...list.matchAll(/'([a-z_]+)'/g)].map((match) => match[1]);
+    const kinds = quoted(/unnest\(array\[([^\]]*)\]\)/.exec(fn.prosrc as string)?.[1] ?? "");
+    expect(allowed).toContain("status");
     expect(kinds).toEqual(allowed);
+    const [stop] = await sql`select prosrc from pg_proc where oid = 'private.stop_account(text)'::regprocedure`;
+    expect(quoted(/unnest\(array\[([^\]]*)\]\)/.exec(stop.prosrc as string)?.[1] ?? "")).toEqual(allowed);
+    const [counter] = await sql`select prosrc from pg_proc where oid = 'private.count_request_units(uuid, text, integer, integer, integer)'::regprocedure`;
+    expect(quoted(/p_kind not in \(([^)]*)\)/.exec(counter.prosrc as string)?.[1] ?? "").sort()).toEqual(allowed);
     expect((fn.prosrc as string).split(COUNTS_MADE)).toHaveLength(2);
     expect((fn.prosrc as string).split(SETTINGS_MADE)).toHaveLength(2);
   });
@@ -2375,7 +2409,7 @@ describe("a deletion makes the rows it locks, and stopping an account takes the 
     oneOfTwoAborted(touched, /^touched:true$/, stopped, STOPPED);
   }, 60_000);
 
-  it("N3. a deletion held at the AI admission lock, for an account with two kinds counted and four missing: the stop waits at the account's request counts, the deletion ends `deleted`, and the stop fails its foreign key", async () => {
+  it("N3. a deletion held at the AI admission lock, for an account with two kinds counted and five missing: the stop waits at the account's request counts, the deletion ends `deleted`, and the stop fails its foreign key", async () => {
     const r = await newRacer();
     await countTwo(r.id);
     const [stopped, deleted] = await deletionFirst(r);
@@ -2384,7 +2418,7 @@ describe("a deletion makes the rows it locks, and stopping an account takes the 
     expect(await leftOf(r.id)).toEqual({});
   }, 60_000);
 
-  it("N4. a stop leaves the account's request counts as they were: the two kinds counted keep their rows as they were, and the four it made are gone", async () => {
+  it("N4. a stop leaves the account's request counts as they were: the two kinds counted keep their rows as they were, and the five it made are gone", async () => {
     const r = await newRacer();
     await countTwo(r.id);
     const before = await countsOf(r.id);
@@ -3162,7 +3196,7 @@ describe("a deletion takes the account's identities before the account, as a Goo
    */
   async function used(a: Linked): Promise<void> {
     for (const statement of [COUNTS_MADE, SETTINGS_MADE]) await sql.unsafe(statement.replaceAll("p_user", "$1::uuid"), [a.id]);
-    expect(await sql`select kind from private.request_counts where user_id = ${a.id}`).toHaveLength(6);
+    expect(await sql`select kind from private.request_counts where user_id = ${a.id}`).toHaveLength(7);
   }
 
   /**
