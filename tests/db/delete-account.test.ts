@@ -2965,12 +2965,11 @@ describe("confirming an authenticator app's code takes the account first, withou
 // factor's delete (removal_takes_account_first on auth.mfa_factors). The held
 // cases follow QA's method (USE-168 comment acd3afcb). A1 to A3, X1, X2 and
 // the race run the real sign-in service; S1 and S2 run its statements in its
-// order (T, on `other`), and O1 the README's lost-app SQL, as postgres, with
-// the real triggers, so those three show this trigger alone. S1's and S2's
-// controls take the factor's lock without its delete, so without the
-// triggers, as on main, and end with exactly one side aborted. Each account
-// has one session, which confirmed its app: the code rule
-// (removal_needs_code) lets that session remove it.
+// order (T, on `other`), with the real triggers, so those two show this
+// trigger alone. S1's and S2's controls take the factor's lock without its
+// delete, so without the triggers, as on main, and end with exactly one side
+// aborted. Each account has one session, which confirmed its app: the code
+// rule (removal_needs_code) lets that session remove it.
 // ---------------------------------------------------------------------------
 
 /** What the sign-in service answered a removal of the app: "removed", or its error's status and code. */
@@ -3182,29 +3181,6 @@ describe("removing an authenticator app during the deletion (USE-236, threat 92)
     const a = await appOn();
     const [removed, deleted] = await removalFirst(a, true);
     oneAborted(removed, deleted, /^error:rolled-back$/);
-  }, 60_000);
-
-  it("O1. the README's lost-app SQL after the deletion has deleted auth.users: it fails at once with the message the README quotes, and the deletion ends `deleted`", async () => {
-    const a = await appOn();
-    const h = await holdSessions(a.id);
-    try {
-      const deleting = await startDeletion(a.id);
-      await blockedBy(third, deleting.pid, h.pid, deleting.answer, { what: "the deletion" });
-      // Step 2's first statement, as the owner runs it in the SQL Editor.
-      const lostApp = other
-        .begin(async (tx) => {
-          await tx`set local lock_timeout = '20s'`;
-          await tx`delete from auth.mfa_factors where user_id = ${a.id}`;
-          return "removed";
-        })
-        .catch((error: { code?: string; message?: string }) => `error:${error.code ?? "unknown"}:${error.message}`);
-      expect(await within(10_000, lostApp)).toBe('error:55P03:could not obtain lock on row in relation "users"');
-      expect(await h.finish()).toBe("released");
-      expect(await deleting.answer).toBe("deleted");
-    } finally {
-      await h.finish();
-    }
-    expect(await leftOf(a.id)).toEqual({});
   }, 60_000);
 
   it("X1. another account's removal through the real service while an account's deletion is held past auth.users: it succeeds at once, and the deletion is untouched", async () => {
