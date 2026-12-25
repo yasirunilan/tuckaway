@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from "vitest";
 
 import { signIn, type SessionUser } from "../db/app-session";
 import { admin, createUserWithData, deleteUser, parkQueuedJobs, sealedContent, sealedItem } from "../db/helpers";
@@ -61,13 +61,21 @@ beforeAll(async () => {
   await parkQueuedJobs(a, b);
   alice = await signIn(a, { secure: true });
   bob = await signIn(b, { secure: true });
-  chrome = await launchChrome();
 }, 180_000);
 
 afterAll(async () => {
-  await chrome?.close();
   app?.stop();
   for (const account of [alice, bob]) if (account) await deleteUser(account);
+});
+
+// A Chrome for each case: with the display asleep, headless Chrome stops
+// drawing frames, and answering touch input, about a minute after it starts.
+beforeEach(async () => {
+  chrome = await launchChrome();
+});
+
+afterEach(async () => {
+  await chrome?.close();
 });
 
 const ROWS = `[...document.querySelectorAll('main li a[href^="/items/"]')].filter((a) => a.checkVisibility())`;

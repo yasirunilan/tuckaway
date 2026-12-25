@@ -1,7 +1,7 @@
 import { request } from "node:http";
 
 import postgres from "postgres";
-import { afterAll, beforeAll, expect, inject, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, inject, it } from "vitest";
 
 import { cookieHeader, signIn, type SessionUser } from "../db/app-session";
 import { admin, createUserWithData, deleteUser, parkQueuedJobs, sealedContent, sealedItem } from "../db/helpers";
@@ -94,14 +94,22 @@ beforeAll(async () => {
     if (titled.error) throw new Error(`title ${n}: ${titled.error.message}`);
   }
   await parkQueuedJobs(listOwner, finderOwner);
-  chrome = await launchChrome();
 }, 180_000);
 
 afterAll(async () => {
-  await chrome?.close();
   app?.stop();
   await sql.end();
   for (const account of [owner, finder]) if (account) await deleteUser(account);
+});
+
+// A Chrome for each case: with the display asleep, headless Chrome stops
+// drawing frames, and answering touch input, about a minute after it starts.
+beforeEach(async () => {
+  chrome = await launchChrome();
+});
+
+afterEach(async () => {
+  await chrome?.close();
 });
 
 const ROWS = `[...document.querySelectorAll('main li a[href^="/items/"]')].filter((a) => a.checkVisibility())`;
