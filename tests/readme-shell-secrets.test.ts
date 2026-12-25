@@ -31,13 +31,12 @@ const CLEANUP_WINDOWS = "close every other terminal window, open one new window"
 const DRILL_SECRET = "a made-up `CRON_SECRET`, never the live one";
 // Prose that names a secret or a header without giving one to a command.
 const PROSE = ["Authorization: Bearer <token>", "Authorization: Bearer <CRON_SECRET>", 'CRON_SECRET="…"'];
-// USE-306 keeps the new project's database password out of the restore's
-// arguments. Until it is done, these steps stay as they are, word for word.
+// USE-306 keeps the new project's database password out of the restore
+// tool's arguments. Until it is done, its step's read line (no unset on it)
+// and its command (--db "$TARGET_DB") stay as they are, word for word.
 const USE_306 = [
   "read -rs BACKUP_B2_KEY_ID; read -rs BACKUP_B2_KEY; read -rs SUPABASE_SECRET_KEY; read -rs TARGET_DB",
-  "export BACKUP_B2_KEY_ID BACKUP_B2_KEY SUPABASE_SECRET_KEY BACKUP_B2_BUCKET=<your-backup-bucket>",
   "pnpm backup:restore --age-key <age key file> --main-key <main key file>  --db \"$TARGET_DB\" --db-ca <the new project's certificate file> --api https://<new project ref>.supabase.co",
-  "psql '<new project address>' --single-transaction -v ON_ERROR_STOP=1 -c 'set session_replication_role = replica' -f <account>.sql -f <item>.sql …",
 ];
 
 type Command = { line: number; text: string; inline: boolean };
@@ -203,12 +202,13 @@ function problems(command: Pick<Command, "text">, names: Set<string> = README_NA
   type Mark = { name: string; at: number };
   const readsOf: Mark[] = [];
   const unsetsOf: Mark[] = [];
-  const needs: (Mark & { what: string })[] = [];
+  // A bare `export NAME` passes on only a value the variable holds, and a read
+  // with no unset on its own line already fails; `export NAME="$X"` is a use.
+  const needs: Mark[] = [];
   for (const part of parts) {
     const { assignments, program, args } = shape(part);
     for (const word of silentReads(part)) readsOf.push({ name: word.text, at: word.at });
     if (program?.text === "unset") for (const arg of args) unsetsOf.push({ name: arg.text, at: arg.at });
-    if (program?.text === "export") for (const arg of args) if (secret.has(arg.text)) needs.push({ name: arg.text, at: arg.at, what: `export ${arg.text}` });
     for (const word of part.words) {
       for (const use of word.text.matchAll(/\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))/g)) {
         const name = use[1] ?? use[2];
@@ -216,7 +216,7 @@ function problems(command: Pick<Command, "text">, names: Set<string> = README_NA
         const inEnvironment = (assignments.includes(word) || (program?.text === "export" && args.includes(word))) && new RegExp(`^[A-Za-z_][A-Za-z0-9_]*="\\$${name}"$`).test(word.text);
         const onStandardInput = pipedPrintf(part) && args.includes(word) && word.text === `"$${name}"`;
         if (!inEnvironment && !onStandardInput) found.push(`$${name} reaches ${program ? program.text : "the line"} other than in its environment or from a piped printf: ${word.text}`);
-        needs.push({ name, at: word.at, what: `$${name}` });
+        needs.push({ name, at: word.at });
       }
     }
   }
@@ -224,8 +224,8 @@ function problems(command: Pick<Command, "text">, names: Set<string> = README_NA
     if (!unsetsOf.some((unset) => unset.name === read.name && unset.at > read.at)) found.push(`${read.name} is read with read -rs but not unset later on the line`);
   }
   for (const need of needs) {
-    if (!readsOf.some((read) => read.name === need.name && read.at < need.at)) found.push(`${need.what} has no read -rs ${need.name} before it on the line`);
-    if (!unsetsOf.some((unset) => unset.name === need.name && unset.at > need.at)) found.push(`${need.what} has no unset ${need.name} after it on the line`);
+    if (!readsOf.some((read) => read.name === need.name && read.at < need.at)) found.push(`$${need.name} has no read -rs ${need.name} before it on the line`);
+    if (!unsetsOf.some((unset) => unset.name === need.name && unset.at > need.at)) found.push(`$${need.name} has no unset ${need.name} after it on the line`);
   }
 
   // Either setting given a value: only a variable, read and unset on the line.
@@ -297,11 +297,10 @@ function problems(command: Pick<Command, "text">, names: Set<string> = README_NA
 const ALL = commands(README);
 const README_NAMES = secretNames(ALL.map((command) => command.text));
 
-/** Why a command is left as it is, or null: the local stack's own key, the drill's local route, prose, or a step USE-306 changes. */
+/** Why a command is left as it is, or null: the local stack's own key, the drill's local route, prose, or the restore tool's step, which USE-306 changes. */
 function exemption(command: Command): string | null {
   if (command.inline && PROSE.includes(command.text)) return "prose";
-  if (!command.inline && USE_306.slice(0, 3).includes(command.text)) return "USE-306";
-  if (command.inline && command.text === USE_306[3]) return "USE-306";
+  if (!command.inline && USE_306.includes(command.text)) return "USE-306";
   if (command.text.includes(LOCAL_KEY)) return "local key";
   if (isLocal(command.text)) return "local route";
   return null;
@@ -344,24 +343,20 @@ describe("the README's steps that give a secret to a command", () => {
     expect(wrong).toEqual([]);
   });
 
-  it("leave as they are only the local stack's own key, the drill's local route, three lines of prose and USE-306's steps", () => {
+  it("leave as they are only the local stack's own key, the drill's local route, three lines of prose and the restore tool's two lines (USE-306)", () => {
     const exempt = ALL.filter((command) => exemption(command) !== null);
     expect(exempt.map((command) => [exemption(command), command.text])).toEqual([
       ["prose", PROSE[0]],
       ["prose", PROSE[1]],
       ["USE-306", USE_306[0]],
       ["USE-306", USE_306[1]],
-      ["USE-306", USE_306[2]],
-      ["USE-306", USE_306[3]],
       ["local route", expect.stringContaining("http://localhost:3000/api/backup/run")],
       ["local key", expect.stringContaining(`SUPABASE_SECRET_KEY=${LOCAL_KEY} pnpm backup:restore`)],
       ["prose", PROSE[2]],
     ]);
-    // The prose and USE-306's restore block would each fail without the
-    // exemption. The psql step's address names no secret, so no rule finds it:
-    // it is held word for word until USE-306 changes it.
-    const needed = exempt.filter((command) => ["prose", "USE-306"].includes(exemption(command) ?? "") && command.text !== USE_306[3]);
-    expect(needed).toHaveLength(6);
+    // Each line of prose and each of the restore tool's lines would fail without its exemption.
+    const needed = exempt.filter((command) => ["prose", "USE-306"].includes(exemption(command) ?? ""));
+    expect(needed).toHaveLength(5);
     expect(needed.filter((command) => problems(command).length === 0)).toEqual([]);
   });
 });
@@ -422,6 +417,7 @@ describe("the check itself", () => {
     ["printf run as a program", "read -rs K; /usr/bin/printf 'apikey: %s\\n' \"$K\" | curl -s -X POST \"https://<project ref>.supabase.co/storage/v1/object/sign/items/$IMAGE_PATH\" -H @-; unset K"],
     ["printf into a file", "read -rs K; printf 'apikey: %s\\n' \"$K\" > header.txt; curl -s -H @header.txt https://<project ref>.supabase.co/rest/v1/; unset K"],
     ["the key exported for later lines", "read -rs K; export K; pnpm backup:restore --list"],
+    ["the key exported in an assignment, with no unset", 'read -rs K; export SUPABASE_SECRET_KEY="$K"; pnpm backup:restore --list'],
     ["the key in a URL", 'read -rs K; curl -s "https://<project ref>.supabase.co/rest/v1/?apikey=$K"; unset K'],
   ];
 
