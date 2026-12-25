@@ -7,6 +7,7 @@ import { loadItemPage } from "@/lib/items/deps";
 
 import { SessionWatch } from "../../session-watch";
 import { ItemTopBar } from "../../top-bar";
+import { ItemFirstFrame } from "./first-frame";
 import { ItemLoadError, ItemScreen } from "./item-view";
 
 // A fixed title, the same for every item. The item's own title is saved
@@ -19,8 +20,11 @@ export default function ItemPage({ params }: PageProps<"/items/[id]">) {
     <>
       <ItemTopBar />
       <main className="mx-auto w-full pb-16 md:w-[640px]">
-        {/* The id and the session both need the request, so the item sits inside a boundary. */}
-        <Suspense fallback={<ItemSkeleton />}>{params.then(({ id }) => <SavedItem id={id} />)}</Suspense>
+        {/* The id and the session both need the request, so the item sits
+            inside a boundary. Its fallback is the page's empty frame, the
+            same for every item, which the router keeps and draws at a tap
+            (USE-313). */}
+        <Suspense fallback={<ItemFirstFrame />}>{params.then(({ id }) => <SavedItem id={id} />)}</Suspense>
       </main>
     </>
   );
@@ -45,21 +49,5 @@ async function SavedItem({ id }: { id: string }) {
         <ItemScreen key={`${loaded.owner}:${loaded.result.id}`} owner={loaded.owner} initial={loaded.result} retryPaused={loaded.retryPaused} budget={loaded.budget} dataBudget={loaded.dataBudget} serverNow={loaded.loadedAt} backups={backupsKept()} />
       )}
     </>
-  );
-}
-
-function ItemSkeleton() {
-  return (
-    <section aria-busy="true" className="px-4 pt-6 md:px-0">
-      <p role="status" className="sr-only">
-        Loading this item…
-      </p>
-      <div aria-hidden="true" className="flex flex-col">
-        <span className="h-[22px] w-[70%] bg-sunken" />
-        <span className="mt-3 h-2.5 w-2/5 bg-sunken" />
-        <span className="mt-8 h-3.5 w-full bg-sunken" />
-        <span className="mt-2.5 h-3.5 w-3/5 bg-sunken" />
-      </div>
-    </section>
   );
 }

@@ -18,6 +18,7 @@ function item(change: Partial<SearchItem> = {}): SearchItem {
     createdAt: "2026-12-05T11:00:00+00:00",
     thumbUrl: null,
     unreadable: false,
+    heading: "A title",
     titleFrom: "title",
     match: { in: ["note"], meaning: false },
     ...change,

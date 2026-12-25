@@ -7,7 +7,7 @@ import { readSlowDown, type SlowDown } from "@/lib/limits/slow-down";
 
 import { safeSmallImageRoute } from "./image-url";
 import { readsOn, type ListState } from "./list-state";
-import type { ItemsPage, ListItem } from "./summary";
+import { UNREADABLE_TITLE, withinTitleLength, type ItemsPage, type ListItem } from "./summary";
 
 // "Show more", and home shown again (USE-154), from the browser. The reply is
 // checked field by field before it reaches the list, so the list only ever
@@ -28,8 +28,9 @@ export function toItem(value: unknown): ListItem | null {
   if (typeof item.status !== "string" || !STATUSES.includes(item.status)) return null;
   const row = { id: item.id, kind: item.kind as ListItem["kind"], status: item.status as ListItem["status"], notAnalyzed: item.notAnalyzed === true, createdAt: item.createdAt };
   // A row whose content can't be read (USE-136) keeps nothing of its
-  // content, whatever else the reply holds: no title, site or picture.
-  if (item.unreadable === true) return { ...row, title: "", site: null, thumbUrl: null, unreadable: true };
+  // content, whatever else the reply holds: no title, site or picture. Its
+  // heading is the fixed words.
+  if (item.unreadable === true) return { ...row, title: "", site: null, thumbUrl: null, unreadable: true, heading: UNREADABLE_TITLE };
   return {
     ...row,
     title: item.title,
@@ -38,6 +39,9 @@ export function toItem(value: unknown): ListItem | null {
     // never the original, which only the item page shows.
     thumbUrl: safeSmallImageRoute(item.thumbUrl, item.id),
     unreadable: false,
+    // Words within the row's own bound, or none: the item page's first frame
+    // then draws the title bar (USE-313).
+    heading: typeof item.heading === "string" && item.heading.trim() !== "" && withinTitleLength(item.heading) ? item.heading : null,
   };
 }
 

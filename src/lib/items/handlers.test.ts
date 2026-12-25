@@ -351,7 +351,7 @@ describe("GET /api/items: the account a page was drawn for", () => {
 });
 
 describe("fetchMore", () => {
-  const item = { id: ID, kind: "link", status: "ready", title: "t", site: "example.com", notAnalyzed: false, createdAt: "2026-12-05T09:00:00Z", thumbUrl: null, unreadable: false };
+  const item = { id: ID, kind: "link", status: "ready", title: "t", site: "example.com", notAnalyzed: false, createdAt: "2026-12-05T09:00:00Z", thumbUrl: null, unreadable: false, heading: "t" };
   const reply = (body: unknown, status = 200) => async () => Response.json(body, { status });
   const OTHER = "22222222-2222-4222-8222-222222222222";
 
@@ -380,7 +380,7 @@ describe("fetchMore", () => {
   it("keeps nothing of a row that can't be read, whatever the reply holds (USE-136)", async () => {
     const carried = { ...item, kind: "image", unreadable: true, title: "made-up title", site: "made-up.example", thumbUrl: `/api/items/${ID}/image` };
     const page = await fetchMore(async () => Response.json({ items: [carried], nextCursor: null, owner: USER }), "c", USER);
-    expect(page).toEqual({ items: [{ ...carried, title: "", site: null, thumbUrl: null, unreadable: true }], nextCursor: null });
+    expect(page).toEqual({ items: [{ ...carried, title: "", site: null, thumbUrl: null, unreadable: true, heading: "This item can't be shown" }], nextCursor: null });
     // Only `true` is that state.
     const truthy = await fetchMore(async () => Response.json({ items: [{ ...item, unreadable: "yes" }], nextCursor: null, owner: USER }), "c", USER);
     expect(truthy).toEqual({ items: [item], nextCursor: null });
@@ -425,6 +425,28 @@ describe("fetchMore", () => {
     expect(result).toBe("account_changed");
   });
 
+  // USE-313: the words the item page's first frame shows, or none, which draws the title bar.
+  it("takes a row's heading only as words within a title's bound, and as none otherwise", async () => {
+    const wide = "\u{1F600}".repeat(300);
+    for (const [sent, kept] of [
+      ["A heading", "A heading"],
+      [wide, wide],
+      ["a".repeat(300), "a".repeat(300)],
+      ["a".repeat(301), null],
+      [`${wide}a`, null],
+      ["", null],
+      ["   ", null],
+      [7, null],
+      [{ text: "A heading" }, null],
+      [["A heading"], null],
+      [null, null],
+      [undefined, null],
+    ] as const) {
+      const page = await fetchMore(reply({ items: [{ ...item, heading: sent }], nextCursor: null, owner: USER }), "c", USER);
+      expect(page, JSON.stringify(sent)).toEqual({ items: [{ ...item, heading: kept }], nextCursor: null });
+    }
+  });
+
   it("is null for a refusal, a broken reply, an unknown kind or a dropped connection", async () => {
     expect(await fetchMore(reply({ error: "invalid_cursor" }, 400), "c", USER)).toBeNull();
     expect(await fetchMore(reply({ error: "server_error" }, 500), "c", USER)).toBeNull();
@@ -444,7 +466,7 @@ describe("fetchMore", () => {
 });
 
 describe("fetchFirst (USE-154)", () => {
-  const item = { id: ID, kind: "note", status: "ready", title: "t", site: null, notAnalyzed: false, createdAt: "2026-12-05T09:00:00Z", thumbUrl: null, unreadable: false };
+  const item = { id: ID, kind: "note", status: "ready", title: "t", site: null, notAnalyzed: false, createdAt: "2026-12-05T09:00:00Z", thumbUrl: null, unreadable: false, heading: "t" };
   const backlog = { waiting: 3, total: 10, latest: "2026-12-05T09:00:00+00:00" };
   const status = { spentUsd: 0.1, ceilingUsd: 0.3, paused: null, resumesAt: null };
   const body = { items: [item], nextCursor: null, owner: USER };
@@ -486,7 +508,7 @@ describe("fetchFirst (USE-154)", () => {
 
 describe("fetchAgain (USE-154)", () => {
   /** A note saved `n` minutes after nine: the higher the number, the newer. */
-  const at = (n: number): ListItem => ({ id: `00000000-0000-4000-8000-0000000000${String(n).padStart(2, "0")}`, kind: "note", status: "ready", title: `t${n}`, site: null, notAnalyzed: false, createdAt: `2026-12-05T09:${String(n).padStart(2, "0")}:00Z`, thumbUrl: null, unreadable: false });
+  const at = (n: number): ListItem => ({ id: `00000000-0000-4000-8000-0000000000${String(n).padStart(2, "0")}`, kind: "note", status: "ready", title: `t${n}`, site: null, notAnalyzed: false, createdAt: `2026-12-05T09:${String(n).padStart(2, "0")}:00Z`, thumbUrl: null, unreadable: false, heading: `t${n}` });
   const notes = (...ns: number[]) => ns.map(at);
   const backlog = { waiting: 3, total: 10, latest: "2026-12-05T09:00:00+00:00" };
   /** Answers each request with the next of `replies`, and keeps the addresses asked for. */
