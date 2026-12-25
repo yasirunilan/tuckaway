@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, inject, it } from "vitest";
 
 import { signIn, type SessionUser } from "../db/app-session";
 import { createUserWithData, deleteUser, parkQueuedJobs } from "../db/helpers";
@@ -55,11 +55,20 @@ beforeAll(async () => {
   app = await startBuiltApp({ CONTENT_KEY: process.env.CONTENT_KEY!, CONTENT_KEY_CHECK: process.env.CONTENT_KEY_CHECK!, SUPABASE_SECRET_KEY: local.serviceRoleKey });
   user = await signIn(await createUserWithData("sheets-move"), { secure: true });
   await parkQueuedJobs(user);
-  chrome = await launchChrome();
 }, 90_000);
 
-afterAll(async () => {
+// A Chrome for each case: headless Chrome on a Mac whose display is asleep
+// stops drawing frames about a minute after it starts, and every case here
+// reads frames.
+beforeEach(async () => {
+  chrome = await launchChrome();
+}, 30_000);
+
+afterEach(async () => {
   await chrome?.close();
+});
+
+afterAll(async () => {
   app?.stop();
   if (user) await deleteUser(user);
 });

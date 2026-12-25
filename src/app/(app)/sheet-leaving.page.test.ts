@@ -2,7 +2,7 @@ import { act, render } from "@testing-library/react";
 import { Activity, createElement, StrictMode, useEffect, useLayoutEffect, useRef, type ActivityProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { hideDocument, restoreSheetMovement, slideSheets, slidOut } from "../../../tests/sheet-movement";
+import { hideDocument, inReactState, restoreSheetMovement, slideSheets, slidOut } from "../../../tests/sheet-movement";
 
 import { FADE_OUT_MS, SLIDE_OUT_MS, SLIDE_OUT_SPARE_MS, useLeavingSheet } from "./sheet-leaving";
 
@@ -219,5 +219,62 @@ describe.each([
     // A new object with the same fields, as a parent makes each render.
     for (let n = 0; n < 3; n += 1) await act(async () => view.rerender(sheet(true, { ...ASKING }, "visible", strict)));
     expect(drawn()).toBe(KEPT);
+  });
+});
+
+// arch207's ruling on USE-332: once the sheet has gone, what it kept is in
+// neither the document nor any component's state, so a sheet that draws
+// nothing can't keep a token for as long as the page stays open.
+describe("what a sheet kept, once it has gone, is in no component's state", () => {
+  const SECRET: Words = { heading: "Copy your token", line: "made-up-secret-kept-for-the-slide" };
+  /** Open with the secret, then closed with the screen behind moved on: the secret is held for the slide. */
+  async function closing() {
+    slideSheets();
+    const view = render(sheet(true, SECRET));
+    expect(inReactState(view.container, SECRET.line)).toBe(true);
+    await act(async () => view.rerender(sheet(false, MOVED_ON)));
+    expect(drawn()).toContain(SECRET.line);
+    expect(inReactState(view.container, SECRET.line)).toBe(true);
+    return view;
+  }
+
+  it("after its own transitionend", async () => {
+    const view = await closing();
+    await act(async () => slidOut(dialog()));
+    expect(drawn()).toBe("");
+    expect(inReactState(view.container, SECRET.line)).toBe(false);
+  });
+
+  it("after its backstop, with no transitionend", async () => {
+    const view = await closing();
+    await wait(SLIDE_OUT_MS + SLIDE_OUT_SPARE_MS);
+    expect(drawn()).toBe("");
+    expect(inReactState(view.container, SECRET.line)).toBe(false);
+  });
+
+  it("as the router hides the page mid-slide, and when it is shown again", async () => {
+    const view = await closing();
+    await act(async () => view.rerender(sheet(false, MOVED_ON, "hidden")));
+    expect(inReactState(view.container, SECRET.line)).toBe(false);
+    await act(async () => view.rerender(sheet(false, MOVED_ON)));
+    expect(inReactState(view.container, SECRET.line)).toBe(false);
+  });
+
+  it("when the document is hidden mid-slide", async () => {
+    const view = await closing();
+    await act(async () => hideDocument());
+    expect(inReactState(view.container, SECRET.line)).toBe(false);
+  });
+
+  it("when the page is put away mid-slide (`pagehide`)", async () => {
+    const view = await closing();
+    await act(async () => void window.dispatchEvent(new Event("pagehide")));
+    expect(inReactState(view.container, SECRET.line)).toBe(false);
+  });
+
+  it("when it opens again mid-slide with other words", async () => {
+    const view = await closing();
+    await act(async () => view.rerender(sheet(true, { heading: "Create a token", line: "" })));
+    expect(inReactState(view.container, SECRET.line)).toBe(false);
   });
 });

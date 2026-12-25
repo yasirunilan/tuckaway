@@ -4,10 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { initialSecondStepScreen, secondStepReducer, type SecondStepAction, type Setup } from "@/lib/auth/second-step-screen";
 import type { ItemDetail } from "@/lib/items/detail";
+import { deleteItem } from "@/lib/items/detail-client";
 import type { Sheet as TokenSheetValue } from "@/lib/tokens/screen";
 import type { TokenSummary } from "@/lib/tokens/types";
 
-import { hideDocument, restoreSheetMovement, slideSheets, slidOut, sliding } from "../../../tests/sheet-movement";
+import { hideDocument, inReactState, restoreSheetMovement, slideSheets, slidOut, sliding } from "../../../tests/sheet-movement";
 import { Confirm } from "./import/parts";
 import { DeleteItem } from "./items/[id]/delete-item";
 import { EditTitleAndTags } from "./items/[id]/edit-sheet";
@@ -27,6 +28,8 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh() {}, back() {},
 // Server functions: never answered here.
 vi.mock("@/lib/auth/actions", () => ({ signOut: vi.fn(), signOutEverywhere: vi.fn(), signInAgain: vi.fn() }));
 vi.mock("@/lib/auth/second-step", () => ({ readSecondStep: vi.fn(), startSecondStep: vi.fn(), confirmSecondStep: vi.fn(), cancelSecondStepSetup: () => new Promise(() => {}), turnOffSecondStep: vi.fn() }));
+// The delete confirmation's request, answered by each test that presses Delete.
+vi.mock("@/lib/items/detail-client", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/items/detail-client")>()), deleteItem: vi.fn() }));
 
 const OWNER = "11111111-1111-4111-8111-111111111111";
 const noop = () => {};
@@ -189,6 +192,75 @@ describe("each sheet, closed, keeps what it showed until it has slid out (USE-33
   });
 });
 
+describe("what changes as a sheet closes is not drawn while it slides out (USE-332)", () => {
+  it('the second step\'s status line still says "Copied…", so its live region says nothing new', async () => {
+    const key = ["JBSW", "Y3DP", "EHPK", "3PXP", "MFRG", "GZDF", "MZTW", "Q2LK"].join("");
+    const setup: Setup = { factorId: "5f0c6c3e-1d2b-4a5c-9e8f-7a6b5c4d3e2f", key, qrUrl: "blob:http://tuckaway.test/0b9f3c1e-2a4d-4c5e-8f6a-7b8c9d0e1f2a", link: `otpauth://totp/Tuckaway:you?issuer=Tuckaway&secret=${key}`, replacedUnfinished: false };
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    const steps: SecondStepAction[] = [{ type: "open_on", old: false }, { type: "key_start", request: 1 }, { type: "key_ready", request: 1, setup }, { type: "copied", ok: true }];
+    const start = steps.reduce(secondStepReducer, initialSecondStepScreen({ on: false, since: null }));
+    function Section() {
+      const [screen, act] = useReducer(secondStepReducer, start);
+      return createElement(SecondStep, { owner: OWNER, screen, act, signedInAt: null, activeTokens: 0, importOnDevice: false, timeZone: "UTC", headingClassName: "", onAccountChanged: noop, onSeeTokens: noop, phone: false, contactEmail: null });
+    }
+    render(createElement(Section));
+    const status = () => dialog().querySelector('[role="status"]')!.textContent;
+    expect(status()).toBe("Copied. Paste it into your authenticator app.");
+    await act(async () => press("Close"));
+    expect(sliding(dialog())).toBe(true);
+    expect(status()).toBe("Copied. Paste it into your authenticator app.");
+    await slid();
+    expect(dialog().textContent).toBe("");
+  });
+
+  it("sign out everywhere's tokens line keeps its count, though the page's count changes", async () => {
+    const sheet = (activeTokens: number) => createElement(SignOutEverywhere, { owner: OWNER, activeTokens, importOnDevice: false, authenticator: "off", onAccountChanged: noop, onSeeTokens: noop, initial: { open: true } });
+    const view = render(sheet(2));
+    const before = drawn();
+    expect(before).toContain("Your 2 active capture tokens keep working.");
+    await act(async () => press("Cancel"));
+    await act(async () => view.rerender(sheet(0)));
+    expect(sliding(dialog())).toBe(true);
+    expect(drawn()).toBe(before);
+  });
+
+  it('the delete confirmation, deleted, slides out still reading "Deleting…"', async () => {
+    let answer: (result: Awaited<ReturnType<typeof deleteItem>>) => void = noop;
+    vi.mocked(deleteItem).mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    render(createElement(DeleteItem, { item: item(), owner: OWNER, onDeleted: noop, onAccountChanged: noop, initial: { open: true } }));
+    await act(async () => press("Delete"));
+    expect(drawn()).toMatch(/Deleting…Cancel$/);
+    const before = drawn();
+    await act(async () => answer("deleted"));
+    expect(dialog().open).toBe(false);
+    expect(sliding(dialog())).toBe(true);
+    expect(drawn()).toBe(before);
+    await slid();
+    expect(dialog().textContent).toBe("");
+  });
+
+  it("two import confirmations drawn at once, one sliding out as the next opens, are each named by their own heading and text", async () => {
+    function Screen() {
+      const [which, setWhich] = useState<"leave" | "discard">("leave");
+      const confirm = (name: "leave" | "discard", heading: string, text: string, primary: string) =>
+        createElement(Confirm, { key: name, open: which === name, heading, text, primary, secondary: "Keep it", safe: "secondary", onPrimary: () => setWhich(name === "leave" ? "discard" : "leave"), onSecondary: noop, onDismiss: noop });
+      return createElement("div", null, confirm("leave", "Leave the import?", "3 screenshots are saved.", "Leave"), confirm("discard", "Discard this import?", "6 are not imported yet.", "Discard"));
+    }
+    render(createElement(Screen));
+    await act(async () => press("Leave"));
+    const [leaving, opening] = [...document.querySelectorAll("dialog")];
+    expect(sliding(leaving)).toBe(true);
+    expect(opening.open).toBe(true);
+    const named = (element: HTMLDialogElement) =>
+      ["aria-labelledby", "aria-describedby"].map((attribute) => {
+        const target = document.getElementById(element.getAttribute(attribute)!);
+        return element.contains(target) ? target!.textContent : null;
+      });
+    expect(named(leaving)).toEqual(["Leave the import?", "3 screenshots are saved."]);
+    expect(named(opening)).toEqual(["Discard this import?", "6 are not imported yet."]);
+  });
+});
+
 /** Where `secret` is in the document: the text nodes that hold it, and any attribute, live region or description that does. */
 function placesOf(secret: string) {
   const texts: Text[] = [];
@@ -241,33 +313,37 @@ describe("a secret shown once, as its sheet slides out (USE-332; threats 57 and 
     const page = (mode: "visible" | "hidden" = "visible") => createElement(Activity, { mode } as ActivityProps, createElement(TokenPage));
 
     it("is one text node while the sheet slides, in no attribute, live region or description, and the sheet is inert", async () => {
-      render(page());
+      const view = render(page());
       expect(placesOf(TOKEN)).toEqual({ ...NOWHERE, texts: [TOKEN] });
       await act(async () => press("Done"));
       expect(sliding(dialog())).toBe(true);
+      // Held for the slide, so the check below that it isn't afterwards can find it.
+      expect(inReactState(view.container, TOKEN)).toBe(true);
       expect(placesOf(TOKEN)).toEqual({ ...NOWHERE, texts: [TOKEN] });
       expect(dialog().inert).toBe(true);
       expect(dialog().querySelector('[aria-label="Token"]')!.closest("[inert]")).toBe(dialog());
     });
 
-    it("is gone at the slide's transitionend", async () => {
-      render(page());
+    it("is gone at the slide's transitionend, from the document and from every component's state", async () => {
+      const view = render(page());
       await act(async () => press("Done"));
       await slid();
       expect(placesOf(TOKEN)).toEqual(NOWHERE);
+      expect(inReactState(view.container, TOKEN)).toBe(false);
     });
 
-    it("is gone 230ms after the close when no transitionend comes", async () => {
-      render(page());
+    it("is gone 230ms after the close when no transitionend comes, from the document and from every component's state", async () => {
+      const view = render(page());
       await act(async () => press("Done"));
       await wait(229);
       expect(placesOf(TOKEN).texts).toEqual([TOKEN]);
       await wait(1);
       expect(placesOf(TOKEN)).toEqual(NOWHERE);
+      expect(inReactState(view.container, TOKEN)).toBe(false);
     });
 
     it("is gone at once when the document is hidden mid-slide", async () => {
-      render(page());
+      const view = render(page());
       await act(async () => press("Done"));
       let then: ReturnType<typeof placesOf> | null = null;
       await act(async () => {
@@ -275,6 +351,7 @@ describe("a secret shown once, as its sheet slides out (USE-332; threats 57 and 
         then = placesOf(TOKEN);
       });
       expect(then).toEqual(NOWHERE);
+      expect(inReactState(view.container, TOKEN)).toBe(false);
     });
 
     it("is gone at once when the router hides the page mid-slide", async () => {
@@ -282,12 +359,13 @@ describe("a secret shown once, as its sheet slides out (USE-332; threats 57 and 
       await act(async () => press("Done"));
       await act(async () => view.rerender(page("hidden")));
       expect(placesOf(TOKEN)).toEqual(NOWHERE);
+      expect(inReactState(view.container, TOKEN)).toBe(false);
       await act(async () => view.rerender(page()));
       expect(placesOf(TOKEN)).toEqual(NOWHERE);
     });
 
     it("is never drawn again when the sheet opens again mid-slide", async () => {
-      render(page());
+      const view = render(page());
       await act(async () => press("Done"));
       await wait(100);
       commits = [];
@@ -297,6 +375,7 @@ describe("a secret shown once, as its sheet slides out (USE-332; threats 57 and 
       expect(commits.length).toBeGreaterThan(0);
       expect(commits.filter((text) => text.includes(TOKEN))).toEqual([]);
       expect(placesOf(TOKEN)).toEqual(NOWHERE);
+      expect(inReactState(view.container, TOKEN)).toBe(false);
       // Nor when the old slide's backstop or end comes.
       await wait(200);
       await slid();
@@ -322,18 +401,27 @@ describe("a secret shown once, as its sheet slides out (USE-332; threats 57 and 
     const page = (mode: "visible" | "hidden" = "visible") => createElement(Activity, { mode } as ActivityProps, createElement(Section));
     const link = () => dialog().querySelector<HTMLAnchorElement>('a[href^="otpauth:"]');
     const image = () => dialog().querySelector<HTMLImageElement>(`img[src="${setup.qrUrl}"]`);
-    const gone = () => ({ key: placesOf(key), grouped: placesOf(grouped).texts, link: link(), image: image() });
-    const GONE = { key: NOWHERE, grouped: [], link: null, image: null };
+    /** Where the key, its link and its QR code still are: the document, and any component's state under `container`. */
+    const gone = (container: HTMLElement) => ({
+      key: placesOf(key),
+      grouped: placesOf(grouped).texts,
+      link: link(),
+      image: image(),
+      state: [key, setup.qrUrl].filter((secret) => inReactState(container, secret)),
+    });
+    const GONE = { key: NOWHERE, grouped: [], link: null, image: null, state: [] };
 
     beforeEach(() => {
       vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
     });
 
     it("is drawn as it was while the sheet slides, the link only in its own address, the sheet inert, and the QR code's address revoked at the close", async () => {
-      render(page());
+      const view = render(page());
       expect(placesOf(grouped).texts).toEqual([grouped]);
       await act(async () => press("Close"));
       expect(sliding(dialog())).toBe(true);
+      // Held for the slide, so the checks that they aren't afterwards can find them.
+      expect(gone(view.container).state).toEqual([key, setup.qrUrl]);
       expect(URL.revokeObjectURL).toHaveBeenCalledWith(setup.qrUrl);
       expect(placesOf(grouped)).toEqual({ ...NOWHERE, texts: [grouped] });
       expect(placesOf(key)).toEqual({ ...NOWHERE, attributes: ["a[href]"] });
@@ -343,28 +431,28 @@ describe("a secret shown once, as its sheet slides out (USE-332; threats 57 and 
     });
 
     it("is gone, with the link and the QR code, at the slide's transitionend", async () => {
-      render(page());
+      const view = render(page());
       await act(async () => press("Close"));
       await slid();
-      expect(gone()).toEqual(GONE);
+      expect(gone(view.container)).toEqual(GONE);
     });
 
     it("is gone 230ms after the close when no transitionend comes", async () => {
-      render(page());
+      const view = render(page());
       await act(async () => press("Close"));
       await wait(229);
       expect(link()).not.toBeNull();
       await wait(1);
-      expect(gone()).toEqual(GONE);
+      expect(gone(view.container)).toEqual(GONE);
     });
 
     it("is gone at once when the document is hidden mid-slide", async () => {
-      render(page());
+      const view = render(page());
       await act(async () => press("Close"));
       let then: ReturnType<typeof gone> | null = null;
       await act(async () => {
         hideDocument();
-        then = gone();
+        then = gone(view.container);
       });
       expect(then).toEqual(GONE);
     });
@@ -373,11 +461,11 @@ describe("a secret shown once, as its sheet slides out (USE-332; threats 57 and 
       const view = render(page());
       await act(async () => press("Close"));
       await act(async () => view.rerender(page("hidden")));
-      expect(gone()).toEqual(GONE);
+      expect(gone(view.container)).toEqual(GONE);
     });
 
     it('is never drawn again when "Turn on" opens the sheet again mid-slide', async () => {
-      render(page());
+      const view = render(page());
       await act(async () => press("Close"));
       await wait(100);
       commits = [];
@@ -385,10 +473,10 @@ describe("a secret shown once, as its sheet slides out (USE-332; threats 57 and 
       expect(dialog().open).toBe(true);
       expect(commits.length).toBeGreaterThan(0);
       expect(commits.filter((html) => html.includes(grouped) || html.includes(key) || html.includes(setup.qrUrl))).toEqual([]);
-      expect(gone()).toEqual(GONE);
+      expect(gone(view.container)).toEqual(GONE);
       await wait(200);
       await slid();
-      expect(gone()).toEqual(GONE);
+      expect(gone(view.container)).toEqual(GONE);
     });
   });
 });
