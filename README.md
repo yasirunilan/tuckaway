@@ -349,7 +349,7 @@ The owner decided the two open questions on 20 December 2026 (USE-111, comment 1
 - Data collected: Personal info (email address, user IDs), Photos and videos (photos), Web browsing (web browsing history), App activity (app interactions, other user-generated content, other actions), App info and performance (diagnostics), and Device or other IDs. The short card may show some of them only as one of "N others".
 - Security practices: data is encrypted in transit, and people can ask for it to be deleted.
 - Search words are declared in the form, but as processed ephemerally, and Google doesn't show ephemeral data on the listing.
-- No ads, no advertising ID and no sale of data. No type is ticked for Advertising or marketing, Developer communications or Personalization. Analytics is ticked only because the services' logs and dashboards are read to find and fix faults; there is no analytics service.
+- No ads, no advertising ID and no sale of data. No type is ticked for Advertising or marketing, Developer communications or Personalization. Analytics is ticked because the services' logs and dashboards are read to find and fix faults, and because the owner reads a few weekly totals from the database (USE-109); there is no analytics service.
 
 **Data collection and security.**
 
@@ -398,11 +398,11 @@ Saved content is sealed at rest, but not end-to-end encrypted: the server can un
 Why each answer:
 
 - **Email address.** Sign-in codes, and security notices when an authenticator app is added or removed (`supabase/templates/mfa_factor_enrolled.html`, `mfa_factor_unenrolled.html`). Supabase's sign-in log keeps it 24 hours, to protect sign-in (Fraud prevention, security, and compliance). Service providers, which isn't sharing: Supabase stores it and sends the emails; Resend delivers them and keeps each one 30 days; once backups run (USE-47), Backblaze holds an encrypted copy. Cloudflare never gets it. Not Developer communications: changes are announced in the app (the policy's "Changes").
-- **User IDs.** The account id, in every session and on every row, and the Google account id too once Google sign-in is on. Fraud prevention: the per-account limits (`private.request_counts`) and the record of each sign-in email, kept 40 days (`private.sign_in_emails`). Analytics: Supabase's own logs (1 day) can hold the account id from the session, and are read only to find faults; USE-109's totals will count accounts. The app's own log lines leave the account id out (`src/lib/capture/log.ts`, threat 24).
+- **User IDs.** The account id, in every session and on every row, and the Google account id too once Google sign-in is on. Fraud prevention: the per-account limits (`private.request_counts`) and the record of each sign-in email, kept 40 days (`private.sign_in_emails`). Analytics: Supabase's own logs (1 day) can hold the account id from the session, and are read only to find faults; USE-109's weekly totals count accounts made on the sign-up page, and show no total for fewer than 5. The app's own log lines leave the account id out (`src/lib/capture/log.ts`, threat 24).
 - **Photos.** Images a person saves, shares to the app or imports. Location, time and device details are removed on the device before upload (`src/lib/save/shrink.ts`) and from every stored image in the background (USE-58), and an import's file names stay on the device (`src/lib/import/names.ts`; the import endpoints take no name, `src/lib/import/schema.ts`). Stored sealed (CLAUDE.md rule 8). Service providers: Supabase Storage holds the images, and Anthropic, through Vercel AI Gateway with zero data retention, describes each one unless "Don't analyze" is on.
 - **Web browsing history** (decision 180). The links a person saves. The app never reads the browser's history, and USE-206 makes the privacy policy say so (P5).
-- **App interactions.** Per-account counts (`public.usage`, `private.request_counts`): items each day, AI cost each day, searches by meaning each day, requests each minute and each day, images exported each week and picture data each month. Sign-in times. The pages opened, kept in Vercel's logs for 1 hour, and the most requested ones listed on Vercel's Firewall page for up to 24 hours. App functionality: the allowances the app shows and enforces. Analytics: the services' logs and dashboards, read only to find faults, and USE-109's totals once built. Fraud prevention: the request limits (`REQUEST_LIMIT_*`). Account management: the last sign-in.
-- **In-app search history.** What is typed in search, used for that one search and not kept: see "Why search words are processed ephemerally" below. A search by meaning sends the words to Microsoft's embedding model through the gateway, with zero data retention.
+- **App interactions.** Per-account counts (`public.usage`, `private.request_counts`): items each day, AI cost each day, searches each day, searches by meaning each day, requests each minute and each day, images exported each week and picture data each month. Sign-in times. The pages opened, kept in Vercel's logs for 1 hour, and the most requested ones listed on Vercel's Firewall page for up to 24 hours. App functionality: the allowances the app shows and enforces. Analytics: the services' logs and dashboards, read only to find faults, and USE-109's weekly totals (`private.weekly_counts()`, read by the owner in the SQL Editor). Fraud prevention: the request limits (`REQUEST_LIMIT_*`). Account management: the last sign-in.
+- **In-app search history.** What is typed in search, used for that one search and not kept: see "Why search words are processed ephemerally" below. Only a count of searches each day is kept, under App interactions (USE-109). A search by meaning sends the words to Microsoft's embedding model through the gateway, with zero data retention.
 - **Other user-generated content.** What the person provides: notes, the text shared with a link, titles and tags they change, and the names they give capture tokens. What the app makes and keeps with each item: page text, title, description, tags, text read from images, word fingerprints and scrambled search vectors. All of it is sealed (CLAUDE.md rule 8), except capture token names, which the policy lists as readable to the operator. Service providers: Supabase, and Anthropic and Microsoft through the gateway with zero data retention, unless "Don't analyze" is on. The saved links themselves are declared as Web browsing history, not here. The app's server fetches a saved page as `Tuckaway-Fetcher/1` (`src/lib/fetcher/transport.ts`): the site sees the server, not the person, and the person asked for the save, so Google's exception for a user-initiated action applies and it isn't sharing.
 - **Other actions.** Choices kept as settings: "Don't analyze" (`user_settings.skip_ai_by_default`, `imports.skip_ai`) and closing the invitation to the Play test (`user_settings.play_test_notice_closed`), which Google's examples call "dialog options". Each deleted item's id and the time it was deleted, with no content, kept while the account exists so that the item can't come back by mistake (`public.item_deletions`; the policy's "A deleted item").
 - **Diagnostics.** The app's log lines. Each holds the event, the item or job id, the kind, the outcome, a fixed error code and the time taken (the allow-list in `src/lib/capture/log.ts`; the worker, item and search loggers; threat 24). Vercel keeps them 1 hour, and Supabase keeps its own logs 1 day. An item id leads back to an account, and Google says "if you collect diagnostic information with a device identifier, you should still disclose … Diagnostics". Analytics, because Google's definition covers reading logs "to diagnose and fix bugs or crashes", though there is no analytics service; USE-206 changes the privacy policy's "no analytics or tracking" to say so (P1 to P3).
@@ -456,7 +456,7 @@ Before any of these reaches Production, read the answers above again, and update
 
 - **Supabase's Google provider is turned on** ("Continue with Google (optional)" step 7). Add Name: collected, optional, for Account management.
 - **A rule or setting acts on a visitor's country or location:** a Vercel firewall rule, a Cloudflare setting, or code that reads location headers. Add Approximate location, for Fraud prevention, security, and compliance.
-- **Usage counting starts (USE-109).** Confirm Analytics on User IDs and App interactions. The privacy policy's "The numbers we look at" and threat 24 change in the same change.
+- **The weekly totals count something new** (another total, or another count kept for one). Revisit User IDs and App interactions, and the privacy policy's "The numbers we look at", first.
 - **Backups start (USE-47).** No new data type: Backblaze is a service provider holding encrypted copies, in the United States, so the answers stay as they are. The privacy policy, the terms and the deletion page change on the day the first backup succeeds (see "Backups (USE-47)"), to say that deleted data lasts up to 35 days in backups and that a restore brings back anything deleted after the backup was made (threat 142).
 - **Restores keep deletions (USE-178).** No change to the answers. The privacy policy's Backups row changes only after this is deployed, to the words the owner approved on 22 December 2026 (USE-178's question 1).
 - **A new company receives data, or a new script or SDK runs in the app's pages** (error reporting, analytics, a different bot check). Declare the types it sees, and declare sharing unless it is only a service provider. Update the privacy policy's list of companies and the threat model's table (see "Changing the policy pages"). Replacing or removing Cloudflare's check changes decision 179's answer.
@@ -1077,6 +1077,8 @@ The count is kept in the database, one row for each account and kind (`private.r
 
 The numbers are Vercel settings, not database numbers, because only the app's own server spends the allowance: a person who calls the database's counting function with larger numbers changes only that answer, to themselves. Change one by setting it on Vercel, as `<per minute>/<per day>`, and redeploying.
 
+**Searches are counted for the weekly totals too (USE-109).** Each search the limit lets through adds one to the account's searches for the UTC day, in its row of `public.usage`: a number, never the words (threat 66). A refused search adds nothing. A person who calls the counting function straight through the database API with the kind `search` adds to their own count only, and that week's total then shows those calls as searches (see "Weekly totals (USE-109)"). The search route counts a search before it reads the request's body, so a search it then refuses for its format or size still counts; only such a direct call sends one.
+
 **What they do not cover.** A refused request still counts as an invocation. Page loads and the proxy are not counted. Requests straight to the database API, or reads of its own files straight from storage, with an account's own session load Supabase, not Vercel. 30 accounts working together at their limits could still use up the month's allowance. For any of these, stop the account.
 
 ### The privacy policy and terms links (USE-169)
@@ -1193,7 +1195,7 @@ Tuckaway runs on free plans with tight caps, and scales only if people use it (t
 | Healthchecks.io Hobbyist: 20 checks, free | Not a limit the app reaches: it uses one check, and the backup another (USE-47) | One ping a run | None |
 | Backblaze B2: 10 GB stored, transactions free, downloads free up to three times what is stored, a month (read on 18 December 2026) | The account has no payment method, so B2 refuses an upload past the free storage: the backup fails and its alert emails you (threat 143) | Only changes are copied, and a replaced or deleted copy goes 30 days later: about 1.2 GB at the plan caps (USE-47) | Over 5 GB stored |
 
-The other signals in "Many users" (the whole-app AI ceiling reached on 3 days in a week, the account cap reached or sign-ups closed by themselves, 20 accounts saving each week for 2 weeks, items waiting more than 15 minutes) come from the app, not the providers.
+The other signals in "Many users" (the whole-app AI ceiling reached on 3 days in a week, the account cap reached or sign-ups closed by themselves, 20 accounts saving each week for 2 weeks (`saving_accounts` in "Weekly totals (USE-109)"), items waiting more than 15 minutes) come from the app, not the providers.
 
 **How sign-ups close by themselves.** Every scheduled worker run (every 15 minutes) makes one database call that measures:
 
@@ -1414,7 +1416,7 @@ That lifts the stop. If it fails with `That address is not plain.`, nothing chan
 select private.delete_account('someone@example.com');
 ```
 
-It answers `deleted`, or `not_found` for an unknown address, `ambiguous` for an address more than one account has, and `not_plain` for an address that isn't plain; the last three change nothing. For `not_plain`, tell the team, without the address. Only the database owner can run it. It is the same deletion as the app's, so it is safe while the account's items are being processed or its pictures viewed (threat 92). Deleting in the Supabase dashboard (Authentication > Users) or with the account-administration API still works, but it can meet a worker run, or a picture request or token capture of the same account, in a deadlock (Postgres aborts one side; try again), and it leaves behind the account's Google sign-ins in progress and, where a database does keep the log, such as the local stack, its sign-in log entries, which hold the address. Prefer the function.
+It answers `deleted`, or `not_found` for an unknown address, `ambiguous` for an address more than one account has, and `not_plain` for an address that isn't plain; the last three change nothing. For `not_plain`, tell the team, without the address. Only the database owner can run it. It is the same deletion as the app's, so it is safe while the account's items are being processed or its pictures viewed (threat 92). Deleting in the Supabase dashboard (Authentication > Users) or with the account-administration API still works, but it can meet a worker run, or a picture request, a token capture or a search of the same account, in a deadlock (Postgres aborts one side; try again), and it leaves behind the account's Google sign-ins in progress and, where a database does keep the log, such as the local stack, its sign-in log entries, which hold the address. Prefer the function.
 
 **What goes, and when.** The account's items, tokens, settings, usage, sign-in and every other row go at once, in one transaction, and every device is signed out at its next request. On a hosted project set up as "On a hosted Supabase project" asks, such as the live one, Supabase keeps the sign-in log only in its own log store, for 24 hours, and the database holds none of it. Where a database does keep the log (`auth.audit_log_entries`), such as the local stack, the account's entries there go too, with those of a sign-in or refresh on another device that the deletion waited for (USE-237), and a sign-out or an authenticator app's removal sent from another device in the deletion's last milliseconds can still leave its one entry (threat 233). A Google sign-in coming back from Google then fails, and leaves nothing (USE-242). Its stored images stay in storage until the scheduled worker runs remove them (USE-89), 200 per run, once each is 24 hours old; they can't be opened from the moment of deletion, because the account's content key goes with the account. With backups set up (USE-47), the next backup run, within 6 hours, hides the account's copies in the bucket, and B2 deletes them 30 days later: gone from every backup within 35 days. A restore leaves the account out once a backup run has begun after the deletion, unless it takes deletions from an older snapshot to undo a mass deletion (USE-178, threat 142). A sign-up whose code was never entered is removed by the scheduled run by itself, after an hour (USE-106; see "Opening and closing sign-ups"), with its log entries where the database keeps the log. If you restore a backup into a project whose worker schedule is running, restore the items with or before the images, or leave `CRON_SECRET` unset until the restore is finished: otherwise the sweep can take a restored image whose item is not back yet for a deleted account's and remove it once it is 24 hours old (threat 197).
 
@@ -1641,6 +1643,50 @@ To stop the backup's database role at once, for example after a leak, before you
    If you think the password leaked, also check the role's large objects, as in "Replacing a backup key", "The role's password", step 4.
 
 Until you let the role in again, every scheduled run fails at its login the same way: `db_error` with `"errorCode":"auth"`, a `/fail` ping, and no backup, and Healthchecks shows the check down. Nothing is read. The snapshots already in the bucket are hidden 30 days after they were written and deleted the next day (the `runs/` lifecycle rule of "Setting it up", step 2), and only a run that answers `ok` writes a new one. So let the role in again within 30 days, or there will be nothing left to restore from. To let it in: give it a new password and its login back as in "Setting it up", step 4, set `BACKUP_DATABASE_URL` to the new address, redeploy, and run `backup` with "Run now": within the hour, its `backup_run` line has `"outcome":"ok"`, `"outcome":"partial"` or `"outcome":"already_done"`, which a run reaches only after it has logged in and read the list of accounts.
+
+### Weekly totals (USE-109)
+
+A few numbers a week show whether people keep using Tuckaway. You read them in the database yourself: nothing is sent anywhere, there is no analytics service and no page in the app, and nobody is tracked (decision 195).
+
+1. In Supabase, open **SQL Editor** and start a new query.
+2. Paste this and run it:
+   ```sql
+   select * from private.weekly_counts();
+   ```
+3. Save the query as "Weekly totals", so next time it is one click.
+
+Each row is a week, Monday 00:00 to Sunday 23:59 UTC, newest first. The week you are in shows once it has ended. For more or fewer weeks, give a number from 1 to 52, for example `select * from private.weekly_counts(26);`.
+
+| Column | What it counts |
+|---|---|
+| `week_starting` | The Monday the week starts on |
+| `new_accounts` | Accounts made that week |
+| `saving_accounts` | Accounts that saved at least one item that week. Imported items don't count |
+| `items_saved` | The items those accounts saved that week, imports left out |
+| `searches` | The searches made that week: each search the request limit let through. The app searches as you type, so one search typed can count more than once |
+| `second_week` | Of the accounts made two weeks before this week, how many saved something in their second week: days 7 to 13 after the day they were made |
+
+**Small numbers never show,** so no total points at one person (threat 278):
+
+- `under 5`: fewer than 5 accounts, zero included.
+- `hidden` under `items_saved` or `searches`: fewer than 5 accounts saved, or searched, that week.
+- `second_week` shows `K of N` only when at least 5 kept saving and at least 5 stopped. Otherwise, with 10 or more accounts made that week, it shows `under 5 of N` (fewer than 5 kept saving) or `at least N−4 of N` (fewer than 5 stopped); with fewer than 10, `hidden`.
+
+**Who is counted.** Only accounts made on the sign-up page, once signed in to. Your own account, the review account and any account made with `pnpm owner:create` are never counted. The totals are worked out each time from the accounts there are now, and nothing is stored, so a deleted account drops out of every week, past weeks included.
+
+- **Your own account.** It is left out unless you made it on the sign-up page. To see, run this in the SQL Editor with your own address:
+  ```sql
+  select raw_app_meta_data ? 'tuckaway_terms' as counted from auth.users where lower(email) = private.plain_address('you@example.com');
+  ```
+  `false` means it is left out. `true` means you made it on the sign-up page, so it is counted like anyone's. To leave it out, run this once, with the same address:
+  ```sql
+  update auth.users set raw_app_meta_data = raw_app_meta_data - 'tuckaway_terms' where lower(email) = private.plain_address('you@example.com');
+  ```
+  Then run the check again: it gives `false`. This removes only the record, made when the account was made, that you agreed to the terms. Nothing else reads it, and the account works as before.
+- **Searches from the push.** Searches are counted from the day the migration was pushed, so earlier weeks show `hidden` searches. Accounts, saves and second weeks go back as far as the accounts do.
+- **Test accounts.** An account you make on the sign-up page to try something is counted like anyone's. Delete it when you are done (Settings, "Delete account"), and it leaves the totals.
+- **What they can't tell you.** One account can make up most of a week's items or searches, and a person who calls the search count straight through the database API adds to their own searches. Comparing weeks with what you already know, such as the day a friend signed up, can narrow a group down: read the totals as trends, not as people.
+- **Changing what is counted.** The privacy policy's "The numbers we look at" says what these count. A new column or a new count changes that section and the Data safety answers first (see "Changes that need the Data safety form updated first"), then the migration.
 
 ### Which AI setting to start with
 
@@ -2130,6 +2176,33 @@ Newest first. Dates in these notes are UTC.
 
 **Catching up an older copy.** If your copy is several versions behind, apply the notes oldest first, from the bottom of this section up. A push from `main` lists every migration your project lacks at once, and deploying `main` brings the newest version, which needs all of them. So read each note before you push, and do what it asks before its push. Then push, then deploy `main` straight after, whatever order a note gives for its own version: a note's order is for a copy one version behind. Then run each note's checks.
 
+### USE-109: a few weekly totals show whether people keep using Tuckaway, without tracking anyone
+
+The migration is `20261223160000_weekly_counts.sql`. It adds one column, `public.usage.searches`, each account's searches each UTC day; replaces `public.take_request`, which keeps its arguments, answers, rights and grants, so that it adds one to that column for each search it lets through; and adds `private.weekly_counts()`, which runs with the caller's rights and has no grant, so only the database owner can run it. It adds no table or policy, and the app calls nothing new, so both orders work, as USE-110's note says. **Push only once the privacy policy says what the totals count:** searches are counted from the push. **Merge first, then push from `main`.**
+
+1. **The privacy policy first, then merge.** The privacy page on usetuckaway.com shows the new "The numbers we look at" (USE-328) and the new date at the top. Then the team merges the pull request, and Vercel deploys it within a few minutes. Nothing changes yet.
+2. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. If the USE-242 note below isn't done yet, run its step 2 check first. If the USE-262 note below isn't done yet and the backup's check sent its `signInVersion` emails within the last day, as "The sign-in service's version" describes, don't push: tell the team, which reads the new release first. Otherwise run the first line, then the second:
+   ```sh
+   git fetch origin && git switch main && git pull --ff-only && pnpm install
+   pnpm exec supabase db push --remote
+   ```
+   It asks for the database password and lists the migrations to apply: `20261223160000_weekly_counts.sql`, with the USE-262 note's `20261223150000_stop_in_deletion_order.sql` before it if that note below isn't done yet, the USE-222 note's `20261223140000_remove_authenticator.sql` before both if that note isn't done yet either, the USE-301 note's `20261223130000_plain_address.sql` before all three if that note isn't done yet either, and the USE-242 note's `20261223120000_flow_state_account_exists.sql` before all four if that note isn't done yet either. They can all go in this one push. Then answer yes, and for each of those that was in the list, do its note's steps after the push too: step 3 of USE-262's, step 3 of USE-222's, step 3 of USE-301's, and steps 4 and 5 of USE-242's.
+   - If it lists any other migration, answer no. If that one belongs to another change that has merged and whose note you haven't done yet, do that note first, then start this one again; otherwise tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
+   - If it stops with anything else, tell the team.
+3. **Check it took,** in the SQL Editor:
+   ```sql
+   select (select count(*) from private.weekly_counts()) as weeks, exists (select 1 from pg_attribute where attrelid = 'public.usage'::regclass and attname = 'searches' and not attisdropped) as searches_kept, (select prosrc like '%USE-109%' from pg_proc where oid = 'public.take_request(text,integer,integer)'::regprocedure) as searches_counted;
+   ```
+   gives `8`, `true` and `true`. Tell the team it is applied. Then save the weekly totals query, as "Weekly totals (USE-109)" says.
+4. **Set `TERMS_VERSION`** on Vercel (Production) to the privacy policy's new date, and redeploy, as "The privacy policy and terms links (USE-169)" says. Existing accounts aren't asked to agree again.
+5. **Check the Data safety answers** in Play Console, under App content > Data safety: Analytics is still ticked on User IDs and on App interactions, as "Google Play's Data safety form (USE-111)" lists them. Change nothing.
+
+- **What changes now.** Nothing anyone sees. Each search the request limit lets through adds one to its account's searches for the day, and you can read the weekly totals.
+- **The backups copy more account objects.** The first run after the push copies again each account's object that has a `usage` row: its rows only, not its items or pictures. After that, an account's object is copied again at the next run after a day it searched, as it already is after a day it saved. Each copy is a new version, kept and locked for 30 days.
+- **Rolling the app back** in Vercel after the push: keep the migration. The older app calls nothing it changed, and searches are counted in the database whichever version runs.
+- **To undo it,** the migration's first lines list the steps. Ask the team: the searches counted until then are lost.
+
 ### USE-262: stopping an account completes on its first run
 
 The migration is `20261223150000_stop_in_deletion_order.sql`. It replaces two functions: `private.stop_account`, which now takes its locks in an account deletion's order from the deletion's first step, and `private.refresh_takes_account_first`, the function of the sign-in service's trigger on `auth.refresh_tokens`. Each keeps its argument, answers, rights and grants, and the trigger itself is unchanged. It adds no table, column or policy, and changes no function the app calls, so both orders work, as USE-110's note says. **Merge first, then push from `main`.** Until the push, a stop works as before.
@@ -2140,7 +2213,7 @@ The migration is `20261223150000_stop_in_deletion_order.sql`. It replaces two fu
    git fetch origin && git switch main && git pull --ff-only && pnpm install
    pnpm exec supabase db push --remote
    ```
-   It asks for the database password and lists the migrations to apply: `20261223150000_stop_in_deletion_order.sql`, with the USE-222 note's `20261223140000_remove_authenticator.sql` before it if that note below isn't done yet, the USE-301 note's `20261223130000_plain_address.sql` before both if that note isn't done yet either, and the USE-242 note's `20261223120000_flow_state_account_exists.sql` before all three if that note isn't done yet either. They can all go in this one push. Then answer yes, and for each of those that was in the list, do its note's steps after the push too: step 3 of USE-222's, step 3 of USE-301's, and steps 4 and 5 of USE-242's.
+   It asks for the database password and lists the migrations to apply: `20261223150000_stop_in_deletion_order.sql`, with the USE-222 note's `20261223140000_remove_authenticator.sql` before it if that note below isn't done yet, the USE-301 note's `20261223130000_plain_address.sql` before both if that note isn't done yet either, and the USE-242 note's `20261223120000_flow_state_account_exists.sql` before all three if that note isn't done yet either. They can all go in this one push. Then answer yes, and for each of those that was in the list, do its note's steps after the push too: step 3 of USE-222's, step 3 of USE-301's, and steps 4 and 5 of USE-242's. If the USE-109 note above isn't done yet, its `20261223160000_weekly_counts.sql` is listed after this one: answer no, and do that note from its step 2 instead. Its push takes this one too.
    - If it lists any other migration, answer no. If that one belongs to another change that has merged and whose note you haven't done yet, do that note first, then start this one again; otherwise tell the team.
    - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
    - If it stops with anything else, tell the team.

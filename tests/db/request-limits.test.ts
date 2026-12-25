@@ -87,8 +87,15 @@ function untilUtcMidnight(): number {
   return Math.ceil((Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1) - now.getTime()) / 1000);
 }
 
+/** The account's searches today, a count in its usage row for the UTC day since USE-109 (threat 66). */
+async function searchesToday(user: { id: string }): Promise<number> {
+  const [row] = await sql`select coalesce(sum(searches), 0)::int as n from public.usage where user_id = ${user.id} and day = (now() at time zone 'utc')::date`;
+  return row.n as number;
+}
+
 describe("take_request: one signed-in account's count", () => {
   it("lets in up to the minute's limit, then says how long to wait, and counts the refusals too", async () => {
+    const searchedBefore = { a: await searchesToday(a), b: await searchesToday(b) };
     const answers = [];
     for (let n = 0; n < 5; n++) answers.push((await take(a, "search", 3, 100)).data);
     expect(answers.slice(0, 3)).toEqual([
@@ -103,6 +110,9 @@ describe("take_request: one signed-in account's count", () => {
     }
     // A script that keeps sending stays counted, and stays refused.
     expect(await counts(a)).toEqual([{ kind: "search", minute_count: 5, day_count: 5 }]);
+    // Only the searches let through are added to the day's searches (USE-109), and only A's.
+    expect(await searchesToday(a)).toBe(searchedBefore.a + 3);
+    expect(await searchesToday(b)).toBe(searchedBefore.b);
   });
 
   it("refuses for the rest of the UTC day past the day's limit", async () => {

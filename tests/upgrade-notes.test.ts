@@ -1248,6 +1248,8 @@ const FLOW_STATE_GUARD = "20261223120000_flow_state_account_exists.sql";
 const PLAIN_ADDRESS = "20261223130000_plain_address.sql";
 const REMOVE_AUTHENTICATOR = "20261223140000_remove_authenticator.sql";
 const STOP_IN_ORDER = "20261223150000_stop_in_deletion_order.sql";
+const WEEKLY_COUNTS = "20261223160000_weekly_counts.sql";
+const USE_109_HEADING = "### USE-109: a few weekly totals show whether people keep using Tuckaway, without tracking anyone";
 
 describe("the README's upgrade note for USE-236", () => {
   const heading = "### USE-236: removing an authenticator app at the moment its account is deleted no longer deadlocks";
@@ -1434,8 +1436,8 @@ describe("the README's upgrade note for USE-222", () => {
 
   it("sits just below USE-262's note, and just above USE-301's", () => {
     const notes = section("## Upgrade notes").filter((line) => line.startsWith("### "));
-    expect(notes[0]).toBe("### USE-262: stopping an account completes on its first run");
-    expect(notes.slice(1, 3)).toEqual([heading, "### USE-301: deleting, stopping or restarting an account refuses an address that isn't plain"]);
+    expect(notes.slice(0, 2)).toEqual([USE_109_HEADING, "### USE-262: stopping an account completes on its first run"]);
+    expect(notes.slice(2, 4)).toEqual([heading, "### USE-301: deleting, stopping or restarting an account refuses an address that isn't plain"]);
   });
 
   it("names its own migration, USE-301's and USE-242's, the two before, and USE-262's, the next, which this checkout holds in that order", () => {
@@ -1518,8 +1520,8 @@ describe("the README's upgrade note for USE-301", () => {
   it("sits just below USE-222's note, and above USE-242's but for notes with none", () => {
     const notes = section("## Upgrade notes").filter((line) => line.startsWith("### "));
     const at = notes.indexOf(heading);
-    expect(at).toBe(2);
-    expect(notes[1]).toBe("### USE-222: you remove a lost authenticator app by typing the account's address");
+    expect(at).toBe(3);
+    expect(notes[2]).toBe("### USE-222: you remove a lost authenticator app by typing the account's address");
     const next = notes.indexOf("### USE-242: a Google sign-in that comes back as its account is deleted leaves nothing of the account behind");
     expect(next).toBeGreaterThan(at);
     for (const between of notes.slice(at + 1, next)) expect(section(between).join("\n"), between).not.toMatch(/\b\d{14}_[a-z0-9_]+\.sql\b/);
@@ -1589,31 +1591,126 @@ describe("the README's upgrade note for USE-301", () => {
 // sign-in service's order, so the owner pushes only while the backup has told
 // of no release the team hasn't read. Its check reads each function's USE-262
 // marker.
+// USE-109's migration counts searches from its push, so the privacy policy
+// says what is counted first. The app calls nothing new, so it is merged
+// next and pushed from main, as USE-262's is, and it sorts just after
+// USE-262's. Until the notes below are done, a push from main lists their
+// migrations with its own, as USE-262's does with those below it.
+describe("the README's upgrade note for USE-109", () => {
+  const heading = USE_109_HEADING;
+  const migration = WEEKLY_COUNTS;
+  const note = section(heading);
+  const text = note.join("\n");
+
+  it("is the newest note, just above USE-262's", () => {
+    const notes = section("## Upgrade notes").filter((line) => line.startsWith("### "));
+    expect(notes.slice(0, 2)).toEqual([heading, "### USE-262: stopping an account completes on its first run"]);
+  });
+
+  it("names its own migration, the newest in this checkout, and USE-262's, USE-222's, USE-301's and USE-242's, the four before, which this checkout holds just before it", () => {
+    const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])];
+    expect(named).toEqual([migration, STOP_IN_ORDER, REMOVE_AUTHENTICATOR, PLAIN_ADDRESS, FLOW_STATE_GUARD]);
+    expect(nextToEachOther(FLOW_STATE_GUARD, migration)).toEqual([FLOW_STATE_GUARD, PLAIN_ADDRESS, REMOVE_AUTHENTICATOR, STOP_IN_ORDER, migration]);
+    const migrations = readdirSync(path.join(root, "supabase", "migrations")).filter((file) => file.endsWith(".sql")).sort();
+    expect(migrations.at(-1)).toBe(migration);
+  });
+
+  it("has the privacy policy say what is counted before the merge, as the push starts the counting", () => {
+    expect(text).toContain("**Push only once the privacy policy says what the totals count:** searches are counted from the push. **Merge first, then push from `main`.**");
+    const steps = text.split("\n");
+    const policy = steps.findIndex((line) => line.startsWith("1. **The privacy policy first, then merge.**"));
+    const push = steps.findIndex((line) => line.startsWith("2. **Push, from `main`,**"));
+    expect(policy).toBeGreaterThan(-1);
+    expect(push).toBeGreaterThan(policy);
+    expect(steps[policy]).toContain('shows the new "The numbers we look at" (USE-328) and the new date at the top. Then the team merges the pull request');
+  });
+
+  it("runs USE-242's grant check before the push when that note isn't done, says the four migrations before may be listed with its own, each note's later steps done after, and to answer no to any other", () => {
+    expect(text).toContain("2. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. If the USE-242 note below isn't done yet, run its step 2 check first.");
+    expect(text).toContain(
+      `lists the migrations to apply: \`${migration}\`, with the USE-262 note's \`${STOP_IN_ORDER}\` before it if that note below isn't done yet, the USE-222 note's \`${REMOVE_AUTHENTICATOR}\` before both if that note isn't done yet either, the USE-301 note's \`${PLAIN_ADDRESS}\` before all three if that note isn't done yet either, and the USE-242 note's \`${FLOW_STATE_GUARD}\` before all four if that note isn't done yet either. They can all go in this one push. Then answer yes, and for each of those that was in the list, do its note's steps after the push too: step 3 of USE-262's, step 3 of USE-222's, step 3 of USE-301's, and steps 4 and 5 of USE-242's.`,
+    );
+    expect(text).toContain("If it lists any other migration, answer no.");
+  });
+
+  it("merges first, then pushes once from an up-to-date main, never from a branch", () => {
+    const lines = shellBlocks(note).flat();
+    expect(lines).toEqual(["git fetch origin && git switch main && git pull --ff-only && pnpm install", "pnpm exec supabase db push --remote"]);
+    expect(text).not.toMatch(/origin\/use-\d+/);
+  });
+
+  it("tells the owner to run nothing the CLI suggests when the checkout lacks a migration the hosted project has", () => {
+    expect(text).toContain("Remote migration versions not found in local migrations directory");
+    expect(text).toContain("run none of the commands it suggests");
+    expect(text).toContain("supabase migration repair");
+    expect(text).toContain("never add `--include-all`");
+  });
+
+  // The USE-262 note holds its push while the backup tells of a sign-in
+  // service release the team hasn't read, and a push of this one takes that
+  // note's migration along while it isn't done.
+  it("holds the push, while USE-262's note isn't done, as that note does", () => {
+    expect(text).toContain(
+      'If the USE-262 note below isn\'t done yet and the backup\'s check sent its `signInVersion` emails within the last day, as "The sign-in service\'s version" describes, don\'t push: tell the team, which reads the new release first. Otherwise run the first line, then the second:',
+    );
+  });
+
+  it("checks the function, the column and the marker the migration puts in take_request, which the function before it lacks", () => {
+    const sql = readFileSync(path.join(root, "supabase", "migrations", migration), "utf8");
+    const before = readFileSync(path.join(root, "supabase", "migrations", "20261220120000_review_account.sql"), "utf8");
+    const [check] = sqlBlocks(note);
+    expect(check).toEqual([
+      "select (select count(*) from private.weekly_counts()) as weeks, exists (select 1 from pg_attribute where attrelid = 'public.usage'::regclass and attname = 'searches' and not attisdropped) as searches_kept, (select prosrc like '%USE-109%' from pg_proc where oid = 'public.take_request(text,integer,integer)'::regprocedure) as searches_counted;",
+    ]);
+    expect(text).toContain("gives `8`, `true` and `true`. Tell the team it is applied.");
+    expect(functionBody(sql, "public.take_request")).toContain("-- USE-109");
+    expect(functionBody(before, "public.take_request")).not.toContain("USE-109");
+    expect(sql).toContain("add column searches integer not null default 0");
+    expect(sql).toContain("function private.weekly_counts(p_weeks integer default 8)");
+  });
+
+  it("sets the terms version to the policy's new date, and has the Data safety answers checked, changing nothing", () => {
+    expect(text).toContain('4. **Set `TERMS_VERSION`** on Vercel (Production) to the privacy policy\'s new date, and redeploy, as "The privacy policy and terms links (USE-169)" says.');
+    expect(text).toContain(
+      '5. **Check the Data safety answers** in Play Console, under App content > Data safety: Analytics is still ticked on User IDs and on App interactions, as "Google Play\'s Data safety form (USE-111)" lists them. Change nothing.',
+    );
+    expect(readme.filter((line) => line === "### The privacy policy and terms links (USE-169)" || line === "### Google Play's Data safety form (USE-111)")).toHaveLength(2);
+  });
+
+  it("says what changes, what the backups copy once, and that rolling the app back keeps the migration", () => {
+    expect(text).toContain("- **What changes now.** Nothing anyone sees.");
+    expect(text).toContain("- **The backups copy more account objects.**");
+    expect(text).toContain("- **Rolling the app back** in Vercel after the push: keep the migration.");
+  });
+});
+
 describe("the README's upgrade note for USE-262", () => {
   const heading = "### USE-262: stopping an account completes on its first run";
   const migration = STOP_IN_ORDER;
   const note = section(heading);
   const text = note.join("\n");
 
-  it("is the newest note with a migration, just above USE-222's but for notes with none", () => {
+  it("sits just below USE-109's note, and just above USE-222's but for notes with none", () => {
     const notes = section("## Upgrade notes").filter((line) => line.startsWith("### "));
     const at = notes.indexOf(heading);
-    expect(at).toBe(0);
+    expect(at).toBe(1);
+    expect(notes[0]).toBe(USE_109_HEADING);
     const next = notes.indexOf("### USE-222: you remove a lost authenticator app by typing the account's address");
     expect(next).toBeGreaterThan(at);
     for (const between of notes.slice(at + 1, next)) expect(section(between).join("\n"), between).not.toMatch(/\b\d{14}_[a-z0-9_]+\.sql\b/);
   });
 
-  it("names its own migration, and USE-222's, USE-301's and USE-242's, the three before, which this checkout holds just before it", () => {
+  it("names its own migration, USE-222's, USE-301's and USE-242's, the three before, and USE-109's, the next, which this checkout holds in that order", () => {
     const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])];
-    expect(named).toEqual([migration, REMOVE_AUTHENTICATOR, PLAIN_ADDRESS, FLOW_STATE_GUARD]);
+    expect(named).toEqual([migration, REMOVE_AUTHENTICATOR, PLAIN_ADDRESS, FLOW_STATE_GUARD, WEEKLY_COUNTS]);
     expect(nextToEachOther(FLOW_STATE_GUARD, migration)).toEqual([FLOW_STATE_GUARD, PLAIN_ADDRESS, REMOVE_AUTHENTICATOR, migration]);
+    expect(nextToEachOther(migration, WEEKLY_COUNTS)).toEqual([migration, WEEKLY_COUNTS]);
   });
 
-  it("runs USE-242's grant check before the push when that note isn't done, says the three migrations before may be listed with its own, each note's later steps done after, and to answer no to any other", () => {
+  it("runs USE-242's grant check before the push when that note isn't done, says the three migrations before may be listed with its own, each note's later steps done after, to push USE-109's from its note, and to answer no to any other", () => {
     expect(text).toContain("2. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. If the USE-242 note below isn't done yet, run its step 2 check first.");
     expect(text).toContain(
-      `lists the migrations to apply: \`${migration}\`, with the USE-222 note's \`${REMOVE_AUTHENTICATOR}\` before it if that note below isn't done yet, the USE-301 note's \`${PLAIN_ADDRESS}\` before both if that note isn't done yet either, and the USE-242 note's \`${FLOW_STATE_GUARD}\` before all three if that note isn't done yet either. They can all go in this one push. Then answer yes, and for each of those that was in the list, do its note's steps after the push too: step 3 of USE-222's, step 3 of USE-301's, and steps 4 and 5 of USE-242's.`,
+      `lists the migrations to apply: \`${migration}\`, with the USE-222 note's \`${REMOVE_AUTHENTICATOR}\` before it if that note below isn't done yet, the USE-301 note's \`${PLAIN_ADDRESS}\` before both if that note isn't done yet either, and the USE-242 note's \`${FLOW_STATE_GUARD}\` before all three if that note isn't done yet either. They can all go in this one push. Then answer yes, and for each of those that was in the list, do its note's steps after the push too: step 3 of USE-222's, step 3 of USE-301's, and steps 4 and 5 of USE-242's. If the USE-109 note above isn't done yet, its \`${WEEKLY_COUNTS}\` is listed after this one: answer no, and do that note from its step 2 instead. Its push takes this one too.`,
     );
     expect(text).toContain("If it lists any other migration, answer no.");
   });
@@ -1806,13 +1903,13 @@ describe("the README's upgrade note for USE-243", () => {
 
 // USE-221 has no migration: its note asks for a setting after the merge, and
 // it went on top when it merged. USE-301's went above it, USE-222's above
-// that, and USE-262's above both.
+// that, USE-262's above both, and USE-109's above all three.
 describe("the README's upgrade note for USE-221", () => {
   const heading = '### USE-221: "Lost your authenticator app?" says whom to email, once you set the contact address';
 
   it("sits between USE-301's note and USE-242's", () => {
     const notes = section("## Upgrade notes").filter((line) => line.startsWith("### "));
-    expect(notes.slice(2, 5)).toEqual([
+    expect(notes.slice(3, 6)).toEqual([
       "### USE-301: deleting, stopping or restarting an account refuses an address that isn't plain",
       heading,
       "### USE-242: a Google sign-in that comes back as its account is deleted leaves nothing of the account behind",

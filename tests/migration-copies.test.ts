@@ -229,3 +229,30 @@ describe("20261223150000_stop_in_deletion_order.sql", () => {
     expect(inOrder).not.toMatch(/^\s*(create|drop) trigger\b/im);
   });
 });
+
+// USE-109 (decision 195): take_request adds each search it lets through to
+// the account's searches for the UTC day. It keeps the rest of its source,
+// and its grants, and the weekly totals get none.
+describe("20261223160000_weekly_counts.sql", () => {
+  const weekly = migration("20261223160000_weekly_counts.sql");
+  const source = "20261220120000_review_account.sql";
+
+  it(`copies public.take_request from ${source}, adding only the search's count for the day`, () => {
+    const added =
+      " if allowed and p_kind = 'search' then insert into public.usage (user_id, day, searches) values (v_user, (pg_catalog.now() at time zone 'utc')::date, 1)" +
+      " on conflict (user_id, day) do update set searches = public.usage.searches + 1; end if; end;";
+    const copy = code(definition(weekly, "public.take_request"));
+    expect(copy.split(added).length - 1).toBe(1);
+    expect(copy.replace(added, " end;")).toBe(code(definition(migration(source), "public.take_request")));
+  });
+
+  it("keeps take_request's grants as they were, and grants the weekly totals to no one", () => {
+    const grants = weekly.split("\n").filter((line) => /^(?:grant|revoke)\b/.test(line));
+    expect(grants).toEqual([
+      "revoke all on function public.take_request(text, integer, integer) from public, anon, authenticated, service_role;",
+      "grant execute on function public.take_request(text, integer, integer) to authenticated;",
+      "revoke all on function private.weekly_counts(integer) from public, anon, authenticated, service_role;",
+    ]);
+    for (const line of grants.slice(0, 2)) expect(migration(source)).toContain(line);
+  });
+});
