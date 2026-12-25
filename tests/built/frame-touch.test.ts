@@ -19,7 +19,8 @@ import { startBuiltApp, type BuiltApp } from "./start-app";
 //   router's announcement made once;
 // - with the frame kept, moment 9's band (USE-312) crosses the first frame's
 //   three bars and never its heading, and at the answer everything but the
-//   heading fades in over 100ms, while the heading stays fully drawn;
+//   heading fades in over 100ms, while the heading stays fully drawn; with
+//   "Remove animations" on, the bars stay still and the page shows at once;
 // - with the answer sent 100 ms after the first frame, the whole page shows
 //   as soon as the answer is in, with the heading in every frame between:
 //   React would hold an item that replaced the boundary's fallback until
@@ -412,6 +413,45 @@ it("with the frame kept, the band crosses the first frame's three bars and never
 
   // Once played, the fade's class goes, so a page shown again doesn't fade again.
   await tab.run(`(document.getAnimations().filter((a) => a.animationName === "fade-in").forEach((a) => a.finish()), true)`);
+  await tab.waitFor(`document.querySelector("main .item-arrive") === null && document.querySelector("main article") !== null`, "the fade's class to go");
+});
+
+it('with "Remove animations" on and the frame kept, the first frame\'s bars stay still, and at the answer the whole page shows at once', async () => {
+  const tab = await phoneHome(owner);
+  await tab.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+  const href = await rowTitled(tab, TITLE(12));
+  await touch(tab, href, "scroll");
+  await askedFor(tab);
+  await tab.run(`(window.__holdAnswer = true, ${WATCH_PAGE})`);
+  await touch(tab, href, "tap");
+  const read = `Note: ${TITLE(12)}`;
+  await tab.waitFor(`window.__frame.headings.some((h) => h.text === ${JSON.stringify(read)})`, "the first frame's heading");
+  const still = (await tab.run(`(() => {
+    const bars = [...document.querySelectorAll('main [aria-busy="true"] .loading-bar')];
+    return {
+      heading: document.querySelector("main section > h1").textContent,
+      bars: bars.length,
+      moving: document.getAnimations().filter((a) => a.animationName === "loading-band" || a.animationName === "fade-in").map((a) => a.animationName),
+      at: bars.map((bar) => getComputedStyle(bar, "::after").translate),
+    };
+  })()`)) as { heading: string; bars: number; moving: string[]; at: string[] };
+  // Each band stays off its bar's left end, and no band or fade runs.
+  expect(still).toEqual({ heading: read, bars: 3, moving: [], at: ["-100%", "-100%", "-100%"] });
+
+  await tab.run(`(window.__holdAnswer = false, window.__frame.held.splice(0).forEach((go) => go()), true)`);
+  await tab.waitFor(WHOLE_PAGE, "the item page");
+  const shown = (await tab.run(`(() => {
+    const article = document.querySelector("main article");
+    const header = article.querySelector(":scope > header");
+    const h1 = header.querySelector(":scope > h1");
+    const parts = [...[...header.children].filter((part) => part !== h1), ...[...article.children].filter((part) => part !== header)].filter((part) => part.checkVisibility());
+    return { heading: h1.textContent, parts: parts.length, fades: document.getAnimations().filter((a) => a.animationName === "fade-in").length, opacity: parts.map((part) => getComputedStyle(part).opacity) };
+  })()`)) as { heading: string; parts: number; fades: number; opacity: string[] };
+  expect(shown.heading).toBe(read);
+  expect(shown.parts).toBeGreaterThanOrEqual(4);
+  expect(shown.fades).toBe(0);
+  expect(shown.opacity.filter((opacity) => opacity !== "1")).toEqual([]);
+  // No fade to play, so its class goes as the page is drawn.
   await tab.waitFor(`document.querySelector("main .item-arrive") === null && document.querySelector("main article") !== null`, "the fade's class to go");
 });
 
