@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 
 import { signIn, type SessionUser } from "../db/app-session";
 import { createUserWithData, deleteUser, parkQueuedJobs } from "../db/helpers";
@@ -42,13 +42,17 @@ const LEAVE = "cubic-bezier(0.3, 0, 1, 1)";
 const THEMES = ["light", "dark"] as const;
 type Theme = (typeof THEMES)[number];
 
+const local = inject("supabase");
+
 let app: BuiltApp;
 let chrome: Chrome;
 let user: SessionUser;
 
 beforeAll(async () => {
-  // A server of its own with this run's made-up main key, so the seeded item can be read on its page.
-  app = await startBuiltApp({ CONTENT_KEY: process.env.CONTENT_KEY!, CONTENT_KEY_CHECK: process.env.CONTENT_KEY_CHECK! });
+  // A server of its own with this run's made-up main key, so the seeded item
+  // can be read on its page, and the stack's service key, which the token
+  // sheet's create step needs to make a token (src/lib/tokens/manage.ts).
+  app = await startBuiltApp({ CONTENT_KEY: process.env.CONTENT_KEY!, CONTENT_KEY_CHECK: process.env.CONTENT_KEY_CHECK!, SUPABASE_SECRET_KEY: local.serviceRoleKey });
   user = await signIn(await createUserWithData("sheets-move"), { secure: true });
   await parkQueuedJobs(user);
   chrome = await launchChrome();
@@ -316,7 +320,8 @@ describe.each(SHEETS)("$name (USE-332)", (sheet) => {
       `await press(opener());
        window.theSheet = document.querySelector("dialog[open]");
        hold(sheet(), 120);
-       const parts = () => [...sheet().querySelectorAll("*")].filter((element) => element.getClientRects().length > 0 && element.getBoundingClientRect().width > 1);
+       // Not what is only for screen readers: a remove button's hidden name is clipped to its 1px box, and is never drawn.
+       const parts = () => [...sheet().querySelectorAll("*")].filter((element) => element.closest(".sr-only") === null && element.getClientRects().length > 0 && element.getBoundingClientRect().width > 1);
        const at = () => { const frame = sheet().getBoundingClientRect(); return parts().map((element) => { const box = element.getBoundingClientRect(); return [Math.round(box.left - frame.left), Math.round(box.top - frame.top), Math.round(box.width), Math.round(box.height)].join(","); }); };
        const frame = sheet().getBoundingClientRect();
        const outside = parts().filter((element) => { const box = element.getBoundingClientRect(); return box.left < frame.left - 0.5 || box.right > frame.right + 0.5; }).map((element) => element.tagName + " " + (element.id || element.textContent.slice(0, 30)));
