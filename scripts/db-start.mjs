@@ -36,7 +36,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { checkPorts, runCommand, sanitizeProjectId, stackProjectId } from "./db-ports.mjs";
-import { checkStack, flagName, leftOutLine, orList, refusal } from "./stack-guard.mjs";
+import { checkStack, flagName, leftOutLine, lineShown, orList, refusal } from "./stack-guard.mjs";
 
 /**
  * The flags `pnpm db:start` refuses, in any position and either form,
@@ -74,10 +74,12 @@ export function networkName(projectId) {
 }
 
 /**
- * What went wrong with a Docker command, in one line.
+ * What went wrong with a Docker command, in one line, with any control
+ * character or bidi mark in it escaped and nothing else changed (lineShown,
+ * USE-307): the reply is another program's text.
  * @param {import("./db-ports.mjs").Ran} ran
  */
-const said = (ran) => (ran.error?.code === "ENOENT" ? "the docker command wasn't found" : ran.stderr.trim().split("\n")[0] || ran.error?.message || "no reply");
+const said = (ran) => lineShown(ran.error?.code === "ENOENT" ? "the docker command wasn't found" : ran.stderr.trim().split("\n")[0] || ran.error?.message || "no reply");
 
 /**
  * Makes sure the network exists, with 127.0.0.1 as its published ports'

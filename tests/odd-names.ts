@@ -1,9 +1,11 @@
 // Characters that act on a terminal, or that it shows as nothing, for the
 // tests of how the local stack's refusals print a file's or a variable's name
 // (USE-304): scripts/stack-guard.test.ts, db-start's, db-stop's and
-// db-reset's tests, and tests/global-setup.test.ts. Each is written by its
-// code point, so that none sits unseen in this file, beside the escape a
-// refusal prints in its place, written out by hand.
+// db-reset's tests, and tests/global-setup.test.ts; and of how the backup
+// drill prints them and Docker's words, and how db:start repeats a line from
+// Docker (USE-307), in backup-drill's and db-start's tests too. Each is
+// written by its code point, so that none sits unseen in this file, beside
+// the escape a refusal prints in its place, written out by hand.
 
 /** A kind of character, its code point, and the four hex digits of its escape. */
 export type OddCharacter = [kind: string, point: number, hex: string];
