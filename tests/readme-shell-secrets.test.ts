@@ -39,6 +39,8 @@ const CLEANUP_LINE =
 // A window left open writes its own unsaved lines back when it closes.
 const CLEANUP_WINDOWS = "close every other terminal window, open one new window";
 const DRILL_SECRET = "a made-up `CRON_SECRET`, never the live one";
+// The check of the age key's paper copy (USE-335), word for word.
+const AGE_KEY_CHECK = `read -rs L; printf '%s\\n' "$L" | age-keygen -y; unset L`;
 // Prose that names a secret or a header without giving one to a command.
 const PROSE = ["Authorization: Bearer <token>", "Authorization: Bearer <CRON_SECRET>", 'CRON_SECRET="…"'];
 // Settings' values the README shows, each with its address's password in it,
@@ -312,12 +314,20 @@ const pipedPrintf = (part: Part) => {
 
 const PIPE_READERS = new Set(["-H", "--header", "-d", "--data", "--data-ascii", "--data-binary", "--data-urlencode", "--json"]);
 
-/** Whether a simple command is curl reading its standard input as a header or a body, or pnpm hosted:auth. */
+/** Whether a simple command is age-keygen working out a key's public half from its standard input, with nothing else to it (USE-335). */
+function checksKey(part: Part | undefined): boolean {
+  if (!part) return false;
+  const { assignments, program, args } = shape(part);
+  return assignments.length === 0 && program?.text === "age-keygen" && args.length === 1 && args[0].text === "-y";
+}
+
+/** Whether a simple command is curl reading its standard input as a header or a body, pnpm hosted:auth, or age-keygen -y. */
 function readsPipe(part: Part | undefined): boolean {
   if (!part) return false;
   const { assignments, program, args } = shape(part);
   if (assignments.length) return false;
   if (program?.text === "pnpm") return args[0]?.text === "hosted:auth";
+  if (program?.text === "age-keygen") return checksKey(part);
   return program?.text === "curl" && args.some((arg, index) => /^-[Hd]@-$/.test(arg.text) || (PIPE_READERS.has(arg.text) && args[index + 1]?.text === "@-"));
 }
 
@@ -384,14 +394,23 @@ function problems(command: Pick<Command, "text">, names: Set<string> = README_NA
     if (!unsetsOf.some((unset) => unset.name === need.name && unset.at > need.at)) found.push(`$${need.name} has no unset ${need.name} after it on the line`);
   }
   // A piped printf that holds a secret feeds only curl reading it as a header
-  // or a body, or pnpm hosted:auth: another program, such as xargs, can put
-  // what it reads in a command's arguments.
+  // or a body, pnpm hosted:auth, or age-keygen -y checking the age key's paper
+  // copy: another program, such as xargs, can put what it reads in a command's
+  // arguments.
   parts.forEach((part, index) => {
     const holdsSecret = part.words.some((word) => namesUsed(word.text).some((name) => secret.has(name)));
     if (pipedPrintf(part) && holdsSecret && !readsPipe(parts[index + 1])) {
       const next = parts[index + 1] ? shape(parts[index + 1]).program?.text : undefined;
-      found.push(`a piped printf feeds ${next ?? "nothing"}, not curl reading it with -H @- or -d @-, or pnpm hosted:auth`);
+      found.push(`a piped printf feeds ${next ?? "nothing"}, not curl reading it with -H @- or -d @-, pnpm hosted:auth or age-keygen -y`);
     }
+  });
+  // What the paper copy's check sends age-keygen -y is a private key (USE-335):
+  // a variable read with read -rs on the line, so it never shows on the screen.
+  parts.forEach((part, index) => {
+    if (!pipedPrintf(part) || !checksKey(parts[index + 1])) return;
+    const sent = shape(part).args.slice(1);
+    const silent = (word: Word) => /^"\$[A-Za-z_][A-Za-z0-9_]*"$/.test(word.text) && readsOf.some((read) => read.name === word.text.slice(2, -1) && read.at < word.at);
+    if (sent.length === 0 || !sent.every(silent)) found.push("age-keygen -y is sent something other than a variable read with read -rs before it on the line");
   });
 
   // Either setting given a value: only a variable, read and unset on the line.
@@ -554,7 +573,9 @@ describe("the README's steps that give a secret to a command", () => {
       "apikey: to storage/v1/object/sign/items",
       "authorization: Bearer to api/backup/run",
     ]);
-    expect([...README_NAMES].sort()).toEqual(["B", "C", "I", "K", "S", "TOKEN"]);
+    expect([...README_NAMES].sort()).toEqual(["B", "C", "I", "K", "L", "S", "TOKEN"]);
+    // USE-335: the age key's paper copy is checked by one line in a block of its own.
+    expect(scan(README).blocks.filter((block) => block.some((command) => command.text.includes("age-keygen -y;")))).toEqual([[{ line: expect.any(Number), text: AGE_KEY_CHECK, inline: false }]]);
     // The worker check, found by its route: one line, and it sends only the first 16 characters.
     expect(ALL.filter((command) => workerCheck(command.text)).map((command) => /printf 'authorization: Bearer %\.16s\\n'/.test(command.text))).toEqual([true]);
     // USE-306: the restore tool's two steps read their values with read -rs, its --list first, and restoring by
@@ -682,6 +703,12 @@ describe("the check itself", () => {
     ["a copy of the key in the shell, not unset", 'read -rs K; X="$K"; unset K'],
     ["a copy of a copy, not unset", 'read -rs K; A="$K"; B="$A"; unset K A'],
     ["a copy of the key in a header", 'read -rs K; X="$K"; curl -s -H "x-key: $X" https://<project ref>.supabase.co/rest/v1/; unset K X'],
+    ["the age key's paper copy given in age-keygen's arguments", 'read -rs L; age-keygen -y "$L"; unset L'],
+    ["the paper copy's check without unset", "read -rs L; printf '%s\\n' \"$L\" | age-keygen -y"],
+    ["the paper copy read where it shows", "read -r L; printf '%s\\n' \"$L\" | age-keygen -y; unset L"],
+    ["the paper copy typed into the printf", "printf '%s\\n' 'AGE-SECRET-KEY-PQ-1' | age-keygen -y"],
+    ["the paper copy fed to tee", "read -rs L; printf '%s\\n' \"$L\" | tee key.txt; unset L"],
+    ["the paper copy fed to age-keygen writing a file", "read -rs L; printf '%s\\n' \"$L\" | age-keygen -y -o public.txt; unset L"],
     ["printenv into xargs after a bare export", 'read -rs K; export K; printenv K | xargs -I{} curl -s -H "authorization: Bearer {}" https://<project ref>.supabase.co/rest/v1/; unset K'],
   ];
 
@@ -702,6 +729,7 @@ describe("the check itself", () => {
     ["read -rs K; while read -r f p || [ -n \"$f\" ]; do printf '%s: ' \"$f\"; printf 'apikey: %s\\n' \"$K\" | curl -sS -X POST \"https://<new project ref>.supabase.co/storage/v1/object/items/$p\" -H @- -H \"content-type: application/octet-stream\" --data-binary @\"$f\"; echo; done < uploads.txt; unset K"],
     ["read -rs K; printf 'apikey: %s\\n' \"$K\" | curl -s -X POST \"https://<project ref>.supabase.co/storage/v1/object/sign/items/$IMAGE_PATH\" -H @- -H \"content-type: application/json\" -d '{\"expiresIn\": 60}'; unset K"],
     ['read -rs TOKEN; printf %s "$TOKEN" | pnpm hosted:auth <project ref>; unset TOKEN'],
+    [AGE_KEY_CHECK],
     ["while read -r f p; do echo \"$f\"; done < uploads.txt"],
     ["read -rs 'K?Key: '; printf 'apikey: %s\\n' \"$K\" | curl -s -X POST \"https://<project ref>.supabase.co/storage/v1/object/sign/items/$IMAGE_PATH\" -H @-; unset K"],
     ["read -r -s S; printf 'secret=%s' \"$S\" | curl -s https://challenges.cloudflare.com/turnstile/v0/siteverify --data-binary @- -d response=XXXX.DUMMY.TOKEN.XXXX; unset S"],
@@ -852,6 +880,11 @@ describe("the check on a database address and on a block (USE-306)", () => {
     ["a password put back into the restore step's address", "--db 'postgresql://postgres.<new project ref>@", "--db 'postgresql://postgres.<new project ref>:<database password>@", /holds a password: <database password>/],
     ["a password put into restoring by hand's address", 'psql "postgresql://postgres.<new project ref>@', 'psql "postgresql://postgres.<new project ref>:<database password>@', /holds a password: <database password>/],
     ["a second line under the restore step's line", "supabase.co; unset I B K\n   ```", "supabase.co; unset I B K\n   echo done\n   ```", /follows, in its block, line \d+, which reads from the terminal/],
+    ["the age key's check given the key in its arguments", AGE_KEY_CHECK, 'read -rs L; age-keygen -y "$L"; unset L', /\$L reaches age-keygen other than in its environment or from a piped printf/],
+    ["the age key's check without unset", AGE_KEY_CHECK, AGE_KEY_CHECK.replace("; unset L", ""), /L is read with read -rs but not unset later on the line/],
+    ["the age key's check reading the key where it shows", AGE_KEY_CHECK, AGE_KEY_CHECK.replace("read -rs L", "read -r L"), /age-keygen -y is sent something other than a variable read with read -rs/],
+    ["a second line under the age key's check", `${AGE_KEY_CHECK}\n   \`\`\``, `${AGE_KEY_CHECK}\n   echo done\n   \`\`\``, /follows, in its block, line \d+, which reads from the terminal/],
+    ["the age key's check feeding another program", AGE_KEY_CHECK, AGE_KEY_CHECK.replace("age-keygen -y", "tee key.txt"), /a piped printf feeds tee/],
     ["the --list step split over two lines", "read -rs I; read -rs B; BACKUP_B2_KEY_ID", "read -rs I; read -rs B\n   BACKUP_B2_KEY_ID", /follows, in its block, line \d+, which reads from the terminal/],
   ];
 

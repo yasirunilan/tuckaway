@@ -1,6 +1,6 @@
 import { createSecretKey } from "node:crypto";
 
-import { generateX25519Identity, identityToRecipient } from "age-encryption";
+import { generateHybridIdentity, generateX25519Identity, identityToRecipient } from "age-encryption";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { makeContentKey } from "../../../../scripts/content-key.mjs";
@@ -161,6 +161,29 @@ describe("a first run", () => {
     expect(snapshot.counts).toMatchObject({ accounts: 2, items: 3, files: 1, objects: 6 });
     const listed = snapshot.accounts.flatMap((account) => account.objects.map((object) => [object.name, object.versionId] as const));
     expect(new Map(listed)).toEqual(new Map([...world.books.values()].map((row) => [row.name, row.versionId])));
+  });
+
+  // USE-335: the kind of key today's age-keygen makes.
+  it("to a post-quantum age key, seals every object and the snapshot so that its private key opens them, and a classic key doesn't", async () => {
+    const pq = await generateHybridIdentity();
+    const pqRecipient = await identityToRecipient(pq);
+    expect(pqRecipient.startsWith("age1pq1")).toBe(true);
+
+    expect(await runBackup(deps({ recipient: pqRecipient }))).toMatchObject({ outcome: "ok", accounts: 2, uploaded: 6, snapshot: true });
+    expect(world.books.size).toBe(6);
+    for (const row of world.books.values()) {
+      expect(row.name).toBe(objectName(pqRecipient, row.kind, row.userId, row.itemId));
+      const stored = store.download(row.versionId)!;
+      const plain = Buffer.from(await openObject(pq, stored, row.kind !== "file"));
+      if (row.kind === "file") expect([...plain]).toEqual([1, 2, 3, 4]);
+      else expect(plain.toString("utf8").startsWith(`${PAYLOAD_HEADER}\n\n`)).toBe(true);
+      await expect(openObject(identity, stored, row.kind !== "file")).rejects.toThrow();
+    }
+    const [[, version]] = [...(await store.list("runs/"))];
+    const text = Buffer.from(await openObject(pq, store.download(version.versionId)!)).toString("utf8");
+    expect(text.split("\n")[0].startsWith(SNAPSHOT_FORMAT)).toBe(true);
+    const snapshot: Snapshot = JSON.parse(text.split("\n").slice(2).join("\n"));
+    expect(snapshot.counts).toMatchObject({ accounts: 2, items: 3, files: 1, objects: 6 });
   });
 });
 

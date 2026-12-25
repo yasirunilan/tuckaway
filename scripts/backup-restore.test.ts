@@ -4,8 +4,9 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Writable } from "node:stream";
+import { gunzipSync } from "node:zlib";
 
-import { armor, Encrypter, generateX25519Identity, identityToRecipient } from "age-encryption";
+import { armor, Decrypter, Encrypter, generateHybridIdentity, generateX25519Identity, identityToRecipient } from "age-encryption";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { newWrappedCandidate } from "@/lib/crypto";
@@ -1566,6 +1567,25 @@ describe("its parts", () => {
     expect(await readAgeIdentities(Buffer.from(armor.encode(sealed)), async () => "made-up passphrase")).toEqual([identity]);
     await expect(readAgeIdentities(sealed, async () => "another passphrase")).rejects.toThrow(Refused);
     await expect(readAgeIdentities(Buffer.from("# no key here\n"), async () => "")).rejects.toThrow(Refused);
+  });
+
+  // USE-335: a key from today's age-keygen, from the password manager's whole
+  // file or typed in from the paper copy's one line, opens what the run sealed.
+  it.each<[string, (secret: string, publicKey: string) => string]>([
+    ["the whole post-quantum key file", (secret, publicKey) => ageKeyText(secret, publicKey)],
+    ["a file holding only its AGE-SECRET-KEY- line", (secret) => `${secret}\n`],
+    ["that line with Windows line ends and spaces after it", (secret) => `${secret}   \r\n`],
+  ])("read a post-quantum key from %s, and open an object sealed to it", async (_name, file) => {
+    const secret = await generateHybridIdentity();
+    const publicKey = await identityToRecipient(secret);
+    expect([secret.startsWith("AGE-SECRET-KEY-PQ-1"), publicKey.length]).toEqual([true, 1959]);
+
+    const identities = await readAgeIdentities(Buffer.from(file(secret, publicKey)), async () => "unused");
+    expect(identities).toEqual([secret]);
+    const decrypter = new Decrypter();
+    for (const identity of identities) decrypter.addIdentity(identity);
+    const sealed = await sealText(publicKey, "a made-up row");
+    expect(gunzipSync(await decrypter.decrypt(sealed)).toString("utf8")).toBe("a made-up row");
   });
 
   it("open an account key the app wrapped, for its own account only", () => {

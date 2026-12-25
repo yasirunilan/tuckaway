@@ -105,7 +105,8 @@ export type BackupCounts = {
  * (./sign-in-version.ts). Both are there on every run that got past the
  * account list, and neither changes `outcome`.
  */
-export type BackupResult = BackupCounts & { outcome: BackupOutcome; triggers?: string; signInVersion?: string; setting?: string };
+/** `expects`: what a refused setting takes, in fixed words, only for the age key's (USE-335). */
+export type BackupResult = BackupCounts & { outcome: BackupOutcome; triggers?: string; signInVersion?: string; setting?: string; expects?: string };
 
 export type BackupLimits = {
   /** No account is started after this long. */
