@@ -2,7 +2,7 @@ import { gzipSync } from "node:zlib";
 
 import { Encrypter } from "age-encryption";
 
-// Every object is encrypted on the server with age (age-encryption 0.3.1, by
+// Every object is encrypted on the server with age (age-encryption 0.4.0, by
 // age's author), to the owner's public key, before it leaves (decision 154,
 // threat 140). The private key is made and kept by the owner, off every
 // server; the restore tool and `age -d` read what this writes. age checks
@@ -11,8 +11,10 @@ import { Encrypter } from "age-encryption";
 // Rows are gzipped first. A stored image is not: it is already sealed with
 // its account's key (USE-140), which nothing compresses.
 
-// A native X25519 recipient, as `age-keygen` prints it, or a post-quantum
-// hybrid one (`age-keygen -pq`). Bech32's alphabet has no b, i, o or 1.
+// A post-quantum hybrid recipient (ML-KEM-768 with X25519), the kind
+// `age-keygen` makes by default today, or a native X25519 one, which
+// `age-keygen -pq=false` and an older age make (USE-335). Bech32's alphabet
+// has no b, i, o or 1.
 const X25519 = /^age1[02-9ac-hj-np-z]{58}$/;
 const HYBRID = /^age1pq1[02-9ac-hj-np-z]{100,4000}$/;
 

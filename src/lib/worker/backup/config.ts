@@ -34,6 +34,15 @@ export const SETTING_CODES = {
 
 export type SettingCode = (typeof SETTING_CODES)[keyof typeof SETTING_CODES];
 
+/**
+ * What BACKUP_AGE_RECIPIENT takes, for the reply of a run that refused it
+ * (USE-335): a pasted private key, a cut-off public key or one with age's
+ * label in front all get these same words, so the reply says nothing about
+ * what was given. The log line names the setting by its code alone.
+ */
+export const AGE_RECIPIENT_EXPECTS =
+  'BACKUP_AGE_RECIPIENT takes the public key age-keygen prints after "Public key:": age1pq1… for a post-quantum key or age1… for a classic one. Never the AGE-SECRET-KEY- line.';
+
 export type StoreSettings = { kind: "b2"; keyId: string; key: string; bucket: string } | { kind: "fake"; dir: string };
 
 export type BackupConfig = {

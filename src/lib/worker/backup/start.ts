@@ -2,7 +2,7 @@ import { createWorkerLogger, type WorkerLogger } from "../log";
 import { createQueue } from "../queue";
 
 import { createB2Store } from "./b2";
-import { HEALTHCHECK_URL_SETTING, readBackupConfig } from "./config";
+import { AGE_RECIPIENT_EXPECTS, HEALTHCHECK_URL_SETTING, readBackupConfig } from "./config";
 import { openBackupDatabase } from "./dump";
 import { FakeStore } from "./fake-store";
 import { sendBackupPing, type PingKind } from "./notify";
@@ -26,7 +26,11 @@ function pingAddress(env: Record<string, string | undefined>): URL | null {
 async function stopped(log: WorkerLogger, outcome: BackupOutcome, setting: string | undefined, ping: URL | null): Promise<BackupResult> {
   log({ event: "backup_run", outcome, setting, ...NOTHING, ms: 0 });
   if (outcome !== "not_configured" && ping) await sendBackupPing(ping, "fail", outcome);
-  return setting ? { outcome, setting, ...NOTHING } : { outcome, ...NOTHING };
+  if (!setting) return { outcome, ...NOTHING };
+  // The age key's setting is the one a deployer is likely to fill with the
+  // wrong line, so the reply says what belongs there (USE-335). Only the
+  // reply: the log line keeps to codes (threat 24).
+  return setting === "age_recipient" ? { outcome, setting, expects: AGE_RECIPIENT_EXPECTS, ...NOTHING } : { outcome, setting, ...NOTHING };
 }
 
 /**
