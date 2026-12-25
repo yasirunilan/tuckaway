@@ -10,6 +10,7 @@ import {
   DESCRIBE_RUN_MAX_USD,
   NOT_APPROVED,
   callBound,
+  callUsd,
   failedCallUsd,
   readDescribeLiveSettings,
   usdOf,
@@ -228,5 +229,74 @@ describe("a request billed over its bound", () => {
     expect(outcome.replies).toHaveLength(1);
     expect(outcome.stopped).toEqual({ reason: "over_bound", item: first.item, pass: 1 });
     expect(outcome.spentUsd).toBe(usdOf(over(inputs.get(first.item)!), PRICES));
+  });
+});
+
+// QA's finding 2 on USE-65 (qa113, comment 97b46b2b; USE-283): the adapter
+// counts usage a provider left out as 0, so a stand-in that reported none ran
+// all 29 calls at $0 and never stopped.
+describe("a reply without usage", () => {
+  /** A stand-in that answers every call and reports no usage: as zeros, the way the adapter counts what a provider left out, or not at all. */
+  const silent = (report: boolean): Pick<AiAdapter, "describe"> => ({
+    async describe(_input, options) {
+      if (report) options?.onUsage?.({ inputTokens: 0, outputTokens: 0, embeddingTokens: 0 });
+      return { status: "ok", description, model: "stand-in", inputTokens: 0, outputTokens: 0 };
+    },
+  });
+
+  it.each([
+    ["as zeros", true],
+    ["by no request at all", false],
+  ])("reported %s counts at its worst case, so a $0.02 run stops before what it may have spent passes $0.02, and the report names it", async (_how, report) => {
+    const inputs = await prepareInputs(SET);
+    const worst = (id: string) => usdOf(callBound(inputs.get(id)!), PRICES);
+    const lines: string[] = [];
+    const outcome = await runDescribeCheck({ items: SET, targets: [standIn(silent(report))], capUsd: 0.02, print: (line) => lines.push(line) });
+
+    expect(outcome.stopped?.reason).toBe("cap");
+    expect(outcome.replies.length).toBeGreaterThan(1);
+    for (const reply of outcome.replies) expect(reply).toMatchObject({ status: "ok", usageMissing: true, usd: worst(reply.item) });
+    // What the calls sent may have cost: each one's worst case.
+    const mayHaveSpent = outcome.replies.reduce((total, reply) => total + worst(reply.item), 0);
+    expect(mayHaveSpent).toBeLessThanOrEqual(0.02);
+    expect(outcome.spentUsd).toBeCloseTo(mayHaveSpent, 12);
+    expect(outcome.spentUsd + worst(outcome.stopped!.item)).toBeGreaterThan(0.02);
+
+    const printed = lines.map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(printed.filter((line) => line.event === "reply").map((line) => line.usageMissing)).toEqual(outcome.replies.map(() => true));
+    expect(printed.at(-1)).toMatchObject({
+      event: "totals",
+      withoutUsage: outcome.replies.map((reply) => `${reply.item} pass ${reply.pass}`),
+      runUsd: outcome.spentUsd,
+      stopped: outcome.stopped,
+    });
+  });
+
+  it("names only the replies without usage, and counts the others as reported", async () => {
+    let calls = 0;
+    // Every third call reports no output tokens.
+    const someSilent = billing(() => (calls++ % 3 === 2 ? { ...USE40_DEAREST, outputTokens: 0 } : USE40_DEAREST));
+    const inputs = await prepareInputs(SET);
+    const outcome = await runDescribeCheck({ items: SET, targets: [standIn(someSilent)], capUsd: 0.02, print: quiet });
+    const missing = outcome.replies.filter((reply) => reply.usageMissing);
+    expect(missing.length).toBeGreaterThan(0);
+    expect(outcome.replies.findIndex((reply) => reply.usageMissing)).toBe(2);
+    for (const reply of outcome.replies) expect(reply.usd).toBe(reply.usageMissing ? usdOf(callBound(inputs.get(reply.item)!), PRICES) : usdOf(USE40_DEAREST, PRICES));
+    expect(outcome.spentUsd).toBeLessThanOrEqual(0.02);
+  });
+
+  it.each([
+    ["usage as reported", [USE40_DEAREST], true, 0, false, usdOf(USE40_DEAREST, PRICES)],
+    ["no input tokens", [{ ...USE40_DEAREST, inputTokens: 0 }], true, 0, true, 0.004],
+    ["no output tokens", [{ ...USE40_DEAREST, outputTokens: 0 }], true, 0, true, 0.004],
+    ["one of two requests without usage", [USE40_DEAREST, { inputTokens: 0, outputTokens: 0 }], true, 0, true, 0.004],
+    ["an answer with no request reported", [], true, 0, true, 0.004],
+    ["a refused call, which sent no billed request", [], false, 0, false, 0],
+    ["a failed call already at its worst case", [{ inputTokens: 0, outputTokens: 0 }], false, 0.004, true, 0.004],
+    ["a failed call after a reported request", [USE40_DEAREST], false, 0.004, false, usdOf(USE40_DEAREST, PRICES) + 0.004],
+  ] as [string, Tokens[], boolean, number, boolean, number][])("for %s counts what it should", (_what, requests, answered, failedUsd, usageMissing, usd) => {
+    const counted = callUsd({ requests, answered, worstUsd: 0.004, failedUsd, prices: PRICES });
+    expect(counted.usageMissing).toBe(usageMissing);
+    expect(counted.usd).toBeCloseTo(usd, 15);
   });
 });

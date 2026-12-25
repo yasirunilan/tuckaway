@@ -1,8 +1,11 @@
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import path from "node:path";
 
 import { createClient } from "@supabase/supabase-js";
 import type { TestProject } from "vitest/node";
 
+import { checkStack, refusal } from "../../scripts/stack-guard.mjs";
 import { waitForOwnSignInEmail } from "./own-sign-in-email";
 import { startRun } from "./stack-lock";
 
@@ -24,11 +27,27 @@ export const KEPT_OBJECT = "tuckaway-tests-keep.png";
 // bucket took images, so a stack that has one keeps using it.
 const KEPT_BYTES = Buffer.concat([Buffer.from([1]), Buffer.alloc(28)]);
 
-/** Read the local stack's connection details from the Supabase CLI. */
+/**
+ * Read the local stack's connection details from the Supabase CLI. The first
+ * global setup of `pnpm test:db`, `pnpm test:built` and `pnpm test:live`.
+ */
 export default async function setup(project: TestProject) {
+  // Before the status call, which a stray setting could point at another
+  // stack whose users and rows these tests would then change (USE-298). The
+  // folder checked is the one the CLI runs in, and the repository's own CLI
+  // is run by its path, as `pnpm db:reset` does, so that a run started
+  // without pnpm, such as from an editor, doesn't use another version.
+  const root = project.config.root;
+  const checked = checkStack(root, process.env);
+  const refused = refusal(checked.problems, null, "No test was run.");
+  if (refused !== null) throw new Error(refused);
+  const cli = path.join(root, "node_modules", ".bin", "supabase");
+  if (!existsSync(cli)) throw new Error("The repository's Supabase CLI isn't installed in this checkout. Run `pnpm install` first.");
+  // The app's type for an environment requires NODE_ENV, which the CLI runs without on purpose.
+  const cliEnv = checked.env as NodeJS.ProcessEnv;
   let output: string;
   try {
-    output = execFileSync("supabase", ["status", "-o", "env"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    output = execFileSync(cli, ["status", "-o", "env"], { cwd: root, env: cliEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   } catch {
     throw new Error("The local Supabase stack is not running. Run `pnpm db:start` first.");
   }

@@ -1243,6 +1243,7 @@ const REMOVAL_TAKES_FIRST = "20261223080000_removal_takes_account_first.sql";
 const IDENTITIES_FIRST = "20261223100000_delete_account_identities_first.sql";
 const SWEEP_IDENTITIES = "20261223110000_sign_up_sweep_identities.sql";
 const FLOW_STATE_GUARD = "20261223120000_flow_state_account_exists.sql";
+const PLAIN_ADDRESS = "20261223130000_plain_address.sql";
 
 describe("the README's upgrade note for USE-236", () => {
   const heading = "### USE-236: removing an authenticator app at the moment its account is deleted no longer deadlocks";
@@ -1325,10 +1326,11 @@ describe("the README's upgrade note for USE-242", () => {
     expect(notes.slice(at, at + 2)).toEqual([heading, "### USE-245: removing a sign-up nobody claimed no longer deadlocks with a Google sign-in coming back for it"]);
   });
 
-  it("names its own migration, and USE-245's, the one before, which this checkout holds just before it", () => {
+  it("names its own migration, USE-245's, the one before, and USE-301's, the next, which this checkout holds in that order", () => {
     const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])];
-    expect(named).toEqual([migration, SWEEP_IDENTITIES]);
+    expect(named).toEqual([migration, SWEEP_IDENTITIES, PLAIN_ADDRESS]);
     expect(nextToEachOther(SWEEP_IDENTITIES, migration)).toEqual([SWEEP_IDENTITIES, migration]);
+    expect(nextToEachOther(migration, PLAIN_ADDRESS)).toEqual([migration, PLAIN_ADDRESS]);
   });
 
   it("checks the grant the trigger needs before the push, and stops if it is missing", () => {
@@ -1341,9 +1343,9 @@ describe("the README's upgrade note for USE-242", () => {
     expect(text).toContain("gives `true`. If it gives `false`, don't push: the push would stop at this migration. Tell the team. If the USE-245 note below isn't done yet, run its step 2 check now too.");
   });
 
-  it("says the migration before may be listed with its own, that both can go in one push, and to answer no to any other", () => {
+  it("says the migration before may be listed with its own, that both can go in one push, to answer no to any other, and to push USE-301's from its note", () => {
     expect(text).toContain(
-      `lists the migrations to apply: \`${migration}\`, with the USE-245 note's \`${SWEEP_IDENTITIES}\` before it if that note below isn't done yet. Both can go in this one push. Then answer yes, and if that one was in the list, do step 4 of that note too.`,
+      `lists the migrations to apply: \`${migration}\`, with the USE-245 note's \`${SWEEP_IDENTITIES}\` before it if that note below isn't done yet. Both can go in this one push. Then answer yes, and if that one was in the list, do step 4 of that note too. If the USE-301 note above isn't done yet, its \`${PLAIN_ADDRESS}\` is listed after this one: answer no, and do that note from its step 2 instead. Its push takes this one too.`,
     );
     expect(text).toContain("If it lists any other migration, answer no.");
   });
@@ -1407,6 +1409,78 @@ describe("the README's upgrade note for USE-242", () => {
     expect(first[0]).toContain(
       "show `flow_state_account_missing` at that time, the USE-242 trigger stopped it: take the trigger away with the statements in step 5 of the USE-242 upgrade note, as that step says, and tell the team.",
     );
+  });
+});
+
+// USE-301's migration adds the one check of an address and has the owner's
+// three functions that take one call it. Nothing the app calls changes, so it
+// is merged first and pushed from main, as USE-242's is. It sorts just after
+// USE-242's, whose grant check comes before any push that takes it, so this
+// note sends the owner to that check first. Its own check reads each
+// function's USE-301 marker, so it gives four true only once all four are in.
+describe("the README's upgrade note for USE-301", () => {
+  const heading = "### USE-301: deleting, stopping or restarting an account refuses an address that isn't plain";
+  const migration = PLAIN_ADDRESS;
+  const note = section(heading);
+  const text = note.join("\n");
+
+  it("is the newest note with a migration, just above USE-242's but for notes with none", () => {
+    const notes = section("## Upgrade notes").filter((line) => line.startsWith("### "));
+    const at = notes.indexOf(heading);
+    expect(at).toBe(0);
+    const next = notes.indexOf("### USE-242: a Google sign-in that comes back as its account is deleted leaves nothing of the account behind");
+    expect(next).toBeGreaterThan(at);
+    for (const between of notes.slice(at + 1, next)) expect(section(between).join("\n"), between).not.toMatch(/\b\d{14}_[a-z0-9_]+\.sql\b/);
+  });
+
+  it("names its own migration, and USE-242's, the one before, which this checkout holds just before it", () => {
+    const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])];
+    expect(named).toEqual([migration, FLOW_STATE_GUARD]);
+    expect(nextToEachOther(FLOW_STATE_GUARD, migration)).toEqual([FLOW_STATE_GUARD, migration]);
+  });
+
+  it("runs USE-242's grant check before the push when that note isn't done, and says the migration before may be listed with its own", () => {
+    expect(text).toContain("2. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. If the USE-242 note below isn't done yet, run its step 2 check first.");
+    expect(text).toContain(
+      `lists the migrations to apply: \`${migration}\`, with the USE-242 note's \`${FLOW_STATE_GUARD}\` before it if that note below isn't done yet. Both can go in this one push. Then answer yes, and if that one was in the list, do steps 4 and 5 of that note too.`,
+    );
+    expect(text).toContain("If it lists any other migration, answer no.");
+  });
+
+  it("merges first, then pushes once from an up-to-date main, never from a branch", () => {
+    expect(text).toContain("**Merge first, then push from `main`.**");
+    const lines = shellBlocks(note).flat();
+    expect(lines).toEqual(["git fetch origin && git switch main && git pull --ff-only && pnpm install", "pnpm exec supabase db push --remote"]);
+    expect(text).not.toMatch(/origin\/use-\d+/);
+  });
+
+  it("tells the owner to run nothing the CLI suggests when the checkout lacks a migration the hosted project has", () => {
+    expect(text).toContain("Remote migration versions not found in local migrations directory");
+    expect(text).toContain("run none of the commands it suggests");
+    expect(text).toContain("supabase migration repair");
+    expect(text).toContain("never add `--include-all`");
+  });
+
+  it("checks that each of the three functions has the check and that the check exists, from the markers the migration puts in their bodies", () => {
+    const sql = readFileSync(path.join(root, "supabase", "migrations", migration), "utf8");
+    const [check] = sqlBlocks(note);
+    expect(check).toEqual([
+      "select d.prosrc like '%USE-301%' as delete_checks, s.prosrc like '%USE-301%' as stop_checks, r.prosrc like '%USE-301%' as restart_checks, to_regprocedure('private.plain_address(text)') is not null as check_exists from pg_proc d, pg_proc s, pg_proc r where d.oid = 'private.delete_account(text)'::regprocedure and s.oid = 'private.stop_account(text)'::regprocedure and r.oid = 'private.restart_account(text)'::regprocedure;",
+    ]);
+    expect(text).toContain("gives `true` four times. Tell the team it is applied.");
+    for (const name of ["private.delete_account", "private.stop_account", "private.restart_account"]) {
+      const start = sql.search(new RegExp(`^create or replace function ${name.replace(".", "\\.")}\\(`, "m"));
+      expect(start, name).toBeGreaterThan(-1);
+      const body = sql.slice(sql.indexOf("as $$", start), sql.indexOf("\n$$;", start));
+      expect(body, name).toContain("-- USE-301: an address that isn't plain is refused before any lookup.");
+    }
+    expect(sql).toMatch(/^create function private\.plain_address\(p_email text\)$/m);
+  });
+
+  it("says that the first lookups of step 2 and of the lost-app step 1 are the ones to use once it is applied, and that the older app calls nothing it changed", () => {
+    expect(text).toContain('Until the push, the three functions work as before, and the project has no `private.plain_address`, so use the second lookup in step 2 of "Requests about an account" and in step 1 of "If you lose your authenticator app".');
+    expect(text).toContain('From now on, use only the first lookup there, and the first one in step 1 of "If you lose your authenticator app".');
+    expect(text).toContain("- **Rolling the app back** in Vercel after the push: keep the migration. The older app calls nothing it changed.");
   });
 });
 
@@ -1554,13 +1628,17 @@ describe("the README's upgrade note for USE-243", () => {
 });
 
 // USE-221 has no migration: its note asks for a setting after the merge, and
-// it went on top when it merged.
+// it went on top when it merged. USE-301's went above it.
 describe("the README's upgrade note for USE-221", () => {
   const heading = '### USE-221: "Lost your authenticator app?" says whom to email, once you set the contact address';
 
-  it("is the newest note, above USE-242's", () => {
+  it("sits between USE-301's note and USE-242's", () => {
     const notes = section("## Upgrade notes").filter((line) => line.startsWith("### "));
-    expect(notes.slice(0, 2)).toEqual([heading, "### USE-242: a Google sign-in that comes back as its account is deleted leaves nothing of the account behind"]);
+    expect(notes.slice(0, 3)).toEqual([
+      "### USE-301: deleting, stopping or restarting an account refuses an address that isn't plain",
+      heading,
+      "### USE-242: a Google sign-in that comes back as its account is deleted leaves nothing of the account behind",
+    ]);
   });
 
   it("names no migration", () => {
