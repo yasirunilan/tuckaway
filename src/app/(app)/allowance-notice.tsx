@@ -34,7 +34,7 @@ type NoticeProps = {
 export function AllowanceNotice({ dataBudget, now, inBrowser, className = "" }: NoticeProps) {
   const text = homeNotice(dataBudget.budgetBytes, inBrowser ? allowanceTime(dataBudget.resetsAt, now) : null);
   return (
-    <div className={`flex items-start gap-2 ${className}`}>
+    <div data-fade-in className={`flex items-start gap-2 ${className}`}>
       <PauseCircleIcon size={20} className="text-pending" />
       <div className="min-w-0">
         <p className="text-label font-medium text-pending">{text.line1}</p>

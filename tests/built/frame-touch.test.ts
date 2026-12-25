@@ -17,6 +17,9 @@ import { startBuiltApp, type BuiltApp } from "./start-app";
 // - with the frame kept and the answer held, a tap draws the row's heading
 //   within 50 ms, and the answer keeps the same words in place, with the
 //   router's announcement made once;
+// - with the frame kept, moment 9's band (USE-312) crosses the first frame's
+//   three bars and never its heading, and at the answer everything but the
+//   heading fades in over 100ms, while the heading stays fully drawn;
 // - with the answer sent 100 ms after the first frame, the whole page shows
 //   as soon as the answer is in, with the heading in every frame between:
 //   React would hold an item that replaced the boundary's fallback until
@@ -41,6 +44,8 @@ const WORD = "Quillframe";
 const FOUND = 3;
 const BASE = Date.parse("2026-12-05T12:00:00Z");
 const PAGE_TITLE = "Saved item · Tuckaway";
+// `--ease-arrive` in src/app/globals.css, as Chrome gives it.
+const ARRIVE = "cubic-bezier(0.2, 0, 0, 1)";
 
 let app: BuiltApp;
 let chrome: Chrome;
@@ -345,6 +350,69 @@ it("draws the tapped row's heading within 50 ms with the frame kept, and the ans
   expect(after.announced).toEqual([PAGE_TITLE]);
   expect(after.focused).toBe(true);
   expect(after.csp).toEqual([]);
+});
+
+// Look A's moment 9 (USE-312; docs/DESIGN.md, A5 and A6) on the first frame.
+it("with the frame kept, the band crosses the first frame's three bars and never its heading, and at the answer all but the heading fades in over 100ms", async () => {
+  const tab = await phoneHome(owner);
+  const href = await rowTitled(tab, TITLE(11));
+  await touch(tab, href, "scroll");
+  await askedFor(tab);
+  await tab.run(`(window.__holdAnswer = true, ${WATCH_PAGE})`);
+  await touch(tab, href, "tap");
+  const read = `Note: ${TITLE(11)}`;
+  await tab.waitFor(`window.__frame.headings.some((h) => h.text === ${JSON.stringify(read)})`, "the first frame's heading");
+  const band = (await tab.run(`(() => {
+    const h1 = document.querySelector("main section > h1");
+    const around = [];
+    for (let element = h1; element; element = element.parentElement) around.push(element);
+    const bands = document.getAnimations().filter((a) => a.animationName === "loading-band");
+    return {
+      heading: h1.textContent,
+      bars: document.querySelectorAll("main .loading-bar").length,
+      bands: bands.map((a) => ({ busy: a.effect.target.matches('[aria-busy="true"] .loading-bar'), on: a.effect.pseudoElement, delay: a.effect.getTiming().delay, ms: a.effect.getTiming().duration, forever: a.effect.getTiming().iterations === Infinity })),
+      onHeading: around.some((element) => element.classList.contains("loading-bar") || document.getAnimations().some((a) => a.effect?.target === element)),
+    };
+  })()`)) as { heading: string; bars: number; bands: { busy: boolean; on: string; delay: number; ms: number; forever: boolean }[]; onHeading: boolean };
+  // The metadata bar and the two below it, each with its own band, which waits 300ms; nothing on the heading or around it.
+  expect(band).toEqual({ heading: read, bars: 3, bands: Array.from({ length: 3 }, () => ({ busy: true, on: "::after", delay: 300, ms: 1600, forever: true })), onHeading: false });
+
+  // The page's animations at a hundredth of their speed, so that the fade is read while under way.
+  await tab.send("Animation.enable");
+  await tab.send("Animation.setPlaybackRate", { playbackRate: 0.01 });
+  await tab.run(`(window.__holdAnswer = false, window.__frame.held.splice(0).forEach((go) => go()), true)`);
+  await tab.waitFor(WHOLE_PAGE, "the item page");
+  const arrived = (await tab.run(`(() => {
+    const article = document.querySelector("main article");
+    const header = article.querySelector(":scope > header");
+    const h1 = header.querySelector(":scope > h1");
+    // What the page drew under the heading: the header's other lines, and the
+    // rest of the article. A closed sheet isn't drawn, so it has nothing to fade.
+    const parts = [...[...header.children].filter((part) => part !== h1), ...[...article.children].filter((part) => part !== header)].filter((part) => part.checkVisibility());
+    const fades = document.getAnimations().filter((a) => a.animationName === "fade-in");
+    for (const a of fades) {
+      a.pause();
+      a.currentTime = 0;
+    }
+    const around = [];
+    for (let element = h1; element; element = element.parentElement) around.push(element);
+    return {
+      parts: parts.map((part) => ({ fades: fades.filter((a) => a.effect.target === part).map((a) => ({ ms: a.effect.getTiming().duration, delay: a.effect.getTiming().delay, easing: a.effect.getKeyframes()[0].easing })), opacity: getComputedStyle(part).opacity })),
+      others: fades.filter((a) => !parts.includes(a.effect.target)).length,
+      heading: { text: h1.textContent, opacity: around.map((element) => getComputedStyle(element).opacity) },
+    };
+  })()`)) as { parts: { fades: { ms: number; delay: number; easing: string }[]; opacity: string }[]; others: number; heading: { text: string; opacity: string[] } };
+  // The metadata line, the edit button, the status region, the note and Delete at least.
+  expect(arrived.parts.length).toBeGreaterThanOrEqual(4);
+  for (const part of arrived.parts) expect(part).toEqual({ fades: [{ ms: 100, delay: 0, easing: ARRIVE }], opacity: "0" });
+  expect(arrived.others).toBe(0);
+  // Held at the fade's start, the heading and everything around it are fully drawn.
+  expect(arrived.heading.text).toBe(read);
+  expect(arrived.heading.opacity.filter((opacity) => opacity !== "1")).toEqual([]);
+
+  // Once played, the fade's class goes, so a page shown again doesn't fade again.
+  await tab.run(`(document.getAnimations().filter((a) => a.animationName === "fade-in").forEach((a) => a.finish()), true)`);
+  await tab.waitFor(`document.querySelector("main .item-arrive") === null && document.querySelector("main article") !== null`, "the fade's class to go");
 });
 
 it("shows the whole page as soon as its answer is in, when that answer is sent 100 ms after the first frame, with the heading in every frame between", async () => {

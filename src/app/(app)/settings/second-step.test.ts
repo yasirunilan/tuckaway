@@ -277,7 +277,7 @@ describe("2b, add Tuckaway to your authenticator app", () => {
   it("could not make the key (review_account): the reason only, as an alert, with no Try again", () => {
     const html = sheet(render(run(off, { type: "open_on", old: false }, { type: "key_start", request: 1 }, { type: "key_failed", request: 1, problem: "review_account" })));
     expect(REVIEW_AUTHENTICATOR_TEXT).toBe("Couldn't get a setup key: the authenticator app can't be turned on for this shared review account. Nothing changed.");
-    expect(html).toMatch(new RegExp(`<div role="alert" class="mt-4"><p class="flex items-start gap-2 text-label text-foreground"><svg[^>]*aria-hidden="true"[\\s\\S]*?</svg><span class="min-w-0 wrap-break-word">${REVIEW_AUTHENTICATOR_TEXT.replace(/'/g, "&#x27;")}</span></p></div>`));
+    expect(html).toMatch(new RegExp(`<div role="alert" class="mt-4"><p data-fade-in="true" class="flex items-start gap-2 text-label text-foreground"><svg[^>]*aria-hidden="true"[\\s\\S]*?</svg><span class="min-w-0 wrap-break-word">${REVIEW_AUTHENTICATOR_TEXT.replace(/'/g, "&#x27;")}</span></p></div>`));
     expect(html).not.toContain("text-danger");
     expect(text(html)).not.toContain("Try again");
     expect(text(html)).not.toContain("Getting your setup key…");

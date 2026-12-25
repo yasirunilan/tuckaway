@@ -62,7 +62,7 @@ export function PausedNotice({ budget, paused, now, inBrowser, where, className 
   const text = noticeText(budget, paused, where, now, inBrowser);
   const off = text.icon === "off";
   return (
-    <div className={`flex items-start gap-2 ${className}`}>
+    <div data-fade-in className={`flex items-start gap-2 ${className}`}>
       {off ? <EyeOffIcon size={20} className="text-muted" /> : <PauseCircleIcon size={20} className="text-pending" />}
       <div className="min-w-0">
         <p className={`text-label font-medium ${off ? "text-foreground" : "text-pending"}`}>{text.line1}</p>

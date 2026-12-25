@@ -638,7 +638,7 @@ function KeyView({ sheet, phone, act, onTryAgain, onGiveUp }: KeyProps) {
           : "Scan this code with the authenticator app on your phone. Any app that makes 6-digit sign-in codes will do."}
       </p>
       {setup?.replacedUnfinished ? (
-        <p className="mt-4 flex items-start gap-2 text-body-sm">
+        <p data-fade-in className="mt-4 flex items-start gap-2 text-body-sm">
           <InfoIcon className="mt-1" />
           <span>If your app already has a Tuckaway entry from a setup you didn&apos;t finish, delete it. This is a new key, so that entry&apos;s codes won&apos;t work.</span>
         </p>

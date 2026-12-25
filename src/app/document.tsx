@@ -3,6 +3,7 @@ import { Geist, Geist_Mono, Newsreader } from "next/font/google";
 import type { ReactNode } from "react";
 import "./globals.css";
 
+import { MessageFade } from "./message-fade";
 import { ShareWorker } from "./share-worker";
 
 // The page shell shared by the app's two root layouts: the signed-in area in
@@ -56,6 +57,7 @@ export function Document({ children }: { children: ReactNode }) {
     >
       <body className="min-h-full flex flex-col">
         <ShareWorker />
+        <MessageFade />
         {children}
       </body>
     </html>

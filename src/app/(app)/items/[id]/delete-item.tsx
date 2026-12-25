@@ -49,7 +49,7 @@ const BUSY = "aria-disabled:bg-disabled aria-disabled:text-muted";
 
 function ErrorLine({ children }: { children: ReactNode }) {
   return (
-    <p className="flex items-start gap-2 text-label text-danger">
+    <p data-fade-in className="flex items-start gap-2 text-label text-danger">
       <ErrorIcon className="mt-0.5" />
       <span>{children}</span>
     </p>

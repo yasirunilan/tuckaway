@@ -87,6 +87,8 @@ const ATTRIBUTES = new Set([
   ...["class", "role", "type", "disabled", "dir", "id", "dateTime", "aria-hidden", "aria-expanded", "aria-labelledby", "aria-label", "focusable", "tabindex"],
   // The delete confirmation's description: ids from useId, never saved data (USE-45).
   "aria-describedby",
+  // Marks a message that fades in as it is put in (look A's moment 14). Always "true".
+  "data-fade-in",
   ...["href", "target", "rel", "referrerPolicy", "src", "alt", "loading", "decoding"],
   ...["width", "height", "viewBox", "fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "d", "x", "y", "rx", "cx", "cy", "r"],
 ]);

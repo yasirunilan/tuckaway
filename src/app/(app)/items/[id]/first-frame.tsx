@@ -69,7 +69,11 @@ function FirstFrame() {
   return <FrameDrawing given={given} />;
 }
 
-/** The heading the row handed over, over the loading shape: the same drawing whether `ItemArrival` or the boundary's fallback draws it. */
+/**
+ * The heading the row handed over, over the loading shape: the same drawing
+ * whether `ItemArrival` or the boundary's fallback draws it. Moment 9's band
+ * (USE-312) crosses the three bars, never the heading.
+ */
 function FrameDrawing({ given }: { given: HandOff }) {
   return (
     <section className="px-4 pt-6 md:px-0">
@@ -84,10 +88,10 @@ function FrameDrawing({ given }: { given: HandOff }) {
             will be, and the next bar starts 32px below it. */}
         <div aria-hidden="true" className="flex flex-col text-meta">
           <span className="mt-2 flex h-[1lh] items-center">
-            <span className="h-[10px] w-2/5 bg-sunken" />
+            <span className="loading-bar h-[10px] w-2/5 bg-sunken" />
           </span>
-          <span className="mt-[calc(32px_-_(1lh_-_10px)/2)] h-[14px] w-full bg-sunken" />
-          <span className="mt-[10px] h-[14px] w-3/5 bg-sunken" />
+          <span className="loading-bar mt-[calc(32px_-_(1lh_-_10px)/2)] h-[14px] w-full bg-sunken" />
+          <span className="loading-bar mt-[10px] h-[14px] w-3/5 bg-sunken" />
         </div>
       </div>
     </section>

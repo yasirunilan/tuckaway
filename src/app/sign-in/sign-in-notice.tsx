@@ -61,7 +61,7 @@ export function SignInNoticeLine({ notice, signUps = false }: { notice: SignInNo
   const error = icon === "error";
   const Icon = icon === "done" ? CheckCircleIcon : error ? ErrorIcon : InfoIcon;
   return (
-    <div className={error ? "mt-6 flex items-start gap-2 text-danger" : "mt-6 flex items-start gap-2"}>
+    <div data-fade-in className={error ? "mt-6 flex items-start gap-2 text-danger" : "mt-6 flex items-start gap-2"}>
       <Icon className="mt-0.5" />
       <div>
         <p className="text-label font-medium">{first}</p>

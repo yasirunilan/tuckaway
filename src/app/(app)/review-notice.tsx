@@ -15,7 +15,7 @@ export const REVIEW_NOTICE = {
 
 export function ReviewNotice({ className = "" }: { className?: string }) {
   return (
-    <div className={`flex items-start gap-2 ${className}`}>
+    <div data-fade-in className={`flex items-start gap-2 ${className}`}>
       <InfoIcon size={20} className="text-muted" />
       <div className="min-w-0">
         <p className="text-label font-medium text-foreground">{REVIEW_NOTICE.line1}</p>
