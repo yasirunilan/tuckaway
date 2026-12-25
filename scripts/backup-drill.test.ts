@@ -4,6 +4,8 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { ODD_CHARACTERS, oddName, onlyPrintable } from "../tests/odd-names";
+
 import {
   childEnvironment,
   CLI,
@@ -265,6 +267,24 @@ describe("the check: a stack of its own", () => {
     expect(stackCheck(drillConfig({ id })).problems).toEqual([`supabase/config.toml has project_id ${JSON.stringify(id)}, the same stack as "tuckaway", the project_id every checkout has.`]);
   });
 
+  // USE-307: the id as the checkout writes it follows the rule for a file's
+  // name. The CLI drops what it can't use at the start, so each of these is
+  // the shared stack. A newline isn't here: it ends the line, and the CLI
+  // then reads no id.
+  it.each(ODD_CHARACTERS.filter(([, point]) => point !== 0x0a))("refuses a project_id that holds %s, printing it in quotes with the character escaped", (...[, point, hex]) => {
+    const id = `${String.fromCodePoint(point)}tuckaway`;
+    expect(sanitizeProjectId(id)).toBe("tuckaway");
+    const { problems } = stackCheck(drillConfig({ id }));
+    expect(problems).toEqual([`supabase/config.toml has project_id "\\u${hex}tuckaway", the same stack as "tuckaway", the project_id every checkout has.`]);
+    expect(problems.every(onlyPrintable)).toBe(true);
+  });
+
+  it("refuses a project_id with a letter outside ASCII, printing it escaped, as the local stack's check prints a name", () => {
+    expect(stackCheck(drillConfig({ id: `${String.fromCodePoint(0xe9)}tuckaway` })).problems).toEqual([
+      'supabase/config.toml has project_id "\\u00e9tuckaway", the same stack as "tuckaway", the project_id every checkout has.',
+    ]);
+  });
+
   it.each([
     ["an escape", "\\u0074uckaway"],
     ["an env(…)", "env(DRILL_PROJECT_ID)"],
@@ -350,6 +370,35 @@ describe("the .env files in the checkout", () => {
   it("are none in a checkout without them", () => {
     expect(listEnvFiles(checkout({}).root)).toEqual([]);
     expect(envFileProblems([])).toEqual([]);
+  });
+
+  // USE-307: a name that isn't plain prints as the local stack's check
+  // prints it (USE-304), in double quotes, escaped, with no backticks.
+  const printed = (name: string) => `${name} is an \`.env\` file. The CLI takes settings from it, whatever the drill passes. Move it out of this checkout.`;
+
+  it.each(ODD_CHARACTERS)("include a file whose name holds %s, which every subcommand names escaped, in both folders, before anything runs", (...kind) => {
+    const inRoot = oddName(".env.local", kind);
+    const inSupabase = oddName("supabase/.env", kind);
+    const made = checkout({ [inRoot.name]: "", [inSupabase.name]: "" });
+    expect(listEnvFiles(made.root)).toEqual([inRoot.name, inSupabase.name]);
+    for (const step of STEPS) {
+      const run = drill([step], { envFiles: listEnvFiles(made.root) });
+
+      expect(run.code).toBe(1);
+      expect(run.errors).toBe([NOT_OWN, `  ${printed(inRoot.printed)}`, `  ${printed(inSupabase.printed)}`, stopsFor(step)].join("\n"));
+      expect(onlyPrintable(run.errors)).toBe(true);
+      expect(run.calls).toEqual([]);
+    }
+  });
+
+  it("quote a name with a space, a quote, a backslash or a letter outside ASCII, and keep a plain name's backticks", () => {
+    expect(envFileProblems([".env copy", '.env"x', ".env\\x", `.env.caf${String.fromCodePoint(0xe9)}`, ".env.qa-1:2$x"])).toEqual([
+      printed('".env copy"'),
+      printed('".env\\"x"'),
+      printed('".env\\\\x"'),
+      printed('".env.caf\\u00e9"'),
+      refused(".env.qa-1:2$x"),
+    ]);
   });
 
   // The file isn't read: Bun loads every variable in it into the CLI, and the
@@ -665,6 +714,33 @@ describe("pnpm backup:drill", () => {
     expect(run.calls).toEqual([]);
   });
 
+  // USE-307: the name is always bunfig.toml in some letter case, but it is
+  // printed by the same rule as any other.
+  it.each(ODD_CHARACTERS)("names a bunfig.toml given with %s in its name escaped", (...kind) => {
+    const { name, printed } = oddName("bunfig.toml", kind);
+    const run = drill(["check"], { bunfigs: [name] });
+
+    expect(run.code).toBe(1);
+    expect(run.errors).toBe(
+      [
+        NOT_OWN,
+        `  ${printed} is in this checkout's folder: the Bun the CLI is built with reads it, and its preload could set SUPABASE_* variables inside the CLI. Move it out of this checkout.`,
+        stopsFor("check"),
+      ].join("\n"),
+    );
+    expect(onlyPrintable(run.errors)).toBe(true);
+  });
+
+  it("refuses a project_id holding ESC on the shared stack, escaped, and runs nothing", () => {
+    const run = drill(["check"], { config: drillConfig({ id: `${String.fromCodePoint(0x1b)}tuckaway` }) });
+
+    expect(run.code).toBe(1);
+    expect(run.errors).toBe(
+      [NOT_OWN, '  supabase/config.toml has project_id "\\u001btuckaway", the same stack as "tuckaway", the project_id every checkout has.', stopsFor("check")].join("\n"),
+    );
+    expect(run.calls).toEqual([]);
+  });
+
   it.each(STEPS)("%s refuses a checkout with no supabase/config.toml", (step) => {
     const run = drill([step], { config: null });
     expect(run.code).toBe(1);
@@ -690,6 +766,21 @@ describe("pnpm backup:drill", () => {
       expect(run.errors).toBe(
         "Warning: other local stacks are running: tuckaway, tuckaway-qa1. Health check 42 runs the drill only while no coding agent works on this computer: whatever runs here can reach the drill's stack until `pnpm backup:drill stop`.",
       );
+    });
+
+    // USE-307: the names come from Docker's labels, and are repeated as a
+    // line from Docker is: any control character or bidi mark escaped,
+    // nothing else changed, no quotes. A newline in a label splits Docker's
+    // row, which then names no running stack.
+    it.each(ODD_CHARACTERS.filter(([, point]) => point !== 0x0a))("warns about another running stack whose name holds %s, with the character escaped", (...[, point, hex]) => {
+      const project = `tuckaway-qa${String.fromCodePoint(point)}[2J`;
+      const run = drill(["check"], { stand: machine({ containers: [{ name: "supabase_db_x", project }, { name: "supabase_db_y", project: `r${String.fromCodePoint(0xe9)}seau "y"` }] }) });
+
+      expect(run.code).toBe(0);
+      expect(run.errors).toBe(
+        `Warning: other local stacks are running: r${String.fromCodePoint(0xe9)}seau "y", tuckaway-qa\\u${hex}[2J. Health check 42 runs the drill only while no coding agent works on this computer: whatever runs here can reach the drill's stack until \`pnpm backup:drill stop\`.`,
+      );
+      expect(run.errors).not.toMatch(/[\p{Cc}\p{Bidi_Control}]/u);
     });
   });
 
