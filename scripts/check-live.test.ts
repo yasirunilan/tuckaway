@@ -1,5 +1,7 @@
-import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -345,5 +347,102 @@ describe("pnpm check:live --local", () => {
         }
       }
     });
+  });
+});
+
+// USE-186: the policy check in Chrome is live mode's alone, and a check that
+// couldn't run never passes. Chrome here is a made-up program that notes its
+// arguments and exits, so no browser starts; the real one is driven in
+// tests/built/check-live-policy.test.ts. The sign-in page is served on this
+// computer.
+describe("pnpm check:live and Chrome", () => {
+  const POLICY = "default-src 'self'; script-src 'self'; img-src 'self' https://pictures.example; connect-src 'self' https://www.google.com";
+  let server: Server;
+  let base: string;
+  let temp: string;
+  let noted: string;
+  let fakeChrome: string;
+  let policy: string | null;
+
+  beforeEach(async () => {
+    policy = POLICY;
+    server = createServer((request, response) => {
+      if (request.url === "/sign-in") {
+        response.writeHead(200, { "content-type": "text/html", ...(policy ? { "content-security-policy": policy } : {}) });
+        response.end('<!doctype html><script src="/_next/static/chunks/a.js"></script>');
+        return;
+      }
+      response.writeHead(request.url === "/_next/static/chunks/a.js" ? 200 : 404, { "content-type": "text/javascript" });
+      response.end("self.made_up = 1;\n");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    temp = mkdtempSync(path.join(tmpdir(), "tuckaway-check-live-temp-"));
+    noted = path.join(folder, "chrome-arguments");
+    fakeChrome = path.join(folder, "chrome");
+    writeFileSync(fakeChrome, `#!/bin/sh\nprintf '%s\\n' "$@" > '${noted}'\nexit 1\n`);
+    chmodSync(fakeChrome, 0o755);
+  });
+
+  afterEach(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    rmSync(temp, { recursive: true, force: true });
+  });
+
+  /** check:live as the deployer runs it, with Chrome's program set and a temporary folder of its own. */
+  function run(args: string[], chromePath = fakeChrome): Promise<{ status: number | null; out: string; printed: string }> {
+    return new Promise((resolve) => {
+      const child = spawn(process.execPath, [SCRIPT, ...args], { cwd: folder, env: { PATH: process.env.PATH ?? "", NODE_ENV: "test", TMPDIR: temp, CHROME_PATH: chromePath }, stdio: ["ignore", "pipe", "pipe"] });
+      let out = "";
+      let err = "";
+      child.stdout.on("data", (chunk) => (out += chunk));
+      child.stderr.on("data", (chunk) => (err += chunk));
+      child.on("close", (status) => resolve({ status, out, printed: `${out}\n${err}` }));
+    });
+  }
+
+  const profilesLeft = () => readdirSync(temp).filter((name) => name.startsWith("tuckaway-chrome-"));
+
+  it("--local starts no Chrome and loads nothing of it, and passes as before", async () => {
+    const result = await run(["--local"]);
+    expect(result.out).toContain("Nothing secret was found.");
+    expect(result.out).not.toMatch(/Chrome/);
+    // Node warns on loading tests/built/chrome.ts from a script without the package.json flag.
+    expect(result.printed).not.toContain("MODULE_TYPELESS_PACKAGE_JSON");
+    expect(result.status).toBe(0);
+    expect(existsSync(noted)).toBe(false);
+  });
+
+  it("says the policy check wasn't run, and fails, when Chrome won't start; it tries once, letting only the page's host and its policy's hosts resolve", async () => {
+    const result = await run([base]);
+    expect(result.out).toContain("The sign-in page in Chrome, under its content security policy:");
+    expect(result.out).toMatch(/ {2}NOT RUN: Chrome did not start from .*chrome: /);
+    expect(result.printed).toContain("The policy check in Chrome was not run, so it is not known whether the sign-in page keeps to its policy.");
+    expect(result.out).not.toContain("no violation");
+    expect(result.out).not.toContain("Nothing secret was found.");
+    expect(result.status).toBe(1);
+    const rules = readFileSync(noted, "utf8")
+      .split("\n")
+      .filter((arg) => arg.startsWith("--host-resolver-rules"));
+    // Google's host in the policy is left out.
+    expect(rules).toEqual(["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost, EXCLUDE pictures.example"]);
+    expect(profilesLeft()).toEqual([]);
+  });
+
+  it("says the policy check wasn't run, and fails, when there is no Chrome at CHROME_PATH", async () => {
+    const result = await run([base], path.join(folder, "no-chrome-here"));
+    expect(result.out).toMatch(/ {2}NOT RUN: CHROME_PATH is set to .*no-chrome-here, which is not a file\./);
+    expect(result.out).not.toContain("no violation");
+    expect(result.status).toBe(1);
+    expect(profilesLeft()).toEqual([]);
+  });
+
+  it("starts no Chrome for a sign-in page with no policy, which fails on that already", async () => {
+    policy = null;
+    const result = await run([base]);
+    expect(result.out).toContain("  NOT RUN (the page has no policy)");
+    expect(result.printed).toContain("The sign-in page has no content security policy.");
+    expect(result.status).toBe(1);
+    expect(existsSync(noted)).toBe(false);
   });
 });

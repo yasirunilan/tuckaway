@@ -147,3 +147,29 @@ export function failedCallUsd(error: unknown, worstCaseUsd: number, timedOut: bo
   if (error instanceof AiCallError && (error.failure.kind === "config" || error.failure.kind === "refused")) return 0;
   return worstCaseUsd;
 }
+
+/**
+ * Whether a request reported no usage. The adapter counts a number the
+ * provider left out as 0 (src/lib/ai/adapter.ts), and no request is free:
+ * each sends the instructions, thousands of tokens. A request billed no
+ * output, such as an empty decline, looks the same, so it is counted the
+ * same way: the count stays an upper bound.
+ */
+const reportsNoUsage = (tokens: Tokens) => !(tokens.inputTokens > 0 && tokens.outputTokens > 0);
+
+/**
+ * What one call adds to the spend: what its requests reported, plus a failed
+ * call's share (`failedCallUsd`). A call with a request that reported no
+ * usage, or one that answered without reporting any request, counts at no
+ * less than its worst case, so that a reply without usage is never counted
+ * as free and the cap still bounds what the run may have spent (USE-283).
+ * A call that failed before any request was reported keeps its own rule.
+ */
+export function callUsd(call: { requests: readonly Tokens[]; answered: boolean; worstUsd: number; failedUsd: number; prices: DescribePrices }): {
+  usd: number;
+  usageMissing: boolean;
+} {
+  const usageMissing = call.requests.some(reportsNoUsage) || (call.answered && call.requests.length === 0);
+  const reported = call.requests.reduce((total, tokens) => total + usdOf(tokens, call.prices), 0) + call.failedUsd;
+  return { usd: usageMissing ? Math.max(reported, call.worstUsd) : reported, usageMissing };
+}

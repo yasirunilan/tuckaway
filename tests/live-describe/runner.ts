@@ -13,7 +13,7 @@ import type { Enriched } from "@/lib/worker/enrichers/types";
 import type { WorkerItem } from "@/lib/worker/queue";
 
 import { failing, flagsFor, linesOf, type Flag } from "./checks";
-import { callBound, failedCallUsd, usdOf, type CallBound, type DescribePrices, type Tokens } from "./guards";
+import { callBound, callUsd, failedCallUsd, usdOf, type CallBound, type DescribePrices, type Tokens } from "./guards";
 import type { LiveItem } from "./set";
 
 // The live check of descriptions (USE-65, decision 221): each made-up item
@@ -75,8 +75,10 @@ export type Reply = ReplyForm & {
   requests: Tokens[];
   inputTokens: number;
   outputTokens: number;
-  /** What the requests cost at the target's prices, plus a failed call's worst case. */
+  /** What the requests cost at the target's prices, plus a failed call's worst case, or the call's worst case when it reported no usage. */
   usd: number;
+  /** A request reported no usage, or the call answered without reporting any (USE-283). */
+  usageMissing: boolean;
   description: Description | null;
   flags: Flag[];
 };
@@ -215,7 +217,7 @@ export async function runDescribeCheck(run: DescribeRun): Promise<Outcome> {
         failedUsd = failedCallUsd(error, worstUsd, timedOut);
       }
       const billed = { inputTokens: sum(requests, "inputTokens"), outputTokens: sum(requests, "outputTokens") };
-      const usd = usdOf(billed, target.prices) + failedUsd;
+      const { usd, usageMissing } = callUsd({ requests, answered: result !== null, worstUsd, failedUsd, prices: target.prices });
       spentUsd += usd;
 
       const description = result?.status === "ok" ? result.description : null;
@@ -228,6 +230,7 @@ export async function runDescribeCheck(run: DescribeRun): Promise<Outcome> {
         requests,
         ...billed,
         usd,
+        usageMissing,
         description,
         ...(result ? replyForm(result, requests.length) : { form: null, finish: null }),
         flags: description ? flagsFor(item, description) : [],
@@ -247,6 +250,7 @@ export async function runDescribeCheck(run: DescribeRun): Promise<Outcome> {
           inputTokens: reply.inputTokens,
           outputTokens: reply.outputTokens,
           usd: reply.usd,
+          usageMissing: reply.usageMissing,
           type: description?.itemType ?? null,
           title: description?.title ?? null,
           summary: description?.summary ?? null,
@@ -281,6 +285,8 @@ export async function runDescribeCheck(run: DescribeRun): Promise<Outcome> {
         inputTokens: sum(own, "inputTokens"),
         outputTokens: sum(own, "outputTokens"),
         usd: sum(own, "usd"),
+        // Each counted at its worst case; QA reads them before trusting the spend.
+        withoutUsage: own.filter((reply) => reply.usageMissing).map((reply) => `${reply.item} pass ${reply.pass}`),
         failing: own.filter((reply) => failing(reply.flags).length > 0).length,
         runUsd: spentUsd,
         capUsd: run.capUsd,

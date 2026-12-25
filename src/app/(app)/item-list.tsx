@@ -25,6 +25,7 @@ import { AllowanceNotice, ImagesPaused } from "./allowance-notice";
 import { PausedNotice, ReadingPaused } from "./budget-notice";
 import { ImportRow } from "./import-row";
 import { DeletedLine, ItemRow, RETURN_FOCUS_FALLBACK, SectionLabel, useClearDeletedOnLeave, useReturnFocus, useSeen } from "./item-row";
+import { KeepFocusClearOfSave } from "./keep-focus-clear";
 import { ListSkeleton } from "./list-skeleton";
 import { PlayTestInvitation } from "./play-test-invitation";
 import { ReviewNotice } from "./review-notice";
@@ -438,6 +439,8 @@ function LoadedList({
             />
           )}
         </SearchArea>
+        {/* Drawn again with all of home, so whatever home draws taller above the focused control never leaves it under the floating Save button (USE-297). */}
+        <KeepFocusClearOfSave loadingMore={list.more === "loading"} />
       </ImagesPaused>
     </ReadingPaused>
   );
