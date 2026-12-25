@@ -70,10 +70,11 @@ export function Switch({ id, label, helper, checked, onChange, disabled, note, n
       {/* The thumb slides and the track's colour fades (USE-311). The input has
           changed already, so a screen reader hears the new state at once. The
           thumb moves by a transform, as layout can't be animated; 20px is the
-          track's 52px less its 4px padding each side and the 24px thumb. */}
+          track's 52px less its 4px padding each side and the 24px thumb. The
+          padding is in px as well, so that sum holds at any text size. */}
       <span
         aria-hidden="true"
-        className={`flex h-[32px] w-[52px] shrink-0 items-center rounded-full px-1 outline-accent transition-colors duration-(--motion-base) ease-arrive peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 motion-reduce:transition-none ${checked ? "bg-accent" : "bg-border-strong"}`}
+        className={`flex h-[32px] w-[52px] shrink-0 items-center rounded-full px-[4px] outline-accent transition-colors duration-(--motion-base) ease-arrive peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 motion-reduce:transition-none ${checked ? "bg-accent" : "bg-border-strong"}`}
       >
         {/* The thumb is white in both themes, so the mark on it has one fixed dark colour. */}
         <span

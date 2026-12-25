@@ -347,8 +347,8 @@ describe.each(SWITCHES)('the "Don\'t analyze" switch %s (USE-311)', (_where, pag
     hold(row, 0);
     return { before, after: input.checked, moving: moving(row), thumb: getComputedStyle(thumb).translate };`;
 
-  async function onPage(reduced: boolean): Promise<ChromeTab> {
-    const tab = await tabOn(page, { reduced, until: page === "/" ? `(() => { ${PARTS} return !!shownSave() && !!sheet(); })()` : `!!document.getElementById(${JSON.stringify(id)})` });
+  async function onPage(reduced: boolean, percent = 100): Promise<ChromeTab> {
+    const tab = await tabOn(page, { reduced, percent, until: page === "/" ? `(() => { ${PARTS} return !!shownSave() && !!sheet(); })()` : `!!document.getElementById(${JSON.stringify(id)})` });
     if (page === "/") await inPage(tab, `${TAP_SAVE} finish(); return true;`);
     return tab;
   }
@@ -361,6 +361,26 @@ describe.each(SWITCHES)('the "Don\'t analyze" switch %s (USE-311)', (_where, pag
     expect(press.thumb).toBe(from);
     expect(press.moving).toEqual(thumbMoves(from, to));
     expect(await inPage<string>(tab, `finish(); return getComputedStyle(document.getElementById(${JSON.stringify(id)}).closest("label").querySelector("span[aria-hidden] > span")).translate;`)).toBe(to);
+  });
+
+  // The track and thumb are sized in px, so the thumb's gap to the track's end is too, at any text size.
+  it.each([
+    ["100%", 100],
+    ["200%", 200],
+  ] as const)("at %s text, sits 4px inside the track's end, off and on", async (_size, percent) => {
+    const tab = await onPage(false, percent);
+    const measure = `finish();
+      const input = document.getElementById(${JSON.stringify(id)});
+      const track = input.closest("label").querySelector("span[aria-hidden]");
+      const t = track.getBoundingClientRect();
+      const b = track.firstElementChild.getBoundingClientRect();
+      return { checked: input.checked, left: b.left - t.left, right: t.right - b.right, track: [t.width, t.height], thumb: [b.width, b.height] };`;
+    const first = await inPage<{ checked: boolean }>(tab, measure);
+    await inPage(tab, `document.getElementById(${JSON.stringify(id)}).click(); await settled(); return true;`);
+    const second = await inPage<{ checked: boolean }>(tab, measure);
+    const [off, on] = first.checked ? [second, first] : [first, second];
+    expect(off).toEqual({ checked: false, left: 4, right: 24, track: [52, 32], thumb: [24, 24] });
+    expect(on).toEqual({ checked: true, left: 24, right: 4, track: [52, 32], thumb: [24, 24] });
   });
 
   it('changes at once with "Remove animations" on', async () => {
