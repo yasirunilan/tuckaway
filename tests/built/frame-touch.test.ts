@@ -86,10 +86,11 @@ beforeAll(async () => {
   // Captured first: rows put in by the admin client count toward the day's saves.
   for (let n = 1; n <= FOUND; n++) expect(await capture(finder, `${WORD} note ${n}`)).toBe(201);
   for (let n = 1; n <= ROW_COUNT; n++) {
-    const item = await sealedItem({ user_id: listOwner.id, kind: "note", user_note: `The note's own words ${n}`, skip_ai: true, created_at: new Date(BASE - n * 1000).toISOString() });
+    const item = await sealedItem({ user_id: listOwner.id, kind: "note", user_note: `The note's own words ${n}`, status: "ready", skip_ai: false, created_at: new Date(BASE - n * 1000).toISOString() });
     const saved = await admin.from("items").insert(item);
     if (saved.error) throw new Error(`note ${n}: ${saved.error.message}`);
-    const titled = await admin.from("item_content").insert(await sealedContent({ user_id: listOwner.id, item_id: item.id, owner_title: TITLE(n) }));
+    // An AI title on an analysed item: only `correct_item` may write the owner's title.
+    const titled = await admin.from("item_content").insert(await sealedContent({ user_id: listOwner.id, item_id: item.id, title: TITLE(n) }));
     if (titled.error) throw new Error(`title ${n}: ${titled.error.message}`);
   }
   await parkQueuedJobs(listOwner, finderOwner);

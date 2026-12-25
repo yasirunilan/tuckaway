@@ -34,10 +34,11 @@ const emails: string[] = [];
 
 async function titledNotes(owner: { id: string }, title: (n: number) => string, note: string) {
   for (let n = 1; n <= ROW_COUNT; n++) {
-    const item = await sealedItem({ user_id: owner.id, kind: "note", user_note: `${note} ${n}`, skip_ai: true, created_at: new Date(Date.parse("2026-12-05T12:00:00Z") - n * 1000).toISOString() });
+    const item = await sealedItem({ user_id: owner.id, kind: "note", user_note: `${note} ${n}`, status: "ready", skip_ai: false, created_at: new Date(Date.parse("2026-12-05T12:00:00Z") - n * 1000).toISOString() });
     const saved = await admin.from("items").insert(item);
     if (saved.error) throw new Error(`note ${n}: ${saved.error.message}`);
-    const titled = await admin.from("item_content").insert(await sealedContent({ user_id: owner.id, item_id: item.id, owner_title: title(n) }));
+    // An AI title on an analysed item: only `correct_item` may write the owner's title.
+    const titled = await admin.from("item_content").insert(await sealedContent({ user_id: owner.id, item_id: item.id, title: title(n) }));
     if (titled.error) throw new Error(`title ${n}: ${titled.error.message}`);
     ids.push(item.id);
   }
@@ -206,9 +207,11 @@ it("takes the row's heading away with the answer when another account signed in 
   const href = await rowTitled(tab, A_TITLE(4));
   await touch(tab, href, false);
   await frameAnswers(tab);
-  // Bob signs in from another tab of the same browser, which shares its cookies.
-  const beside = await tab.besideIt();
-  await switchSession(beside, alice, bob);
+  // Bob signs in from another tab of the same browser: the browser's one cookie
+  // jar changes and this page is told nothing. The jar is changed through this
+  // tab's connection, because a second tab would send this one to the back,
+  // and its return to the front runs the session check, which is another case.
+  await switchSession(tab, alice, bob);
   await touch(tab, href, true);
   // The heading Alice's row showed a moment before may be drawn (threat 53, "Not covered (a)"); the answer takes it away.
   await tab.waitFor(`!document.body.innerText.includes(${JSON.stringify(A_TITLE(4))}) && [...document.querySelectorAll("main h1")].some((h) => h.checkVisibility() && h.textContent === "Page not found")`, "the answer for Bob's session");
