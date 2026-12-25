@@ -150,7 +150,7 @@ async function waitingRow(user: TestUser, at: number): Promise<string> {
 
 /** The row finished as the worker finishes it: its title, sealed with the account's key, then its state. */
 async function finish(user: { id: string }, id: string) {
-  const content = await admin.from("item_content").upsert(await sealedContent({ item_id: id, user_id: user.id, title: TWO_LINES }), { onConflict: "item_id" });
+  const content = await admin.from("item_content").insert(await sealedContent({ item_id: id, user_id: user.id, title: TWO_LINES }));
   if (content.error) throw new Error(`content: ${content.error.message}`);
   const done = await admin.from("items").update({ status: "ready" }).eq("id", id);
   if (done.error) throw new Error(`ready: ${done.error.message}`);
@@ -165,7 +165,8 @@ async function focusAt(tab: ChromeTab, focusId: string, clear: number) {
     return Number((save().getBoundingClientRect().top - rowOf(${JSON.stringify(focusId)}).getBoundingClientRect().bottom).toFixed(1));
   })()`)) as number;
   await settle(tab);
-  expect(placed, "the row placed where the case starts").toBeCloseTo(clear, 0);
+  // Within a pixel: the page scrolls by whole pixels, and a row may end half way through one.
+  expect(Math.abs(placed - clear), `the row placed where the case starts: ${placed} px above Save`).toBeLessThanOrEqual(1);
 }
 
 type Grown = { same: boolean; moved: number; grew: number; top: number; clear: number; clearBefore: number };

@@ -39,6 +39,7 @@ delete process.env.SUPABASE_SECRET_KEY;
 const { proxy } = await import("@/proxy");
 const { GET: statusRoute } = await import("@/app/api/items/status/route");
 const { listItems, readRows } = await import("@/lib/items/list");
+const { toCursorTime } = await import("@/lib/items/cursor");
 
 const HOST = "tuckaway.example";
 const SITE = `https://${HOST}`;
@@ -183,7 +184,8 @@ describe("readRows, with the caller's own session", () => {
       const item = listed.get(id)!;
       expect(item, name).toBeDefined();
       expect(row.status, name).toBe(item.status);
-      expect(row.savedAt, name).toBe(item.createdAt);
+      // The same time, in the cursor's form, which the browser's pace reads (live.ts).
+      expect(row.savedAt, name).toBe(toCursorTime(item.createdAt));
       if (name === "pending") {
         expect(Object.keys(row).sort()).toEqual(["id", "savedAt", "status"]);
         continue;

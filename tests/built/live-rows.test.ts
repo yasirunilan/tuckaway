@@ -92,8 +92,10 @@ async function home(): Promise<ChromeTab> {
     const real = window.fetch.bind(window);
     window.fetch = (input, init) => {
       const address = String(input);
-      if (address.startsWith("/api/items/status")) window.asks.push({ at: Date.now(), ids: new URL(address, location.href).searchParams.getAll("id") });
-      return real(input, init);
+      if (!address.startsWith("/api/items/status")) return real(input, init);
+      const ask = { at: Date.now(), ids: new URL(address, location.href).searchParams.getAll("id"), status: null };
+      window.asks.push(ask);
+      return real(input, init).then((reply) => ((ask.status = reply.status), reply));
     };
     return true;
   })()`);
@@ -121,7 +123,7 @@ async function saveNote(tab: ChromeTab, note: string): Promise<{ id: string; sav
 
 /** The row finished as the worker finishes it: its title, sealed with the account's key, then its state. */
 async function finish(owner: { id: string }, id: string, title: string) {
-  const content = await admin.from("item_content").upsert(await sealedContent({ item_id: id, user_id: owner.id, title }), { onConflict: "item_id" });
+  const content = await admin.from("item_content").insert(await sealedContent({ item_id: id, user_id: owner.id, title }));
   if (content.error) throw new Error(`content: ${content.error.message}`);
   const done = await admin.from("items").update({ status: "ready" }).eq("id", id);
   if (done.error) throw new Error(`ready: ${done.error.message}`);
@@ -154,8 +156,8 @@ describe("a note saved from home, finished by the worker", () => {
   it("asks nothing while the tab is hidden, and once at once when it is shown again, which turns the row finished meanwhile", async () => {
     const tab = await home();
     const { id } = await saveNote(tab, SECOND);
-    // Another tab in front hides this one.
-    const front = await chrome!.newTab();
+    // Another tab of the same window in front hides this one (a tab of another window would not).
+    const front = await tab.besideIt();
     await front.bringToFront();
     await tab.waitFor(`document.visibilityState === "hidden"`, "home hidden");
     const hiddenAt = Date.now();
@@ -204,9 +206,17 @@ describe("another account's rows (threat 53)", () => {
     await saveNote(tab, THIRD);
     const second = await tab.besideIt();
     await second.setCookies(app.base, b.jar);
+    // As B's sign-in leaves the browser: B's session cookies, and none of A's that B's doesn't replace.
+    for (const name of a.jar.keys()) if (!b.jar.has(name)) await second.send("Network.deleteCookies", { name, url: `${app.base}/` });
     await second.open(`${app.base}/`, { until: `document.body.textContent.includes(${JSON.stringify(`${B_NAME} title`)})` });
     await tab.bringToFront();
-    await tab.waitFor(`document.body.textContent.includes("This tab is out of date")`, "A's tab out of date");
+    try {
+      await tab.waitFor(`document.body.textContent.includes("This tab is out of date")`, "A's tab out of date");
+    } catch (error) {
+      // What A's tab shows instead, and what its asks were answered, without any row's words.
+      const shown = await tab.run(`JSON.stringify({ at: location.pathname, visibility: document.visibilityState, headings: [...document.querySelectorAll("h1, h2")].map((h) => h.textContent.slice(0, 60)), asks: window.asks.map((ask) => ({ at: ask.at, status: ask.status })) })`);
+      throw new Error(`${(error as Error).message} A's tab: ${String(shown)}`);
+    }
     // A few more seconds, for anything that would still draw.
     await wait(3000);
     expect(await tab.run(`window.sawB`)).toBe(false);

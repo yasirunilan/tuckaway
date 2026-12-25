@@ -2183,7 +2183,8 @@ describe("a deletion makes the rows it locks, and stopping an account takes the 
     try {
       const deleting = await startDeletion(r.id);
       await blockedBy(third, deleting.pid, h.pid, deleting.answer, { what: "the deletion" });
-      const counting = await startOn(fourth, async (tx) => {
+      // On `other`: the held lock is on `fourth`.
+      const counting = await startOn(other, async (tx) => {
         await tx`select set_config('request.jwt.claims', ${JSON.stringify(r.claims)}, true)`;
         await tx`set local role authenticated`;
         const [row] = await tx`select allowed from public.take_request('status', 6, 600)`;
