@@ -17,6 +17,10 @@
   --danger: #a3271f;
   --disabled: #e4ddd1;
   --scrim: rgb(31 27 22 / 0.4);
+  --motion-fast: 100ms;
+  --motion-base: 180ms;
+  --motion-sheet-in: 240ms;
+  --motion-sheet-out: 180ms;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -84,11 +88,114 @@
   --radius-control: 6px;
   --radius-sheet: 12px;
 
+  --ease-arrive: cubic-bezier(0.2, 0, 0, 1);
+  --ease-leave: cubic-bezier(0.3, 0, 1, 1);
+
   --animate-sheet-up: sheet-up 200ms ease-out;
 
   @keyframes sheet-up {
     from {
       transform: translateY(100%);
+    }
+  }
+}
+
+/* The add sheet's movement (USE-311; docs/DESIGN.md, look A's moments 4 and
+   5). Nothing waits for it. close() has run when the slide down starts, so
+   focus has moved and the page is usable again. The dialog stays drawn
+   until the slide ends, kept in the top layer by `display` and `overlay`
+   moving as discrete steps, but it is inert, so a tap goes through to
+   the page under it. Opening again, or closing, part way through turns the
+   movement round from where it is. A browser without `overlay` closes the
+   sheet at once, as before. Only translate and opacity move. */
+@layer components {
+  .sheet-motion {
+    translate: 0 100%;
+    transition-property: translate, opacity;
+    transition-duration: var(--motion-sheet-out);
+    transition-timing-function: var(--ease-leave);
+  }
+  .sheet-motion[open] {
+    translate: 0 0;
+    transition-duration: var(--motion-sheet-in);
+    transition-timing-function: var(--ease-arrive);
+  }
+  .sheet-motion::backdrop {
+    opacity: 0;
+    transition-property: opacity;
+    transition-duration: var(--motion-sheet-out);
+    transition-timing-function: var(--ease-leave);
+  }
+  .sheet-motion[open]::backdrop {
+    opacity: 1;
+    transition-duration: var(--motion-sheet-in);
+    transition-timing-function: var(--ease-arrive);
+  }
+  @starting-style {
+    .sheet-motion[open] {
+      translate: 0 100%;
+    }
+    .sheet-motion[open]::backdrop {
+      opacity: 0;
+    }
+  }
+
+  @supports (overlay: auto) {
+    .sheet-motion {
+      transition-property: translate, opacity, display, overlay;
+      transition-behavior: allow-discrete;
+    }
+    .sheet-motion::backdrop {
+      transition-property: opacity, display, overlay;
+      transition-behavior: allow-discrete;
+    }
+    .sheet-motion:not([open]) {
+      interactivity: inert;
+      pointer-events: none;
+    }
+  }
+
+  /* The desktop dialog doesn't slide: it rises 8px as it fades in, and sinks 8px as it fades out. */
+  @media (width >= 48rem) {
+    .sheet-motion {
+      translate: 0 8px;
+      opacity: 0;
+    }
+    .sheet-motion[open] {
+      translate: 0 0;
+      opacity: 1;
+    }
+    @starting-style {
+      .sheet-motion[open] {
+        translate: 0 8px;
+        opacity: 0;
+      }
+    }
+  }
+
+  /* Android's "Remove animations": a 100ms fade, with nothing moving. */
+  @media (prefers-reduced-motion: reduce) {
+    .sheet-motion,
+    .sheet-motion[open] {
+      translate: none;
+    }
+    .sheet-motion {
+      opacity: 0;
+    }
+    .sheet-motion[open] {
+      opacity: 1;
+    }
+    .sheet-motion,
+    .sheet-motion[open],
+    .sheet-motion::backdrop,
+    .sheet-motion[open]::backdrop {
+      transition-duration: var(--motion-fast);
+    }
+    @starting-style {
+      .sheet-motion[open] {
+        translate: none;
+        opacity: 0;
+      }
     }
   }
 }
