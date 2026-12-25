@@ -319,7 +319,9 @@ const ROW_LINK = "hover:bg-sunken active:bg-sunken has-[a:focus-visible]:outline
 
 export function ItemRow({ item, now, timeZone, reason }: ItemRowProps) {
   const imagesPaused = useContext(ImagesPaused);
-  if (item.unreadable) return <UnreadableRow item={item} now={now} timeZone={timeZone} />;
+  // Called, not drawn as its own component: a row that turns "can't be
+  // shown" by itself keeps its `li` and its link, and so focus (USE-336).
+  if (item.unreadable) return unreadableRow({ item, now, timeZone });
   const view = rowView(item);
   const Icon = KIND_ICON[item.kind];
   const time = item.status === "uploading" ? "" : relativeTime(item.createdAt, now, timeZone);
@@ -424,8 +426,12 @@ export function ItemRow({ item, now, timeZone, reason }: ItemRowProps) {
  * The words are the app's, so they are in the app's sans and never in the
  * serif of saved titles, where they could pass for a title someone saved.
  * They are never cut: at large text sizes they wrap whole and the row grows.
+ *
+ * Its elements are the other rows' in the same places (the `li`, then the
+ * text's `div`, its `p` and the link), and it uses no hooks, so `ItemRow`
+ * calls it as a plain function.
  */
-function UnreadableRow({ item, now, timeZone }: Pick<ItemRowProps, "item" | "now" | "timeZone">) {
+function unreadableRow({ item, now, timeZone }: Pick<ItemRowProps, "item" | "now" | "timeZone">) {
   const Icon = KIND_ICON[item.kind];
   const kindLabel = rowView(item).kindLabel;
   const time = relativeTime(item.createdAt, now, timeZone);

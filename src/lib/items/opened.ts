@@ -131,11 +131,21 @@ type Seen = { owner: string; rows: ReadonlyMap<string, SeenRow> };
 let seen: Seen | null = null;
 const watchers = new Set<() => void>();
 
-/** The item page saw this state of `owner`'s item. Anything noted for another account is dropped first. */
-export function noteSeen(owner: string, id: string, row: SeenRow): void {
+/**
+ * The item page saw this state of `owner`'s item, or home's ask about its
+ * waiting rows did (USE-336). Anything noted for another account is dropped
+ * first. A state equal to the one noted is kept as it was, so nothing draws
+ * again, unless it is `fresh`: read from the server just now, and so newer
+ * than any page home has drawn since the one it equals (`seenBefore`). Home's
+ * ask notes each finished row fresh: an item that finished, was sent back to
+ * wait in another tab, and finished the same way again, is then shown
+ * finished, not as the waiting row a first page read in between drew.
+ */
+export function noteSeen(owner: string, id: string, row: SeenRow, options: { fresh?: boolean } = {}): void {
   const rows = new Map(seen?.owner === owner ? seen.rows : []);
   const before = rows.get(id);
   if (
+    !options.fresh &&
     before &&
     before.status === row.status &&
     before.title === row.title &&

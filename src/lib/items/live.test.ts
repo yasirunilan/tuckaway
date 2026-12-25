@@ -1,0 +1,704 @@
+import { afterEach, describe, expect, it } from "vitest";
+
+import type { BudgetStatus } from "@/lib/budget/status";
+
+import { askedRows, askStatus, finishedLine, floor, LIVE_PACE, nextAsk, resetLiveHalt, startPace, WaitingRowsWatch, type LiveHandlers, type PaceState, type WaitingRow } from "./live";
+import type { SeenRow } from "./opened";
+
+const OWNER = "11111111-1111-4111-8111-111111111111";
+const OTHER = "22222222-2222-4222-8222-222222222222";
+const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+/** Midnight UTC, the start of a day. */
+const T0 = Date.parse("2026-12-25T00:00:00.000Z");
+const iso = (ms: number) => new Date(ms).toISOString().replace("Z", "000Z");
+const row = (n: number, savedAt: number, kind: WaitingRow["kind"] = "note"): WaitingRow => ({ id: id(n), kind, createdAt: iso(savedAt) });
+
+afterEach(() => resetLiveHalt());
+
+describe("the pace (USE-336)", () => {
+  const at = (change: Partial<PaceState> = {}): PaceState => ({ ...startPace(T0), ...change });
+
+  it("asks nothing with nothing waiting", () => {
+    expect(nextAsk(at(), [])).toBeNull();
+  });
+
+  it("asks 10 s after the last answer before the server's clock is known", () => {
+    expect(nextAsk(at(), [row(1, T0 - 3_600_000)])).toBe(T0 + 10_000);
+  });
+
+  it("asks 10 s after an answer while the newest row is under 10:12 old by the server's clock, then every 14 minutes", () => {
+    // The server's clock runs 5 minutes behind the device's.
+    const offset = -300_000;
+    const server = T0 + offset;
+    const answered = at({ statusAt: T0, offset });
+    expect(nextAsk(answered, [row(1, server - (10 * 60_000 + 11_999)), row(2, server - 3_600_000)])).toBe(T0 + 10_000);
+    expect(nextAsk(answered, [row(1, server - (10 * 60_000 + 12_000))])).toBe(T0 + 14 * 60_000);
+    expect(LIVE_PACE).toMatchObject({ fastMs: 10_000, youngMs: 612_000, slowMs: 840_000, mostIds: 25 });
+  });
+
+  it("asks 16, 32, then 60 s after asks that failed one after another", () => {
+    const rows = [row(1, T0)];
+    expect([1, 2, 3, 4, 9].map((failures) => nextAsk(at({ failures }), rows)! - T0)).toEqual([16_000, 32_000, 60_000, 60_000, 60_000]);
+  });
+
+  it("asks at the slow pace while reading is paused, young rows or not, and once at the pause's known end or 13 minutes after the last answer, whichever is later", () => {
+    const rows = [row(1, T0)];
+    const ends = (minutes: number) => new Date(T0 + minutes * 60_000).toISOString();
+    expect(nextAsk(at({ offset: 0, pause: { resumesAt: null } }), rows)).toBe(T0 + 14 * 60_000);
+    // An end 13:30 after the answer: asked at it.
+    expect(nextAsk(at({ offset: 0, pause: { resumesAt: ends(13.5) } }), rows)).toBe(T0 + 13.5 * 60_000);
+    // An end 5 minutes after it: at 13 minutes.
+    expect(nextAsk(at({ offset: 0, pause: { resumesAt: ends(5) } }), rows)).toBe(T0 + 13 * 60_000);
+    // On the device's clock: the server's runs a minute ahead.
+    expect(nextAsk(at({ offset: 60_000, pause: { resumesAt: ends(14.5) } }), rows)).toBe(T0 + 13.5 * 60_000);
+    // Once: after that ask, the slow pace again.
+    expect(nextAsk(at({ offset: 0, pause: { resumesAt: ends(13.5) }, resumeAsked: ends(13.5) }), rows)).toBe(T0 + 14 * 60_000);
+    // A pause that ends after the slow pace's ask keeps that one.
+    expect(nextAsk(at({ offset: 0, pause: { resumesAt: ends(20) } }), rows)).toBe(T0 + 14 * 60_000);
+    expect(LIVE_PACE.pausedGapMs).toBe(13 * 60_000);
+  });
+
+  it("never asks sooner than 10 s after the last status answer, nor before a refusal's wait", () => {
+    // A page answered 5 s before the last status answer: the pace's 10 s from the page would be sooner.
+    expect(nextAsk(at({ offset: 0, answeredAt: T0 - 5000, statusAt: T0 }), [row(1, T0)])).toBe(T0 + 10_000);
+    expect(nextAsk(at({ statusAt: T0, notBefore: T0 + 45_000 }), [row(1, T0)])).toBe(T0 + 45_000);
+    expect(floor(at({ statusAt: T0 }))).toBe(T0 + 10_000);
+    expect(floor(at())).toBe(-Infinity);
+  });
+
+  it("names the newest 25 rows, by save time then id, as the list orders them", () => {
+    const rows = Array.from({ length: 30 }, (_, n) => row(n + 1, T0 + Math.floor(n / 2) * 1000));
+    const asked = askedRows(rows);
+    expect(asked).toHaveLength(25);
+    expect(asked.slice(0, 3).map((one) => one.id)).toEqual([id(30), id(29), id(28)]);
+    expect(asked.map((one) => one.id)).not.toContain(id(1));
+    expect(asked.map((one) => one.id)).not.toContain(id(5));
+  });
+});
+
+describe("what a screen reader hears (USE-336, des207's spec, section 8)", () => {
+  it.each([
+    [[{ kind: "link", status: "ready" }], "A page you saved is ready."],
+    [[{ kind: "image", status: "ready" }], "An image you saved is ready."],
+    [[{ kind: "note", status: "ready" }], "A note you saved is ready."],
+    [[{ kind: "link", status: "failed" }], "A page you saved couldn't be read."],
+    [[{ kind: "image", status: "failed" }], "An image you saved couldn't be read."],
+    [[{ kind: "note", status: "failed" }], "A note you saved couldn't be read."],
+    [[{ kind: "link", status: "ready" }, { kind: "note", status: "ready" }, { kind: "image", status: "ready" }], "3 items you saved are ready."],
+    [[{ kind: "link", status: "failed" }, { kind: "link", status: "failed" }], "2 items you saved couldn't be read."],
+    [[{ kind: "link", status: "ready" }, { kind: "note", status: "ready" }, { kind: "image", status: "failed" }], "2 items you saved are ready, and 1 couldn't be read."],
+    [[{ kind: "link", status: "ready" }, { kind: "note", status: "failed" }, { kind: "image", status: "failed" }], "1 item you saved is ready, and 2 couldn't be read."],
+  ] as const)("says %j as %s", (rows, line) => {
+    expect(finishedLine(rows)).toBe(line);
+  });
+
+  it("says nothing for nothing", () => {
+    expect(finishedLine([])).toBeNull();
+  });
+});
+
+const PAUSED: BudgetStatus = { spentUsd: 0.3, ceilingUsd: 0.3, paused: "user", resumesAt: "2026-12-26T00:00:00.000Z" };
+const READY: SeenRow = { status: "ready", title: "A made-up title", titleFrom: "title", site: null, notAnalyzed: false, unreadable: false };
+const SAVED = "2026-12-25T00:00:01.000000Z";
+
+describe("askStatus (USE-336)", () => {
+  const reply = (status: number, body: unknown, headers: Record<string, string> = {}) => async () => Response.json(body, { status, headers });
+  const ok = (body: Record<string, unknown>) => reply(200, { items: [], now: "2026-12-25T00:00:10.000Z", owner: OWNER, ...body });
+
+  it("asks for the ids, naming the page's account, and reads the states, the server's time and the ceiling", async () => {
+    const asked: { input: string; init: RequestInit }[] = [];
+    const items = [
+      { id: id(1), status: "ready", savedAt: SAVED, row: READY },
+      { id: id(2), status: "pending", savedAt: SAVED },
+    ];
+    const answer = await askStatus(async (input, init) => (asked.push({ input, init }), Response.json({ items, now: "2026-12-25T00:00:10.000Z", budget: PAUSED, owner: OWNER })), [id(1), id(2)], OWNER);
+    expect(asked[0].input).toBe(`/api/items/status?id=${id(1)}&id=${id(2)}`);
+    expect(asked[0].init.headers).toEqual({ accept: "application/json", "x-tuckaway-account": OWNER });
+    expect(asked[0].init.signal).toBeInstanceOf(AbortSignal);
+    expect(answer).toEqual({ items, now: Date.parse("2026-12-25T00:00:10.000Z"), budget: PAUSED });
+  });
+
+  it("leaves the ceiling out when the answer has none, and keeps one that couldn't be read as null", async () => {
+    expect(await askStatus(ok({}), [id(1)], OWNER)).toEqual({ items: [], now: Date.parse("2026-12-25T00:00:10.000Z") });
+    expect(await askStatus(ok({ budget: null }), [id(1)], OWNER)).toMatchObject({ budget: null });
+    expect(await askStatus(ok({ budget: { paused: "nonsense" } }), [id(1)], OWNER)).toMatchObject({ budget: null });
+  });
+
+  it.each([
+    ["401", reply(401, { error: "unauthorized" }), "signed_out"],
+    ["403", reply(403, { error: "forbidden_origin" }), "forbidden"],
+    ["409 account_changed", reply(409, { error: "account_changed" }), "account_changed"],
+    ["another 409", reply(409, { error: "conflict" }), "failed"],
+    ["503 not_ready", reply(503, { error: "not_ready" }), "not_ready"],
+    ["another 503", reply(503, {}), "failed"],
+    ["500", reply(500, { error: "server_error" }), "failed"],
+    ["an answer for another account", ok({ owner: OTHER, items: [{ id: id(1), status: "ready", savedAt: SAVED, row: READY }] }), "account_changed"],
+    ["a row that wasn't asked about", ok({ items: [{ id: id(9), status: "ready", savedAt: SAVED, row: READY }] }), "failed"],
+    ["a row twice", ok({ items: [1, 2].map(() => ({ id: id(1), status: "ready", savedAt: SAVED, row: READY })) }), "failed"],
+    ["a state it doesn't know", ok({ items: [{ id: id(1), status: "uploading", savedAt: SAVED }] }), "failed"],
+    ["a save time that isn't one", ok({ items: [{ id: id(1), status: "pending", savedAt: "today" }] }), "failed"],
+    ["a finished row without its row", ok({ items: [{ id: id(1), status: "ready", savedAt: SAVED }] }), "failed"],
+    ["a waiting row with a row", ok({ items: [{ id: id(1), status: "pending", savedAt: SAVED, row: { ...READY, status: "pending" } }] }), "failed"],
+    ["a row whose state isn't its entry's", ok({ items: [{ id: id(1), status: "failed", savedAt: SAVED, row: READY }] }), "failed"],
+    ["an entry with more than its fields", ok({ items: [{ id: id(1), status: "pending", savedAt: SAVED, note: "made-up" }] }), "failed"],
+    ["a row with more than a row's fields", ok({ items: [{ id: id(1), status: "ready", savedAt: SAVED, row: { ...READY, thumbUrl: "/api/items/x/image" } }] }), "failed"],
+    ["a row whose title isn't text", ok({ items: [{ id: id(1), status: "ready", savedAt: SAVED, row: { ...READY, title: { html: "<b>" } } }] }), "failed"],
+    ["no server time", ok({ now: undefined }), "failed"],
+    ["no list", ok({ items: "none" }), "failed"],
+    ["a body that isn't JSON", async () => new Response("<html>", { status: 200 }), "failed"],
+    [
+      "no connection",
+      async () => {
+        throw new TypeError("Failed to fetch");
+      },
+      "failed",
+    ],
+  ])("reads %s", async (_what, fetcher, expected) => {
+    expect(await askStatus(fetcher, [id(1)], OWNER)).toEqual(expected);
+  });
+
+  it("reads a refusal over the limit with its wait, for the minute or the day", async () => {
+    expect(await askStatus(reply(429, { error: "slow_down", retryAfter: 9 }, { "retry-after": "9" }), [id(1)], OWNER, () => T0)).toMatchObject({ slowDown: { retryAfter: 9, forTheDay: false } });
+    expect(await askStatus(reply(429, { error: "slow_down", retryAfter: 7200 }, { "retry-after": "7200" }), [id(1)], OWNER, () => T0)).toMatchObject({ slowDown: { forTheDay: true } });
+  });
+});
+
+// --- The loop, on a made-up clock --------------------------------------------
+
+type Answer = (ids: string[], at: number) => { status: number; body: unknown; headers?: Record<string, string> };
+
+/** An answer where each of `finished` is ready, and every other row still waits. */
+const answering =
+  (finished: (one: string) => boolean = () => false, extra: Record<string, unknown> = {}): Answer =>
+  (ids, at) => ({
+    status: 200,
+    body: { items: ids.map((one) => (finished(one) ? { id: one, status: "ready", savedAt: iso(T0), row: READY } : { id: one, status: "pending", savedAt: iso(T0) })), now: new Date(at).toISOString(), owner: OWNER, ...extra },
+  });
+
+/**
+ * A made-up world for one watch: a clock and timers of its own, a network
+ * that takes `up` to reach the server and `down` to come back, and a server
+ * that answers status asks with `answer`. Any other request is recorded, and
+ * there should be none.
+ */
+function world(options: { answer?: Answer; up?: () => number; down?: () => number; offset?: number } = {}) {
+  let now = T0;
+  let visible = true;
+  let next = 1;
+  const timers = new Map<number, { at: number; run: () => void }>();
+  /** When each status ask reached the server, and what it named. */
+  const arrivals: { at: number; ids: string[] }[] = [];
+  const others: string[] = [];
+  const later = (ms: number) => new Promise<void>((resolve) => void timers.set(next++, { at: now + ms, run: resolve }));
+  const offset = options.offset ?? 0;
+  const answer: Answer = options.answer ?? ((ids, at) => answering()(ids, at + offset));
+  const fetcher = async (input: string) => {
+    await later(options.up?.() ?? 0);
+    const at = now;
+    const url = new URL(input, "https://tuckaway.example");
+    if (url.pathname !== "/api/items/status") {
+      others.push(url.pathname);
+      return Response.json({}, { status: 500 });
+    }
+    const ids = url.searchParams.getAll("id");
+    arrivals.push({ at, ids });
+    const reply = answer(ids, at);
+    await later(options.down?.() ?? 0);
+    return Response.json(reply.body, { status: reply.status, headers: reply.headers });
+  };
+  const heard = { finished: [] as string[][], budgets: [] as BudgetStatus[], changed: 0, signedOut: 0 };
+  const handlers: LiveHandlers = {
+    onFinished: (rows) => heard.finished.push(rows.map((one) => `${one.id.slice(-2)}:${one.kind}:${one.status}`)),
+    onBudget: (budget) => heard.budgets.push(budget),
+    onAccountChanged: () => (heard.changed += 1),
+    onSignedOut: () => (heard.signedOut += 1),
+  };
+  const make = () => {
+    const watch = new WaitingRowsWatch(OWNER, {
+      fetcher,
+      now: () => now,
+      setTimer: (run, ms) => {
+        const timer = next++;
+        timers.set(timer, { at: now + ms, run });
+        return timer;
+      },
+      clearTimer: (timer) => void timers.delete(timer as number),
+      visible: () => visible,
+    });
+    watch.handle(handlers);
+    return watch;
+  };
+  /** Lets every answer on its way take its next steps. */
+  const settle = async () => {
+    for (let n = 0; n < 6; n++) await new Promise((resolve) => setImmediate(resolve));
+  };
+  /** Runs the clock to `until`, timer by timer. */
+  const run = async (until: number) => {
+    await settle();
+    for (;;) {
+      const due = [...timers.entries()].filter(([, timer]) => timer.at <= until).sort((a, b) => a[1].at - b[1].at || a[0] - b[0])[0];
+      if (!due) break;
+      timers.delete(due[0]);
+      now = Math.max(now, due[1].at);
+      due[1].run();
+      await settle();
+    }
+    now = until;
+  };
+  return {
+    make,
+    run,
+    arrivals,
+    others,
+    heard,
+    get now() {
+      return now;
+    },
+    setVisible(value: boolean) {
+      visible = value;
+    },
+  };
+}
+
+/** A made-up random number source that gives the same numbers for the same seed. */
+function seeded(seed: number) {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** The most arrivals any `span` ms holds. */
+function busiest(times: readonly number[], span = 60_000): number {
+  let most = 0;
+  for (let start = 0; start < times.length; start++) {
+    let end = start;
+    while (end < times.length && times[end] < times[start] + span) end++;
+    most = Math.max(most, end - start);
+  }
+  return most;
+}
+
+describe("the loop (USE-336)", () => {
+  it("asks nothing while nothing waits, then 10 s after a save's answer", async () => {
+    const w = world();
+    const watch = w.make();
+    watch.show();
+    watch.setRows([]);
+    await w.run(T0 + 600_000);
+    expect(w.arrivals).toEqual([]);
+    watch.setRows([row(1, T0 + 600_000)]);
+    await w.run(T0 + 609_999);
+    expect(w.arrivals).toEqual([]);
+    await w.run(T0 + 610_000);
+    expect(w.arrivals).toEqual([{ at: T0 + 610_000, ids: [id(1)] }]);
+  });
+
+  it("hands home every row an answer finished, with its kind and its row, and makes no other request", async () => {
+    const finished = new Set([1, 2, 3, 4].map(id));
+    const w = world({ answer: answering((one) => finished.has(one)) });
+    const watch = w.make();
+    watch.show();
+    watch.setRows([row(1, T0 - 1, "link"), row(2, T0 - 2, "image"), row(3, T0 - 3), row(4, T0 - 4), row(5, T0 - 5)]);
+    await w.run(T0 + 10_000);
+    expect(w.heard.finished).toEqual([["01:link:ready", "02:image:ready", "03:note:ready", "04:note:ready"]]);
+    expect(w.others).toEqual([]);
+    // Home draws them finished: only the one still waiting is asked about.
+    watch.setRows([row(5, T0 - 5)]);
+    await w.run(T0 + 20_000);
+    expect(w.arrivals.map((one) => one.ids)).toEqual([[1, 2, 3, 4, 5].map(id), [id(5)]]);
+    expect(w.heard.finished).toHaveLength(1);
+  });
+
+  it("asks nothing while the tab is hidden; shown again, at once once 10 s have passed since the last answer, or at that moment", async () => {
+    const w = world();
+    const watch = w.make();
+    watch.show();
+    watch.setRows([row(1, T0)]);
+    await w.run(T0 + 10_000);
+    expect(w.arrivals).toHaveLength(1);
+    w.setVisible(false);
+    watch.visibilityChanged();
+    await w.run(T0 + 3_600_000);
+    expect(w.arrivals).toHaveLength(1);
+    w.setVisible(true);
+    watch.visibilityChanged();
+    await w.run(T0 + 3_600_000);
+    expect(w.arrivals.map((one) => one.at)).toEqual([T0 + 10_000, T0 + 3_600_000]);
+    // Hidden and shown 3 s after that answer: at its 10 s.
+    w.setVisible(false);
+    watch.visibilityChanged();
+    await w.run(T0 + 3_603_000);
+    w.setVisible(true);
+    watch.visibilityChanged();
+    await w.run(T0 + 3_620_000);
+    expect(w.arrivals.map((one) => one.at - T0)).toEqual([10_000, 3_600_000, 3_610_000]);
+  });
+
+  it("shown again in a tab while reading is paused, asks once at once, then keeps the slow pace", async () => {
+    const w = world({ answer: answering(() => false, { budget: PAUSED }) });
+    const watch = w.make();
+    watch.show();
+    watch.setRows([row(1, T0)]);
+    await w.run(T0 + 10_000);
+    await w.run(T0 + 70_000);
+    w.setVisible(false);
+    watch.visibilityChanged();
+    w.setVisible(true);
+    watch.visibilityChanged();
+    await w.run(T0 + 70_000 + 840_000);
+    expect(w.arrivals.map((one) => one.at - T0)).toEqual([10_000, 70_000, 70_000 + 840_000]);
+  });
+
+  it("shown again in a tab soon after a save's answer, asks 10 s after it, as the pace would", async () => {
+    const w = world();
+    const watch = w.make();
+    watch.show();
+    watch.setRows([row(1, T0)]);
+    await w.run(T0 + 2_000);
+    w.setVisible(false);
+    watch.visibilityChanged();
+    await w.run(T0 + 4_000);
+    w.setVisible(true);
+    watch.visibilityChanged();
+    await w.run(T0 + 10_000);
+    expect(w.arrivals.map((one) => one.at - T0)).toEqual([10_000]);
+  });
+
+  it("asks nothing while the router hides home, waits for home's own first-page read when it is shown again, then asks at once about only the rows it didn't cover", async () => {
+    const w = world();
+    const watch = w.make();
+    watch.show();
+    watch.setRows([row(1, T0), row(2, T0 - 1000), row(3, T0 - 2000)]);
+    await w.run(T0 + 10_000);
+    watch.hide();
+    await w.run(T0 + 3_600_000);
+    expect(w.arrivals).toHaveLength(1);
+    // Shown again: the first-page read starts first, then home is shown.
+    watch.readStarted();
+    watch.show();
+    await w.run(T0 + 3_700_000);
+    expect(w.arrivals).toHaveLength(1);
+    watch.pageRead(new Set([id(1), id(2)]));
+    await w.run(T0 + 3_700_000);
+    expect(w.arrivals.at(-1)).toEqual({ at: T0 + 3_700_000, ids: [id(3)] });
+    // Then the pace names them all again: an hour old, at the slow one.
+    await w.run(T0 + 3_700_000 + 839_999);
+    expect(w.arrivals).toHaveLength(2);
+    await w.run(T0 + 3_700_000 + 840_000);
+    expect(w.arrivals.at(-1)).toEqual({ at: T0 + 3_700_000 + 840_000, ids: [id(1), id(2), id(3)] });
+  });
+
+  it("after a first-page read that didn't cover a row saved just before it ended, asks 10 s after that save's answer", async () => {
+    const w = world();
+    const watch = w.make();
+    watch.show();
+    watch.setRows([row(1, T0)]);
+    await w.run(T0 + 10_000);
+    watch.hide();
+    await w.run(T0 + 60_000);
+    watch.readStarted();
+    watch.show();
+    await w.run(T0 + 61_000);
+    watch.setRows([row(2, T0 + 61_000), row(1, T0)]);
+    await w.run(T0 + 62_000);
+    watch.pageRead(new Set([id(1)]));
+    await w.run(T0 + 70_999);
+    expect(w.arrivals).toHaveLength(1);
+    await w.run(T0 + 71_000);
+    expect(w.arrivals.at(-1)).toEqual({ at: T0 + 71_000, ids: [id(2)] });
+  });
+
+  it("after a first-page read that failed, asks about every waiting row at once", async () => {
+    const w = world();
+    const watch = w.make();
+    watch.show();
+    watch.setRows([row(1, T0), row(2, T0 - 1000)]);
+    await w.run(T0 + 10_000);
+    watch.hide();
+    await w.run(T0 + 60_000);
+    watch.readStarted();
+    watch.show();
+    watch.pageRead(null);
+    await w.run(T0 + 60_000);
+    expect(w.arrivals.at(-1)).toEqual({ at: T0 + 60_000, ids: [id(1), id(2)] });
+  });
+
+  it("starts the pace again from a first-page read that covered every waiting row, and from a \"Show more\" page", async () => {
+    const w = world();
+    const watch = w.make();
+    watch.show();
+    watch.setRows([row(1, T0)]);
+    await w.run(T0 + 10_000);
+    watch.hide();
+    await w.run(T0 + 60_000);
+    watch.readStarted();
+    watch.show();
+    await w.run(T0 + 61_000);
+    watch.pageRead(new Set([id(1)]));
+    await w.run(T0 + 70_999);
+    expect(w.arrivals).toHaveLength(1);
+    await w.run(T0 + 71_000);
+    expect(w.arrivals).toHaveLength(2);
+    await w.run(T0 + 75_000);
+    watch.answered();
+    await w.run(T0 + 84_999);
+    expect(w.arrivals).toHaveLength(2);
+    await w.run(T0 + 85_000);
+    expect(w.arrivals).toHaveLength(3);
+  });
+
+  it("stops asking about an id the answer left out: deleted, or not this account's", async () => {
+    const w = world({ answer: (ids, at) => answering()(ids.filter((one) => one !== id(2)), at) });
+    const watch = w.make();
+    watch.show();
+    watch.setRows([row(1, T0), row(2, T0 - 1)]);
+    await w.run(T0 + 20_000);
+    expect(w.arrivals.map((one) => one.ids)).toEqual([[id(1), id(2)], [id(1)]]);
+    // Still drawn waiting, it is still not asked about.
+    watch.setRows([row(1, T0), row(2, T0 - 1)]);
+    await w.run(T0 + 30_000);
+    expect(w.arrivals.at(-1)!.ids).toEqual([id(1)]);
+  });
+
+  it("on 401, stops and has the session checked at once", async () => {
+    const w = world({ answer: () => ({ status: 401, body: { error: "unauthorized" } }) });
+    const watch = w.make();
+    watch.show();
+    watch.setRows([row(1, T0)]);
+    await w.run(T0 + 3_600_000);
+    expect(w.arrivals).toHaveLength(1);
+    expect(w.heard.signedOut).toBe(1);
+  });
+
+  it.each([
+    ["409 account_changed", () => ({ status: 409, body: { error: "account_changed" } })],
+    ["an answer for another account", (ids: string[], at: number) => ({ status: 200, body: { items: ids.map((one) => ({ id: one, status: "ready", savedAt: iso(T0), row: READY })), now: new Date(at).toISOString(), owner: OTHER } })],
+  ])("on %s, takes the page down, draws nothing and asks no more", async (_what, answer) => {
+    const w = world({ answer });
+    const watch = w.make();
+    watch.show();
+    watch.setRows([row(1, T0)]);
+    await w.run(T0 + 3_600_000);
+    expect(w.arrivals).toHaveLength(1);
+    expect(w.heard).toMatchObject({ changed: 1, finished: [] });
+  });
+
+  it.each([
+    ["403", () => ({ status: 403, body: { error: "forbidden_origin" } })],
+    ["503 not_ready", () => ({ status: 503, body: { error: "not_ready" } })],
+  ])("on %s, stops for the rest of the visit, a home made again included", async (_what, answer) => {
+    const w = world({ answer });
+    const watch = w.make();
+    watch.show();
+    watch.setRows([row(1, T0)]);
+    await w.run(T0 + 86_400_000);
+    expect(w.arrivals).toHaveLength(1);
+    const again = w.make();
+    again.show();
+    again.setRows([row(1, T0)]);
+    again.visibilityChanged();
+    await w.run(T0 + 2 * 86_400_000);
+    expect(w.arrivals).toHaveLength(1);
+  });
+
+  it.each([
+    ["the minute", 45],
+    ["the day", 7200],
+  ])("on 429 for %s, waits for Retry-After, then keeps the pace, a tab shown again included", async (_what, wait) => {
+    let refused = true;
+    const w = world({
+      answer: (ids, at) => {
+        if (!refused) return answering()(ids, at);
+        refused = false;
+        return { status: 429, body: { error: "slow_down", retryAfter: wait }, headers: { "retry-after": String(wait) } };
+      },
+    });
+    const watch = w.make();
+    watch.show();
+    watch.setRows([row(1, T0)]);
+    await w.run(T0 + 20_000);
+    w.setVisible(false);
+    watch.visibilityChanged();
+    w.setVisible(true);
+    watch.visibilityChanged();
+    // After the minute's wait the row is still young; after the day's, the slow pace.
+    const after = 10_000 + wait * 1000 + (wait < 600 ? 10_000 : 840_000);
+    await w.run(T0 + after);
+    expect(w.arrivals.map((one) => one.at - T0)).toEqual([10_000, 10_000 + wait * 1000, after]);
+  });
+
+  it("after asks that fail, waits 16, then 32, then 60 s, and keeps the pace after the next answer", async () => {
+    let failures = 3;
+    const w = world({ answer: (ids, at) => (failures-- > 0 ? { status: 500, body: { error: "server_error" } } : answering()(ids, at)) });
+    const watch = w.make();
+    watch.show();
+    watch.setRows([row(1, T0)]);
+    await w.run(T0 + 130_000);
+    expect(w.arrivals.map((one) => one.at - T0)).toEqual([10_000, 26_000, 58_000, 118_000, 128_000]);
+  });
+
+  it("after an ask that failed, asks at once when the connection comes back, keeping 10 s from the last answer", async () => {
+    let failing = true;
+    const w = world({ answer: (ids, at) => (failing ? { status: 500, body: {} } : answering()(ids, at)) });
+    const watch = w.make();
+    watch.show();
+    watch.setRows([row(1, T0)]);
+    await w.run(T0 + 10_000);
+    failing = false;
+    await w.run(T0 + 13_000);
+    watch.online();
+    await w.run(T0 + 20_000);
+    expect(w.arrivals.map((one) => one.at - T0)).toEqual([10_000, 20_000]);
+    // With nothing failed, the connection coming back changes nothing.
+    watch.online();
+    await w.run(T0 + 29_999);
+    expect(w.arrivals).toHaveLength(2);
+  });
+
+  it("hands home the ceiling an answer carries, and asks at the slow pace while it pauses reading", async () => {
+    const w = world({ answer: answering(() => false, { budget: PAUSED }) });
+    const watch = w.make();
+    watch.show();
+    watch.setRows([row(1, T0)]);
+    await w.run(T0 + 30 * 60_000);
+    // A young row, and still the slow pace.
+    expect(w.arrivals.map((one) => one.at - T0)).toEqual([10_000, 10_000 + 840_000, 10_000 + 2 * 840_000]);
+    expect(w.heard.budgets[0]).toEqual(PAUSED);
+  });
+
+  it("takes the pause from home's own ceiling too, and leaves it when home's ceiling no longer pauses", async () => {
+    const w = world();
+    const watch = w.make();
+    watch.setBudget(PAUSED);
+    watch.show();
+    watch.setRows([row(1, T0)]);
+    await w.run(T0 + 60_000);
+    expect(w.arrivals).toEqual([]);
+    watch.setBudget({ ...PAUSED, paused: null, resumesAt: null });
+    await w.run(T0 + 60_000);
+    expect(w.arrivals.map((one) => one.at - T0)).toEqual([60_000]);
+    // An import's pause doesn't hold home's rows.
+    watch.setBudget({ ...PAUSED, paused: "imports" });
+    await w.run(T0 + 70_000);
+    expect(w.arrivals.map((one) => one.at - T0)).toEqual([60_000, 70_000]);
+  });
+
+  it("draws nothing for an answer that lands once home is hidden, and asks again once it is shown", async () => {
+    const w = world({ down: () => 2000, answer: answering(() => true) });
+    const watch = w.make();
+    watch.show();
+    watch.setRows([row(1, T0)]);
+    await w.run(T0 + 11_000);
+    expect(w.arrivals).toHaveLength(1);
+    watch.hide();
+    await w.run(T0 + 13_000);
+    expect(w.heard.finished).toEqual([]);
+    watch.show();
+    await w.run(T0 + 30_000);
+    expect(w.heard.finished).toEqual([["01:note:ready"]]);
+    expect(w.arrivals).toHaveLength(2);
+  });
+
+  it("does not put off an ask already due sooner when another row starts to wait", async () => {
+    const w = world();
+    const watch = w.make();
+    watch.show();
+    watch.setRows([row(1, T0)]);
+    await w.run(T0 + 9_000);
+    watch.setRows([row(2, T0 + 9_000), row(1, T0)]);
+    await w.run(T0 + 10_000);
+    expect(w.arrivals).toEqual([{ at: T0 + 10_000, ids: [id(2), id(1)] }]);
+  });
+
+  it("asks sooner for a new row than the slow pace would", async () => {
+    const w = world();
+    const watch = w.make();
+    watch.show();
+    watch.setRows([row(1, T0 - 3_600_000)]);
+    await w.run(T0 + 10_000);
+    await w.run(T0 + 100_000);
+    watch.setRows([row(2, T0 + 100_000), row(1, T0 - 3_600_000)]);
+    await w.run(T0 + 110_000);
+    expect(w.arrivals.map((one) => one.at - T0)).toEqual([10_000, 110_000]);
+  });
+});
+
+describe("the pace's limits, on a made-up clock (USE-336, lines 4 and 5)", () => {
+  it.each([1, 2, 3, 4, 5, 6, 7, 8])("with random answer times (seed %i), never more than 6 asks reach the server in a minute, and one row that never finishes makes at most 200 in a UTC day", async (seed) => {
+    const random = seeded(seed);
+    // Up to 6 s to reach the server and 6 s to come back, now and then 20 s.
+    const leg = () => (random() < 0.05 ? 20_000 : Math.floor(random() * 6000));
+    const w = world({ up: leg, down: leg, offset: Math.floor(random() * 120_000) - 60_000 });
+    const watch = w.make();
+    watch.show();
+    watch.setRows([row(1, T0)]);
+    // Now and then the tab is hidden and shown again, and a page answers.
+    for (let hour = 0; hour < 24; hour++) {
+      await w.run(T0 + hour * 3_600_000 + Math.floor(random() * 3_000_000));
+      if (random() < 0.3) watch.answered();
+      if (random() < 0.3) {
+        w.setVisible(false);
+        watch.visibilityChanged();
+        await w.run(w.now + Math.floor(random() * 30_000));
+        w.setVisible(true);
+        watch.visibilityChanged();
+      }
+    }
+    await w.run(T0 + 86_400_000 - 1);
+    const times = w.arrivals.map((one) => one.at);
+    expect(busiest(times)).toBeLessThanOrEqual(6);
+    expect(times.length).toBeLessThanOrEqual(200);
+    for (let n = 1; n < times.length; n++) expect(times[n] - times[n - 1]).toBeGreaterThanOrEqual(10_000);
+  }, 30_000);
+
+  // Every 10 s from 0:10 to 10:20 (62 asks, the last the first past 10:12),
+  // then every 14 minutes to the day's end (102 more).
+  it("left on screen with one row that never finishes, asks 61 times in its first 10:12 and 164 in the day", async () => {
+    const w = world();
+    const watch = w.make();
+    watch.show();
+    watch.setRows([row(1, T0)]);
+    await w.run(T0 + 86_400_000 - 1);
+    const times = w.arrivals.map((one) => one.at);
+    expect(times.filter((at) => at < T0 + 612_000).length).toBe(61);
+    expect(times.length).toBe(164);
+  }, 30_000);
+
+  it.each([1, 2, 3, 4, 5, 6, 7, 8])("while reading is paused, a tab left on screen asks at most 5 times in any hour, for any pause end and every reply still paused (seed %i)", async (seed) => {
+    const random = seeded(seed);
+    // Each reply still pauses, until a time that is sometimes fixed and sometimes moves on with each reply.
+    const fixed = T0 + Math.floor(random() * 3_600_000);
+    const moving = random() < 0.5;
+    const w = world({
+      up: () => Math.floor(random() * 3000),
+      down: () => Math.floor(random() * 3000),
+      answer: (ids, at) => answering(() => false, { budget: { ...PAUSED, resumesAt: new Date(moving ? at + Math.floor(random() * 20 * 60_000) : fixed).toISOString() } })(ids, at),
+    });
+    const watch = w.make();
+    watch.show();
+    watch.setRows([row(1, T0)]);
+    await w.run(T0 + 4 * 3_600_000);
+    const times = w.arrivals.map((one) => one.at);
+    expect(busiest(times, 3_600_000)).toBeLessThanOrEqual(5);
+  }, 30_000);
+
+  // Asks at 0:10, then every 14 minutes: 14:10, 28:10, then the end at
+  // 41:30, 13:20 after the one before.
+  it("while reading is paused, asks once at the pause's known end", async () => {
+    const end = T0 + 10_000 + 2 * 840_000 + 800_000;
+    const w = world({ answer: (ids, at) => answering(() => false, { budget: at < end ? { ...PAUSED, resumesAt: new Date(end).toISOString() } : { ...PAUSED, paused: null, resumesAt: null } })(ids, at) });
+    const watch = w.make();
+    watch.show();
+    watch.setRows([row(1, T0)]);
+    await w.run(end + 1);
+    expect(w.arrivals.filter((one) => one.at === end)).toHaveLength(1);
+    // The pause is over and the row is old: the slow pace, not another ask at once.
+    await w.run(end + 13 * 60_000);
+    expect(w.arrivals.at(-1)!.at).toBe(end);
+  }, 30_000);
+});

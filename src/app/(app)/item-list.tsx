@@ -28,12 +28,14 @@ import { ImportRow } from "./import-row";
 import { DeletedLine, ItemRow, RETURN_FOCUS_FALLBACK, SectionLabel, useClearDeletedOnLeave, useReturnFocus, useSeen } from "./item-row";
 import { KeepFocusClearOfSave } from "./keep-focus-clear";
 import { ListSkeleton } from "./list-skeleton";
+import { useRegion } from "./live-region";
 import { PlayTestInvitation } from "./play-test-invitation";
 import { ReviewNotice } from "./review-notice";
 import { useSave } from "./save-provider";
 import { SearchArea } from "./search";
 import { SlowDownLine } from "./slow-down-line";
 import { StaleNotice } from "./stale-notice";
+import { useWaitingRows } from "./waiting-rows";
 import { WaysToSave } from "./ways-to-save";
 
 // The times on screen are refreshed twice a minute. The first render in the
@@ -151,7 +153,9 @@ export function ItemList(props: ItemListProps) {
  * visit as they were when home asked: the server had those that it had
  * stored by then. And what the item page had seen by then, which the answer
  * is newer than, and the item the person opened, when this is the Back from
- * it (USE-161).
+ * it (USE-161). `onRead` hears when it asks, and the page when the answer
+ * comes, or null when none was taken: home's asks about its waiting rows wait
+ * for it (USE-336).
  */
 function useFirstPageAgain(
   owner: string,
@@ -159,18 +163,20 @@ function useFirstPageAgain(
   held: ListState,
   added: readonly ListItem[],
   onPage: (page: LoadedPage, saved: readonly ListItem[], seen: ReadonlyMap<string, SeenRow>, opened: string | null) => void,
+  onRead: { started(): void; settled(page: LoadedPage | null): void },
 ): boolean {
   const { dispatch } = useSave();
   const [asking, setAsking] = useState(false);
-  const latest = useRef({ held, added, onPage });
+  const latest = useRef({ held, added, onPage, onRead });
   useLayoutEffect(() => {
-    latest.current = { held, added, onPage };
+    latest.current = { held, added, onPage, onRead };
   });
 
   useLayoutEffect(() => {
     let current = true;
     async function ask() {
       setAsking(true);
+      latest.current.onRead.started();
       const saved = latest.current.added;
       // The answer is newer than what the item page has seen so far, but not
       // always than what it sees from now on, such as the reply to a
@@ -188,8 +194,11 @@ function useFirstPageAgain(
       // Home was left meanwhile, or a newer page came: the next showing asks again.
       if (!current) return;
       setAsking(false);
-      if (page === "account_changed") dispatch({ type: "account_changed" });
-      else if (page !== null && typeof page === "object" && "items" in page) latest.current.onPage(page, saved, seen, opened?.id ?? null);
+      const taken = page !== null && typeof page === "object" && "items" in page ? page : null;
+      // The page is taken down for another account: nothing more is asked.
+      if (page === "account_changed") return dispatch({ type: "account_changed" });
+      if (taken) latest.current.onPage(taken, saved, seen, opened?.id ?? null);
+      latest.current.onRead.settled(taken);
     }
     const onPageShow = (event: PageTransitionEvent) => {
       if (event.persisted) void ask();
@@ -236,7 +245,7 @@ function LoadedList({
   reviewAccount = false,
   search,
 }: ItemListProps) {
-  const { dispatch } = useSave();
+  const { state: saving, dispatch } = useSave();
   const added = useAdded(owner);
   const { now, timeZone } = useClock(serverNow);
   /** What the server drew home with. */
@@ -296,8 +305,26 @@ function LoadedList({
   // once the router has let this one go. A layout effect, never during render.
   useLayoutEffect(() => keepHome(owner, list, older, around), [owner, list, older, around]);
   const keepSearch = useCallback((next: KeptSearch) => noteHomeSearch(owner, next), [owner]);
-  // Or in answer to this, when home is shown again.
-  const asking = useFirstPageAgain(owner, serverNow, list, added, (page, saved, seen, opened) => takeFirstPage(page, "back", saved, seen, opened));
+  // Home's one polite status region, outside the list, so it outlasts the
+  // list drawn again or search results in its place (USE-336). It waits while
+  // the add sheet is open, which makes the rest of home inert.
+  const [said, say] = useRegion(saving.open);
+  // Home's waiting rows turn into their finished rows by themselves while it
+  // is on screen (USE-336). The answers change only what is seen of a row:
+  // never the list held, its cursor, or what keeps a row after Back.
+  const watch = useWaitingRows({
+    owner,
+    items,
+    budget,
+    onBudget: (newer) => setAround((before) => ({ ...before, budget: newer })),
+    onAccountChanged: () => dispatch({ type: "account_changed" }),
+    say,
+  });
+  // Or in answer to this, when home is shown again. The asks about waiting rows wait for it.
+  const asking = useFirstPageAgain(owner, serverNow, list, added, (page, saved, seen, opened) => takeFirstPage(page, "back", saved, seen, opened), {
+    started: () => watch.readStarted(),
+    settled: (page) => watch.pageRead(page ? new Set(page.items.map((item) => item.id)) : null),
+  });
   // Home shown again does not show the guide before the server has
   // answered, unless the last item was deleted in this visit.
   const skeleton = items.length === 0 && !importBacklog && asking && loaded.length === 0;
@@ -380,6 +407,8 @@ function LoadedList({
     if (newer) setAround((before) => ({ ...before, budget: newer }));
     const allowance = page && typeof page === "object" && "dataBudget" in page ? page.dataBudget : null;
     if (allowance) setAround((before) => ({ ...before, dataBudget: allowance }));
+    // A page carries its rows' states: the asks about waiting rows start their pace again from it (USE-336).
+    if (page && typeof page === "object" && "items" in page) watch.answered();
     // Read as the answer comes: focus moved on while it loaded stays where it is.
     const pressed = moreButtonRef.current;
     moreHadFocus.current = pressed !== null && document.activeElement === pressed;
@@ -454,8 +483,11 @@ function LoadedList({
             />
           )}
         </SearchArea>
-        {/* Drawn again with all of home, so whatever home draws taller above the focused control never leaves it under the floating Save button (USE-297). */}
+        {/* Drawn again with all of home, so whatever home draws taller above the focused control never leaves it under the floating Save button (USE-297), a row that fills in by itself included (USE-336). */}
         <KeepFocusClearOfSave loadingMore={list.more === "loading"} />
+        <p role="status" className="sr-only">
+          {said}
+        </p>
       </ImagesPaused>
     </ReadingPaused>
   );
@@ -585,16 +617,28 @@ export function LoadError(props: LoadErrorProps) {
 }
 
 function LoadErrorScreen({ owner, serverNow, search }: LoadErrorProps) {
+  const { state: saving, dispatch } = useSave();
   const saved = useAdded(owner);
   const added = useSeen(owner, saved);
   useReturnFocus(saved);
   useClearDeletedOnLeave();
   const { now, timeZone } = useClock(serverNow);
+  // The rows saved in this visit fill in by themselves here too, and are said
+  // as on home (USE-336). This screen shows no pause notice to follow.
+  const [said, say] = useRegion(saving.open);
+  useWaitingRows({ owner, items: added, budget: null, onAccountChanged: () => dispatch({ type: "account_changed" }), say });
   return (
-    // The search box stays above all of it: a search may work when the list did not.
-    <SearchArea owner={owner} now={now} timeZone={timeZone} initial={search}>
-      {(searching) => <LoadErrorBlock added={added} now={now} timeZone={timeZone} searching={searching} />}
-    </SearchArea>
+    <>
+      {/* The search box stays above all of it: a search may work when the list did not. */}
+      <SearchArea owner={owner} now={now} timeZone={timeZone} initial={search}>
+        {(searching) => <LoadErrorBlock added={added} now={now} timeZone={timeZone} searching={searching} />}
+      </SearchArea>
+      {/* A saved row that grows above "Try again", or the focused one itself, is kept clear of the Save button (USE-297, USE-336). */}
+      <KeepFocusClearOfSave loadingMore={false} />
+      <p role="status" className="sr-only">
+        {said}
+      </p>
+    </>
   );
 }
 

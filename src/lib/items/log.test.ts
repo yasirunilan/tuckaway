@@ -16,6 +16,11 @@ describe("item endpoint logs", () => {
     });
   });
 
+  // USE-336: home's asks about its waiting rows log how many, never which.
+  it("write a status ask's two counts", () => {
+    expect(JSON.parse(itemLogLine({ event: "status", outcome: "ok", asked: 3, waiting: 1, ms: 9 }))).toEqual({ source: "items", event: "status", outcome: "ok", asked: 3, waiting: 1, ms: 9 });
+  });
+
   it("drop every field that is not on the list", () => {
     const fields = { event: "detail", outcome: "ok", userId: ID, title: "t", url: "https://example.com/", note: "n", path: "u/f.png", signedUrl: "https://s/x?token=t", error: "row (secret) failed" };
     expect(safeItemLogFields(fields)).toEqual({ event: "detail", outcome: "ok" });
@@ -31,6 +36,10 @@ describe("item endpoint logs", () => {
     ["a time that is not a count", { ms: "12; secret" }],
     ["a negative time", { ms: -1 }],
     ["an endless time", { ms: Number.POSITIVE_INFINITY }],
+    ["a count of asked rows that is a list of ids", { asked: [ID] }],
+    ["a count of asked rows that is not whole", { asked: 2.5 }],
+    ["a count of waiting rows that is an id", { waiting: ID }],
+    ["a negative count of waiting rows", { waiting: -1 }],
   ])("drop %s", (_what, change) => {
     const line = itemLogLine({ event: "detail", outcome: "ok", ...change } as never);
     expect(line).not.toMatch(/secret|script|Saved|[A-Z]/);

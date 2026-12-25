@@ -1,0 +1,345 @@
+import { act, render } from "@testing-library/react";
+import { Activity, createElement, type ActivityProps, type ComponentProps, type ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { resetLiveHalt } from "@/lib/items/live";
+import { resetOpened, type SeenRow } from "@/lib/items/opened";
+import { toListItem, type ListItem } from "@/lib/items/summary";
+import { INITIAL_SAVE_STATE } from "@/lib/save/state";
+
+import { AddControl } from "./add-control";
+import { ItemList, LoadError } from "./item-list";
+import { REGION_GAP_MS, REGION_HOLD_MS } from "./live-region";
+import { SaveProvider, useSave } from "./save-provider";
+import { resetPauseSaid } from "./waiting-rows";
+
+// Home's waiting rows turn into their finished rows by themselves while home
+// is on screen (USE-336; arch207's plan, tests 10 to 16). A made-up clock and
+// a made-up server: each status ask is answered at once with what the test
+// says, and every request is recorded.
+
+vi.mock("next/link", () => ({
+  default: ({ href, children, className, onNavigate }: { href: unknown; children?: ReactNode; className?: string; onNavigate?: () => void }) =>
+    createElement("a", { href: String(href), className, onClick: (event: Event) => (event.preventDefault(), onNavigate?.()) }, children),
+}));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh() {}, push() {}, replace() {} }) }));
+
+const OWNER = "11111111-1111-4111-8111-111111111111";
+const OTHER = "22222222-2222-4222-8222-222222222222";
+const LOADED_AT = Date.parse("2026-12-05T13:00:00Z");
+
+const idOf = (n: number) => `00000000-0000-4000-8000-0000000000${String(n).padStart(2, "0")}`;
+
+/** A row saved `n` minutes after 12:50, the higher the newer: with the clock at 13:00, every one is young. */
+function item(n: number, change: Partial<ListItem> = {}): ListItem {
+  const minute = 50 + Math.floor(n / 10);
+  return {
+    ...toListItem({ id: idOf(n), kind: "link", status: "pending", sourceUrl: `https://example.com/made-up-${n}`, note: null, skipAi: false, createdAt: `2026-12-05T12:${minute}:${String(n % 10).padStart(2, "0")}+00:00`, title: null }),
+    ...change,
+  };
+}
+
+/** What the list itself would draw for row `n` finished: the row an answer carries. */
+const READY: (n: number) => SeenRow = (n) => ({ status: "ready", title: `Made-up page ${n}`, titleFrom: "title", site: "example.com", notAnalyzed: false, unreadable: false });
+const FAILED: (n: number) => SeenRow = (n) => ({ status: "failed", title: `example.com/made-up-${n}`, titleFrom: "link", site: "example.com", notAnalyzed: false, unreadable: false });
+const UNREADABLE: SeenRow = { status: "ready", title: "", titleFrom: "kind", site: null, notAnalyzed: false, unreadable: true };
+const asListItem = (n: number, row: SeenRow): ListItem => ({ ...item(n), status: row.status, title: row.title, site: row.site, notAnalyzed: row.notAnalyzed, unreadable: row.unreadable, thumbUrl: null });
+
+type ListProps = ComponentProps<typeof ItemList>;
+const HOME: ListProps = { owner: OWNER, initial: { items: [item(3), item(2, { status: "ready", title: "Made-up ready page" }), item(1)], nextCursor: null }, serverNow: LOADED_AT, importBacklog: null };
+
+let save: ReturnType<typeof useSave>["dispatch"] = () => {};
+function Saver() {
+  save = useSave().dispatch;
+  return null;
+}
+
+/** Home as the router holds it, with the sheet after the list as on the page. */
+function home(mode: "visible" | "hidden", props: Partial<ListProps> = {}) {
+  const main = createElement("main", null, createElement(ItemList, { ...HOME, ...props }), createElement(AddControl));
+  return createElement(SaveProvider, { initial: { ...INITIAL_SAVE_STATE, owner: OWNER } }, createElement(Activity, { mode } as ActivityProps, main), createElement(Saver));
+}
+
+type Finished = Record<string, SeenRow>;
+type Reply = { status?: number; body?: Record<string, unknown>; headers?: Record<string, string> };
+
+/**
+ * The made-up server. A status ask is answered at once: `finished` rows with
+ * their row, the others waiting, or `reply` as given. A page read waits for
+ * `answerPage`. Every request is recorded.
+ */
+function server() {
+  const asked: { path: string; ids: string[]; account: string | null; at: number }[] = [];
+  const pages: ((response: Response) => void)[] = [];
+  const world = { finished: {} as Finished, reply: null as Reply | null, owner: OWNER };
+  vi.stubGlobal("fetch", (input: string, init: RequestInit) => {
+    const url = new URL(input, "https://tuckaway.example");
+    asked.push({ path: url.pathname, ids: url.searchParams.getAll("id"), account: new Headers(init.headers).get("x-tuckaway-account"), at: Date.now() });
+    if (url.pathname !== "/api/items/status") return new Promise<Response>((resolve) => pages.push(resolve));
+    if (world.reply) return Promise.resolve(Response.json(world.reply.body ?? {}, { status: world.reply.status ?? 200, headers: world.reply.headers }));
+    const items = url.searchParams.getAll("id").map((id) => (world.finished[id] ? { id, status: world.finished[id].status, savedAt: "2026-12-05T12:50:00.000000Z", row: world.finished[id] } : { id, status: "pending", savedAt: "2026-12-05T12:59:00.000000Z" }));
+    return Promise.resolve(Response.json({ items, now: new Date(Date.now()).toISOString(), owner: world.owner }));
+  });
+  return {
+    asked,
+    world,
+    statusAsks: () => asked.filter((one) => one.path === "/api/items/status"),
+    async answerPage(body: Record<string, unknown>) {
+      pages.shift()?.(Response.json({ importBacklog: null, budget: null, owner: OWNER, nextCursor: null, ...body }));
+      await wait(0);
+    },
+  };
+}
+
+const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+const rowOf = (n: number) => document.querySelector<HTMLAnchorElement>(`main li a[href="/items/${idOf(n)}"]`)!.closest("li")!;
+const linkOf = (n: number) => document.querySelector<HTMLAnchorElement>(`main li a[href="/items/${idOf(n)}"]`)!;
+/** The polite status region that said `text`, drawn outside the list. */
+const regionSaying = (text: string) => [...document.querySelectorAll<HTMLElement>('[role="status"]')].find((element) => element.textContent === text);
+
+/** Every text a status region on the page holds from now on, in order, as a screen reader would meet them. */
+function heard(): string[] {
+  const texts: string[] = [];
+  const last = new Map<Element, string>();
+  new MutationObserver(() => {
+    for (const element of document.querySelectorAll('[role="status"], [role="alert"]')) {
+      const text = element.textContent ?? "";
+      if (text && text !== last.get(element)) texts.push(text);
+      last.set(element, text);
+    }
+  }).observe(document.body, { childList: true, characterData: true, subtree: true });
+  return texts;
+}
+
+/** The row as the list draws a row read already finished: what the answer's row must look like. */
+function drawnFinished(n: number, row: SeenRow): string {
+  const view = render(
+    // A millisecond later, so it is a page new to home and asks for nothing.
+    createElement(SaveProvider, { initial: { ...INITIAL_SAVE_STATE, owner: OWNER } }, createElement("main", null, createElement(ItemList, { ...HOME, serverNow: LOADED_AT + 1, initial: { items: [asListItem(n, row)], nextCursor: null } }))),
+  );
+  const html = rowOf(n).outerHTML;
+  view.unmount();
+  return html;
+}
+
+function setVisibility(state: "visible" | "hidden") {
+  Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+  document.dispatchEvent(new Event("visibilitychange"));
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: LOADED_AT });
+  resetOpened();
+  resetLiveHalt();
+  resetPauseSaid();
+  setVisibility("visible");
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe("home's waiting rows turn by themselves (USE-336)", () => {
+  it("asks about the waiting rows 10 s after the page's answer, makes no other request, and draws a finished row exactly as a finished row is drawn", async () => {
+    const network = server();
+    render(home("visible"));
+    await wait(9_999);
+    expect(network.asked).toEqual([]);
+    network.world.finished[idOf(3)] = READY(3);
+    await wait(1);
+    expect(network.asked).toEqual([{ path: "/api/items/status", ids: [idOf(3), idOf(1)], account: OWNER, at: LOADED_AT + 10_000 }]);
+    expect(rowOf(3).outerHTML).toBe(drawnFinished(3, READY(3)));
+    // The other still waits, and is asked about 10 s later, alone.
+    await wait(10_000);
+    expect(network.statusAsks().at(-1)!.ids).toEqual([idOf(1)]);
+    expect(network.asked.filter((one) => one.path !== "/api/items/status")).toEqual([]);
+  });
+
+  it("turns a row saved in this visit 10 s after its save's answer, in place, with focus, the search text and the order unchanged", async () => {
+    const network = server();
+    render(home("visible", { initial: { items: [item(2, { status: "ready", title: "Made-up ready page" })], nextCursor: null } }));
+    await wait(5_000);
+    await act(async () => save({ type: "add", key: 0, item: item(9), announce: "Saved." }));
+    const search = document.querySelector<HTMLInputElement>("main input")!;
+    act(() => linkOf(9).focus());
+    const [li, link] = [rowOf(9), linkOf(9)];
+    const order = [...document.querySelectorAll("main li")].map((row) => row.textContent);
+    network.world.finished[idOf(9)] = FAILED(9);
+    await wait(9_999);
+    expect(network.statusAsks()).toEqual([]);
+    await wait(1);
+    expect(network.statusAsks().map((one) => one.ids)).toEqual([[idOf(9)]]);
+    expect(rowOf(9)).toBe(li);
+    expect(linkOf(9)).toBe(link);
+    expect(document.activeElement).toBe(link);
+    expect(rowOf(9).outerHTML).toBe(drawnFinished(9, FAILED(9)));
+    expect([...document.querySelectorAll("main li")]).toHaveLength(order.length);
+    expect(search.value).toBe("");
+  });
+
+  it("keeps a row's li and link, and focus on its link, when it turns \"can't be shown\"", async () => {
+    const network = server();
+    render(home("visible"));
+    act(() => linkOf(3).focus());
+    const [li, link] = [rowOf(3), linkOf(3)];
+    network.world.finished[idOf(3)] = UNREADABLE;
+    await wait(10_000);
+    expect(rowOf(3)).toBe(li);
+    expect(linkOf(3)).toBe(link);
+    expect(document.activeElement).toBe(link);
+    expect(li.textContent).toContain("This item can't be shown");
+    expect(li.outerHTML).toBe(drawnFinished(3, UNREADABLE));
+  });
+
+  it("turns a row from a \"Show more\" page too", async () => {
+    const network = server();
+    render(home("visible", { initial: { items: [item(2, { status: "ready", title: "Made-up ready page" })], nextCursor: "made-up-cursor" } }));
+    await act(async () => document.querySelector<HTMLButtonElement>("main section button")!.click());
+    await network.answerPage({ items: [item(1)] });
+    network.world.finished[idOf(1)] = READY(1);
+    await wait(10_000);
+    expect(network.statusAsks().map((one) => one.ids)).toEqual([[idOf(1)]]);
+    expect(rowOf(1).outerHTML).toBe(drawnFinished(1, READY(1)));
+  });
+
+  it("turns the rows saved in this visit on the screen for a list that couldn't be loaded", async () => {
+    const network = server();
+    render(createElement(SaveProvider, { initial: { ...INITIAL_SAVE_STATE, owner: OWNER } }, createElement("main", null, createElement(LoadError, { owner: OWNER, serverNow: LOADED_AT })), createElement(Saver)));
+    await act(async () => save({ type: "add", key: 0, item: item(9), announce: "Saved." }));
+    network.world.finished[idOf(9)] = READY(9);
+    const texts = heard();
+    await wait(10_000);
+    expect(network.statusAsks().map((one) => one.ids)).toEqual([[idOf(9)]]);
+    expect(rowOf(9).textContent).toContain("Made-up page 9");
+    await wait(REGION_GAP_MS);
+    expect(texts).toContain("A page you saved is ready.");
+  });
+});
+
+describe("arch194's case (USE-336, test 11)", () => {
+  it("shows a row finished when it finished, was sent back to wait by a first page, and finished the same way again", async () => {
+    const network = server();
+    const view = render(home("visible"));
+    network.world.finished[idOf(3)] = READY(3);
+    await wait(10_000);
+    expect(rowOf(3).textContent).toContain("Made-up page 3");
+    // Back: home's first page has it waiting again (sent back from another tab).
+    view.rerender(home("hidden"));
+    await wait(1_000);
+    view.rerender(home("visible"));
+    await wait(0);
+    network.world.finished = {};
+    await network.answerPage({ items: [item(3), item(2, { status: "ready", title: "Made-up ready page" }), item(1)] });
+    expect(rowOf(3).textContent).toContain("Reading this page");
+    // It finishes the same way again.
+    network.world.finished[idOf(3)] = READY(3);
+    await wait(10_000);
+    expect(rowOf(3).textContent).toContain("Made-up page 3");
+  });
+});
+
+describe("the takedown (USE-336, test 12)", () => {
+  it.each([
+    ["a 409", { status: 409, body: { error: "account_changed", message: "made-up" } }],
+    ["an answer for another account", null],
+  ])("on %s, shows the out-of-date notice, draws nothing and asks no more", async (_what, reply) => {
+    const network = server();
+    render(home("visible"));
+    if (reply) network.world.reply = reply;
+    else {
+      network.world.owner = OTHER;
+      network.world.finished[idOf(3)] = READY(3);
+    }
+    await wait(10_000);
+    expect(document.body.textContent).toContain("This tab is out of date");
+    expect(document.body.textContent).not.toContain("Made-up page 3");
+    await wait(3_600_000);
+    expect(network.statusAsks()).toHaveLength(1);
+  });
+});
+
+describe("home hidden and shown again (USE-336, tests 13 and 14)", () => {
+  it("asks nothing while the router hides home; shown again, waits for its first-page read, then asks only about the rows it didn't cover", async () => {
+    const network = server();
+    const view = render(home("visible"));
+    await wait(10_000);
+    expect(network.statusAsks()).toHaveLength(1);
+    view.rerender(home("hidden"));
+    await wait(3_600_000);
+    expect(network.statusAsks()).toHaveLength(1);
+    // Saved meanwhile from another page, then Back.
+    await act(async () => save({ type: "add", key: 0, item: item(9), announce: "Saved." }));
+    view.rerender(home("visible"));
+    await wait(60_000);
+    expect(network.asked.map((one) => one.path)).toEqual(["/api/items/status", "/api/items"]);
+    // The page holds the rows that were there, not the one saved after it was read.
+    await network.answerPage({ items: [item(3), item(2, { status: "ready", title: "Made-up ready page" }), item(1)] });
+    await wait(10_000);
+    expect(network.statusAsks().at(-1)!.ids).toEqual([idOf(9)]);
+  });
+
+  it("asks nothing while the tab is hidden, and once at once when it is shown again", async () => {
+    const network = server();
+    render(home("visible"));
+    await wait(10_000);
+    expect(network.statusAsks()).toHaveLength(1);
+    act(() => setVisibility("hidden"));
+    await wait(3_600_000);
+    expect(network.statusAsks()).toHaveLength(1);
+    act(() => setVisibility("visible"));
+    await wait(0);
+    expect(network.statusAsks().map((one) => one.at)).toEqual([LOADED_AT + 10_000, LOADED_AT + 3_610_000]);
+  });
+});
+
+describe("what a screen reader hears (USE-336, test 16)", () => {
+  it("says one line, politely, for an answer that finishes rows, and focus stays where it was", async () => {
+    const network = server();
+    render(home("visible"));
+    act(() => linkOf(2).focus());
+    const texts = heard();
+    network.world.finished[idOf(3)] = READY(3);
+    network.world.finished[idOf(1)] = FAILED(1);
+    await wait(10_000 + REGION_GAP_MS);
+    expect(texts).toEqual(["1 item you saved is ready, and 1 couldn't be read."]);
+    // Polite, and outside the list, so it outlasts the list drawn again.
+    const said = regionSaying("1 item you saved is ready, and 1 couldn't be read.")!;
+    expect(said.getAttribute("role")).toBe("status");
+    expect(said.closest("ul, li, section")).toBeNull();
+    expect(said.getAttribute("aria-live")).not.toBe("assertive");
+    expect(document.activeElement).toBe(linkOf(2));
+    // Nothing more: the rows are finished.
+    await wait(3_600_000);
+    expect(texts).toHaveLength(1);
+  });
+
+  it("holds the line while the add sheet is open, and says it 1.5 s after the sheet has closed", async () => {
+    const network = server();
+    render(home("visible"));
+    await act(async () => save({ type: "open" }));
+    const texts = heard();
+    network.world.finished[idOf(3)] = READY(3);
+    await wait(10_000 + 5_000);
+    expect(rowOf(3).textContent).toContain("Made-up page 3");
+    expect(texts).toEqual([]);
+    await act(async () => save({ type: "close" }));
+    await wait(REGION_HOLD_MS - 1);
+    expect(texts).toEqual([]);
+    await wait(1 + REGION_GAP_MS);
+    expect(texts).toEqual(["A page you saved is ready."]);
+  });
+
+  it("says nothing on a Back, even when the first page read brings finished rows", async () => {
+    const network = server();
+    const view = render(home("visible"));
+    view.rerender(home("hidden"));
+    await wait(1_000);
+    view.rerender(home("visible"));
+    await wait(0);
+    const texts = heard();
+    await network.answerPage({ items: [item(3, { status: "ready", title: "Made-up page 3" }), item(2, { status: "ready", title: "Made-up ready page" }), item(1, { status: "ready", title: "Made-up page 1" })] });
+    await wait(60_000);
+    expect(texts).toEqual([]);
+    expect(network.statusAsks()).toEqual([]);
+  });
+});

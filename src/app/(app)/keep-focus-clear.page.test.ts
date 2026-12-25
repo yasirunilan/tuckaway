@@ -2,7 +2,7 @@ import { act, render, screen } from "@testing-library/react";
 import { Activity, createElement, useLayoutEffect, useState, type ActivityProps, type ComponentProps, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { resetOpened } from "@/lib/items/opened";
+import { noteSeen, resetOpened } from "@/lib/items/opened";
 import { toListItem, type ItemsPage, type ListItem } from "@/lib/items/summary";
 import { startSearch } from "@/lib/search/state";
 import type { SearchItem } from "@/lib/search/types";
@@ -386,6 +386,108 @@ describe("the room kept for the focused control, when focus moves in the same ch
     act(() => screen.getByRole("button", { name: "Grow" }).click());
     expect(lines()).toBe(2);
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Elsewhere" }));
+    expect(moves).toEqual([]);
+  });
+});
+
+// USE-336: a waiting row fills in by itself through the overlay the item page
+// feeds (`noteSeen`), so home draws again and the row grows, above the
+// focused row or as the focused row itself. Here each row is placed from what
+// it draws: its title's lines (two when it is long), then its metadata line's
+// (two when "Not analyzed" joins it), so a row grows by its title or by its
+// metadata line alone.
+describe("home's focused control, when a waiting row fills in by itself (USE-336)", () => {
+  const LINE = 22;
+  const META = 20;
+  const titleLines = (li: Element) => ((li.querySelector("p")?.textContent?.length ?? 0) > 40 ? 2 : 1);
+  const metaLines = (li: Element) => (li.textContent?.includes("Not analyzed") ? 2 : 1);
+  const heightOf = (li: Element) => 14 + LINE * titleLines(li) + 4 + META * metaLines(li) + 14;
+  const rows = () => [...document.querySelectorAll("main li")];
+
+  function grown(this: Element): DOMRect {
+    if (this instanceof HTMLInputElement) return DOMRect.fromRect({ x: 16, y: 12, width: 288, height: 52 });
+    const li = this.closest("li");
+    if (!li) return DOMRect.fromRect({ x: 0, y: 0, width: 0, height: 0 });
+    let top = firstRowTop;
+    for (const row of rows()) {
+      if (row === li) break;
+      top += heightOf(row);
+    }
+    if (this === li) return DOMRect.fromRect({ x: 0, y: top, width: 320, height: heightOf(li) });
+    // The link: the title's lines only (whole-row.ts).
+    return DOMRect.fromRect({ x: 16, y: top + 14, width: 240, height: LINE * titleLines(li) });
+  }
+
+  const waiting = (n: number): ListItem => ({ ...item(n), status: "pending", notAnalyzed: false });
+  const WAITING = { initial: { items: [3, 2, 1].map(waiting), nextCursor: null } };
+  const LONG = "A made-up title long enough to take a second line";
+  /** What an answer brings for row `n`: a longer title, or only "Not analyzed" on its metadata line. */
+  const fill = (n: number, by: "title" | "metadata line") =>
+    act(() =>
+      noteSeen(OWNER, item(n).id, by === "title" ? { status: "ready", title: LONG, titleFrom: "title", site: null, notAnalyzed: false, unreadable: false } : { status: "ready", title: `Item ${n}`, titleFrom: "title", site: null, notAnalyzed: true, unreadable: false }, { fresh: true }),
+    );
+  const movesOn = () => moves.map((move) => ({ on: move.on, options: move.options, focused: move.focused }));
+
+  beforeEach(() => {
+    vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(grown);
+  });
+
+  async function drawn() {
+    server();
+    render(home("visible", WAITING));
+    await settle();
+  }
+
+  it.each(["title", "metadata line"] as const)("moves the page once, with no animation, when a row above the focused one grows by its %s", async (by) => {
+    await drawn();
+    // The last row ends 30px above the window's bottom.
+    firstRowTop = window.innerHeight - 30 - 3 * heightOf(rows()[0]);
+    rowLink(1).focus();
+    await fill(3, by);
+    expect(movesOn()).toEqual([{ on: "Item 1", options: MOVE, focused: true }]);
+    expect(document.activeElement).toBe(rowLink(1));
+  });
+
+  it.each(["title", "metadata line"] as const)("moves the page once when the focused row itself grows by its %s, with its link's margins measured again first", async (by) => {
+    await drawn();
+    firstRowTop = window.innerHeight - 30 - 3 * heightOf(rows()[0]);
+    rowLink(1).focus();
+    const margins: string[] = [];
+    vi.mocked(Element.prototype.scrollIntoView).mockImplementation(function (this: Element, options?: boolean | ScrollIntoViewOptions) {
+      moves.push({ on: this.textContent?.replace("Note: ", ""), options, titles: titles(), notice: false, focused: document.activeElement === this });
+      margins.push((this as HTMLElement).style.scrollMarginBottom);
+    });
+    await fill(1, by);
+    expect(movesOn()).toEqual([{ on: by === "title" ? LONG : "Item 1", options: MOVE, focused: true }]);
+    // The row's bottom less the link's, as the row is drawn now: the whole new row is brought into the room.
+    const li = rows()[2];
+    expect(margins).toEqual([`${li.getBoundingClientRect().bottom - rowLink(1).getBoundingClientRect().bottom}px`]);
+    expect(document.activeElement).toBe(rowLink(1));
+  });
+
+  it("leaves the page as it is when only a row below the focused one grows", async () => {
+    await drawn();
+    firstRowTop = window.innerHeight - 30 - 3 * heightOf(rows()[0]);
+    rowLink(3).focus();
+    await fill(1, "title");
+    expect(moves).toEqual([]);
+  });
+
+  it("leaves the page as it is from 768px, where the Save button doesn't float", async () => {
+    phone = false;
+    await drawn();
+    firstRowTop = window.innerHeight - 30 - 3 * heightOf(rows()[0]);
+    rowLink(1).focus();
+    await fill(1, "title");
+    await fill(3, "metadata line");
+    expect(moves).toEqual([]);
+  });
+
+  it("leaves the page as it is when no part of the focused row was on screen", async () => {
+    await drawn();
+    firstRowTop = window.innerHeight + 10;
+    rowLink(1).focus();
+    await fill(1, "title");
     expect(moves).toEqual([]);
   });
 });
