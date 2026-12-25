@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { generateX25519Identity, identityToRecipient } from "age-encryption";
+import { generateHybridIdentity, generateX25519Identity, identityToRecipient } from "age-encryption";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 // The wiring of one backup run: the settings decide what is read, the
@@ -14,11 +14,18 @@ const runBackup = vi.hoisted(() => vi.fn());
 const openBackupDatabase = vi.hoisted(() => vi.fn());
 const createQueue = vi.hoisted(() => vi.fn());
 const sendBackupPing = vi.hoisted(() => vi.fn());
+// The real B2 store, watched, so a test can see that a run never made one.
+const createB2Store = vi.hoisted(() => vi.fn());
 
 vi.mock("./run", async (original) => ({ ...(await original<typeof import("./run")>()), runBackup }));
 vi.mock("./dump", async (original) => ({ ...(await original<typeof import("./dump")>()), openBackupDatabase }));
 vi.mock("./notify", async (original) => ({ ...(await original<typeof import("./notify")>()), sendBackupPing }));
 vi.mock("../queue", () => ({ createQueue }));
+vi.mock("./b2", async (original) => {
+  const real = await original<typeof import("./b2")>();
+  createB2Store.mockImplementation(real.createB2Store);
+  return { ...real, createB2Store };
+});
 
 import { RECORDED, startFakePostgres, type FakePostgres, type Refusal } from "../../../../tests/fake-postgres";
 import { FakeStore } from "./fake-store";
@@ -30,8 +37,10 @@ const PING = "https://hc-ping.example.com/made-up-check";
 const RESULT = { outcome: "ok", accounts: 1, departed: 0, left: 0, uploaded: 2, hidden: 0, strays: 0, repaired: 0, snapshot: true };
 
 let recipient: string;
+let hybrid: string;
 beforeAll(async () => {
   recipient = await identityToRecipient(await generateX25519Identity());
+  hybrid = await identityToRecipient(await generateHybridIdentity());
 });
 
 let lines: string[];
@@ -48,6 +57,7 @@ beforeEach(() => {
   runBackup.mockReset().mockResolvedValue(RESULT);
   createQueue.mockReset().mockReturnValue({ name: "the queue" });
   sendBackupPing.mockReset().mockResolvedValue("ok");
+  createB2Store.mockClear();
 });
 
 afterEach(() => {
@@ -87,6 +97,44 @@ describe("a backup run", () => {
     expect(lines).toHaveLength(1);
     expect(JSON.parse(lines[0])).toMatchObject({ event: "backup_run", outcome: "config_error", setting: "store_bucket" });
     expect(lines[0]).not.toContain(PASSWORD);
+  });
+
+  // USE-335: the setting a deployer is likeliest to fill with the wrong line.
+  describe("with an age key it can't use", () => {
+    const EXPECTS =
+      'BACKUP_AGE_RECIPIENT takes the public key age-keygen prints after "Public key:": age1pq1… for a post-quantum key or age1… for a classic one. Never the AGE-SECRET-KEY- line.';
+    const LOGGED = ["accounts", "departed", "event", "hidden", "left", "ms", "outcome", "repaired", "setting", "snapshot", "source", "strays", "uploaded"];
+
+    it.each<[string, () => Promise<string>]>([
+      ["the post-quantum private key", () => generateHybridIdentity()],
+      ["the post-quantum public key cut at 1,000 characters", async () => hybrid.slice(0, 1000)],
+      ["the public key with age-keygen's label in front", async () => `Public key: ${hybrid}`],
+    ])("given %s, stops before the queue, the store and the database, and says what the setting takes", async (_name, make) => {
+      const value = await make();
+      const result = await startBackupRun(b2Settings({ BACKUP_AGE_RECIPIENT: value }));
+
+      expect(result).toEqual({ outcome: "config_error", setting: "age_recipient", expects: EXPECTS, accounts: 0, departed: 0, left: 0, uploaded: 0, hidden: 0, strays: 0, repaired: 0, snapshot: false });
+      for (const mock of [createQueue, createB2Store, openBackupDatabase, runBackup]) expect(mock).not.toHaveBeenCalled();
+      expect(sendBackupPing).toHaveBeenCalledWith(new URL(PING), "fail", "config_error");
+      // The words are in the reply only; the log line keeps to its codes and counts.
+      expect(lines).toHaveLength(1);
+      const logged = JSON.parse(lines[0]);
+      expect(Object.keys(logged).sort()).toEqual(LOGGED);
+      expect(logged).toMatchObject({ source: "worker", event: "backup_run", outcome: "config_error", setting: "age_recipient" });
+      const said = JSON.stringify(result) + lines.join("\n");
+      for (let at = 0; at + 16 <= value.length; at += 1) expect(said).not.toContain(value.slice(at, at + 16));
+    });
+
+    it("says it for the age key's setting alone", async () => {
+      expect(await startBackupRun(b2Settings({ BACKUP_B2_BUCKET: "b2-reserved" }))).not.toHaveProperty("expects");
+      expect(await startBackupRun(b2Settings({ BACKUP_HEALTHCHECK_URL: "" }))).not.toHaveProperty("expects");
+    });
+
+    it("runs with either kind of public key", async () => {
+      for (const key of [hybrid, recipient]) expect(await startBackupRun(b2Settings({ BACKUP_AGE_RECIPIENT: key }))).toEqual(RESULT);
+      expect(runBackup.mock.calls.map(([deps]) => deps.recipient)).toEqual([hybrid, recipient]);
+      expect(createB2Store).toHaveBeenCalledTimes(2);
+    });
   });
 
   it("with the alert's own address wrong, has nowhere to ping", async () => {
