@@ -53,7 +53,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { sanitizeProjectId } from "./db-ports.mjs";
-import { listBunConfigs, listEnvFiles } from "./stack-guard.mjs";
+import { lineShown, listBunConfigs, listEnvFiles, plainName, shown } from "./stack-guard.mjs";
 
 // Shared with `pnpm db:start` and `pnpm db:reset`'s check (USE-247).
 export { listBunConfigs, listEnvFiles };
@@ -169,10 +169,13 @@ export function stackCheck(config) {
     // `env(…)`, so what is written there isn't the id it uses.
     problems.push("supabase/config.toml writes its project_id with an escape or an env(…), so this can't tell which stack it names.");
   } else if (id.toLowerCase() === SHARED_PROJECT_ID) {
+    // The id as the checkout writes it, which can hold any character the CLI
+    // drops, such as ESC or U+202E: a plain one in quotes, as before, and any
+    // other as `shown` prints it (USE-307).
     problems.push(
       written === SHARED_PROJECT_ID
         ? `supabase/config.toml still has the project_id every checkout has, "${SHARED_PROJECT_ID}".`
-        : `supabase/config.toml has project_id ${JSON.stringify(written)}, the same stack as "${SHARED_PROJECT_ID}", the project_id every checkout has.`,
+        : `supabase/config.toml has project_id ${plainName(written) ? JSON.stringify(written) : shown(written)}, the same stack as "${SHARED_PROJECT_ID}", the project_id every checkout has.`,
     );
   }
   const api = tablePort(config, "api");
@@ -190,12 +193,15 @@ export function stackCheck(config) {
  * One line for each .env file in the checkout, by its name alone. The file
  * isn't read: whatever it sets, the Bun the CLI is built with loads every
  * variable in it into the CLI, past the drill's list, and the CLI reads it
- * for its file's env(…) values.
+ * for its file's env(…) values. A plain name is printed in backticks, and
+ * any other as stack-guard.mjs's `shown` prints it, in double quotes with
+ * every character outside printable ASCII escaped, so that a file's name
+ * can't change what the terminal shows (USE-307).
  * @param {string[]} files relative to the checkout
  * @returns {string[]}
  */
 export function envFileProblems(files) {
-  return files.map((file) => `\`${file}\` is an \`.env\` file. The CLI takes settings from it, whatever the drill passes. Move it out of this checkout.`);
+  return files.map((file) => `${plainName(file) ? `\`${file}\`` : shown(file)} is an \`.env\` file. The CLI takes settings from it, whatever the drill passes. Move it out of this checkout.`);
 }
 
 // What the drill starts gets only the variables below, built from nothing:
@@ -532,7 +538,7 @@ export function main(
     ...stack.problems,
     ...envFileProblems(envFiles()),
     ...bunConfigs().map(
-      (file) => `${file} is in this checkout's folder: the Bun the CLI is built with reads it, and its preload could set SUPABASE_* variables inside the CLI. Move it out of this checkout.`,
+      (file) => `${shown(file)} is in this checkout's folder: the Bun the CLI is built with reads it, and its preload could set SUPABASE_* variables inside the CLI. Move it out of this checkout.`,
     ),
   ];
   const refusals = problems.length > 0 ? ["This checkout's local stack isn't one of its own (README, health check 42):", ...problems.map((problem) => `  ${problem}`)] : [];
@@ -569,8 +575,10 @@ export function main(
   const warnOthers = (others) => {
     if (others.length === 0) log("No other local stack is running.");
     else {
+      // Their project ids come from Docker's labels, which any stack sets:
+      // repeated with any control character or bidi mark escaped (USE-307).
       error(
-        `Warning: other local stacks are running: ${others.join(", ")}. Health check 42 runs the drill only while no coding agent works on this computer: whatever runs here can reach the drill's stack until \`pnpm backup:drill stop\`.`,
+        `Warning: other local stacks are running: ${others.map(lineShown).join(", ")}. Health check 42 runs the drill only while no coding agent works on this computer: whatever runs here can reach the drill's stack until \`pnpm backup:drill stop\`.`,
       );
     }
   };
