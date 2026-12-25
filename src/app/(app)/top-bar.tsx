@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 
-import { FOCUS } from "@/components/button";
+import { FOCUS, PRESS } from "@/components/button";
 import { ArrowLeftIcon } from "@/components/icons";
 
 import { TopBarSave } from "./add-control";
@@ -9,7 +9,7 @@ import { BackAction, HistoryBack, SettingsLink, WhenCurrent } from "./top-bar-ac
 import { Wordmark } from "./wordmark";
 
 /** The muted text button of the top bar, as a link. */
-const TOP_BAR_LINK = `inline-flex min-h-11 items-center gap-1.5 text-label font-medium text-muted ${FOCUS}`;
+const TOP_BAR_LINK = `inline-flex min-h-11 items-center gap-1.5 rounded-control text-label font-medium text-muted ${PRESS} ${FOCUS}`;
 
 /**
  * The top bar: the wordmark, and on the right whatever the page puts there.
