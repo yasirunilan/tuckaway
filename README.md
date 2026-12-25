@@ -721,7 +721,7 @@ Cloudflare's script runs on the sign-in, create-account and delete-account pages
 2. **Cloudflare** (a free account, no card). Turnstile > Add widget. Hostname: the app's production host name **only**. Widget mode: **Managed**. Pre-clearance: **No**. Copy the site key and the secret key.
 3. **Check the secret,** without typing it into your shell history:
    ```sh
-   read -rs S; curl -s https://challenges.cloudflare.com/turnstile/v0/siteverify -d secret="$S" -d response=XXXX.DUMMY.TOKEN.XXXX; unset S
+   read -rs S; printf 'secret=%s' "$S" | curl -s https://challenges.cloudflare.com/turnstile/v0/siteverify -d @- -d response=XXXX.DUMMY.TOKEN.XXXX; unset S
    ```
    It should print `invalid-input-response`. `invalid-input-secret` means the wrong secret.
 4. **Vercel, Production only:** `TURNSTILE_SITE_KEY`, plain, and `TURNSTILE_SECRET_KEY`, Sensitive (see "Settings on Vercel"). Leave `BOT_CHECK` unset. Redeploy.
@@ -1576,11 +1576,9 @@ If the tool can't run, the same steps work with B2's tool, age and psql. With th
    update public.jobs set status = 'queued', attempts = greatest(attempts - 1, 0), run_after = now(), locked_at = null, lock_token = null where status = 'running';
    update public.image_cleanups set status = 'queued', attempts = greatest(attempts - 1, 0), run_after = now(), locked_at = null, lock_token = null where status = 'running';
    ```
-5. After the rows, upload each file object to the `items` bucket at the path its item's `file_path` names (`<account id>/<item id>.jpg`, `.png` or `.webp`), with the new project's secret key, typed in so it stays out of your shell's history:
+5. After the rows, upload each file object to the `items` bucket at the path its item's `file_path` names (`<account id>/<item id>.jpg`, `.png` or `.webp`). Write a file `uploads.txt` with one line per file object: its file's name, a space, and the path its item's `file_path` names. Then run the line below, paste the new project's secret key when the shell waits, and press Enter. Each upload prints its answer.
    ```sh
-   read -rs SUPABASE_SECRET_KEY
-   curl -X POST "https://<new project ref>.supabase.co/storage/v1/object/items/<file_path>" \
-     -H "apikey: $SUPABASE_SECRET_KEY" -H "content-type: application/octet-stream" --data-binary @<name>.bin
+   read -rs K; while read -r f p || [ -n "$f" ]; do printf '%s: ' "$f"; printf 'apikey: %s\n' "$K" | curl -sS -X POST "https://<new project ref>.supabase.co/storage/v1/object/items/$p" -H @- -H "content-type: application/octet-stream" --data-binary @"$f"; echo; done < uploads.txt; unset K
    ```
 
 This checks neither the snapshot's proof nor the sign-in rows, and skips the main-key check. After step 3, in SQL Editor, `select count(*) from auth.users where role is distinct from 'authenticated' or aud is distinct from 'authenticated' or coalesce(encrypted_password, '') <> '';` must answer 0; if it doesn't, the snapshot isn't one your deployment made: delete the new project and start again from an older snapshot. Before relying on it, start the app with the main key and open a few items.
@@ -1804,18 +1802,15 @@ Do these after the first deployment and after any change to the settings. Use on
     ```
     It should be refused (an error such as "Object not found") and hold no `signedURL`. If you get a `signedURL`, the guard does not hold on the hosted storage: do not use it, and tell the team.
 
-    **(b) Optional: does the hosted storage still accept a download token on the signed resumable route?** This only records the residual of threat 206; the app is safe either way, because nothing in it signs a download link and no session can. It needs a download link signed with the secret key, which the app never does, so it uses the secret key on your own computer for one signing command, and nowhere else. Put the key in the shell for that command only, from Project Settings > API Keys, without saving it in a file or your shell's history (`read -rs SECRET_KEY`, paste it, then press Enter); the last line below removes it again:
+    **(b) Optional: does the hosted storage still accept a download token on the signed resumable route?** This only records the residual of threat 206; the app is safe either way, because nothing in it signs a download link and no session can. It needs a download link signed with the secret key, which the app never does, so it uses the secret key on your own computer for one signing command, and nowhere else. Paste the key from Project Settings > API Keys when the shell waits, and press Enter. `read -rs` keeps it off the screen and out of your shell's history, curl reads it on its standard input rather than its command line, and the shell forgets it when the line ends.
     ```sh
-    read -rs SECRET_KEY
-    curl -s -X POST "https://<project ref>.supabase.co/storage/v1/object/sign/items/$IMAGE_PATH" \
-      -H "apikey: $SECRET_KEY" -H "content-type: application/json" -d '{"expiresIn": 60}'
+    read -rs K; printf 'apikey: %s\n' "$K" | curl -s -X POST "https://<project ref>.supabase.co/storage/v1/object/sign/items/$IMAGE_PATH" -H @- -H "content-type: application/json" -d '{"expiresIn": 60}'; unset K
     ```
     Copy the `token=` value from the `signedURL` in the answer, and within the minute send only the creation request of a resumable upload of 1,024 bytes at that same path (not 0 bytes: an empty upload can finish as soon as it is made):
     ```sh
     curl -si -X POST "https://<project ref>.supabase.co/storage/v1/upload/resumable/sign" \
       -H "apikey: <publishable key>" -H "x-signature: <token>" -H "tus-resumable: 1.0.0" -H "upload-length: 1024" \
       -H "upload-metadata: bucketName $(printf items | base64),objectName $(printf '%s' "$IMAGE_PATH" | base64 | tr -d '\n')" | head -5
-    unset SECRET_KEY
     ```
     Send nothing more to it. **A `4xx`, such as "Token is not scoped for upload", means the hosted storage refuses download tokens there**: the gap is closed at storage too. **A `201` with a `location` means it still accepts them**: the app is still safe, because nothing in it signs a download link and no session can, but write it down and tell the team. Your image is not touched: an upload that is never finished stores nothing at that name.
 
