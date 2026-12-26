@@ -430,7 +430,7 @@ describe("after deleting from a row", () => {
     const network = heldFetch();
     const page = createElement("main", null, createElement(HomeHeading), createElement(LoadError, { owner: OWNER, serverNow: NOW }));
     render(createElement(SaveProvider, { initial: { ...INITIAL_SAVE_STATE, owner: OWNER, added: [A] } }, page));
-    expect(screen.getByText("Saved in this visit")).toBeDefined();
+    expect(screen.getByText("Added in this visit")).toBeDefined();
     await user.click(deleteOf(A));
     await user.click(screen.getByRole("button", { name: "Delete" }));
     const dialog = document.querySelector("dialog")!;
@@ -752,12 +752,12 @@ function endsWithDeleteSpace(row: Element): boolean {
 }
 
 describe("rows with no Delete", () => {
-  it("has none on an image still uploading, which keeps its space, nor outside a list that deletes", () => {
-    const uploading: ListItem = { ...row(A.id, "A made-up picture", { kind: "image", note: null }), status: "uploading" };
-    const list = createElement("main", null, createElement("ul", null, createElement(ItemRow, { item: uploading, now: NOW, timeZone: "UTC" })));
+  it("has none on a row still saving (USE-172), which keeps its space, nor outside a list that deletes", () => {
+    const saving: ListItem = { ...row(A.id, "A made-up picture", { kind: "image", note: null }), status: "saving" };
+    const list = createElement("main", null, createElement("ul", null, createElement(ItemRow, { item: saving, now: NOW, timeZone: "UTC" })));
     render(createElement(RowDeletes, { owner: OWNER, backups: false, onAccountChanged() {} }, list));
     expect(screen.queryByRole("button")).toBeNull();
-    // So its thumbnail lines up with the others', and stays put when its row gains its Delete.
+    // So its thumbnail lines up with the others', and stays put when its row is saved and gains its Delete.
     expect(endsWithDeleteSpace(document.querySelector("li")!)).toBe(true);
     cleanup();
     // The share screen draws a row with no list around it: no Delete, and no space for one.
@@ -766,7 +766,7 @@ describe("rows with no Delete", () => {
     expect(screen.getByRole("link")).toBeDefined();
     expect(document.querySelector("[data-delete-space]")).toBeNull();
     cleanup();
-    render(createElement("ul", null, createElement(ItemRow, { item: uploading, now: NOW, timeZone: "UTC" })));
+    render(createElement("ul", null, createElement(ItemRow, { item: saving, now: NOW, timeZone: "UTC" })));
     expect(document.querySelector("[data-delete-space]")).toBeNull();
   });
 

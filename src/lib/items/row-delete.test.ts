@@ -48,7 +48,8 @@ describe("the confirmation opened from a row", () => {
     expect(sheetItemOf(toListItem(source({ status: "failed" })))).toMatchObject({ status: "failed", skipAi: false });
   });
 
-  it("is not offered for an image still uploading", () => {
-    expect(sheetItemOf({ ...toListItem(source({ kind: "image", sourceUrl: null })), status: "uploading" })).toBeNull();
+  it("is not offered for a row still saving or not saved (USE-172)", () => {
+    expect(sheetItemOf({ ...toListItem(source({ kind: "image", sourceUrl: null })), status: "saving" })).toBeNull();
+    expect(sheetItemOf({ ...toListItem(source()), status: "not_saved" })).toBeNull();
   });
 });

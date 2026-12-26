@@ -29,7 +29,8 @@ export function rowTitle(row: Pick<ListItem, "title" | "unreadable">): string {
 
 /**
  * The confirmation for a row's item, fixed as it opens from what the row
- * knows then. Null for an image still uploading, which has no Delete.
+ * knows then. Null for a row still saving or not saved (USE-172), which has
+ * no Delete.
  *
  * The title line is the row's own title, as the row shows it (decision 4):
  * for a link or a note saved without a title, the address or the note's
@@ -45,6 +46,6 @@ export function rowTitle(row: Pick<ListItem, "title" | "unreadable">): string {
  * behind a waiting or failed status.
  */
 export function sheetItemOf(row: ListItem): SheetItem | null {
-  if (row.status === "uploading") return null;
+  if (row.status === "saving" || row.status === "not_saved") return null;
   return { id: row.id, kind: row.kind, status: row.status, skipAi: row.notAnalyzed, title: rowTitle(row) };
 }

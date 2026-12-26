@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type LiHTMLAttributes, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 
 import { TrashIcon } from "@/components/icons";
@@ -289,23 +289,27 @@ const ROW_LINK = "hover:bg-sunken has-[a:focus-visible]:outline-2 has-[a:focus-v
 /** Filled at once while pressed, fading after release (USE-309), except while it is swiped or open. */
 const ROW_PRESS = "press-row";
 
-type SwipeRowProps = {
+/** The row's own focus, which only "Try again" gives it (USE-172). */
+type RowFocus = Pick<LiHTMLAttributes<HTMLLIElement>, "tabIndex" | "onFocus" | "onBlur">;
+
+type SwipeRowProps = RowFocus & {
   item: ListItem;
-  /** Whether the row is a link to its item. An image still on its way is not. */
+  /** Whether the row is a link to its item. A row still saving, or not saved, is not (USE-172). */
   link: boolean;
   /** The row's own layout. */
   className: string;
-  /** Given the row's element as it is put in and taken away: its arrival tint (USE-312). */
+  /** Given the row's element as it is put in and taken away: its arrival tint (USE-312), and its focus for "Try again" (USE-172). */
   attach?: (row: HTMLLIElement | null) => void;
   children: ReactNode;
 };
 
 /**
  * The space a Delete takes with a mouse or trackpad, left empty at the end of
- * a row that has none in a list whose rows do: an image still uploading, and
- * home's import row. Every thumbnail then lines up, and an uploaded image's
- * stays put when its row gains its Delete. Nothing in it is focused or read
- * out. Outside such a list (the share screen) there is none.
+ * a row that has none in a list whose rows do: a row still saving or not
+ * saved (USE-172), and home's import row. Every thumbnail then lines up, and
+ * an image's stays put when its row is saved and gains its Delete. Nothing in
+ * it is focused or read out. Outside such a list (the share screen) there is
+ * none.
  */
 export function DeleteSpace() {
   const rows = useContext(RowsContext);
@@ -317,23 +321,19 @@ export function DeleteSpace() {
  * everything else in it, when it is drawn in a list that deletes. Elsewhere
  * (the share screen) it is the row it always was.
  */
-export function SwipeRow({ item, link, className, attach, children }: SwipeRowProps) {
+export function SwipeRow({ item, link, className, attach, children, ...focus }: SwipeRowProps) {
   const rows = useContext(RowsContext);
-  if (!link)
-    return (
-      <li ref={attach} className={className}>
-        {children}
-        <DeleteSpace />
-      </li>
-    );
   if (!rows)
     return (
-      <li ref={attach} className={`${className} ${ROW_LINK} ${ROW_PRESS}`}>
+      <li ref={attach} {...focus} className={link ? `${className} ${ROW_LINK} ${ROW_PRESS}` : className}>
         {children}
       </li>
     );
+  // Drawn by the same component whether or not it is a link yet: a row that
+  // is saved while it shows keeps its element, and so its focus, its tint and
+  // its picture, as it gains its Delete (USE-172).
   return (
-    <LiveRow rows={rows} item={item} className={className} attach={attach}>
+    <LiveRow rows={rows} item={item} link={link} className={className} attach={attach} focus={focus}>
       {children}
     </LiveRow>
   );
@@ -351,7 +351,23 @@ type Tracked = {
   onShownDelete: boolean;
 };
 
-function LiveRow({ rows, item, className, attach, children }: { rows: Rows; item: ListItem; className: string; attach?: (row: HTMLLIElement | null) => void; children: ReactNode }) {
+function LiveRow({
+  rows,
+  item,
+  link,
+  className,
+  attach,
+  focus,
+  children,
+}: {
+  rows: Rows;
+  item: ListItem;
+  link: boolean;
+  className: string;
+  attach?: (row: HTMLLIElement | null) => void;
+  focus: RowFocus;
+  children: ReactNode;
+}) {
   const row = useRef<HTMLLIElement>(null);
   // The one element is the row's own and the arrival tint's.
   const putIn = useCallback(
@@ -477,9 +493,20 @@ function LiveRow({ rows, item, className, attach, children }: { rows: Rows; item
     event.stopPropagation();
   }
 
+  // Not a link yet: no Delete and nothing to swipe, only the space the Delete
+  // takes with a mouse.
+  if (!link)
+    return (
+      <li ref={putIn} {...focus} className={className}>
+        {children}
+        <DeleteSpace />
+      </li>
+    );
+
   return (
     <li
       ref={putIn}
+      {...focus}
       data-swipe-row=""
       // Read by the floating Save button, which is not shown while any part of a Delete is.
       data-row-open={open || shown ? "" : undefined}

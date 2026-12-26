@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PICTURE_FADE } from "@/components/motion";
 import { resetOpened } from "@/lib/items/opened";
 import { toListItem, type ItemsPage, type ListItem } from "@/lib/items/summary";
-import { INITIAL_SAVE_STATE } from "@/lib/save/state";
+import { EMPTY_DRAFT, INITIAL_SAVE_STATE, type SaveAction } from "@/lib/save/state";
 
 import { ItemList } from "./item-list";
 import { SaveProvider, useSave } from "./save-provider";
@@ -44,11 +44,31 @@ const pageOf = (ns: number[], nextCursor: string | null = null): ItemsPage => ({
 type ListProps = ComponentProps<typeof ItemList>;
 const HOME: ListProps = { owner: OWNER, initial: pageOf([3, 2, 1]), serverNow: LOADED_AT, importBacklog: null };
 
-/** How a test saves a row, as the add sheet does. */
-const saver: { save(row: ListItem): void } = { save() {} };
+/**
+ * How a test saves a row, as the add sheet does: it shows at the tap,
+ * saving, and is saved when the server says so (USE-172). `save` does both
+ * at once; `start` only the first.
+ */
+const saver: { save(row: ListItem): void; start(row: ListItem): void; dispatch(action: SaveAction): void } = { save() {}, start() {}, dispatch() {} };
 function Saver() {
   const { dispatch } = useSave();
-  Object.assign(saver, { save: (row: ListItem) => dispatch({ type: "add", key: 0, item: row, announce: "Saved." }) });
+  const start = (row: ListItem) =>
+    dispatch({
+      type: "start",
+      key: 0,
+      item: { ...row, status: "saving" },
+      draft: { ...EMPTY_DRAFT, id: row.id, text: "x" },
+      sending: { kind: "text", input: { kind: "note", id: row.id, note: "x" } },
+      quiet: true,
+    });
+  Object.assign(saver, {
+    start,
+    dispatch,
+    save: (row: ListItem) => {
+      start(row);
+      dispatch({ type: "saved", id: row.id, skipAi: true });
+    },
+  });
   return null;
 }
 const save = (row: ListItem) => saver.save(row);
@@ -192,6 +212,32 @@ describe("a row that has just arrived at the top of home", () => {
     await act(async () => save(item(13)));
     expect(rows()[0]).toBe("Item 13");
     expect(asked).toHaveLength(1);
+  });
+
+  it("tints a row saved here once, at the tap, and not again as it is saved, tried again, or when a row above it is discarded (USE-172)", async () => {
+    server();
+    render(home("visible"));
+    await settle();
+    await act(async () => saver.start(item(5)));
+    const row = document.querySelector("main li");
+    expect(row?.textContent).toContain("Saving…");
+    expect(row?.classList.contains("arrive-tint")).toBe(true);
+    expect(asked.map((one) => one.row)).toEqual([row]);
+    await act(async () => saver.dispatch({ type: "fail", id: item(5).id, error: "server", announce: "" }));
+    expect(row?.textContent).toContain("Not saved");
+    await act(async () => saver.dispatch({ type: "retry", id: item(5).id }));
+    await act(async () => saver.dispatch({ type: "saved", id: item(5).id, skipAi: true }));
+    expect(document.querySelector("main li")).toBe(row);
+    expect(rows()).toEqual(["Item 5 (tinted)", "Item 3", "Item 2", "Item 1"]);
+    expect(asked).toHaveLength(1);
+    // One above it that isn't saved, then discarded: the rows left have nothing new above them.
+    // Item 14: an item's row is tinted once a visit (TINTED_ITEMS), and an earlier case tinted 8.
+    await act(async () => saver.start(item(14)));
+    await act(async () => saver.dispatch({ type: "fail", id: item(14).id, error: "rejected", announce: "" }));
+    expect(asked).toHaveLength(2);
+    await act(async () => saver.dispatch({ type: "discard", id: item(14).id }));
+    expect(rows()).toEqual(["Item 5 (tinted)", "Item 3", "Item 2", "Item 1"]);
+    expect(asked).toHaveLength(2);
   });
 
   // "Remove animations" changes nothing here: the tint moves nothing, so it fades as before.

@@ -9,21 +9,39 @@ import { TextArea } from "@/components/text-field";
 import { BUSY_SHEET_TEXT } from "@/lib/auth/busy-words";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { clearDeletedNotice } from "@/lib/items/opened";
-import { toListItem } from "@/lib/items/summary";
+import { toListItem, type ListItem } from "@/lib/items/summary";
 import { sheetSlowDownText } from "@/lib/limits/slow-down";
 import { sheetLimitText } from "@/lib/limits/words";
-import { failureOf, saveImage, saveText } from "@/lib/save/client";
 import { classifyText, helperFor } from "@/lib/save/draft";
 import type { SkipAiValue } from "@/lib/settings/version";
 import { shrinkImage } from "@/lib/save/shrink";
-import { EMPTY_DRAFT, nextSaveNumber, sheetSkipAi, sheetSkipAiNote, skipAiSetting, wireSkipAi, type ChosenImage, type Draft, type SaveError } from "@/lib/save/state";
+import {
+  EMPTY_DRAFT,
+  isLastSheet,
+  nextSaveNumber,
+  sheetSaving,
+  sheetSkipAi,
+  sheetSkipAiNote,
+  skipAiSetting,
+  wireSkipAi,
+  type ChosenImage,
+  type Draft,
+  type SaveError,
+  type Sending,
+  type SubmittedDraft,
+} from "@/lib/save/state";
+import { warmSave } from "@/lib/save/warm";
 
 import { usePauseClock } from "./budget-notice";
 import { useDialogClosed } from "./dialog-closed";
+import { saveButton, shownSaveButton } from "./save-buttons";
 import { useSave } from "./save-provider";
 import { focusStaleNotice } from "./stale-notice";
 
-// Why a save did not happen, in words. Only "no usable answer" blames the
+// Why a save did not happen, in words, in a sheet that came back with what
+// was added before a step that would lose it (USE-172, "Copy first"): first
+// why it came back, then why its own save was refused. Every other failure
+// stays on the row, which says why. Only "no usable answer" blames the
 // connection, and only a refusal that another try can get past says to try
 // again. The wording is in docs/DESIGN.md.
 const SAVE_ERRORS: Record<Extract<SaveError, string>, string> = {
@@ -42,16 +60,6 @@ const MAX_NOTE_LENGTH = 10_000;
 const SAVE_BUTTON = `items-center gap-2 rounded-control bg-accent font-medium text-on-accent hover:bg-accent-hover ${PRESS_FILLED} ${FOCUS}`;
 /** A busy button keeps focus: it is marked aria-disabled, never disabled. */
 const BUSY = "aria-disabled:bg-disabled aria-disabled:text-muted";
-/** The two Save buttons on the page, the floating one and the top bar's: one of them is shown at any width. */
-const saveButtons = new Set<HTMLElement>();
-function saveButton(element: HTMLElement | null) {
-  if (!element) return;
-  saveButtons.add(element);
-  return () => {
-    saveButtons.delete(element);
-  };
-}
-
 /**
  * Set on the root while the floating Save button is drawn. Below 768px the
  * page then keeps room for the button at the bottom, so a control that takes
@@ -85,11 +93,6 @@ export function floatingSaveRoomKept(): boolean {
   return document.documentElement.hasAttribute(FLOATING_SAVE) && window.matchMedia("(width < 48rem)").matches;
 }
 
-/** The Save button on screen now: the floating one on a phone, the top bar's on desktop. */
-function shownSaveButton(): HTMLElement | undefined {
-  return [...saveButtons].find((button) => button.isConnected && (button.checkVisibility?.() ?? true));
-}
-
 /** The Save button of the top bar. Desktop only: on a phone it floats at the bottom. */
 export function TopBarSave() {
   const { dispatch } = useSave();
@@ -100,8 +103,6 @@ export function TopBarSave() {
     </button>
   );
 }
-
-type SubmittedDraft = Draft & { id: string };
 
 /**
  * Tells the add sheet the owner's "Don't analyze new items" setting, as the
@@ -119,12 +120,13 @@ export function SkipAiSetting({ owner, value }: { owner: string; value: SkipAiVa
 }
 
 /**
- * The floating Save button and the sheet it opens. Saving runs here and not
- * in the form, because an image keeps uploading after the sheet has closed
- * and a failure has to bring the sheet back with everything still in it.
+ * The floating Save button and the sheet it opens. Saving starts here and
+ * not in the form: the sheet closes at the tap, and the row carries the save
+ * from then on (USE-172). A sheet that came back to copy first stays open
+ * until the answer, which the state brings to it.
  */
 export function AddControl() {
-  const { state: sheet, dispatch } = useSave();
+  const { state: sheet, dispatch, send } = useSave();
   // What is in the form right now. The form tells us as it changes, so that
   // closing the sheet, by any route, can keep the draft instead of losing it.
   const current = useRef<Draft>(EMPTY_DRAFT);
@@ -132,14 +134,16 @@ export function AddControl() {
   const dialog = useRef<HTMLDialogElement>(null);
   // What had focus when the sheet opened: the Save button that was pressed.
   const opener = useRef<HTMLElement | null>(null);
-  const [busy, setBusy] = useState(false);
+  const busy = sheetSaving(sheet);
+  const last = isLastSheet(sheet);
   // What the sheet showed while it was last open. It slides down after it
-  // has closed (USE-311), and leaves as it was: a save's "Saving…" and an
-  // error line stay until it has gone, so the sheet doesn't change or shrink
-  // on its way out. Taken during the render, like `noted` in the form.
-  const [leaving, setLeaving] = useState({ error: sheet.error, busy });
-  if (sheet.open && (leaving.error !== sheet.error || leaving.busy !== busy)) setLeaving({ error: sheet.error, busy });
-  const shown = sheet.open ? { error: sheet.error, busy } : leaving;
+  // has closed (USE-311), and leaves as it was: a save's "Saving…", an error
+  // line and the last sheet's own button stay until it has gone, so the
+  // sheet doesn't change or shrink on its way out. Taken during the render,
+  // like `noted` in the form.
+  const [leaving, setLeaving] = useState({ error: sheet.error, busy, last });
+  if (sheet.open && (leaving.error !== sheet.error || leaving.busy !== busy || leaving.last !== last)) setLeaving({ error: sheet.error, busy, last });
+  const shown = sheet.open ? { error: sheet.error, busy, last } : leaving;
   const setting = skipAiSetting(sheet);
   // The state knows the dialog is closed: true while it is, false from each
   // showModal(). Kept here and not read from the state, which a second event
@@ -178,6 +182,33 @@ export function AddControl() {
     }
   }, [sheet.open, sheet.key]);
 
+  // The next sheet that copy first brings back opens in place of one that
+  // closed or saved: the dialog stays open, the form is drawn again, and the
+  // control that had focus goes with the old one. Focus moves to the new
+  // sheet's field, as when the sheet opens, in the task that drew it (USE-240).
+  // The effect above leaves this case alone, and as a passive effect it could
+  // let the page be painted first. Focus that is still somewhere stays.
+  const drawnKey = useRef(sheet.key);
+  useLayoutEffect(() => {
+    const before = drawnKey.current;
+    drawnKey.current = sheet.key;
+    const element = dialog.current;
+    if (!element?.open || !sheet.open || before === sheet.key) return;
+    const now = document.activeElement;
+    if (now !== null && now !== document.body && now !== element) return;
+    element.querySelector("textarea")?.focus();
+  }, [sheet.open, sheet.key]);
+
+  // A save is likely once the sheet is open: the function that takes it
+  // starts while the person types or picks (USE-172). With a picture already
+  // chosen, the upload's too.
+  const withImage = sheet.open && sheet.draft.image !== null;
+  useEffect(() => {
+    if (!sheet.open) return;
+    warmSave("capture");
+    if (withImage) warmSave("upload");
+  }, [sheet.open, sheet.key, withImage]);
+
   // Leaving home (the router keeps it, hidden) closes the sheet as Escape
   // does, and the draft is kept for the next time it opens (USE-149). A
   // native dialog keeps its own open state: left open, it would stay modal
@@ -210,51 +241,36 @@ export function AddControl() {
   }
   useDialogClosed(dialog, closedByBrowser);
 
-  /** `key` names the draft as the sheet opened it, so a late result finds its way back to the right one. */
-  async function submit(draft: SubmittedDraft, key: number) {
+  /**
+   * The row shows at once, saving, and the sheet closes (USE-172); a sheet
+   * that came back stays open instead. `key` names the sheet as it opened,
+   * so a save sent from a sheet opened for an account that has since left is
+   * dropped.
+   */
+  function submit(draft: SubmittedDraft, key: number) {
     const { id, image } = draft;
-    const shown = sheetSkipAi(draft.skipAiChoice, setting);
+    // The switch as shown: the row says "Not analyzed" by it if the reply doesn't say.
+    const quiet = sheetSkipAi(draft.skipAiChoice, setting);
     // Left out unless the owner chose for this item, so the server applies the setting as it is now.
     const skipAi = wireSkipAi(draft.skipAiChoice, setting);
-    // The row is drawn as the server stored it, which may differ from the switch when the setting changed elsewhere.
-    const settled = (stored: boolean | null) => {
-      const quiet = stored ?? shown;
-      return { status: quiet ? ("ready" as const) : ("pending" as const), skipAi: quiet };
-    };
-    const row = { id, skipAi: shown, createdAt: new Date().toISOString(), title: null, sourceUrl: null, note: null };
+    const row = { id, status: "saving" as const, skipAi: quiet, createdAt: new Date().toISOString(), title: null };
+    let item: ListItem;
+    let sending: Sending;
+    if (image) {
+      item = toListItem({ ...row, kind: "image", sourceUrl: null, note: null }, image.previewUrl);
+      sending = { kind: "image", input: { id, blob: image.blob, contentType: image.contentType, note: draft.text, skipAi, small: image.small } };
+    } else {
+      const text = classifyText(draft.text);
+      if (text.kind === "empty") return;
+      item = toListItem({ ...row, kind: text.kind, sourceUrl: text.kind === "link" ? text.url : null, note: text.kind === "note" ? text.note : null });
+      sending = { kind: "text", input: text.kind === "link" ? { kind: "link", id, url: text.url, skipAi } : { kind: "note", id, note: text.note, skipAi } };
+    }
     // Its place among this visit's saves, which the device's clock above can't give (USE-336).
-    const savedHere = nextSaveNumber();
-    dispatch({ type: "clear_error", key });
+    item = { ...item, savedHere: nextSaveNumber() };
     // A save is news of its own: home's "Item deleted." line goes.
     clearDeletedNotice();
-
-    if (image) {
-      // The row is there before the upload starts, and the sheet is gone.
-      dispatch({ type: "add", key, item: { ...toListItem({ ...row, kind: "image", status: "uploading" }, image.previewUrl), savedHere }, announce: "Uploading…" });
-      dispatch({ type: "close_if", key });
-      const result = await saveImage((input, init) => fetch(input, init), { id, blob: image.blob, contentType: image.contentType, note: draft.text, skipAi, small: image.small }, sheet.owner);
-      if (result.outcome === "saved") {
-        const done = settled(result.skipAi);
-        dispatch({ type: "update", key, id, change: { status: done.status, notAnalyzed: done.skipAi }, announce: "Saved." });
-      } else {
-        dispatch({ type: "remove", id });
-        dispatch({ type: "fail", key, draft, error: failureOf(result) });
-      }
-      return;
-    }
-
-    const text = classifyText(draft.text);
-    if (text.kind === "empty") return;
-    setBusy(true);
-    const result = await saveText((input, init) => fetch(input, init), text.kind === "link" ? { kind: "link", id, url: text.url, skipAi } : { kind: "note", id, note: text.note, skipAi }, sheet.owner);
-    setBusy(false);
-    if (result.outcome !== "saved") {
-      dispatch({ type: "fail", key, draft, error: failureOf(result) });
-      return;
-    }
-    const item = { ...toListItem({ ...row, kind: text.kind, ...settled(result.skipAi), sourceUrl: text.kind === "link" ? text.url : null, note: text.kind === "note" ? text.note : null }), savedHere };
-    dispatch({ type: "add", key, item, announce: "Saved." });
-    dispatch({ type: "close_if", key });
+    dispatch({ type: "start", key, item, draft, sending, quiet });
+    send(id, sending, sheet.owner);
   }
 
   return (
@@ -297,7 +313,14 @@ export function AddControl() {
         }}
         className="sheet-motion fixed inset-0 m-0 mt-auto max-h-[calc(100dvh-3rem)] w-full max-w-none overflow-y-auto rounded-t-sheet border-t border-border bg-background text-foreground backdrop:bg-scrim md:m-auto md:w-[480px] md:rounded-sheet md:border"
       >
-        <AddForm key={sheet.key} initial={sheet.draft} setting={setting} error={shown.error} busy={shown.busy} onSubmit={(draft) => void submit(draft, sheet.key)}
+        <AddForm
+          key={sheet.key}
+          initial={sheet.draft}
+          setting={setting}
+          error={shown.error}
+          busy={shown.busy}
+          last={shown.last}
+          onSubmit={(draft) => submit(draft, sheet.key)}
           onDraft={(draft) => {
             current.current = draft;
           }}
@@ -316,15 +339,19 @@ type AddFormProps = {
   initial: Draft;
   /** The owner's "Don't analyze new items", or null when not known. */
   setting: boolean | null;
+  /** Why the draft came back unsaved (copy first), or why its save from here was refused, or null. */
   error: SaveError | null;
+  /** A sheet that came back waits for its own save: held as it is, and Save marked busy. */
   busy: boolean;
+  /** Whether no other draft can come back after this one: only then is the step that would lose them offered. */
+  last: boolean;
   onSubmit(draft: SubmittedDraft): void;
   /** Told what the form holds, at the start and after every change. */
   onDraft(draft: Draft): void;
   onClose(): void;
 };
 
-function AddForm({ initial, setting, error, busy, onSubmit, onDraft, onClose }: AddFormProps) {
+function AddForm({ initial, setting, error, busy, last, onSubmit, onDraft, onClose }: AddFormProps) {
   const [text, setText] = useState(initial.text);
   const [image, setImage] = useState<ChosenImage | null>(initial.image);
   // Null until the owner touches the switch: it then follows the setting.
@@ -370,8 +397,9 @@ function AddForm({ initial, setting, error, busy, onSubmit, onDraft, onClose }: 
         ? { icon: "pause" as const, text: slowed.text }
         : null;
   const shownError = imageError ?? (typeof error === "string" ? SAVE_ERRORS[error] : slowed?.icon === "error" ? slowed.text : null);
-  // The way out that goes with the message, when there is one.
-  const way = imageError ? null : error;
+  // The way out that goes with the message, only in the last sheet that
+  // comes back: it loses whatever hasn't been shown yet.
+  const way = imageError || !last ? null : error;
 
   useEffect(() => {
     onDraft({ id: attemptId, text, image, skipAiChoice });
@@ -381,6 +409,8 @@ function AddForm({ initial, setting, error, busy, onSubmit, onDraft, onClose }: 
 
   async function choose(file: File | undefined) {
     if (!file) return;
+    // The upload's function starts while the picture is made smaller (USE-172).
+    warmSave("upload");
     setImageError(null);
     setReading(true);
     const shrunk = await shrinkImage(file);
@@ -547,7 +577,8 @@ function AddForm({ initial, setting, error, busy, onSubmit, onDraft, onClose }: 
         ) : null}
       </div>
 
-      {/* Saving, it is only marked busy, so it keeps focus; `submit` ignores every press meanwhile. Disabled
+      {/* The sheet closes at the press, so Save waits only in a sheet that came back to copy first.
+          Saving, it is only marked busy, so it keeps focus; `submit` ignores every press meanwhile. Disabled
           only for a reason that isn't a wait for the save: nothing to save, or a chosen image still being read. */}
       <Button
         type="submit"

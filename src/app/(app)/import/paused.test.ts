@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { BudgetStatus } from "@/lib/budget/status";
 
+import { SaveProvider } from "../save-provider";
 import { Reading } from "./batch-view";
 import { ImportScreen } from "./import-screen";
 
@@ -16,7 +17,7 @@ const NOW = Date.parse("2026-12-05T12:00:00Z");
 const user: BudgetStatus = { spentUsd: 0.3, ceilingUsd: 0.3, paused: "user", resumesAt: "2026-12-06T00:00:00.000Z" };
 
 const draw = (budget: BudgetStatus | null) =>
-  renderToStaticMarkup(createElement(ImportScreen, { owner: ALICE, skipAiByDefault: false, backlogWaiting: 292, budget, serverNow: NOW }));
+  renderToStaticMarkup(createElement(SaveProvider, null, createElement(ImportScreen, { owner: ALICE, skipAiByDefault: false, backlogWaiting: 292, budget, serverNow: NOW })));
 
 describe("the import start page's note about earlier imports", () => {
   it("says reading is paused, with the still icon in place of the spinner", () => {

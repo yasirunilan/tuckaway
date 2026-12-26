@@ -6,7 +6,7 @@ import { resetLiveHalt } from "@/lib/items/live";
 import { handOffFor, resetOpened, type SeenRow } from "@/lib/items/opened";
 import { toListItem, UNREADABLE_TITLE, type ListItem } from "@/lib/items/summary";
 import type { ShrunkImage } from "@/lib/save/shrink";
-import { INITIAL_SAVE_STATE } from "@/lib/save/state";
+import { EMPTY_DRAFT, INITIAL_SAVE_STATE, type Sending } from "@/lib/save/state";
 
 import { AddControl } from "./add-control";
 import { ItemList, LoadError } from "./item-list";
@@ -59,6 +59,21 @@ const save = (action: Parameters<ReturnType<typeof useSave>["dispatch"]>[0]) => 
 function Saver() {
   Object.assign(saver, { dispatch: useSave().dispatch });
   return null;
+}
+
+/** `row` saved in this visit as the sheet saves one: shown at the tap, saving (USE-172). Nothing is sent. */
+function startSave(row: ListItem) {
+  const sending: Sending =
+    row.kind === "image"
+      ? { kind: "image", input: { id: row.id, blob: new Blob(["x"], { type: "image/webp" }), contentType: "image/webp", note: "" } }
+      : { kind: "text", input: { kind: "note", id: row.id, note: "x" } };
+  save({ type: "start", key: 0, item: { ...row, status: "saving" }, draft: { ...EMPTY_DRAFT, id: row.id, text: "x" }, sending, quiet: false });
+}
+
+/** `row` saved in this visit, and its save answered: pending (USE-172). */
+function saved(row: ListItem) {
+  startSave(row);
+  save({ type: "saved", id: row.id, skipAi: false });
 }
 
 /** Home as the router holds it, with the sheet after the list as on the page. */
@@ -198,7 +213,7 @@ describe("home's waiting rows turn by themselves (USE-336)", () => {
     const network = server();
     render(home("visible", { initial: { items: [item(2, { status: "ready", title: "Made-up ready page" })], nextCursor: null } }));
     await wait(5_000);
-    await act(async () => save({ type: "add", key: 0, item: item(9), announce: "Saved." }));
+    await act(async () => saved(item(9)));
     const search = document.querySelector<HTMLInputElement>("main input")!;
     act(() => linkOf(9).focus());
     const [li, link] = [rowOf(9), linkOf(9)];
@@ -257,7 +272,7 @@ describe("home's waiting rows turn by themselves (USE-336)", () => {
   it("turns the rows saved in this visit on the screen for a list that couldn't be loaded", async () => {
     const network = server();
     render(createElement(SaveProvider, { initial: { ...INITIAL_SAVE_STATE, owner: OWNER } }, createElement("main", null, createElement(LoadError, { owner: OWNER, serverNow: LOADED_AT })), createElement(Saver)));
-    await act(async () => save({ type: "add", key: 0, item: item(9), announce: "Saved." }));
+    await act(async () => saved(item(9)));
     network.world.finished[idOf(9)] = READY(9);
     const texts = heard();
     await wait(10_000);
@@ -347,13 +362,13 @@ describe("what QA found no test held (USE-336)", () => {
   it("asks nothing about an image saved in this visit while it uploads, and asks about it once its upload is answered", async () => {
     const network = server();
     render(home("visible"));
-    const image = { ...item(9), kind: "image" as const, status: "uploading" as const, thumbUrl: null };
-    act(() => save({ type: "add", key: 1, item: image, announce: "Uploading…" }));
+    const image = { ...item(9), kind: "image" as const, thumbUrl: null };
+    act(() => startSave(image));
     await wait(30_000);
     const whileUploading = network.statusAsks().flatMap((ask) => ask.ids);
     expect(whileUploading.length).toBeGreaterThan(0);
     expect(whileUploading).not.toContain(idOf(9));
-    act(() => save({ type: "update", key: 1, id: idOf(9), change: { status: "pending" }, announce: "Saved." }));
+    act(() => save({ type: "saved", id: idOf(9), skipAi: false }));
     network.world.finished[idOf(9)] = READY(9);
     await wait(11_000);
     expect(network.statusAsks().flatMap((ask) => ask.ids)).toContain(idOf(9));
@@ -435,7 +450,7 @@ describe("home hidden and shown again (USE-336, tests 13 and 14)", () => {
     await wait(3_600_000);
     expect(network.statusAsks()).toHaveLength(1);
     // Saved meanwhile from another page, then Back.
-    await act(async () => save({ type: "add", key: 0, item: item(9), announce: "Saved." }));
+    await act(async () => saved(item(9)));
     view.rerender(home("visible"));
     await wait(60_000);
     expect(network.asked.map((one) => one.path)).toEqual(["/api/items/status", "/api/items"]);

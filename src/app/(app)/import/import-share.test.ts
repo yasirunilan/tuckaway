@@ -7,6 +7,7 @@ import type { BudgetStatus } from "@/lib/budget/status";
 import { createUploadGate } from "@/lib/import/gate";
 import { entryFor, newBatch } from "@/lib/import/state";
 
+import { SaveProvider } from "../save-provider";
 import { BatchView, Reading } from "./batch-view";
 import { ChosenBlock, ImportScreen } from "./import-screen";
 import { START_NOTE_ID, StartNoteLine } from "./parts";
@@ -66,7 +67,7 @@ describe("while uploading (state 5)", () => {
   });
 
   it("shows the note word for word as it stood when Import was pressed, after the analyze note", () => {
-    const page = html(createElement(BatchView, { owner: ALICE, started: started(), gate: createUploadGate(), onImportMore() {}, onOver() {}, onGone() {}, budget: imports, serverNow: NOW }));
+    const page = html(createElement(SaveProvider, null, createElement(BatchView, { owner: ALICE, started: started(), gate: createUploadGate(), onImportMore() {}, onOver() {}, onGone() {}, budget: imports, serverNow: NOW })));
     expect(page).toContain(note!.text.replace("'", "&#x27;"));
     // The batch holds one image, so the analyze note speaks of one (USE-88).
     expect(page).toContain("This image will be sent to an AI provider");
@@ -76,7 +77,7 @@ describe("while uploading (state 5)", () => {
   });
 
   it("shows no note for a batch started without one", () => {
-    const page = html(createElement(BatchView, { owner: ALICE, started: { ...started(), note: null }, gate: createUploadGate(), onImportMore() {}, onOver() {}, onGone() {}, budget: open, serverNow: NOW }));
+    const page = html(createElement(SaveProvider, null, createElement(BatchView, { owner: ALICE, started: { ...started(), note: null }, gate: createUploadGate(), onImportMore() {}, onOver() {}, onGone() {}, budget: open, serverNow: NOW })));
     expect(page).not.toContain("may take");
   });
 });
@@ -119,7 +120,7 @@ describe("the Reading block (states 6 and 7)", () => {
 
 describe("the start page's note about earlier imports (state 8)", () => {
   it("says reading them is paused, with the pause-circle and no spinner; the time is added in the browser", () => {
-    const page = html(createElement(ImportScreen, { owner: ALICE, skipAiByDefault: false, backlogWaiting: 292, budget: imports, serverNow: NOW }));
+    const page = html(createElement(SaveProvider, null, createElement(ImportScreen, { owner: ALICE, skipAiByDefault: false, backlogWaiting: 292, budget: imports, serverNow: NOW })));
     expect(page).toContain("292 imported images are waiting. Reading them is paused.");
     expect(page).not.toContain("still being read");
     expect(page).not.toContain("animate-spin");
