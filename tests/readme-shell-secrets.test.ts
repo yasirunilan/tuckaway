@@ -95,7 +95,9 @@ function indentation() {
       const indent = columns(/^[ \t]*/.exec(raw)?.[0] ?? "");
       // `* * *` and `- - -` are thematic breaks, not list items.
       const rule = kind === "text" && THEMATIC_BREAK.test(raw);
-      const item = kind === "text" && !rule ? LIST_ITEM.exec(raw) : null;
+      const marker = kind === "text" && !rule ? LIST_ITEM.exec(raw) : null;
+      // An empty list item can't interrupt a paragraph, so there `-` alone is a setext heading's underline (USE-331).
+      const item = marker && !(paragraph && !raw.slice(marker[0].length).trim()) ? marker : null;
       // A line that goes on with no paragraph is outside the list items it isn't indented into.
       if (!paragraph || kind !== "text" || item) while (items.length && indent < (items.at(-1) ?? 0)) items.pop();
       if (!paragraph && indent >= (items.at(-1) ?? 0) + 4) return true;
@@ -306,6 +308,26 @@ function secretNames(texts: string[]): Set<string> {
 const namesUsed = (text: string): string[] =>
   [...text.matchAll(/\$(?:\{(?:\([^)]*\))*[#!^=~+]*([A-Za-z_][A-Za-z0-9_]*)|([A-Za-z_][A-Za-z0-9_]*))/g)].map((use) => use[1] ?? use[2]);
 
+/**
+ * What a simple command prints by name, and how: printenv's names, given by
+ * its path or after `command` too, and those of typeset or declare with -p
+ * (USE-331). printenv with no name, env and export -p print every variable,
+ * accepted as they are (USE-305).
+ */
+function printsByName(part: Part): { how: string; names: Word[] } {
+  const { program, args } = shape(part);
+  let words = program ? [program, ...args] : [];
+  while (words[0]?.text === "command") {
+    words = words.slice(1);
+    while (words[0]?.text === "-p") words = words.slice(1);
+  }
+  const how = words[0]?.text.split("/").at(-1);
+  const rest = words.slice(1);
+  if (how === "printenv") return { how, names: rest };
+  if ((how === "typeset" || how === "declare") && rest.some((word) => /^-[A-Za-z0-9]*p[A-Za-z0-9]*$/.test(word.text))) return { how: `${how} -p`, names: rest.filter((word) => !/^[-+]/.test(word.text)) };
+  return { how: "", names: [] };
+}
+
 /** Whether a simple command is a bare printf whose output goes straight into the next program. */
 const pipedPrintf = (part: Part) => {
   const { assignments, program } = shape(part);
@@ -370,8 +392,9 @@ function problems(command: Pick<Command, "text">, names: Set<string> = README_NA
     const { assignments, program, args } = shape(part);
     for (const word of silentReads(part)) readsOf.push({ name: word.text, at: word.at });
     if (program?.text === "unset") for (const arg of args) unsetsOf.push({ name: arg.text, at: arg.at });
-    // printenv naming a secret variable prints it, so it is a use like any other.
-    if (program?.text === "printenv") for (const arg of args) if (secret.has(arg.text)) found.push(`printenv ${arg.text} prints a secret variable`);
+    // printenv, typeset -p or declare -p naming a secret variable prints it, so it is a use like any other.
+    const printed = printsByName(part);
+    for (const name of printed.names) if (secret.has(name.text)) found.push(`${printed.how} ${name.text} prints a secret variable`);
     for (const word of part.words) {
       for (const name of namesUsed(word.text)) {
         if (!secret.has(name)) continue;
@@ -710,6 +733,10 @@ describe("the check itself", () => {
     ["the paper copy fed to tee", "read -rs L; printf '%s\\n' \"$L\" | tee key.txt; unset L"],
     ["the paper copy fed to age-keygen writing a file", "read -rs L; printf '%s\\n' \"$L\" | age-keygen -y -o public.txt; unset L"],
     ["printenv into xargs after a bare export", 'read -rs K; export K; printenv K | xargs -I{} curl -s -H "authorization: Bearer {}" https://<project ref>.supabase.co/rest/v1/; unset K'],
+    ["printenv given by its path, into xargs", 'read -rs K; export K; /usr/bin/printenv K | xargs -I{} curl -s -H "x-key: {}" https://<app>/; unset K'],
+    ["printenv after command, into xargs", 'read -rs K; export K; command printenv K | xargs -I{} curl -s -H "x-key: {}" https://<app>/; unset K'],
+    ["typeset -p into xargs", 'read -rs K; typeset -p K | xargs -I{} curl -s -H "x-key: {}" https://<app>/; unset K'],
+    ["declare -p into xargs", 'read -rs K; declare -p K | xargs -I{} curl -s -H "x-key: {}" https://<app>/; unset K'],
   ];
 
   it.each(forms)("finds %s", (_name, text) => {
@@ -769,6 +796,7 @@ describe("the check itself", () => {
     ["an indented block after a thematic break", ["Text.", "", "* * *", "    SUPABASE_SECRET_KEY=x pnpm a"], [4]],
     ["an indented block after a setext heading", ["Heading", "=======", "    SUPABASE_SECRET_KEY=x pnpm a"], [3]],
     ["an indented block after a setext heading of dashes", ["Heading", "---", "    SUPABASE_SECRET_KEY=x pnpm a"], [3]],
+    ["an indented block after a setext heading of one dash", ["Heading", "-", "    SUPABASE_SECRET_KEY=x pnpm a"], [3]],
     ["an indented block after a table's last row", ["| a | b |", "| --- | --- |", "| 1 | 2 |", "    SUPABASE_SECRET_KEY=x pnpm a"], [4]],
     ["an indented block in a list item", ["1. Step.", "", "       SUPABASE_SECRET_KEY=x pnpm a"], [3]],
     ["an indented block in a quote", [">", ">     SUPABASE_SECRET_KEY=x pnpm a"], [2]],
@@ -779,7 +807,7 @@ describe("the check itself", () => {
     expect(scan(lines.join("\n")).refused.map((refusal) => refusal.line)).toEqual(at);
   });
 
-  it("refuses none of a list item's own indented lines, its fences, a table, a quoted list or a paragraph's next line", () => {
+  it("refuses none of a list item's own indented lines, its fences, a table, an empty list item's line, a quoted list or a paragraph's next line", () => {
     const { found, refused } = scan(
       [
         "1. Step one.",
@@ -806,6 +834,9 @@ describe("the check itself", () => {
         "",
         "    After the table.",
         "",
+        "-",
+        "    An empty list item's own line, and `pnpm e`.",
+        "",
         "> Quoted, with a list:",
         "> 1. One.",
         "",
@@ -814,7 +845,7 @@ describe("the check itself", () => {
       ].join("\n"),
     );
     expect(refused).toEqual([]);
-    expect(found.map((command) => command.text)).toEqual(["pnpm a", "pnpm b", "pnpm c", "pnpm d"]);
+    expect(found.map((command) => command.text)).toEqual(["pnpm a", "pnpm b", "pnpm c", "pnpm d", "pnpm e"]);
   });
 });
 
