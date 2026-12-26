@@ -5,10 +5,11 @@
 // take very different times: on 26 December 2026 it gave one job 842 seconds
 // of tests and the other 326. A split by file size did little better, 654
 // against 467 in run 51919925607, because a file's size says little about
-// its time: the largest test file there took 7 seconds, and one of the
-// smallest 49. So each file goes, slowest first, to the part with the fewest
-// seconds so far, by the times CI last recorded (tests/built-times.mjs). On
-// the files and times of that run that is 575 against 575.
+// its time: the second largest test file there took 7 seconds, and one of
+// the smallest 49. So each file goes, slowest first, to the part with the
+// fewest seconds so far, by the times CI last recorded
+// (tests/built-times.mjs). On the files and times of that run that is 575
+// against 575.
 // tests/built-shards.test.ts holds the rule to what it says.
 
 /**
