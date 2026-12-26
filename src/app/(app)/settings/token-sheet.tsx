@@ -1,12 +1,14 @@
 "use client";
 
-import type { FormEvent, KeyboardEvent, Ref } from "react";
+import type { FormEvent, KeyboardEvent, RefObject } from "react";
 
 import { Button, FOCUS, PRESS, PRESS_DANGER } from "@/components/button";
 import { CheckIcon, CloseIcon, CopyIcon, WarningIcon } from "@/components/icons";
 import { TextField } from "@/components/text-field";
 import { isLabelProblem, type CreateError, type LabelProblem, type Sheet, type TokenScreenAction } from "@/lib/tokens/screen";
 import type { TokenSummary } from "@/lib/tokens/types";
+
+import { useLeavingSheet } from "../sheet-leaving";
 
 import { ErrorLine, InfoLine, SignedOut } from "./messages";
 
@@ -16,7 +18,9 @@ import { ErrorLine, InfoLine, SignedOut } from "./messages";
 //
 // The plain token is drawn on the token step only, as one text node. It is
 // never in an attribute, a live region or the dialog's description, so it is
-// not read out unasked, and it goes when the sheet closes.
+// not read out unasked. When the sheet closes it is drawn on, inert, while
+// the sheet slides away, and goes once it has, or at once if the page or the
+// document is hidden or the sheet opens again (USE-332, threat 57).
 
 const LABEL_ERRORS: Record<LabelProblem, string> = {
   empty: "Enter a label.",
@@ -68,7 +72,7 @@ export function closable(sheet: Sheet): boolean {
 }
 
 type TokenSheetProps = {
-  ref: Ref<HTMLDialogElement>;
+  ref: RefObject<HTMLDialogElement | null>;
   sheet: Sheet;
   tokens: readonly TokenSummary[] | null;
   act(action: TokenScreenAction): void;
@@ -86,12 +90,21 @@ export function TokenSheet({ ref, sheet, tokens, act, isHidden, onCreate, onRevo
     else if (closable(sheet)) act({ type: "close" });
   }
 
+  // What is drawn. While the sheet slides out it keeps the step it had, as it
+  // was: the token, a result line, "Revoking…", or the label of a token that
+  // has just gone from the list (USE-332).
+  const label = sheet.step === "revoke" ? (tokens?.find((token) => token.id === sheet.id)?.label ?? "") : "";
+  const drawn = useLeavingSheet(ref, sheet.step !== "closed", { sheet, label });
+  const view = drawn?.sheet;
+
   const alert = sheet.step === "leave" || sheet.step === "revoke";
   const describedBy = sheet.step === "reveal" ? "token-warning" : sheet.step === "leave" ? "token-leave-text" : sheet.step === "revoke" ? "token-revoke-text" : undefined;
 
   return (
     <dialog
       ref={ref}
+      // While it slides out, nothing in it, the token included, can be reached (USE-332).
+      inert={(sheet.step === "closed" && drawn !== null) || undefined}
       role={alert ? "alertdialog" : undefined}
       aria-labelledby={sheet.step === "closed" ? undefined : "token-sheet-heading"}
       // Only the warning: the token itself is never part of a description.
@@ -110,6 +123,10 @@ export function TokenSheet({ ref, sheet, tokens, act, isHidden, onCreate, onRevo
       onClose={(event) => {
         // Closed because the page was left: it stays closed.
         if (isHidden()) return;
+        // A close event comes at the next frame. One from a close before,
+        // arriving once the sheet has been opened again, is about that close:
+        // the sheet stays open (USE-332).
+        if (event.currentTarget.open) return;
         // The browser closed it anyway. A step that may not be closed comes back.
         if (sheet.step !== "closed" && !closable(sheet)) event.currentTarget.showModal();
         else if (sheet.step !== "closed") act({ type: "close" });
@@ -118,13 +135,13 @@ export function TokenSheet({ ref, sheet, tokens, act, isHidden, onCreate, onRevo
       onClick={(event) => {
         if (event.target === event.currentTarget && closable(sheet)) act({ type: "close" });
       }}
-      className="fixed inset-0 m-0 mt-auto max-h-[calc(100dvh-3rem)] w-full max-w-none overflow-y-auto rounded-t-sheet border-t border-border bg-background text-foreground backdrop:bg-scrim max-md:motion-safe:open:animate-sheet-up md:m-auto md:w-[480px] md:rounded-sheet md:border"
+      className="sheet-motion fixed inset-0 m-0 mt-auto max-h-[calc(100dvh-3rem)] w-full max-w-none overflow-y-auto rounded-t-sheet border-t border-border bg-background text-foreground backdrop:bg-scrim md:m-auto md:w-[480px] md:rounded-sheet md:border"
     >
       <div className="px-4 pt-5 pb-[calc(1rem+env(safe-area-inset-bottom))] md:p-6">
-        {sheet.step === "create" ? <CreateStep sheet={sheet} act={act} onCreate={onCreate} /> : null}
-        {sheet.step === "reveal" ? <RevealStep sheet={sheet} act={act} /> : null}
-        {sheet.step === "leave" ? <LeaveStep act={act} /> : null}
-        {sheet.step === "revoke" ? <RevokeStep sheet={sheet} label={tokens?.find((token) => token.id === sheet.id)?.label ?? ""} act={act} onRevoke={onRevoke} /> : null}
+        {view?.step === "create" ? <CreateStep sheet={view} act={act} onCreate={onCreate} /> : null}
+        {view?.step === "reveal" ? <RevealStep sheet={view} act={act} /> : null}
+        {view?.step === "leave" ? <LeaveStep act={act} /> : null}
+        {view?.step === "revoke" ? <RevokeStep sheet={view} label={drawn?.label ?? ""} act={act} onRevoke={onRevoke} /> : null}
       </div>
     </dialog>
   );
