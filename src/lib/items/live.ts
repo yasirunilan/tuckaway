@@ -188,7 +188,8 @@ const seenRowSchema = z
     status: z.enum(["ready", "failed"]),
     title: z.string().max(MAX_TITLE_LENGTH * 2),
     titleFrom: z.enum(["title", "link", "note", "kind"]),
-    site: z.string().max(MAX_TITLE_LENGTH).nullable(),
+    // Any host, as the list's own rows take it (client.ts): an address may have a host longer than a title.
+    site: z.string().nullable(),
     notAnalyzed: z.boolean(),
     unreadable: z.boolean(),
     // The item page's heading for its first frame (USE-313): within the row's own bound, or none.

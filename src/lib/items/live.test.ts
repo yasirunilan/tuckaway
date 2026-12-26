@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { BudgetStatus } from "@/lib/budget/status";
 
 import { askedRows, askStatus, finishedLine, floor, LIVE_PACE, nextAsk, resetLiveHalt, startPace, WaitingRowsWatch, type LiveHandlers, type PacedRow, type PaceState, type WaitingRow } from "./live";
+import { toItem } from "./client";
 import type { SeenRow } from "./opened";
 import { MAX_TITLE_LENGTH, UNREADABLE_TITLE } from "./summary";
 
@@ -221,6 +222,20 @@ describe("askStatus (USE-336)", () => {
     const unreadable = { ...READY, title: "made-up words it must not keep", site: "example.com", unreadable: true, heading: "made-up words it must not keep" };
     const answer = await askStatus(ok({ items: [{ id: id(1), status: "ready", savedAt: SAVED, row: unreadable }] }), [id(1)], OWNER);
     expect(answer).toMatchObject({ items: [{ row: { title: "", site: null, unreadable: true, heading: UNREADABLE_TITLE } }] });
+  });
+
+  it("keeps a finished link's site whatever its length, as the list's own rows do, with a title or without", async () => {
+    // Seven 60-character labels and example.com: 438 characters, which an address may have.
+    const site = `${Array.from({ length: 7 }, (_, n) => String(n).repeat(60)).join(".")}.example.com`;
+    expect(site).toHaveLength(438);
+    const titled = { ...READY, site };
+    const untitled = { ...READY, title: `${site.slice(0, MAX_TITLE_LENGTH)}…`, titleFrom: "link", site, heading: null };
+    for (const row of [titled, untitled]) {
+      const answer = await askStatus(ok({ items: [{ id: id(1), status: "ready", savedAt: SAVED, row }] }), [id(1)], OWNER);
+      expect(answer).toMatchObject({ items: [{ row: { site } }] });
+      expect(toItem({ id: id(1), kind: "link", status: "ready", createdAt: SAVED, ...row })).toMatchObject({ site });
+    }
+    expect(await askStatus(ok({ items: [{ id: id(1), status: "ready", savedAt: SAVED, row: { ...READY, site: 438 } }] }), [id(1)], OWNER)).toBe("failed");
   });
 
   it("reads a refusal over the limit with its wait, for the minute or the day", async () => {
