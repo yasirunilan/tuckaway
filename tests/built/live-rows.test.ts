@@ -129,7 +129,7 @@ async function finish(owner: { id: string }, id: string, title: string) {
   if (done.error) throw new Error(`ready: ${done.error.message}`);
 }
 
-const asks = (tab: ChromeTab) => tab.run(`window.asks`) as Promise<{ at: number; ids: string[] }[]>;
+const asks = (tab: ChromeTab) => tab.run(`window.asks`) as Promise<{ at: number; ids: string[]; status: number | null }[]>;
 
 describe("a note saved from home, finished by the worker", () => {
   it("turns ready without a reload within 12 seconds of its save, after at most two asks about it alone, and none before it", async () => {
@@ -195,31 +195,40 @@ describe("another account's rows (threat 53)", () => {
     for (const id of ids) expect(named.text).not.toContain(id);
   }, 60_000);
 
-  it("after B signs in in a second tab, A's tab shows it is out of date and never draws B's rows", async () => {
+  // A sign-in in another tab tells A's tab, which loads its document again
+  // and so becomes B's own home (session-watch.tsx, threat 53). Until a
+  // signal comes (none comes without BroadcastChannel, or to a suspended tab),
+  // A's page is still A's: here the browser's session becomes B's with no
+  // signal and with A's tab never hidden, and A's next ask is what finds it.
+  it("once the browser is signed in as B with no signal to A's tab, A's next ask shows the tab is out of date, and nothing of B's is drawn", async () => {
     const tab = await home();
     // Anything of B's drawn in A's tab, from now on.
     await tab.run(`(() => {
       window.sawB = false;
+      window.sameDocument = true;
       new MutationObserver(() => { if (document.body.textContent.includes(${JSON.stringify(B_NAME)})) window.sawB = true; }).observe(document.body, { childList: true, characterData: true, subtree: true });
       return true;
     })()`);
     await saveNote(tab, THIRD);
-    const second = await tab.besideIt();
-    await second.setCookies(app.base, b.jar);
-    // As B's sign-in leaves the browser: B's session cookies, and none of A's that B's doesn't replace.
-    for (const name of a.jar.keys()) if (!b.jar.has(name)) await second.send("Network.deleteCookies", { name, url: `${app.base}/` });
-    await second.open(`${app.base}/`, { until: `document.body.textContent.includes(${JSON.stringify(`${B_NAME} title`)})` });
-    await tab.bringToFront();
+    // B's session cookies, and none of A's that B's doesn't replace, as B's sign-in leaves the browser.
+    await tab.setCookies(app.base, b.jar);
+    for (const name of a.jar.keys()) if (!b.jar.has(name)) await tab.send("Network.deleteCookies", { name, url: `${app.base}/` });
+    const switched = Date.now();
     try {
       await tab.waitFor(`document.body.textContent.includes("This tab is out of date")`, "A's tab out of date");
     } catch (error) {
       // What A's tab shows instead, and what its asks were answered, without any row's words.
-      const shown = await tab.run(`JSON.stringify({ at: location.pathname, visibility: document.visibilityState, headings: [...document.querySelectorAll("h1, h2")].map((h) => h.textContent.slice(0, 60)), asks: window.asks.map((ask) => ({ at: ask.at, status: ask.status })) })`);
+      const shown = await tab.run(`JSON.stringify({ at: location.pathname, sameDocument: window.sameDocument === true, visibility: document.visibilityState, headings: [...document.querySelectorAll("h1, h2")].map((h) => h.textContent.slice(0, 60)), asks: (window.asks ?? []).map((ask) => ({ at: ask.at, status: ask.status })) })`);
       throw new Error(`${(error as Error).message} A's tab: ${String(shown)}`);
     }
-    // A few more seconds, for anything that would still draw.
+    // Found by an ask, in the same document: no reload drew it.
+    expect(await tab.run(`window.sameDocument === true`)).toBe(true);
+    const refused = (await asks(tab)).filter((ask) => ask.at >= switched);
+    expect(refused.map((ask) => ask.status)).toEqual([409]);
+    // A few more seconds, for anything that would still draw or ask.
     await wait(3000);
     expect(await tab.run(`window.sawB`)).toBe(false);
     expect(await tab.run(`document.body.textContent.includes(${JSON.stringify(B_NAME)})`)).toBe(false);
+    expect((await asks(tab)).filter((ask) => ask.at >= switched)).toHaveLength(1);
   }, 60_000);
 });

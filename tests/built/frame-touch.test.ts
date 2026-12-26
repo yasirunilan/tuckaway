@@ -98,6 +98,11 @@ beforeAll(async () => {
     const titled = await admin.from("item_content").insert(await sealedContent({ user_id: listOwner.id, item_id: item.id, title: TITLE(n) }));
     if (titled.error) throw new Error(`title ${n}: ${titled.error.message}`);
   }
+  // The insert makes an analysed item wait, whatever it names: the client
+  // never chooses the status. Finished here, as the worker would finish them,
+  // so home has no waiting row to ask about (USE-336).
+  const ready = await admin.from("items").update({ status: "ready" }).eq("user_id", listOwner.id);
+  if (ready.error) throw new Error(`ready: ${ready.error.message}`);
   await parkQueuedJobs(listOwner, finderOwner);
 }, 180_000);
 
