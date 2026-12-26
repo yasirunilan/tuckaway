@@ -94,24 +94,19 @@
 
   --ease-arrive: cubic-bezier(0.2, 0, 0, 1);
   --ease-leave: cubic-bezier(0.3, 0, 1, 1);
-
-  --animate-sheet-up: sheet-up 200ms ease-out;
-
-  @keyframes sheet-up {
-    from {
-      transform: translateY(100%);
-    }
-  }
 }
 
-/* The add sheet's movement (USE-311; docs/DESIGN.md, look A's moments 4 and
-   5). Nothing waits for it. close() has run when the slide down starts, so
+/* Every sheet's movement (USE-311, USE-332; docs/DESIGN.md, look A's moments
+   4 and 5). Nothing waits for it. close() has run when the slide down starts, so
    focus has moved and the page is usable again. The dialog stays drawn
    until the slide ends, kept in the top layer by `display` and `overlay`
    moving as discrete steps, but it is inert, so a tap goes through to
-   the page under it. Opening again, or closing, part way through turns the
+   the page under it. The six sheets of USE-332 also set the `inert`
+   attribute while they slide out, for browsers without `interactivity`. Opening again, or closing, part way through turns the
    movement round from where it is. A browser without `overlay` closes the
-   sheet at once, as before. Only translate and opacity move. */
+   sheet at once, as before. Only translate and opacity move. While a sheet
+   slides out it draws what it showed at its last moment open
+   (useLeavingSheet in src/app/(app)/sheet-leaving.ts). */
 @layer components {
   .sheet-motion {
     translate: 0 100%;
