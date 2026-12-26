@@ -178,7 +178,7 @@ describe("a share's small copy (USE-115)", () => {
 
   it("is sent once the picture is saved, before the share answers Saved, and its answer changes nothing", async () => {
     const { fetcher, calls } = fakeFetch([uploaded(), saved(), Response.json({ error: "storage_full" }, { status: 429 })]);
-    const result = await saveShare({ what: { kind: "image" }, id: ID, owner: OWNER, fetcher, image: withSmall });
+    const result = await saveShare({ what: { kind: "image" }, id: ID, owner: OWNER, withTitle: true, fetcher, image: withSmall });
     expect(result.outcome).toBe("saved");
     expect(calls.map((call) => call.url)).toEqual([`/api/capture/upload?id=${ID}`, "/api/capture", `/api/items/${ID}/small-image`]);
     expect(calls[2].body).toBe(SMALL.blob);
@@ -186,7 +186,7 @@ describe("a share's small copy (USE-115)", () => {
 
   it("is not sent when the save was refused", async () => {
     const { fetcher, calls } = fakeFetch([uploaded(), Response.json({ error: "daily_limit", limit: 50, resetsAt: "2026-12-10T00:00:00.000Z" }, { status: 429 })]);
-    await saveShare({ what: { kind: "image" }, id: ID, owner: OWNER, fetcher, image: withSmall });
+    await saveShare({ what: { kind: "image" }, id: ID, owner: OWNER, withTitle: true, fetcher, image: withSmall });
     expect(calls).toHaveLength(2);
   });
 });

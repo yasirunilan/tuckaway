@@ -57,6 +57,7 @@ function detail(change: Partial<ItemDetail> = {}): ItemDetail {
     tagsChanged: false,
     url: null,
     finalUrl: null,
+    sharedTitle: null,
     note: "kept",
     summary: null,
     tags: [],
