@@ -2061,7 +2061,7 @@ Line 2 by state. Bracketed words are links. Since USE-175 (18 December 2026), "N
 
 ### 7. Phone, desktop, 320px, 200% text and dark theme
 
-* **390px.** The column is 342px. The heading, the paragraph, the AI note (about five lines) and row 1 with its button fit in the first screen of an 844px-tall phone. Rows 2 and 3 are one scroll away. The floating Save button sits over the space at the bottom, not over a button.
+* **390px.** The column is 342px. The heading, the paragraph, the AI note and row 1 with its button fit in the first screen of an 844px-tall phone. While the deployment has a privacy policy address, the note's line 2 alone is 6 lines in every state that mentions search. In any state it is 3 to 6 lines. Rows 2 and 3 don't have to fit in the first screen. The floating Save button sits over the space at the bottom, not over a button.
 * **320px.** The column is 272px, and each row's text column is 240px. Every sentence wraps, and nothing scrolls sideways.
 * **200% text.** The side margins grow with the text, as the empty state's do. At 320px the column is 224px, so the icon moves above each row's heading (section 2). Buttons grow and never clip their labels. Icons keep their size. The AI note's icon stays aligned with line 1.
 * **Desktop.** The 640px column. Buttons are as wide as their labels. The Save button is in the top bar, and row 2's button opens the 480px dialog.
