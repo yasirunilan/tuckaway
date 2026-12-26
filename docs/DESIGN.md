@@ -714,7 +714,7 @@ The screens are in Stitch ([A11](#a11-in-stitch)). Where a screen and this secti
 | 10 | The floating Save button while scrolling | It stays put. It doesn't hide on scroll and has no entrance animation. Only moment 3 applies to it | – | – | – |
 | 11 | Search results while typing | They are replaced, as today, with no animation. Focus stays in the box | – | – | – |
 | 12 | The switch, in the add sheet, in Settings and on the import page | The thumb slides and the track's colour cross-fades. TalkBack reads the new state as soon as it changes, as today | 180ms `ease-arrive` | An instant change | Built in USE-311 |
-| 13 | Swiping a row to delete (USE-214, held in #188) | The row follows the finger exactly. On release it settles onto Delete or back closed, by USE-214's rules | 180ms `ease-arrive` | It still follows the finger, but goes to where it settles at once | USE-318 |
+| 13 | Swiping a row to delete (USE-214) | The row follows the finger exactly. On release it settles onto Delete or back closed, by USE-214's rules | 180ms `ease-arrive` | It still follows the finger, but goes to where it settles at once | USE-318 |
 | 14 | Messages appearing: errors, notices, "Saved." lines, the deleted line, and the share page's circle (USE-325) | They fade in and never slide. A notice that adds height above a focused control follows moment 6's focus rule. Nothing fades away on its own: the lines that say they don't fade still don't | 100ms `ease-arrive` | They show at once | USE-312 |
 
 **Which sheets move.** Every sheet. USE-311 built moments 4 and 5 for the add sheet, and USE-332 gave its motion to the six other sheets: the import confirmation (the export page's confirmations are the same sheet), "Edit title and tags", the delete confirmation, the authenticator app's second step, "Sign out everywhere", and the capture token sheets. While one slides out it draws what it showed at its last moment open, and once it has gone it draws nothing.
@@ -4433,7 +4433,7 @@ For a device whose main pointer is fine and can hover (`(hover: hover) and (poin
 | Deleted | The link of the row now in its place; if it was the last row, the row above; if none is left, the empty state's heading or the "No matches" heading (tabindex -1, no visible outline) | "Item deleted." once, from the polite status region, also when the line already shows from an earlier delete. Nothing else: in search results, search's own status region is emptied, which is not read out, so it never holds a count the count line no longer shows; with more than 50 matched it keeps its words |
 | A failure, or signed out | Stays on the sheet's "Delete", as on the item page | The message, from the sheet's alert region |
 | Tab out of date | Home's out-of-date notice, with "This item wasn't deleted." | As today |
-| The row left the screen while the sheet was open (a search settled behind it) | The search box | After a delete, "Item deleted." |
+| The row left the screen while the sheet was open (a search settled behind it) | Home's heading "Saved items", as for any control that had focus and is gone (USE-188): hidden from view, focused by script only, with no outline, and the page doesn't move | After a delete, "Item deleted." |
 
 Never in an announcement or an attribute: the item's title, its address, its note or anything else saved.
 

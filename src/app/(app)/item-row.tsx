@@ -26,7 +26,7 @@ import { midSentence, relativeTime } from "@/lib/items/time";
 import { ImagesPaused } from "./allowance-notice";
 import { WaitingIcon } from "./budget-notice";
 import { AskForItemFrame } from "./item-frame-ask";
-import { RETURN_FOCUS_FALLBACK, SwipeRow } from "./row-delete";
+import { HOME_HEADING, RETURN_FOCUS_FALLBACK, SwipeRow } from "./row-delete";
 import { focusShowsWholeRow } from "./whole-row";
 
 export { RETURN_FOCUS_FALLBACK };
@@ -58,9 +58,6 @@ export function useSeen<Row extends ListItem>(owner: string, rows: Row[], older?
   const deleted = useDeleted(owner);
   return withoutDeleted(withSeen(rows, seen, older), deleted);
 }
-
-/** Marks home's heading, "Saved items", which takes the focus in place of any other control that is gone (USE-188). */
-const HOME_HEADING = "data-home-heading";
 
 /** Home's heading. Hidden from view, and focused by script only, with no outline. */
 export function HomeHeading() {

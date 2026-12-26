@@ -5,15 +5,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { deletedFor, itemPath, noteDeleted, resetOpened } from "@/lib/items/opened";
 import { toListItem, unreadableListItem, type ItemSource, type ListItem } from "@/lib/items/summary";
+import { INITIAL_SAVE_STATE } from "@/lib/save/state";
 import { startSearch, type SearchState } from "@/lib/search/state";
 import type { SearchItem } from "@/lib/search/types";
 
 import { AddControl } from "./add-control";
 import { DELETE_BACKUPS_SENTENCE, DELETE_PARAGRAPH, DELETE_PENDING_LINE, DELETE_PROVIDER_LINE } from "./items/[id]/delete-item";
-import { ItemList } from "./item-list";
-import { ItemRow } from "./item-row";
+import { ItemList, LoadError } from "./item-list";
+import { HomeHeading, ItemRow } from "./item-row";
 import { RowDeletes } from "./row-delete";
 import { SaveProvider } from "./save-provider";
+import { focusWhenClosed } from "../../../tests/focus-when-gone";
 
 // A row's Delete on home and in search results (USE-214, docs/DESIGN.md
 // "Delete from a row"), on a simulated page. What a real phone decides for
@@ -26,6 +28,8 @@ import { SaveProvider } from "./save-provider";
 vi.mock("next/link", () => ({
   default: ({ href, children, className }: { href: unknown; children?: ReactNode; className?: string }) => createElement("a", { href: String(href), className }, children),
 }));
+// "Couldn't load your items" has "Try again", which reloads through the router.
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh() {} }) }));
 
 const OWNER = "11111111-1111-4111-8111-111111111111";
 const OTHER = "22222222-2222-4222-8222-222222222222";
@@ -41,10 +45,14 @@ const C = row("cccccccc-cccc-4ccc-8ccc-cccccccccccc", "Third made-up item");
 
 type ListProps = Partial<ComponentProps<typeof ItemList>>;
 
-/** Home's list, inside `main` as the page draws it. */
+/** Home's list, inside `main` with home's heading as the page draws it. */
 function home(items: ListItem[], props: ListProps = {}) {
-  render(createElement(SaveProvider, null, createElement("main", null, createElement(ItemList, { owner: OWNER, initial: { items, nextCursor: null }, serverNow: NOW, ...props }))));
+  render(createElement(SaveProvider, null, createElement("main", null, createElement(HomeHeading), createElement(ItemList, { owner: OWNER, initial: { items, nextCursor: null }, serverNow: NOW, ...props }))));
 }
+
+/** Home's heading, "Saved items", which takes the focus in place of a control that is gone (USE-188). */
+const homeHeading = () => screen.getByRole("heading", { name: "Saved items" });
+const searchBox = () => screen.getByRole("textbox", { name: "Search everything you've saved" });
 
 const found = (item: ListItem): SearchItem => ({ ...item, titleFrom: "title", match: { in: ["title"], meaning: false } });
 
@@ -310,6 +318,20 @@ describe("a row's Delete, without swiping", () => {
     expect(screen.getAllByRole("link")).toHaveLength(2);
   });
 
+  it("closed without deleting, focuses home's heading when a search settled behind the sheet and took the row away", async () => {
+    const user = userEvent.setup();
+    const network = heldFetch();
+    home([A, B, C]);
+    await user.type(searchBox(), "made-up{Enter}");
+    await user.click(deleteOf(A));
+    await network.answer(Response.json({ items: [found(B), found(C)], more: false, owner: OWNER }));
+    expect(screen.getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual([itemPath(B.id), itemPath(C.id)]);
+    const dialog = document.querySelector("dialog")!;
+    expect(await focusWhenClosed(dialog, () => within(dialog).getByRole("button", { name: "Cancel" }).click())).toBe(homeHeading());
+    // Only the search was asked for.
+    expect(network.stub).toHaveBeenCalledTimes(1);
+  });
+
   it("says what goes for the row's kind, and the backups sentence only while backups are kept", async () => {
     const user = userEvent.setup();
     const link = row(A.id, "A made-up page", { kind: "link", sourceUrl: "https://example.com/made-up", note: null });
@@ -351,7 +373,10 @@ describe("after deleting from a row", () => {
     await user.click(screen.getByRole("button", { name: "Delete" }));
     expect(network.stub.mock.calls[0][0]).toBe(`/api/items/${B.id}`);
     expect(network.stub.mock.calls[0][1]?.method).toBe("DELETE");
-    await network.answer(reply({ result: "deleted", owner: OWNER }));
+    const dialog = document.querySelector("dialog")!;
+    // In the task that closes the sheet: never the page, nor the closed sheet's button (USE-240).
+    expect(await focusWhenClosed(dialog, () => network.release(reply({ result: "deleted", owner: OWNER })))).toBe(linkTo(C));
+    await wait(150);
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(screen.getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual([itemPath(A.id), itemPath(C.id)]);
     expect(document.activeElement).toBe(linkTo(C));
@@ -378,6 +403,40 @@ describe("after deleting from a row", () => {
     // The line shows above the guide, and is read out again for the second delete.
     expect(screen.getByText("Item deleted.", { selector: "span" })).toBeDefined();
     expect(status()).toBe("Item deleted.");
+  });
+
+  it("focuses home's heading when the row left the screen while the sheet was open: a search settled behind it", async () => {
+    const user = userEvent.setup();
+    const network = heldFetch();
+    home([A, B, C]);
+    // Searched, and answered only once the sheet is open: the rows stay meanwhile.
+    await user.type(searchBox(), "made-up{Enter}");
+    expect(network.stub.mock.calls[0][0]).toBe("/api/search");
+    await user.click(deleteOf(A));
+    await network.answer(Response.json({ items: [found(B), found(C)], more: false, owner: OWNER }));
+    expect(screen.getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual([itemPath(B.id), itemPath(C.id)]);
+    const dialog = document.querySelector("dialog")!;
+    expect(dialog.open).toBe(true);
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+    expect(network.stub.mock.calls[1][0]).toBe(`/api/items/${A.id}`);
+    expect(await focusWhenClosed(dialog, () => network.release(reply({ result: "deleted", owner: OWNER })))).toBe(homeHeading());
+    await wait(150);
+    // Search's count stays as it was, and still true: the deleted row was never one of its matches.
+    expect(status()).toBe("Item deleted.|2 matches");
+  });
+
+  it("focuses home's heading when no row is left and nothing stands in for one: the last row saved in this visit, under Couldn't load your items", async () => {
+    const user = userEvent.setup();
+    const network = heldFetch();
+    const page = createElement("main", null, createElement(HomeHeading), createElement(LoadError, { owner: OWNER, serverNow: NOW }));
+    render(createElement(SaveProvider, { initial: { ...INITIAL_SAVE_STATE, owner: OWNER, added: [A] } }, page));
+    expect(screen.getByText("Saved in this visit")).toBeDefined();
+    await user.click(deleteOf(A));
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+    const dialog = document.querySelector("dialog")!;
+    expect(await focusWhenClosed(dialog, () => network.release(reply({ result: "deleted", owner: OWNER })))).toBe(homeHeading());
+    await wait(150);
+    expect(screen.queryByRole("link")).toBeNull();
   });
 
   it("reads Item deleted. out again when the line already shows from an earlier delete", async () => {

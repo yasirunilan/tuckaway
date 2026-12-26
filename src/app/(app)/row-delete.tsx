@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 
 import { TrashIcon } from "@/components/icons";
 import { deletedFor, itemPath, noteDeleted, replacementPath } from "@/lib/items/opened";
@@ -22,6 +23,8 @@ import { DeleteSheet } from "./items/[id]/delete-item";
 
 /** Marks what takes the focus when a row that is gone leaves no row to focus: the empty state's heading or "No matches". */
 export const RETURN_FOCUS_FALLBACK = "data-return-focus";
+/** Marks home's heading, "Saved items", which takes the focus in place of any other control that is gone (USE-188). */
+export const HOME_HEADING = "data-home-heading";
 
 /** A mouse or trackpad: no swipe, and the Delete is an icon that shows under the pointer. Everything else is a touch screen. */
 const FINE_POINTER = "(hover: hover) and (pointer: fine)";
@@ -75,8 +78,9 @@ function rowLinks(): HTMLAnchorElement[] {
   return [...document.querySelectorAll<HTMLAnchorElement>("main li a[href^='/items/']")].filter(shown);
 }
 
-function focusSearchBox() {
-  [...document.querySelectorAll<HTMLInputElement>("main [role='search'] input")].find(shown)?.focus({ preventScroll: true });
+/** Home's heading, as for any control that had focus and is gone (USE-188). Moving focus into the search box could raise the phone's keyboard. */
+function focusHomeHeading() {
+  [...document.querySelectorAll<HTMLElement>(`main [${HOME_HEADING}]`)].find(shown)?.focus({ preventScroll: true });
 }
 
 /** The row Delete of `id` on screen, if its row is still there. */
@@ -89,13 +93,14 @@ function rowDeleteOf(id: string): HTMLButtonElement | null {
 /**
  * Where focus goes once the row of `id` is deleted, worked out while it is
  * still on screen: the row that takes its place, else the row above, else the
- * empty state's heading or "No matches". The search box when the row had
- * already left the screen (a search settled behind the sheet).
+ * empty state's heading or "No matches", else home's heading. Home's heading
+ * too when the row had already left the screen (a search settled behind the
+ * sheet).
  */
 function focusAfterDelete(owner: string, id: string): () => void {
   const path = itemPath(id);
   const paths = rowLinks().map((link) => link.getAttribute("href") ?? "");
-  if (!path || !paths.includes(path)) return focusSearchBox;
+  if (!path || !paths.includes(path)) return focusHomeHeading;
   const next = replacementPath(
     paths.map((href) => ({ id: href.slice(href.lastIndexOf("/") + 1) })),
     path,
@@ -106,7 +111,7 @@ function focusAfterDelete(owner: string, id: string): () => void {
     if (link) return link.focus({ preventScroll: true });
     const fallback = [...document.querySelectorAll<HTMLElement>(`main [${RETURN_FOCUS_FALLBACK}]`)].find(shown);
     if (fallback) return fallback.focus({ preventScroll: true });
-    focusSearchBox();
+    focusHomeHeading();
   };
 }
 
@@ -246,12 +251,18 @@ export function RowDeletes({ owner, backups, onAccountChanged, children }: RowDe
             const id = sheet.item.id;
             const focus = focusAfterDelete(owner, id);
             deleted.current = true;
-            // The row goes at once, and home says "Item deleted." under the search box, read out once.
-            noteDeleted(owner, id, "announce");
-            closeSheet();
-            setOpen(null, null);
-            // Once the row is gone and its neighbours have moved up.
-            setTimeout(focus, 0);
+            // The row goes at once, and home says "Item deleted." under the
+            // search box, read out once. Drawn in this task, with the sheet's
+            // effects, its dialog's close() among them, so focus moves straight
+            // after: until it does, the sheet is closed and inert and the row's
+            // Delete is gone, and a later task would find focus on the page
+            // (USE-240).
+            flushSync(() => {
+              noteDeleted(owner, id, "announce");
+              closeSheet();
+              setOpen(null, null);
+            });
+            focus();
           }}
           onAccountChanged={() => {
             live.current.sheet = false;
@@ -265,7 +276,7 @@ export function RowDeletes({ owner, backups, onAccountChanged, children }: RowDe
             setOpen(null, id);
             const button = rowDeleteOf(id);
             if (button) button.focus();
-            else focusSearchBox();
+            else focusHomeHeading();
           }}
         />
       ) : null}
