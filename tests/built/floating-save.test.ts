@@ -6,6 +6,7 @@ import { signIn, type SessionUser } from "../db/app-session";
 import { admin, createUserWithData, deleteUser, parkQueuedJobs, sealedItem } from "../db/helpers";
 
 import { type Chrome, type ChromeTab, launchChrome } from "./chrome";
+import { savedJustNow } from "./saved-just-now";
 import { startBuiltApp, type BuiltApp } from "./start-app";
 
 // The floating Save button never covers the control that has keyboard focus
@@ -102,6 +103,8 @@ async function tabAt(theme: Theme, width = 320, who = user): Promise<ChromeTab> 
   await tab.send("Emulation.setDeviceMetricsOverride", { width, height: 640, deviceScaleFactor: 1, mobile: width < 768 });
   await tab.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: theme }] });
   await tab.setCookies(app.base, who.jar);
+  // As if saved just now, so that no row's time words, and so its height, change while the cases read this tab (USE-352).
+  await savedJustNow(who);
   return tab;
 }
 

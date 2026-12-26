@@ -8,6 +8,7 @@ import { cookieHeader, signIn, type SessionUser } from "../db/app-session";
 import { admin, createUserWithData, deleteUser, parkQueuedJobs, sealedItem } from "../db/helpers";
 
 import { type Chrome, type ChromeTab, launchChrome } from "./chrome";
+import { savedJustNow } from "./saved-just-now";
 import { startBuiltApp, type BuiltApp } from "./start-app";
 
 // What added-above-clear.test.ts and added-above-holds.test.ts share
@@ -366,6 +367,8 @@ export function heldHome(name: string, { long = false }: { long?: boolean } = {}
     await tab.bringToFront();
     await tab.send("Emulation.setDeviceMetricsOverride", { width, height: 640, deviceScaleFactor: 1, mobile: width < 768 });
     await tab.setCookies(app.base, user.jar);
+    // As if saved just now, so that no row's time words, and so its height, change during the case (USE-352).
+    await savedJustNow(user);
     await tab.open(`${app.base}/`, { until: `document.querySelectorAll('main li a[href^="/items/"]').length >= ${PAGE_SIZE}` });
     await tab.run(`(() => {
       window.held = [];

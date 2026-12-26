@@ -6,6 +6,7 @@ import { signIn, type SessionUser } from "../db/app-session";
 import { admin, createUserWithData, deleteUser, parkQueuedJobs, sealedContent, sealedItem, type TestUser } from "../db/helpers";
 
 import { type Chrome, type ChromeTab, launchChrome } from "./chrome";
+import { savedJustNow } from "./saved-just-now";
 import { startBuiltApp, type BuiltApp } from "./start-app";
 
 // A waiting row that fills in by itself never leaves the focused control
@@ -36,6 +37,12 @@ import { startBuiltApp, type BuiltApp } from "./start-app";
 //   two-line title it gets shorter at "Just now" but taller from "1 minute
 //   ago", when the ready line wraps once more (measured in Chrome with the
 //   built styles: 218.4px waiting, 189.8px or 226.2px ready).
+// The rows are made once, and a case can start more than a minute after
+// them, when every row's time words change, and at 320px and 200% text its
+// height with them. So each case moves the listed account's rows forward to
+// just before it opens home (saved-just-now.ts): every row then says "Just
+// now" for the whole case, whenever in the run it comes, and the case checks
+// that no row's time words changed while it ran (USE-352).
 // Each time the focused row starts 2px clear of the room the rule keeps
 // (12px above the button at 100% text, 28px at 200%), so the growth alone
 // would leave it short of that; the page then moves just enough that the
@@ -120,6 +127,8 @@ const PARTS = `
   const links = () => [...document.querySelectorAll('main li a[href^="/items/"]')].filter((a) => a.checkVisibility());
   const linkOf = (id) => document.querySelector('main li a[href="/items/' + id + '"]');
   const rowOf = (id) => linkOf(id).closest("li");
+  // Each row's address and its time words, in either case: a waiting row's are mid-sentence ("Saved just now"), a ready row's not.
+  const times = () => links().map((a) => a.getAttribute("href") + " " + (a.closest("li").querySelector("time")?.textContent.toLowerCase() ?? ""));
 `;
 
 /**
@@ -133,6 +142,8 @@ async function home(who: SessionUser, percent: number, until: string, width = 32
   await tab.bringToFront();
   await tab.send("Emulation.setDeviceMetricsOverride", { width, height: 640, deviceScaleFactor: 1, mobile: true });
   await tab.setCookies(app.base, who.jar);
+  // The listed account's rows, the case's waiting row among them, as if saved just now. The other account's are saved in its case.
+  if (who === listed) base += await savedJustNow(listed);
   await tab.open(`${app.base}/`, { until });
   await tab.run(`(() => {
     window.holdAsks = true;
@@ -211,16 +222,18 @@ async function finished(tab: ChromeTab, user: { id: string }, waitingId: string,
     const waiting = rowOf(${JSON.stringify(waitingId)}).getBoundingClientRect();
     // The rows on screen whose bottom is at or above the finished row's: their links and tops.
     const above = links().map((a) => [a.getAttribute("href"), a.closest("li").getBoundingClientRect()]).filter(([, r]) => r.bottom > 0 && r.bottom <= waiting.bottom + 0.5).map(([href, r]) => [href, r.top]);
-    window.before = { element: document.activeElement, scrollY, height: waiting.height, clear: save().getBoundingClientRect().top - row.getBoundingClientRect().bottom, above };
+    window.before = { element: document.activeElement, scrollY, height: waiting.height, clear: save().getBoundingClientRect().top - row.getBoundingClientRect().bottom, above, times: times() };
     return true;
   })()`);
   await finish(user, waitingId, status, title);
   await letAsksGo(tab);
   await tab.waitFor(`(() => { ${PARTS} return linkOf(${JSON.stringify(waitingId)})?.textContent.includes(${JSON.stringify(title.slice(0, 30))}); })()`, "the waiting row drawn finished");
   await settle(tab);
-  return (await tab.run(`(() => { ${PARTS}
+  const { timesBefore, timesAfter, ...where } = (await tab.run(`(() => { ${PARTS}
     const rect = rowOf(${JSON.stringify(focusId)}).getBoundingClientRect();
     return {
+      timesBefore: window.before.times,
+      timesAfter: times(),
       same: document.activeElement === window.before.element,
       moved: Math.round(scrollY - window.before.scrollY),
       grew: Number((rowOf(${JSON.stringify(waitingId)}).getBoundingClientRect().height - window.before.height).toFixed(1)),
@@ -230,7 +243,10 @@ async function finished(tab: ChromeTab, user: { id: string }, waitingId: string,
       rows: window.before.above.length,
       above: Number(Math.max(0, ...window.before.above.map(([href, top]) => Math.abs(document.querySelector('main li a[href="' + href + '"]').closest("li").getBoundingClientRect().top - top))).toFixed(1)),
     };
-  })()`)) as Shorter;
+  })()`)) as Shorter & { timesBefore: string[]; timesAfter: string[] };
+  // What the case measured is the finished row alone, not a minute passing.
+  expect(timesAfter, "every row's time words as they were before the row was finished").toEqual(timesBefore);
+  return where;
 }
 
 const LISTED = `document.querySelectorAll('main li a[href^="/items/"]').length >= ${PAGE_SIZE}`;
