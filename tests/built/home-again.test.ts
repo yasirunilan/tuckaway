@@ -6,6 +6,7 @@ import { cookieHeader, signIn, type SessionUser } from "../db/app-session";
 import { admin, createUserWithData, deleteUser, parkQueuedJobs, sealedItem } from "../db/helpers";
 
 import { type Chrome, type ChromeTab, launchChrome } from "./chrome";
+import { savedJustNow } from "./saved-just-now";
 import { startBuiltApp, type BuiltApp } from "./start-app";
 
 // Home made again by Back once the router has let it go (USE-193, USE-249;
@@ -238,6 +239,9 @@ it.each([
 
 /** Home with the made-up word searched for, and its results on screen. */
 async function searchedHome(): Promise<ChromeTab> {
+  // The results as if saved just now, so that no result's time words, and so its place, change during the case (USE-352).
+  // The list's own rows are dated in the past, where their words stay put.
+  await savedJustNow(finder);
   const tab = await phoneHome(finder);
   await tab.run(`(${BOX}.focus(), true)`);
   await tab.send("Input.insertText", { text: WORD });

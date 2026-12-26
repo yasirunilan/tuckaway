@@ -6,6 +6,7 @@ import { signIn, type SessionUser } from "../db/app-session";
 import { admin, createUserWithData, deleteUser, parkQueuedJobs, sealedItem } from "../db/helpers";
 
 import { type Chrome, type ChromeTab, launchChrome } from "./chrome";
+import { savedJustNow } from "./saved-just-now";
 import { startBuiltApp, type BuiltApp } from "./start-app";
 
 // A line drawn above "Try again" never leaves it under the floating Save
@@ -92,6 +93,8 @@ async function home(percent: number, height = 640): Promise<ChromeTab> {
   const tab = await chrome.newTab();
   await tab.send("Emulation.setDeviceMetricsOverride", { width: 320, height, deviceScaleFactor: 1, mobile: true });
   await tab.setCookies(app.base, user.jar);
+  // As if saved just now, so that no row's time words, and so its height, change during the case (USE-352).
+  await savedJustNow(user);
   await tab.open(`${app.base}/`, { until: `document.querySelectorAll("main li a").length >= ${PAGE_SIZE}` });
   await tab.run(`(() => {
     window.held = [];
