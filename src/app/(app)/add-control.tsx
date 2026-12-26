@@ -17,6 +17,7 @@ import { shrinkImage } from "@/lib/save/shrink";
 import {
   EMPTY_DRAFT,
   isLastSheet,
+  nextSaveNumber,
   sheetSaving,
   sheetSkipAi,
   sheetSkipAiNote,
@@ -263,6 +264,8 @@ export function AddControl() {
       item = toListItem({ ...row, kind: text.kind, sourceUrl: text.kind === "link" ? text.url : null, note: text.kind === "note" ? text.note : null });
       sending = { kind: "text", input: text.kind === "link" ? { kind: "link", id, url: text.url, skipAi } : { kind: "note", id, note: text.note, skipAi } };
     }
+    // Its place among this visit's saves, which the device's clock above can't give (USE-336).
+    item = { ...item, savedHere: nextSaveNumber() };
     // A save is news of its own: home's "Item deleted." line goes.
     clearDeletedNotice();
     dispatch({ type: "start", key, item, draft, sending, quiet });

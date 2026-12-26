@@ -38,6 +38,13 @@ export type ListItem = {
    * bar. Plain text, like `title`.
    */
   heading: string | null;
+  /**
+   * Only on a row saved in this visit, which this page built: the
+   * how-manyth save of this document it was (`nextSaveNumber`). Never drawn.
+   * Its status asks order it by this, as its `createdAt` is the device's
+   * clock (src/lib/items/live.ts, `askedRows`).
+   */
+  savedHere?: number;
 };
 
 /** One page of the list. `nextCursor` is null on the last page. */

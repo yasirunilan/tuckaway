@@ -35,6 +35,16 @@ function reach(links: Iterable<HTMLElement>) {
   }
 }
 
+/**
+ * Measures `link`'s margins again now, from its row as drawn. Its observer
+ * measures them only after a commit's change is laid out, so home measures
+ * first when it moves the page in the same commit for a row that grew
+ * (USE-336, keep-focus-clear.tsx). Nothing for a control that is not a link in a row.
+ */
+export function measureWholeRow(link: Element) {
+  if (link instanceof HTMLAnchorElement && link.closest("li")) reach([link]);
+}
+
 function onResize(entries: ResizeObserverEntry[]) {
   const links = new Set<HTMLElement>();
   for (const entry of entries) {

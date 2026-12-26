@@ -22,8 +22,8 @@ import { CHANGES, PARTS, SIZES, failSave, firstRowOnScreen, focusedRow, heldHome
 // just enough, as above. The row saving is on screen, so Chrome's anchoring
 // doesn't hold the row with focus.
 // The other cases where the page holds still are in
-// added-above-holds.test.ts. A row that grows when its title arrives comes with
-// USE-172's titles, and its case with it.
+// added-above-holds.test.ts. A row that grows as it fills in by itself is in
+// rows-grow.test.ts (USE-336).
 
 const { home, awayAndBack } = heldHome("added-above-clear");
 

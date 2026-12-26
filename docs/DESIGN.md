@@ -714,6 +714,7 @@ The screens are in Stitch ([A11](#a11-in-stitch)). Where a screen and this secti
 | 12 | The switch, in the add sheet, in Settings and on the import page | The thumb slides and the track's colour cross-fades. TalkBack reads the new state as soon as it changes, as today | 180ms `ease-arrive` | An instant change | Built in USE-311 |
 | 13 | Swiping a row to delete (USE-214, held in #188) | The row follows the finger exactly. On release it settles onto Delete or back closed, by USE-214's rules | 180ms `ease-arrive` | It still follows the finger, but goes to where it settles at once | USE-318 |
 | 14 | Messages appearing: errors, notices, "Saved." lines, the deleted line, and the share page's circle (USE-325) | They fade in and never slide. A notice that adds height above a focused control follows moment 6's focus rule. Nothing fades away on its own: the lines that say they don't fade still don't | 100ms `ease-arrive` | They show at once | Built in USE-312. The share page's circle comes with USE-325 |
+| 15 | A waiting row on home filling in by itself (USE-336) | Its words change in place at once, with no fade and no tint. Its picture stays as it was. A change of height moves only what is below it, at once | – | – | Built in USE-336 |
 
 **Which sheets move.** Every sheet. USE-311 built moments 4 and 5 for the add sheet, and USE-332 gave its motion to the six other sheets: the import confirmation (the export page's confirmations are the same sheet), "Edit title and tags", the delete confirmation, the authenticator app's second step, "Sign out everywhere", and the capture token sheets. While one slides out it draws what it showed at its last moment open, and once it has gone it draws nothing.
 
@@ -1065,7 +1066,7 @@ When the wordmark and the action do not fit on one line, as on a 320px screen at
 
 * **It never covers the control that has keyboard focus** (USE-184; WCAG 2.2, 2.4.11). While it shows, the page's scroller has `scroll-padding-bottom: calc(5.5rem + env(safe-area-inset-bottom))`. That is the button's 3.5rem, its 1rem from the bottom edge and the safe area, plus 1rem to spare. A control that takes focus, by Tab or by a script that doesn't ask for no scrolling, is then scrolled clear of the button. Its focus ring ends at least 12px above the button at the default text size, and 28px above it at 200%. Nothing on screen changes until focus moves, except as the next point says.
 * **A line that appears above the pressed button doesn't push it under the button either** (USE-258). When home's "Show more" fails, "Couldn't load more." appears above it. When it is turned away for a minute, the minute's line does (see [Limits](#limits-use-100-use-101-use-102-use-116-use-189)). Either way the button reads "Try again", still with focus (USE-239). The first line pushes it down by the line's height and 12px. After a press of "Try again", a line that needs more room than the one before pushes it down by the difference (see "Try again" after a failure, under home). If "Try again" would then end lower than the room above the button allows, the page moves just enough to bring it back into that room: its ring ends 12px above the button at the default text size and 28px at 200%, as for a control that takes focus, give or take the pixel Chrome scrolls by. This happens only when focus is still on "Try again", or on nothing, and some of "Try again" was on screen when the answer came. It happens in the same task as the line is drawn, before anything is painted, and with no animation, so "Try again" is never seen under the button. Otherwise the page doesn't move: not when "Try again" stays in the room, not when focus moved elsewhere while the answer was awaited (as in USE-254), and not when the person scrolled it out of view. Focus stays where it is, and the line is announced by its alert region, as it is today. From 768px, where the button isn't shown, nothing changes.
-* **Nor does any change of height above the focused control** (USE-297). On home, something above the focused control can get taller in three ways. A row can be added at the top of the list, such as one saved elsewhere, which home shows when it reads its first page again after Back (USE-154). A notice can appear above the list, or above search results, such as the paused notice or the image allowance's. And a row above can grow, as rows will when their titles fill in on their own (USE-172). Each pushes down everything below it. When the change is above the top of the screen, Chrome keeps the focused control where it is (its scroll anchoring), and nothing more is needed. When the change is on screen, as with a row or notice added while the top bar or the search box is still at the top of the screen, or a row on screen that grows, a focused row or "Show more" near the bottom of the screen can end under the button, or below the screen. The page then moves just enough to bring it back into the room above the button, as for a control that takes focus: a row whole, and its ring at least 12px above the button at the default text size and 28px at 200%, give or take the pixel Chrome scrolls by. This happens only when some of the focused control was on screen just before the change. It happens in the same task as the change is drawn, before anything is painted, and with no animation, so the control is never seen under the button. Otherwise the page doesn't move: not when the control stays in the room, not when it was off screen, and not when focus is on nothing or on something above the change. Nor does it move for a page of rows that "Show more" brings in, or for what comes with that page: those rows are what was asked for, so the page stays where it is, as on main. Focus follows USE-240, and a line above "Try again" follows USE-258's rule above. Something above that gets shorter moves the control up, away from the button, and keeps it on screen, so it needs nothing. Focus stays where it is, and nothing is announced that isn't today. From 768px, where the button isn't shown, nothing changes.
+* **Nor does any change of height above the focused control** (USE-297). On home, something above the focused control can get taller in three ways. A row can be added at the top of the list, such as one saved elsewhere, which home shows when it reads its first page again after Back (USE-154). A notice can appear above the list, or above search results, such as the paused notice or the image allowance's. And a row above can grow, as a waiting row does when it fills in by itself (USE-336). The rule holds for the focused row's own growth too. Each pushes down everything below it. When the change is above the top of the screen, Chrome keeps the focused control where it is (its scroll anchoring), and nothing more is needed. When the change is on screen, as with a row or notice added while the top bar or the search box is still at the top of the screen, or a row on screen that grows, a focused row or "Show more" near the bottom of the screen can end under the button, or below the screen. The page then moves just enough to bring it back into the room above the button, as for a control that takes focus: a row whole, and its ring at least 12px above the button at the default text size and 28px at 200%, give or take the pixel Chrome scrolls by. This happens only when some of the focused control was on screen just before the change. It happens in the same task as the change is drawn, before anything is painted, and with no animation, so the control is never seen under the button. Otherwise the page doesn't move: not when the control stays in the room, not when it was off screen, and not when focus is on nothing or on something above the change. Nor does it move for a page of rows that "Show more" brings in, or for what comes with that page: those rows are what was asked for, so the page stays where it is, as on main. Focus follows USE-240, and a line above "Try again" follows USE-258's rule above. Something above that gets shorter moves the control up, away from the button, and keeps it on screen, so it needs nothing. Focus stays where it is, and nothing is announced that isn't today. From 768px, where the button isn't shown, nothing changes.
   * **Checked by the designer** (24 December 2026) in headless Chrome at 320×640, with home's markup and built styles. At 100% text, after Tab to the fourth row, a row added at the top left that row 69px under the button, and the paused notice left it 82px under. At 200%, with focus on the first row, a new row left it 194px under the button, and the notice pushed it below the screen. Further down the list, and on "Show more" at its end, Chrome kept the control where it was. With the move, every case ended in the room: a row 16px above the button at 100% and 32px at 200%, and "Show more" 12px and 28px. No row grows on its own on main yet, so that case was not measured.
 * **It shows** on home below 768px, in every state except "This tab is out of date": the list, search results, the guide for an empty library, and "Couldn't load your items". From 768px it is hidden, and the padding is 0.
 * **Every one of those states ends with at least 6rem of space below its last control** (96px at the default text size, 192px at 200%). Scrolling to the end then always brings the last control clear of the button, where the padding can't help because the page can't scroll further. "Couldn't load your items" with no rows saved in this visit has no space below its "Try again" today, and needs it.
@@ -3667,7 +3668,7 @@ Variants considered (Stitch: Home - Importing, folded; Home - Importing, every r
 | Right | 56px `sunken` square, 6px radius, 20px stacked-images icon in `muted` |
 | Target | The whole row is a link to `/import`, as item rows are. Accessible name: line 1; then line 2 is read |
 | Position | Always the first row under "Recent" while any imported image waits to be read |
-| Counts | From the server, when home loads: images waiting, and the total of the imports they belong to. Home does not refresh it on its own (live updates are not designed yet) |
+| Counts | From the server, when home loads: images waiting, and the total of the imports they belong to. Home does not refresh it on its own: waiting rows fill in by themselves since USE-336, but this row's counts don't |
 | Gone | When nothing imported waits. Each image is already in the list as its own row from the moment it is read, at its place by save time |
 
 - **Only pending imported images fold.** Read ones are ordinary rows; ones the worker could not read are ordinary failed rows. Images imported with "Don't analyze" are ready at once and never fold.
@@ -3794,7 +3795,7 @@ Not shown: while home is loading (skeleton), in the empty state (there is nothin
 
 When `resumesAt` passes while the page is open, the notice goes and the spinners come back, without an announcement. Items still wait for the worker's next run; their rows say "Reading this page…" as usual.
 
-If the pause ends sooner (USE-69), home doesn't know until it reads the status again, on reload, on "Show more" or when home is shown again (USE-154). The import page knows at its next check, within 30 seconds. Until then the notice stays on screen. The words are written to stay true while it does: the time is a limit ("at the latest"), and line 2 says the pause can end sooner.
+If the pause ends sooner (USE-69), home doesn't know until it reads the status again: at its next ask while a row waits (USE-336), on reload, on "Show more" or when home is shown again (USE-154). The import page knows at its next check, within 30 seconds. Until then the notice stays on screen. The words are written to stay true while it does: the time is a limit ("at the latest"), and line 2 says the pause can end sooner.
 
 ### Notice layout
 
@@ -3829,7 +3830,7 @@ Contrast: `pending` on `background` 6.7 to 1 light, 9.3 dark; `muted` 5.6 and 6.
 
 ### Screen readers
 
-- The notice is not a live region. It is present when home loads and is read in page order, after the search box and before "Recent".
+- The notice is not a live region. It is present when home loads and is read in page order, after the search box and before "Recent". When an answer brings it while home is open (USE-336), its pause is announced once per visit, in the import page's words for it.
 - It is plain text in a `div`: two `p` elements. It is not a heading, so the page's heading outline does not change.
 - The icon is hidden; the words carry the state.
 - The amounts are text: "$0.30" is read as an amount by screen readers in English.
@@ -5163,10 +5164,10 @@ Stitch: Import - Running, analysis stopped.
 
 Nothing new to draw.
 
-- Waiting rows show as ready with "Not analyzed" on the next load, as any item saved "don't analyze" does.
+- Waiting rows show as ready with "Not analyzed" at home's next answer while it is on screen (USE-336), or on the next load, as any item saved "don't analyze" does.
 - The import row disappears on the next load, because nothing of that import waits.
 - The "Reading paused" notice (USE-38) disappears when nothing waits, as today.
-- Home does not update by itself (unchanged).
+- Since USE-336, a waiting row on screen fills in by itself. The import row and its counts don't.
 
 ### Phone, desktop, dark, 320px and 200% text
 
@@ -8024,7 +8025,7 @@ The status block stays where it is, and so does its status line. Under the statu
 
 ### 5. Changing by itself while open
 
-**PR (b), not built yet.** Until then a waiting item changes only as built: when the page loads, when its tab comes back to the front, and with the item page's "Check now".
+**Home's part is built in USE-336,** to [Home fills in a waiting row by itself (USE-336)](#home-fills-in-a-waiting-row-by-itself-use-336), which holds for home wherever it and this section differ. **The rest is PR (b), not built yet.** Until then the item page and search results change only as built: when the page loads, when its tab comes back to the front, and with the item page's "Check now".
 
 Line 2: while home or the item page is open, a waiting item changes to its finished form within 10 seconds of being read, without a reload. How the page learns it is the plan's (section 10).
 
@@ -8158,7 +8159,7 @@ The plan is arch110's comment 9aeccb59 on USE-172 (22 December 2026). It builds 
 | PR | What it brings to the screen |
 |---|---|
 | (a), built | Every kind's row at the tap ("Saving…"); "Saved" only once the server has the item; the row once saved, with section 3's words, which are what says "Saved" on home (line 1); N2 with "Try again" on the same id and "Discard"; the share page's row; "Added in this visit"; the sheet that comes back first when a press finds another account, or the person signed out (section 6, "Copy first"). Warm-up requests, and a text save that finishes after the app closes, change nothing on screen |
-| (b), not built yet | Live refresh (section 5); the item page's paragraph and pause notices (section 4) |
+| (b), not built yet | Live refresh on the item page and in search results (section 5; home's is built in USE-336); the item page's paragraph and pause notices (section 4) |
 | (c), not built yet | After USE-208 merges: rows kept through a reload and signing in again, "Sign in again" and the signed-out reason on a row, and the line when a hold ends or another account's sign-in ended a row (section 6) |
 
 1. **The row comes first for every kind** (PR a).
@@ -8182,7 +8183,7 @@ The plan is arch110's comment 9aeccb59 on USE-172 (22 December 2026). It builds 
 * Every state is words with an icon; colour never carries it alone. "Saved" is always in words.
 * Text contrast as the colour table: `pending` 6.7, `danger` 6.9, `muted` 5.6 to 1 in light.
 * Every button is at least 44px tall, with the visible focus style.
-* Live changes (PR (b), not built yet) don't move focus or scroll, and announce only on the item page (section 5). The one exception is a hold that ends while home is shown (PR (c), not built yet): line 1 is said once, and focus moves only if it was in the row that went (section 6).
+* Live changes (PR (b), not built yet) don't move focus or scroll, and announce only on the item page (section 5). Home's are built in USE-336 and follow its sections 2 and 3: focus stays, one line is said per answer that finishes rows, and on a phone the page moves only by USE-297's rule. The one exception is a hold that ends while home is shown (PR (c), not built yet): line 1 is said once, and focus moves only if it was in the row that went (section 6).
 * Announcements hold fixed words only.
 
 ### 13. Do not approximate
@@ -8192,7 +8193,7 @@ The plan is arch110's comment 9aeccb59 on USE-172 (22 December 2026). It builds 
 * A row that isn't saved never looks saved: `muted` title, no time, "Not saved" in words, not a link.
 * "Try again" only where another try could work, and always with the same id. Nothing on home sends by itself.
 * Every pause that holds an item back is named on its page (from PR (b), not built yet).
-* Changes made by themselves never move focus or the page, except to keep focus when its row goes (section 6).
+* Changes made by themselves never move focus or the page, except to keep focus when its row goes (section 6), and on a phone to keep the focused control clear of the Save button and on screen, by USE-297's rule (USE-336 section 2).
 * What was added never just disappears. When a press would drop it for a reason the person didn't choose, the sheet shows it first, where it can be copied, and no "Reload" for another account, on any page, goes before that (section 6). From PR (c), a hold that ends, or another account's sign-in, leaves a line on home, and the line holds nothing that was added. The exceptions are po111's: "Sign out" and a session ended from elsewhere, without a word, and a reload the page makes by itself (section 6, "Copy first").
 * A row that isn't saved shows only to the account that added it, in the browser it was added in.
 
@@ -8209,6 +8210,101 @@ Sections 1 to 3, section 6 but for what PR (c) brings, and section 7's row, with
 * **The product owner's** (7eb03c9a, 278f63f6, f234cbd3, 3a8ca793 and 398a5391, 22 December 2026): a row that isn't saved is kept in this browser for its account, through a reload and a session that only ran out. It goes without a word and with no warning first at "Sign out" and "Sign out everywhere", when the session was ended from elsewhere, and when the account is deleted here, at once when another account signs in, and with a line when its hold ends; nothing else removes it, and signing in again as the same person isn't a sign-out (the closed list po111 ruled for USE-208, 0bbad04f). Each of those removes only what is kept for its own account: another account's records stay until their 7 days are up (po111, des110's option 2 on USE-208). Until (c) it lives in the page's memory only, and a signed-out failure keeps today's sheet. Wherever a step the person takes would lose what was added, they are told first and can copy it; when the page finds another account by itself, it loads again as built, and what wasn't saved isn't shown. While reading is paused or turned off, an item may take up to 70 seconds to change. Kept shares follow the same rule for sign-outs. The share page keeps its 10 minutes until USE-208; a capture token's replies don't change; home never sends again by itself.
 * **For the owner, word for word, before merge:** the final list in the design comment on USE-172 (940a1767), updated on 22 December 2026 to match the plan, with the pull request that first shows each line.
 * **For the architect:** section 10.
+
+## Home fills in a waiting row by itself (USE-336)
+
+**Nothing new to draw.** The row turns into states home already draws: Ready, Ready not analyzed, Failed (USE-207) and "can't be shown" (USE-136), from Item status under Components. The Stitch screens that show them are Home - Saving and being read, R1 (USE-172) and USE-207's. This spec covers lines 2 and 3: what the row does as it changes, what stays still, and what a screen reader hears. How home learns of the change, and how often it asks, is the architect's plan (lines 4 to 6).
+
+It builds on USE-172's design for live refresh: section 5, "Changing by itself while open", of [Saving feels instant (USE-172)](#saving-feels-instant-use-172) above. For home, this section replaces that section's home part wherever the two differ: home says what finished (section 3 below; that part had "nothing announced", and line 3 asks for an announcement), a row's picture stays as it was, on a phone the page can move by USE-297's rule (section 2), and home asks at the pace in section 5 below. The item page, and search results apart from the overlay in section 1, change by themselves only from USE-172's PR (b).
+
+### 1. The row changes in place, and nothing else does
+
+* **Which rows.** Home's waiting rows: those on the first page, on every page "Show more" brought, and those saved in this visit. Search results aren't asked about, because they stay in USE-172. A result that is also one of home's waiting rows shows the finished row too, through the same overlay the item page feeds today (the plan). While a search shows, the list behind it changes, so clearing the search shows the finished rows.
+* **"Added in this visit" too.** When the list couldn't load, the rows added in this visit show above "Couldn't load your items", under the label "Added in this visit" (USE-172 section 6). Those that are saved and waiting change by themselves in the same way (the plan). Every rule here holds for them: the row changes in place, section 2's focus rule holds, and section 3's line counts them. A row still saving, or one that says "Not saved", isn't asked about: it changes only as USE-172 says, when its save is answered, or at "Try again" or "Discard". When a row there grows, the error block below it moves down at once, and it keeps its space below "Try again" (USE-297).
+* **What changes.** The row takes its finished state exactly as home draws it on a load, except for its picture:
+  * the title: a link's address becomes the page's title, and `muted` becomes `foreground` (a failed row's title stays, in `foreground`);
+  * the metadata line: the ready line, the ready line with "Not analyzed", or USE-207's failed line.
+* **No fade on the words, no tint, no movement.** The new title and metadata line replace the old ones at once, and the spinner goes with them. The reasons:
+  * A6's first rule: motion confirms something the person did, and this the person didn't do.
+  * A failed row keeps its title, so a fade would make unchanged words flicker.
+  * Moment 6's tint means "new here", and this row isn't new.
+  * Line 3 asks for the row exactly as a ready or failed row is today.
+* **The picture stays as it was.** An answer never adds or changes a picture (the plan). A waiting image row normally shows its picture already, and keeps it. One first drawn without its picture gets it on the next load, as today. A link row keeps its kind's placeholder in its fixed 56px box, as every link row on home does. A row that turns "can't be shown" shows its kind's placeholder, as that state always does.
+* **Height.** A row can grow or shrink by a line, for example when a long address becomes a short title, or at 200% text by more. The new height is drawn at once and moves only what is below the row, at once. A6 animates no layout.
+* **Place.** The row keeps its place, which is by save time. **Home never adds, removes or reorders a row by itself.** Rows saved elsewhere, rows deleted elsewhere and imported images read meanwhile join or go when home is next read, as today (USE-154). The import row and its counts don't change by themselves (out of scope).
+* **Everything else stays as it was:**
+  * the scroll position;
+  * focus;
+  * the search box and what is typed in it;
+  * the rows from "Show more", and "Show more" itself;
+  * an open sheet;
+  * the notices above the list (section 4).
+
+### 2. Focus and scroll
+
+* **The row stays the same element.** If its link has focus, focus stays on it with its ring, whichever finished state it turns into, including "can't be shown". Focus is never moved to say that something changed.
+* **Nothing on screen above the row moves.** A row that is on screen grows downward: what is above it stays, and what is below it moves down. A row that grows above the part on screen moves nothing that is on screen, because Chrome's scroll anchoring keeps it still. There is nothing to turn off.
+* **On a phone, USE-297's rule holds for the row's own growth too.** If the row that grew, or the focused control below it, would end under the floating Save button or below the screen, the page moves just enough. The control comes back into the room above the button: a row whole, its ring 12px above the button at the default text size and 28px at 200%. The move is made in the same task as the change, before paint, with no animation. It happens only when some of the focused control was on screen just before the change, and never otherwise. This is the case USE-297 named, "as rows will when their titles fill in on their own". The change has to reach the code that keeps focus clear (see the issue's agent notes).
+* From 768px, where the button isn't shown, the page never moves.
+
+### 3. What a screen reader hears
+
+* **Each change is said once, politely.** Home has one visually hidden polite status region (`role="status"`), always in the page and outside the list, so it survives the list being redrawn or replaced by search results.
+* **One line per answer, at most.** When an answer finishes one or more rows, home says one line that counts every row it finishes. The plan draws them all from that one answer. An answer that finishes nothing says nothing. A row is counted once, when it changes, and never again, even when it also shows in search results.
+* **Fixed words only.** No title, no site, nothing from an item or a reply, as USE-172's announcements: the line could be spoken aloud where others hear it, and the person didn't ask for it. To hear which row changed, the person goes to it: its name and status now read the finished row.
+* **While a sheet is open,** the line waits and is said once the sheet has closed, after anything the sheet itself announces, such as "Saved.". A sheet over home makes the rest of the page inert, so a line said then would be lost.
+* **A focused row's name** changes with its title. Nothing more is said for it.
+* **Nothing is said on a Back,** as today (USE-154). Nothing is said when home stops asking (section 5).
+
+| An answer finishes | Said |
+|---|---|
+| One row, ready (also "Not analyzed", and "can't be shown") | A page you saved is ready. / An image you saved is ready. / A note you saved is ready. |
+| One row, failed | A page you saved couldn't be read. / An image you saved couldn't be read. / A note you saved couldn't be read. |
+| More than one, all ready | 3 items you saved are ready. |
+| More than one, all failed | 2 items you saved couldn't be read. |
+| Some of each | 2 items you saved are ready, and 1 couldn't be read. (and "1 item you saved is ready, and 2 couldn't be read.") |
+
+"Page" matches the row's own "Reading this page…" and USE-207's "Page couldn't be read". The numbers are digits, as everywhere in the app.
+
+### 4. The pause notices
+
+* **While reading is paused,** a home tab left on screen asks at most 5 times an hour (line 4), and once when the pause's time passes (the plan). Waiting rows show the still clock, and the notice explains why, as today.
+* **The answer carries the pause while a row waits** (the plan), as a "Show more" reply does. **If an answer says reading is now paused,** the notice shows as it would on a reload:
+  * it fades in by moment 14 (USE-312), and shows at once with reduced motion;
+  * USE-297's rule holds for what it pushes down;
+  * the rows take the still clock;
+  * it is announced once per visit, in the words the import page already uses for that pause ("Reading paused until 1:00 tomorrow at the latest.", "Reading imported images paused until 1:00 tomorrow at the latest.", "Reading is paused: this Tuckaway's AI credit has run out.", "Reading is turned off.", and the whole-app forms). These are not new words.
+* **When the pause ends,** by its time as today or by an answer, the notice is taken away at once with no announcement, the spinners come back, and home goes back to its usual pace (the plan).
+* The image allowance notice (USE-166) is unchanged. It stays until home is read again.
+
+### 5. When home stops asking
+
+What follows is the plan's, as it stood at 18:44 UTC on 25 December 2026, with the product owner's rule for failed asks of 26 December 2026:
+
+* **It stops asking** when no row waits, when home is hidden, when the page is out of date, on an answer that finds the person signed out or is refused for the account (401 or 403), and while the database isn't upgraded yet.
+* **It waits, then asks again,** when a minute's or a day's limit is reached, no sooner than the time the answer gives (line 5). It slows down after 10 minutes, and while reading is paused it asks at most 5 times an hour (line 4). After an ask that fails or is turned away by a limit, it waits 16, 32, then 60 seconds, and 14 minutes after each later one in a row. It never waits less than it would after an answer it can use, so once it has slowed down, such an ask also waits 14 minutes. When the connection returns after such an ask, it asks at once, but only while it still asks every 10 seconds, and only once until an answer it can use comes. No ask comes sooner than 10 seconds after the last answer, or before the time a limit's answer gives. So a tab left on screen all day, with nothing new saved, asks at most about 170 times a day, whatever the answers. Once it has slowed down, one failed ask means a finished row can take about 28 minutes to turn (line 1's note).
+* **It asks again at once** when the tab comes to the front or home is shown again, even while it waits after a failed ask, at the soonest 10 seconds after the last answer. It also asks at once when the connection returns, as above. A new save starts the pace again from the save's answer, unless an ask is already due sooner. When a pause's known end passes, it asks once, at the soonest 13 minutes after the answer before.
+
+On screen, through all of these:
+
+* **Rows still waiting stay as drawn:** the spinner and "Reading this page…", "Reading this image…" or "Reading this note…", or the still clock in a pause. The words stay true, because the item is still being read. The item page's spinner turns in the same way.
+* **Nothing says that asking stopped.** There is no line, no button and no error, as USE-172 section 5 has it when the day's asks run out. A reload, or opening the item and "Check now", still shows its state.
+* **Home asks again at the times above,** so a row that finished while home was hidden turns within 12 seconds of home being shown again (line 4).
+* **An answer that fails, is refused or finds no connection changes nothing on screen and says nothing.** The person's next press shows what is wrong, as today.
+* **An answer that finds the person signed out** has the session checked at once, and the page goes to sign-in as it does today when the session is found ended (the plan). **An answer that finds another account** does what a Back does today: the out-of-date notice.
+
+### 6. Phone, desktop, 320px, 200% text and dark
+
+* No new parts and no new colours. Every finished state uses its existing tokens in both themes: `foreground` and `muted` for the title, `muted` for the line, the info icon. All are at least 4.5 to 1 (`muted` 5.6 light, 6.9 dark).
+* At 320px and 200% text the finished row wraps as it does on a load, by the row's " · " rule, and section 2 holds.
+* From 768px the row is in the 640px column, and nothing moves.
+
+### 7. Do not approximate
+
+* No fade on a row's words, no tint, and no highlight. An answer never adds or changes a row's picture.
+* Home never adds, removes or reorders a row by itself.
+* Focus stays on the row's link through every change, and the page moves only by USE-297's rule.
+* The announcement's words exactly as approved, one line per answer that finishes rows, never anything from an item.
 
 ## Accessibility checks
 
@@ -8273,7 +8369,7 @@ Sections 1 to 3, section 6 but for what PR (c) brings, and section 7's row, with
 - An invitation to do something outside the app says, before each of its links, what that step takes and who will see what (USE-174). Its steps come in order, each with its own link. Only the last step's link and "No thanks" end it, for good on every device, and after the last link every step stays on screen until home is next loaded.
 - A wait whose end isn't known names no time and no "usually". It says what happens when the wait ends, and that nothing has to stay open (USE-172; on the item page from its PR (b), not built yet).
 - A save that fails after its row showed keeps the row where it was. It says "Not saved" and why in words, keeps what was added until it is saved or discarded, and never sends again by itself (USE-172). Until its PR (c), not built yet, a reload loses it; from (c) it is kept in that browser for that account until it is saved, discarded or signed out, or its hold ends, and when the hold ends, a line says so.
-- A row that changes by itself as its item is read says nothing and leaves focus and scroll where they are (USE-172, PR (b), not built yet).
+- A row that changes by itself as its item is read leaves focus where it is. In search results it says nothing and leaves scroll where it is (USE-172, PR (b), not built yet). On home one line is said per answer that finishes rows, and on a phone the page moves only by USE-297's rule (USE-336).
 
 ## Stitch drift
 
@@ -8396,5 +8492,5 @@ In USE-296 (24 and 25 December 2026), three refinements were each drawn on nine 
 - On an item: editing the note, summary, read text or link (the title and tags are designed in USE-50), a "use the original" for a corrected title or tags, marking an item "don't analyze" after saving, sharing, tags as filters, a list of tags, tagging many items at once, and the page updating by itself when an item becomes ready.
 - Search filters, dates, history and suggestions.
 - A way back to the Play test invitation once it's closed or followed, keeping it out of the Play app, and any invitation on iPhone (USE-174).
-- The offline state. Live updates when an item becomes ready are designed in USE-172.
+- The offline state. Search results, the item page and the import row updating by themselves (USE-172 has the first two).
 - Desktop renders other than "Export - Ready, one part, desktop", and dark renders other than "Item - Delete confirm, pending, dark" and "Export - Building part 2 of 5, dark". Both are specified in words above. Home is built for both and has been looked at in a browser; neither has a Stitch render to compare with. Look A's boards (A11) draw most screens in dark too, and home and search on a computer.
