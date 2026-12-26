@@ -36,7 +36,7 @@ import { clearDeletedNotice } from "@/lib/items/opened";
 import type { SearchItem } from "@/lib/search/types";
 
 import { DeletedLine, ItemRow, RETURN_FOCUS_FALLBACK, SectionLabel, useReturnFocus, useSeen } from "./item-row";
-
+import { useCloseRows } from "./row-delete";
 import { useSave } from "./save-provider";
 
 const BOX_ID = "search-box";
@@ -51,6 +51,8 @@ type Search = {
   /** Send the query that failed once more. */
   retry(): void;
   clear(): void;
+  /** `count` of `results` are drawn, once rows deleted in this visit have left them. */
+  drawn(results: SearchItem[], count: number): void;
 };
 
 /**
@@ -157,6 +159,7 @@ function useSearch(owner: string, initial?: SearchState, kept?: KeptSearch): Sea
 
   const type = useCallback((text: string) => dispatch({ type: "type", text }), [dispatch]);
   const clear = useCallback(() => dispatch({ type: "clear" }), [dispatch]);
+  const drawn = useCallback((results: SearchItem[], count: number) => dispatch({ type: "drawn", results, count }), [dispatch]);
   const submit = () => {
     const query = queryToSubmit(state);
     if (query !== null) run(query);
@@ -165,7 +168,7 @@ function useSearch(owner: string, initial?: SearchState, kept?: KeptSearch): Sea
     const query = queryToRetry(state);
     if (query !== null) run(query);
   };
-  return { state, type, submit, retry, clear };
+  return { state, type, submit, retry, clear, drawn };
 }
 
 /**
@@ -213,6 +216,10 @@ export function SearchArea({ owner, now, timeZone, children, initial, kept, onKe
   const { state, clear } = search;
   useKeepSearch(state, onKeep);
   const box = useRef<HTMLInputElement>(null);
+
+  // A search settling, or the list coming back, closes an open row at once (USE-214).
+  const closeRows = useCloseRows();
+  useEffect(() => closeRows(), [state.view, closeRows]);
 
   // Every way of clearing ends the same: the list is back, the page is at
   // the top and the box has the focus.
@@ -345,6 +352,11 @@ function SearchView({ owner, search, slow, now, timeZone, onClear, onRetry }: Se
   // here too, and a row it deleted is gone, without searching again.
   const found = useSeen(owner, results);
   useReturnFocus(results);
+  // A delete empties the status rather than counting again (USE-214).
+  const { drawn } = search;
+  useEffect(() => {
+    drawn(results, found.length);
+  }, [drawn, results, found.length]);
   if (view.kind === "recent") return null;
 
   if (view.kind === "results" && found.length > 0) {

@@ -125,13 +125,17 @@ const PARTS = `
 /**
  * `who`'s home in a new Chrome, `width` by 640, with its root text at `percent`,
  * and the page's fetch replaced so that every status ask is held while
- * `window.holdAsks` is set, until `letAsksGo` sends them.
+ * `window.holdAsks` is set, until `letAsksGo` sends them. Its one pointer is
+ * a touch screen, as on a phone, whatever this computer has: with a mouse or
+ * trackpad, as on a Mac, every row keeps room at its end for its 44px
+ * Delete (USE-214), so its lines wrap at other words than on a phone.
  */
 async function home(who: SessionUser, percent: number, until: string, width = 320): Promise<ChromeTab> {
   chrome = await launchChrome();
   const tab = await chrome.newTab();
   await tab.bringToFront();
   await tab.send("Emulation.setDeviceMetricsOverride", { width, height: 640, deviceScaleFactor: 1, mobile: true });
+  await tab.emulate({ touch: true, reducedMotion: false });
   await tab.setCookies(app.base, who.jar);
   await tab.open(`${app.base}/`, { until });
   await tab.run(`(() => {

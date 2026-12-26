@@ -76,6 +76,8 @@ const ATTRIBUTES = new Set([
   ...["id", "for", "placeholder", "maxLength", "enterKeyHint", "autoComplete", "autoCapitalize", "value", "aria-label", "aria-busy", "href"],
   // Marks where focus goes when a deleted row leaves nothing to focus (USE-45). Always empty.
   ...["data-return-focus", "tabindex"],
+  // Mark a row that has a Delete, the Delete, an open row, and a row's empty space for one (USE-214). Always empty.
+  ...["data-swipe-row", "data-row-delete", "data-row-open", "data-delete-space"],
   // The out-of-date notice's heading: marked for the add sheet, which gives it focus as it closes, and described by the paragraph (USE-248).
   ...["data-stale-heading", "aria-describedby"],
   // Marks a message that fades in as it is put in (look A's moment 14). Always "true".
@@ -252,7 +254,9 @@ describe("the home list, rendered", () => {
     expect(html).toContain(`<bdi>${reversed}</bdi>`);
     expect(html).toContain("<bdi>\u202Eeton</bdi>");
     // Every piece of saved text is inside one: nothing sits bare in the row.
-    expect(html.match(/<bdi/g)).toHaveLength(4);
+    // Three in each row: the title, the site or kind, and the title in the
+    // name of the row's Delete (USE-214).
+    expect(html.match(/<bdi/g)).toHaveLength(6);
     expectOnlyOwnMarkup(html);
   });
 

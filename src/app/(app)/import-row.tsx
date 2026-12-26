@@ -9,6 +9,7 @@ import { noteLeftBy } from "@/lib/items/opened";
 import { relativeTime } from "@/lib/items/time";
 
 import { ReadingPaused, WaitingIcon } from "./budget-notice";
+import { DeleteSpace } from "./row-delete";
 import { focusShowsWholeRow } from "./whole-row";
 
 // Home's import row (docs/DESIGN.md, "Home during an import", variant B):
@@ -67,6 +68,8 @@ export function ImportRow({ backlog, paused = false, days = null, now, timeZone 
       <span className="flex size-[56px] shrink-0 items-center justify-center rounded-control bg-sunken text-muted">
         <ImagesIcon size={20} />
       </span>
+      {/* Not an item, so no Delete: its space, so the thumbnails line up (USE-214). */}
+      <DeleteSpace />
     </li>
   );
 }

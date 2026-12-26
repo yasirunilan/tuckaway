@@ -451,6 +451,18 @@ export type ChromeTab = {
   run: (expression: string) => Promise<unknown>;
   /** Waits until `expression` holds in the page, whatever loads meanwhile. */
   waitFor: (expression: string, what: string) => Promise<void>;
+  /** Presses Tab as a keyboard does, so that what it reaches has keyboard focus (`:focus-visible`). */
+  pressTab: () => Promise<void>;
+  /** The name Chrome's accessibility tree gives the element that `expression` evaluates to: what a screen reader is told. */
+  accessibleName: (expression: string) => Promise<string>;
+  /**
+   * From now on in this tab: a touch screen as its only pointer, as on a
+   * phone (`(pointer: coarse)` and `(hover: none)`), or not; and "reduce
+   * motion" asked for, or not.
+   */
+  emulate: (options: { touch: boolean; reducedMotion: boolean }) => Promise<void>;
+  /** One finger, which comes down on the first point, moves through the others, and lifts at the last. */
+  touch: (points: readonly { x: number; y: number }[]) => Promise<void>;
   /** The document's navigation timing entry, as the share page reads it, or null when it has none. */
   navigation: () => Promise<NavigationEntry | null>;
   /** Every request the tab's pages have sent since the tab was made, oldest first. */
@@ -869,6 +881,35 @@ async function startChrome(program: string, options: LaunchOptions, startMs: num
 
       async waitFor(expression, what) {
         await until(expression, LOAD_MS, what, pipe.events.length);
+      },
+
+      async pressTab() {
+        for (const type of ["rawKeyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9 });
+      },
+
+      async accessibleName(expression) {
+        const reply = await send<{ result?: { objectId?: string } }>("Runtime.evaluate", { expression });
+        const objectId = reply.result?.objectId;
+        if (!objectId) throw new Error(`${expression} is not an element of the page.`);
+        try {
+          const tree = await send<{ nodes?: { name?: { value?: unknown } }[] }>("Accessibility.getPartialAXTree", { objectId, fetchRelatives: false });
+          return text(tree.nodes?.[0]?.name?.value);
+        } finally {
+          await send("Runtime.releaseObject", { objectId });
+        }
+      },
+
+      async emulate({ touch, reducedMotion }) {
+        await send("Emulation.setTouchEmulationEnabled", touch ? { enabled: true, maxTouchPoints: 5 } : { enabled: false });
+        await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: reducedMotion ? "reduce" : "no-preference" }] });
+      },
+
+      async touch(points) {
+        const [first, ...rest] = points;
+        if (!first) return;
+        await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [first] });
+        for (const point of rest) await send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [point] });
+        await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
       },
 
       async navigation() {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { Button, FOCUS, PRESS, TEXT_LINK } from "@/components/button";
 import { ClockIcon, CloseIcon, ErrorIcon, InfoIcon, TrashIcon } from "@/components/icons";
@@ -9,12 +9,15 @@ import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import type { ItemDetail } from "@/lib/items/detail";
 import { deleteItem, type Fetcher } from "@/lib/items/detail-client";
 import { detailTitle } from "@/lib/items/detail-view";
+import type { SheetItem } from "@/lib/items/row-delete";
 
 import { BusyLine } from "../../busy-line";
 import { useLeavingSheet } from "../../sheet-leaving";
 
 // "Delete item" at the end of the item page, and its one confirmation
-// (USE-45, docs/DESIGN.md "Delete an item"). No undo and no toast.
+// (USE-45, docs/DESIGN.md "Delete an item"). No undo and no toast. A row's
+// Delete on home and in search results opens the same confirmation, alone
+// (USE-214, `DeleteSheet`).
 //
 // Nothing saved is placed in an attribute, a live region or the dialog's
 // description: the item's title in the sheet is a text node of its own, so it
@@ -76,11 +79,62 @@ type DeleteItemProps = {
 
 export function DeleteItem({ item, owner, onDeleted, onAccountChanged, backups = false, initial }: DeleteItemProps) {
   const [open, setOpen] = useState(initial?.open ?? false);
+  const opener = useRef<HTMLButtonElement>(null);
+  // Leaving the page (it is kept, hidden, by the router) closes the sheet.
+  useLayoutEffect(() => () => setOpen(false), []);
+  // One object for as long as the item is the same: the sheet keeps what it drew, field by field, as it slides out (USE-332).
+  const sheetItem = useMemo<SheetItem>(() => ({ id: item.id, kind: item.kind, status: item.status, skipAi: item.skipAi, title: detailTitle(item) }), [item]);
+
+  return (
+    <section className="mt-5 border-t border-border pt-5">
+      <Button ref={opener} variant="outlined-danger" onClick={() => setOpen(true)}>
+        <TrashIcon size={20} />
+        Delete item
+      </Button>
+
+      <DeleteSheet
+        item={sheetItem}
+        owner={owner}
+        backups={backups}
+        open={open}
+        onCancel={() => setOpen(false)}
+        onDeleted={() => {
+          setOpen(false);
+          onDeleted();
+        }}
+        onAccountChanged={onAccountChanged}
+        // Focus goes back to "Delete item" when the sheet closes.
+        onClosed={() => opener.current?.focus()}
+        initial={initial}
+      />
+    </section>
+  );
+}
+
+type DeleteSheetProps = {
+  item: SheetItem;
+  owner: string;
+  /** Whether this deployment keeps backups (USE-47). */
+  backups: boolean;
+  open: boolean;
+  /** Asked to close without deleting: "Cancel", "Close", Escape, the scrim, or Back. */
+  onCancel(): void;
+  /** The item is gone (or was already). */
+  onDeleted(): void;
+  /** The session is another account's now. Nothing was deleted. */
+  onAccountChanged(): void;
+  /** The sheet has closed, while its page is shown: where the focus goes next. */
+  onClosed(): void;
+  /** For tests: the sheet as it is drawn at a given moment. */
+  initial?: { busy?: boolean; problem?: Problem };
+};
+
+/** The one confirmation, which "Delete item" and a row's Delete both open. Its words never change with where it was opened. */
+export function DeleteSheet({ item, owner, backups, open, onCancel, onDeleted, onAccountChanged, onClosed, initial }: DeleteSheetProps) {
   const [busy, setBusy] = useState(initial?.busy ?? false);
   const [problem, setProblem] = useState<Problem>(initial?.problem ?? null);
   const working = useRef(false);
   const dialog = useRef<HTMLDialogElement>(null);
-  const opener = useRef<HTMLButtonElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
   const danger = useRef<HTMLButtonElement>(null);
   // The error pushes the button down: keep the focused button in view.
@@ -90,21 +144,28 @@ export function DeleteItem({ item, owner, onDeleted, onAccountChanged, backups =
   // Hidden pages stay in the document, so every id is this sheet's own.
   const ids = { heading: useId(), text: useId(), pending: useId(), provider: useId() };
   const describedBy = [ids.text, item.status === "pending" ? ids.pending : null, item.skipAi ? null : ids.provider].filter(Boolean).join(" ");
+  const closed = useRef(onClosed);
+  useLayoutEffect(() => {
+    closed.current = onClosed;
+  });
   // What is drawn. While the sheet slides out it keeps "Deleting…", its problem line and the item as they were (USE-332).
   const shown = useLeavingSheet(dialog, open, { item, busy, problem, backups });
 
-  // Whether the sheet is open follows the state and nothing else. Focus
-  // starts on "Cancel", and goes back to "Delete item" when the sheet closes
-  // without deleting.
+  // Whether the sheet is open follows `open` and nothing else. Focus starts
+  // on "Cancel", and goes where the opener says when the sheet closes, also
+  // when the browser closed the dialog before `open` turned false.
+  const showing = useRef(false);
   useEffect(() => {
     const element = dialog.current;
     if (!element) return;
     if (open && !element.open) {
       element.showModal();
+      showing.current = true;
       cancel.current?.focus();
-    } else if (!open && element.open) {
-      element.close();
-      opener.current?.focus();
+    } else if (!open && showing.current) {
+      showing.current = false;
+      if (element.open) element.close();
+      closed.current();
     }
   }, [open]);
 
@@ -117,7 +178,8 @@ export function DeleteItem({ item, owner, onDeleted, onAccountChanged, backups =
     const element = dialog.current;
     return () => {
       hidden.current = true;
-      setOpen(false);
+      // Closed with the page: nothing is said about it when the page is shown again.
+      showing.current = false;
       setProblem(null);
       element?.close();
     };
@@ -127,7 +189,7 @@ export function DeleteItem({ item, owner, onDeleted, onAccountChanged, backups =
     // Nothing closes the sheet while "Deleting…" shows.
     if (working.current) return;
     setProblem(null);
-    setOpen(false);
+    onCancel();
   }
 
   async function confirm() {
@@ -139,7 +201,6 @@ export function DeleteItem({ item, owner, onDeleted, onAccountChanged, backups =
     working.current = false;
     setBusy(false);
     if (result === "deleted") {
-      setOpen(false);
       onDeleted();
       return;
     }
@@ -152,13 +213,7 @@ export function DeleteItem({ item, owner, onDeleted, onAccountChanged, backups =
   }
 
   return (
-    <section className="mt-5 border-t border-border pt-5">
-      <Button ref={opener} variant="outlined-danger" onClick={() => setOpen(true)}>
-        <TrashIcon size={20} />
-        Delete item
-      </Button>
-
-      <dialog
+    <dialog
         ref={dialog}
         // While it slides out, nothing in it can be reached (USE-332).
         inert={(!open && shown !== null) || undefined}
@@ -206,7 +261,7 @@ export function DeleteItem({ item, owner, onDeleted, onAccountChanged, backups =
             </div>
             {/* Which item: a text node, with its own reading direction, and not part of the description. */}
             <p className="mt-3 line-clamp-2 font-serif text-title font-medium wrap-anywhere">
-              <bdi>{detailTitle(shown.item)}</bdi>
+              <bdi>{shown.item.title}</bdi>
             </p>
             <p id={ids.text} className="mt-2 text-body-sm text-muted">
               {deleteParagraph(shown.item.kind, shown.backups)}
@@ -250,6 +305,5 @@ export function DeleteItem({ item, owner, onDeleted, onAccountChanged, backups =
           </div>
         ) : null}
       </dialog>
-    </section>
   );
 }

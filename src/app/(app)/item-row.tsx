@@ -30,9 +30,12 @@ import { notSavedView } from "@/lib/save/not-saved";
 import { ImagesPaused } from "./allowance-notice";
 import { WaitingIcon } from "./budget-notice";
 import { AskForItemFrame } from "./item-frame-ask";
+import { HOME_HEADING, RETURN_FOCUS_FALLBACK, SwipeRow } from "./row-delete";
 import { useSave } from "./save-provider";
 import { shownSaveButton } from "./save-buttons";
 import { focusShowsWholeRow } from "./whole-row";
+
+export { RETURN_FOCUS_FALLBACK };
 
 // One row of saved items, as the home list and the search results both draw
 // it, and the label above a group of rows.
@@ -61,12 +64,6 @@ export function useSeen<Row extends ListItem>(owner: string, rows: Row[], older?
   const deleted = useDeleted(owner);
   return withoutDeleted(withSeen(rows, seen, older), deleted);
 }
-
-/** Marks what takes the focus when a row that is gone leaves no row to focus: the empty state's heading or "No matches". */
-export const RETURN_FOCUS_FALLBACK = "data-return-focus";
-
-/** Marks home's heading, "Saved items", which takes the focus in place of any other control that is gone (USE-188). */
-const HOME_HEADING = "data-home-heading";
 
 /** Home's heading. Hidden from view, and focused by script only, with no outline. */
 export function HomeHeading() {
@@ -412,9 +409,12 @@ function useFirstFrame(item: ListItem, href: string | null, firstFrame: boolean)
   };
 }
 
-// A row that is a link: filled on hover and press, and outlined just inside
-// its own edges when its link has keyboard focus.
-const ROW_LINK = "press-row hover:bg-sunken has-[a:focus-visible]:outline-2 has-[a:focus-visible]:-outline-offset-2 has-[a:focus-visible]:outline-accent";
+// The row's own layout, but for how its parts line up: a row that isn't
+// saved lines them up at the top (USE-172). A row that is a link is filled
+// on hover and press, outlined just inside its own edges when its link has
+// keyboard focus, and has its Delete after everything else in it
+// (`SwipeRow`, USE-214).
+const ROW = "relative flex min-h-16 gap-3 border-b border-border px-4 py-3.5 md:px-3";
 
 // A row that is focused itself, which only "Try again" does (USE-172).
 const ROW_FOCUS = "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent";
@@ -471,11 +471,11 @@ export function ItemRow({ item, now, timeZone, reason, arrived = false, firstFra
     // Its own page even while it uploads, as this row has always had.
     const page = itemPath(item.id);
     return (
-      <li ref={tintRow} className={`relative flex min-h-16 items-center gap-3 border-b border-border px-4 py-3.5 md:px-3 ${page ? ROW_LINK : ""} ${tintClass}`}>
+      <SwipeRow item={item} link={page !== null} className={`${ROW} items-center ${tintClass}`} attach={tintRow}>
         {unreadableText({ item, page, now, timeZone, opens })}
         {/* The kind's placeholder, never the picture. */}
         {item.kind === "note" ? null : <Thumbnail item={{ ...item, thumbUrl: null }} />}
-      </li>
+      </SwipeRow>
     );
   }
   const view = rowView(item);
@@ -500,8 +500,11 @@ export function ItemRow({ item, now, timeZone, reason, arrived = false, firstFra
   // a class name, a style or an address. Saved text sits in <bdi>, so the
   // direction of its letters cannot reorder the text around it.
   return (
-    <li
-      ref={rowRef}
+    <SwipeRow
+      item={item}
+      link={href !== null}
+      className={`${ROW} ${tone === "not_saved" ? "items-start" : "items-center"} ${ROW_FOCUS} ${tintClass}`}
+      attach={rowRef}
       tabIndex={stored && !hasFocus ? undefined : -1}
       onFocus={(event) => {
         if (event.target === event.currentTarget) setHasFocus(true);
@@ -509,7 +512,6 @@ export function ItemRow({ item, now, timeZone, reason, arrived = false, firstFra
       onBlur={(event) => {
         if (event.target === event.currentTarget) setHasFocus(false);
       }}
-      className={`relative flex min-h-16 gap-3 border-b border-border px-4 py-3.5 md:px-3 ${tone === "not_saved" ? "items-start" : "items-center"} ${ROW_FOCUS} ${href ? ROW_LINK : ""} ${tintClass}`}
     >
       {tone === "not_saved" ? (
         <NotSaved item={item} now={now} timeZone={timeZone} row={row} />
@@ -586,7 +588,7 @@ export function ItemRow({ item, now, timeZone, reason, arrived = false, firstFra
         </div>
       )}
       {item.kind === "note" ? null : <Thumbnail item={item} />}
-    </li>
+    </SwipeRow>
   );
 }
 
@@ -667,17 +669,19 @@ function NotSaved({ item, now, timeZone, row }: Pick<ItemRowProps, "item" | "now
  * docs/DESIGN.md "This item can't be read (USE-136)"): the fixed words in
  * place of the title, then its kind and when it was saved. Fixed words only,
  * and nothing saved: no site, no picture, no status words, and in search
- * results no reason line. It stays a link to the item page, where Delete is.
+ * results no reason line. It stays a link to the item page, where "Delete
+ * item" is, and it has the Delete every row has (USE-214).
  *
  * The words are the app's, so they are in the app's sans and never in the
  * serif of saved titles, where they could pass for a title someone saved.
  * They are never cut: at large text sizes they wrap whole and the row grows.
  *
  * Its elements are the other rows' in the same places (the `li`, then the
- * text's `div`, its `p` and the link). `ItemRow` draws its `li`, with the
- * arrival tint from `ItemRow`'s own `useArrivalTint`, and calls this for its
- * text as a plain function, which uses no hooks, with what its link does for
- * the first frame from `ItemRow`'s own `useFirstFrame`.
+ * text's `div`, its `p` and the link). `ItemRow` draws its row, a `SwipeRow`
+ * with its Delete (USE-214), with the arrival tint from `ItemRow`'s own
+ * `useArrivalTint`, and calls this for its text as a plain function, which
+ * uses no hooks, with what its link does for the first frame from
+ * `ItemRow`'s own `useFirstFrame`.
  */
 function unreadableText({ item, page, now, timeZone, opens }: Pick<ItemRowProps, "item" | "now" | "timeZone"> & { page: string | null; opens: ReturnType<typeof useFirstFrame> }) {
   const Icon = KIND_ICON[item.kind];

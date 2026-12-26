@@ -220,6 +220,7 @@ const READ = `(() => {
       enabled: !e.matches(':disabled, [aria-disabled="true"]'),
       itemLink: e.matches('li a[href^="/items/"]'),
       press: e.classList.contains("press"),
+      rowDelete: e.hasAttribute("data-row-delete"),
       row: row !== null,
       fill: parse(style.backgroundColor),
       overlay: parse(getComputedStyle(e, "::after").backgroundColor),
@@ -244,6 +245,8 @@ type Read = {
   enabled: boolean;
   itemLink: boolean;
   press: boolean;
+  /** A row's Delete (USE-214), which has a press of its own. */
+  rowDelete: boolean;
   row: boolean;
   fill: Colour;
   overlay: Colour;
@@ -300,7 +303,9 @@ function checkPage(controls: Control[], { percent, reducedMotion }: { percent: n
     const name = `<${rest.tag}> "${rest.name}", at ${at}`;
     // S5: Chrome's own tap box is off on every control, pressed or not, so none shows both.
     check([rest.tapBox, pressed.tapBox], `${name}: Chrome's tap box`).toEqual([0, 0]);
-    if (rest.tag === "button" || rest.tag === "summary") check(rest.press, `${name}: a button has the press`).toBe(true);
+    // Not a row's Delete: it is the row's own end, and doesn't shrink, as a row doesn't (USE-214, moment 2).
+    // Its own press is checked in row-delete.test.ts.
+    if ((rest.tag === "button" && !rest.rowDelete) || rest.tag === "summary") check(rest.press, `${name}: a button has the press`).toBe(true);
     if (rest.itemLink) check(rest.row, `${name}: a row that is a link has the press`).toBe(true);
     // The press shows on a row, and on an enabled button or a link drawn as one, and on nothing else.
     const pressing = rest.row || (rest.press && rest.enabled);
