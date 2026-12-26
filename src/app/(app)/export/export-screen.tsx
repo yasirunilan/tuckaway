@@ -547,9 +547,9 @@ export function Body({ state, parts, wide, now, headingRef, saveRef, buildRef, r
       return (
         <>
           {off ? (
-            <StatusLine icon={<CloudOffIcon size={20} />}>Paused</StatusLine>
+            <StatusLine key="building-offline" icon={<CloudOffIcon size={20} />}>Paused</StatusLine>
           ) : (
-            <StatusLine icon={<Spinner />} tone="pending">
+            <StatusLine key="building" icon={<Spinner />} tone="pending">
               Exporting…
             </StatusLine>
           )}
@@ -604,7 +604,7 @@ export function Body({ state, parts, wide, now, headingRef, saveRef, buildRef, r
       const ended = state.ended;
       return (
         <>
-          <StatusLine icon={<CheckCircleIcon size={20} />}>{parts === 1 ? "Ready" : `Part ${state.part} ready`}</StatusLine>
+          <StatusLine key="part_ready" icon={<CheckCircleIcon size={20} />}>{parts === 1 ? "Ready" : `Part ${state.part} ready`}</StatusLine>
           <Heading headingRef={headingRef} afterStatus>
             {ended ? exportEndsHeading(state.part, parts) : parts === 1 ? "Your export is ready" : `${partOf(state.part, parts)} is ready`}
           </Heading>
@@ -658,7 +658,7 @@ export function Body({ state, parts, wide, now, headingRef, saveRef, buildRef, r
     case "part_saved":
       return (
         <>
-          <StatusLine icon={<DownloadIcon size={20} />}>{partOf(state.part, parts)} sent to your downloads</StatusLine>
+          <StatusLine key="part_saved" icon={<DownloadIcon size={20} />}>{partOf(state.part, parts)} sent to your downloads</StatusLine>
           <Heading headingRef={headingRef} afterStatus>
             Ready for part {state.part + 1} of {parts}
           </Heading>
@@ -696,7 +696,7 @@ export function Body({ state, parts, wide, now, headingRef, saveRef, buildRef, r
       const notBuilt = state.ended && parts > 1 ? partsNotBuilt(built, parts) : "";
       return (
         <>
-          <StatusLine icon={<CheckCircleIcon size={20} />}>Done</StatusLine>
+          <StatusLine key="done" icon={<CheckCircleIcon size={20} />}>Done</StatusLine>
           <Heading headingRef={headingRef} afterStatus>
             Export finished
           </Heading>
@@ -729,7 +729,7 @@ export function Body({ state, parts, wide, now, headingRef, saveRef, buildRef, r
     case "stopped":
       return (
         <>
-          <StatusLine icon={<ErrorIcon size={20} />} tone="danger">
+          <StatusLine key="stopped" icon={<ErrorIcon size={20} />} tone="danger">
             Stopped
           </StatusLine>
           <Heading headingRef={headingRef} afterStatus>
@@ -753,7 +753,7 @@ export function Body({ state, parts, wide, now, headingRef, saveRef, buildRef, r
       const view = exportStoppedView(state.sent.parts, state.slowDown, {}, state.limit);
       return (
         <>
-          <StatusLine icon={<PauseCircleIcon size={20} />} tone="pending">
+          <StatusLine key="slowed" icon={<PauseCircleIcon size={20} />} tone="pending">
             Stopped
           </StatusLine>
           <Heading headingRef={headingRef} afterStatus>
@@ -771,7 +771,7 @@ export function Body({ state, parts, wide, now, headingRef, saveRef, buildRef, r
     case "limit":
       return (
         <>
-          <StatusLine icon={<PauseCircleIcon size={20} />} tone="pending">
+          <StatusLine key="limit" icon={<PauseCircleIcon size={20} />} tone="pending">
             Stopped
           </StatusLine>
           <Heading headingRef={headingRef} afterStatus>
@@ -798,7 +798,7 @@ export function Body({ state, parts, wide, now, headingRef, saveRef, buildRef, r
     case "signed_out":
       return (
         <>
-          <StatusLine icon={<PadlockIcon size={20} />}>Stopped</StatusLine>
+          <StatusLine key="signed_out" icon={<PadlockIcon size={20} />}>Stopped</StatusLine>
           <Heading headingRef={headingRef} afterStatus>
             You&apos;ve been signed out
           </Heading>
@@ -816,7 +816,7 @@ export function Body({ state, parts, wide, now, headingRef, saveRef, buildRef, r
     case "account_changed":
       return (
         <>
-          <StatusLine icon={<ErrorIcon size={20} />} tone="danger">
+          <StatusLine key="account_changed" icon={<ErrorIcon size={20} />} tone="danger">
             Stopped
           </StatusLine>
           <Heading headingRef={headingRef} afterStatus>

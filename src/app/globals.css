@@ -21,10 +21,12 @@
   --danger: #a3271f;
   --disabled: #e4ddd1;
   --scrim: rgb(31 27 22 / 0.4);
+  --accent-tint: #e4eee9;
   --motion-fast: 100ms;
   --motion-base: 180ms;
   --motion-sheet-in: 240ms;
   --motion-sheet-out: 180ms;
+  --motion-saved: 600ms;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -43,6 +45,7 @@
     --danger: #f2a69e;
     --disabled: #3a342d;
     --scrim: rgb(0 0 0 / 0.6);
+    --accent-tint: #24352f;
   }
 }
 
@@ -61,6 +64,7 @@
   --color-danger: var(--danger);
   --color-disabled: var(--disabled);
   --color-scrim: var(--scrim);
+  --color-accent-tint: var(--accent-tint);
 
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
@@ -199,6 +203,78 @@
   }
 }
 
+/* Things that arrive (USE-312; docs/DESIGN.md, look A's moments 6, 8, 9 and
+   14). Only opacity and transforms move, nothing waits for them, and focus
+   never moves because of them. Pictures fade in by a transition in their own
+   classes (src/app/(app)/item-row.tsx, src/app/(app)/items/[id]/item-view.tsx),
+   and messages by script as they are put in (src/app/message-fade.tsx). */
+@layer components {
+  /* Moment 6: a row that has just arrived at the top of home starts on
+     `accent-tint`, which fades to nothing over `motion-saved`. The row
+     starts the fade itself (src/app/(app)/item-row.tsx). The tint is a layer
+     under the row's content and over its fill, so only the layer's opacity
+     changes, and the same fade plays with reduced motion. A press hides it,
+     so the press's fill shows at once (moment 2). */
+  .arrive-tint {
+    isolation: isolate;
+  }
+  .arrive-tint::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background-color: var(--accent-tint);
+    opacity: 0;
+    pointer-events: none;
+  }
+  .arrive-tint:active::before {
+    visibility: hidden;
+  }
+
+  /* Moment 9: while home's first page is loading, a band of `background` at
+     50% crosses each loading bar from left to right every 1.6s, moved by a
+     transform. It starts after 300ms, so a fast load never shows it. With
+     reduced motion the bars stay still. */
+  .loading-bar {
+    position: relative;
+    overflow: hidden;
+  }
+  .loading-bar::after {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    left: 0;
+    width: 40%;
+    background-color: --alpha(var(--background) / 50%);
+    translate: -100% 0;
+    animation: loading-band 1.6s linear 300ms infinite;
+  }
+
+  /* Moment 9 again: the rows, or what shows in their place, and the item
+     page's "Couldn't load this item" replace the loading bars with a fade
+     (src/app/(app)/rows-arrive.tsx), and at once with reduced motion. */
+  .rows-arrive {
+    animation: fade-in var(--motion-fast) var(--ease-arrive);
+  }
+
+  /* Moment 9 on the item page: the item's parts replace the loading shape
+     with the same fade, all but its title, which is drawn at once, so the
+     first frame's title stays as it was (src/app/(app)/items/[id]/item-view.tsx). */
+  .item-arrive > :not(header),
+  .item-arrive > header > :not(h1) {
+    animation: fade-in var(--motion-fast) var(--ease-arrive);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .loading-bar::after,
+    .rows-arrive,
+    .item-arrive > :not(header),
+    .item-arrive > header > :not(h1) {
+      animation: none;
+    }
+  }
+}
+
 /* Look A, moments 2 and 3 (USE-309; docs/DESIGN.md, A6): a press shows at
    once, so a quick tap is seen. Only colour and scale change, never the
    layout, and nothing waits for them: the tap acts as it always has. Chrome's
@@ -235,6 +311,14 @@
         scale: 0.98;
       }
     }
+  }
+}
+
+/* The band starts just before the bar's left end and ends just past its
+   right end: 250% of the band's own 40% is the bar's width. */
+@keyframes loading-band {
+  to {
+    translate: 250% 0;
   }
 }
 
@@ -364,6 +448,7 @@ body {
   }
 }
 
+/* Also what replaces a loading state (`.rows-arrive`, `.item-arrive`). */
 @keyframes fade-in {
   from {
     opacity: 0;

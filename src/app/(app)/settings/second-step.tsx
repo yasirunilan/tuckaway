@@ -652,7 +652,7 @@ function KeyView({ sheet, phone, act, onTryAgain, onGiveUp }: KeyProps) {
           : "Scan this code with the authenticator app on your phone. Any app that makes 6-digit sign-in codes will do."}
       </p>
       {setup?.replacedUnfinished ? (
-        <p className="mt-4 flex items-start gap-2 text-body-sm">
+        <p data-fade-in className="mt-4 flex items-start gap-2 text-body-sm">
           <InfoIcon className="mt-1" />
           <span>If your app already has a Tuckaway entry from a setup you didn&apos;t finish, delete it. This is a new key, so that entry&apos;s codes won&apos;t work.</span>
         </p>
@@ -738,7 +738,7 @@ function SetupKey({ sheet, setup, leadWithLink, act }: { sheet: Extract<Sheet, {
       {/* Its height is kept while empty, so nothing below moves when a result appears. Success is read out from the sheet's status region; failure is an alert. */}
       <div className="mt-2 min-h-5 text-label">
         {sheet.copy === "copied" ? (
-          <p className="flex items-start gap-2">
+          <p data-fade-in className="flex items-start gap-2">
             <CheckIcon className="mt-0.5" />
             <span>Copied. Paste it into your authenticator app.</span>
           </p>

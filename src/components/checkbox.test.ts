@@ -37,7 +37,7 @@ describe("Checkbox", () => {
     expect(html).toContain('aria-invalid="true"');
     expect(html).toContain('aria-describedby="agree-error"');
     expect(html).toContain("border-danger checked:border-danger");
-    expect(html).toContain('<div id="agree-error" role="alert" class="empty:hidden"><p class="mt-2 flex items-start gap-2 text-label text-danger">');
+    expect(html).toContain('<div id="agree-error" role="alert" class="empty:hidden"><p data-fade-in="true" class="mt-2 flex items-start gap-2 text-label text-danger">');
     expect(html).toContain("To create an account, select this box.");
   });
 });

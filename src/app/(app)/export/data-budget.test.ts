@@ -135,7 +135,7 @@ describe("before starting, when the images may not fit (10b)", () => {
     expect(text(markup)).toContain(
       "Your image allowance has about 30 MB left this month, and the images in this export need about 44 MB. If it runs out, the export finishes without the rest of the images.",
     );
-    expect(markup).toMatch(/<p id="export-may-not-fit" class="flex items-start gap-2 text-meta text-muted mt-3">/);
+    expect(markup).toMatch(/<p id="export-may-not-fit" data-fade-in="true" class="flex items-start gap-2 text-meta text-muted mt-3">/);
     expect(markup).toMatch(/aria-describedby="export-may-not-fit"[^>]*>.*Start export/);
   });
 

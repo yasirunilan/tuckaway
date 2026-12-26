@@ -510,7 +510,7 @@ function AddForm({ initial, setting, error, busy, onSubmit, onDraft, onClose }: 
       {/* Always present, so a screen reader announces an error when it appears. */}
       <div role="alert" className="mt-2 empty:hidden">
         {shownError ? (
-          <p className="flex items-start gap-2 text-label text-danger">
+          <p data-fade-in className="flex items-start gap-2 text-label text-danger">
             <ErrorIcon className="mt-0.5" />
             <span>{shownError}</span>
           </p>
@@ -526,7 +526,7 @@ function AddForm({ initial, setting, error, busy, onSubmit, onDraft, onClose }: 
           </p>
         ) : null}
         {limit ? (
-          <p className="flex items-start gap-2 text-label text-foreground">
+          <p data-fade-in className="flex items-start gap-2 text-label text-foreground">
             {limit.icon === "pause" ? <PauseCircleIcon className="mt-0.5 text-pending" /> : <InfoIcon className="mt-0.5" />}
             <span>{limit.text}</span>
           </p>

@@ -12,6 +12,7 @@ import { estimateDays, pausedNow } from "@/lib/budget/notice";
 import type { BudgetStatus } from "@/lib/budget/status";
 import type { ImportBacklog } from "@/lib/import/backlog";
 import type { AiNoteFacts } from "@/lib/guide/ai-note";
+import { arrivalsOf, sameIds } from "@/lib/items/arrivals";
 import type { DataBudget } from "@/lib/limits/data-budget";
 import { fetchAgain, fetchMore, type LoadedPage } from "@/lib/items/client";
 import { keepHome, keptHome, noteHomeSearch, type Around } from "@/lib/items/kept-home";
@@ -70,6 +71,24 @@ function useAdded(owner: string): ListItem[] {
   const { state, dispatch } = useSave();
   useEffect(() => dispatch({ type: "claim", owner }), [dispatch, owner]);
   return addedFor(state, owner);
+}
+
+const NO_ARRIVALS: ReadonlySet<string> = new Set();
+
+/**
+ * The rows of `items` that have just arrived at the top of home
+ * (`arrivalsOf`), which start on the tint (docs/DESIGN.md, look A's moment 6),
+ * until the rows change again. None in the first rows drawn, whether the
+ * server's or those of a home made again on Back. A row reads this as it is
+ * first drawn, and has its tint only once (`useArrivalTint`).
+ */
+function useArrivals(items: readonly ListItem[]): ReadonlySet<string> {
+  const ids = items.map((item) => item.id);
+  const [drawn, setDrawn] = useState<{ ids: readonly string[]; arrived: ReadonlySet<string> }>(() => ({ ids, arrived: NO_ARRIVALS }));
+  if (sameIds(drawn.ids, ids)) return drawn.arrived;
+  const now = { ids, arrived: arrivalsOf(drawn.ids, ids) };
+  setDrawn(now);
+  return now.arrived;
 }
 
 /** What the guide's AI note says when the server sent nothing for it, as in tests: the setting not known, no policy link. */
@@ -260,6 +279,7 @@ function LoadedList({
   const [older, setOlder] = useState(() => kept?.older ?? seenBefore(new Map(), newToHome(owner, serverNow) ? seenFor(owner) : new Map(), initial.items));
   // Without the rows of items deleted in this visit.
   const items = useSeen(owner, loaded, older);
+  const arrivals = useArrivals(items);
   // The answers taken as home was shown again: focus that one of them takes away moves at once (USE-188).
   const [answers, setAnswers] = useState(0);
   useClearDeletedOnLeave();
@@ -442,6 +462,7 @@ function LoadedList({
             <RecentList
               list={list}
               items={items}
+              arrivals={arrivals}
               importBacklog={importBacklog}
               importPaused={paused !== null || imagesPaused}
               importDays={importDays}
@@ -489,6 +510,8 @@ function keepClearOfSave(button: HTMLButtonElement | null) {
 type RecentListProps = {
   list: ListState;
   items: ListItem[];
+  /** The rows that have just arrived at the top (`useArrivals`). */
+  arrivals: ReadonlySet<string>;
   importBacklog: ImportBacklog | null;
   /** Whether reading of imported images is held back now, by any pause. */
   importPaused: boolean;
@@ -505,7 +528,7 @@ type RecentListProps = {
 };
 
 /** The rows of home, under their label. While a search is taking its time, the label says so and the rows stay as they are. */
-function RecentList({ list, items, importBacklog, importPaused, importDays, now, timeZone, searching, onShowMore, moreButtonRef, signInAgainRef, rowsRef }: RecentListProps) {
+function RecentList({ list, items, arrivals, importBacklog, importPaused, importDays, now, timeZone, searching, onShowMore, moreButtonRef, signInAgainRef, rowsRef }: RecentListProps) {
   const slowedForTheDay = typeof list.more === "object" && list.more.forTheDay;
   // The line that was above "Try again" when it was pressed keeps its space,
   // unseen and unread, until the answer, so the button doesn't move up under
@@ -523,7 +546,7 @@ function RecentList({ list, items, importBacklog, importPaused, importDays, now,
         {/* Always the first row while any imported image waits to be read. */}
         {importBacklog ? <ImportRow backlog={importBacklog} paused={importPaused} days={importDays} now={now} timeZone={timeZone} /> : null}
         {items.map((item) => (
-          <ItemRow key={item.id} item={item} now={now} timeZone={timeZone} firstFrame />
+          <ItemRow key={item.id} item={item} now={now} timeZone={timeZone} arrived={arrivals.has(item.id)} firstFrame />
         ))}
       </ul>
       {list.nextCursor ? (
@@ -575,7 +598,7 @@ function MoreLine({ answer, takeFocus = false }: { answer: Exclude<ListState["mo
     );
   }
   return (
-    <p className="flex items-start gap-2 text-label text-danger">
+    <p data-fade-in className="flex items-start gap-2 text-label text-danger">
       <ErrorIcon className="mt-0.5" />
       <span>{answer === "signed_out" ? "You've been signed out. Sign in again to see more." : "Couldn't load more."}</span>
     </p>
@@ -597,18 +620,19 @@ export function LoadError(props: LoadErrorProps) {
 function LoadErrorScreen({ owner, serverNow, search }: LoadErrorProps) {
   const saved = useAdded(owner);
   const added = useSeen(owner, saved);
+  const arrivals = useArrivals(added);
   useReturnFocus(saved);
   useClearDeletedOnLeave();
   const { now, timeZone } = useClock(serverNow);
   return (
     // The search box stays above all of it: a search may work when the list did not.
     <SearchArea owner={owner} now={now} timeZone={timeZone} initial={search}>
-      {(searching) => <LoadErrorBlock added={added} now={now} timeZone={timeZone} searching={searching} />}
+      {(searching) => <LoadErrorBlock added={added} arrivals={arrivals} now={now} timeZone={timeZone} searching={searching} />}
     </SearchArea>
   );
 }
 
-function LoadErrorBlock({ added, now, timeZone, searching }: { added: ListItem[]; now: number; timeZone: string | undefined; searching: boolean }) {
+function LoadErrorBlock({ added, arrivals, now, timeZone, searching }: { added: ListItem[]; arrivals: ReadonlySet<string>; now: number; timeZone: string | undefined; searching: boolean }) {
   const router = useRouter();
   return (
     <>
@@ -619,7 +643,7 @@ function LoadErrorBlock({ added, now, timeZone, searching }: { added: ListItem[]
           <SectionLabel>{searching ? SEARCHING_LABEL : "Saved in this visit"}</SectionLabel>
           <ul>
             {added.map((item) => (
-              <ItemRow key={item.id} item={item} now={now} timeZone={timeZone} firstFrame />
+              <ItemRow key={item.id} item={item} now={now} timeZone={timeZone} arrived={arrivals.has(item.id)} firstFrame />
             ))}
           </ul>
         </section>
