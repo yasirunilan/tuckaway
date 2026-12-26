@@ -2,7 +2,8 @@ import { act, render, screen } from "@testing-library/react";
 import { Activity, createElement, type ActivityProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { BUSY_EXPORT_STATUS, BUSY_EXPORT_TEXT } from "@/lib/auth/busy-words";
+import { BUSY_EXPORT_COUNT_TEXT, BUSY_EXPORT_STATUS, BUSY_EXPORT_TEXT } from "@/lib/auth/busy-words";
+import { sessionBusyResponse } from "@/lib/auth/session-busy";
 import { EXPORT_WAITING_STATUS, EXPORT_WAITING_TEXT } from "@/lib/limits/slow-down";
 
 import { SaveProvider } from "../save-provider";
@@ -350,5 +351,37 @@ describe("the export page while Tuckaway is busy", () => {
     expect(screen.queryByText(EXPORT_WAITING_TEXT)).toBeNull();
     expect(texts.filter((text) => text === BUSY_EXPORT_STATUS)).toHaveLength(1);
     expect(texts).not.toContain(EXPORT_WAITING_STATUS);
+  });
+});
+
+// USE-226, B36: the count before the export starts. The busy line in place of
+// the counting line, with "Try again", announced once from the alert; a plain
+// 503 keeps today's words. Counting never tries again by itself.
+describe("counting while Tuckaway is busy (USE-226)", () => {
+  it("shows B36 in the Notice look with Try again, never counts again by itself, and a plain 503 keeps today's words", async () => {
+    const alert = () => document.querySelector<HTMLElement>('p[role="alert"]')!;
+    let answer = () => sessionBusyResponse();
+    vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL) => {
+      if (String(input) === "/api/export") return answer();
+      throw new Error(`unexpected request ${String(input)}`);
+    });
+    render(page("visible"));
+    await until(() => screen.queryByText(BUSY_EXPORT_COUNT_TEXT) !== null);
+    const line = screen.getByText(BUSY_EXPORT_COUNT_TEXT).closest("p")!;
+    expect(line.className).toContain("text-pending");
+    expect(line.className).not.toContain("text-danger");
+    expect(line.hasAttribute("data-fade-in")).toBe(true);
+    expect(line.querySelector("svg path")?.getAttribute("d")).toBe("M10 6v4l2.5 1.5");
+    // Announced once, from the page's alert region, as the count's other failures are.
+    await until(() => alert().textContent !== "");
+    expect(alert().textContent).toBe(BUSY_EXPORT_COUNT_TEXT);
+    const asked = vi.mocked(fetch).mock.calls.length;
+    await settle(5 * 60_000);
+    expect(vi.mocked(fetch).mock.calls.length).toBe(asked);
+
+    answer = () => Response.json({ error: "unavailable" }, { status: 503 });
+    act(() => screen.getByRole("button", { name: "Try again" }).click());
+    await until(() => screen.queryByText(BUSY_EXPORT_COUNT_TEXT) === null && screen.queryByRole("button", { name: "Try again" }) !== null);
+    expect(screen.getByText("Couldn't count what you've saved. Something went wrong on our side. Try again.").closest("p")!.className).toContain("text-danger");
   });
 });

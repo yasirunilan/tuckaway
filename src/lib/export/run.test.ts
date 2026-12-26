@@ -578,13 +578,20 @@ describe("the export while Tuckaway is busy", () => {
     expect(h.downloads).toHaveLength(3);
   });
 
-  // USE-226 owns the count's words: busy there keeps today's.
-  it("keeps today's words when the count gets the busy answer", async () => {
+  // USE-226: the count's own busy line (B36), and still no try of its own: "Try again" sends it.
+  it("says the count met busy, and never counts again by itself", async () => {
     const h = harness();
     h.set.plan = () => ({ ok: false, error: "session_busy", retryAfter: 60 });
     h.run.count();
-    expect(await until(h.run, "count_failed")).toEqual({ phase: "count_failed", reason: "server" });
+    expect(await until(h.run, "count_failed")).toEqual({ phase: "count_failed", reason: "session_busy" });
     expect(h.sleeps).toEqual([]);
+  });
+
+  it("keeps today's server words for any other failure of the count", async () => {
+    const h = harness();
+    h.set.plan = () => ({ ok: false, error: "server" });
+    h.run.count();
+    expect(await until(h.run, "count_failed")).toEqual({ phase: "count_failed", reason: "server" });
   });
 });
 

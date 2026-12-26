@@ -4,12 +4,14 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Keyb
 
 import { Button, FOCUS, PRESS, TEXT_LINK } from "@/components/button";
 import { ClockIcon, CloseIcon, ErrorIcon, InfoIcon, TrashIcon } from "@/components/icons";
+import { BUSY_DELETE_ITEM_TEXT } from "@/lib/auth/busy-words";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import type { ItemDetail } from "@/lib/items/detail";
 import { deleteItem, type Fetcher } from "@/lib/items/detail-client";
 import { detailTitle } from "@/lib/items/detail-view";
 import type { SheetItem } from "@/lib/items/row-delete";
 
+import { BusyLine } from "../../busy-line";
 import { useLeavingSheet } from "../../sheet-leaving";
 
 // "Delete item" at the end of the item page, and its one confirmation
@@ -42,7 +44,8 @@ export const DELETE_PENDING_LINE = "It's still being read. Reading stops, and no
 // The designer's recommendation, awaiting the owner's decision (USE-45).
 export const DELETE_PROVIDER_LINE = "If it was sent to an AI provider to be read, that provider's copy isn't deleted.";
 
-type Problem = "failed" | "server_error" | "signed_out" | null;
+/** `session_busy`: Tuckaway is busy (USE-226), so nothing was deleted. */
+type Problem = "failed" | "server_error" | "session_busy" | "signed_out" | null;
 
 const PROBLEM_TEXT: Record<"failed" | "server_error", string> = {
   failed: "Couldn't delete this item. It is still saved. Check your connection and try again.",
@@ -286,6 +289,8 @@ export function DeleteSheet({ item, owner, backups, open, onCancel, onDeleted, o
                       Sign in again
                     </a>
                   </>
+                ) : shown.problem === "session_busy" ? (
+                  <BusyLine>{BUSY_DELETE_ITEM_TEXT}</BusyLine>
                 ) : shown.problem ? (
                   <ErrorLine>{PROBLEM_TEXT[shown.problem]}</ErrorLine>
                 ) : null}

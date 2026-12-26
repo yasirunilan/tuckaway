@@ -1,16 +1,21 @@
+import type { CallFailure } from "@/lib/tokens/call";
 import type { TokenSummary } from "@/lib/tokens/types";
 
 import type { SignOutEverywhereResult } from "./actions";
 import { SIGNED_OUT_EVERYWHERE_PATH } from "./ended-marker";
 import { SIGN_IN_PATH } from "./routes";
+import { isSessionBusyError } from "./session-busy";
 
 // "Sign out everywhere" on the settings page (USE-48): what each answer
 // leads to, and the confirmation's words. The wording is in docs/DESIGN.md,
 // "Sign out everywhere (USE-48)". The screen is
 // src/app/(app)/settings/sign-out-everywhere.tsx.
 
-/** What the sheet shows after an answer that did not take the page away. */
-export type Problem = "offline" | "server_error" | "signed_out";
+/**
+ * What the sheet shows after an answer that did not take the page away.
+ * `session_busy`: Tuckaway is busy (USE-226).
+ */
+export type Problem = "offline" | "server_error" | "session_busy" | "signed_out";
 
 export type Outcome = Problem | "account_changed" | "left";
 
@@ -18,7 +23,7 @@ export type RunDeps = {
   /** The server function. Throws when there was no usable answer. */
   call(): Promise<SignOutEverywhereResult>;
   /** The session check, asked once after a call with no usable answer. */
-  check(): Promise<"signed_out" | "account_changed" | "failed">;
+  check(): Promise<CallFailure>;
   /** "Sign out"'s marker for this device's import records. */
   markSignedOut(now: number): void;
   clearImportRecords(): Promise<void>;
@@ -42,17 +47,23 @@ export type RunDeps = {
  *   only the reply was lost, so the session check is asked once. Signed out:
  *   sign-in loads without the done line, because the app cannot confirm it.
  *   Otherwise the sheet says nothing changed.
+ * - Busy (USE-226): the proxy answered the call itself before anything ran,
+ *   so the session check is not asked. A session check that meets busy is
+ *   answered the same way: it can't say whether this device is signed in,
+ *   and B24 makes no promise about the session.
  */
 export async function runSignOutEverywhere(deps: RunDeps): Promise<Outcome> {
   let result: SignOutEverywhereResult;
   try {
     result = await deps.call();
-  } catch {
+  } catch (error) {
+    if (isSessionBusyError(error)) return "session_busy";
     const now = await deps.check();
     if (now === "signed_out") {
       deps.leave(SIGN_IN_PATH);
       return "left";
     }
+    if (now === "session_busy") return "session_busy";
     return now === "account_changed" ? "account_changed" : "offline";
   }
   if (result.ok) {
@@ -118,7 +129,7 @@ export const WHEN_LINE = "Other devices are signed out the next time they load a
 export const IMPORT_LINE = "The import running on this device stops. Items it already saved stay.";
 
 const NOTHING_CHANGED = "Couldn't sign out everywhere. Nothing changed: you're still signed in on every device.";
-export const PROBLEM_TEXT: Record<Exclude<Problem, "signed_out">, string> = {
+export const PROBLEM_TEXT: Record<Exclude<Problem, "signed_out" | "session_busy">, string> = {
   offline: `${NOTHING_CHANGED} Check your connection and try again.`,
   server_error: `${NOTHING_CHANGED} Something went wrong on our side. Try again.`,
 };

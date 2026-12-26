@@ -61,3 +61,15 @@ export async function readSessionBusy(response: Response): Promise<SessionBusy |
   }
   return { retryAfter: seconds(response.headers.get("retry-after")) ?? SESSION_BUSY_WAIT_SECONDS };
 }
+
+/**
+ * Whether a server action call failed on the busy answer (USE-226). While
+ * busy the proxy answers a server action called by script with
+ * `sessionBusyActionResponse()`, before any of the app runs, and Next.js's
+ * action client then rejects the call with an `Error` whose message is that
+ * body. So nothing was checked, changed or deleted, and the page needs no
+ * session check to know it. `tests/built/busy.test.ts` pins Next.js's part.
+ */
+export function isSessionBusyError(error: unknown): boolean {
+  return error instanceof Error && error.message === SESSION_BUSY;
+}

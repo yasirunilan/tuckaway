@@ -24,7 +24,7 @@ import {
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { SESSION_CHANGED, SESSION_CHANNEL } from "@/lib/auth/session-watch";
 import { checkExportSession, downloadImage, fetchItems, fetchLinks, fetchPlan, type ExportPlan } from "@/lib/export/client";
-import { BUSY_EXPORT_STATUS, BUSY_EXPORT_TEXT } from "@/lib/auth/busy-words";
+import { BUSY_EXPORT_COUNT_TEXT, BUSY_EXPORT_STATUS, BUSY_EXPORT_TEXT } from "@/lib/auth/busy-words";
 import { EXPORT_WAITING_STATUS, EXPORT_WAITING_TEXT, exportCountingText, exportStoppedView } from "@/lib/limits/slow-down";
 import {
   aboutSize,
@@ -67,6 +67,7 @@ import { IMAGE_UNIT_BYTES, imageUnits } from "@/lib/limits/requests";
 import { BUTTON_WIDTH, BUTTONS, Confirm, ErrorLine, Heading, Note, Page, ProgressBar, SECTION_LABEL, StatusLine } from "../import/parts";
 import { useRegion } from "../live-region";
 import { usePauseClock } from "../budget-notice";
+import { BusyLine } from "../busy-line";
 import { SlowDownLine } from "../slow-down-line";
 import { useSave } from "../save-provider";
 
@@ -506,7 +507,13 @@ export function Body({ state, parts, wide, now, headingRef, saveRef, buildRef, r
     case "count_failed":
       return (
         <ExportIntro headingRef={headingRef}>
-          {state.reason === "slow_down" ? <SlowDownLine slowDown={state.slowDown}>{countFailedText(state)}</SlowDownLine> : <ErrorLine>{countFailedText(state)}</ErrorLine>}
+          {state.reason === "slow_down" ? (
+            <SlowDownLine slowDown={state.slowDown}>{countFailedText(state)}</SlowDownLine>
+          ) : state.reason === "session_busy" ? (
+            <BusyLine>{countFailedText(state)}</BusyLine>
+          ) : (
+            <ErrorLine>{countFailedText(state)}</ErrorLine>
+          )}
           {/* Turned away for the day (USE-116): no button until it works again. */}
           {state.reason === "slow_down" && state.slowDown.forTheDay ? null : (
             <Button variant="outlined" onClick={() => run.count()} className={`mt-3 ${BUTTON_WIDTH}`}>
@@ -1136,5 +1143,6 @@ export function PlanReady({ plan, onStart, now }: { plan: ExportPlan; onStart(wi
 /** The counting step's refusal, as its error line and its alert say it. */
 function countFailedText(state: Extract<ExportState, { phase: "count_failed" }>): string {
   if (state.reason === "slow_down") return exportCountingText(state.slowDown).text;
+  if (state.reason === "session_busy") return BUSY_EXPORT_COUNT_TEXT;
   return state.reason === "server" ? "Couldn't count what you've saved. Something went wrong on our side. Try again." : "Couldn't count what you've saved. Check your connection and try again.";
 }
