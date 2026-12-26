@@ -3,33 +3,50 @@
 // vitest this split in place of its own. Vitest's own split gives each part
 // the same number of files, picked by a hash of their names, and the files
 // take very different times: on 26 December 2026 it gave one job 842 seconds
-// of tests and the other 326. Here each file goes, largest first, to the part
-// with the fewest bytes so far. A file's size follows its time well enough:
-// the same day's files split this way into 587 and 581 seconds.
+// of tests and the other 326. A split by file size did little better, 654
+// against 467 in run 51919925607, because a file's size says little about
+// its time: the largest test file there took 7 seconds, and one of the
+// smallest 49. So each file goes, slowest first, to the part with the fewest
+// seconds so far, by the times CI last recorded (tests/built-times.mjs). On
+// the files and times of that run that is 575 against 575.
 // tests/built-shards.test.ts holds the rule to what it says.
 
 /**
  * The files of part `index` (from 1) of `count`. Every file is in exactly one
  * part, whatever order the files come in, and no two parts differ by more
- * than the size of the largest file.
- * @param {{ id: string; size: number }[]} files
+ * than the weight of the heaviest file.
+ * @param {{ id: string; weight: number }[]} files
  * @param {number} index
  * @param {number} count
  * @returns {string[]}
  */
-export function shardBySize(files, index, count) {
+export function splitFiles(files, index, count) {
   if (!Number.isInteger(count) || count < 1 || !Number.isInteger(index) || index < 1 || index > count) {
     throw new Error(`a part must be one of 1 to ${count}, not ${index}`);
   }
   const totals = Array.from({ length: count }, () => 0);
   const kept = [];
-  // Largest first, and files of the same size by name, so that every machine
-  // splits the same files the same way.
-  const order = [...files].sort((a, b) => b.size - a.size || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  // Heaviest first, and files of the same weight by name, so that every
+  // machine splits the same files the same way.
+  const order = [...files].sort((a, b) => b.weight - a.weight || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   for (const file of order) {
     const part = totals.indexOf(Math.min(...totals));
-    totals[part] += file.size;
+    totals[part] += file.weight;
     if (part === index - 1) kept.push(file.id);
   }
   return kept;
+}
+
+/**
+ * Each file with its recorded time as its weight. A file with no recorded
+ * time, such as one added since, weighs the average of those that have one,
+ * so it lands in whichever part is lighter.
+ * @param {string[]} ids
+ * @param {Record<string, number>} seconds
+ * @returns {{ id: string; weight: number }[]}
+ */
+export function weighFiles(ids, seconds) {
+  const known = ids.filter((id) => Object.hasOwn(seconds, id)).map((id) => seconds[id]);
+  const average = known.length > 0 ? known.reduce((total, time) => total + time, 0) / known.length : 1;
+  return ids.map((id) => ({ id, weight: Object.hasOwn(seconds, id) ? seconds[id] : average }));
 }

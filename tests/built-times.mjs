@@ -1,0 +1,48 @@
+// How long each built-app test file took in CI, in whole seconds, for the
+// split in tests/built-shards.mjs. From the vitest lines of the built-app
+// jobs' logs in run 51919925607, and for busy.test.ts in run 51918201681,
+// both on 26 December 2026. A file that isn't here is given the average of
+// the files that are, so a new file needs no entry; when a built-app job
+// nears 40% of its limit, CONTRIBUTING.md says how to bring these up to date.
+
+/** @type {Record<string, number>} */
+export const builtSeconds = {
+  "tests/built/added-above-clear.test.ts": 33,
+  "tests/built/added-above-holds.test.ts": 22,
+  "tests/built/arrive-motion.test.ts": 48,
+  "tests/built/busy.test.ts": 29,
+  "tests/built/check-live-policy.test.ts": 81,
+  "tests/built/content-key.test.ts": 3,
+  "tests/built/eager-chunks.test.ts": 0,
+  "tests/built/field-fit.test.ts": 32,
+  "tests/built/floating-save.test.ts": 25,
+  "tests/built/frame-cross.test.ts": 14,
+  "tests/built/frame-touch.test.ts": 85,
+  "tests/built/google.test.ts": 1,
+  "tests/built/home-again.test.ts": 38,
+  "tests/built/home-return.test.ts": 18,
+  "tests/built/image-route.test.ts": 5,
+  "tests/built/import-cap.test.ts": 1,
+  "tests/built/import-minute.test.ts": 2,
+  "tests/built/live-rows.test.ts": 69,
+  "tests/built/lost-app.test.ts": 2,
+  "tests/built/page-change.test.ts": 221,
+  "tests/built/page-policy.test.ts": 49,
+  "tests/built/play-test-notice.test.ts": 4,
+  "tests/built/policy-links.test.ts": 1,
+  "tests/built/prerender.test.ts": 2,
+  "tests/built/press-shows.test.ts": 84,
+  "tests/built/review-sign-in.test.ts": 3,
+  "tests/built/rows-grow.test.ts": 59,
+  "tests/built/sealed-items.test.ts": 1,
+  "tests/built/security-headers.test.ts": 7,
+  "tests/built/server-functions.test.ts": 0,
+  "tests/built/session-cookie.test.ts": 1,
+  "tests/built/share-gate.test.ts": 14,
+  "tests/built/sheet-motion.test.ts": 34,
+  "tests/built/sheets-move.test.ts": 119,
+  "tests/built/sign-up.test.ts": 7,
+  "tests/built/small-image.test.ts": 2,
+  "tests/built/static-files.test.ts": 0,
+  "tests/built/try-again-clear.test.ts": 34,
+};
