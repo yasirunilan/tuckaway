@@ -191,7 +191,7 @@ describe("the token section", () => {
 
   it("could not load: the error as an alert and Try again", () => {
     const html = render(initialTokenScreen(null));
-    expect(html).toContain('<div role="alert"><p class="flex items-start gap-2 text-label text-danger">');
+    expect(html).toContain('<div role="alert"><p data-fade-in="true" class="flex items-start gap-2 text-label text-danger">');
     expect(html).toContain("Couldn&#x27;t load your tokens. Check your connection and try again.");
     expect(html).toContain(">Try again</button>");
     const trying = render(run(initialTokenScreen(null), { type: "reload_start" }));
@@ -252,7 +252,7 @@ describe("the create sheet", () => {
   ] as const)("shows the %s label error under the field, with the label left as typed", (error, label, text) => {
     const html = render(withSheet([], sheet({ label, error })));
     expect(html).toContain('aria-invalid="true"');
-    expect(html).toContain(`<div id="token-label-note" role="alert" class="mt-2 empty:hidden"><p class="flex items-start gap-2 text-label text-danger">`);
+    expect(html).toContain(`<div id="token-label-note" role="alert" class="mt-2 empty:hidden"><p data-fade-in="true" class="flex items-start gap-2 text-label text-danger">`);
     expect(html).toContain(escaped(text));
     expect(html).toContain(`value="${escaped(label)}"`);
     expect(html).not.toContain("A name for the device");
@@ -263,7 +263,7 @@ describe("the create sheet", () => {
     ["too_many", "You already have 10 active tokens. Revoke one, then try again."],
   ] as const)("shows %s above the button, as an alert", (error, text) => {
     const html = render(withSheet([], sheet({ label: "phone", error })));
-    expect(html).toContain(`<div role="alert" class="mb-3 empty:hidden"><p class="flex items-start gap-2 text-label text-danger">`);
+    expect(html).toContain(`<div role="alert" class="mb-3 empty:hidden"><p data-fade-in="true" class="flex items-start gap-2 text-label text-danger">`);
     expect(html).toContain(text);
     expect(html).not.toContain('aria-invalid="true"');
   });
@@ -272,7 +272,7 @@ describe("the create sheet", () => {
   // information, with no other try offered, as the add sheet's item limit is.
   it("review_account: the reason above the button, as an alert, and never as an error", () => {
     const html = render(withSheet([], sheet({ label: "phone", error: "review_account" })));
-    expect(html).toMatch(new RegExp(`<div role="alert" class="mb-3 empty:hidden"><p class="flex items-start gap-2 text-label text-foreground"><svg[^>]*aria-hidden="true"[\\s\\S]*?</svg><span class="min-w-0 wrap-break-word">${escaped(REVIEW_TOKENS_TEXT)}</span></p></div>`));
+    expect(html).toMatch(new RegExp(`<div role="alert" class="mb-3 empty:hidden"><p data-fade-in="true" class="flex items-start gap-2 text-label text-foreground"><svg[^>]*aria-hidden="true"[\\s\\S]*?</svg><span class="min-w-0 wrap-break-word">${escaped(REVIEW_TOKENS_TEXT)}</span></p></div>`));
     const sheetHtml = html.slice(html.indexOf('<dialog aria-labelledby="token-sheet-heading"'));
     expect(sheetHtml).not.toContain("text-danger");
     expect(sheetHtml).not.toMatch(/try again/i);
@@ -328,9 +328,10 @@ describe("the token, shown once", () => {
 
   it("says a copy worked politely, and a failed copy as an alert", () => {
     const worked = render(reveal({ copy: "copied", copied: true, presses: 1 }));
-    expect(worked).toMatch(/<p role="status" class="empty:hidden"><span[^>]*><svg[\s\S]*?<\/svg><span>Copied. Paste it into your device now.<\/span><\/span><\/p>/);
+    // The line fades in as it appears, as "Saved." does (look A's moment 14), inside the region that stays.
+    expect(worked).toMatch(/<p role="status" class="empty:hidden"><span data-fade-in="true" class="flex items-start gap-2"><svg[\s\S]*?<\/svg><span>Copied. Paste it into your device now.<\/span><\/span><\/p>/);
     const failed = render(reveal({ copy: "failed", presses: 1 }));
-    expect(failed).toMatch(/<div role="alert" class="empty:hidden"><p class="flex items-start gap-2 text-label text-danger">[\s\S]*Couldn&#x27;t copy. Press and hold the token to select it, then copy it yourself.<\/span>/);
+    expect(failed).toMatch(/<div role="alert" class="empty:hidden"><p data-fade-in="true" class="flex items-start gap-2 text-label text-danger">[\s\S]*Couldn&#x27;t copy. Press and hold the token to select it, then copy it yourself.<\/span>/);
     // A second press says it again: the words change by a no-break space nobody sees or hears.
     expect(render(reveal({ copy: "copied", copied: true, presses: 2 }))).toContain("Copied. Paste it into your device now. ");
   });
@@ -1015,7 +1016,7 @@ describe("the image allowance in the limits section", () => {
     expect(html.indexOf(LINE)).toBeLessThan(html.indexOf(NOTICE));
     expect(html.indexOf(NOTICE)).toBeLessThan(html.indexOf("Reading is paused for everyone"));
     expect(html.indexOf("Reading is paused for everyone")).toBeLessThan(html.indexOf('id="tokens-heading"'));
-    expect(html.slice(html.lastIndexOf('<div class="flex items-start gap-2', html.indexOf(NOTICE)), html.indexOf(NOTICE))).toContain("gap-2 mt-4 px-4 md:px-0");
+    expect(html.slice(html.lastIndexOf('<div data-fade-in="true" class="flex items-start gap-2', html.indexOf(NOTICE)), html.indexOf(NOTICE))).toContain("gap-2 mt-4 px-4 md:px-0");
   });
 
   it("is left out, row, line and notice, when it could not be read, and nothing else changes", () => {
@@ -1073,7 +1074,7 @@ describe("the reading notice", () => {
     expect(html.indexOf("Reading is paused for everyone")).toBeLessThan(html.indexOf('id="tokens-heading"'));
     // Once, in the section, 16px below what comes before it.
     expect(html.split("Reading is paused for everyone").length - 1).toBe(1);
-    expect(html).toMatch(/<div class="flex items-start gap-2 mt-4 px-4 md:px-0">/);
+    expect(html).toMatch(/<div data-fade-in="true" class="flex items-start gap-2 mt-4 px-4 md:px-0">/);
   });
 
   it("still shows when the limits could not be read, after their message and Try again", () => {

@@ -256,7 +256,7 @@ function Body({ phase, shared, preview, skipAiByDefault, heading, onSave, onDisc
     case "saving":
       return (
         <>
-          <Status icon={<><SpinnerIcon size={20} className="animate-spin motion-reduce:hidden" /><ClockIcon size={20} className="hidden motion-reduce:block" /></>}>Saving…</Status>
+          <Status key={phase.name} icon={<><SpinnerIcon size={20} className="animate-spin motion-reduce:hidden" /><ClockIcon size={20} className="hidden motion-reduce:block" /></>}>Saving…</Status>
           {title("Saving to Tuckaway")}
           {phase.waiting ? <Paragraph>{SHARE_WAITING_TEXT}</Paragraph> : null}
           {shared?.what.kind === "image" ? <Paragraph>Made smaller and location removed before upload.</Paragraph> : null}
@@ -266,7 +266,7 @@ function Body({ phase, shared, preview, skipAiByDefault, heading, onSave, onDisc
     case "saved":
       return (
         <>
-          <Status icon={<CheckCircleIcon size={20} />}>Saved</Status>
+          <Status key={phase.name} icon={<CheckCircleIcon size={20} />}>Saved</Status>
           {title("Saved to Tuckaway")}
           <ul className="mt-6 -mx-4 border-t border-border md:-mx-3">
             {/* While the image allowance is reached the image waits: home's row, with the still clock (USE-166). */}
@@ -282,7 +282,7 @@ function Body({ phase, shared, preview, skipAiByDefault, heading, onSave, onDisc
     case "check":
       return (
         <>
-          <Status icon={<ShareIcon size={20} />}>Not saved yet</Status>
+          <Status key={phase.name} icon={<ShareIcon size={20} />}>Not saved yet</Status>
           {title("Save this to Tuckaway?")}
           <Paragraph>Nothing is saved until you choose Save. If you didn&apos;t share this, choose Discard.</Paragraph>
           {shared ? <SharedBlock shared={shared} preview={preview} checking /> : null}
@@ -310,7 +310,7 @@ function Body({ phase, shared, preview, skipAiByDefault, heading, onSave, onDisc
       const view = shareLimitView(phase.refusal, phase.at);
       return (
         <>
-          <Status icon={view.icon === "pause" ? <PauseCircleIcon size={20} className="text-pending" /> : <InfoIcon size={20} />}>Not saved</Status>
+          <Status key={phase.name} icon={view.icon === "pause" ? <PauseCircleIcon size={20} className="text-pending" /> : <InfoIcon size={20} />}>Not saved</Status>
           {title(view.heading)}
           <Paragraph>{view.paragraph}</Paragraph>
           {shared ? <SharedBlock shared={shared} preview={preview} /> : null}
@@ -323,7 +323,7 @@ function Body({ phase, shared, preview, skipAiByDefault, heading, onSave, onDisc
       const view = shareSlowDownView(phase.slowDown);
       return (
         <>
-          <Status icon={<PauseCircleIcon size={20} className="text-pending" />}>Not saved</Status>
+          <Status key={phase.name} icon={<PauseCircleIcon size={20} className="text-pending" />}>Not saved</Status>
           {title(view.heading)}
           <Paragraph>{view.paragraph}</Paragraph>
           {shared ? <SharedBlock shared={shared} preview={preview} /> : null}
@@ -335,7 +335,15 @@ function Body({ phase, shared, preview, skipAiByDefault, heading, onSave, onDisc
       const view = failView(phase.cause, phase.held);
       return (
         <>
-          {view.icon === "padlock" ? <Status icon={<PadlockIcon size={20} />}>Not saved</Status> : <Status icon={<ErrorIcon size={20} />} danger>Not saved</Status>}
+          {view.icon === "padlock" ? (
+            <Status key={phase.name} icon={<PadlockIcon size={20} />}>
+              Not saved
+            </Status>
+          ) : (
+            <Status key={phase.name} icon={<ErrorIcon size={20} />} danger>
+              Not saved
+            </Status>
+          )}
           {title(view.heading)}
           <Paragraph>{view.paragraph}</Paragraph>
           {view.showShared && shared ? <SharedBlock shared={shared} preview={preview} /> : null}
@@ -362,9 +370,10 @@ function Body({ phase, shared, preview, skipAiByDefault, heading, onSave, onDisc
   }
 }
 
+// Keyed by the phase where it is drawn, so each new line is put in afresh and fades in (look A, moment 14).
 function Status({ icon, danger = false, children }: { icon: ReactNode; danger?: boolean; children: string }) {
   return (
-    <p className={`mt-12 flex items-start gap-2 text-label font-medium ${danger ? "text-danger" : "text-foreground"}`}>
+    <p data-fade-in className={`mt-12 flex items-start gap-2 text-label font-medium ${danger ? "text-danger" : "text-foreground"}`}>
       <span className="flex h-[1.4em] items-center">{icon}</span>
       <span>{children}</span>
     </p>
@@ -478,7 +487,7 @@ export function PrivacyBefore({ skipAiByDefault }: { skipAiByDefault: boolean | 
  */
 export function AllowanceLine({ resetsAt, now }: { resetsAt: string; now: number }) {
   return (
-    <p className="mt-2 flex items-start gap-2 text-meta text-muted">
+    <p data-fade-in className="mt-2 flex items-start gap-2 text-meta text-muted">
       <PauseCircleIcon className="mt-px text-pending" />
       <span>{shareLine(allowanceTime(resetsAt, now))}</span>
     </p>

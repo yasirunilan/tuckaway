@@ -764,7 +764,8 @@ export function BatchView({ owner, started, gate, onImportMore, onOver, onGone, 
 
   return (
     <Page>
-      <Status phase={phase} saved={counts.saved} end={end} />
+      {/* Keyed by the phase, so each new status line is put in afresh and fades in (look A, moment 14). */}
+      <Status key={phase} phase={phase} saved={counts.saved} end={end} />
       <Heading headingRef={heading} afterStatus>
         {end?.heading ?? headingOf(phase, counts)}
       </Heading>

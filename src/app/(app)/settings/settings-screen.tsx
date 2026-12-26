@@ -425,7 +425,7 @@ function Settings({
             <ReviewAccountLine text={REVIEW_TOKENS_LINE} className="mt-4" />
           ) : limit ? (
             // Focus comes here when a sheet closes, in place of the button it replaced.
-            <p id="token-limit" tabIndex={-1} className="mt-4 flex items-start gap-2 text-body-sm outline-none">
+            <p id="token-limit" tabIndex={-1} data-fade-in className="mt-4 flex items-start gap-2 text-body-sm outline-none">
               <InfoIcon className="mt-1" />
               <span>You have 10 active tokens, which is the most allowed. Revoke one you no longer use to create another.</span>
             </p>

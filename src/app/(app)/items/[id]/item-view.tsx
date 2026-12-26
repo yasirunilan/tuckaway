@@ -1,10 +1,11 @@
 "use client";
 
 import { notFound, useRouter } from "next/navigation";
-import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type AnimationEvent, type ReactNode, type Ref } from "react";
 
 import { Button, FOCUS, PRESS, PRESS_FILLED, TEXT_LINK } from "@/components/button";
 import { ClockIcon, CloseIcon, ErrorIcon, ExternalLinkIcon, EyeOffIcon, ImageIcon, InfoIcon, LinkIcon, NoteIcon, PauseCircleIcon, SpinnerIcon } from "@/components/icons";
+import { PICTURE_FADE } from "@/components/motion";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { pausedNow } from "@/lib/budget/notice";
 import type { BudgetStatus } from "@/lib/budget/status";
@@ -39,6 +40,7 @@ import { PausedNotice, usePauseClock } from "../../budget-notice";
 import { useDialogClosed } from "../../dialog-closed";
 import { MetaPart, useDeleted } from "../../item-row";
 import { BACK_CHANGE } from "../../page-change-types";
+import { RowsArrive } from "../../rows-arrive";
 import { useSave } from "../../save-provider";
 import { SlowDownLine } from "../../slow-down-line";
 import { StaleNotice } from "../../stale-notice";
@@ -85,7 +87,7 @@ type Settle = (refusal: Refusal) => "signed_out" | "failed" | null;
 
 function ErrorLine({ children }: { children: ReactNode }) {
   return (
-    <p className="flex items-start gap-2 text-label text-danger">
+    <p data-fade-in className="flex items-start gap-2 text-label text-danger">
       <ErrorIcon className="mt-0.5" />
       <span>{children}</span>
     </p>
@@ -126,19 +128,26 @@ function SectionLabel({ id, children }: { id?: string; children: string }) {
   );
 }
 
-/** Shown in place of the item when it could not be read. */
+/**
+ * Shown in place of the item when it could not be read. It replaces the
+ * loading bars as home's error replaces its own, fading in over 100ms as one
+ * block, once (look A's moment 9; docs/DESIGN.md, A5), and at once with
+ * reduced motion.
+ */
 export function ItemLoadError() {
   const router = useRouter();
   const { state } = useSave();
   if (state.stale) return <StaleNotice />;
   return (
-    <section className="px-6 pt-[120px] md:px-0" role="alert">
-      <h1 className="font-serif text-heading font-medium">Couldn&apos;t load this item</h1>
-      <p className="mt-3 text-body-sm text-muted">Check your connection and try again.</p>
-      <Button variant="outlined" onClick={() => router.refresh()} className="mt-6">
-        Try again
-      </Button>
-    </section>
+    <RowsArrive>
+      <section className="px-6 pt-[120px] md:px-0" role="alert">
+        <h1 className="font-serif text-heading font-medium">Couldn&apos;t load this item</h1>
+        <p className="mt-3 text-body-sm text-muted">Check your connection and try again.</p>
+        <Button variant="outlined" onClick={() => router.refresh()} className="mt-6">
+          Try again
+        </Button>
+      </section>
+    </RowsArrive>
   );
 }
 
@@ -189,6 +198,7 @@ type ItemScreenProps = {
 export function ItemScreen({ owner, initial, retryPaused = null, budget = null, dataBudget = null, serverNow = 0, backups = false }: ItemScreenProps) {
   const { state, dispatch } = useSave();
   const router = useRouter();
+  const [arriving, attachArrival, onArrivalEnd] = useArrival();
   const [item, setItem] = useState(initial);
   const [gone, setGone] = useState(false);
   // The account changed when a delete was asked for: the notice says nothing was deleted.
@@ -302,7 +312,7 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
     // Delete. No edit, no "Try again" or "Analyze this", no link, note or
     // picture: none of them is drawn, not even disabled.
     return (
-      <article className="px-4 pt-6 md:px-0">
+      <article ref={attachArrival} onAnimationEnd={onArrivalEnd} className={`px-4 pt-6 md:px-0${arriving ? " item-arrive" : ""}`}>
         <UnreadableHeader ref={unreadableTitle} item={item} />
         {/* Where a status block would be. */}
         <p className="mt-5 text-body-sm text-muted">{UNREADABLE_PARAGRAPH[item.kind]}</p>
@@ -319,7 +329,7 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
   // (USE-166)", section 4). Never for a note or a link, which are still read.
   const allowance = item.kind === "image" && dataBudget?.reached && budget?.paused !== "off" && budget?.paused !== "credit" ? dataBudget : null;
   return (
-    <article className="px-4 pt-6 md:px-0">
+    <article ref={attachArrival} onAnimationEnd={onArrivalEnd} className={`px-4 pt-6 md:px-0${arriving ? " item-arrive" : ""}`}>
       <Header item={item} focus={focusTo?.target === "title" ? focusTo : null} />
       {/* In every status of a loaded item, directly under the header (USE-50). */}
       <EditTitleAndTags
@@ -408,6 +418,35 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
     </article>
   );
 }
+
+/**
+ * Look A's moment 9 on the item page (USE-312; docs/DESIGN.md, A5 and A6):
+ * as the item takes the loading shape's place, all of it but its title fades
+ * in over 100ms (`.item-arrive` in src/app/globals.css), and it all shows at
+ * once with reduced motion. The title is drawn at once, so a first frame's
+ * title, drawn the same, stays as it was. As with home's rows
+ * (rows-arrive.tsx), the fade is in CSS, so it also plays when the server's
+ * answer comes before the page's script runs, and the class goes once the
+ * fade has played, so a page the router kept, hidden, doesn't fade again
+ * when it is shown.
+ */
+function useArrival() {
+  const [arriving, setArriving] = useState(true);
+  // As the article is put in, and again when a hidden page is shown.
+  const attach = useCallback((article: HTMLElement | null) => {
+    // It played before the page's script ran, or there was none to play.
+    if (article && (typeof article.getAnimations !== "function" || !article.getAnimations({ subtree: true }).some((animation) => (animation as CSSAnimation).animationName === ARRIVAL_FADE))) setArriving(false);
+  }, []);
+  // Its parts all start and end the fade together. Other animations in the
+  // page, such as a sheet's, are not it.
+  const onAnimationEnd = (event: AnimationEvent<HTMLElement>) => {
+    if (event.animationName === ARRIVAL_FADE) setArriving(false);
+  };
+  return [arriving, attach, onAnimationEnd] as const;
+}
+
+/** The keyframes `.item-arrive` plays. */
+const ARRIVAL_FADE = "fade-in";
 
 /**
  * Where focus goes when an answer removes the control that had it. `status`:
@@ -1375,6 +1414,10 @@ function Picture({ id, owner, initialUrl, needsSmall, settle, onUnreadable }: Pi
   // of the button it removes (USE-148). Null for the check made by itself.
   const [pressedUnder, setPressedUnder] = useState<{ slowDown: SlowDown | null } | null>(null);
   const [full, setFull] = useState(false);
+  // Look A's moment 8 (docs/DESIGN.md, A6): a picture that arrives while its
+  // box is on screen fades in over it. One already there when the page's
+  // script runs, as on a Back, shows at once.
+  const [arrived, setArrived] = useState(false);
   // One check is made without a press; after that, only "Try again" asks.
   const askedAlone = useRef(false);
   const asking = useRef(false);
@@ -1547,10 +1590,15 @@ function Picture({ id, owner, initialUrl, needsSmall, settle, onUnreadable }: Pi
             loading="lazy"
             decoding="async"
             referrerPolicy="no-referrer"
-            onLoad={() => setPhase("shown")}
+            onLoad={() => {
+              setArrived(true);
+              setPhase("shown");
+            }}
             onError={failedToLoad}
-            // Whole and uncropped at the column's width, at most 70% of the screen's height.
-            className={shown ? "max-h-[70vh] min-h-[120px] w-full object-contain" : "absolute size-px opacity-0"}
+            // Whole and uncropped at the column's width, at most 70% of the
+            // screen's height. Arriving, it fades in from the loading state's
+            // nothing, at once with reduced motion.
+            className={shown ? `max-h-[70vh] min-h-[120px] w-full object-contain ${arrived ? PICTURE_FADE : ""}` : "absolute size-px opacity-0"}
           />
         ) : null}
       </div>

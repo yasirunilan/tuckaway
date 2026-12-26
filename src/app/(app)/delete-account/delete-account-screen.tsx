@@ -310,7 +310,7 @@ function DeleteAccount({
           <div role="alert" className={AREA}>
             {sendProblem ? <Problem text={sendProblem.text} signInAgain={sendProblem.problem === "signed_out"} /> : null}
             {signInWait ? (
-              <p className="flex items-start gap-2 text-label text-foreground">
+              <p data-fade-in className="flex items-start gap-2 text-label text-foreground">
                 <InfoIcon className="mt-0.5" />
                 <span>{SIGNED_IN_JUST_NOW_TEXT}</span>
               </p>
