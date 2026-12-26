@@ -1,13 +1,28 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { platformOf } from "@/lib/share/install";
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
-import { ANDROID_USER_AGENT, APP_WINDOW, chromeArguments, chromeEnvironment, findChrome, NO_CHROME, reaperCommand, usualPlaces } from "./built/chrome";
+import {
+  afterLoad,
+  ANDROID_USER_AGENT,
+  APP_WINDOW,
+  chromeArguments,
+  chromeEnvironment,
+  findChrome,
+  hostAllowed,
+  launchChrome,
+  MOUSE,
+  NO_CHROME,
+  PROFILE_PREFERENCES,
+  reaperCommand,
+  usualPlaces,
+  writeProfilePreferences,
+} from "./built/chrome";
 
 // Which Chrome the page check runs, and how (USE-167). It never runs one
 // with the person's own profile or with a debugging port, and it fails rather
@@ -88,6 +103,95 @@ describe("Chrome's arguments", () => {
     expect(args.filter((arg) => arg.startsWith("--host-resolver-rules"))).toEqual(["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost"]);
     expect(args).toContain("--disable-features=AutofillServerCommunication");
   });
+
+  // USE-186: check:live's load of the deployed sign-in page.
+  it("let the host names given resolve too, each once, and no other", () => {
+    const rules = chromeArguments("/tmp/tuckaway-chrome-abc123", ["app.example", "challenges.cloudflare.com", "app.example", "127.0.0.1", "localhost"]).filter((arg) => arg.startsWith("--host-resolver-rules"));
+    expect(rules).toEqual(["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost, EXCLUDE app.example, EXCLUDE challenges.cloudflare.com"]);
+  });
+
+  // USE-309: CI's computer has no mouse, so its Chrome has no hover unless told.
+  it("leave hover and the pointer to the computer, and say there is a mouse only when asked, with the page still last", () => {
+    expect(args.filter((arg) => arg.startsWith("--blink-settings"))).toEqual([]);
+    expect(MOUSE).toBe("--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4");
+    const mouse = chromeArguments("/tmp/tuckaway-chrome-abc123", [], true);
+    expect(mouse.filter((arg) => arg.startsWith("--blink-settings"))).toEqual([MOUSE]);
+    expect(mouse.at(-1)).toBe("about:blank");
+    expect(mouse.filter((arg) => arg !== MOUSE)).toEqual(args);
+  });
+
+  it.each([
+    ["a wildcard", "*.example.com"],
+    ["every host", "*"],
+    ["a comma, which would start another rule", "app.example, MAP * 127.0.0.1"],
+    ["a space", "app.example EXCLUDE"],
+    ["a port", "app.example:443"],
+    ["a scheme", "https://app.example"],
+    ["upper case, which a host name in the rules never has", "App.example"],
+    ["nothing", ""],
+    ["google.com", "google.com"],
+    ["a name under google.com", "accounts.google.com"],
+    ["Google in another country", "www.google.co.uk"],
+    ["a name under .google", "dns.google"],
+    ["Google's fonts", "fonts.gstatic.com"],
+    ["Google's APIs", "www.googleapis.com"],
+    // QA's list (USE-186 round 1): Google runs these too.
+    ["Google's videos", "r1.googlevideo.com"],
+    ["Google's own sites", "made-up.withgoogle.com"],
+    ["Google's short links", "goo.gl"],
+    ["Google's databases", "made-up.firebaseio.com"],
+    ["Google's hosted apps", "made-up.appspot.com"],
+  ])("refuse a host given as %s, before anything starts", (_name, host) => {
+    expect(() => chromeArguments("/tmp/tuckaway-chrome-abc123", ["app.example", host])).toThrow("Chrome may be let reach only plain host names that aren't Google's.");
+    expect(hostAllowed(host)).toBe(false);
+  });
+
+  it.each(["app.example", "challenges.cloudflare.com", "abcdefghijklmnop.supabase.co", "127.0.0.1", "localhost", "googlefans.example", "notgoo.gl.example"])("let a plain host name through: %s", (host) => {
+    expect(hostAllowed(host)).toBe(true);
+  });
+});
+
+describe("the new profile", () => {
+  let folder = "";
+  afterEach(() => {
+    if (folder) rmSync(folder, { recursive: true, force: true });
+  });
+
+  // QA's finding (USE-186 round 1): when a load failed to resolve, Chrome's
+  // error page looked google.com up and asked Google's public DNS directly,
+  // outside the host rules. The preference that allows it is off.
+  it("has the error page's own lookups off, in the preferences Chrome reads as it starts", () => {
+    folder = mkdtempSync(path.join(tmpdir(), "tuckaway-profile-test-"));
+    writeProfilePreferences(folder);
+    expect(JSON.parse(readFileSync(path.join(folder, "Default", "Preferences"), "utf8"))).toEqual({ alternate_error_pages: { enabled: false } });
+    expect(PROFILE_PREFERENCES).toEqual({ alternate_error_pages: { enabled: false } });
+  });
+
+  // QA's mutation (round 1): without its own check, launchChrome made the
+  // profile folder before the hosts were refused, and left it behind.
+  it("is never made, nor Chrome started, when a host can't be let through", async () => {
+    folder = mkdtempSync(path.join(tmpdir(), "tuckaway-launch-test-"));
+    const ran = path.join(folder, "ran");
+    const program = path.join(folder, "made-up-chrome");
+    writeFileSync(program, `#!/bin/sh
+echo ran > '${ran}'
+`, { mode: 0o755 });
+    const temp = path.join(folder, "temp");
+    mkdirSync(temp);
+    const saved = { CHROME_PATH: process.env.CHROME_PATH, TMPDIR: process.env.TMPDIR };
+    process.env.CHROME_PATH = program;
+    process.env.TMPDIR = temp;
+    try {
+      await expect(launchChrome({ hosts: ["app.example", "www.google.com"] })).rejects.toThrow("Chrome may be let reach only plain host names that aren't Google's.");
+    } finally {
+      for (const [name, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    }
+    expect(readdirSync(temp)).toEqual([]);
+    expect(existsSync(ran)).toBe(false);
+  });
 });
 
 describe("Chrome's environment", () => {
@@ -132,7 +236,13 @@ describe("Chrome's environment", () => {
   });
 });
 
-describe("the reaper", () => {
+// A run that hangs is ended at RUN_MS, and fails. Upper bounds, not
+// measurements: a run takes well under a second, and on a busy machine, about
+// a load of 57 on 10 cores, the first one went past the old 3 seconds
+// (USE-200).
+const RUN_MS = 15_000;
+
+describe("the reaper", { timeout: RUN_MS + 15_000 }, () => {
   // Stand-ins named pgrep, pkill, rm and sleep, alone on the reaper's PATH,
   // that only write down how they were called: nothing is killed or removed.
   let bin = "";
@@ -144,13 +254,16 @@ describe("the reaper", () => {
       // pgrep finds nothing, as when Chrome has gone.
       writeFileSync(path.join(bin, name), `#!/bin/sh\necho "${name} $*" >> '${calls}'\nexit ${name === "pgrep" ? 1 : 0}\n`, { mode: 0o755 });
     }
-  });
+    // Each is run once here, not first inside a case's time: macOS checks a
+    // newly written program the first time it runs (USE-200).
+    for (const name of ["pgrep", "pkill", "rm", "sleep"]) spawnSync(path.join(bin, name), { timeout: RUN_MS });
+  }, RUN_MS * 4 + 15_000);
   afterAll(() => rmSync(bin, { recursive: true, force: true }));
 
   function run(profile: string, watched: number, temp: string) {
     rmSync(calls, { force: true });
     const { file, args, env } = reaperCommand(profile, watched, temp, { NODE_ENV: "test", PATH: bin });
-    const ran = spawnSync(file, args, { env, timeout: 3_000 });
+    const ran = spawnSync(file, args, { env, timeout: RUN_MS });
     return { status: ran.status, calls: existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n") : [] };
   }
 
@@ -236,5 +349,24 @@ describe("the installed app's window on Android", () => {
 
   it("has a user agent the app reads as Android", () => {
     expect(platformOf(ANDROID_USER_AGENT, 5)).toBe("android");
+  });
+});
+
+// USE-200, Done when 3: only the page check waits for late reports. Every
+// other built test opens its pages as it did before, with the half second's
+// settle, so a slow machine doesn't push them toward their limits.
+describe("what a page open waits for once the page has loaded", () => {
+  it("is the half second's settle by default, and the watch for a late violation only when asked", () => {
+    expect(afterLoad({})).toEqual({ watch: false, ms: 500 });
+    expect(afterLoad({ watchLate: false })).toEqual({ watch: false, ms: 500 });
+    expect(afterLoad({ watchLate: true })).toEqual({ watch: true, ms: 5_000 });
+  });
+
+  it("is asked for the watch by the page check alone", () => {
+    const built = path.join(import.meta.dirname, "built");
+    const asking = readdirSync(built)
+      .filter((file) => file.endsWith(".ts") && file !== "chrome.ts")
+      .filter((file) => readFileSync(path.join(built, file), "utf8").includes("watchLate"));
+    expect(asking).toEqual(["page-policy.test.ts"]);
   });
 });

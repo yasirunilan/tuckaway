@@ -220,7 +220,7 @@ describe("POST /api/play-test-notice/close", () => {
   });
 
   it("answers as signed out, logging nothing, when the database refuses the session at the write", async () => {
-    for (const code of ["session_ended", "second_factor_required"]) {
+    for (const code of ["session_ended", "second_factor_required", "account_stopped"]) {
       const { deps, lines } = world({ answer: { data: null, error: { code, message: "x" } } });
       await expectReply(await handleClosePlayTestNotice(post(), deps), 401, UNAUTHORIZED);
       expect(lines).toEqual([]);

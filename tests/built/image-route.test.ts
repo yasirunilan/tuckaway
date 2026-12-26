@@ -7,10 +7,11 @@ import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 
 import { DEFAULT_REQUEST_LIMITS, imageUnits } from "@/lib/limits/requests";
+import { WEBP_SAMPLE, webpChunk, webpExtendedHeader, webpFile } from "@/lib/worker/enrichers/image-samples";
 
 import { cookieHeader, signIn, type SessionUser } from "../db/app-session";
 import { admin, createUserWithData, deleteUser, parkQueuedJobs, PNG } from "../db/helpers";
-import { fileKeyOf, openStoredImage, SEALED_LABEL, SEALED_OVERHEAD, sealImage } from "../db/sealed-files";
+import { fileKeyOf, openStoredImage, SEALED_LABEL, SEALED_OVERHEAD, sealImage, sealSmallImage } from "../db/sealed-files";
 import { startBuiltApp, type BuiltApp } from "./start-app";
 import { storageBytesSent } from "./storage-sent";
 
@@ -187,6 +188,126 @@ describe("GET /api/items/[id]/image on the built app", () => {
     const reply = await send(`/api/items/${owner.imageItemId}/image`, { cookie: cookieHeader(owner.jar), headers: { "sec-fetch-site": "same-origin", "sec-fetch-dest": "document" } });
     expect(reply.status).toBe(403);
     expect(reply.body.includes(PNG)).toBe(false);
+  });
+});
+
+// USE-115 (decisions 165 and 166, threats 250 and 251): the home list and
+// search ask only for an item's small copy, at `?size=small`. It is served
+// with the picture's own headers, counts its stored length, and is never
+// swapped for the original.
+describe("GET /api/items/[id]/image?size=small on the built app (USE-115)", () => {
+  const SMALL_MAX = 61_440;
+  const sql = postgres(local.dbUrl, { max: 1, onnotice: () => {} });
+  afterAll(() => sql.end());
+
+  /** A WebP of exactly `size` bytes, its picture the sample's, with a chunk of padding no reader shows. */
+  function webpOf(size: number): Buffer {
+    const plain = webpFile(webpExtendedHeader(0, 16, 8), WEBP_SAMPLE.subarray(12));
+    const padded = Buffer.from(webpFile(webpExtendedHeader(0, 16, 8), WEBP_SAMPLE.subarray(12), webpChunk("PADD", new Uint8Array(size - plain.length - 8))));
+    expect(padded.length).toBe(size);
+    return padded;
+  }
+
+  /** An image item of the owner's with its original stored sealed and a small copy of `bytes` stored and attached, as the endpoint leaves one. */
+  async function withSmallCopy(bytes: Uint8Array): Promise<{ id: string; stored: number }> {
+    const id = randomUUID();
+    const original = `${owner.id}/${id}.png`;
+    expect((await admin.storage.from("items").upload(original, await sealImage(owner.id, id, PNG), { contentType: SEALED_LABEL })).error).toBeNull();
+    expect((await admin.from("items").insert({ id, user_id: owner.id, kind: "image", status: "ready", file_path: original, skip_ai: true })).error).toBeNull();
+    const sealed = await sealSmallImage(owner.id, id, bytes);
+    expect((await admin.storage.from("items").upload(`${owner.id}/${id}.small.webp`, sealed, { contentType: SEALED_LABEL })).error).toBeNull();
+    expect((await owner.client.rpc("attach_small_image", { p_item_id: id, p_extension: "webp" })).data).toBe("attached");
+    return { id, stored: sealed.length };
+  }
+
+  const used = async () => (await owner.client.rpc("data_budget_for_me")).data[0].used_bytes as number;
+  const sentBytes = async () => Number((await sql`select coalesce(month_sent_bytes, 0)::text as n from private.request_counts where user_id = ${owner.id} and kind = 'image'`)[0]?.n ?? 0);
+
+  it("sends the small copy with the picture's headers, each once, and the cache marker; a 304 is free", async () => {
+    const { id, stored } = await withSmallCopy(WEBP_SAMPLE);
+    const before = await used();
+    const reply = await send(`/api/items/${id}/image?size=small`, { cookie: cookieHeader(owner.jar), headers: AS_IMAGE });
+    expect(reply.status).toBe(200);
+    expect(reply.body.equals(Buffer.from(WEBP_SAMPLE))).toBe(true);
+    expect(one(reply, "content-type")).toBe("image/webp");
+    expect(one(reply, "content-security-policy")).toBe(IMAGE_POLICY);
+    expect(one(reply, "cache-control")).toBe("private, max-age=86400");
+    expect(one(reply, "x-content-type-options")).toBe("nosniff");
+    expect(one(reply, "cross-origin-resource-policy")).toBe("same-origin");
+    const etag = one(reply, "etag");
+    expect(etag).toMatch(/^"[^"]+"$/);
+    expect((reply.headers.get("set-cookie") ?? []).filter((line) => line.startsWith("__Host-tuckaway-pictures-cached=1"))).toHaveLength(1);
+    // Its stored length in the allowance, not a unit of 262,144 bytes (decision 166).
+    expect(await used()).toBe(before + stored);
+
+    const again = await send(`/api/items/${id}/image?size=small`, { cookie: cookieHeader(owner.jar), headers: { ...AS_IMAGE, "if-none-match": etag } });
+    expect(again.status).toBe(304);
+    expect(again.body.byteLength).toBe(0);
+    expect(one(again, "etag")).toBe(etag);
+    expect(one(again, "content-security-policy")).toBe(IMAGE_POLICY);
+    expect(await used()).toBe(before + stored);
+  });
+
+  it("answers any other query 400, as JSON that is never cached, with no bytes", async () => {
+    const { id } = await withSmallCopy(WEBP_SAMPLE);
+    for (const query of ["?size=Small", "?size=small&x=1", "?size=small&size=small", "?size=large", "?x=1", "?size="]) {
+      const reply = await send(`/api/items/${id}/image${query}`, { cookie: cookieHeader(owner.jar), headers: AS_IMAGE });
+      expect(reply.status, query).toBe(400);
+      expect(one(reply, "content-type")).toMatch(/^application\/json/);
+      expect(one(reply, "cache-control")).toBe("private, no-store");
+      expect(JSON.parse(reply.body.toString()).error).toBe("unknown_parameter");
+    }
+  });
+
+  it("answers 404 for a picture with no small copy, sending none of the original, which its own address still serves", async () => {
+    const before = await sentBytes();
+    const reply = await send(`/api/items/${owner.imageItemId}/image?size=small`, { cookie: cookieHeader(owner.jar), headers: AS_IMAGE });
+    expect(reply.status).toBe(404);
+    expect(one(reply, "content-type")).toMatch(/^application\/json/);
+    expect(one(reply, "cache-control")).toBe("private, no-store");
+    expect(JSON.parse(reply.body.toString()).error).toBe("not_found");
+    expect(reply.body.includes(PNG.subarray(0, 8))).toBe(false);
+    expect(await sentBytes()).toBe(before);
+    expect((await send(`/api/items/${owner.imageItemId}/image`, { cookie: cookieHeader(owner.jar), headers: AS_IMAGE })).status).toBe(200);
+  });
+
+  it("answers another account 404 for the owner's small copy, with no bytes", async () => {
+    const { id } = await withSmallCopy(WEBP_SAMPLE);
+    const reply = await send(`/api/items/${id}/image?size=small`, { cookie: cookieHeader(other.jar), headers: AS_IMAGE });
+    expect(reply.status).toBe(404);
+    expect(reply.body.includes(Buffer.from(WEBP_SAMPLE.subarray(12, 40)))).toBe(false);
+  });
+
+  it("answers 500 for a stored small copy over the limit, sending and counting nothing", async () => {
+    const { id } = await withSmallCopy(WEBP_SAMPLE);
+    // Larger than the endpoint ever stores, put there round the app with the service key.
+    // (A chunk's size is even, so the smallest file over the limit here is 2 bytes over.)
+    const big = webpOf(SMALL_MAX + 2);
+    expect((await admin.storage.from("items").update(`${owner.id}/${id}.small.webp`, await sealSmallImage(owner.id, id, big), { contentType: SEALED_LABEL })).error).toBeNull();
+    const before = await sentBytes();
+    const reply = await send(`/api/items/${id}/image?size=small`, { cookie: cookieHeader(owner.jar), headers: AS_IMAGE });
+    expect(reply.status).toBe(500);
+    expect(one(reply, "content-type")).toMatch(/^application\/json/);
+    expect(reply.body.includes(big.subarray(0, 12))).toBe(false);
+    expect(await sentBytes()).toBe(before);
+  });
+
+  // "30 images under 2 MB" (USE-115): it holds by construction, as the
+  // endpoint stores no copy over 61,440 bytes and the route sends none.
+  it("sends 30 small copies at the limit in at most 1,843,200 bytes of pictures, under 2,000,000 with every header", async () => {
+    const copies = await Promise.all(Array.from({ length: 30 }, () => withSmallCopy(webpOf(SMALL_MAX))));
+    let pictures = 0;
+    let whole = 0;
+    for (const { id } of copies) {
+      const reply = await send(`/api/items/${id}/image?size=small`, { cookie: cookieHeader(owner.jar), headers: AS_IMAGE });
+      expect(reply.status).toBe(200);
+      pictures += reply.body.byteLength;
+      // HTTP/1.1 as sent here, uncompressed: the status line and each header line.
+      whole += reply.body.byteLength + 17 + [...reply.headers].reduce((sum, [name, values]) => sum + values.reduce((line, value) => line + name.length + value.length + 4, 0), 0) + 2;
+    }
+    expect(pictures).toBe(30 * SMALL_MAX);
+    expect(pictures).toBeLessThanOrEqual(1_843_200);
+    expect(whole).toBeLessThan(2_000_000);
   });
 });
 

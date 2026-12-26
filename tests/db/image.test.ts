@@ -11,7 +11,7 @@ import { fakeFingerprint, fakeImageText } from "@/lib/ai/fake";
 import { createFakeWeb } from "@/lib/fetcher/testing";
 import { enrichers as realEnrichers, supportedItemKinds } from "@/lib/worker/enrich";
 import { enrichImage, FALLBACK_IMAGE_TITLE } from "@/lib/worker/enrichers/image";
-import { checkImage } from "@/lib/worker/enrichers/image-bytes";
+import { checkImage } from "@/lib/images/image-bytes";
 import { exifSegment, jpegSegment, jpegWith, jpegWithHeader, makeExtendedWebp, makeJpeg, makePng, NOT_IMAGES, PNG_SAMPLE, pngHeaderChunk, webpChunk } from "@/lib/worker/enrichers/image-samples";
 import { createLinkEnricher } from "@/lib/worker/enrichers/link";
 import { enrichNote } from "@/lib/worker/enrichers/note";

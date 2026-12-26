@@ -1,4 +1,4 @@
-import type { ComponentProps } from "react";
+import type { ComponentProps, ReactNode } from "react";
 
 import { ClockIcon, ErrorIcon, InfoIcon } from "./icons";
 
@@ -30,10 +30,43 @@ type TextFieldProps = Omit<ComponentProps<"input">, "id"> & {
   inputClassName?: string;
 };
 
+// After each "@", and before each "." with a letter or digit on both sides.
+const ADDRESS_BREAK = /(?<=@)|(?<=[\p{L}\p{N}])(?=\.[\p{L}\p{N}])/u;
+
+/**
+ * A message with each email or web address in it kept whole (docs/DESIGN.md,
+ * "Text field", USE-164). An address is a run of characters without a space
+ * that has a break point inside it: after its "@", or before a "." with a
+ * letter or digit on both sides. It goes in an `inline-block` span with the
+ * punctuation that ends it, so when it doesn't fit at the end of a line it
+ * starts the next one, and its closing "." never starts a line. Only an
+ * address wider than a whole line breaks, at its break points (`<wbr>`), as
+ * "name@example.com" does at 320px with 200% text. The span is at most the
+ * line's width: an inline-block is otherwise as wide as its longest piece,
+ * and would widen the page instead of letting `wrap-break-word` break a
+ * piece longer than the line anywhere. A run such as "1.5" is kept whole the
+ * same way. Built from the string, never from HTML. Spans and `<wbr>` add no
+ * character, so the text content, and the text copied, is the message
+ * itself. Chrome's accessible text has a space at each break point
+ * ("name@ example .com."), which the design accepts.
+ */
+export function withAddressBreaks(message: string): ReactNode[] {
+  return message.split(/(\s+)/).map((run, index) => {
+    const parts = run.split(ADDRESS_BREAK);
+    if (parts.length === 1) return run;
+    return (
+      <span key={index} className="inline-block max-w-full">
+        {parts.flatMap((part, at) => (at === 0 ? [part] : [<wbr key={at} />, part]))}
+      </span>
+    );
+  });
+}
+
 /** The text field of docs/DESIGN.md: label above, helper, error or notice below. */
 export function TextField({ id, label, helper, error, notice, refusal, info, inputClassName, ...props }: TextFieldProps) {
   const noteId = `${id}-note`;
-  const message = error || refusal || notice || info;
+  const refused = error || refusal;
+  const message = refused || notice || info;
   // The side padding is in px, not rem, so it does not double with the text
   // size: at 200% text on a 320px screen a 6-digit code still fits (USE-75).
   // One pixel less padding with the 2px border, so the text does not move. A
@@ -59,20 +92,20 @@ export function TextField({ id, label, helper, error, notice, refusal, info, inp
       {/* Always present, so a screen reader announces an error or a notice when it appears.
           A long word, such as a domain name at 200% text, wraps instead of widening the page. */}
       <div id={noteId} role={message ? "alert" : undefined} className="mt-2 empty:hidden">
-        {error || refusal ? (
-          <p className="flex items-start gap-2 text-label text-danger">
+        {refused ? (
+          <p data-fade-in className="flex items-start gap-2 text-label text-danger">
             <ErrorIcon className="mt-0.5" />
-            <span className="min-w-0 wrap-break-word">{error || refusal}</span>
+            <span className="min-w-0 wrap-break-word">{withAddressBreaks(refused)}</span>
           </p>
         ) : notice ? (
-          <p className="flex items-start gap-2 text-label text-pending">
+          <p data-fade-in className="flex items-start gap-2 text-label text-pending">
             <ClockIcon className="mt-0.5" />
-            <span className="min-w-0 wrap-break-word">{notice}</span>
+            <span className="min-w-0 wrap-break-word">{withAddressBreaks(notice)}</span>
           </p>
         ) : info ? (
-          <p className="flex items-start gap-2 text-label text-foreground">
+          <p data-fade-in className="flex items-start gap-2 text-label text-foreground">
             <InfoIcon className="mt-0.5" />
-            <span className="min-w-0 wrap-break-word">{info}</span>
+            <span className="min-w-0 wrap-break-word">{withAddressBreaks(info)}</span>
           </p>
         ) : helper ? (
           <p className="text-meta text-muted">{helper}</p>

@@ -164,12 +164,12 @@ export function PlayTestInvitation({ owner, links, current, afterNotice }: Props
       );
     }
     return phase.line === "closed" ? (
-      <p key="closed" ref={line} tabIndex={-1} className={`flex items-start gap-2 text-label font-medium text-foreground outline-none ${place}`}>
+      <p key="closed" ref={line} tabIndex={-1} data-fade-in className={`flex items-start gap-2 text-label font-medium text-foreground outline-none ${place}`}>
         <CheckCircleIcon className="mt-0.5" />
         <span>{WORDS.closed}</span>
       </p>
     ) : (
-      <p key="failed" ref={line} tabIndex={-1} className={`flex items-start gap-2 text-label text-danger outline-none ${place}`}>
+      <p key="failed" ref={line} tabIndex={-1} data-fade-in className={`flex items-start gap-2 text-label text-danger outline-none ${place}`}>
         <ErrorIcon className="mt-0.5" />
         <span>{WORDS.failed}</span>
       </p>
@@ -195,7 +195,7 @@ export function PlayTestInvitation({ owner, links, current, afterNotice }: Props
           </a>
         </div>
         {/* In the page from the start, so the line is read when it fills. Empty, it takes no space. */}
-        <div role="status">{phase.groupOpened ? <p className="mt-2 text-meta text-muted">{WORDS.between}</p> : null}</div>
+        <div role="status">{phase.groupOpened ? <p data-fade-in className="mt-2 text-meta text-muted">{WORDS.between}</p> : null}</div>
         <p className="mt-4 text-meta text-muted">{WORDS.step2}</p>
         <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
           {/* Never `preventDefault`: the browser opens the link as it would any other. */}
@@ -215,7 +215,7 @@ export function PlayTestInvitation({ owner, links, current, afterNotice }: Props
             // One text column beside the icon, as home's notices: the hint
             // lines up with the line's words at any text size, while the
             // icon stays 16px.
-            <div className="mt-3 flex items-start gap-2">
+            <div data-fade-in className="mt-3 flex items-start gap-2">
               <CheckCircleIcon className="mt-0.5" />
               <div className="min-w-0">
                 <p className="text-label font-medium text-foreground">{WORDS.followed}</p>
@@ -237,7 +237,7 @@ export function PlayTestInvitation({ owner, links, current, afterNotice }: Props
 function SignedOut({ line }: { line?: RefObject<HTMLParagraphElement | null> }) {
   return (
     <>
-      <p ref={line} tabIndex={line ? -1 : undefined} className="flex items-start gap-2 text-label text-danger outline-none">
+      <p ref={line} tabIndex={line ? -1 : undefined} data-fade-in className="flex items-start gap-2 text-label text-danger outline-none">
         <ErrorIcon className="mt-0.5" />
         <span>{WORDS.signedOut}</span>
       </p>

@@ -3,14 +3,17 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 import { AppCodeForm } from "./app-code-form";
+import { LostAuthenticatorApp } from "./lost-app";
 
 // The app-code step of sign-in (USE-49), as the browser is first sent it.
 
 // Server functions: never called while drawing.
 vi.mock("@/lib/auth/actions", () => ({ verifyAppCode: vi.fn(), signInAgain: vi.fn() }));
 
-const render = (props: { next?: string; email?: string | null; timedOut?: boolean } = {}) =>
-  renderToStaticMarkup(createElement(AppCodeForm, { next: props.next ?? "", email: props.email === undefined ? "owner@example.com" : props.email, timedOut: props.timedOut ?? false })).replace(
+const render = (props: { next?: string; email?: string | null; timedOut?: boolean; contactEmail?: string | null } = {}) =>
+  renderToStaticMarkup(
+    createElement(AppCodeForm, { next: props.next ?? "", email: props.email === undefined ? "owner@example.com" : props.email, timedOut: props.timedOut ?? false, contactEmail: props.contactEmail ?? null }),
+  ).replace(
     /<script>addEventListener\("submit",[^<]*<\/script>/g,
     "",
   );
@@ -51,13 +54,18 @@ describe("the app-code step", () => {
     expect(text(render({ next: "/settings" }))).not.toContain("Sign in to see what was shared.");
   });
 
-  it("has 'Lost your authenticator app?', closed, in the design's words, with no link", () => {
-    const html = render();
-    expect(html).toMatch(/<details class="group mt-3"><summary[^>]*>Lost your authenticator app\?<svg/);
-    expect(html).not.toMatch(/<details[^>]*\sopen/);
-    expect(text(html)).toContain("If you also added Tuckaway to another device or a password manager, use the code from there.");
-    expect(text(html)).toContain('The README explains how, under "If you lose your authenticator app".');
-    expect(html).not.toMatch(/<a\s/);
+  it("has 'Lost your authenticator app?', closed, with this Tuckaway's contact address or, with none, no link (USE-221)", () => {
+    // The panel's words are checked in lost-app.test.ts; here, that it is that panel, drawn with the address the page was given.
+    for (const contactEmail of ["help@example.com", null]) {
+      const html = render({ contactEmail });
+      const panel = html.match(/<details class="group mt-3">[\s\S]*?<\/details>/)?.[0];
+      expect(panel).toBe(renderToStaticMarkup(createElement(LostAuthenticatorApp, { contactEmail, className: "mt-3" })));
+      expect(html).not.toMatch(/<details[^>]*\sopen/);
+      expect(text(html)).not.toContain("README");
+    }
+    expect(render({ contactEmail: null })).not.toMatch(/<a\s/);
+    // Nothing about the account in the panel: the contact address is this Tuckaway's, never the account's.
+    expect(text(render({ contactEmail: null, email: null }))).not.toContain("@");
   });
 
   it("loads as 'Sign-in timed out' when the email code was used more than 15 minutes ago, with Start again as a form post", () => {

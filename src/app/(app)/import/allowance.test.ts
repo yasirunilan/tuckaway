@@ -5,6 +5,8 @@ import { describe, expect, it, vi } from "vitest";
 import type { BudgetStatus } from "@/lib/budget/status";
 import type { DataBudget } from "@/lib/limits/data-budget";
 
+import { defaultLocale } from "../../../../tests/default-locale";
+
 import { pauseSaid, Reading } from "./batch-view";
 import { ImportScreen } from "./import-screen";
 import { allowanceHold, StartNoteLine } from "./parts";
@@ -26,6 +28,9 @@ const user: BudgetStatus = { spentUsd: 0.3, ceilingUsd: 0.3, paused: "user", res
 const DEFINITION = "Each account has an image allowance of 300\u00a0MB a month for loading and reading images, and yours is reached.";
 
 describe("which pause the import shows", () => {
+  // The pause is said in the browser, in its own clock style: a browser in en-GB.
+  defaultLocale("en-GB");
+
   it("is the allowance after off and credit, and before every other pause", () => {
     expect(allowanceHold(reached, null, NOW)).toBe(reached);
     for (const paused of ["app", "user", "app_imports", "imports"] as const) expect(allowanceHold(reached, paused, NOW)).toBe(reached);
@@ -67,10 +72,13 @@ describe("the import start page's note about earlier imports", () => {
 });
 
 describe("the note before starting", () => {
+  // The note follows the images chosen in the browser, in its own clock style: a browser in en-GB.
+  defaultLocale("en-GB");
+
   it("is the allowance's, in the page's Note style: the pause-circle in pending, the words muted", () => {
     const html = renderToStaticMarkup(createElement(StartNoteLine, { note: { icon: "allowance", resetsAt: RESETS, now: NOW }, id: "import-start-note" }));
     expect(html).toMatch(new RegExp(`Your image allowance for this month is reached, so these are imported now and read after ${TIME}\\.`));
-    expect(html).toContain('<p id="import-start-note" class="flex items-start gap-2 text-meta text-muted ">');
+    expect(html).toContain('<p id="import-start-note" data-fade-in="true" class="flex items-start gap-2 text-meta text-muted ">');
     expect(html).toMatch(/<svg[^>]*class="[^"]*text-pending"/);
   });
 });

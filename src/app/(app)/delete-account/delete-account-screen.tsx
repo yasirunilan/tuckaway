@@ -45,10 +45,10 @@ import { clearAllImportRecords } from "@/lib/import/manifest";
 import { markSignedOut } from "@/lib/import/writer";
 
 import { BusyLine } from "../busy-line";
-import { StaleNotice } from "../item-list";
 import { ReviewAccountLine } from "../review-account-line";
 import { useSave } from "../save-provider";
 import { ErrorLine, InfoLine } from "../settings/messages";
+import { StaleNotice } from "../stale-notice";
 
 // "Delete your account" (USE-105, docs/DESIGN.md "Delete your account"):
 // the export first, what goes and when, then a new code from the email. Two
@@ -312,7 +312,7 @@ function DeleteAccount({
           <div role="alert" className={AREA}>
             {sendProblem ? <Problem text={sendProblem.text} signInAgain={sendProblem.problem === "signed_out"} busy={sendProblem.problem === "session_busy"} /> : null}
             {signInWait ? (
-              <p className="flex items-start gap-2 text-label text-foreground">
+              <p data-fade-in className="flex items-start gap-2 text-label text-foreground">
                 <InfoIcon className="mt-0.5" />
                 <span>{SIGNED_IN_JUST_NOW_TEXT}</span>
               </p>

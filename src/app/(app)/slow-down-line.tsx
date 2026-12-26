@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 
 import { ErrorIcon, PauseCircleIcon } from "@/components/icons";
 import type { SlowDown } from "@/lib/limits/slow-down";
@@ -25,20 +25,23 @@ type Props = {
 export function SlowDownLine({ slowDown, children, takeFocus = false }: Props) {
   const line = useRef<HTMLParagraphElement>(null);
   const focus = takeFocus && slowDown.forTheDay;
-  useEffect(() => {
+  // A layout effect, so focus moves in the same task as the change that took
+  // the button away, before anything is painted: it never falls to the page
+  // in between (USE-240).
+  useLayoutEffect(() => {
     if (focus) line.current?.focus();
   }, [focus]);
 
   if (!slowDown.forTheDay) {
     return (
-      <p className="flex items-start gap-2 text-label text-danger">
+      <p data-fade-in className="flex items-start gap-2 text-label text-danger">
         <ErrorIcon className="mt-0.5" />
         <span>{children}</span>
       </p>
     );
   }
   return (
-    <p ref={line} tabIndex={focus ? -1 : undefined} className="flex items-start gap-2 text-label text-foreground outline-none">
+    <p ref={line} tabIndex={focus ? -1 : undefined} data-fade-in className="flex items-start gap-2 text-label text-foreground outline-none">
       <PauseCircleIcon className="mt-0.5 text-pending" />
       <span>{children}</span>
     </p>

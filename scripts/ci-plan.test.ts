@@ -641,13 +641,24 @@ describe("the workflow", () => {
       .map((text): [string, string] => [text.slice(2, text.indexOf(":")), text]),
   );
   const setting = (job: string, key: string) => jobs.get(job)?.match(new RegExp(`^ {4}${key}: (.*)$`, "m"))?.[1];
+  // A job's steps, each from its `- ` line to the next one. A job whose steps
+  // are an alias has the steps of the job that holds the anchor.
+  function steps(job: string): string[] {
+    const own = setting(job, "steps");
+    const holder = own?.startsWith("*") ? [...jobs.keys()].find((other) => setting(other, "steps") === `&${own.slice(1)}`) : job;
+    const text = jobs.get(holder ?? "") ?? "";
+    return text.slice(text.indexOf("\n    steps:")).split(/\n(?= {6}- )/).slice(1);
+  }
+  // A step's `if:`, or undefined when it has none.
+  const stepCondition = (step: string) => step.match(/^ {8}if: (.*)$/m)?.[1];
 
   it("names every job that can be skipped in plain text", () => {
     // GitHub does not work out the name of a job it skips: it showed the raw
     // expression (run 47718992952).
-    expect([...jobs.keys()]).toEqual(["secrets", "checks", "checks-without-database"]);
-    expect(setting("checks", "name")).toBe("Code checks and database tests");
+    expect([...jobs.keys()]).toEqual(["secrets", "checks", "checks-without-database", "database-tests"]);
+    expect(setting("checks", "name")).toBe("Code checks and built-app tests");
     expect(setting("checks-without-database", "name")).toBe("Code checks (no database tests)");
+    expect(setting("database-tests", "name")).toBe("Database tests");
     for (const job of jobs.keys()) {
       if (setting(job, "if")) expect(setting(job, "name"), job).not.toContain("${{");
     }
@@ -658,10 +669,13 @@ describe("the workflow", () => {
   function runs(job: string, outputs: { code: string; database: string }) {
     const condition = setting(job, "if")?.match(/^\$\{\{ (.*) \}\}$/)?.[1];
     if (!condition) throw new Error(`${job} has no condition`);
+    return holds(condition, outputs, job);
+  }
+  function holds(condition: string, outputs: { code: string; database: string }, where: string) {
     return condition.split(" && ").every((term) => {
       if (term === "!cancelled()") return true;
       const [, output, operator, value] = term.match(/^needs\.secrets\.outputs\.(code|database) (==|!=) '(\w+)'$/) ?? [];
-      if (!output) throw new Error(`${job} has a condition this test does not know: ${term}`);
+      if (!output) throw new Error(`${where} has a condition this test does not know: ${term}`);
       return (outputs[output as "code" | "database"] === value) === (operator === "==");
     });
   }
@@ -678,19 +692,145 @@ describe("the workflow", () => {
     expect(["checks", "checks-without-database"].filter((job) => runs(job, { code, database }))).toEqual(expected);
   });
 
+  // USE-294: the database tests have a job of their own, which runs exactly
+  // when the code job with the built-app tests does.
+  it.each([
+    ["every check", "true", "true", true],
+    ["no database tests", "true", "false", false],
+    ["the secret scan only", "false", "false", false],
+    ["no answer, as when the plan step failed", "", "", true],
+    ["no answer about the database tests", "true", "", true],
+    ["no answer about the code checks", "", "false", false],
+  ])("runs the database tests' job when a plan of %s asks for them", (_, code, database, expected) => {
+    expect(runs("database-tests", { code, database })).toBe(expected);
+    expect(runs("checks", { code, database })).toBe(expected);
+    // For any plan, the same condition word for word.
+    expect(setting("database-tests", "if")).toBe(setting("checks", "if"));
+  });
+
+  // USE-294: splitting the work between jobs checks nothing less. For each
+  // plan, the checks that run, in whichever job and after each step's own
+  // `if:`, are those it ran when one job held them all, each once. The
+  // database and built-app tests each run after their job's local stack has
+  // started and been waited for.
+  const CHECKS = ["pnpm lint", "pnpm typecheck", "pnpm test", "pnpm build", "pnpm test:db", "pnpm test:built"];
+  it.each([
+    ["every check", "true", "true", CHECKS],
+    ["no database tests", "true", "false", ["pnpm lint", "pnpm typecheck", "pnpm test", "pnpm build"]],
+    ["the secret scan only", "false", "false", []],
+    ["no answer, as when the plan step failed", "", "", CHECKS],
+    ["no answer about the database tests", "true", "", CHECKS],
+    ["no answer about the code checks", "", "false", ["pnpm lint", "pnpm typecheck", "pnpm test", "pnpm build"]],
+  ])("runs each check a plan of %s asks for once, in one job or another", (_, code, database, expected) => {
+    const ran: string[] = [];
+    for (const job of [...jobs.keys()].filter((job) => job !== "secrets" && runs(job, { code, database }))) {
+      const list = steps(job);
+      const wait = list.findIndex((step) => /^ {6}- name: Wait for local Supabase\n {8}wait-all:$/m.test(step));
+      for (const [at, step] of list.entries()) {
+        const command = step.match(/^ {6}- run: (pnpm [\w:]+)$/m)?.[1];
+        if (!command || !CHECKS.includes(command)) continue;
+        const condition = stepCondition(step);
+        if (condition && !holds(condition, { code, database }, `${job}'s ${command}`)) continue;
+        ran.push(command);
+        if (command === "pnpm test:db" || command === "pnpm test:built") {
+          expect(wait, `${job} runs ${command} without waiting for its stack`).toBeGreaterThan(-1);
+          expect(at, `${job} runs ${command} before its stack is up`).toBeGreaterThan(wait);
+        }
+      }
+    }
+    expect(ran.toSorted()).toEqual(expected.toSorted());
+  });
+
+  // USE-294: every job keeps a limit, so a hung step stops the run, and none
+  // holds a pull request for more than 45 minutes.
+  it("gives every job a time limit of at most 45 minutes", () => {
+    for (const job of jobs.keys()) {
+      const limit = setting(job, "timeout-minutes");
+      expect(limit, job).toMatch(/^[1-9]\d*$/);
+      expect(Number(limit), job).toBeLessThanOrEqual(45);
+    }
+  });
+
+  // QA (USE-294): a failure in any check fails the run, so nothing in the
+  // workflow, job or step, lets one pass with a failure. And every job runs
+  // on GitHub's standard runner, free for a public repository, not a larger
+  // one that is billed.
+  it("lets no failure pass and runs every job on the standard runner", () => {
+    expect(workflow).not.toMatch(/^\s*continue-on-error:/m);
+    for (const job of jobs.keys()) expect(setting(job, "runs-on"), job).toBe("ubuntu-latest");
+  });
+
+  // USE-294: the database tests' job starts its stack with copies of the
+  // steps of the job `checks` (the workflow says why they are not aliases).
+  // Each copy is its step without the comments, so the two cannot drift.
+  it("starts the database tests' stack with the same steps as the code checks' job", () => {
+    const bare = (step: string) =>
+      step
+        .split("\n")
+        .filter((line) => !/^\s*#/.test(line))
+        .join("\n")
+        .trimEnd();
+    const code = steps("checks").map(bare);
+    const database = steps("database-tests").map(bare);
+    const last = database.at(-1);
+    expect(last).toBe("      - run: pnpm test:db\n        if: needs.secrets.outputs.database != 'false'");
+    const copies = database.slice(0, -1);
+    expect(copies.map((step) => step.split("\n")[0])).toEqual([
+      "      - name: Reserve the local stack's ports",
+      "      - uses: actions/checkout@v7",
+      "      - uses: pnpm/action-setup@v6",
+      "      - uses: actions/setup-node@v7",
+      "      - uses: supabase/setup-cli@v3",
+      "      - name: Check that the Supabase CLI is the locked one",
+      "      - name: Start local Supabase and apply migrations (in the background)",
+      "      - run: pnpm install --frozen-lockfile",
+      "      - name: Wait for local Supabase",
+      "      - name: Check that the local stack answers only on this computer",
+    ]);
+    // Each is its step in `checks`, word for word, and in the same order.
+    const at = copies.map((copy) => code.indexOf(copy));
+    for (const [i, copy] of copies.entries()) expect(at[i], copy.split("\n")[0]).toBeGreaterThan(-1);
+    expect(at).toEqual(at.toSorted((a, b) => a - b));
+    // test:db runs only here, and test:built only in the code checks' job.
+    expect(code.filter((step) => step.includes("pnpm test:db"))).toEqual([]);
+    expect(database.filter((step) => step.includes("pnpm test:built"))).toEqual([]);
+  });
+
   // QA (USE-64): what keeps a failed plan from skipping checks. Without
   // !cancelled() a failed secret scan job skips the code jobs; without needs,
   // the plan's outputs are empty and the job without database tests never runs.
   it("QA: runs the code jobs after the secret scan job even when it failed, and the scan even when the plan failed", () => {
-    for (const job of ["checks", "checks-without-database"]) {
+    for (const job of ["checks", "checks-without-database", "database-tests"]) {
       expect(setting(job, "needs"), job).toBe("secrets");
       expect(setting(job, "if"), job).toMatch(/^\$\{\{ !cancelled\(\) && /);
     }
     expect(jobs.get("secrets")).toMatch(/\n {6}- name: Scan the full history with gitleaks\n {8}if: \$\{\{ !cancelled\(\) \}\}\n/);
-    // Every step that depends on the database tests skips only on an exact 'false'.
-    const conditions = [...(jobs.get("checks") ?? "").matchAll(/^ {8}if: (.*)$/gm)].map(([, condition]) => condition);
-    expect(conditions).toHaveLength(8);
-    for (const condition of conditions) expect(condition).toBe("needs.secrets.outputs.database != 'false'");
+    // Every step that depends on the database tests skips only on an exact
+    // 'false'. Since USE-294, test:db's step is in the database tests' job,
+    // with the steps that start its own stack.
+    for (const [job, count] of [["checks", 8], ["database-tests", 6]] as const) {
+      const conditions = [...(jobs.get(job) ?? "").matchAll(/^ {8}if: (.*)$/gm)].map(([, condition]) => condition);
+      expect(conditions, job).toHaveLength(count);
+      for (const condition of conditions) expect(condition, job).toBe("needs.secrets.outputs.database != 'false'");
+    }
+  });
+
+  // USE-202: with `latest`, a new gitleaks release could fail main with no
+  // change in the repository, so the scan runs one release, pinned by its
+  // digest, with the flags that make a finding fail the job.
+  it("scans with one exact gitleaks release, pinned by its digest", () => {
+    expect(jobs.get("secrets")).toMatch(
+      /\n {10}docker run --rm -v "\$PWD:\/repo" ghcr\.io\/gitleaks\/gitleaks:v\d+\.\d+\.\d+@sha256:[0-9a-f]{64} \\\n {12}git \/repo --redact --no-banner --exit-code 1\n/,
+    );
+  });
+
+  // A line without its commit ignores the finding in every commit, a new real
+  // secret at the same place included. So each line names one finding in full.
+  it("ignores only whole fingerprints, one finding each", () => {
+    const lines = read(".gitleaksignore").split("\n").filter((line) => line !== "" && !line.startsWith("#"));
+    expect(lines.length).toBeGreaterThan(0);
+    for (const line of lines) expect(line).toMatch(/^[0-9a-f]{40}:[^:\s]+:[a-z0-9-]+:\d+$/);
+    expect(new Set(lines).size).toBe(lines.length);
   });
 
   it("stops a slow plan before it can hold up the secret scan", () => {
@@ -715,6 +855,10 @@ describe("the workflow", () => {
     };
     expect(condition("Reserve the local stack's ports")).toBe("needs.secrets.outputs.database != 'false'");
     expect(condition("Start local Supabase and apply migrations (in the background)")).toBe("needs.secrets.outputs.database != 'false'");
+    // USE-294: the database tests' job starts a stack of its own, so it
+    // reserves the ports first too.
+    expect(steps("database-tests")[0]?.split("\n")[0]).toBe("      - name: Reserve the local stack's ports");
+    expect(stepCondition(steps("database-tests")[0] ?? "")).toBe("needs.secrets.outputs.database != 'false'");
     expect(workflow).toContain('sudo sysctl -w "net.ipv4.ip_local_reserved_ports=$first-$last"');
     const [first, last] = (workflow.match(/^ +first=(\d+) last=(\d+)$/m) ?? []).slice(1).map(Number);
     expect(first).toBeLessThanOrEqual(last);

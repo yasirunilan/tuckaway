@@ -4,9 +4,10 @@ import { z } from "zod";
 import { KeyStoreError } from "@/lib/keys/session";
 
 import { encodeCursor, isUuid, toCursorTime, type Cursor } from "./cursor";
-import { imageUrlOf } from "./image-url";
+import { smallImageUrlOf } from "./image-url";
 import { isUnreadable, openFields, readKeyOnce, type ReadKey } from "./sealed-read";
-import { toListItem, unreadableListItem, type ItemsPage, type ListItem } from "./summary";
+import type { SeenRow } from "./opened";
+import { displayTitle, pageTitle, toListItem, unreadableListItem, type ItemsPage, type ListItem, type TitleSource } from "./summary";
 
 export const PAGE_SIZE = 30;
 // The home list is one indexed read. A database that has not answered by now
@@ -47,6 +48,9 @@ const content = z.object({
   owner_title_sealed: z.string().nullish(),
 });
 
+/** What a row of the list is read from: its own columns and its titles, all content sealed. */
+const LIST_COLUMNS = "id, kind, status, source_url_sealed, user_note_sealed, skip_ai, created_at, file_path, small_file_path, item_content(title_sealed, owner_title_sealed)";
+
 const rowSchema = z.object({
   id: z.string().refine(isUuid),
   kind: z.enum(["link", "image", "note"]),
@@ -56,6 +60,8 @@ const rowSchema = z.object({
   skip_ai: z.boolean(),
   created_at: z.string().refine((value) => toCursorTime(value) !== null),
   file_path: z.string().nullable(),
+  // The picture's small copy (USE-115): the only picture a row asks for.
+  small_file_path: z.string().nullable(),
   item_content: z.union([content, z.array(content)]).nullable(),
 });
 
@@ -68,9 +74,10 @@ const writeToLog = (line: string) => console.log(line);
  * One row as the list shows it. The fields a row uses, each opened
  * (src/lib/items/sealed-read.ts): the owner's title and the AI's, a link's
  * address and a note's text. A row whose fields can't be read becomes the
- * fixed state. A field the row does not show is not opened.
+ * fixed state. A field the row does not show is not opened. Where its title
+ * came from goes with it, for home's ask about its waiting rows (USE-336).
  */
-async function listRow(row: Row, userId: string, key: ReadKey, writeLine: (line: string) => void): Promise<ListItem> {
+async function listRow(row: Row, userId: string, key: ReadKey, writeLine: (line: string) => void): Promise<{ item: ListItem; titleFrom: TitleSource }> {
   const joined = (Array.isArray(row.item_content) ? row.item_content[0] : row.item_content) ?? null;
   const opened = await openFields(
     row.id,
@@ -84,19 +91,20 @@ async function listRow(row: Row, userId: string, key: ReadKey, writeLine: (line:
     writeLine,
   );
   const source = { id: row.id, kind: row.kind, status: row.status, skipAi: row.skip_ai, createdAt: row.created_at };
-  if (isUnreadable(opened)) return unreadableListItem(source);
-  // A picture's address is the app's own image route; storage is not asked
-  // here. The file path itself never leaves the server.
-  return toListItem(
-    {
-      ...source,
-      sourceUrl: opened.sourceUrl,
-      note: opened.note,
-      // The owner's title when they gave one (USE-50).
-      title: opened.ownerTitle ?? opened.title,
-    },
-    imageUrlOf(userId, row),
-  );
+  if (isUnreadable(opened)) return { item: unreadableListItem(source), titleFrom: "kind" };
+  const withContent = {
+    ...source,
+    sourceUrl: opened.sourceUrl,
+    note: opened.note,
+    // The owner's title when they gave one (USE-50).
+    title: opened.ownerTitle ?? opened.title,
+    // The item page's, for its heading (USE-313).
+    pageTitle: pageTitle(opened.ownerTitle, opened.title, row.skip_ai),
+  };
+  // A picture's address is its small copy's on the app's own image route
+  // (USE-115), or none, never the original's; storage is not asked here.
+  // Neither file path ever leaves the server.
+  return { item: toListItem(withContent, smallImageUrlOf(userId, row)), titleFrom: displayTitle(withContent).from };
 }
 
 /**
@@ -114,7 +122,7 @@ export async function listItems(
 ): Promise<ItemsPage> {
   let query = supabase
     .from("items")
-    .select("id, kind, status, source_url_sealed, user_note_sealed, skip_ai, created_at, file_path, item_content(title_sealed, owner_title_sealed)")
+    .select(LIST_COLUMNS)
     .eq("user_id", userId)
     // Imported images waiting to be read are folded into home's one import
     // row (USE-24), so hundreds of them do not push everything else down.
@@ -146,10 +154,72 @@ export async function listItems(
   const key = readKeyOnce(supabase, userId);
   const items: ListItem[] = [];
   try {
-    for (const row of rows) items.push(await listRow(row, userId, key, writeLine));
+    for (const row of rows) items.push((await listRow(row, userId, key, writeLine)).item);
   } catch (error) {
     if (error instanceof KeyStoreError) throw new ItemsBackendError();
     throw error;
   }
   return { items, nextCursor };
+}
+
+/** The most rows one ask about waiting rows may name (USE-336). */
+export const MOST_STATUS_IDS = 25;
+
+/**
+ * A row's state and when it was saved, what home's ask about its waiting rows
+ * answers with (USE-336). `savedAt` is the database's time in the cursor's
+ * form (./cursor.ts), so the browser can work out a row's age from server
+ * times alone. A finished row also carries `row`: what its row on home
+ * shows, exactly as the list draws it.
+ */
+export type ItemStatusRow = { id: string; status: "pending" | "ready" | "failed"; savedAt: string; row?: SeenRow };
+
+/**
+ * The state of each of `ids` that is one of the user's items, for home's ask
+ * about its waiting rows (USE-336). The list's own select, row check and
+ * mapping, so the two can't drift: a finished row is opened as the list
+ * opens it and comes back as the list would draw it, and a waiting row's
+ * sealed columns are never opened. `supabase` must be the caller's own
+ * client, so row-level security decides which rows exist; the `user_id`
+ * filter repeats that rule. An id that is another account's, deleted or made
+ * up is simply not in the answer.
+ */
+export async function readRows(supabase: SupabaseClient, userId: string, ids: readonly string[], writeLine: (line: string) => void = writeToLog): Promise<ItemStatusRow[]> {
+  if (ids.length === 0 || ids.length > MOST_STATUS_IDS || !ids.every(isUuid)) throw new ItemsBackendError();
+  const { data, error } = await supabase
+    .from("items")
+    .select(LIST_COLUMNS)
+    .eq("user_id", userId)
+    .in("id", [...ids])
+    .abortSignal(AbortSignal.timeout(BACKEND_TIMEOUT_MS));
+  // The error is dropped, not passed on: it can quote a row.
+  if (error) throw new ItemsBackendError();
+  const parsed = z.array(rowSchema).safeParse(data);
+  if (!parsed.success) throw new ItemsBackendError();
+  // Only rows that were asked for, each once: anything else is an answer this read cannot have.
+  const asked = new Set(ids);
+  const seen = new Set<string>();
+  for (const row of parsed.data) {
+    if (!asked.has(row.id) || seen.has(row.id)) throw new ItemsBackendError();
+    seen.add(row.id);
+  }
+
+  // As for a page: the key is read only if a finished row holds a sealed value, once for the read.
+  const key = readKeyOnce(supabase, userId);
+  const rows: ItemStatusRow[] = [];
+  try {
+    for (const row of parsed.data) {
+      const answer = { id: row.id, status: row.status, savedAt: toCursorTime(row.created_at) as string };
+      if (row.status === "pending") {
+        rows.push(answer);
+        continue;
+      }
+      const { item, titleFrom } = await listRow(row, userId, key, writeLine);
+      rows.push({ ...answer, row: { status: item.status, title: item.title, titleFrom, site: item.site, notAnalyzed: item.notAnalyzed, unreadable: item.unreadable, heading: item.heading } });
+    }
+  } catch (error) {
+    if (error instanceof KeyStoreError) throw new ItemsBackendError();
+    throw error;
+  }
+  return rows;
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { Button } from "@/components/button";
 import { ClockIcon, ErrorIcon, EyeOffIcon, InfoIcon, PauseCircleIcon } from "@/components/icons";
@@ -10,6 +10,8 @@ import type { DataBudget } from "@/lib/limits/data-budget";
 import { allowanceTime, importNote, type NoticeLines } from "@/lib/limits/data-budget-words";
 import { displayName } from "@/lib/import/names";
 import { REASON_TEXT, type FailureRow } from "@/lib/import/state";
+
+import { useLeavingSheet } from "../sheet-leaving";
 
 // The pieces of the import screen (docs/DESIGN.md, "Screenshot import"):
 // status line, progress bar, counts, notes, failure lists and the
@@ -29,7 +31,7 @@ export const BUTTON_WIDTH = "md:w-auto! md:px-5";
 export function StatusLine({ icon, tone = "foreground", children }: { icon: ReactNode; tone?: "foreground" | "pending" | "danger"; children: ReactNode }) {
   const colour = tone === "danger" ? "text-danger" : tone === "pending" ? "text-pending" : "text-foreground";
   return (
-    <p className={`mt-6 flex items-start gap-2 text-label font-medium ${colour}`}>
+    <p data-fade-in className={`mt-6 flex items-start gap-2 text-label font-medium ${colour}`}>
       <span className="mt-px">{icon}</span>
       <span>{children}</span>
     </p>
@@ -111,7 +113,7 @@ export function Counts({ counts, className = "mt-3", rows = false }: { counts: C
 
 export function Note({ icon, children, tone = "muted", className = "", id }: { icon: ReactNode; children: ReactNode; tone?: "muted" | "pending"; className?: string; id?: string }) {
   return (
-    <p id={id} className={`flex items-start gap-2 text-meta ${tone === "pending" ? "text-pending" : "text-muted"} ${className}`}>
+    <p id={id} data-fade-in className={`flex items-start gap-2 text-meta ${tone === "pending" ? "text-pending" : "text-muted"} ${className}`}>
       <span className="mt-px">{icon}</span>
       <span>{children}</span>
     </p>
@@ -182,7 +184,7 @@ export function AnalyzeNote({ skipAi, stopped = false, interrupted = false, coun
 /** An error in `label` size and `danger`, with its icon. */
 export function ErrorLine({ children }: { children: ReactNode }) {
   return (
-    <p className="flex items-start gap-2 text-label text-danger">
+    <p data-fade-in className="flex items-start gap-2 text-label text-danger">
       <ErrorIcon className="mt-0.5" />
       <span>{children}</span>
     </p>
@@ -224,7 +226,7 @@ export function FailureList({ id, label, rows, showAllName }: { id: string; labe
             <p className="line-clamp-3 font-sans text-body-sm wrap-anywhere text-foreground">
               <bdi>{displayName(row.name)}</bdi>
             </p>
-            <p className="mt-1 flex items-start gap-1.5 text-meta text-danger">
+            <p data-fade-in className="mt-1 flex items-start gap-1.5 text-meta text-danger">
               <ErrorIcon className="mt-px" />
               <span>{REASON_TEXT[row.reason]}</span>
             </p>
@@ -273,6 +275,10 @@ export function Confirm({ open, heading, text, primary, secondary, safe, onPrima
   const opener = useRef<Element | null>(null);
   const primaryButton = useRef<HTMLButtonElement>(null);
   const secondaryButton = useRef<HTMLButtonElement>(null);
+  // While it slides out it keeps the words it had, though the screen behind has moved on (USE-332).
+  const shown = useLeavingSheet(dialog, open, { heading, text, primary, secondary });
+  // Each confirmation's own: one sliding out can still be drawn as the next opens.
+  const ids = { heading: useId(), text: useId() };
 
   useEffect(() => {
     const element = dialog.current;
@@ -309,9 +315,11 @@ export function Confirm({ open, heading, text, primary, secondary, safe, onPrima
   return (
     <dialog
       ref={dialog}
+      // While it slides out, nothing in it can be reached (USE-332).
+      inert={(!open && shown !== null) || undefined}
       role="alertdialog"
-      aria-labelledby="import-confirm-heading"
-      aria-describedby="import-confirm-text"
+      aria-labelledby={ids.heading}
+      aria-describedby={ids.text}
       onCancel={(event) => {
         event.preventDefault();
         dismiss();
@@ -319,15 +327,15 @@ export function Confirm({ open, heading, text, primary, secondary, safe, onPrima
       onClick={(event) => {
         if (event.target === event.currentTarget) dismiss();
       }}
-      className="fixed inset-0 m-0 mt-auto max-h-[calc(100dvh-3rem)] w-full max-w-none overflow-y-auto rounded-t-sheet border-t border-border bg-background text-foreground backdrop:bg-scrim max-md:motion-safe:open:animate-sheet-up md:m-auto md:w-[480px] md:rounded-sheet md:border"
+      className="sheet-motion fixed inset-0 m-0 mt-auto max-h-[calc(100dvh-3rem)] w-full max-w-none overflow-y-auto rounded-t-sheet border-t border-border bg-background text-foreground backdrop:bg-scrim md:m-auto md:w-[480px] md:rounded-sheet md:border"
     >
-      {open ? (
+      {shown ? (
         <div className="px-4 pt-5 pb-[calc(1rem+env(safe-area-inset-bottom))] md:p-6">
-          <h2 id="import-confirm-heading" className="font-serif text-heading font-medium">
-            {heading}
+          <h2 id={ids.heading} className="font-serif text-heading font-medium">
+            {shown.heading}
           </h2>
-          <p id="import-confirm-text" className="mt-3 text-body-sm">
-            {text}
+          <p id={ids.text} className="mt-3 text-body-sm">
+            {shown.text}
           </p>
           <Button
             ref={primaryButton}
@@ -338,7 +346,7 @@ export function Confirm({ open, heading, text, primary, secondary, safe, onPrima
             }}
             className="mt-6"
           >
-            {primary}
+            {shown.primary}
           </Button>
           <Button
             ref={secondaryButton}
@@ -349,7 +357,7 @@ export function Confirm({ open, heading, text, primary, secondary, safe, onPrima
             }}
             className="mt-3"
           >
-            {secondary}
+            {shown.secondary}
           </Button>
         </div>
       ) : null}
@@ -377,7 +385,7 @@ export function allowanceHold(dataBudget: DataBudget | null | undefined, aiPause
  */
 export function AllowanceNotice({ lines, className = "" }: { lines: NoticeLines; className?: string }) {
   return (
-    <div className={`flex items-start gap-2 ${className}`}>
+    <div data-fade-in className={`flex items-start gap-2 ${className}`}>
       <PauseCircleIcon size={20} className="text-pending" />
       <div className="min-w-0">
         <p className="text-label font-medium text-pending">{lines.line1}</p>

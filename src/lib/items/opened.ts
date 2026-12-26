@@ -1,24 +1,44 @@
 import { isUuid } from "./cursor";
-import type { ListItem, TitleSource } from "./summary";
+import { resetItemFrame } from "./item-frame";
+import { forgetHome } from "./kept-home";
+import type { ItemKind, ListItem, TitleSource } from "./summary";
 
 // What the list and the item page tell each other, in this document's memory
 // and nowhere else: never in the address, never in storage. A reload, a
 // sign-in or a sign-out loads a new document and starts it empty.
 //
-// It holds four things. Which row was opened, so that "Back" can go one step
-// back in history and the list can put focus back on that row, and keep the
-// row when home reads its list on the Back from it (USE-161). What the item
-// page last saw of an item, so that a row whose item became ready while it
-// was open says so on return. Which items the item page deleted (USE-45). And
-// when the newest page home has drawn was read (USE-154). The last three are
-// kept per account and handed only to the account they were noted for.
+// It holds six things. Which row was opened, so that "Back" can go one step
+// back in history, and home keeps the row when it reads its list on the Back
+// from it (USE-161). The words that row's item page will show as its
+// heading, for that page's first frame at the tap (USE-313). Which control
+// on home led away from it, so that a step back through history puts focus
+// on it again (USE-188). What the item page last saw of an item, so that a
+// row whose item became ready while it was open says so on return. Which
+// items the item page deleted (USE-45). And when the newest page home has
+// drawn was read (USE-154). The last three are kept per account and handed
+// only to the account they were noted for.
 
 export const itemPath = (id: string): string | null => (isUuid(id) ? `/items/${id}` : null);
 
-type Opened = { id: string; path: string; returned: boolean; shown: number };
+/** Whether `href` is an item's address, as a row of home links to it. */
+export const isItemPath = (href: string): boolean => href.startsWith("/items/") && itemPath(href.slice("/items/".length)) === href;
+
+const HOME = "/";
+
+type Opened = { id: string; path: string; shown: number };
 
 let opened: Opened | null = null;
 let listening = false;
+
+/**
+ * What a row hands the item page at a tap (USE-313): the words its heading
+ * will show, worked out by the server for this row (`ListItem.heading`), for
+ * that one item. The item page's first frame draws them until the server's
+ * answer replaces them. Never in the address, the history entry or storage.
+ */
+export type HandOff = { id: string; kind: ItemKind; heading: string; unreadable: boolean };
+
+let handOff: HandOff | null = null;
 // Each time an item opened from the list is shown, from the list or by a
 // step through history onto it, takes the next number, kept as its `shown`.
 // Home keeps the item's row only until it has read its list since then
@@ -26,22 +46,73 @@ let listening = false;
 let showings = 0;
 let readSince = 0;
 
-/** A row was pressed and the app is on its way to that item. */
-export function noteOpened(id: string): void {
+// The address each of home's history entries was last left for, by a link on
+// home: the control that a step back to that entry puts focus on (USE-188).
+// An item's address stands for its row. Keyed by the browser's own key for
+// the entry, so that two visits to home in one history keep a note each;
+// where the browser has no Navigation API, one note stands for all of them.
+const leftBy = new Map<string, string>();
+// The entry the last step through history landed on, until home takes it.
+let traversed: { key: string; path: string } | null = null;
+
+/** The browser's key for the history entry on screen, or "" where it has no Navigation API. */
+function entryKey(): string {
+  const key = (window as { navigation?: { currentEntry?: { key?: unknown } | null } }).navigation?.currentEntry?.key;
+  return typeof key === "string" ? key : "";
+}
+
+function listen() {
+  if (listening || typeof window === "undefined") return;
+  listening = true;
+  // A step through history, by "Back", Forward or the browser's own buttons.
+  // A link, such as the wordmark, does not fire this.
+  window.addEventListener("popstate", () => {
+    // A page reached through history is not the one a row was tapped for.
+    handOff = null;
+    traversed = { key: entryKey(), path: window.location.pathname };
+    // A step onto the item that was opened shows it again.
+    if (opened && window.location.pathname === opened.path) opened.shown = ++showings;
+  });
+}
+
+/**
+ * A link on home is on its way to `href`: a step back through history to
+ * this entry of home puts focus on that link again (USE-188). Nothing is
+ * noted for a link on any other page.
+ */
+export function noteLeftBy(href: string): void {
+  if (typeof window === "undefined" || window.location.pathname !== HOME) return;
+  leftBy.set(entryKey(), href);
+  // What home is left for now is newer than any step that brought it here.
+  traversed = null;
+  listen();
+}
+
+/**
+ * A row was pressed and the app is on its way to that item. `row`: what it
+ * hands the item page for its first frame (USE-313), from home and search
+ * only. Any earlier hand-off goes. Kept only in the browser: on the server
+ * this memory would be every request's.
+ */
+export function noteOpened(id: string, row?: Pick<ListItem, "kind" | "heading" | "unreadable">): void {
+  handOff = null;
   const path = itemPath(id);
   if (!path) return;
-  opened = { id, path, returned: false, shown: ++showings };
-  if (!listening && typeof window !== "undefined") {
-    listening = true;
-    // A step through history away from the item, by "Back" or by the
-    // browser's own buttons. A new navigation to the list (the wordmark)
-    // does not fire this. A step onto the item shows it again.
-    window.addEventListener("popstate", () => {
-      if (!opened) return;
-      opened.returned = window.location.pathname !== opened.path;
-      if (!opened.returned) opened.shown = ++showings;
-    });
-  }
+  if (row && row.heading !== null && typeof window !== "undefined") handOff = { id, kind: row.kind, heading: row.heading, unreadable: row.unreadable };
+  opened = { id, path, shown: ++showings };
+  noteLeftBy(path);
+  listen();
+}
+
+/** What the row tapped for item `id` handed its page, or null: none, another item's, or on the server. */
+export function handOffFor(id: string): HandOff | null {
+  if (typeof window === "undefined") return null;
+  return handOff?.id === id ? handOff : null;
+}
+
+/** The item page `id` has been drawn: what the row handed it is used up. */
+export function dropHandOff(id: string): void {
+  if (handOff?.id === id) handOff = null;
 }
 
 /** True when the page at `pathname` was opened from the list in this visit, so the list is one step back. */
@@ -66,12 +137,18 @@ export function noteHomeRead(shown = showings): void {
   readSince = Math.max(readSince, shown);
 }
 
-/** Once: the path of the item that was opened and has now been returned from through history. Otherwise null. */
+/**
+ * Once for each step through history onto home: the address that this entry
+ * of home was last left for by one of its links (USE-188), an item's for the
+ * row that was opened. Otherwise null, as when home is reached by a link.
+ */
 export function takeReturnFocus(): string | null {
-  if (!opened || !opened.returned) return null;
-  // The item stays noted: going forward to it again, "Back" still leads here.
-  opened.returned = false;
-  return opened.path;
+  if (typeof window === "undefined" || window.location.pathname !== HOME) return null;
+  const step = traversed;
+  if (!step || step.path !== HOME || step.key !== entryKey()) return null;
+  traversed = null;
+  // The note stays: going forward again and back, focus goes there again.
+  return leftBy.get(step.key) ?? null;
 }
 
 /**
@@ -80,25 +157,36 @@ export function takeReturnFocus(): string | null {
  * saying what its new title does not show (USE-50). `unreadable`: the item
  * page found its content can't be read (USE-136), so the row shows the same.
  */
-export type SeenRow = Pick<ListItem, "status" | "title" | "site" | "notAnalyzed" | "unreadable"> & { titleFrom: TitleSource };
+export type SeenRow = Pick<ListItem, "status" | "title" | "site" | "notAnalyzed" | "unreadable" | "heading"> & { titleFrom: TitleSource };
 
 type Seen = { owner: string; rows: ReadonlyMap<string, SeenRow> };
 
 let seen: Seen | null = null;
 const watchers = new Set<() => void>();
 
-/** The item page saw this state of `owner`'s item. Anything noted for another account is dropped first. */
-export function noteSeen(owner: string, id: string, row: SeenRow): void {
+/**
+ * The item page saw this state of `owner`'s item, or home's ask about its
+ * waiting rows did (USE-336). Anything noted for another account is dropped
+ * first. A state equal to the one noted is kept as it was, so nothing draws
+ * again, unless it is `fresh`: read from the server just now, and so newer
+ * than any page home has drawn since the one it equals (`seenBefore`). Home's
+ * ask notes each finished row fresh: an item that finished, was sent back to
+ * wait in another tab, and finished the same way again, is then shown
+ * finished, not as the waiting row a first page read in between drew.
+ */
+export function noteSeen(owner: string, id: string, row: SeenRow, options: { fresh?: boolean } = {}): void {
   const rows = new Map(seen?.owner === owner ? seen.rows : []);
   const before = rows.get(id);
   if (
+    !options.fresh &&
     before &&
     before.status === row.status &&
     before.title === row.title &&
     before.titleFrom === row.titleFrom &&
     before.site === row.site &&
     before.notAnalyzed === row.notAnalyzed &&
-    before.unreadable === row.unreadable
+    before.unreadable === row.unreadable &&
+    before.heading === row.heading
   )
     return;
   rows.set(id, row);
@@ -237,10 +325,11 @@ export function withoutDeleted<Row extends { id: string }>(rows: Row[], ids: Rea
 }
 
 /**
- * Where focus goes on home when the item at `path` was deleted and its row is
- * gone: the row that took its place, else the row above, else null (the
- * caller then focuses the empty state or the "No matches" heading). `rows`
- * are the rows as they were, deleted ones included.
+ * Where focus goes on home when the row of the item at `path` is gone,
+ * deleted or folded into the import row (USE-188): the row that took its
+ * place, else the row above, else null (the caller then focuses the empty
+ * state or the "No matches" heading). `rows` are the rows as they were, gone
+ * ones included; `ids` are those that are gone.
  */
 export function replacementPath(rows: readonly { id: string }[], path: string, ids: ReadonlySet<string>): string | null {
   const at = rows.findIndex((row) => itemPath(row.id) === path);
@@ -254,9 +343,14 @@ export function replacementPath(rows: readonly { id: string }[], path: string, i
   return next ? itemPath(next.id) : null;
 }
 
-/** For tests: forget everything. */
+/** For tests: forget everything, home's kept copy too. */
 export function resetOpened(): void {
+  forgetHome();
+  resetItemFrame();
   opened = null;
+  handOff = null;
+  leftBy.clear();
+  traversed = null;
   showings = 0;
   readSince = 0;
   seen = null;

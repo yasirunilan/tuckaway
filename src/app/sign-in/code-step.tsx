@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState, type ReactNode } from "react";
+import { useActionState, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/button";
 import { ClockIcon, ErrorIcon, InfoIcon } from "@/components/icons";
@@ -12,6 +12,9 @@ import { codeStepView, INITIAL_VERIFY_STATE, removeCodeSpacing, RESEND_WAIT_SECO
 type VerifyState = VerifyCodeState & { requestId: number };
 
 const INITIAL_VERIFY: VerifyState = { ...INITIAL_VERIFY_STATE, requestId: 0 };
+
+/** A busy button keeps focus: it is marked aria-disabled, never disabled. */
+const BUSY = "aria-disabled:bg-disabled aria-disabled:text-muted";
 
 // No try/catch here: a correct code ends in a redirect, which Next.js delivers
 // as a rejection that must reach the router.
@@ -52,6 +55,15 @@ export function CodeStep({
   const [typed, setTyped] = useState({ requestId: 0, code: "" });
   const codeField = useRef<HTMLInputElement>(null);
   const signInButton = useRef<HTMLButtonElement>(null);
+  // Set at the press, before React draws the busy label. The button is only
+  // marked busy, so a press, Space or Enter on it, or Enter in the field
+  // would still submit the form: this stops each of them until the answer.
+  const checking = useRef(false);
+
+  // Before the answer is painted, so a press as soon as it shows is heard.
+  useLayoutEffect(() => {
+    if (!verifying) checking.current = false;
+  }, [verifying, verify]);
 
   const requestId = receivedAt;
   // An old code and its message never show beside a newly sent code.
@@ -78,7 +90,16 @@ export function CodeStep({
         </Button>
       </p>
 
-      <form action={verifyAction} noValidate className="mt-4">
+      <form
+        action={verifyAction}
+        onSubmit={(event) => {
+          // React sends nothing for a submit whose default was prevented.
+          if (checking.current || verifying) event.preventDefault();
+          else checking.current = true;
+        }}
+        noValidate
+        className="mt-4"
+      >
         <input type="hidden" name="email" value={email} />
         <input type="hidden" name="next" value={next} />
         <input type="hidden" name="requestId" value={requestId} />
@@ -107,7 +128,8 @@ export function CodeStep({
           autoFocus
           inputClassName="font-mono text-code tracking-[0.12em]"
         />
-        <Button ref={signInButton} type="submit" variant="primary" disabled={verifying} className="mt-6">
+        {/* Marked busy, never disabled, so focus stays on it while the code is checked. */}
+        <Button ref={signInButton} type="submit" variant="primary" aria-disabled={verifying || undefined} className={`mt-6 ${BUSY}`}>
           {verifying ? busyLabel : submitLabel}
         </Button>
       </form>
@@ -143,6 +165,15 @@ export function ResendCode({
   const [now, setNow] = useState(0);
   // The answer goes as soon as the button is pressed again.
   const [pressedAfter, setPressedAfter] = useState<RefusedAnswer | null>(null);
+  // Set at the press, before React draws "Sending…". The button is only
+  // marked busy, so a second press, Space or Enter on it would still send
+  // the form: this stops each of them until the answer (USE-288).
+  const pressed = useRef(false);
+
+  // Before the answer is painted, so a press as soon as it shows is heard.
+  useLayoutEffect(() => {
+    if (!resending) pressed.current = false;
+  }, [resending, waitFrom, answer]);
 
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 500);
@@ -161,8 +192,9 @@ export function ResendCode({
         action={resendAction}
         onSubmit={(event) => {
           // Waiting or busy: a press sends nothing.
-          if (unavailable) event.preventDefault();
-          else if (answer) setPressedAfter(answer);
+          if (pressed.current || unavailable) return event.preventDefault();
+          pressed.current = true;
+          if (answer) setPressedAfter(answer);
         }}
         className="mt-3"
       >
@@ -193,7 +225,7 @@ function AnswerLine({ answer }: { answer: RefusedAnswer }) {
   const look = { notice: "text-pending", info: "text-foreground", refusal: "text-danger" }[answer.kind];
   const Icon = { notice: ClockIcon, info: InfoIcon, refusal: ErrorIcon }[answer.kind];
   return (
-    <p className={`mt-2 flex items-start gap-2 text-label ${look}`}>
+    <p data-fade-in className={`mt-2 flex items-start gap-2 text-label ${look}`}>
       <Icon className="mt-0.5" />
       <span className="min-w-0 wrap-break-word">{answer.text}</span>
     </p>

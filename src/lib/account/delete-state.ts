@@ -51,7 +51,8 @@ export const PAGE_TITLE = "Delete your account";
 /**
  * The opening paragraph, on the page and while it loads. While the deployment
  * keeps backups (USE-47, DESIGN A7) it leaves out "nobody can bring it back":
- * restoring a backup made before the deletion would bring the account back.
+ * a restore can still bring back an account deleted after the last backup run
+ * before it, or after the snapshot named to undo a mass deletion (USE-178).
  */
 export function pageParagraph(backups: boolean): string {
   return backups

@@ -21,14 +21,15 @@ import { leadsToShare } from "@/lib/share/sign-in";
  * waiting for.
  *
  * When the proxy found this device's session ended from elsewhere ("Sign out
- * everywhere" on another device), this device's import records go too, as
- * "Sign out" clears them (threat 106). The architect's recommendation,
- * awaiting the owner's decision (USE-48, question 2). A session that only
- * expired leaves no marker and keeps its record, so an interrupted import can
- * still be carried on. So do they after "Sign out", on the sign-out route's
- * marker (USE-162): Settings clears them before it leaves, but a plain form
- * post can unload the page before that clear is done, and the busy page has
- * no script to do it.
+ * everywhere" on another device), or its account stopped by the owner
+ * (USE-265), this device's import records go too, as "Sign out" clears them
+ * (threat 106). The ended marker says so with either of the proxy's two
+ * values. The architect's recommendation, awaiting the owner's decision
+ * (USE-48, question 2). A session that only expired leaves no marker and
+ * keeps its record, so an interrupted import can still be carried on. So do
+ * they after "Sign out", on the sign-out route's marker (USE-162): Settings
+ * clears them before it leaves, but a plain form post can unload the page
+ * before that clear is done, and the busy page has no script to do it.
  *
  * And when this browser may hold pictures of the site, it empties the
  * browser's cache of them in the background, so the next person on a shared

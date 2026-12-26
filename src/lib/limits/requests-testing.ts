@@ -1,4 +1,4 @@
-import type { CountedKind, ImageFileVerdict, ImageUnits, RequestVerdict, TakeImageFile, TakeImageRequest, TakeRequest } from "./requests";
+import type { CountedKind, ImageFileVerdict, ImageUnits, RequestVerdict, SmallImageFileVerdict, TakeImageFile, TakeImageRequest, TakeRequest, TakeSmallImageFile } from "./requests";
 
 // Stand-ins for the request count (USE-116) in the endpoints' unit tests.
 
@@ -58,6 +58,26 @@ export function recordImageFiles(
       asked.push({ itemId, ifNoneMatch });
       events?.push("take_image_file");
       return verdicts[Math.min(asked.length, verdicts.length) - 1] ?? { outcome: "allowed", bytes: 1 };
+    },
+  };
+}
+
+/**
+ * A small copy's count (USE-115) that answers each call with the next of
+ * `verdicts`, as `recordImageFiles` does. `events`, when given, gets
+ * "take_small_image_file" pushed.
+ */
+export function recordSmallImageFiles(
+  verdicts: SmallImageFileVerdict[] = [{ outcome: "allowed", bytes: 30 }],
+  events?: string[],
+): { take: TakeSmallImageFile; asked: { itemId: string; ifNoneMatch: string | null }[] } {
+  const asked: { itemId: string; ifNoneMatch: string | null }[] = [];
+  return {
+    asked,
+    take: async (_supabase, itemId, ifNoneMatch) => {
+      asked.push({ itemId, ifNoneMatch });
+      events?.push("take_small_image_file");
+      return verdicts[Math.min(asked.length, verdicts.length) - 1] ?? { outcome: "allowed", bytes: 30 };
     },
   };
 }

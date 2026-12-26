@@ -111,7 +111,7 @@ function serverStarts() {
 }
 
 const IMPORT_ID = "6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b";
-const ready: PreparedImage = { ok: true, image: { blob: new Blob([new Uint8Array([1])], { type: "image/webp" }), contentType: "image/webp", width: 10, height: 10 } };
+const ready: PreparedImage = { ok: true, image: { blob: new Blob([new Uint8Array([1])], { type: "image/webp" }), contentType: "image/webp", width: 10, height: 10, small: null } };
 const SAVED: SaveResult = { outcome: "saved", skipAi: true };
 const button = (name: string) => screen.getByRole("button", { name });
 type User = ReturnType<typeof userEvent.setup>;

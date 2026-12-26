@@ -8,8 +8,8 @@
 // exactly 2,047 bytes, which the cutter keeps as Postgres 17.12 does, is
 // compared only on a stack that keeps it; on an older one, such as 17.6 to
 // 17.11, that test fails and says so. So are lexemes of more than 2,047
-// bytes, on which releases before 17.11 crash: that test checks the release
-// before it sends one.
+// bytes, on which releases before REL_17_11, and 18.0 to 18.5 before
+// REL_18_6, crash: that test checks the release before it sends one.
 //
 // The rules of the database's own cutter, private.search_words, which USE-143
 // dropped with the readable columns, are compared with the answers it gave,
@@ -36,6 +36,7 @@ import { STOP_WORDS } from "../../src/lib/search/words/stopwords";
 import { chineseProse, cyrillicProse, englishProse, INDEX_UNITS, japaneseProse, RULE_TEXTS } from "../fixtures/index-cases";
 import { corpusItems, corpusQueries } from "../fixtures/search-corpus";
 import {
+  CASE_PAIR_TEXTS,
   CHAIN_TEXTS,
   DEEP_TEXT,
   EDGE_TEXTS,
@@ -260,6 +261,13 @@ describe("the app's word cutter against to_tsvector('english', …)", () => {
     expect(await mismatches(EDGE_TEXTS, 10)).toEqual([]);
   }, 60_000);
 
+  it("cuts pairs of spellings that lower-case alike the same, either side of the 1,000-byte and 2,047-byte limits", async () => {
+    // A memo keyed by lower case would cut the second spelling of each pair
+    // as the first (USE-159). None has a token of exactly 2,047 bytes or a
+    // lexeme of more than 2,047, so they go to any release.
+    expect(await mismatches(CASE_PAIR_TEXTS, 5)).toEqual([]);
+  });
+
   it("cuts text that makes the parser guess far ahead the same, chains of addresses, and lexemes at the length limit", async () => {
     expect(await mismatches([...GUESS_TEXTS, ...CHAIN_TEXTS, ...LIMIT_TEXTS], 4)).toEqual([]);
   }, 60_000);
@@ -279,16 +287,18 @@ describe("the app's word cutter against to_tsvector('english', …)", () => {
   });
 
   it("leaves out a lexeme of more than 2,047 bytes and keeps its word's position, as Postgres 17.12 does", async () => {
-    // Lower-casing makes these words longer, words that are stemmed and
-    // number-words that are only lower-cased alike. Postgres before 17.11
-    // crashes on such a word (seen on 17.6), so the release is checked
-    // before any text is sent: ts_parse.c leaves such a lexeme out from
-    // REL_17_11 and REL_18_6, before the first releases that keep a token of
-    // exactly 2,047 bytes (17.12 and 18.7), which one of the texts holds.
+    // Lower-casing makes these words longer, words and number-words alike,
+    // whichever dictionary each goes to: none is stemmed, since each takes
+    // more than 1,000 bytes. Postgres before REL_17_11, and 18.0 to 18.5
+    // before REL_18_6, crashes on such a word (seen on 17.6), so the release
+    // is checked before any text is sent: ts_parse.c leaves such a lexeme out
+    // from REL_17_11 and REL_18_6, before the first releases that keep a
+    // token of exactly 2,047 bytes (17.12 and 18.7), which one of the texts
+    // holds.
     const { name, version } = await serverVersion();
     expect(
       keeps2047ByteWord(version),
-      `Postgres ${name} leaves out a token of exactly 2,047 bytes, which the cutter keeps, and releases before 17.11 crash on a ` +
+      `Postgres ${name} leaves out a token of exactly 2,047 bytes, which the cutter keeps, and releases before 17.11, and 18.0 to 18.5, crash on a ` +
         "lexeme of more than 2,047 bytes, so these texts were not sent. Run the parity test on a stack of 17.12 or a later 17.x.",
     ).toBe(true);
     expect(await mismatches(OVER_LIMIT_LEXEME_TEXTS, 1)).toEqual([]);
@@ -464,6 +474,7 @@ describe("the app's word cutter against to_tsvector('english', …)", () => {
       ...LIMIT_TEXTS,
       ...WORD_2047_TEXTS.map((t) => t.text),
       ...OVER_LIMIT_LEXEME_TEXTS,
+      ...CASE_PAIR_TEXTS,
       ...tsvectorLimitTexts().map(({ text }) => text),
       ...tsvectorBoundaryTexts().map(({ text }) => text),
       tsvectorLastPositionText().text,

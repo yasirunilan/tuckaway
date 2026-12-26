@@ -6,6 +6,8 @@ import type { ExportPlan } from "@/lib/export/client";
 import type { ExportRun, ExportState } from "@/lib/export/run";
 import type { DataBudget } from "@/lib/limits/data-budget";
 
+import { defaultLocale } from "../../../../tests/default-locale";
+
 import { allowanceNeeded, Body, imagesHeld, PlanReady } from "./export-screen";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh() {}, push() {}, back() {}, replace() {} }) }));
@@ -14,6 +16,11 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh() {}, push() {},
 // "Image allowance (USE-166)", section 10): reached before starting (10a),
 // may not fit (10b), and reached part-way (10c). Every state the allowance
 // causes carries the pause-circle in `pending`, never `danger`.
+
+// Export draws all of this in the browser only: its plan and its parts
+// arrive after the page opens. The allowance's time is in the browser's own
+// clock style, which follows its language: these tests are a browser in en-GB.
+defaultLocale("en-GB");
 
 const NOW = Date.parse("2027-01-20T12:00:00Z");
 const RESETS = "2027-01-24T00:00:00.000Z";
@@ -128,7 +135,7 @@ describe("before starting, when the images may not fit (10b)", () => {
     expect(text(markup)).toContain(
       "Your image allowance has about 30 MB left this month, and the images in this export need about 44 MB. If it runs out, the export finishes without the rest of the images.",
     );
-    expect(markup).toMatch(/<p id="export-may-not-fit" class="flex items-start gap-2 text-meta text-muted mt-3">/);
+    expect(markup).toMatch(/<p id="export-may-not-fit" data-fade-in="true" class="flex items-start gap-2 text-meta text-muted mt-3">/);
     expect(markup).toMatch(/aria-describedby="export-may-not-fit"[^>]*>.*Start export/);
   });
 

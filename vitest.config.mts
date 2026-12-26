@@ -1,6 +1,8 @@
 import { fileURLToPath } from "node:url";
 import { configDefaults, defineConfig } from "vitest/config";
 
+import { FAR_ZONES, farZoneTests, literalGlob } from "./tests/far-zones.mjs";
+
 const alias = {
   "@": fileURLToPath(new URL("./src", import.meta.url)),
   // `server-only` throws unless the bundler sets the "react-server" condition,
@@ -9,53 +11,63 @@ const alias = {
   "server-only": fileURLToPath(new URL("./node_modules/server-only/empty.js", import.meta.url)),
 };
 
+// scripts/: the rules that decide which CI checks a change runs.
+// android/: the example manifest of the Android app (USE-74).
+// tests/*.test.ts: checks of the test set-up itself that need no
+// stack. The folders below tests/ are not theirs: tests/db,
+// tests/built, tests/live and tests/live-describe belong to the
+// projects further down, and tests/stack-runner-check is run only by
+// tests/stack-runner.test.ts.
+// Setting `exclude` replaces vitest's own list, so that list is kept.
+const unit = {
+  name: "unit",
+  include: ["src/**/*.test.ts", "scripts/**/*.test.ts", "android/*.test.ts", "tests/*.test.ts"],
+  exclude: [...configDefaults.exclude, "src/**/*.page.test.ts"],
+  environment: "node",
+  // A made-up content main key (USE-134) for every file.
+  setupFiles: ["tests/next-globals.ts", "tests/content-key-setup.ts"],
+};
+
+// A simulated page: focus, presses, typing and live regions in one
+// component (USE-35). docs/ARCHITECTURE.md, "How behaviour is tested".
+const page = {
+  name: "page",
+  include: ["src/**/*.page.test.ts"],
+  environment: "happy-dom",
+  environmentOptions: {
+    happyDOM: {
+      url: "http://tuckaway.test/",
+      // Nothing in a test page runs, loads or navigates by itself.
+      // Components are mounted through React, which never inserts markup.
+      settings: {
+        disableJavaScriptEvaluation: true,
+        disableJavaScriptFileLoading: true,
+        disableCSSFileLoading: true,
+        disableIframePageLoading: true,
+        navigation: { disableMainFrameNavigation: true, disableChildFrameNavigation: true, disableChildPageNavigation: true },
+      },
+    },
+  },
+  setupFiles: ["tests/page-setup.ts"],
+};
+
+const root = fileURLToPath(new URL(".", import.meta.url));
+
 export default defineConfig({
   resolve: { alias },
   test: {
     projects: [
-      {
-        resolve: { alias },
-        // scripts/: the rules that decide which CI checks a change runs.
-        // android/: the example manifest of the Android app (USE-74).
-        // tests/*.test.ts: checks of the test set-up itself that need no
-        // stack. The folders below tests/ are not theirs: tests/db and
-        // tests/built belong to the projects further down, and
-        // tests/stack-runner-check is run only by tests/stack-runner.test.ts.
-        // Setting `exclude` replaces vitest's own list, so that list is kept.
-        test: {
-          name: "unit",
-          include: ["src/**/*.test.ts", "scripts/**/*.test.ts", "android/*.test.ts", "tests/*.test.ts"],
-          exclude: [...configDefaults.exclude, "src/**/*.page.test.ts"],
-          environment: "node",
-          // A made-up content main key (USE-134) for every file.
-          setupFiles: ["tests/next-globals.ts", "tests/content-key-setup.ts"],
-        },
-      },
-      {
-        resolve: { alias },
-        test: {
-          // A simulated page: focus, presses, typing and live regions in one
-          // component (USE-35). docs/ARCHITECTURE.md, "How behaviour is tested".
-          name: "page",
-          include: ["src/**/*.page.test.ts"],
-          environment: "happy-dom",
-          environmentOptions: {
-            happyDOM: {
-              url: "http://tuckaway.test/",
-              // Nothing in a test page runs, loads or navigates by itself.
-              // Components are mounted through React, which never inserts markup.
-              settings: {
-                disableJavaScriptEvaluation: true,
-                disableJavaScriptFileLoading: true,
-                disableCSSFileLoading: true,
-                disableIframePageLoading: true,
-                navigation: { disableMainFrameNavigation: true, disableChildFrameNavigation: true, disableChildPageNavigation: true },
-              },
-            },
-          },
-          setupFiles: ["tests/page-setup.ts"],
-        },
-      },
+      { resolve: { alias }, test: unit },
+      { resolve: { alias }, test: page },
+      // The unit and page tests that draw or check a date, again at UTC−12
+      // and at UTC+14, so that none passes only in the machine's own zone
+      // (USE-231). tests/far-zones.mjs picks them, and `pnpm test` runs these.
+      ...FAR_ZONES.flatMap((zone) =>
+        [unit, page].map((project) => ({
+          resolve: { alias },
+          test: { ...project, name: `${project.name}-${zone.name}`, include: farZoneTests(root, project).map(literalGlob), env: { TZ: zone.timeZone } },
+        })),
+      ),
       {
         resolve: { alias },
         test: {
@@ -85,6 +97,7 @@ export default defineConfig({
             REQUEST_LIMIT_ITEM: "9999999/9999999",
             REQUEST_LIMIT_CAPTURE: "9999999/9999999",
             REQUEST_LIMIT_IMAGE: "9999999/9999999",
+            REQUEST_LIMIT_STATUS: "9999999/9999999",
           },
         },
       },
@@ -121,6 +134,23 @@ export default defineConfig({
           fileParallelism: false,
           testTimeout: 30_000,
           hookTimeout: 120_000,
+        },
+      },
+      {
+        resolve: { alias },
+        test: {
+          // The live check of descriptions (`pnpm test:live:describe`,
+          // USE-65): the describe model on a fixed set of made-up items, run
+          // by hand once the owner approves its spend. No other script names
+          // this project. It needs no stack, so it has no global setup and no
+          // stack runner. Its free parts run in the unit project, as
+          // tests/live-describe-*.test.ts.
+          name: "live-describe",
+          include: ["tests/live-describe/**/*.test.ts"],
+          environment: "node",
+          setupFiles: ["tests/next-globals.ts", "tests/content-key-setup.ts"],
+          // 29 calls, one at a time, each with its own deadline of a minute.
+          testTimeout: 900_000,
         },
       },
     ],

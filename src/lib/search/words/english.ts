@@ -44,9 +44,10 @@ const SIMPLE = new Set([NUMWORD, NUMHWORD, NUMPARTHWORD, EMAIL, URL_T, HOST, URL
 const MAX_WORD_BYTES = 2047;
 /**
  * A lexeme of more than this many bytes is left out, but its word keeps its
- * position (ts_parse.c from Postgres 17.11). Lower-casing can make a word
- * longer: "Ⱥ" (2 bytes) becomes "ⱥ" (3). Postgres before 17.11 (seen on
- * 17.6) stops with a server crash on such a word instead.
+ * position (ts_parse.c from REL_17_11, and REL_18_6 in Postgres 18).
+ * Lower-casing can make a word longer: "Ⱥ" (2 bytes) becomes "ⱥ" (3).
+ * Earlier releases, 18.0 to 18.5 among them, stop with a server crash on such
+ * a word instead (seen on 17.6).
  */
 const MAX_LEXEME_BYTES = 2047;
 /** A word longer than this, in UTF-8 bytes, is lower-cased but not stemmed or checked against the stop words. */

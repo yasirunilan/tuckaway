@@ -45,6 +45,13 @@ const CHECK_MS = 30_000;
 const CHECKING_MIN_MS = 600;
 /** A busy button keeps focus: it is marked aria-disabled, never disabled, as "Starting…" on Chosen. */
 const BUSY = "aria-disabled:bg-disabled aria-disabled:text-muted";
+/**
+ * The first button while the import is paused or waiting to try again: the
+ * primary button below 768px, and drawn as the outlined button from there,
+ * with that button's pressed and hovered fill, as its label is `accent`
+ * there (USE-309).
+ */
+export const FIRST_WIDE = `md:border md:border-border-strong md:bg-transparent md:text-body-sm md:text-accent md:[--press-fill:var(--sunken)] md:hover:bg-sunken ${BUSY} md:aria-disabled:bg-transparent`;
 
 const n = (value: number) => value.toLocaleString("en-GB");
 const images = (count: number) => `${n(count)} ${count === 1 ? "image" : "images"}`;
@@ -765,7 +772,8 @@ export function BatchView({ owner, started, gate, onImportMore, onOver, onGone, 
 
   return (
     <Page>
-      <Status phase={phase} saved={counts.saved} end={end} />
+      {/* Keyed by the phase, so each new status line is put in afresh and fades in (look A, moment 14). */}
+      <Status key={phase} phase={phase} saved={counts.saved} end={end} />
       <Heading headingRef={heading} afterStatus>
         {end?.heading ?? headingOf(phase, counts)}
       </Heading>
@@ -829,7 +837,7 @@ export function BatchView({ owner, started, gate, onImportMore, onOver, onGone, 
               variant={phase === "running" ? "outlined" : "primary"}
               onClick={firstButton}
               aria-disabled={checking === "first" || undefined}
-              className={`${phase === "running" ? "" : `md:border md:border-border-strong md:bg-transparent md:text-body-sm md:text-accent ${BUSY} md:aria-disabled:bg-transparent`} ${BUTTON_WIDTH}`}
+              className={`${phase === "running" ? "" : FIRST_WIDE} ${BUTTON_WIDTH}`}
             >
               {checking === "first" ? "Checking…" : phase === "running" ? "Pause" : phase === "paused" ? "Resume" : "Try now"}
             </Button>

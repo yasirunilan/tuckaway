@@ -55,6 +55,7 @@ const row = (n: number) =>
     skip_ai: true,
     created_at: `2026-12-05T09:00:${String(59 - n).padStart(2, "0")}.000000+00:00`,
     file_path: null,
+    small_file_path: null,
     item_content: null,
   });
 
@@ -78,6 +79,32 @@ describe("GET /api/items", () => {
     expect(body.items.map((item: { title: string }) => item.title)).toEqual(["note 1", "note 2"]);
     expect(body.nextCursor).toBeNull();
     expect(seen.filters).toEqual([`user_id=${USER}`, FOLDED]);
+  });
+
+  // USE-115: the list asks for small copies only, so looking at it does not
+  // use up the free egress. No small copy, no address: the row's placeholder.
+  it("gives an image row its small copy's address when it has one, and none otherwise: never the original's", async () => {
+    const picture = (n: number, small: (id: string) => string | null) => {
+      const id = `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+      return { ...row(n), id, kind: "image", user_note_sealed: null, file_path: `${USER}/${id}.webp`, small_file_path: small(id) };
+    };
+    const rows = [
+      picture(1, (id) => `${USER}/${id}.small.webp`),
+      picture(2, (id) => `${USER}/${id}.small.jpg`),
+      picture(3, () => null),
+      // Not the name the app gives this item's copy: never asked for.
+      picture(4, () => `${USER}/00000000-0000-4000-8000-000000000001.small.webp`),
+      picture(5, (id) => `22222222-2222-4222-8222-222222222222/${id}.small.webp`),
+    ];
+    const body = await (await handleList(get(), fakeDeps(rows).deps)).json();
+    expect(body.items.map((item: { thumbUrl: string | null }) => item.thumbUrl)).toEqual([
+      "/api/items/00000000-0000-4000-8000-000000000001/image?size=small",
+      "/api/items/00000000-0000-4000-8000-000000000002/image?size=small",
+      null,
+      null,
+      null,
+    ]);
+    expect(JSON.stringify(body)).not.toMatch(/file_path|\.small\.|\.webp/);
   });
 
   it("sends the caller's AI ceiling status with a later page only while a row on it waits to be read (USE-38)", async () => {
@@ -148,6 +175,28 @@ describe("GET /api/items", () => {
     // The row may be kept, so its estimate is still read.
     expect(when).toEqual([true]);
     expect(lines).toEqual(['{"source":"items","event":"list","outcome":"import_backlog_unread"}']);
+  });
+
+  // Decision 214: Back compares the count with the one home's rows were read
+  // under, so the count must never be newer than the rows.
+  it("reads the imported images that wait before the rows, and the rest beside them", async () => {
+    const { deps } = fakeDeps([row(1)]);
+    const order: string[] = [];
+    let read = () => {};
+    deps.importBacklog = () => (order.push("backlog asked"), new Promise((resolve) => (read = () => (order.push("backlog read"), resolve(null)))));
+    deps.budget = async () => (order.push("budget asked"), null);
+    deps.dataBudget = async () => (order.push("allowance asked"), null);
+    const supabase = (await deps.authenticate())!.supabase as unknown as { from: (table: string) => unknown };
+    const from = supabase.from;
+    supabase.from = (table) => (order.push(`${table} asked`), from(table));
+
+    const answer = handleList(get(), deps);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(order).toEqual(["backlog asked", "budget asked", "allowance asked"]);
+    read();
+    const response = await answer;
+    expect(response.status).toBe(200);
+    expect(order.slice(3, 5)).toEqual(["backlog read", "items asked"]);
   });
 
   it("sends no import row with a later page, and does not read it", async () => {
@@ -302,7 +351,7 @@ describe("GET /api/items: the account a page was drawn for", () => {
 });
 
 describe("fetchMore", () => {
-  const item = { id: ID, kind: "link", status: "ready", title: "t", site: "example.com", notAnalyzed: false, createdAt: "2026-12-05T09:00:00Z", thumbUrl: null, unreadable: false };
+  const item = { id: ID, kind: "link", status: "ready", title: "t", site: "example.com", notAnalyzed: false, createdAt: "2026-12-05T09:00:00Z", thumbUrl: null, unreadable: false, heading: "t" };
   const reply = (body: unknown, status = 200) => async () => Response.json(body, { status });
   const OTHER = "22222222-2222-4222-8222-222222222222";
 
@@ -338,18 +387,21 @@ describe("fetchMore", () => {
   it("keeps nothing of a row that can't be read, whatever the reply holds (USE-136)", async () => {
     const carried = { ...item, kind: "image", unreadable: true, title: "made-up title", site: "made-up.example", thumbUrl: `/api/items/${ID}/image` };
     const page = await fetchMore(async () => Response.json({ items: [carried], nextCursor: null, owner: USER }), "c", USER);
-    expect(page).toEqual({ items: [{ ...carried, title: "", site: null, thumbUrl: null, unreadable: true }], nextCursor: null });
+    expect(page).toEqual({ items: [{ ...carried, title: "", site: null, thumbUrl: null, unreadable: true, heading: "This item can't be shown" }], nextCursor: null });
     // Only `true` is that state.
     const truthy = await fetchMore(async () => Response.json({ items: [{ ...item, unreadable: "yes" }], nextCursor: null, owner: USER }), "c", USER);
     expect(truthy).toEqual({ items: [item], nextCursor: null });
   });
 
-  it("keeps a picture's address only when it is the row's own image route (USE-130)", async () => {
-    const own = `/api/items/${ID}/image`;
+  // Since USE-115 a row's picture is its small copy only, never the original.
+  it("keeps a picture's address only when it is the row's own small copy's route (USE-130, USE-115)", async () => {
+    const own = `/api/items/${ID}/image?size=small`;
     for (const [thumbUrl, kept] of [
       [own, own],
-      [`/api/items/${USER}/image`, null],
-      [`${own}?size=big`, null],
+      [`/api/items/${ID}/image`, null],
+      [`/api/items/${USER}/image?size=small`, null],
+      [`/api/items/${ID}/image?size=big`, null],
+      [`${own}&x=1`, null],
       ["http://127.0.0.1:54321/storage/v1/object/sign/items/u/i.webp?token=t", null],
       ["https://evil.example/pixel.gif", null],
       ["javascript:alert(1)", null],
@@ -380,6 +432,28 @@ describe("fetchMore", () => {
     expect(result).toBe("account_changed");
   });
 
+  // USE-313: the words the item page's first frame shows, or none, which draws the title bar.
+  it("takes a row's heading only as words within a title's bound, and as none otherwise", async () => {
+    const wide = "\u{1F600}".repeat(300);
+    for (const [sent, kept] of [
+      ["A heading", "A heading"],
+      [wide, wide],
+      ["a".repeat(300), "a".repeat(300)],
+      ["a".repeat(301), null],
+      [`${wide}a`, null],
+      ["", null],
+      ["   ", null],
+      [7, null],
+      [{ text: "A heading" }, null],
+      [["A heading"], null],
+      [null, null],
+      [undefined, null],
+    ] as const) {
+      const page = await fetchMore(reply({ items: [{ ...item, heading: sent }], nextCursor: null, owner: USER }), "c", USER);
+      expect(page, JSON.stringify(sent)).toEqual({ items: [{ ...item, heading: kept }], nextCursor: null });
+    }
+  });
+
   it("is null for a refusal, a broken reply, an unknown kind or a dropped connection", async () => {
     expect(await fetchMore(reply({ error: "invalid_cursor" }, 400), "c", USER)).toBeNull();
     expect(await fetchMore(reply({ error: "server_error" }, 500), "c", USER)).toBeNull();
@@ -399,7 +473,7 @@ describe("fetchMore", () => {
 });
 
 describe("fetchFirst (USE-154)", () => {
-  const item = { id: ID, kind: "note", status: "ready", title: "t", site: null, notAnalyzed: false, createdAt: "2026-12-05T09:00:00Z", thumbUrl: null, unreadable: false };
+  const item = { id: ID, kind: "note", status: "ready", title: "t", site: null, notAnalyzed: false, createdAt: "2026-12-05T09:00:00Z", thumbUrl: null, unreadable: false, heading: "t" };
   const backlog = { waiting: 3, total: 10, latest: "2026-12-05T09:00:00+00:00" };
   const status = { spentUsd: 0.1, ceilingUsd: 0.3, paused: null, resumesAt: null };
   const body = { items: [item], nextCursor: null, owner: USER };
@@ -441,7 +515,7 @@ describe("fetchFirst (USE-154)", () => {
 
 describe("fetchAgain (USE-154)", () => {
   /** A note saved `n` minutes after nine: the higher the number, the newer. */
-  const at = (n: number): ListItem => ({ id: `00000000-0000-4000-8000-0000000000${String(n).padStart(2, "0")}`, kind: "note", status: "ready", title: `t${n}`, site: null, notAnalyzed: false, createdAt: `2026-12-05T09:${String(n).padStart(2, "0")}:00Z`, thumbUrl: null, unreadable: false });
+  const at = (n: number): ListItem => ({ id: `00000000-0000-4000-8000-0000000000${String(n).padStart(2, "0")}`, kind: "note", status: "ready", title: `t${n}`, site: null, notAnalyzed: false, createdAt: `2026-12-05T09:${String(n).padStart(2, "0")}:00Z`, thumbUrl: null, unreadable: false, heading: `t${n}` });
   const notes = (...ns: number[]) => ns.map(at);
   const backlog = { waiting: 3, total: 10, latest: "2026-12-05T09:00:00+00:00" };
   /** Answers each request with the next of `replies`, and keeps the addresses asked for. */
@@ -456,14 +530,28 @@ describe("fetchAgain (USE-154)", () => {
   }
   const held = (importBacklog: typeof backlog | null | undefined, ...ns: number[]) => startList(USER, { items: notes(...ns), nextCursor: null, importBacklog });
 
-  it("reads on while a row may have come in among the ones held below, and hands on one long page", async () => {
+  it("reads on once an imported image has been read since the rows held were, and hands on one long page", async () => {
+    const fewer = { ...backlog, waiting: 2 };
     const { asked, fetcher } = server(
-      { items: notes(9, 8), nextCursor: "after 8", importBacklog: backlog },
+      { items: notes(9, 8), nextCursor: "after 8", importBacklog: fewer },
       { items: notes(7, 6), nextCursor: "after 6" },
       { items: notes(5, 4), nextCursor: "after 4" },
     );
-    expect(await fetchAgain(fetcher, USER, held(backlog, 9, 6, 4))).toEqual({ items: notes(9, 8, 7, 6, 5, 4), nextCursor: "after 4", importBacklog: backlog });
+    expect(await fetchAgain(fetcher, USER, held(backlog, 9, 6, 4))).toEqual({ items: notes(9, 8, 7, 6, 5, 4), nextCursor: "after 4", importBacklog: fewer });
     expect(asked).toEqual(["/api/items", "/api/items?cursor=after%208", "/api/items?cursor=after%206"]);
+  });
+
+  // Decision 214, Done when 1: the same images still wait, so none has come in below.
+  it("reads the first page only while the same imported images wait, however many rows are held below it", async () => {
+    const { asked, fetcher } = server({ items: notes(9, 8), nextCursor: "after 8", importBacklog: { ...backlog } });
+    expect(await fetchAgain(fetcher, USER, held(backlog, 9, 6, 4, 2))).toEqual({ items: notes(9, 8), nextCursor: "after 8", importBacklog: backlog });
+    expect(asked).toEqual(["/api/items"]);
+  });
+
+  it("reads on when the reply says nothing of the imported images that wait", async () => {
+    const { asked, fetcher } = server({ items: notes(9, 8), nextCursor: "after 8" }, { items: notes(7, 6, 5, 4), nextCursor: "after 4" });
+    expect(await fetchAgain(fetcher, USER, held(backlog, 9, 4))).toEqual({ items: notes(9, 8, 7, 6, 5, 4), nextCursor: "after 4" });
+    expect(asked).toHaveLength(2);
   });
 
   it("stops at the last page", async () => {

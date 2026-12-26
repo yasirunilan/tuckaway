@@ -59,8 +59,8 @@
 // SMTP password included, so neither is printed. The script prints the PATCH
 // status, the error message when a call fails, and a fixed list of
 // non-secret values from the read-back. Exit code 1 means the token or the ref
-// was refused, a template failed its checks, a call failed, or a value it set
-// did not read back as sent within READBACK_WAIT_S.
+// was refused, a template or a subject failed its checks, a call failed, or a
+// value it set did not read back as sent within READBACK_WAIT_S.
 
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -123,8 +123,33 @@ export const CODE_LENGTH = 10;
 // invisible, a copy keeps the code one word, and the code field drops it. The
 // entity is written out, never the character itself.
 export const CODE_MARKUP = Array.from({ length: CODE_LENGTH }, (_, digit) => `{{ slice .Token ${digit} ${digit + 1} }}`).join("&zwnj;");
-// What would put a link, or something that becomes one, into an email, in any case.
-const LINK_MARKERS = ["href", "http", "ConfirmationURL", "TokenHash", "RedirectTo", "SiteURL"];
+// What would put a link, or something that becomes one, into an email, in any
+// case. `://` is any scheme's, ftp's as much as https's. Each is looked for in
+// the template or subject and in the text a mail app shows (USE-171, USE-223),
+// where markup or an invisible character no longer splits it.
+const LINK_MARKERS = ["href", "http", "://", "ConfirmationURL", "TokenHash", "RedirectTo", "SiteURL"];
+// The code's paragraph's one style, exactly as designed (docs/DESIGN.md,
+// "5. Sign-in email"). It loads nothing and sets no colour, so the mail app's
+// own text colour works in light and dark. src/lib/auth/config.test.ts builds
+// the designed paragraph from it.
+export const CODE_STYLE = "font-family: Menlo, Consolas, 'Courier New', monospace; font-size: 28px; line-height: 1.2; letter-spacing: 0.12em; word-break: break-all;";
+// Every tag an email may hold, written exactly so: what today's templates are
+// made of, which src/lib/auth/config.test.ts holds each email to more
+// strictly (bare paragraphs, the code's paragraph with its one style, and the
+// bold start of the warning under the code). Any other tag or attribute could
+// load an image or send a form to another site, carrying the code with it
+// (USE-171, threat 148).
+export const ALLOWED_TAGS = ["<p>", "</p>", `<p style="${CODE_STYLE}">`, "<strong>", "</strong>"];
+// The one character reference an email may hold: the code's separator. Any
+// other, such as `&#46;` for a dot or `&#104;` for an h, could spell out an
+// address or a link marker that the checks here would not see.
+const SEPARATOR = "&zwnj;";
+// What a mail app shows as nothing: format characters, such as a zero-width
+// space, and the other characters Unicode lets an app leave unseen
+// (Default_Ignorable_Code_Point), such as variation selectors and the
+// combining grapheme joiner. Not the invisible letters, the Hangul fillers,
+// which still count as letters.
+const INVISIBLE = /(?!\p{L})[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
 
 // The code settings the threat model allows (USE-119). A code lives exactly
 // 10 minutes: long enough for a slow email, short enough that one left
@@ -260,7 +285,178 @@ export function buildPayload(root) {
   return payload;
 }
 
-/** What is wrong with a payload, as messages that name a setting, never a body. */
+/**
+ * The tags of a template, each from its `<` to its `>`, and whether the last
+ * one is left open: its `>`, or the closing quote of one of its attributes,
+ * never comes. As for the sign-in service's parser, a `>` inside quotes does
+ * not end a tag. A template left open is one that parser can't render, so the
+ * service would send no email at all.
+ *
+ * @param {string} html
+ */
+function tagsOf(html) {
+  const tags = [];
+  for (let start = html.indexOf("<"); start !== -1; ) {
+    let quote = "";
+    let end = start + 1;
+    for (; end < html.length; end += 1) {
+      const char = html[end];
+      if (quote !== "") {
+        if (char === quote) quote = "";
+      } else if (char === '"' || char === "'") quote = char;
+      else if (char === ">") break;
+    }
+    if (end === html.length) return { tags, open: true };
+    tags.push(html.slice(start, end + 1));
+    start = html.indexOf("<", end + 1);
+  }
+  return { tags, open: false };
+}
+
+/**
+ * Plain text as a mail app shows it: the invisible characters (`INVISIBLE`)
+ * gone, and compatibility forms folded, so a full-width dot is a dot. An app
+ * that looks for links might skip what is invisible, so the checks do too.
+ *
+ * @param {string} text
+ */
+function shownPlain(text) {
+  return text.replace(INVISIBLE, "").normalize("NFKC");
+}
+
+/**
+ * The words of a template as a mail app shows them, for the checks on links
+ * and addresses: each paragraph apart, bold run into the words around it, and
+ * the code's separators gone, then read as `shownPlain` reads plain text.
+ *
+ * @param {string} html
+ */
+function shownText(html) {
+  return shownPlain(html.replace(/<\/?strong>/g, "").replace(/<[^>]*>/g, " ").replaceAll(SEPARATOR, ""));
+}
+
+// A dot as a web address reads one: "." or the ideographic full stop "\u3002",
+// which UTS #46, and so a browser, makes a dot in a name (USE-268). The text
+// is NFKC by now, so the full-width "\uff0e" is "." and the half-width
+// "\uff61" is "\u3002".
+const DOT = "[.\u3002]";
+const NAME = new RegExp(`[\\p{L}\\p{N}\\p{M}]${DOT}\\p{L}`, "u");
+const NUMBERS = new RegExp(`\\p{N}+(?:${DOT}\\p{N}+){3}`, "u");
+
+/**
+ * Whether text a mail app shows looks like a web address or domain name, which
+ * the app may make a link: a dot between a letter, digit or mark and a
+ * letter, with no space, or four numbers joined by dots. See `looksLikeAddress`.
+ *
+ * @param {string} text
+ */
+function addressIn(text) {
+  return NAME.test(text) || NUMBERS.test(text);
+}
+
+/**
+ * Whether a template holds text that looks like a web address or domain name,
+ * which a mail app may make a link, such as `evil.example.com`,
+ * `WWW.example.org` or `203.0.113.7`: a dot between a letter, digit or mark
+ * and a letter, with no space, in any case, or four numbers joined by dots,
+ * as an address of numbers is written. A sentence's end, "sent. A new code",
+ * has a space, and a number, "1.5", or a version, "2.0.1", has fewer than
+ * four. A digit before the dot counts, because a name such as
+ * `tracker9.example` ends in one. So "e.g." counts too, and the emails' words
+ * avoid it.
+ *
+ * @param {string} html
+ */
+export function looksLikeAddress(html) {
+  return addressIn(shownText(html));
+}
+
+// The address check's reason, a template's and a subject's alike.
+const ADDRESS = "holds text that looks like a web address or domain name, which a mail app may make a link.";
+
+/**
+ * The link markers in an email's template or subject, in any case: as
+ * written, or in any of the ways a mail app may show it (`views`).
+ *
+ * @param {string} written
+ * @param {string[]} views
+ * @returns {string[]}
+ */
+function markerProblems(written, views) {
+  const problems = [];
+  const lower = written.toLowerCase();
+  const shown = views.map((view) => view.toLowerCase());
+  for (const marker of LINK_MARKERS) {
+    const sought = marker.toLowerCase();
+    if (lower.includes(sought)) problems.push(`contains "${marker}": no email may carry a link.`);
+    // Split by markup or an invisible character, or written in full-width
+    // letters: what the reader sees is a link all the same.
+    else if (shown.some((view) => view.includes(sought))) problems.push(`holds "${marker}" in the text a mail app shows: no email may carry a link.`);
+  }
+  return problems;
+}
+
+/**
+ * What is wrong with a template, as fixed reasons that never quote it: a link
+ * marker, in the template or in the text a mail app shows (USE-170, USE-171),
+ * and markup outside what today's templates use (USE-171). Defence in depth:
+ * `pnpm check` holds the repository's templates to their design
+ * (src/lib/auth/config.test.ts, which runs these checks too), and this is the
+ * last check before the emails reach real inboxes.
+ *
+ * @param {string} html
+ * @returns {string[]}
+ */
+export function markupProblems(html) {
+  const problems = markerProblems(html, [shownText(html)]);
+  const { tags, open } = tagsOf(html);
+  const outside = tags.filter((tag) => !ALLOWED_TAGS.includes(tag));
+  // An allowed tag's name with something after it: an attribute, or a style
+  // other than the code's, such as `<p background="//…">`.
+  const withAttribute = (tag) => /^<(p|strong)\s+[^\s>]/.test(tag);
+  if (outside.some((tag) => !withAttribute(tag))) {
+    problems.push("holds a tag outside the allowed set: <p>, <strong> and the code's paragraph, each written as in today's templates.");
+  }
+  if (outside.some(withAttribute)) problems.push("holds an attribute outside the allowed set: the code paragraph's style, exactly as designed, is the only one.");
+  if (open) problems.push("leaves a tag or an attribute's quote open, so the sign-in service could not render it and would send no email.");
+  if (/&(?!zwnj;)[#A-Za-z]/.test(html)) problems.push("holds a character reference other than the code's &zwnj;, which could spell out what the other checks look for.");
+  if (looksLikeAddress(html)) problems.push(ADDRESS);
+  return problems;
+}
+
+/**
+ * What is wrong with an email's subject, as fixed reasons that never quote it
+ * (USE-223). The sign-in service runs a subject as a template too, and inbox
+ * lists and lock screens show it, so a subject is held to the template's
+ * checks on actions, links and addresses. A mail app shows a subject as plain
+ * text, so the checks on tags, attributes and character references don't
+ * apply. It does decode an encoded word (RFC 2047) in a subject, which could
+ * spell out what the other checks look for, so a subject may hold none.
+ *
+ * @param {string} subject
+ * @returns {string[]}
+ */
+export function subjectProblems(subject) {
+  const problems = [];
+  // `{{ .Token }}` would put the code, and `{{ .ConfirmationURL }}` a working
+  // sign-in link, where anyone who sees the phone can read it.
+  if (subject.includes("{{")) {
+    problems.push('holds "{{", the start of a template action, and no subject may: it could put the code or a sign-in link where inbox lists and lock screens show it.');
+  }
+  // A mail app would show `=?utf-8?q?=68ttps=3A=2F=2F…?=` decoded, as a link.
+  if (subject.includes("=?")) {
+    problems.push('holds "=?", the start of an encoded word, which a mail app decodes, so it could spell out what the other checks look for.');
+  }
+  // As a mail app shows a subject, and as the checks read a template's words,
+  // so whatever they find in a template they find here too, and a name
+  // between angle brackets, which a subject shows, is not taken out as a tag.
+  const views = [shownPlain(subject), shownText(subject)];
+  problems.push(...markerProblems(subject, views));
+  if (views.some(addressIn)) problems.push(ADDRESS);
+  return problems;
+}
+
+/** What is wrong with a payload, as messages that name a setting, never a body or a subject. */
 export function payloadProblems(payload) {
   const problems = [];
   if (payload.mailer_otp_length !== CODE_LENGTH) {
@@ -287,6 +483,11 @@ export function payloadProblems(payload) {
     problems.push(`rate_limit_token_refresh must be at least ${TOKEN_REFRESH_PER_5_MINUTES} session refreshes per network address in 5 minutes (threat 253).`);
   }
   for (const [key, value] of Object.entries(payload)) {
+    if (key.startsWith("mailer_subjects_")) {
+      if (typeof value !== "string" || value.trim() === "") problems.push(`${key} is empty.`);
+      else for (const reason of subjectProblems(value)) problems.push(`${key} ${reason}`);
+      continue;
+    }
     if (!key.endsWith("_content")) continue;
     if (typeof value !== "string" || value.trim() === "") {
       problems.push(`${key} is empty.`);
@@ -305,8 +506,7 @@ export function payloadProblems(payload) {
     } else if (value.includes("{{")) {
       problems.push(`${key} holds a template action, and only the code emails may, for the code alone.`);
     }
-    const lower = value.toLowerCase();
-    for (const marker of LINK_MARKERS) if (lower.includes(marker.toLowerCase())) problems.push(`${key} contains "${marker}": no email may carry a link.`);
+    for (const reason of markupProblems(value)) problems.push(`${key} ${reason}`);
   }
   return problems;
 }
@@ -440,16 +640,17 @@ async function call(ref, token, init = {}) {
 /**
  * The script. `stdin` and `platform` can be replaced so that tests reach the
  * clipboard path on any system; the clipboard itself is always pbpaste and
- * pbcopy, found on PATH.
+ * pbcopy, found on PATH. `root`, the folder that holds supabase/, can be too,
+ * so that a test can give it an email it must refuse.
  */
-export async function main(argv = process.argv.slice(2), { stdin = readStdin, platform = process.platform } = {}) {
+export async function main(argv = process.argv.slice(2), { stdin = readStdin, platform = process.platform, root = path.join(import.meta.dirname, "..") } = {}) {
   const ref = parseRef(argv[0]);
   if (!ref || argv.length !== 1) {
     console.error(USAGE);
     return 1;
   }
 
-  const payload = buildPayload(path.join(import.meta.dirname, ".."));
+  const payload = buildPayload(root);
   const problems = payloadProblems(payload);
   if (problems.length > 0) {
     for (const problem of problems) console.error(problem);

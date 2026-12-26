@@ -1,14 +1,17 @@
 import { act, render, screen } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
+import { renderToString } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { observe, requestSent, resetSpell } from "@/lib/auth/busy-spell";
 import { sessionBusyResponse } from "@/lib/auth/session-busy";
-import { itemPath, noteDeleted, noteOpened, resetOpened } from "@/lib/items/opened";
+import { itemPath, noteDeleted, noteLeftBy, noteOpened, resetOpened } from "@/lib/items/opened";
 import { toListItem, type ListItem } from "@/lib/items/summary";
 
 import { ItemList } from "./item-list";
+import { HomeHeading } from "./item-row";
 import { SaveProvider } from "./save-provider";
+import { SettingsLink } from "./top-bar-actions";
 
 // Back from an item puts focus on the row that was opened, on a simulated
 // page (USE-35). What is tested is the app's own part: the note that a row
@@ -18,9 +21,10 @@ import { SaveProvider } from "./save-provider";
 // (docs/ARCHITECTURE.md, "How behaviour is tested").
 
 // Outside the App Router a Link has no router to talk to. A plain link keeps
-// what return focus looks for: the row's href.
+// what return focus looks for, its href, and a press calls its onNavigate.
 vi.mock("next/link", () => ({
-  default: ({ href, children, className }: { href: unknown; children?: ReactNode; className?: string }) => createElement("a", { href: String(href), className }, children),
+  default: ({ href, children, className, onNavigate }: { href: unknown; children?: ReactNode; className?: string; onNavigate?: () => void }) =>
+    createElement("a", { href: String(href), className, onClick: (event: Event) => (event.preventDefault(), onNavigate?.()) }, children),
 }));
 
 const OWNER = "11111111-1111-4111-8111-111111111111";
@@ -37,12 +41,26 @@ const C = row("cccccccc-cccc-4ccc-8ccc-cccccccccccc", "Third made-up item");
 /** Home's list, inside `main` as the page draws it. */
 const home = (items: ListItem[], serverNow = NOW) => createElement("main", null, createElement(ItemList, { owner: OWNER, initial: { items, nextCursor: null }, serverNow }));
 
+/** Home's page as it draws it: the top bar's "Settings", then the heading and the list. */
+const homePage = (items: ListItem[]) =>
+  createElement(
+    "div",
+    null,
+    createElement("header", null, createElement(SettingsLink, { className: "" })),
+    createElement("main", null, createElement(HomeHeading), createElement(ItemList, { owner: OWNER, initial: { items, nextCursor: null }, serverNow: NOW })),
+  );
+
+/** The browser stepped back through history to home from `pathname`, as Back does. */
+function goBackFrom(pathname: string) {
+  history.pushState(null, "", pathname);
+  history.replaceState(null, "", "/");
+  window.dispatchEvent(new PopStateEvent("popstate"));
+}
+
 /** A row was pressed, its item was shown, and the browser stepped back through history. */
 function openThenGoBack(item: ListItem) {
   noteOpened(item.id);
-  history.pushState(null, "", itemPath(item.id));
-  history.replaceState(null, "", "/");
-  window.dispatchEvent(new PopStateEvent("popstate"));
+  goBackFrom(itemPath(item.id)!);
 }
 
 /** Home is drawn, and its return focus, which waits a moment, has run. */
@@ -113,6 +131,43 @@ describe("coming back to home from an item", () => {
   });
 });
 
+// USE-188: a step back to home puts focus on the control that led away from
+// it, wherever the person went from there, and on home's heading when that
+// control is gone and is not a row.
+describe("coming back to home from another page", () => {
+  it("puts focus on Settings on the Back from it, not on the row opened before", async () => {
+    openThenGoBack(B);
+    noteLeftBy("/settings");
+    goBackFrom("/settings");
+    await showHome(homePage([A, B, C]));
+    expect(document.activeElement).toBe(screen.getByRole("link", { name: "Settings" }));
+  });
+
+  it("puts focus on the row on the Back from its item, after a Back from Settings", async () => {
+    noteLeftBy("/settings");
+    goBackFrom("/settings");
+    openThenGoBack(B);
+    await showHome(homePage([A, B, C]));
+    expect(document.activeElement).toBe(linkTo(B));
+  });
+
+  it("puts focus on home's heading when the control that led away is gone", async () => {
+    // The guide's "Import screenshots", and a list has taken the guide's place meanwhile.
+    noteLeftBy("/import");
+    goBackFrom("/import");
+    await showHome(homePage([A, B, C]));
+    const heading = screen.getByRole("heading", { level: 1, name: "Saved items" });
+    expect(document.activeElement).toBe(heading);
+    expect(heading.tabIndex).toBe(-1);
+  });
+
+  it("puts focus on home's heading when the row that led away is nowhere in the list", async () => {
+    openThenGoBack(B);
+    await showHome(homePage([A, C]));
+    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1, name: "Saved items" }));
+  });
+});
+
 // USE-130 fix round 1: a server-drawn thumbnail can fail before the page's
 // script runs (a quick 429 from the image route), and then no error event
 // arrives. The simulated page loads no picture, so every <img> in it is
@@ -130,6 +185,22 @@ describe("a thumbnail that failed before the page's script ran", () => {
     expect(pictures()).toHaveLength(0);
     // The placeholder's image icon is there instead.
     expect(document.querySelector("main li svg")).not.toBeNull();
+  });
+
+  // USE-148: until the script runs, nothing above can remove a failed
+  // picture, so the page the server draws carries the cover in CSS alone: an
+  // `::after` layer in `sunken` over the whole picture, which Chromium draws
+  // only for a picture that failed (checked there by the designer, and by QA
+  // on the built app; the simulated page draws no CSS).
+  it("is drawn by the server with the CSS cover that hides a failed picture before the script runs", () => {
+    const page = new DOMParser().parseFromString(renderToString(createElement(SaveProvider, null, home([PICTURE]))), "text/html");
+    const picture = page.querySelector("main li img");
+    expect(picture?.getAttribute("src")).toBe(ROUTE);
+    const classes = picture?.getAttribute("class")?.split(" ");
+    // The picture fills the thumbnail's box, and the layer fills the picture.
+    expect(classes).toEqual(expect.arrayContaining(["absolute", "inset-0", "size-full", "after:absolute", "after:inset-0", "after:bg-sunken"]));
+    // The kind icon is under it, for when the script removes the picture.
+    expect(picture?.parentElement?.querySelector("svg")).not.toBeNull();
   });
 
   it.each([

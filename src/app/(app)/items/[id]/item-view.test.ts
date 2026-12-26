@@ -87,6 +87,8 @@ const ATTRIBUTES = new Set([
   ...["class", "role", "type", "disabled", "dir", "id", "dateTime", "aria-hidden", "aria-expanded", "aria-labelledby", "aria-label", "focusable", "tabindex"],
   // The delete confirmation's description: ids from useId, never saved data (USE-45).
   "aria-describedby",
+  // Marks a message that fades in as it is put in (look A's moment 14). Always "true".
+  "data-fade-in",
   ...["href", "target", "rel", "referrerPolicy", "src", "alt", "loading", "decoding"],
   ...["width", "height", "viewBox", "fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "d", "x", "y", "rx", "cx", "cy", "r"],
 ]);
@@ -725,6 +727,15 @@ describe("the could-not-load screen of the item page", () => {
     const html = renderToStaticMarkup(createElement(SaveProvider, { initial: INITIAL_SAVE_STATE }, createElement(ItemLoadError)));
     expect(html).toContain("Couldn&#x27;t load this item");
     expect(html).toContain("Try again");
+  });
+
+  // Look A's moment 9 (USE-312): it replaces the loading bars as home's error
+  // does, with one 100ms fade around all of it, drawn by the server so it
+  // plays before the page's script runs.
+  it("is drawn inside the fade that replaces the loading bars, as one block", () => {
+    const html = renderToStaticMarkup(createElement(SaveProvider, { initial: INITIAL_SAVE_STATE }, createElement(ItemLoadError)));
+    expect(html).toMatch(/^<div class="rows-arrive"><section class="px-6 pt-\[120px\] md:px-0" role="alert"><h1 [^>]*>Couldn&#x27;t load this item<\/h1>[\s\S]*Try again<\/button><\/section><\/div>$/);
+    expect(html).not.toContain("data-fade-in");
   });
 });
 

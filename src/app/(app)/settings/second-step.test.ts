@@ -9,6 +9,7 @@ import { initialTokenScreen } from "@/lib/tokens/screen";
 import type { TokenSummary } from "@/lib/tokens/types";
 
 import { SaveProvider } from "../save-provider";
+import { LostAuthenticatorApp } from "../../sign-in/app-code/lost-app";
 import { keyGroups, REVIEW_AUTHENTICATOR_TEXT } from "./second-step";
 import { SettingsLoading, SettingsScreen } from "./settings-screen";
 
@@ -32,7 +33,7 @@ const LINK = `otpauth://totp/Tuckaway:owner@example.com?issuer=Tuckaway&secret=$
 const SETUP: Setup = { factorId: "5f0c6c3e-1d2b-4a5c-9e8f-7a6b5c4d3e2f", key: KEY, qrUrl: "blob:http://localhost:3000/0b9f3c1e-2a4d-4c5e-8f6a-7b8c9d0e1f2a", link: LINK, replacedUnfinished: false };
 const TOKEN: TokenSummary = { id: "00000000-0000-4000-8000-000000000001", label: "Phone", createdAt: "2026-11-28T09:00:00Z", lastUsedAt: null, revokedAt: null };
 
-type Options = { tokens?: TokenSummary[] | null; importOnDevice?: boolean; phone?: boolean; stale?: boolean };
+type Options = { tokens?: TokenSummary[] | null; importOnDevice?: boolean; phone?: boolean; stale?: boolean; contactEmail?: string | null };
 
 function render(state: SecondStepScreen, options: Options = {}): string {
   const tokens = options.tokens === undefined ? [TOKEN] : options.tokens;
@@ -50,6 +51,7 @@ function render(state: SecondStepScreen, options: Options = {}): string {
     importOnDevice: options.importOnDevice ?? false,
     secondStepState: state,
     phone: options.phone ?? false,
+    contactEmail: options.contactEmail ?? null,
   };
   const html = renderToStaticMarkup(createElement(SaveProvider, { initial: { ...INITIAL_SAVE_STATE, stale: options.stale ?? false } }, createElement(SettingsScreen, props)));
   return html.replace(/<script>addEventListener\("submit",[^<]*<\/script>/g, "");
@@ -116,7 +118,18 @@ describe("the section", () => {
     expect(words).toContain("Moving to a new phone? Turn this off with a code from your old phone, then turn it on again with the new one.");
     expect(html).toMatch(/<details class="group mt-1"><summary[^>]*>Lost your authenticator app\?<svg/);
     expect(html).not.toMatch(/<details[^>]*\sopen/);
-    expect(words).toContain('If not, whoever runs this Tuckaway can remove the authenticator app from your account. The README explains how, under "If you lose your authenticator app". Then a code from your email is enough to sign in. There are no backup codes.');
+  });
+
+  it("on: the lost-app panel is the app-code step's, with this Tuckaway's contact address or, with none, no link (USE-221)", () => {
+    // The panel's words are checked in lost-app.test.ts; here, that Settings draws the same panel with the address it was given.
+    for (const contactEmail of ["help@example.com", null]) {
+      const html = section(render(on, { contactEmail }));
+      expect(html.match(/<details class="group mt-1">[\s\S]*?<\/details>/)?.[0]).toBe(renderToStaticMarkup(createElement(LostAuthenticatorApp, { contactEmail, className: "mt-1" })));
+      expect(text(html)).not.toContain("README");
+    }
+    expect(section(render(on, { contactEmail: null }))).not.toMatch(/<a\s/);
+    // Off, there is no panel, and so no address.
+    expect(section(render(off, { contactEmail: "help@example.com" }))).not.toContain("help@");
   });
 
   it("could not be read: the error and Try again, named for what it checks, and never drawn as off", () => {
@@ -264,7 +277,7 @@ describe("2b, add Tuckaway to your authenticator app", () => {
   it("could not make the key (review_account): the reason only, as an alert, with no Try again", () => {
     const html = sheet(render(run(off, { type: "open_on", old: false }, { type: "key_start", request: 1 }, { type: "key_failed", request: 1, problem: "review_account" })));
     expect(REVIEW_AUTHENTICATOR_TEXT).toBe("Couldn't get a setup key: the authenticator app can't be turned on for this shared review account. Nothing changed.");
-    expect(html).toMatch(new RegExp(`<div role="alert" class="mt-4"><p class="flex items-start gap-2 text-label text-foreground"><svg[^>]*aria-hidden="true"[\\s\\S]*?</svg><span class="min-w-0 wrap-break-word">${REVIEW_AUTHENTICATOR_TEXT.replace(/'/g, "&#x27;")}</span></p></div>`));
+    expect(html).toMatch(new RegExp(`<div role="alert" class="mt-4"><p data-fade-in="true" class="flex items-start gap-2 text-label text-foreground"><svg[^>]*aria-hidden="true"[\\s\\S]*?</svg><span class="min-w-0 wrap-break-word">${REVIEW_AUTHENTICATOR_TEXT.replace(/'/g, "&#x27;")}</span></p></div>`));
     expect(html).not.toContain("text-danger");
     expect(text(html)).not.toContain("Try again");
     expect(text(html)).not.toContain("Getting your setup key…");
@@ -274,6 +287,8 @@ describe("2b, add Tuckaway to your authenticator app", () => {
 
   it("the copy results", () => {
     expect(text(sheet(render(run(withKey(), { type: "copied", ok: true }))))).toContain("Copied. Paste it into your authenticator app.");
+    // The line fades in as it appears, as "Saved." does (look A's moment 14).
+    expect(sheet(render(run(withKey(), { type: "copied", ok: true })))).toMatch(/<p data-fade-in="true" class="flex items-start gap-2"><svg[\s\S]*?<\/svg><span>Copied. Paste it into your authenticator app.<\/span><\/p>/);
     expect(text(sheet(render(run(withKey(), { type: "copied", ok: false }))))).toContain("Couldn't copy. Press and hold the key to select it, then copy it yourself.");
     // A second press says it again: the words change by a no-break space nobody sees or hears.
     const twice = sheet(render(run(withKey(), { type: "copied", ok: true }, { type: "copied", ok: true })));

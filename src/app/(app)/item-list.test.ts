@@ -76,6 +76,10 @@ const ATTRIBUTES = new Set([
   ...["id", "for", "placeholder", "maxLength", "enterKeyHint", "autoComplete", "autoCapitalize", "value", "aria-label", "aria-busy", "href"],
   // Marks where focus goes when a deleted row leaves nothing to focus (USE-45). Always empty.
   ...["data-return-focus", "tabindex"],
+  // The out-of-date notice's heading: marked for the add sheet, which gives it focus as it closes, and described by the paragraph (USE-248).
+  ...["data-stale-heading", "aria-describedby"],
+  // Marks a message that fades in as it is put in (look A's moment 14). Always "true".
+  "data-fade-in",
   ...["width", "height", "viewBox", "fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "d", "x", "y", "rx", "cx", "cy", "r"],
 ]);
 
@@ -304,8 +308,9 @@ describe("the could-not-load screen", () => {
     expect(html).toContain("Try again");
     expect(html).not.toContain("<ul");
     expect(html).not.toContain("Saved in this visit");
-    // On its own, the block sits where the empty state does.
-    expect(html).toContain('<section class="px-6 pt-[120px] md:px-0" role="alert">');
+    // On its own, the block sits where the empty state does, with 6rem below
+    // "Try again", so the floating Save button never covers it (USE-184).
+    expect(html).toContain('<section class="px-6 pt-[120px] pb-24 md:px-0 md:pb-0" role="alert">');
   });
 
   it("lists what is saved while it shows, so a save is not silent", () => {
@@ -617,7 +622,7 @@ describe("the review account's notice", () => {
     renderToStaticMarkup(createElement(SaveProvider, { initial: INITIAL_SAVE_STATE }, createElement(ItemList, { owner: ALICE, initial: { items, nextCursor: null }, serverNow: NOW, reviewAccount, ...extra })));
   const LINE1 = `<p class="text-label font-medium text-foreground">${REVIEW_NOTICE.line1}</p>`;
   const LINE2 = `<p class="mt-1 text-meta text-muted">${REVIEW_NOTICE.line2.replace(/'/g, "&#x27;")}</p>`;
-  const notice = (classes: string) => `<div class="flex items-start gap-2 ${classes}"><svg width="20" height="20"`;
+  const notice = (classes: string) => `<div data-fade-in="true" class="flex items-start gap-2 ${classes}"><svg width="20" height="20"`;
   const items = [toListItem(source({ title: "A sample item" }))];
   const reached = { usedBytes: 302_000_000, budgetBytes: 300_000_000, resetsAt: "2026-12-09T00:00:00.000Z", reached: true };
   const aiPaused = { spentUsd: 0.3, ceilingUsd: 0.3, paused: "user", resumesAt: "2026-12-06T00:00:00.000Z" };
@@ -641,7 +646,7 @@ describe("the review account's notice", () => {
     expect(at).toBeLessThan(html.indexOf(LINE1));
     expect(html.indexOf(LINE1)).toBeLessThan(html.indexOf(">Recent<"));
     // The info icon, in muted, not the pending colour or a warning.
-    expect(html.slice(at, html.indexOf(LINE1))).toMatch(/^<div class="[^"]*"><svg [^>]*aria-hidden="true"[^>]*class="shrink-0 text-muted">/);
+    expect(html.slice(at, html.indexOf(LINE1))).toMatch(/^<div data-fade-in="true" class="[^"]*"><svg [^>]*aria-hidden="true"[^>]*class="shrink-0 text-muted">/);
   });
 
   it("is not a live region, takes no focus and has nothing to press", () => {
@@ -660,7 +665,7 @@ describe("the review account's notice", () => {
     expect(html.indexOf("Images are paused</p>")).toBeLessThan(html.indexOf("Reading is paused</p>"));
     expect(html.indexOf("Reading is paused</p>")).toBeLessThan(html.indexOf(">Recent<"));
     // Only the last of them, the AI's, keeps the 20px above Recent.
-    const classes = (line: string) => [...html.slice(0, html.indexOf(line)).matchAll(/<div class="flex items-start gap-2 ([^"]*)"><svg/g)].at(-1)?.[1];
+    const classes = (line: string) => [...html.slice(0, html.indexOf(line)).matchAll(/<div data-fade-in="true" class="flex items-start gap-2 ([^"]*)"><svg/g)].at(-1)?.[1];
     expect([LINE1, "Images are paused</p>", "Reading is paused</p>"].map(classes)).toEqual(["mt-4 px-4 md:px-3", "mt-4 px-4 md:px-3", "mt-4 mb-5 px-4 md:px-3"]);
   });
 

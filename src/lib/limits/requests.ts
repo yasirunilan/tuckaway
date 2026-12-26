@@ -2,31 +2,34 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 
 import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
-import { isSecondFactorRequired, isSessionEnded } from "@/lib/auth/session-ended";
+import { isSessionRefused } from "@/lib/auth/session-ended";
+import { SMALL_IMAGE_STORED_MAX_BYTES, SMALL_IMAGE_STORED_MIN_BYTES } from "@/lib/images/small-size";
 
 import { dataBudgetResponse } from "./data-budget";
 
-// Each account's requests per minute and per UTC day, of five kinds (USE-116
-// and USE-130, threats 94 and 207): search, export, the item page's data,
-// capture with upload, and images. They guard the hosting plan's monthly
+// Each account's requests per minute and per UTC day, of six kinds (USE-116,
+// USE-130 and USE-336, threats 94 and 207): search, export, the item page's
+// data, capture with upload, images, and home's asks about its waiting rows. They guard the hosting plan's monthly
 // function allowance and transfer, which every account shares, and the
 // database behind it. The count is kept in the database (`take_request`,
-// `take_image_units`, `take_image_file`, `verify_capture_token`), so it holds
-// across function instances and regions, and requests sent at the same moment
-// are counted one after the other.
+// `take_image_units`, `take_image_file`, `take_small_image_file`,
+// `verify_capture_token`), so it holds across function instances and
+// regions, and requests sent at the same moment are counted one after the
+// other.
 //
 // Images are counted in units of 256 KiB (`IMAGE_UNIT_BYTES`), not in
 // requests, so their limit also caps the bytes the app sends: each image
 // request is one unit, and a file larger than a unit one more for each unit
 // it has started, counted from storage's own record of the file before it is
-// read (USE-183).
+// read (USE-183). A small copy is one unit at most, and its stored length is
+// what it counts as sent (USE-115).
 //
 // The numbers are deployment settings, because only the app's own server
 // spends the allowance: a person who calls `take_request` with larger numbers
 // changes only that answer to themselves. The clients' side, and the words,
 // are in ./slow-down.ts.
 
-export const REQUEST_KINDS = ["search", "export", "item", "capture", "image"] as const;
+export const REQUEST_KINDS = ["search", "export", "item", "capture", "image", "status"] as const;
 export type RequestKind = (typeof REQUEST_KINDS)[number];
 /** The kinds counted one request at a time, through `take_request`. Images are counted in units, through `take_image_units`. */
 export type CountedKind = Exclude<RequestKind, "image">;
@@ -37,7 +40,8 @@ export type RequestLimit = { perMinute: number; perDay: number };
  * The owner's numbers of 9 December 2026 (USE-100, question 3), except
  * search a minute, and images (USE-130). One account at the first four
  * limits makes at most about 54,000 requests a month, about 5% of the Hobby
- * plan's million: the days bind, not the minutes. Images add at most 12,000.
+ * plan's million: the days bind, not the minutes. Images add at most 12,000,
+ * and home's asks about its waiting rows (USE-336) at most 18,000.
  */
 export const DEFAULT_REQUEST_LIMITS: Readonly<Record<RequestKind, RequestLimit>> = {
   // 30 a minute, not the owner's 20: a slow typist's search runs after each
@@ -55,6 +59,13 @@ export const DEFAULT_REQUEST_LIMITS: Readonly<Record<RequestKind, RequestLimit>>
   // which also has the export's downloads share it; to change it, set it here
   // and in the docs that name it.
   image: { perMinute: 200, perDay: 400 },
+  // Home's asks about its waiting rows (USE-336), a kind of their own so
+  // they never use up the item page's requests. 6 a minute is the issue's
+  // line 5; the day covers 50 saves that each wait up to 2 minutes, or one
+  // row that never finishes, on screen all day (at most about 163 asks).
+  // Recommended to the owner on 25 December 2026 (USE-336, question 5); to
+  // change it, set it here and in the docs that name it.
+  status: { perMinute: 6, perDay: 600 },
 };
 
 export const REQUEST_LIMIT_SETTINGS: Readonly<Record<RequestKind, string>> = {
@@ -63,6 +74,7 @@ export const REQUEST_LIMIT_SETTINGS: Readonly<Record<RequestKind, string>> = {
   item: "REQUEST_LIMIT_ITEM",
   capture: "REQUEST_LIMIT_CAPTURE",
   image: "REQUEST_LIMIT_IMAGE",
+  status: "REQUEST_LIMIT_STATUS",
 };
 
 // Two whole numbers from 1 to 9,999,999, per minute then per day, with a
@@ -108,6 +120,27 @@ export function requestLimitOrReport(kind: RequestKind, env: Record<string, stri
 }
 
 /**
+ * The part of each minute's capture requests that an import's requests may
+ * use (USE-194, decision 203): four fifths, so 48 of the default 60. It is
+ * the share imports already have of the AI money (USE-56) and of the day's
+ * new items (USE-189). The owner's number (morning item 20 of 22 December
+ * 2026): another part is a change to this one line, such as 5/6 for 50 of
+ * 60 or 2/3 for 40 of 60, and to the tests and docs that quote 48.
+ */
+export const IMPORT_MINUTE_SHARE = { numerator: 4, denominator: 5 } as const;
+
+/**
+ * The limit an import's capture request is counted with: the minute's
+ * `IMPORT_MINUTE_SHARE`, rounded down and at least 1 (48 of 60, 24 of 30),
+ * and the same day, which is not shared out. Never above the whole minute,
+ * so the import's mark can only refuse a request, never let one in.
+ */
+export function importCaptureLimit(limit: RequestLimit): RequestLimit {
+  const share = Math.floor((limit.perMinute * IMPORT_MINUTE_SHARE.numerator) / IMPORT_MINUTE_SHARE.denominator);
+  return { perMinute: Math.min(limit.perMinute, Math.max(1, share)), perDay: limit.perDay };
+}
+
+/**
  * Whether the request may go on.
  * - `allowed`: it was counted and is within both limits.
  * - `slow_down`: it is over a limit. `retryAfter` is the whole seconds until
@@ -134,6 +167,23 @@ export class RequestCountError extends Error {
   }
 }
 
+/**
+ * The database does not know the kind (22023): its migration is not applied
+ * yet. Only `status` (USE-336) can meet this, on a database the app was
+ * pushed ahead of; its endpoint then answers 503 `not_ready`. Every other
+ * caller treats it as the `RequestCountError` it is. The database's message
+ * is not read.
+ */
+export class RequestKindUnknownError extends RequestCountError {
+  constructor() {
+    super();
+    this.name = "RequestKindUnknownError";
+  }
+}
+
+/** The database's code for an argument it refuses: from `take_request`, a kind it does not know, since the limits are checked here first. */
+const UNKNOWN_KIND = "22023";
+
 /** The count is one small write. One that has not answered by now will not in time. */
 export const REQUEST_COUNT_TIMEOUT_MS = 5000;
 
@@ -150,16 +200,22 @@ export function verdictOfWait(seconds: number): RequestVerdict {
  * Count one request of `kind` for the signed-in account, with its own client:
  * `take_request` answers for `auth.uid()` only. Throws `RequestCountError`
  * when the database gives no usable answer; the endpoint then fails rather
- * than going on uncounted.
+ * than going on uncounted. It is a `RequestKindUnknownError` when the
+ * database doesn't know the kind yet.
  */
 export async function takeRequest(supabase: SupabaseClient, kind: CountedKind, limit: RequestLimit, timeoutMs: number = REQUEST_COUNT_TIMEOUT_MS): Promise<RequestVerdict> {
-  return verdictOf(() => supabase.rpc("take_request", { p_kind: kind, p_per_minute: limit.perMinute, p_per_day: limit.perDay }).abortSignal(AbortSignal.timeout(timeoutMs)));
+  return verdictOf(() => supabase.rpc("take_request", { p_kind: kind, p_per_minute: limit.perMinute, p_per_day: limit.perDay }).abortSignal(AbortSignal.timeout(timeoutMs)), true);
 }
 
 const SIGNED_OUT: { outcome: "signed_out" } = { outcome: "signed_out" };
 
-/** The answer's one row, or `SIGNED_OUT` itself. Throws `RequestCountError` when there is no usable answer. */
-async function answerOf(ask: () => PromiseLike<{ data: unknown; error: unknown }>): Promise<unknown> {
+/**
+ * The answer's one row, or `SIGNED_OUT` itself. Throws `RequestCountError`
+ * when there is no usable answer, and `RequestKindUnknownError` when
+ * `kindCounted` (`take_request`, which takes a kind) and the database does
+ * not know it.
+ */
+async function answerOf(ask: () => PromiseLike<{ data: unknown; error: unknown }>, kindCounted = false): Promise<unknown> {
   let answer: { data: unknown; error: unknown };
   try {
     answer = await ask();
@@ -167,15 +223,16 @@ async function answerOf(ask: () => PromiseLike<{ data: unknown; error: unknown }
     throw new RequestCountError();
   }
   if (answer.error) {
-    if (isSessionEnded(answer.error) || isSecondFactorRequired(answer.error)) return SIGNED_OUT;
+    if (isSessionRefused(answer.error)) return SIGNED_OUT;
+    if (kindCounted && (answer.error as { code?: unknown }).code === UNKNOWN_KIND) throw new RequestKindUnknownError();
     throw new RequestCountError();
   }
   return Array.isArray(answer.data) ? answer.data[0] : answer.data;
 }
 
 /** The verdict in a count's answer. Throws `RequestCountError` when there is no usable one. */
-async function verdictOf(ask: () => PromiseLike<{ data: unknown; error: unknown }>): Promise<RequestVerdict> {
-  const answer = await answerOf(ask);
+async function verdictOf(ask: () => PromiseLike<{ data: unknown; error: unknown }>, kindCounted = false): Promise<RequestVerdict> {
+  const answer = await answerOf(ask, kindCounted);
   if (answer === SIGNED_OUT) return SIGNED_OUT;
   const row = takeRow.safeParse(answer);
   if (!row.success || row.data.allowed !== (row.data.retry_after_seconds === 0)) throw new RequestCountError();
@@ -330,6 +387,54 @@ export type TakeImageFile = (supabase: SupabaseClient, itemId: string, ifNoneMat
 
 /** The app's: the deployment's image limit, read for each request, then the file's count. */
 export const takeSessionImageFile: TakeImageFile = async (supabase, itemId, ifNoneMatch) => takeImageFile(supabase, itemId, ifNoneMatch, requestLimitOrReport("image"));
+
+/**
+ * The count of one of the caller's own small copies (USE-115, decision 166),
+ * made as `takeImageFile` makes an original's, before storage is asked for
+ * it. There is no `slow_down`: a small copy is one unit at most, which the
+ * route's first count took, and `allowed` counts its stored length, 30 to
+ * 61,469 bytes, as sent; `unusable` is a stored size outside those.
+ */
+export type SmallImageFileVerdict = Exclude<ImageFileVerdict, { outcome: "slow_down" }>;
+
+/**
+ * Count the signed-in account's own small copy of an item with its own
+ * client: `take_small_image_file` answers for `auth.uid()` only, and only
+ * for the one name derived for the caller's own image item that the item
+ * records. It takes no limits. `ifNoneMatch` is the browser's one checked
+ * ETag, or null. Throws `RequestCountError` as `takeImageFile` does.
+ */
+export async function takeSmallImageFile(
+  supabase: SupabaseClient,
+  itemId: string,
+  ifNoneMatch: string | null,
+  timeoutMs: number = REQUEST_COUNT_TIMEOUT_MS,
+): Promise<SmallImageFileVerdict> {
+  if (!ITEM_ID.test(itemId)) throw new RequestCountError();
+  const answer = await answerOf(() => supabase.rpc("take_small_image_file", { p_item_id: itemId, p_if_none_match: ifNoneMatch }).abortSignal(AbortSignal.timeout(timeoutMs)));
+  if (answer === SIGNED_OUT) return SIGNED_OUT;
+  const row = fileRow.safeParse(answer);
+  if (!row.success) throw new RequestCountError();
+  const { outcome, retry_after_seconds: seconds, budget_resets_at: resetsAt, file_bytes: bytes, etag } = row.data;
+  if (outcome === "allowed") {
+    if (seconds !== 0 || resetsAt !== null || bytes === null || bytes < SMALL_IMAGE_STORED_MIN_BYTES || bytes > SMALL_IMAGE_STORED_MAX_BYTES) throw new RequestCountError();
+    return { outcome, bytes };
+  }
+  if (bytes !== null || outcome === "slow_down") throw new RequestCountError();
+  if (outcome === "data_budget") {
+    if (seconds === null || seconds < 1 || resetsAt === null) throw new RequestCountError();
+    return { outcome, retryAfter: seconds, resetsAt: new Date(Date.parse(resetsAt)).toISOString() };
+  }
+  if (seconds !== null || resetsAt !== null) throw new RequestCountError();
+  if (outcome === "not_modified") {
+    if (etag === null) throw new RequestCountError();
+    return { outcome, etag };
+  }
+  return { outcome };
+}
+
+/** What the image route is given for `?size=small`: count the caller's own small copy, with the caller's own client. */
+export type TakeSmallImageFile = (supabase: SupabaseClient, itemId: string, ifNoneMatch: string | null) => Promise<SmallImageFileVerdict>;
 
 /** Fixed words, for every caller: the app's own pages show their own. */
 export const SLOW_DOWN_MESSAGE = "Too many requests. Try again after the number of seconds in Retry-After.";

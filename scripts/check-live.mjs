@@ -7,7 +7,11 @@
 //     security headers of the sign-in page. It covers only what a signed-out
 //     visitor downloads: the scripts of the pages behind sign-in (home,
 //     settings, an item) are named only in those pages, so they are not
-//     reached. It sends only GET requests to the address given.
+//     reached. It reads them with GET requests only. Then it loads the
+//     sign-in page once in headless Chrome, as a signed-out visitor's browser
+//     would, and fails on any content security policy violation there
+//     (USE-186, ./live-policy.mjs). Chrome is found as for `pnpm test:built`:
+//     CHROME_PATH, or where it is usually installed.
 //
 //   pnpm check:live --local
 //     A production build on this computer (`pnpm build` first, with the same
@@ -24,15 +28,31 @@
 //     BACKUP_DATABASE_URL, BACKUP_B2_KEY_ID, BACKUP_B2_KEY, BACKUP_B2_BUCKET
 //     and BACKUP_HEALTHCHECK_URL (USE-47), if they are set in this shell.
 //     Each may be given as the value alone or as its whole line as stored,
-//     `NAME=value` (USE-153).
+//     `NAME=value` (USE-153), and the next key also as the line its key file
+//     holds it in, `CONTENT_KEY=…` (USE-160). These forms would be searched
+//     for whole and never found, so they are not searched for, and the check
+//     fails:
+//       - a value of more than one line, such as both of the content key's
+//         stored lines pasted together (USE-160);
+//       - another setting's line, such as the check value's (USE-160);
+//       - a line with `export ` in front, as a shell file writes it, for
+//         every secret (USE-263);
+//       - a value in single or double quotes, as env files often write it,
+//         given alone or as the setting's line (`NAME="…"`), for every secret
+//         (USE-263);
+//       - a content key, either one, that isn't in a key's form, `k<id>.` and
+//         43 characters, such as both of its stored lines joined by a space,
+//         a tab or a U+2028 or U+2029 separator (USE-263).
 // They print only "found" or "not found" for each name, never a value. Set the
 // secrets in the shell for the one command, not in a file:
 //
 //   SUPABASE_SECRET_KEY=... CRON_SECRET=... pnpm check:live https://<your-app>.vercel.app
 //
 // Exit code 1 means a secret or a marker was found, a file could not be read,
-// or (live mode) the sign-in page has no content security policy, or no
-// strict-transport-security header on an https address.
+// a setting was given in one of the forms above that aren't searched for, or
+// (live mode) the sign-in page has no content security policy, no
+// strict-transport-security header on an https address, or broke its policy
+// in Chrome, or the check in Chrome could not be run.
 
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -54,6 +74,17 @@ const SECRET_NAMES = [
   "BACKUP_B2_BUCKET",
   "BACKUP_HEALTHCHECK_URL",
 ];
+// A replacing key's file holds it as CONTENT_KEY=…, the name it takes once the
+// owner switches (scripts/content-key.mjs), so that line is the next key's too.
+const STORED_AS = { CONTENT_KEY_NEXT: ["CONTENT_KEY"] };
+// Every setting whose line the owner keeps. A secret given as another one's
+// line is refused, naming only that setting, never searched for whole.
+const LINE_NAMES = [...SECRET_NAMES, "CONTENT_KEY_CHECK", "CONTENT_KEY_NEXT_CHECK"];
+// The content keys' one form, as the app reads it (src/lib/crypto/main-key.ts):
+// the key's id, k0 or k1 to k999 with no leading zero, a dot, and its 32
+// bytes in 43 base64url characters.
+const CONTENT_KEY_FORM = /^k(?:0|[1-9][0-9]{0,2})\.[A-Za-z0-9_-]{43}$/;
+const CONTENT_KEYS = ["CONTENT_KEY", "CONTENT_KEY_NEXT"];
 const MARKERS = ["sb_secret_", "service_role"];
 const HEADERS = [
   "content-security-policy",
@@ -154,6 +185,26 @@ async function collectLive(raw) {
   console.log("This covers only what a signed-out visitor downloads. For the scripts of the pages behind sign-in, use --local.");
   if (scripts.length === 0) problems.push("No scripts were found on the sign-in page. Check the address.");
   if (unreadable > 0) problems.push("Some scripts could not be read, so the check is incomplete.");
+
+  // One load in Chrome, where only this host and the hosts the policy names
+  // resolve. Imported here, so that --local loads nothing of the browser's.
+  console.log("\nThe sign-in page in Chrome, under its content security policy:");
+  const policy = page.response.headers.get("content-security-policy");
+  if (!policy) {
+    console.log("  NOT RUN (the page has no policy)");
+  } else {
+    const { checkPagePolicy } = await import("./live-policy.mjs");
+    const checked = await checkPagePolicy(`${origin}/sign-in`, policy);
+    if (!checked.ran) {
+      console.log(`  NOT RUN: ${checked.reason}`);
+      problems.push("The policy check in Chrome was not run, so it is not known whether the sign-in page keeps to its policy.");
+    } else if (checked.violations.length > 0) {
+      for (const line of checked.violations) console.log(`  VIOLATION: ${line}`);
+      problems.push("Chrome refused something on the sign-in page under its content security policy.");
+    } else {
+      console.log("  no violation, in one load of the sign-in page");
+    }
+  }
   return { bodies, problems };
 }
 
@@ -193,10 +244,44 @@ for (const marker of MARKERS) {
   console.log(`  ${marker}: ${hit ? "FOUND" : "not found"}`);
 }
 for (const name of SECRET_NAMES) {
+  const raw = (process.env[name] ?? "").trim();
+  if (/[\r\n]/.test(raw)) {
+    console.log(`  ${name}: NOT CHECKED (more than one line)`);
+    problems.push(`${name} holds more than one line, so it was not searched for. Give it its one line, ${name}=…, or the value alone.`);
+    continue;
+  }
+  // `export NAME=value` would be searched for whole. Its value may also be
+  // quoted, as shell files often write it, so it is refused, not read.
+  if (/^export\s/.test(raw)) {
+    console.log(`  ${name}: NOT CHECKED (a line with export in front)`);
+    problems.push(`${name} holds a line with export in front, as a shell file writes it, so it was not searched for. Give it its one line, ${name}=…, or the value alone.`);
+    continue;
+  }
   // A whole line pasted from a password manager is searched for as its value.
-  const value = settingValue(name, process.env[name]);
+  const stored = [name, ...(STORED_AS[name] ?? [])].find((line) => raw.startsWith(`${line}=`));
+  const other = stored ? undefined : LINE_NAMES.find((line) => raw.startsWith(`${line}=`));
+  if (other) {
+    console.log(`  ${name}: NOT CHECKED (the line of ${other})`);
+    problems.push(`${name} holds the line of ${other}, so it was not searched for. Give it its own value.`);
+    continue;
+  }
+  const value = settingValue(stored ?? name, raw);
   if (!value) {
     console.log(`  ${name}: not checked (not set in this shell)`);
+    continue;
+  }
+  // No secret starts or ends with a quote: a value that does was copied with
+  // the quotes an env file wrote around it, and would be searched for with them.
+  if (/^["']|["']$/.test(value)) {
+    console.log(`  ${name}: NOT CHECKED (in quotes)`);
+    problems.push(`${name} is in quotes, so it was not searched for. Give it its one line, ${name}=…, or the value alone, without the quotes.`);
+    continue;
+  }
+  // Anything else given as a content key, such as both of its lines joined by
+  // a space, would be searched for whole and never found.
+  if (CONTENT_KEYS.includes(name) && !CONTENT_KEY_FORM.test(value)) {
+    console.log(`  ${name}: NOT CHECKED (not in a content key's form)`);
+    problems.push(`${name} isn't in a content key's form, k<id>. and 43 characters, so it was not searched for. Give it its one line, ${name}=…, or the value alone, not both of the key's lines.`);
     continue;
   }
   if (value.length < MIN_SECRET_LENGTH) {

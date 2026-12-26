@@ -29,8 +29,10 @@ export type SealedHex<F extends ContentField> = string & { readonly [brand]: F }
 
 /** The columns that hold a list of tags. */
 export type ListField = "item_content.tags" | "item_content.owner_tags_added" | "item_content.owner_tags_removed";
-/** The columns that hold text. The stored image, `storage.items`, is USE-140's. */
-export type TextField = Exclude<ContentField, ListField | "storage.items">;
+/** The stored files: the image (USE-140) and its small copy (USE-115). */
+export type FileField = "storage.items" | "storage.items.small";
+/** The columns that hold text. */
+export type TextField = Exclude<ContentField, ListField | FileField>;
 
 /** The most entries each list holds: the columns' own limits. */
 export const LIST_LIMITS: Readonly<Record<ListField, number>> = {
@@ -130,6 +132,35 @@ export function sealFile(key: AccountKey, itemId: string, bytes: Uint8Array): Se
 export function openFile(key: AccountKey, itemId: string, bytes: Uint8Array): Buffer {
   try {
     return key.open("storage.items", itemId, bytes);
+  } catch (error) {
+    if (error instanceof EnvelopeError) throw new SealedValueError();
+    throw error;
+  }
+}
+
+/**
+ * A picture's small copy for the home list and search (USE-115, decision
+ * 165), sealed whole for `storage.items.small`: its own field, so it never
+ * opens as the original (or the original as it), nor for another item or
+ * account. Only `sealSmallFile` makes one, and the small copy's endpoint
+ * stores nothing else.
+ */
+export type SealedSmallFile = Buffer & { readonly [brand]: "storage.items.small" };
+
+/** `bytes`, a small copy already checked and cleaned, sealed for item `itemId`'s small copy with the account's own key. */
+export function sealSmallFile(key: AccountKey, itemId: string, bytes: Uint8Array): SealedSmallFile {
+  return key.seal("storage.items.small", itemId, bytes) as SealedSmallFile;
+}
+
+/**
+ * The picture inside a stored small copy, or `SealedValueError` for one
+ * sealed for another account, item or field (the original's own sealed
+ * bytes included), changed, or never sealed. Still untrusted: its type is
+ * checked after.
+ */
+export function openSmallFile(key: AccountKey, itemId: string, bytes: Uint8Array): Buffer {
+  try {
+    return key.open("storage.items.small", itemId, bytes);
   } catch (error) {
     if (error instanceof EnvelopeError) throw new SealedValueError();
     throw error;

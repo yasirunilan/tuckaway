@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { A, FILE, REFUSED_PATHS } from "../../tests/storage-path-cases";
-import { isInOwnFolder, isOwnImagePath } from "./storage-path";
+import { A, B, FILE, REFUSED_PATHS, REFUSED_SMALL_PATHS, SMALL } from "../../tests/storage-path-cases";
+import { isInOwnFolder, isOwnImagePath, isOwnSmallImagePath, smallImageExtensionOf, smallImagePath } from "./storage-path";
 
 describe("isInOwnFolder", () => {
   it("accepts a file in the user's own folder", () => {
@@ -44,5 +44,54 @@ describe("isOwnImagePath (USE-130)", () => {
     ["the folder alone", `${A}/`],
   ])("refuses %s", (_name, path) => {
     expect(isOwnImagePath(A, path)).toBe(false);
+  });
+});
+
+describe("small copies' paths (USE-115)", () => {
+  const ITEM = FILE.replace(".png", "");
+
+  it.each(["jpg", "webp"] as const)("names the .small.%s copy beside the item's original, and accepts it", (extension) => {
+    const path = smallImagePath(A, ITEM, extension);
+    expect(path).toBe(`${A}/${ITEM}.small.${extension}`);
+    expect(isOwnSmallImagePath(A, path)).toBe(true);
+    expect(isOwnSmallImagePath(A, `${A}/${SMALL}`)).toBe(true);
+  });
+
+  // The folder rule first: every spelling it refuses is refused here too.
+  it.each(REFUSED_PATHS)("refuses %s", (_name, path) => {
+    expect(isOwnSmallImagePath(A, path)).toBe(false);
+  });
+
+  it.each(REFUSED_SMALL_PATHS)("refuses %s", (_name, path) => {
+    expect(isOwnSmallImagePath(A, path)).toBe(false);
+  });
+
+  it("has every spelling to refuse, so an emptied list cannot pass", () => {
+    expect(REFUSED_SMALL_PATHS).toHaveLength(11);
+  });
+
+  it("keeps the two names apart: a small copy is never an original's path, nor the other way round", () => {
+    expect(isOwnImagePath(A, smallImagePath(A, ITEM, "webp"))).toBe(false);
+    expect(isOwnImagePath(A, smallImagePath(A, ITEM, "jpg"))).toBe(false);
+    expect(isOwnSmallImagePath(A, `${A}/${FILE}`)).toBe(false);
+  });
+});
+
+describe("smallImageExtensionOf (USE-115)", () => {
+  const ITEM = FILE.replace(".png", "");
+  const OTHER_ITEM = "44444444-4444-4444-8444-444444444444";
+
+  it.each(["jpg", "webp"] as const)("gives %s for the item's own .small name", (extension) => {
+    expect(smallImageExtensionOf(A, ITEM, smallImagePath(A, ITEM, extension))).toBe(extension);
+  });
+
+  it.each([
+    ["no path", null],
+    ["another item's small copy", smallImagePath(A, OTHER_ITEM, "webp")],
+    ["the item's small copy in another folder", smallImagePath(B, ITEM, "webp")],
+    ["the item's original", `${A}/${FILE}`],
+    ["a small PNG", `${A}/${ITEM}.small.png`],
+  ])("gives null for %s", (_name, path) => {
+    expect(smallImageExtensionOf(A, ITEM, path)).toBeNull();
   });
 });

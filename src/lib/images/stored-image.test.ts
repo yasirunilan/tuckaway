@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { leastCpuMs, SIXTEENFOLD_LIMIT } from "../../../../tests/cpu-time";
+import { leastCpuMs, SIXTEENFOLD_LIMIT } from "../../../tests/cpu-time";
 import { checkImage, cleanStoredImage, IMAGE_LIMITS, verifyStoredCopy, type StoredImageClean } from "./image-bytes";
 import {
   CAMERA_LATITUDE,
@@ -32,7 +32,7 @@ import {
   webpChunk,
   webpExtendedHeader,
   webpFile,
-} from "./image-samples";
+} from "@/lib/worker/enrichers/image-samples";
 
 // The clean copy that replaces a stored file (USE-58). The copy sent to a
 // model has its own tests, in image-bytes.test.ts, which this change leaves

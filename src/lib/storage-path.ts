@@ -52,3 +52,45 @@ export function isOwnImagePath(userId: string, path: string): boolean {
   const parts = path.split("/");
   return parts.length === 2 && APP_IMAGE_NAME.test(parts[1]);
 }
+
+/** The two types a small copy is drawn in (USE-115): WebP, or JPEG where the browser can't write WebP. */
+export type SmallImageExtension = "jpg" | "webp";
+export const SMALL_IMAGE_EXTENSIONS: readonly SmallImageExtension[] = ["jpg", "webp"];
+
+// The name the app gives a picture's small copy (USE-115): the item's id,
+// `.small`, and the extension of the type it was drawn in. Beside the
+// original, in the same folder, so the folder rules hold it as they hold the
+// original.
+const APP_SMALL_NAME = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.small\.(?:jpg|webp)$/;
+
+/**
+ * Where an item's small copy lives: `<user id>/<item id>.small.<jpg|webp>`.
+ * Both ids come from the server: the folder is the caller's own, and the
+ * item one their session has just read. The database check on
+ * `items.small_file_path` allows only these two names for an item.
+ */
+export function smallImagePath(userId: string, itemId: string, extension: SmallImageExtension): string {
+  return `${userId}/${itemId}.small.${extension}`;
+}
+
+/**
+ * Whether a path is an app-made small copy directly in this user's own
+ * folder (USE-115): exactly two parts, lower-case ids, and `.small.jpg` or
+ * `.small.webp`. The image route reads no other small copy, and
+ * `read-own-image.ts` asks it before the service key is read.
+ */
+export function isOwnSmallImagePath(userId: string, path: string): boolean {
+  if (!isInOwnFolder(userId, path)) return false;
+  const parts = path.split("/");
+  return parts.length === 2 && APP_SMALL_NAME.test(parts[1]);
+}
+
+/**
+ * The extension of `path` when it is exactly one of the two names derived
+ * for item `itemId`'s small copy in this user's own folder, or null for any
+ * other path, another item's small copy included.
+ */
+export function smallImageExtensionOf(userId: string, itemId: string, path: string | null): SmallImageExtension | null {
+  if (path === null || !isOwnSmallImagePath(userId, path)) return null;
+  return SMALL_IMAGE_EXTENSIONS.find((extension) => path === smallImagePath(userId, itemId, extension)) ?? null;
+}

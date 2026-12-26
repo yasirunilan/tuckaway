@@ -15,7 +15,7 @@ const draw = (notice: SignInNotice) => renderToStaticMarkup(createElement(SignIn
 describe("the sign-in page's line", () => {
   it("after sign out everywhere on this device: a check icon and the done line", () => {
     const html = draw("everywhere");
-    expect(html).toContain('<div class="mt-6 flex items-start gap-2">');
+    expect(html).toContain('<div data-fade-in="true" class="mt-6 flex items-start gap-2">');
     expect(html).toContain('<p class="text-label font-medium">Signed out on every device.</p>');
     expect(html).toContain('<p class="text-meta text-muted">Each one needs a new code to get back in.</p>');
     expect(html).toContain("<circle");
@@ -52,7 +52,7 @@ describe("the sign-in page's line", () => {
   });
 
   it("has no link and no button: it is text only", () => {
-    for (const notice of ["everywhere", "ended", "deleted", "maybe_deleted", "no_account", "cancelled", "failed"] as const) expect(draw(notice)).not.toMatch(/<(a|button|form)\b/);
+    for (const notice of ["everywhere", "ended", "deleted", "maybe_deleted", "no_account", "cancelled", "failed", "stopped"] as const) expect(draw(notice)).not.toMatch(/<(a|button|form)\b/);
   });
 });
 
@@ -61,7 +61,7 @@ describe("the sign-in page's line", () => {
 describe("the sign-in page's line after Google", () => {
   it("no account: an info icon, both lines, not in danger", () => {
     const html = draw("no_account");
-    expect(html).toContain('<div class="mt-6 flex items-start gap-2">');
+    expect(html).toContain('<div data-fade-in="true" class="mt-6 flex items-start gap-2">');
     expect(html).toContain('<p class="text-label font-medium">No Tuckaway account uses this Google address.</p>');
     expect(html).toContain('<p class="text-meta text-muted">Try a different Google account, or sign in with an email code to the address your account uses.</p>');
     expect(html).not.toContain("danger");
@@ -86,7 +86,7 @@ describe("the sign-in page's line after Google", () => {
 
   it("failed: the error icon and line 1 in danger, line 2 muted", () => {
     const html = draw("failed");
-    expect(html).toContain('<div class="mt-6 flex items-start gap-2 text-danger">');
+    expect(html).toContain('<div data-fade-in="true" class="mt-6 flex items-start gap-2 text-danger">');
     expect(html).toContain('<p class="text-label font-medium">Google sign-in didn&#x27;t work.</p>');
     expect(html).toContain(
       '<p class="text-meta text-muted">It works only with a Gmail or Google Workspace address that already has a Tuckaway account. Try again, or sign in with an email code.</p>',
@@ -95,10 +95,21 @@ describe("the sign-in page's line after Google", () => {
     expect(html).toContain(renderToStaticMarkup(createElement(ErrorIcon, { className: "mt-0.5" })));
   });
 
+  // USE-116, docs/DESIGN.md "Limits", section 8. Since USE-265 also the line
+  // when the app signs out a session of a stopped account (the ended marker's
+  // stopped value).
+  it("stopped: the error icon and line 1 in danger, line 2 muted", () => {
+    const html = draw("stopped");
+    expect(html).toContain('<div data-fade-in="true" class="mt-6 flex items-start gap-2 text-danger">');
+    expect(html).toContain('<p class="text-label font-medium">This account can&#x27;t sign in.</p>');
+    expect(html).toContain('<p class="text-meta text-muted">If you think this is a mistake, ask whoever runs this Tuckaway.</p>');
+    expect(html).toContain(renderToStaticMarkup(createElement(ErrorIcon, { className: "mt-0.5" })));
+  });
+
   // USE-106: as the email code step says it, and no error.
   it("no room: an info icon, both lines, not in danger, text only", () => {
     const html = draw("no_room");
-    expect(html).toContain('<div class="mt-6 flex items-start gap-2">');
+    expect(html).toContain('<div data-fade-in="true" class="mt-6 flex items-start gap-2">');
     expect(html).toContain('<p class="text-label font-medium">Tuckaway couldn&#x27;t sign you in just now.</p>');
     expect(html).toContain(
       '<p class="text-meta text-muted">If you already have an account, try again. If you&#x27;re new, Tuckaway isn&#x27;t taking new accounts right now.</p>',
@@ -108,7 +119,7 @@ describe("the sign-in page's line after Google", () => {
   });
 
   it("hides every icon from screen readers", () => {
-    for (const notice of ["no_account", "cancelled", "failed", "no_room"] as const) {
+    for (const notice of ["no_account", "cancelled", "failed", "no_room", "stopped"] as const) {
       for (const svg of draw(notice).match(/<svg[^>]*>/g) ?? []) expect(svg).toContain('aria-hidden="true"');
     }
   });

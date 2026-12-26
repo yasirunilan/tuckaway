@@ -60,7 +60,7 @@ const records = device.records;
 const OWNER = "11111111-1111-4111-8111-111111111111";
 const IMPORT_ID = "6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b";
 const NOW = Date.parse("2026-12-10T12:00:00Z");
-const ready: PreparedImage = { ok: true, image: { blob: new Blob([new Uint8Array([1])], { type: "image/webp" }), contentType: "image/webp", width: 10, height: 10 } };
+const ready: PreparedImage = { ok: true, image: { blob: new Blob([new Uint8Array([1])], { type: "image/webp" }), contentType: "image/webp", width: 10, height: 10, small: null } };
 const SAVED: SaveResult = { outcome: "saved", skipAi: true };
 
 const shots = (count: number) => Array.from({ length: count }, (_, n) => new File([new Uint8Array([n + 1])], `shot-${n + 1}.png`, { type: "image/png", lastModified: n + 1 }));

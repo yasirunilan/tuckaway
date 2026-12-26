@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { chineseProse, cyrillicProse, englishProse, INDEX_UNITS, japaneseProse, RULE_TEXTS } from "../../../../tests/fixtures/index-cases";
 import { corpusItems } from "../../../../tests/fixtures/search-corpus";
 import {
+  CASE_PAIR_TEXTS,
   CHAIN_TEXTS,
   DEEP_TEXT,
   EDGE_TEXTS,
@@ -40,6 +41,7 @@ const VERSIONS: readonly Line[] = [
   // The output of version 1 on more texts (USE-152): the cutter did not change.
   { version: 2, digest: "e4d174ecfca6500d381d3456ef18720f63cb30017b063866c433272dad614d0f", set: "cutter" },
   { version: 2, digest: "38ed3b9ad90b8cc48be00e9018b59669d9ca26a0af46c7e5b6a308d242eda3a5", set: "search" },
+  { version: 2, digest: "5b9ac706b434b076818b1576c73e297d34cdac4c83cc5d1cfc1aa222818c3c1b", set: "case-pairs" },
 ];
 
 /** Snowball's test vocabulary, as it is and with common endings, as texts of 1,000 words. */
@@ -102,13 +104,20 @@ function searchDigest(): string {
   return hash.digest("hex");
 }
 
+/** Pairs of spellings that lower-case alike, either side of a limit (USE-159): what toLexemes gives. */
+function casePairsDigest(): string {
+  const hash = createHash("sha256");
+  for (const text of CASE_PAIR_TEXTS) hash.update(output(text)).update("\n");
+  return hash.digest("hex");
+}
+
 /**
  * The sets of texts, each with its digest. A set's texts are frozen once its
  * line is on main, those it takes from tests/fixtures/ included: a text
  * added to one changes its digest. New texts go in a new set, with a new
  * line for the version there is, which is not raised for them.
  */
-const SETS: Record<string, () => string> = { cutter: cutterDigest, search: searchDigest };
+const SETS: Record<string, () => string> = { cutter: cutterDigest, search: searchDigest, "case-pairs": casePairsDigest };
 
 /** versions.txt: one `version digest [set]` a line, after its comments. No set means `cutter`. */
 function writtenVersions(): Line[] {
