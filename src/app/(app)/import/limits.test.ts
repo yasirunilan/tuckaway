@@ -7,6 +7,7 @@ import type { ImportRecord } from "@/lib/import/manifest";
 import { batchReducer, classifyChoice, countsOf, entryFor, matchChosen, newBatch, type BatchAction } from "@/lib/import/state";
 import type { ImportDay, MyLimits } from "@/lib/limits/limits";
 
+import { SaveProvider } from "../save-provider";
 import { BatchView, doneTodayOf, limitEndOf } from "./batch-view";
 import { ChosenBlock, fitNow, Rechosen } from "./import-screen";
 
@@ -146,7 +147,7 @@ describe("the end state when a limit stops the import", () => {
     const entries = files(4).map((file, index) => entryFor(file, `44444444-4444-4444-8444-${String(index).padStart(12, "0")}`));
     const batch = [...send(0)].reduce(batchReducer, newBatch(IMPORT, true, NOW, entries, false, stop));
     expect(batch.phase).toBe("limited");
-    return text(createElement(BatchView, { owner: OWNER, started: { batch, files: files(4) }, gate: createUploadGate(), onImportMore() {}, onOver() {}, onGone() {}, serverNow: NOW }));
+    return text(createElement(SaveProvider, null, createElement(BatchView, { owner: OWNER, started: { batch, files: files(4) }, gate: createUploadGate(), onImportMore() {}, onOver() {}, onGone() {}, serverNow: NOW })));
   };
 
   it("today's limit: Done for today, the counts, and only 'Go to your items', which keeps the device's record", () => {
@@ -172,7 +173,7 @@ describe("the end state when a limit stops the import", () => {
     const refused: BatchAction = { type: "limit", index: 1, stop: { outcome: "storage_full", limitBytes: 25 * 1024 * 1024 } };
     const batch = [...send(0), { type: "preparing", index: 1 } as const, { type: "uploading", index: 1 } as const, refused].reduce(batchReducer, newBatch(IMPORT, true, NOW, entries, false));
     expect(batch.phase).toBe("limited");
-    const html = text(createElement(BatchView, { owner: OWNER, started: { batch, files: files(4) }, gate: createUploadGate(), onImportMore() {}, onOver() {}, onGone() {}, serverNow: NOW }));
+    const html = text(createElement(SaveProvider, null, createElement(BatchView, { owner: OWNER, started: { batch, files: files(4) }, gate: createUploadGate(), onImportMore() {}, onOver() {}, onGone() {}, serverNow: NOW })));
     expect(html).toContain(">Stopped</span>");
     expect(html).toContain(">1 of 4 imported</h1>");
     expect(html).toContain("There isn't enough space left for images, so the other 3 weren't imported.");
@@ -197,7 +198,7 @@ describe("the import cap (USE-189)", () => {
     { type: "saved", index },
   ];
   const view = (batch: ReturnType<typeof newBatch>, now = NOW) =>
-    text(createElement(BatchView, { owner: OWNER, started: { batch, files: files(batch.entries.length) }, gate: createUploadGate(), onImportMore() {}, onOver() {}, onGone() {}, serverNow: now }));
+    text(createElement(SaveProvider, null, createElement(BatchView, { owner: OWNER, started: { batch, files: files(batch.entries.length) }, gate: createUploadGate(), onImportMore() {}, onOver() {}, onGone() {}, serverNow: now })));
 
   describe("Chosen", () => {
     it("imports only what imports may still take today, says why before the button, and keeps the note first in its description", () => {

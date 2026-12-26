@@ -8,8 +8,15 @@
 // two navigations and lets everything else through untouched. It imports
 // nothing, caches no reply of the app and reads no cookie.
 //
+// The one request it makes of its own is a warm-up (USE-172, decision 209):
+// at a share, a GET to the save's path, and to the upload's when the share
+// holds a picture, so the function that saves it starts while the share page
+// loads. It carries nothing from the share and no cookie, whoever sent the
+// share, and goes at most once a minute for each path while this worker runs.
+//
 // The cache name, its keys and the limits are repeated in
-// src/lib/share/inbox.ts; src/lib/share/sw.test.ts checks that they agree.
+// src/lib/share/inbox.ts, and the warm-up's paths and minute in
+// src/lib/save/warm.ts; src/lib/share/sw.test.ts checks that they agree.
 // See docs/ARCHITECTURE.md, "Installable app and share target".
 
 "use strict";
@@ -28,6 +35,8 @@ const MAX_FIELD_LENGTH = 100000;
 const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
 const TEXT_FIELDS = ["title", "text", "url"];
 const ID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const WARM_PATHS = { capture: "/api/capture", upload: "/api/capture/upload" };
+const WARM_EVERY_MS = 60_000;
 
 // The page shown when /share cannot be loaded because the device is offline.
 // It is built here, never by the server, and carries its own policy: no
@@ -141,11 +150,39 @@ async function read(request) {
   return { entry, file };
 }
 
-/** A share: keep it on the device and send the window to the page that saves it. */
-async function receive(request) {
+// When this worker last warmed each path. A worker that stops forgets.
+const warmedAt = new Map();
+
+/**
+ * A GET to one of the save's paths, which starts the function behind it and
+ * does nothing else (src/lib/capture/warm-up.ts). Never with a cookie, and
+ * never with anything from a share. Its reply and any failure are ignored,
+ * and it never throws: the share goes on as it would anyway.
+ */
+function warm(path) {
+  const now = Date.now();
+  const last = warmedAt.get(path);
+  // A clock set back counts as a minute gone by.
+  if (last !== undefined && last <= now && now - last < WARM_EVERY_MS) return Promise.resolve();
+  warmedAt.set(path, now);
+  return Promise.resolve()
+    .then(() => fetch(new URL(path, self.location.origin).href, { method: "GET", credentials: "omit", cache: "no-store", priority: "low" }))
+    .then(
+      () => undefined,
+      () => undefined,
+    );
+}
+
+/**
+ * A share: keep it on the device and send the window to the page that saves
+ * it. `keep` holds the worker open for a warm-up begun here.
+ */
+async function receive(request, keep) {
   const now = Date.now();
   const id = self.crypto.randomUUID();
   const { entry, file } = await read(request);
+  // A picture to keep: the page will upload it.
+  if (file) keep(warm(WARM_PATHS.upload));
   try {
     const cache = await self.caches.open(SHARE_CACHE);
     await prune(cache, now, MAX_ENTRIES - 1);
@@ -209,7 +246,9 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
   if (request.method === "POST" && url.pathname === SHARE_TARGET_PATH && url.search === "") {
-    event.respondWith(receive(request));
+    // Started before the share is read, so the save's function starts while it is kept and its page loads.
+    event.waitUntil(warm(WARM_PATHS.capture));
+    event.respondWith(receive(request, (warming) => event.waitUntil(warming)));
   } else if (request.method === "GET" && url.pathname === SHARE_PAGE_PATH) {
     event.respondWith(passOn(request, url));
   }

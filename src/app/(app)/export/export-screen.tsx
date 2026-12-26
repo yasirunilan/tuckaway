@@ -69,6 +69,7 @@ import { useRegion } from "../live-region";
 import { usePauseClock } from "../budget-notice";
 import { BusyLine } from "../busy-line";
 import { SlowDownLine } from "../slow-down-line";
+import { ReloadOrHome } from "../reload-or-home";
 import { useSave } from "../save-provider";
 
 // The export page below the top bar (USE-46). Wording, measurements and the
@@ -831,9 +832,7 @@ export function Body({ state, parts, wide, now, headingRef, saveRef, buildRef, r
           </Heading>
           <p className="mt-3 text-body-sm text-muted">This tab is signed in to a different account now. Nothing more was downloaded, and the part being built was dropped. Reload to continue as that account.</p>
           <div className={BUTTONS}>
-            <Button variant="outlined" onClick={() => window.location.reload()} className={BUTTON_WIDTH}>
-              Reload
-            </Button>
+            <ReloadOrHome variant="outlined" className={BUTTON_WIDTH} />
           </div>
         </>
       );

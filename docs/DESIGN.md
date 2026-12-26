@@ -465,7 +465,7 @@ Rows and dividers stay square. A part that this file gives its own radius keeps 
 
 * It is decoration: `aria-hidden`, because the site's name is already in the row's metadata, read once. It is text, not a picture, so nothing is loaded for it from anywhere.
 * It shows from the moment a link is saved, in every status (pending, ready, failed, not analyzed), because the host is known at once. Status stays in words.
-* It shows wherever a link's row has a picture box: home's list, in its date groups (USE-319) and before them; "Saved in this visit"; search results; and the share page's saved row. Not on the item page, where a link shows no picture; not in the edit sheet; not on the import page.
+* It shows wherever a link's row has a picture box: home's list, in its date groups (USE-319) and before them; "Added in this visit"; search results; and the share page's saved row. Not on the item page, where a link shows no picture; not in the edit sheet; not on the import page.
 * Link thumbnails are not built. If they are built later, the tile is their placeholder, and their USE-148 cover uses `tile`, not `sunken`.
 
 **Thumbnail placeholder** (images; USE-323). 64px square, 10px corners, `sunken`, with the 20px image icon in `muted`. The USE-148 cover, the pause circle (USE-166) and the other rules stay. The share page's 56px preview of a shared image becomes 64px with 10px corners too.
@@ -476,7 +476,7 @@ Rows and dividers stay square. A part that this file gives its own radius keeps 
 * The hairline under a label goes. What follows starts 8px below the label, and blocks keep the space they have between them.
 * Each label stays the element it is, such as an `h2`.
 * This covers:
-  * home: "Recent" until USE-319 replaces it with the date groups (A4), and "Saved in this visit";
+  * home: "Recent" until USE-319 replaces it with the date groups (A4), and "Added in this visit";
   * search: the count line ("3 matches", "Searching…", "Best 50 matches");
   * the item page: "Your note", "Summary", "Tags", "Text from the page" and "Text in the image";
   * the share page: "What was shared", whose block keeps its hairlines above and below;
@@ -565,7 +565,7 @@ Build issue: USE-319. The owner approved the words in this part on 25 December 2
 **Loading, errors and the other states.**
 * On home's first load, a `sunken` bar 64px wide and 10px tall stands in for the first label, 16px below the search box's stand-in and 8px above the six skeleton rows.
 * "Couldn't load your items", the out-of-date notice, an empty library (the guide) and offline are as today. Only a list with rows has groups.
-* Rows inside a group keep every state they have today: pending with "Reading this page…", failed, not analyzed, uploading, and the image allowance's pause.
+* Rows inside a group keep every state they have today: saving and not saved (USE-172), pending with "Reading this page…", failed, not analyzed, and the image allowance's pause.
 
 **"Show more".**
 * It brings in the next page as today. Rows that belong to the last group continue it. Rows that don't start new groups below it. A label never repeats.
@@ -594,11 +594,11 @@ Build issue: USE-319. The owner approved the words in this part on 25 December 2
   * An item between 24 and 48 hours old that falls under "Earlier this week" says "2 days ago" instead. For example, one saved at 20:00 on Monday and seen at 08:00 on Wednesday.
   * The words already exist: today's pattern gives "3 days ago".
 * Rows in "Today" are all less than 24 hours old, so their times always agree with the label. A row in "Yesterday" that is less than 24 hours old says, for example, "9 hours ago", which is also true.
-* Search results and "Saved in this visit" aren't grouped, and keep today's times.
+* Search results and "Added in this visit" aren't grouped, and keep today's times.
 
 **Search and other lists.**
 * Search keeps its ranked list and its count line. Clearing the box brings back the grouped list exactly as it was.
-* "Saved in this visit", shown when the list couldn't load, stays one list with its label.
+* "Added in this visit", shown when the list couldn't load, stays one list with its label.
 * Focus on a Back follows USE-192's rule, unchanged. The labels are not focusable.
 * A large library makes many month groups, each drawn only when "Show more" reaches it. Nothing is counted per group, so no label says how many items its group holds.
 
@@ -1069,7 +1069,7 @@ Field text is never smaller than 16px, so phones do not zoom the page on focus.
 - **Focus:** 2px `accent` outline with a 2px offset, on every interactive element, shown for keyboard focus. A focused text field instead changes its border to 2px `accent`. A focused text field that is in error keeps its 2px `danger` border and also shows the 2px `accent` outline with a 2px offset, so focus can still be seen.
 - **Motion:** lengths and curves are the tokens of [A2](#a2-tokens): `motion-fast` 100ms, `motion-base` 180ms, `motion-sheet-in` 240ms and `motion-sheet-out` 180ms, with `ease-arrive` for what arrives and `ease-leave` for what leaves. Only translate, scale and opacity move, and nothing waits for a movement.
   - **A press** (USE-309) starts at the touch. A row's fill shows at once and fades out over 100ms `ease-leave` after release. A button's fill and its shrink to 98% take 100ms `ease-arrive`, in and back (**Press** under [Components](#components)).
-  - **The add sheet** (USE-311) slides up over 240ms `ease-arrive` while the scrim fades in, and slides down over 180ms `ease-leave` while it fades out, by Save, the close button, Escape or a tap on the scrim. From 768px the dialog doesn't slide: it fades in rising 8px and fades out sinking 8px, over the same times and curves. Focus moves at the start of each, as it does without motion. The leaving sheet is still drawn until it has gone, but takes no taps and no focus, so a tap on Save behind it opens it again at once. Opening or closing part way through turns the movement round from where the sheet is.
+  - **The add sheet** (USE-311) slides up over 240ms `ease-arrive` while the scrim fades in, and slides down over 180ms `ease-leave` while it fades out, by Save, the close button, Escape or a tap on the scrim. From 768px the dialog doesn't slide: it fades in rising 8px and fades out sinking 8px, over the same times and curves. Focus moves at the start of each, as it does without motion. The leaving sheet is still drawn until it has gone, but takes no taps and no focus, so a tap on Save behind it opens it again at once. Opening or closing part way through turns the movement round from where the sheet is. It leaves as it was at its last moment open: since USE-172 Save closes it at the tap, so it leaves reading "Save", with what was in it, and only a sheet that came back to copy first leaves reading "Saving…", after its own Save (USE-172 section 6).
   - **The other sheets** (USE-332) move as the add sheet does. While one slides out it draws what it showed at its last moment open, takes no taps and no focus, and once it has gone draws nothing.
   - **The switch** (USE-311): the thumb slides and the track's colour fades, over 180ms `ease-arrive`. The state changes at the press, so a screen reader hears it at once.
   - The pending spinner turns once a second.
@@ -1116,7 +1116,7 @@ When the wordmark and the action do not fit on one line, as on a 320px screen at
 
 **Item row.** Flat row, 16px side padding, 14px top and bottom padding, at least 64px tall, 1px `border` hairline between rows. Title on the first line in `title`, at most two lines, then an ellipsis. Metadata line below in `meta`: kind icon, then text parts separated by " · ". When the metadata line wraps, no line starts or ends with the " · " separator. A 56px thumbnail with 6px radius sits on the right, 12px from the text, when the item has one or is waiting for one. In search results a row can carry one more line under the metadata, the reason it matched, in `meta` and `muted`. See [Search](#search-use-20).
 
-Every row is a link to its item. The link is the title, and its hit area is stretched over the whole row, so the row itself is the target. The title is not underlined. Hover with a mouse and pressed: the row fills with `sunken`. With a mouse, the fill fades in and out over 100ms. Pressed, the fill shows at once and fades out over 100ms after release (**Press**, above). Keyboard focus: the 2px `accent` outline drawn just inside the row's edges. There is no chevron. A screen reader hears the kind and the title as the link's name, then the metadata and the status. The row of an image that is still uploading is not a link. Text in a row cannot be selected by dragging: the row is one link, so a drag on it drags the link, and on a phone it scrolls. Nothing is added to change that either way. To copy a title, a note or an address, open the item: everything there can be selected, and "Copy link" copies the address. Search result rows behave the same. (Designer's decision, USE-32.)
+Every row is a link to its item. The link is the title, and its hit area is stretched over the whole row, so the row itself is the target. The title is not underlined. Hover with a mouse and pressed: the row fills with `sunken`. With a mouse, the fill fades in and out over 100ms. Pressed, the fill shows at once and fades out over 100ms after release (**Press**, above). Keyboard focus: the 2px `accent` outline drawn just inside the row's edges. There is no chevron. A screen reader hears the kind and the title as the link's name, then the metadata and the status. A row that is still saving, or that isn't saved, is not a link (USE-172; until then, the row of an image still uploading). Text in a row cannot be selected by dragging: the row is one link, so a drag on it drags the link, and on a phone it scrolls. Nothing is added to change that either way. To copy a title, a note or an address, open the item: everything there can be selected, and "Copy link" copies the address. Search result rows behave the same. (Designer's decision, USE-32.)
 
 | Kind | Title | Metadata when ready | Right side |
 |---|---|---|---|
@@ -1130,13 +1130,14 @@ Titles, notes and links are plain text. Nothing saved is rendered as markup.
 
 | Status | What shows | Colour |
 |---|---|---|
-| Uploading (image only) | spinner, "Uploading…" | `pending` |
-| Pending | spinner, "Reading this page…", "Reading this image…" or "Reading this note…" | `pending` |
+| Saving | Since USE-172: the site or kind, then a spinner and "Saving…", with no time ([Saving feels instant (USE-172)](#saving-feels-instant-use-172)). Until then, for an image only: a spinner and "Uploading…" | `pending` |
+| Pending | Since USE-172: the site or kind, "Saved" and the time ("Saved just now"), then a spinner and "Reading this page…", "Reading this image…" or "Reading this note…". Until then: the status in the site's place, then the time | `pending` |
 | Ready | The normal metadata. No badge | `muted` |
 | Ready, not analyzed | Normal metadata, then a crossed-eye icon and "Not analyzed" | `muted` |
 | Failed | The normal metadata with "Saved" before the time ("Saved 2 hours ago"), then a 16px info icon and "Page couldn't be read", "Image couldn't be read" or "Note couldn't be read", the same for every reason (USE-207). The row keeps its thumbnail or placeholder and has no button. No `danger` and no error icon | `muted` |
+| Not saved (USE-172) | Under the title: an icon and "Not saved", the reason, then "Try again" where it could work and "Discard". See section 6 of USE-172 | `danger`, or the icon and colour of a limit or of busy |
 
-A pending or failed item with no title shows its raw link or note as the title. A pending title is in `muted`; a failed one is in `foreground`.
+A pending or failed item with no title shows its raw link or note as the title. A pending title is in `muted`; a failed one is in `foreground`. A row that is saving or isn't saved has a `muted` title too (USE-172).
 
 **Thumbnail placeholder.** 56px square, 6px radius, `sunken` fill, the kind icon centred in `muted`. Shown while an image is loading, when it fails to load, and when the item has no image.
 
@@ -1174,10 +1175,10 @@ A pending or failed item with no title shows its raw link or note as the title. 
 
 * **Focus moves to the heading** (`tabindex="-1"`, no visible outline) when the control that had it goes with the screen. That is the button or switch that was pressed, the search box, a row or a field, the top bar's "Back", "Settings" or Save, and anything in a sheet or confirmation that goes too, such as the edit sheet, a token sheet or "Sign out everywhere". Focus that was on the page itself moves there too. Focus never falls to the page.
 * **Focus on something that stays, stays.** On an out-of-date page the top bar keeps only the wordmark, so focus moved there meanwhile stays there.
-* **Closing the add sheet over it.** When the add sheet's own reply finds the tab out of date, the notice goes up behind the sheet and focus stays in the sheet. When the sheet then closes, by its close button, Escape or a tap on the scrim, nothing it could give focus back to is left, so focus moves to the heading.
+* **The add sheet over it.** Since USE-172 the sheet closes at the tap, so a save's reply that finds the tab out of date comes after it has closed. The notice goes up and focus moves as the bullets above say: from Save, which goes with the screen, to the heading. The sheet then comes back over the notice with what was added, and focus moves into it (USE-172 section 6, "Copy first"). A sheet that came back and saves in place stays open, so there the notice goes up behind it and focus stays in the sheet. When the sheet closes, by its close button, Escape or a tap on the scrim, nothing it could give focus back to is left, so focus moves to the heading.
 * **Read once: the heading, then the paragraph.** The heading is described by the paragraph (`aria-describedby`), the screen's added sentence included. When the heading takes focus, the notice is not an alert, so a screen reader reads the heading, then the paragraph, once. When focus stays on the wordmark, the notice is an alert, as today. Behind the open add sheet it isn't an alert either: the sheet says the tab is out of date in its own words, and the notice is read when the sheet closes.
 * **Before anything is painted.** Focus moves in the same task as the change that puts the notice up or closes the sheet, as in USE-240. Whether the notice is an alert is settled in that task too, before a screen reader learns of it.
-* **Then "Reload".** From the heading, Tab goes to "Reload". The notice's words, its look and what "Reload" does stay as they are.
+* **Then "Reload".** From the heading, Tab goes to "Reload". The notice's words and its look stay as they are. Since USE-172, home's notice shows "Reload" only once nothing added in this visit can come back in the sheet, and on the other screens "Reload" opens home while anything added there isn't saved (USE-172 section 6, "No other Reload drops one unseen").
 
 ## Logo (USE-73)
 
@@ -1713,7 +1714,7 @@ The top bar's only action on a phone is a text button, "Settings", in `muted`. I
 | More to load | An outlined "Show more" button, full width, 16px below the last row |
 | Loading more | The button reads "Loading…" and is a **Busy button** ([Components](#components)): it keeps focus, and a press sends nothing. After a failure it doesn't move either: see below |
 | No more | No button and no message |
-| Could not load | In place of the list: heading "Couldn't load your items", paragraph "Check your connection and try again.", outlined button "Try again". If items were saved in this visit, they are listed first under the section label "Saved in this visit", and the error block follows 40px below the last row. The search box stays above all of it |
+| Could not load | In place of the list: heading "Couldn't load your items", paragraph "Check your connection and try again.", outlined button "Try again". If items were saved in this visit, they are listed first under the section label "Saved in this visit" ("Added in this visit" since USE-172, which lists rows that aren't saved there too), and the error block follows 40px below the last row. The search box stays above all of it |
 | Could not load more | Rows stay. Below them, error icon and "Couldn't load more." in `danger`, then the "Show more" button reading "Try again" |
 | Signed out while loading more | Rows stay. Below them, error icon and "You've been signed out. Sign in again to see more." in `danger`, then a text button "Sign in again" in place of "Show more" |
 | The tab is out of date | The browser has become signed in to another account in another tab, and this tab pressed "Show more" or saved. The notice replaces everything below the top bar (a search box, when there is one, goes too): heading "This tab is out of date", paragraph "You're signed in to a different account now. Reload to see that account's items.", outlined button "Reload". All item data held in the page is dropped and no rows of either account are shown. Focus moves as the **Out-of-date notice** says ([Components](#components)). Copy reviewed by the designer |
@@ -1832,7 +1833,7 @@ Not part of this:
 | Section label | Recent |
 | Save button | Save |
 | Top bar action | Settings |
-| Section label, items saved while the list could not load | Saved in this visit |
+| Section label, items added while the list could not load | Added in this visit (USE-172; until then "Saved in this visit") |
 | Time | Just now, 5 minutes ago, 2 hours ago, Yesterday, 3 days ago, then a date such as 12 Nov, or 12 Nov 2025 for an earlier year |
 
 The empty state's words are the guide's: see [First screen: ways to save (USE-107)](#first-screen-ways-to-save-use-107).
@@ -1883,10 +1884,10 @@ The Save button opens a sheet. Focus goes to the text field.
 - **Closing does not discard.** If the sheet is closed with text, an image or the switch on, that draft is kept in memory for the rest of the visit and the sheet opens with it next time, switch included. It is cleared when it is saved or when the person empties it. It is never written to storage, so a reload starts fresh.
 - **Save** is disabled until the field has text or an image is chosen.
 - While the button reads "Saving…", it is a **Busy button** ([Components](#components)) and keeps focus. The field is read-only. The switch, the image button and "Remove" are marked `aria-disabled` and do nothing, never `disabled`.
-- **After Save** the sheet closes and the item is at the top of the list at once: a link or note as pending, an image as "Uploading…" then pending. With the switch on, the item shows as ready with "Not analyzed".
-- **If saving fails** the sheet stays open with everything still filled in, and the error shows above the primary button with an error icon.
-- **If the reply says the person is signed out,** the sheet stays open with everything in it and shows the signed-out message with a "Sign in again" text button below it. The draft is not carried through sign-in, and the message says so.
-- **If the reply says the tab is out of date** (written by the team, awaiting the designer's review), nothing was saved. The sheet stays open with everything in it and shows the out-of-date message with a "Reload" text button directly below it, styled as "Sign in again" is. "Saved." is not shown or announced, and the list behind the sheet is replaced by the out-of-date notice. When the sheet closes, focus moves to the notice's heading, as the **Out-of-date notice** says ([Components](#components)).
+- **After Save** the sheet closes and the item is at the top of the list at once: a link or note as pending, an image as "Uploading…" then pending. With the switch on, the item shows as ready with "Not analyzed". Since USE-172 the sheet closes at the tap for every kind, the row says "Saving…" in place of "Uploading…", and "Saved" once it is: see [Saving feels instant (USE-172)](#saving-feels-instant-use-172). Only a sheet that came back to copy first stays open while it saves, its button reading "Saving…" (USE-172 section 6).
+- **If saving fails** the sheet stays open with everything still filled in, and the error shows above the primary button with an error icon. Since USE-172 the sheet has closed by then, so the row says it ("Not saved", USE-172 section 6). A sheet that came back to copy first still shows its error here.
+- **If the reply says the person is signed out,** the sheet stays open with everything in it and shows the signed-out message with a "Sign in again" text button below it. The draft is not carried through sign-in, and the message says so. Since USE-172 the sheet has closed at the tap, so it comes back with everything in it and this message, to copy first (USE-172 section 6), until USE-172's PR (c), when the row says it instead.
+- **If the reply says the tab is out of date** (written by the team, awaiting the designer's review), nothing was saved. The sheet stays open with everything in it and shows the out-of-date message with a "Reload" text button directly below it, styled as "Sign in again" is. "Saved." is not shown or announced, and the list behind the sheet is replaced by the out-of-date notice. Since USE-172 the sheet has closed at the tap, so it comes back with everything in it and this message, to copy first (USE-172 section 6). When the sheet closes, focus moves to the notice's heading, as the **Out-of-date notice** says ([Components](#components)).
 - Pasting is the system's own paste. The app does not read the clipboard, so no permission prompt appears and nothing is saved before the person has had the chance to set the switch.
 
 ### Desktop
@@ -1913,7 +1914,7 @@ The Save button opens a sheet. Focus goes to the text field.
 Home is built to this section. These are the places where the build differs from it or settles something it left open. Each needs the designer's review.
 
 - **Rows are links** to the item page since USE-21. A failed row has no button of its own.
-- **Pending and failed rows also show the time**, after the status: "Reading this page… · Just now". The row of an image that is still uploading shows no time.
+- **Pending and failed rows also show the time**, after the status: "Reading this page… · Just now". The row of an image that is still uploading shows no time. Since USE-172 a pending row reads as a failed one does, with the status last: "fieldnotes.example · Saved just now · Reading this page…".
 - **Thumbnails.** An image row shows the saved image itself, scaled down by the browser, over the placeholder. A link row always shows the placeholder, because link thumbnails are not built. An image that fails to load leaves the placeholder showing, and never the browser's broken-image icon, even before the page's script runs (USE-148; see [Thumbnail placeholder](#components)).
 - **What counts as a link.** The field holds a link when its text is one address that starts with `http://` or `https://` and nothing else. An address typed without that start, such as `example.com`, is saved as a note, and the helper text says so and how to make it a link. That helper shows only for text that looks like a host: no spaces, labels separated by dots, the last label two or more letters, then perhaps a port and a path. `hello.`, `e.g.`, `3.14` and `a.b` get the plain note helper.
 - **Which error shows.** "Check your connection" shows only when no usable answer came back. A 5xx answer shows the "on our side" message. A 409 or 429 shows "Couldn't save. Try again.", except a 409 `id_conflict`: the item id is taken, and an unchanged retry sends the same id, so it shows "Couldn't save this." like any other 4xx, with no invitation to retry. Since USE-101 the image's bytes go to the app's own upload endpoint, whose answers read the same way, except a 409 `upload_exists`: an earlier try stored the file, so the save goes on to its last step.
@@ -1921,11 +1922,11 @@ Home is built to this section. These are the places where the build differs from
 - **Kept draft.** Built as designed: closing by the scrim, Escape or the close button keeps a draft that has text, an image or the switch on, and Save opens with it. Leaving home while the sheet is open closes it the same way, and it stays closed when home is shown again (USE-149). The fallback (a scrim tap that does nothing) was not needed. The draft is held with the rest of the page's per-account state, so it goes on sign-out, on a change of account and on reload.
 - **Other tabs.** When the session changes in another tab (sign-out, or sign-in as someone else), a tab showing items checks with the server and, if it is no longer signed in as the account it was drawn for, loads itself again without being pressed: to the sign-in screen, or to the other account's home. An unsaved draft in that tab is lost. It checks again when the tab comes back to the front. The out-of-date notice above is what shows if a press gets there first.
 - **Page not found** (reviewed by the designer in USE-32). One screen for an item that is not there and for an address no route has, so a mistyped address and a missing item look the same. Top bar with the wordmark alone. Heading "Page not found" in `heading` (Newsreader 22px, weight 500), `foreground`, 120px below the top bar. 12px below, "There is nothing at this address." in `body-sm`, `muted`. 16px below, the text link "Go to your items" in `accent`, `label` size, weight 500, at least 44px tall. 24px side padding on a phone; from 768px, the 640px column. The tab title is "Page not found · Tuckaway" for an unknown address and "Saved item · Tuckaway" for a missing item, because the item page names its tab before it looks the item up; the title shows nothing the address does not. A signed-out visitor never sees this screen: every address sends them to sign-in, and after signing in they land on the address they asked for.
-- **A save while "Couldn't load your items" shows.** Built as designed: the saved rows come first under "Saved in this visit", and the error block follows 40px below the last row.
+- **A save while "Couldn't load your items" shows.** Built as designed: the rows added in this visit come first under "Added in this visit" (USE-172), and the error block follows 40px below the last row.
 - **Text direction.** A title and a site name are each wrapped so that their own reading direction cannot change the order of the text around them. A title that holds direction-changing characters can still read in a different order within itself.
-- **A failed image upload reopens the sheet.** The sheet closes when an image starts uploading, as designed, so a failure cannot be shown in an open sheet. The "Uploading…" row is removed and the sheet opens again with the image, the note, the switch and the error. If the person has meanwhile opened the sheet for something else, the failed one opens when that one closes.
+- **A failed image upload reopens the sheet.** The sheet closes when an image starts uploading, as designed, so a failure cannot be shown in an open sheet. The "Uploading…" row is removed and the sheet opens again with the image, the note, the switch and the error. If the person has meanwhile opened the sheet for something else, the failed one opens when that one closes. USE-172 replaces this with a row that stays and says "Not saved" (its section 6).
 - **Time steps.** Under a minute "Just now"; under an hour minutes; under a day hours; under two days "Yesterday"; under seven days "3 days ago"; then the date. The steps go by time passed, not by the calendar, so "Yesterday" means 24 to 48 hours ago.
-- **Screen readers.** A row reads its kind before the title ("Link: …"). "Uploading…" and "Saved." are announced after a save. The helper text under the field is announced when it changes between link and note. Every save announces, also when two in a row say the same "Saved.": the second differs by a trailing no-break space, which is not shown or spoken. Checked in the page's markup only, not with a screen reader.
+- **Screen readers.** A row reads its kind before the title ("Link: …"). "Uploading…" ("Saving…" since USE-172) and "Saved." are announced after a save. The helper text under the field is announced when it changes between link and note. Every save announces, also when two in a row say the same "Saved.": the second differs by a trailing no-break space, which is not shown or spoken. Checked in the page's markup only, not with a screen reader.
 - **Sizes in rem.** The Save button is at least 3.5rem tall (56px) on a phone and at least 2.75rem (44px) in the desktop top bar, and the top bar is at least 3.5rem tall. They grow with the person's text size. Thumbnails, the skeleton square, the image preview and the switch do not: they are fixed in px.
 - **Switch.** The check mark on the white thumb is `#1F1B16` in both themes, since the thumb does not change with the theme.
 - **Desktop dialog.** It has a 1px `border` line on all sides. It does not slide: it fades in rising 8px, and fades out sinking 8px (USE-311; [Spacing, shape and motion](#spacing-shape-and-motion)).
@@ -2944,7 +2945,7 @@ When the box shows:
 | Loading, first visit | A skeleton block in its place: 52px tall, full width, 6px radius, `sunken`, not focusable |
 | Empty library | No search box, as before |
 | Loaded | Shown |
-| Could not load | Shown, above "Saved in this visit" and the error block. Searching still works if the search request does |
+| Could not load | Shown, above "Added in this visit" and the error block. Searching still works if the search request does |
 | First item saved into an empty library | The box appears with the list |
 
 ### States
@@ -4285,7 +4286,7 @@ Contents, top to bottom:
 | Failed, including "This can't be read, and trying again won't help." | Delete works the same. It is the way out for an item that can never be read |
 | Saved with "don't analyze" | Delete works the same; the provider line is not shown, because nothing was sent |
 | An image whose file is missing, or whose picture could not be shown | Delete works the same, with the same words. "The image file … deleted" is true either way |
-| An image still uploading | Its row is not a link and it has no item page yet, so it cannot be deleted until it is pending |
+| A row still saving (USE-172; before it, an image still uploading) | Its row is not a link and it has no item page yet, so it cannot be deleted until it is saved. A row that isn't saved has "Discard" instead |
 | An imported image while its import is running on this device | Delete works the same from its item page. On the import page "Saved" still counts it, because it was saved. "Choose the same images" later skips it as already saved, since the device's record says so; the owner who wants it back saves it on its own. The Reading counts and "All 388 are read" count the import's items that still exist, since the server's check counts live items (architect's plan) |
 | Home's import row | Not an item, so it has no delete. Deleting a whole import is deleting many items at once, out of scope |
 | Offline | No offline state is designed yet. Pressing "Delete" offline gives the "check your connection" failure |
@@ -7981,6 +7982,283 @@ Built to the sections above, with the words word for word. Where the build settl
 * **For USE-209** (the title a sharing app sends): no word here changes with a title, and none refers to one, so every state reads right with the shared title and without it. With one, the row's title and the page's heading are that title, shown as plain text like every title; it never goes into the status words, the paragraph or an announcement, and the link block still shows the address. Recommended to that issue: the shared title brings no "You edited the title." line (USE-50); a line saying where the title came from belongs in the header with the other quiet lines, not in the status block; while an item is read, its shared title is muted like any title of an item being read.
 * **For USE-172:** the reading times and the suggested sentence in section 4.
 
+## Saving feels instant (USE-172)
+
+What a save looks like from the tap to the finished item: **saving**, **still being read**, **not saved** and **couldn't be read**, on home, on the item page and on the share page, for the add sheet, the share sheet and a capture token alike. "Couldn't be read" is USE-207's, as built. The words of every new or changed string wait for the owner's approval, word for word, on USE-172.
+
+The architect's plan (arch110, comment 9aeccb59 on USE-172) shows every kind's row before the server answers, as an image's row already does, and builds this design in three pull requests. Section 10 says which brings what. **PR (a) is built** (see [Built in USE-172's PR (a)](#built-in-use-172s-pr-a)). Parts marked "PR (b), not built yet" or "PR (c), not built yet" are designed but not built: until they are, the app does what the rest of this file says for them.
+
+Stitch, project 8161054487235058509:
+
+| Screen | Id | Shows |
+|---|---|---|
+| Home - Saving and being read, R1 (recommended) | 9837e9be… | An image and a link saving, a note and a link being read, a ready link, a link that couldn't be read |
+| Home - Saving, saved and being read | d617a6ec… | The same rows in variant R2 (not taken). Another screen has this title, 64ca4a9d…: a first draft, build nothing from it |
+| Home - Not saved, the row stays (recommended) | ad7af6bd… | An image not saved (no answer, with "Try again"), a note refused (no "Try again"), a link over the daily limit |
+| Home - Not saved, the sheet comes back (variant, not taken) | 9e4ad6f4… | Today's behaviour for a failed image, for comparison |
+| Home - Not saved after a reload, and a hold that ended | 78969eca… | A link not saved, shown again after a reload, with no reason line; the line for a note whose hold ended. PR (c), not built yet |
+| Item - Link, being read | 30b905b3… | The status block with the new paragraph and "Check now". PR (b), not built yet |
+| Item - Link, being read, AI credit run out | 989db29b… | The credit notice in place of the paragraph, with the still clock. PR (b), not built yet |
+| Share - Saved, link, being read | e48a642e… | Its row in R1 |
+| Share - Saved, link, being read | 0890938e… | Its row in R2 (not taken) |
+
+### 1. The four states, place by place
+
+| State | Home's list (and search results) | Item page | Share page | Add sheet | Capture token |
+|---|---|---|---|---|---|
+| Saving | Row: site or kind, then "Saving…" (section 2) | None: the item has no page yet | "Saving" state, as built | Closed at the tap for every kind, as for an image today. A sheet that came back to copy first stays open while it saves (section 6) | Nothing to show: the reply comes when it is saved |
+| Saved, still being read | Row: site or kind, "Saved {time}", then "Reading this page…" (section 3) | Status block with the new paragraph, or a pause notice; it changes by itself when done (sections 4 and 5). PR (b), not built yet: until then as built | "Saved" state, its row as on home | Closed; "Saved." is announced, as built | `201 {"id", "status": "saved"}`, as built; never waits for reading |
+| Not saved | Row: "Not saved", the reason, "Try again" where it could work, "Discard" (section 6). Kept through a reload, and a line under the search box when its hold ends: PR (c), not built yet | None | The "Not saved" states, as built; USE-208's kept states once that is built (section 7) | Closed: the row says it. It opens again with what was added, and today's words, when the next step would lose it: when a press finds that another account has signed in on this browser, and until PR (c) when a save is refused because the person was signed out (section 6, "Copy first") | The fixed `error` and `message`, as built (section 8) |
+| Couldn't be read | USE-207's row, as built | USE-207's block, as built | Never shown: the page shows the row as the save's reply gives it | None | None |
+
+### 2. The row while it is saving
+
+Every kind's row shows at the tap, before the server answers, and the sheet closes (the plan, PR a).
+
+* **Metadata line:** the kind icon and the site (a link) or the kind word ("Image", "Note"), then " · ", then a 16px spinner and **Saving…** in `pending`. No time: nothing is saved yet. Today an image's row reads "Uploading…" alone, in the source's place.
+* **Title:** what is known, in `muted`: a link's address without `https://`, the start of a note, or "Image". As today's pending title.
+* **Right side:** an image shows the picture from this device, as the uploading row does today; a link shows the placeholder; a note has none.
+* **Not a link,** no hover or press fill, as the uploading row today.
+* **"Saving…" never becomes "Saved" before the server's answer.** On the answer the row becomes the row of section 3 in place, without moving.
+* **Home never sends by itself.** A refusal for a minute (`slow_down`), or a busy answer from USE-162, turns the row "Not saved" with "Try again" (section 6), as the sheet shows an error and waits for a press today (USE-162's plan, 1f). Only the share page waits a minute and saves by itself, as built.
+
+### 3. The row once saved, while it is read
+
+The row says in words that the item is saved, then what is happening. Variants, all with the same title, colours and right side:
+
+| Variant | Metadata line | Verdict |
+|---|---|---|
+| R1 | fieldnotes.example · Saved just now · Reading this page… | **Taken** (designer's recommendation). USE-207's pattern: the line of a saved item, with the state as a note at the end. Every stage keeps the site where it was, so a row that changes while home is open (section 5) changes only at its end: "Saving…" becomes "Saved just now · Reading this page…", which becomes the time alone, or "Saved 2 hours ago · Page couldn't be read" |
+| R2 | Reading this page… · Saved just now | Not taken. Today's line with "Saved" added. The whole line changes when the item is ready |
+| R3 | Reading this page… · Just now | Not taken. Today's line. It doesn't say in words that the item is saved, which line 1 asks for |
+
+R1 in detail:
+
+1. The kind icon and the site, or the kind word, as on a ready row.
+2. "Saved " and the time, exactly as USE-207's failed row: Saved just now / Saved 3 minutes ago / Saved yesterday / Saved 12 Nov. Only the time words are in the `time` element.
+3. A 16px spinner, a 6px gap, then **Reading this page…**, **Reading this image…** or **Reading this note…** in `pending`. While reading is paused or the image allowance holds it, the still clock in place of the spinner, as built.
+
+* **Title** in `muted`, as built. A link's title is its address while it is read, never a title sent by a sharing app (USE-209).
+* **Right side:** an image shows its picture as soon as the row is saved (USE-130's link, over the placeholder); a link shows the placeholder; a note has none.
+* **A link** to the item page, as built.
+* **The share page's row** is this row (section 7).
+* **Wrapping:** the row's " · " rule. At 320px the line reads "fieldnotes.example · Saved just now" then "Reading this page…" on the next line. The site part is cut with an ellipsis only when it doesn't fit a line of its own.
+
+### 4. The item page while it is read
+
+**PR (b), not built yet.** Until then the item page's pending block is as built: today's paragraph, "The summary and tags will show here when it's done. That can take a few minutes.", and only the whole app's pause notice (USE-100).
+
+The status block stays where it is, and so does its status line. Under the status line, 8px below it, the first of these that applies:
+
+* **The image allowance notice** (USE-166), as built.
+* **The notice of a pause that holds this item back**, in place of the paragraph. Today only the whole app's pause shows here (USE-100). USE-172 adds the others (table below).
+* **The paragraph**, `body-sm` `muted`: **The summary and tags will show here when it's done. You don't need to keep this page open.** It names no time, so it stays true for a wait of 2 hours or more. Today's second sentence, "That can take a few minutes.", goes.
+
+**The pause notices.** The words are those `noticeText(…, { place: "item" })` already gives, so none is new:
+
+| Pause | Line 1 | Line 2 |
+|---|---|---|
+| `user` | Reading is paused until 1:00 tomorrow at the latest | Today's AI use: $0.29 of your $0.30 daily limit. The pause can end sooner if this Tuckaway's limit is raised. This item is read after that, with nothing for you to do. |
+| `credit` | Reading is paused: this Tuckaway's AI credit has run out. | What you save is kept and read once credit is added. |
+| `off` | Reading is turned off | This Tuckaway's daily AI limit is $0, so new items aren't described. They're kept, and you can find them by their link and your note. |
+| `app`, with a time or without | As built | As built |
+
+* The status line shows the still clock while one of these holds.
+* Not for an item saved "don't analyze", which no pause holds back, as built.
+* The import pauses hold only imported images, which home lists only once read. The page doesn't know an item was imported, so it keeps the paragraph for them.
+* The item-specific sentences for `credit` and `off` designed under USE-100 (Limits, section 5) stay unbuilt: the shared ones are true here too.
+
+**"Check now" stays**, 4px below, as built, and so does the check when the tab comes back to the front. The page now also changes by itself (section 5), so the button matters less, but not for long waits: with the plan's option B, a change after the first 10 minutes can take up to a minute to show, and "Check now" still shows it at once. Removing it would move many focus rules that point at it (USE-33, USE-50, USE-61, USE-116, USE-207); if the owner wants it gone, that is a small issue of its own.
+
+### 5. Changing by itself while open
+
+**Home's part is built in USE-336,** to [Home fills in a waiting row by itself (USE-336)](#home-fills-in-a-waiting-row-by-itself-use-336), which holds for home wherever it and this section differ. **The rest is PR (b), not built yet.** Until then the item page and search results change only as built: when the page loads, when its tab comes back to the front, and with the item page's "Check now".
+
+Line 2: while home or the item page is open, a waiting item changes to its finished form within 10 seconds of being read, without a reload. How the page learns it is the plan's (section 10).
+
+**Home and search results.** The row changes in place: the title (the address becomes the page's title, `muted` becomes `foreground`), the metadata (section 3's line becomes the ready line, "Not analyzed" or USE-207's failed line), and the picture when there is one.
+
+* No animation, no highlight, nothing announced, and focus stays where it is. A row with focus keeps it: it is the same element.
+* A row that grows above the part on screen doesn't move what is on screen (the browser's scroll anchoring; nothing to turn off).
+* Only rows that are loaded and waiting are asked about. Nothing changes while the tab is hidden; on coming back it checks at once, as home does today (USE-154).
+* While reading is paused or turned off, pages ask once a minute instead of every 8 seconds (the plan). Then, and for a minute after reading resumes, an item can take up to 70 seconds to change instead of 10, and a pause notice can stay up to a minute after its pause ended. Line 2 says so since the product owner amended it on 22 December 2026 (answer f234cbd3). No notice names a time that the wait could go past.
+* With the plan's option B (its owner question 3, recommended by the plan and by po111, 3a8ca793), pages ask every 8 seconds for the first 10 minutes of a wait and once a minute after that, so an item that waits longer can take up to a minute to change. po111 words line 2 once the owner answers. Nothing on screen names a time, so no words here change either way.
+* When the account's asks for the day run out (their own limit, section 10), pages stop changing by themselves until the next day, and nothing on screen says so. "Check now", and opening or reloading the item, still show its state.
+
+**The item page.** The page turns into the ready, not-analyzed or failed page, as a press of "Check now" does today, with the same announcement, politely: "Ready", "Not analyzed", or the failed words ("Page couldn't be read", or image, note), also for a failed item with no "Try again", since nothing moves focus to it. Focus stays where it is. If it was on "Check now", which goes, it moves as after a press: to the title when ready, to "Try again" when failed with it, to the status line when failed without it. The words or the move, never both, as USE-207 section 5 says.
+
+**The share page doesn't change by itself.** It shows the row as the save's reply gives it, as built.
+
+### 6. Not saved, on home
+
+Every kind's row shows before the server answers (the plan, PR a), so every kind fails this way.
+
+| Variant | What happens when such a save fails | Verdict |
+|---|---|---|
+| N1 | Today's image behaviour: the row goes, and the sheet comes back with what was added and the reason, over whatever the person is doing; if another sheet is open, after it closes | Not taken. A sheet that opens by itself, seconds after the person moved on, is a surprise, and the list no longer shows the item at all |
+| N2 | The row stays where it is and says "Not saved", why, and what can be done | **Taken** (designer's recommendation). What line 3 asks for in its own words, and the share page's pattern: status, reason, "Try again" |
+
+**The row (N2).** Stitch: Home - Not saved, the row stays (recommended).
+
+| Part | Spec |
+|---|---|
+| Row | The item row's padding and hairline. Not a link: no hover or press fill. Its content is aligned to the top, so the thumbnail sits beside the title |
+| Title | As while saving: what is known, `title`, `muted`, two lines at most |
+| Status line | 4px below the title, `meta` weight 500: a 16px icon, 6px gap, **Not saved**. Icon and colour by cause, below |
+| Reason | 2px below, `meta`, `foreground`. Never cut: it wraps |
+| Buttons | 8px below the reason, left aligned, 8px apart, wrapping to a second line when they don't fit. Each at least 44px tall. "Try again": outlined, `label` weight 500, 16px side padding. "Discard": the text button, as "Check now". "Sign in again" (PR (c), not built yet): the text-button link, as elsewhere |
+| Right side | As while saving: the picture from this device, the link placeholder, or none for a note |
+
+**Causes.** The causes are the add sheet's. Each reason is the share page's words, or the add sheet's without its opening "Couldn't save:" (marked changed), because the status line already says it. None is new.
+
+| Cause | Icon, colour | Reason | Buttons |
+|---|---|---|---|
+| No usable answer (offline, or no reply) | error, `danger` | Tuckaway couldn't be reached. Check your connection and try again. (the share page's; not its "Your phone is offline." words, since home also runs on a computer) | Try again, Discard |
+| 5xx | error, `danger` | Something went wrong on our side. Try again. (both) | Try again, Discard |
+| Refused for now (a 409, or a 429 with no code of its own) | error, `danger` | Tuckaway couldn't save it just now. Try again. (the share page's) | Try again, Discard |
+| Refused (any other 4xx, and `id_conflict`) | error, `danger` | Tuckaway refused it, and trying again won't help. (the share page's) | Discard |
+| Signed out (PR (c), not built yet: until then the sheet comes back, "Copy first" below) | padlock, `foreground`, as the share page | You've been signed out. Sign in again, then check it before saving. (the share page's) | Sign in again, Discard |
+| `slow_down` for a minute | error, `danger` | **Changed:** Too many requests at once. Wait a minute, then try again. (the sheet's) | Try again, Discard |
+| Busy (USE-162) | clock, `pending` (never `danger`, USE-162); "Not saved" in `foreground` | Tuckaway is busy right now. Wait a minute, then try again. (USE-162's B6 line for "Show more", which the owner approved on 26 December 2026) | Try again, Discard |
+| `daily_limit` | pause-circle, `pending`; "Not saved" in `foreground` | **Changed:** You've reached the daily limit of 50 new items. You can save again from 1:00 tomorrow. (the sheet's, without "Couldn't save:") | Discard; "Try again" too once that time has passed |
+| `slow_down` for the day | the same | **Changed:** Too many requests from your account today. You can save again from 1:00 tomorrow. (the sheet's) | Discard; "Try again" too once that time has passed |
+| `item_limit` | info, `foreground` | **Changed:** Your library has reached its limit of 500 items. Delete items you don't need to make room. (the sheet's, without "Couldn't save:") | Try again, Discard |
+| `storage_full` | info, `foreground` | **Changed:** There isn't enough space left for images (25 MB). Delete images you don't need to make room. (the sheet's for an empty field, without "Couldn't save this image:") | Try again, Discard |
+| Signed in to another account | Not a row: the out-of-date notice replaces the list, as built, and the sheet opens again with what was added (below, "Copy first") | This tab is signed in to a different account now. Copy your text, then reload. (the sheet's, as built) | "Reload", as built |
+
+* The numbers and times follow Limits, section 0: from the reply, never written into code, left out when the reply doesn't carry them.
+* **Busy is checked first.** It comes before a 5xx and before the signed-out reply, as on the sheet (USE-162, section 3). So a busy answer never shows the words or the icon of a limit or a failure. Its reason is in `foreground`, as every row's reason is, and only the clock is `pending`.
+* **"Try again"** sends the same save again, with the same id, so it saves once, never twice. The row goes back to "Saving…" in place. It shows only where another try could work (USE-207's rule), and the limits never try again by themselves.
+* **As a row turns "Not saved",** it takes its new height at once, and its "Not saved" line, the reason and the buttons fade in over 100ms `ease-arrive`, as a message does (look A's moment 14). The title and the right side don't fade. With reduced motion they show at once. "Try again" turns it back to "Saving…" at once.
+* **"Discard"** removes the row and what was added, with no confirmation, as the share page's Discard. Nothing was saved, so nothing is deleted.
+* **"Sign in again"** (PR (c), not built yet) opens sign-in. A session that only ran out isn't "Sign out" (line 3): after signing in again to the same account, by any way of signing in, home shows the row again, as after a reload (below). Nothing is sent until "Try again" is pressed, so the person checks it first, as the reason said. Until PR (c), a failure because the person was signed out keeps today's sheet instead of this row (below, "Copy first").
+* **Where it sits:** where the row was added, at the top of "Recent", newest first, above the saved items. It is not a search result: while the search box holds text it is not shown, and it is back when the box is cleared.
+* **While "Couldn't load your items" shows,** rows added in this visit are listed first, as built, under the label **Added in this visit** (**changed** from "Saved in this visit", which a row that isn't saved would contradict).
+* **The first save.** The guide gives way to the list as soon as the first row shows, as today. If that row is discarded and nothing else is saved, the guide comes back, as after deleting the last item.
+* **Screen readers.** When a row turns "Not saved", home's status region says "Not saved." and then the reason, politely; focus doesn't move. Each button's description is the row's title (`aria-describedby`), so "Try again" is heard with what it is for. "Try again" moves focus to the row (`tabindex="-1"`, the row's focus outline) and "Saving…" is said; once saved, if focus is still on the row, it moves to the row's link, and "Saved." is said. "Discard" says "Discarded." and moves focus to the next row, else the previous one, else the Save button on screen. In a row, focus goes to its link, or, when it has none (a row still saving, or another that isn't saved), to the row itself (`tabindex="-1"`, the row's focus outline), as after "Try again". Nothing saved, and nothing from the server's reply, goes into these.
+
+**Copy first** (line 3, as the product owner amended it on 22 December 2026, answers 278f63f6 and f234cbd3). Wherever the next step would lose what was added and isn't saved, the person is told first and can copy all of it, as today's sheet allows. It uses the sheet as built and its words, with no new words.
+
+* **When:** something pressed in the app finds that another account has signed in on this browser, before and after PR (c). And until PR (c), a save or "Try again" is refused because the person was signed out, since signing in again still clears the page then.
+* **What:** the sheet opens again with what was added, as it was sent, and the reason's words, as today when the sheet was still open: "This tab is signed in to a different account now. Copy your text, then reload." with "Reload", or "You've been signed out, so this wasn't saved. Signing in again clears this form, so copy your text first." with "Sign in again". Its row goes. For another account, the out-of-date notice replaces the list behind the sheet, as built.
+* **Its Save keeps it open,** for every kind. The button reads "Saving…" until the server answers, with the field and the controls held as [Add control](#add-control) describes for that state. Saved, the sheet closes, and the row shows at the top as saved (section 3), or the next sheet opens. Refused, the sheet shows that refusal in place, as built. The sheet is there so that nothing is lost unseen, so it doesn't close at the tap, and for another account the list behind it is replaced, so a row would have nowhere to show.
+* **Every other row that isn't saved comes back the same way,** one at a time, newest first, as a waiting draft does today: closing the sheet opens the next. Focus moves to the next sheet's field, as when the sheet opens, in the same task as the change. The sheet stays up, with its scrim, and doesn't slide down and up in between (moments 4 and 5): the next one's text takes the place of the last at once. A row still saving joins when its answer comes. "Reload" or "Sign in again" shows only in the last sheet, so neither drops one that hasn't been shown. An image comes back as chosen: it can't be copied, and the step loses it, as today.
+* **No other "Reload" drops one unseen** (the designer, for dev111, 22 December 2026). Every "Reload" the app shows because another account has signed in, except the share page's own, follows the sheet's rule. On home, the out-of-date notice shows without its "Reload" while a row is still saving, and the button appears once no row can come back; nothing is said when it appears. On any other page (an item, Settings, Delete account, and Import's and Export's stopped states), while a row isn't saved, whether still saving, not saved or waiting to come back, its "Reload" opens home instead, inside the app, since a new page would lose them. A press on any page that finds another account puts the whole tab out of date, so home then shows its notice and brings each row back through the sheet, as for a press made there. With none left, every "Reload" reloads, as built. No words change. The share page's own "Reload" stays as built: it loads that page again to check its share, which a trip home would leave behind, and the page, opened as a new document from a share, holds a row added on home only if the person went home from it and came back with Back.
+* **When the page finds it by itself** (the other-tabs check, as built: when another tab signs in, when the tab comes back to the front, and every five minutes), it loads again, and what wasn't saved goes unseen, as an open sheet's draft does today. The person at the screen then may not be the one who added it, and the other account sees nothing (po111). From PR (c), the account that added it is told if it signs in here again within 7 days (below). po111 agreed (398a5391): "told first" is about a step the person takes, not a reload the page makes by itself. The same check finding the person signed out also loads again: after "Sign out" or a session ended from elsewhere, that is po111's rule (below); after a session that only ran out, the row is lost this way until PR (c), which keeps it; po111 accepts that as part of the interim, as today's app loses an open sheet's draft the same way.
+* **Not for the person's own steps:** "Discard", "Sign out", and, until PR (c), reloading or leaving the page (po111 accepted the last as an interim, f234cbd3).
+
+**Kept through a reload** (PR (c), not built yet; line 3, as the product owner amended it on 22 December 2026, answer 7eb03c9a). Stitch: Home - Not saved after a reload, and a hold that ended.
+
+* A row that isn't saved is kept with what was added, in this browser, for the account that added it. Only that account's home shows it.
+* **After a reload,** or after signing in again to the same account, home shows the row again at the top of "Recent": the error icon in `danger` and "Not saved", with no reason line, since the reason may no longer hold, then "Try again" and "Discard". Nothing is sent by itself.
+* **A kept row the server already has,** because its id was saved after all (say, just before a reload), goes, and the saved item shows in its place. The same item never shows twice.
+* **It goes** when it is saved, when "Discard" is pressed, when its hold ends, or when one of these happens (po111, 278f63f6 and f234cbd3, and the closed list po111 ruled for USE-208, recorded there in 0bbad04f): "Sign out" or "Sign out everywhere" is pressed in this browser; this browser finds the session was ended from elsewhere; the account is deleted in this browser; another account signs in on this browser. Nothing else removes it.
+  * "Sign out" removes it without a word: the person chose to sign out. No warning comes first, for "Sign out" or for "Sign out everywhere".
+  * A session ended from elsewhere ("Sign out everywhere" on another device, or the account deleted there) removes it as soon as this browser finds out, without a word: at once when a save in the background finds it, otherwise the next time the app is opened, when the page reads the reply that ended the session, as the device's import records are removed. On a lost phone, that is the point. The sign-in page's own line is USE-48's, unchanged, and USE-172 adds none. Every mark lives 10 minutes, as the privacy page promises, so nothing here waits for a mark at a later open. A mark left from an ended session never removes a row added in a later session: signing in deletes any mark not yet read (po111's condition, as the plan has it, 9aeccb59).
+  * The one case where a sign-out or an ended session leaves it (the plan's stated case, 9aeccb59): the page that reads the reply never runs its script within the mark's 10 minutes, say a sign-in page that fails to load. The row then stays until its hold ends, and comes back if the same account signs in again. It never reaches another account: another account's sign-in still ends it at once.
+  * Deleting the account in this browser removes it at once, whether the deletion is confirmed or its reply was lost, with everything else. The sign-in page shows only its own line ("Your account is deleted." or the unconfirmed line).
+  * A session that only ran out leaves it: after signing in again to the same account, by any way of signing in, it is still there.
+  * Signing in again as the same person isn't a sign-out (po111, as recorded for USE-208 in 0bbad04f): Settings' "Sign in again", before the authenticator app can be turned on, and "Use a different account" and "Start again" on the sign-in page's authenticator step. The row waits, as after a session that only ran out. If a different account then signs in, the next bullet applies.
+  * Another account signing in on this browser ends it at once, and that account sees nothing. The account that added it is told if it signs in here again within 7 days (below).
+  * Kept shares follow the same rule (po111, 3a8ca793): one rule for everything kept unsaved on the device, so a visit to the sign-in page alone empties nothing. USE-208 gets it as a dated note on its line 5, and its words don't change. Its W16 (Settings) and W17 (sign-in) count shares only: home's rows go without a word, as above.
+* **Its hold** is the limit the owner sets for the shares USE-208 keeps ({wait}; the architect proposed 24 hours), counted from when the row was added. The row doesn't show it.
+* **If the device keeps only so many rows** (arch110's question; po111 agrees the shape: the owner's USE-208 number for kept shares, counted apart from them; the number is a security position, so it goes to the owner with (c)'s words): a row past that number, or one the device has no room for, stays in the page's memory as in PR (a). It says so in a line under its reason, `meta`, `foreground`, **new**, for the owner with the rest of (c)'s words: "It isn't kept on this device, so closing or reloading the page loses it." Home's status region says it after the reason, and it joins the buttons' description. When room frees up, the row is kept and the line goes. A kept row is never pushed out to make room.
+
+**When its hold ends** (PR (c), not built yet), what was added is deleted from this browser at once and the row goes. Home says so in a line under the search box, the next time it opens, or straight away if it is open. It is USE-208's line for a share that ended, with "added" in place of "shared":
+
+| Part | Spec |
+|---|---|
+| Where | Home's notice layout (USE-38), under the search box: after the review notice and before the image allowance's and the AI's notices, 16px apart. With USE-208's lines for shares that ended, one list, newest first. "Recent" follows 20px below the last line |
+| Icon | A 20px outline info icon in `muted`, top-aligned with line 1, hidden from screen readers |
+| Line 1 | `label` weight 500, `foreground`. **New:** "A link added {time} wasn't saved" / "A note added {time} wasn't saved" / "An image added {time} wasn't saved". {time} is in home's own time words: "yesterday", "3 days ago", "12 Nov" |
+| Line 2 | 4px below, `meta`, `muted`. **New:** "It was kept for {wait} without being saved. If you still want it, add it again." |
+| "Dismiss" | USE-208's W31. The quiet text button (`text-muted`, as the Play test invitation's "No thanks"), 4px under line 2, its label lined up with the text. At least 44px tall and wide, described by line 1, with the usual 2px `accent` focus ring |
+
+* The line keeps only the kind and when it was added, never anything that was added (threat 17, as USE-208).
+* It stays until "Dismiss", until 7 days after the row ended (as USE-208's records), or until "Sign out", "Sign out everywhere", a session ended from elsewhere, or deleting the account.
+* "Dismiss" removes it for good. Focus moves to the next line's "Dismiss", else the previous line's, else the "Recent" label, as for USE-208's lines.
+* When a hold ends while home is shown, the status region says line 1 once, politely. If focus was in the row, it moves to the new line's "Dismiss", since the row is gone; otherwise focus stays where it is.
+* **When another account's sign-in ended the row,** the account that added it sees the same line if it signs in here again within 7 days, with this line 2 in place of the hold's, **new**: "It couldn't be saved. If you still want it, add it again." It is USE-208's W30 with "add" for "share", as the hold's line follows W23, because USE-208 gives a kept share W30 in this case (des110, 0bbad04f). So a share and a row ended by the same sign-in read alike, and neither line tells one account that another account used this browser. The record that carries it is bound to that account, holds nothing that was added, and is never shown to the other account. The records keep their account (arch111's plan v9 for USE-208), so there is no case with no line. Signing out, a session ended from elsewhere and deleting the account remove only what is kept for the account they happen to. Another account's records stay until their 7 days are up, or until that account signs out on this browser (po111, des110's option 2, a dated note on USE-208). So if the other account signs out here before the first one signs in again, the first one still sees the line. USE-208's shares follow the same rule.
+
+### 7. The share page
+
+Unchanged, but for its row and USE-208:
+
+* **Saving:** as built ("Saving…", "Saving to Tuckaway", what was shared).
+* **Saved:** as built, with section 3's row: "fieldnotes.example · Saved just now · Reading this page…".
+* **Not saved:** the states as built, which already show "Not saved", the reason and "Try again" where it could work. Once USE-208 is built, a share kept on the phone shows its kept states instead of the offline and busy ones.
+* **Its hold (line 3).** A share is held for 10 minutes (threat 100) until USE-208 changes that, and a share USE-208 keeps is USE-208's. When the 10 minutes end without it being saved:
+  * while the page is shown, "Try again" goes and the expired state shows, as built;
+  * otherwise (PR (c), not built yet) home shows USE-208's line for a share that ended, W22 with W23, where {wait} is "10 minutes": "A link shared 2 hours ago wasn't saved" / "It was kept on this phone for 10 minutes without being saved. If you still want it, share it again." No new words. Once the page has shown the expired state, home shows no line for it, as in USE-208;
+  * this needs a record of the share, its kind and when it was shared and nothing of its content, as USE-208's records (section 10).
+
+### 8. A capture token
+
+Nothing on screen. The reply is as built: `201` with `"status": "saved"` as soon as the item is saved, never waiting for it to be read; a refusal's fixed `error` and `message`. Opened in the app, the item shows the same rows and page as any other. The fixed messages say the same thing as the app's words for each cause, without the numbers, which the reply carries in its own fields (Limits, section 0). The product owner confirmed that this meets line 5's "same failure messages" (7eb03c9a): the token's replies don't change.
+
+### 9. Couldn't be read
+
+USE-207 as built, on the row and the item page. "Try again" goes back to section 3's row and section 4's block (from PR (b), not built yet; until then the block as built), with no new item. Nothing new.
+
+### 10. The architect's plan
+
+The plan is arch110's comment 9aeccb59 on USE-172 (22 December 2026). It builds this design in three pull requests:
+
+| PR | What it brings to the screen |
+|---|---|
+| (a), built | Every kind's row at the tap ("Saving…"); "Saved" only once the server has the item; the row once saved, with section 3's words, which are what says "Saved" on home (line 1); N2 with "Try again" on the same id and "Discard"; the share page's row; "Added in this visit"; the sheet that comes back first when a press finds another account, or the person signed out (section 6, "Copy first"). Warm-up requests, and a text save that finishes after the app closes, change nothing on screen |
+| (b), not built yet | Live refresh on the item page and in search results (section 5; home's is built in USE-336); the item page's paragraph and pause notices (section 4) |
+| (c), not built yet | After USE-208 merges: rows kept through a reload and signing in again, "Sign in again" and the signed-out reason on a row, and the line when a hold ends or another account's sign-in ended a row (section 6) |
+
+1. **The row comes first for every kind** (PR a).
+2. **Keeping a row that isn't saved** (line 3; po111, 7eb03c9a) comes in PR (c), in USE-208's store and under its one limit: for its own account only, through a reload, a session that only ran out, and signing in again as the same person; gone at "Sign out" and "Sign out everywhere", when the session was ended from elsewhere, when the account is deleted here, and at once when another account signs in, and nothing else removes it; ended when its hold ends; with a record holding no content for home's line. A kept row is never sent by itself: only "Try again" sends it, with the same id.
+   * **Until (c),** the row lives in the page's memory only, as drafts do today, and a reload loses it. po111 accepted this as an interim (f234cbd3), as long as it loses nothing that today's app keeps. A failure because the person was signed out keeps today's sheet and its words, "You've been signed out, so this wasn't saved. Signing in again clears this form, so copy your text first.", because signing in still clears the page until then (section 6, "Copy first"). A row saying "Sign in again, then check it before saving" would lose what was typed. Every other failure shows N2.
+   * **Another account signing in on this browser** ends the first account's rows at once, as the plan has it and po111 confirmed (f234cbd3). A press that finds it shows them first in the sheet (section 6, "Copy first"). The first account is told if it signs in here again within 7 days, with section 6's line for that case. That needs a record bound to it, holding nothing that was added, that the other account never sees. The plan's records do (arch111's plan v9 for USE-208). Signing out, a session ended from elsewhere and deleting the account remove only that account's records, so the other account's sign-out here leaves the first account's record until its 7 days are up (po111, des110's option 2 on USE-208).
+   * **A session ended from elsewhere** removes the rows as soon as this browser finds out, and a session that only ran out leaves them (po111, 278f63f6). The plan carries it (arch110, 9aeccb59, as changed after 00:30 UTC on 22 December 2026): every mark lives 10 minutes, as the privacy page promises; the browser is emptied at once wherever the page's script reads the reply that ended the session, and the share worker empties at once on its own request. Its one stated case is a reply that is read but whose page never runs its script within 10 minutes: the rows then stay until their hold ends, never reach another account, and come back if the same account signs in again.
+3. **The share page's 10 minutes** are unchanged (po111): 10 minutes, then USE-208's limit for the shares it keeps. A record of a share whose 10 minutes end while its page isn't shown, so home can show W22 and W23 (section 7), was asked of the plan on 22 December 2026.
+4. **Asking whether items are done** (PR b) uses a request kind of its own, `status`, with its own limits (the plan's owner question 3), so it never uses the item page's. Pages ask every 8 seconds, only while visible and only about waiting items on screen; once a minute while reading is paused or turned off; and, with the plan's option B, once a minute after the first 10 minutes of a wait (section 5).
+5. **The item page learns of a pause while it waits** (PR b): the status reply carries the reading pauses.
+6. **A repeated id** is already answered as saved, for every kind and both steps of a picture.
+
+### 11. Phone, 320px, 200% text, desktop and dark
+
+* At 320px and at 200% text, the metadata wraps between its parts, never inside "Saved just now" and never between an icon and its words. A "Not saved" row's reason wraps freely and its buttons wrap to two lines; thumbnails stay 56px.
+* From 768px the rows sit in the 640px column with 12px side padding, as every row; buttons keep their own width.
+* Dark: the same tokens. `danger` `#F2A69E` and `pending` `#E0B565` on `#1A1714` are 9.1 and 9.3 to 1.
+
+### 12. Accessibility
+
+* Every state is words with an icon; colour never carries it alone. "Saved" is always in words.
+* Text contrast as the colour table: `pending` 6.7, `danger` 6.9, `muted` 5.6 to 1 in light.
+* Every button is at least 44px tall, with the visible focus style.
+* Live changes (PR (b), not built yet) don't move focus or scroll, and announce only on the item page (section 5). Home's are built in USE-336 and follow its sections 2 and 3: focus stays, one line is said per answer that finishes rows, and on a phone the page moves only by USE-297's rule. The one exception is a hold that ends while home is shown (PR (c), not built yet): line 1 is said once, and focus moves only if it was in the row that went (section 6).
+* Announcements hold fixed words only.
+
+### 13. Do not approximate
+
+* "Saved" never shows before the server says so; "Saving…" never stays after it has answered.
+* No time, and no "usually", anywhere in the waiting state: row, item page or share page.
+* A row that isn't saved never looks saved: `muted` title, no time, "Not saved" in words, not a link.
+* "Try again" only where another try could work, and always with the same id. Nothing on home sends by itself.
+* Every pause that holds an item back is named on its page (from PR (b), not built yet).
+* Changes made by themselves never move focus or the page, except to keep focus when its row goes (section 6), and on a phone to keep the focused control clear of the Save button and on screen, by USE-297's rule (USE-336 section 2).
+* What was added never just disappears. When a press would drop it for a reason the person didn't choose, the sheet shows it first, where it can be copied, and no "Reload" for another account, on any page, goes before that (section 6). From PR (c), a hold that ends, or another account's sign-in, leaves a line on home, and the line holds nothing that was added. The exceptions are po111's: "Sign out" and a session ended from elsewhere, without a word, and a reload the page makes by itself (section 6, "Copy first").
+* A row that isn't saved shows only to the account that added it, in the browser it was added in.
+
+### Built in USE-172's PR (a)
+
+Sections 1 to 3, section 6 but for what PR (c) brings, and section 7's row, with the words word for word. Where the build settles something those sections leave open (reviewed by the designer, 22 December 2026):
+
+* **A sheet that came back, closed while it saves** (its close button, Escape, or leaving home): saved, its row shows at the top as saved and the kept draft goes; refused, it comes back next with the refusal's words, before any draft already waiting, as a failed save that waited did before.
+* **The warm-ups** (decision 209) change nothing on screen. The sheet warms the save when it opens, and the upload when a picture is chosen or the sheet opens with one; the share page's worker warms them at a share.
+
+### Decisions (USE-172)
+
+* **The designer's, which the owner may change:** R1 for the row; N2 for a save that fails on home; keeping "Check now"; the paragraph's words; every pause's notice on the item page with the words it already has; "Added in this visit"; the sheet as the way to copy first, one item at a time, with the step that drops them only in the last, and saving from it in place.
+* **The product owner's** (7eb03c9a, 278f63f6, f234cbd3, 3a8ca793 and 398a5391, 22 December 2026): a row that isn't saved is kept in this browser for its account, through a reload and a session that only ran out. It goes without a word and with no warning first at "Sign out" and "Sign out everywhere", when the session was ended from elsewhere, and when the account is deleted here, at once when another account signs in, and with a line when its hold ends; nothing else removes it, and signing in again as the same person isn't a sign-out (the closed list po111 ruled for USE-208, 0bbad04f). Each of those removes only what is kept for its own account: another account's records stay until their 7 days are up (po111, des110's option 2 on USE-208). Until (c) it lives in the page's memory only, and a signed-out failure keeps today's sheet. Wherever a step the person takes would lose what was added, they are told first and can copy it; when the page finds another account by itself, it loads again as built, and what wasn't saved isn't shown. While reading is paused or turned off, an item may take up to 70 seconds to change. Kept shares follow the same rule for sign-outs. The share page keeps its 10 minutes until USE-208; a capture token's replies don't change; home never sends again by itself.
+* **For the owner, word for word, before merge:** the final list in the design comment on USE-172 (940a1767), updated on 22 December 2026 to match the plan, with the pull request that first shows each line.
+* **For the architect:** section 10.
+
 ## Tuckaway is busy (USE-162)
 
 *Designer, 22 December 2026* (the comment "Design: busy (USE-162)" on USE-162), against main at `4f4371c`, fitted to the architect's plan (comment 04b915ca on USE-162, "Pull request 1: busy", as edited later on 22 December) and to the issue as the product owner split and edited it the same day. Built in pull request 1, with W1 and the words B1 to B14 word for word. The designer checked wrapping at 320px with 200% text, in light and dark, in a throwaway mock built from this file's tokens. The mock is not in the repository. On 26 December 2026 the designer checked the built busy page the same way, against pull request 1 at `119db1f5`, and it matches section 1.
@@ -8110,6 +8388,7 @@ From 768px it says "while this tab is open".
   * A reload, or a link pressed while busy, loads a new page and loses it.
   * "Screen" shows below 768px and "tab" from 768px, the rule the export's notes use ([Export (USE-46)](#export-use-46)).
 * **"Which error shows"** ([Built in USE-18](#built-in-use-18)) gains one rule, checked first: a reply that says busy shows the busy line. That comes before the rule for a 5xx answer ("Something went wrong on our side") and before the signed-out reply.
+* **Since USE-172 the row says it.** The sheet closes at the tap, so a busy answer to a save shows on its row instead, with B6's words and "Try again" (section 6 of [Saving feels instant (USE-172)](#saving-feels-instant-use-172)). This line shows only in a sheet that came back to copy first, whose "Save" keeps it open.
 * **"Saved." is announced only after the server confirms,** as always.
 
 ### 4. Search
@@ -8321,12 +8600,12 @@ The architect's plan (04b915ca) took the states the designer sent on 21 and 22 D
 
 **Nothing new to draw.** The row turns into states home already draws: Ready, Ready not analyzed, Failed (USE-207) and "can't be shown" (USE-136), from Item status under Components. The Stitch screens that show them are Home - Saving and being read, R1 (USE-172) and USE-207's. This spec covers lines 2 and 3: what the row does as it changes, what stays still, and what a screen reader hears. How home learns of the change, and how often it asks, is the architect's plan (lines 4 to 6).
 
-It builds on USE-172's design for live refresh. That is section 5, "Changing by itself while open", on USE-172's design branch, which is not on main. That section's home part had "nothing announced". Line 3 now asks for an announcement, so section 3 below replaces that one point. The rest of that section's home part agrees with this spec.
+It builds on USE-172's design for live refresh: section 5, "Changing by itself while open", of [Saving feels instant (USE-172)](#saving-feels-instant-use-172) above. For home, this section replaces that section's home part wherever the two differ: home says what finished (section 3 below; that part had "nothing announced", and line 3 asks for an announcement), a row's picture stays as it was, on a phone the page can move by USE-297's rule (section 2), and home asks at the pace in section 5 below. The item page, and search results apart from the overlay in section 1, change by themselves only from USE-172's PR (b).
 
 ### 1. The row changes in place, and nothing else does
 
 * **Which rows.** Home's waiting rows: those on the first page, on every page "Show more" brought, and those saved in this visit. Search results aren't asked about, because they stay in USE-172. A result that is also one of home's waiting rows shows the finished row too, through the same overlay the item page feeds today (the plan). While a search shows, the list behind it changes, so clearing the search shows the finished rows.
-* **"Saved in this visit" too.** When the list couldn't load, the rows saved in this visit show above "Couldn't load your items". They change by themselves in the same way (the plan). Every rule here holds for them: the row changes in place, section 2's focus rule holds, and section 3's line counts them. When a row there grows, the error block below it moves down at once, and it keeps its space below "Try again" (USE-297).
+* **"Added in this visit" too.** When the list couldn't load, the rows added in this visit show above "Couldn't load your items", under the label "Added in this visit" (USE-172 section 6). Those that are saved and waiting change by themselves in the same way (the plan). Every rule here holds for them: the row changes in place, section 2's focus rule holds, and section 3's line counts them. A row still saving, or one that says "Not saved", isn't asked about: it changes only as USE-172 says, when its save is answered, or at "Try again" or "Discard". When a row there grows, the error block below it moves down at once, and it keeps its space below "Try again" (USE-297).
 * **What changes.** The row takes its finished state exactly as home draws it on a load, except for its picture:
   * the title: a link's address becomes the page's title, and `muted` becomes `foreground` (a failed row's title stays, in `foreground`);
   * the metadata line: the ready line, the ready line with "Not analyzed", or USE-207's failed line.
@@ -8601,7 +8880,7 @@ If the owner chooses USE-162's W2, nothing here changes: W2 changes only the bus
 - Every control is at least 44px tall and wide (48px once USE-296's sizes are built: [A7. Accessibility](#a7-accessibility)). The smallest are the 44px text buttons and the close button. Text links inside a sentence, such as "Don't analyze new items" in the guide's AI note, "Settings" in a privacy line and the contact address in "Lost your authenticator app?", are the one exception (WCAG 2.5.8 exempts inline links). Each is underlined, has the visible focus ring, and is the only control on its line.
 - At 200% text size: fields, buttons and rows grow taller and thumbnails keep their size. "Try again" drops below the text when the row is narrower than 320px. Buttons never clip their label, and a field never clips the height of its text.
 - A list never shows a picture from a file that won't open and never falls back to a larger file. A thumbnail alone never turns a row into "This item can't be shown" (USE-115).
-- Screen readers: each row reads kind, title, status, then time; a failed row reads its site, when it was saved, then its status, as a not-analyzed row does (USE-207). The countdown button announces only when it becomes available. Errors are announced when they appear.
+- Screen readers: each row reads kind, title, status, then time; a failed row reads its site, when it was saved, then its status, as a not-analyzed row does (USE-207), and since USE-172 so does a row being read. The countdown button announces only when it becomes available. Errors are announced when they appear.
 - Deleting an account asks for a new code from the person's email, says what goes and when before it asks, offers the export first, and says in every failure that nothing was deleted (USE-105).
 - The waiting "Send a new code" label uses `muted`, not a lighter grey.
 - A field in error still shows focus: the `danger` border stays and the `accent` outline is added.
@@ -8655,6 +8934,9 @@ If the owner chooses USE-162's W2, nothing here changes: W2 changes only the bus
   - The logo mark and the gear are decoration: TalkBack skips them, the home link is read as "Tuckaway, home", and the button as "Settings" (USE-315). The share page's circle and check are decoration too, and "Saved." is announced as today (USE-325). A site tile is decoration too, and its letter is at least 4.5 to 1 (USE-323).
   - The item page's first frame (USE-313) is announced once, by its heading or by the tab's title (A5's "TalkBack and focus"); the title is outside the busy part, the title takes no focus, and when the server's answer changes the title's words, nothing is announced. TalkBack's cursor on that title is treated as on today's loading state.
 - An invitation to do something outside the app says, before each of its links, what that step takes and who will see what (USE-174). Its steps come in order, each with its own link. Only the last step's link and "No thanks" end it, for good on every device, and after the last link every step stays on screen until home is next loaded.
+- A wait whose end isn't known names no time and no "usually". It says what happens when the wait ends, and that nothing has to stay open (USE-172; on the item page from its PR (b), not built yet).
+- A save that fails after its row showed keeps the row where it was. It says "Not saved" and why in words, keeps what was added until it is saved or discarded, and never sends again by itself (USE-172). Until its PR (c), not built yet, a reload loses it; from (c) it is kept in that browser for that account until it is saved, discarded or signed out, or its hold ends, and when the hold ends, a line says so.
+- A row that changes by itself as its item is read leaves focus where it is. In search results it says nothing and leaves scroll where it is (USE-172, PR (b), not built yet). On home one line is said per answer that finishes rows, and on a phone the page moves only by USE-297's rule (USE-336).
 - A busy sign-in service never looks like being signed out: no sign-in page, no "Sign in again", no padlock, no `danger`, and no request for a new code. Busy is said in words: by the busy page's heading, or by a line with the clock icon in the place where something didn't happen. What was on screen or typed stays, and "Sign out" still works (USE-162).
 
 ## Stitch drift
@@ -8733,6 +9015,14 @@ Differences between the renders and this specification. Build to the specificati
   - "…, two links, after Become a tester" draws curly quotes around "Become a tester" in the hint. The table's straight ones are the text, as in the app's other copy.
   - The background renders `#FCF9F4`, and "Reading this page…" renders red-brown, as on every home render.
   - "Home - Play test invitation at the end of the list (variant, not taken)" shows the floating Save button over the invitation's words. That is one reason the variant was not taken. Build nothing from it.
+- The USE-172 renders, all nine checked by eye. The background renders `#FCF9F4`, as everywhere.
+  - The home renders break the metadata inside its parts and leave icons alone on a line ("Saved 3 minutes / ago ·", a link icon on its own). Build the row's " · " rule: a line breaks only between parts, and an icon stays with its words.
+  - Two renders are called "Home - Saving, saved and being read": 64ca4a9d… is a first draft and d617a6ec… is variant R2. Neither is taken.
+  - "Home - Not saved, the row stays (recommended)" draws a stray " · " before each reason; the reason has no separator. Its pictures render as broken images: they are the device's own copies of the images.
+  - In the tall home renders the floating Save button sits over a row; it floats at the bottom of the screen.
+  - "Item - Link, being read" and its credit render keep a "Your note" block from the screen they were made from. A link's note shows only when one was saved.
+  - "Home - Not saved, the sheet comes back (variant, not taken)": build nothing from it.
+  - "Home - Not saved after a reload, and a hold that ended" leaves about 40px above "Dismiss"; build 4px, with the button's 44px target reaching into it. It draws the floating Save button as a plus alone: it is the plus icon and "Save". Its image row's picture renders broken, as in the other home renders.
 - The USE-162 renders, all eight checked by eye. Most backgrounds render `#FCF9F4`, as everywhere; it is `background`.
   - "Home - Add sheet, Tuckaway is busy" keeps the dimmed page of "Home - Add sheet": an invented list, "Sign out" in the top bar and an older placeholder. Ignore it; only the sheet is the design.
   - "Share - Saving, Tuckaway is busy" draws the still clock in the status line, which is the reduced-motion form; with motion it is the spinner. Its top hairline renders grey-green; it is `border`.
