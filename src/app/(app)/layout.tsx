@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { connection } from "next/server";
 
 import { Document, documentMetadata, documentViewport } from "../document";
+import { AnswerWatch } from "./answer-watch";
 import { SaveProvider } from "./save-provider";
 
 export const metadata: Metadata = documentMetadata;
@@ -28,7 +29,10 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
   await connection();
   return (
     <Document>
-      <SaveProvider>{children}</SaveProvider>
+      <SaveProvider>
+        <AnswerWatch />
+        {children}
+      </SaveProvider>
     </Document>
   );
 }

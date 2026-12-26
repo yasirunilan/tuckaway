@@ -5,9 +5,11 @@ import type { FormEvent, KeyboardEvent, RefObject } from "react";
 import { Button, FOCUS, PRESS, PRESS_DANGER } from "@/components/button";
 import { CheckIcon, CloseIcon, CopyIcon, WarningIcon } from "@/components/icons";
 import { TextField } from "@/components/text-field";
+import { BUSY_TOKEN_CREATE_TEXT, BUSY_TOKEN_REVOKE_TEXT } from "@/lib/auth/busy-words";
 import { isLabelProblem, type CreateError, type LabelProblem, type Sheet, type TokenScreenAction } from "@/lib/tokens/screen";
 import type { TokenSummary } from "@/lib/tokens/types";
 
+import { BusyLine } from "../busy-line";
 import { useLeavingSheet } from "../sheet-leaving";
 
 import { ErrorLine, InfoLine, SignedOut } from "./messages";
@@ -27,7 +29,7 @@ const LABEL_ERRORS: Record<LabelProblem, string> = {
   too_long: "Use 100 characters or fewer.",
   invalid: "This label has a line break, a tab or a hidden character in it. Type it again instead of pasting it.",
 };
-const CREATE_ERRORS: Record<Exclude<CreateError, LabelProblem | "signed_out" | "review_account">, string> = {
+const CREATE_ERRORS: Record<Exclude<CreateError, LabelProblem | "signed_out" | "review_account" | "session_busy">, string> = {
   failed: "Couldn't create the token. Check your connection and try again.",
   too_many: "You already have 10 active tokens. Revoke one, then try again.",
 };
@@ -198,6 +200,8 @@ function CreateStep({ sheet, act, onCreate }: { sheet: Extract<Sheet, { step: "c
             <SignedOut />
           ) : sheet.error === "review_account" ? (
             <InfoLine>{REVIEW_TOKENS_TEXT}</InfoLine>
+          ) : sheet.error === "session_busy" ? (
+            <BusyLine>{BUSY_TOKEN_CREATE_TEXT}</BusyLine>
           ) : sheet.error && !isLabelProblem(sheet.error) ? (
             <ErrorLine>{CREATE_ERRORS[sheet.error]}</ErrorLine>
           ) : null}
@@ -288,7 +292,13 @@ function RevokeStep({ sheet, label, act, onRevoke }: RevokeStepProps) {
       </p>
       <div className="mt-6">
         <div role="alert" className="mb-3 empty:hidden">
-          {sheet.error === "signed_out" ? <SignedOut /> : sheet.error === "failed" ? <ErrorLine>Couldn&apos;t revoke the token. It is still active. Check your connection and try again.</ErrorLine> : null}
+          {sheet.error === "signed_out" ? (
+            <SignedOut />
+          ) : sheet.error === "session_busy" ? (
+            <BusyLine>{BUSY_TOKEN_REVOKE_TEXT}</BusyLine>
+          ) : sheet.error === "failed" ? (
+            <ErrorLine>Couldn&apos;t revoke the token. It is still active. Check your connection and try again.</ErrorLine>
+          ) : null}
         </div>
         <button
           type="button"

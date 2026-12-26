@@ -24,6 +24,7 @@ import {
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { SESSION_CHANGED, SESSION_CHANNEL } from "@/lib/auth/session-watch";
 import { checkExportSession, downloadImage, fetchItems, fetchLinks, fetchPlan, type ExportPlan } from "@/lib/export/client";
+import { BUSY_EXPORT_COUNT_TEXT, BUSY_EXPORT_STATUS, BUSY_EXPORT_TEXT } from "@/lib/auth/busy-words";
 import { EXPORT_WAITING_STATUS, EXPORT_WAITING_TEXT, exportCountingText, exportStoppedView } from "@/lib/limits/slow-down";
 import {
   aboutSize,
@@ -66,6 +67,7 @@ import { IMAGE_UNIT_BYTES, imageUnits } from "@/lib/limits/requests";
 import { BUTTON_WIDTH, BUTTONS, Confirm, ErrorLine, Heading, Note, Page, ProgressBar, SECTION_LABEL, StatusLine } from "../import/parts";
 import { useRegion } from "../live-region";
 import { usePauseClock } from "../budget-notice";
+import { BusyLine } from "../busy-line";
 import { SlowDownLine } from "../slow-down-line";
 import { ReloadOrHome } from "../reload-or-home";
 import { useSave } from "../save-provider";
@@ -242,15 +244,23 @@ export function ExportScreen({ owner }: { owner: string }) {
   // --- what is said, and where focus goes, when the state changes ------------
   const phase = state.phase;
   const offline = state.phase === "building" && state.offline;
+  // Tuckaway is busy (USE-162): said once, and its note stays until the export moves again.
+  const busy = state.phase === "building" && state.busy === true;
   // Waiting out a minute of too many requests (USE-116) is said once each time it starts.
-  const waiting = state.phase === "building" && state.waiting === true;
+  // Busy's words win: the minute's would give the wrong cause.
+  const waiting = state.phase === "building" && state.waiting === true && !busy;
   useEffect(() => {
     // Effects run again when the page is shown: by then it counts afresh,
     // and the build that waited is gone (USE-149).
     const now = run.get();
-    if (waiting && now.phase === "building" && now.waiting === true) announce(EXPORT_WAITING_STATUS);
+    if (waiting && now.phase === "building" && now.waiting === true && now.busy !== true) announce(EXPORT_WAITING_STATUS);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [waiting]);
+  useEffect(() => {
+    const now = run.get();
+    if (busy && now.phase === "building" && now.busy === true) announce(BUSY_EXPORT_STATUS);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [busy]);
   const previous = useRef<{ phase: Phase; offline: boolean }>({ phase: "counting", offline: false });
   useEffect(() => {
     const before = previous.current;
@@ -498,7 +508,13 @@ export function Body({ state, parts, wide, now, headingRef, saveRef, buildRef, r
     case "count_failed":
       return (
         <ExportIntro headingRef={headingRef}>
-          {state.reason === "slow_down" ? <SlowDownLine slowDown={state.slowDown}>{countFailedText(state)}</SlowDownLine> : <ErrorLine>{countFailedText(state)}</ErrorLine>}
+          {state.reason === "slow_down" ? (
+            <SlowDownLine slowDown={state.slowDown}>{countFailedText(state)}</SlowDownLine>
+          ) : state.reason === "session_busy" ? (
+            <BusyLine>{countFailedText(state)}</BusyLine>
+          ) : (
+            <ErrorLine>{countFailedText(state)}</ErrorLine>
+          )}
           {/* Turned away for the day (USE-116): no button until it works again. */}
           {state.reason === "slow_down" && state.slowDown.forTheDay ? null : (
             <Button variant="outlined" onClick={() => run.count()} className={`mt-3 ${BUTTON_WIDTH}`}>
@@ -562,7 +578,7 @@ export function Body({ state, parts, wide, now, headingRef, saveRef, buildRef, r
           {off ? null : (
             <div className="mt-4 flex flex-col gap-2">
               {/* Under the counts while it waits a minute by itself (USE-116). */}
-              {state.waiting ? <Note icon={<ClockIcon />}>{EXPORT_WAITING_TEXT}</Note> : null}
+              {state.busy ? <Note icon={<ClockIcon />}>{BUSY_EXPORT_TEXT}</Note> : state.waiting ? <Note icon={<ClockIcon />}>{EXPORT_WAITING_TEXT}</Note> : null}
               <Note icon={<PhoneIcon />} className="md:hidden">
                 Keep this screen open. If you switch apps or lock the phone, the export waits until you come back.
               </Note>
@@ -1126,5 +1142,6 @@ export function PlanReady({ plan, onStart, now }: { plan: ExportPlan; onStart(wi
 /** The counting step's refusal, as its error line and its alert say it. */
 function countFailedText(state: Extract<ExportState, { phase: "count_failed" }>): string {
   if (state.reason === "slow_down") return exportCountingText(state.slowDown).text;
+  if (state.reason === "session_busy") return BUSY_EXPORT_COUNT_TEXT;
   return state.reason === "server" ? "Couldn't count what you've saved. Something went wrong on our side. Try again." : "Couldn't count what you've saved. Check your connection and try again.";
 }

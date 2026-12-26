@@ -1,4 +1,5 @@
 import { PAGE_ACCOUNT_HEADER } from "@/lib/auth/page-account";
+import { readSessionBusy } from "@/lib/auth/session-busy";
 import { toItem } from "@/lib/items/client";
 import { readSlowDown, type SlowDown } from "@/lib/limits/slow-down";
 
@@ -35,6 +36,8 @@ export type SearchResult =
   | "aborted"
   /** Too many searches for now, or for today (USE-116). */
   | { slowDown: SlowDown }
+  /** Tuckaway is busy (USE-162): the same search can be sent again. */
+  | "session_busy"
   /** It did not work. */
   | null;
 
@@ -56,6 +59,7 @@ export async function fetchSearch(fetcher: Fetcher, query: string, owner: string
     if (response.status === 401) return "signed_out";
     const slowDown = await readSlowDown(response, Date.now());
     if (slowDown) return { slowDown };
+    if (await readSessionBusy(response)) return "session_busy";
     if (response.status === 409) {
       const refusal = (await response.json().catch(() => null)) as { error?: unknown } | null;
       return refusal?.error === "account_changed" ? "account_changed" : null;

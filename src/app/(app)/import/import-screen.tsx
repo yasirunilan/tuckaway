@@ -6,11 +6,12 @@ import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type Reac
 import { Button } from "@/components/button";
 import { ClockIcon, ErrorIcon, EyeOffIcon, ImagesIcon, InfoIcon, PauseCircleIcon, SpinnerIcon } from "@/components/icons";
 import { Switch } from "@/components/switch";
+import { BUSY_IMPORT_SETTING_TEXT, BUSY_IMPORT_START_TEXT } from "@/lib/auth/busy-words";
 import { backlogNote, pausedNow, startNote, type StartNote } from "@/lib/budget/notice";
 import type { BudgetStatus } from "@/lib/budget/status";
 import type { DataBudget } from "@/lib/limits/data-budget";
 import { allowanceTime, importStartNote } from "@/lib/limits/data-budget-words";
-import { createImport, type CallError } from "@/lib/import/client";
+import { createImport, type CallError, type StartError } from "@/lib/import/client";
 import { createUploadGate, type Press } from "@/lib/import/gate";
 import { browserRecordStore, clearOtherImportRecords, entriesOf, findImport, readUnfinished, type ImportRecord, type Unfinished } from "@/lib/import/manifest";
 import { batchReducer, classifyChoice, continueRoom, countsOf, entryFor, matchChosen, MAX_FILES, newBatch, type Batch, type Choice, type Entry, type Match, type Phase, type Plan } from "@/lib/import/state";
@@ -21,6 +22,7 @@ import { getSkipAiByDefault } from "@/lib/settings/manage";
 import { callServer } from "@/lib/tokens/call";
 
 import { usePauseClock } from "../budget-notice";
+import { BusyLine } from "../busy-line";
 import { useRegion } from "../live-region";
 import { ReloadOrHome } from "../reload-or-home";
 import { useSave } from "../save-provider";
@@ -195,11 +197,11 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
   const { dispatch: tell } = useSave();
   const [view, setView] = useState<View>({ kind: "loading" });
   const [setting, setSetting] = useState<boolean | null>(skipAiByDefault);
-  const [settingLoad, setSettingLoad] = useState<{ busy: boolean; error: CallError | null }>({ busy: false, error: null });
+  const [settingLoad, setSettingLoad] = useState<{ busy: boolean; error: CallError | "session_busy" | null }>({ busy: false, error: null });
   // The switch starts at the owner's setting; turning it off here never changes the setting.
   const [skipAi, setSkipAi] = useState(skipAiByDefault ?? false);
   const [withExtras, setWithExtras] = useState(false);
-  const [startError, setStartError] = useState<CallError | null>(null);
+  const [startError, setStartError] = useState<StartError | null>(null);
   const [starting, setStarting] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   // An earlier import's record on this device could not be read, and was deleted.
@@ -534,7 +536,7 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
       tell({ type: "account_changed" });
       return setView({ kind: "account_changed" });
     }
-    setSettingLoad({ busy: false, error: result.error === "signed_out" ? "signed_out" : "failed" });
+    setSettingLoad({ busy: false, error: result.error === "signed_out" || result.error === "session_busy" ? result.error : "failed" });
   }
 
   if (view.kind === "batch") {
@@ -686,7 +688,15 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
         </AnalyzeChoice>
       ) : (
         <div className="mt-6">
-          <div role="alert">{settingLoad.error === "signed_out" ? <SignedOut /> : <ErrorLine>Couldn&apos;t load your setting for new items. Check your connection and try again.</ErrorLine>}</div>
+          <div role="alert">
+            {settingLoad.error === "signed_out" ? (
+              <SignedOut />
+            ) : settingLoad.error === "session_busy" ? (
+              <BusyLine>{BUSY_IMPORT_SETTING_TEXT}</BusyLine>
+            ) : (
+              <ErrorLine>Couldn&apos;t load your setting for new items. Check your connection and try again.</ErrorLine>
+            )}
+          </div>
           {settingLoad.error === "signed_out" ? null : (
             <Button variant="outlined" onClick={() => void reloadSetting()} aria-disabled={settingLoad.busy || undefined} className={`mt-3 w-auto! aria-disabled:text-muted ${BUTTON_WIDTH}`}>
               {settingLoad.busy ? "Loading…" : "Try again"}
@@ -869,7 +879,7 @@ type ChosenProps = {
   note: ImportNote | null;
   summaryRef: RefObject<HTMLParagraphElement | null>;
   starting: boolean;
-  error: CallError | null;
+  error: StartError | null;
   onImport(): void;
   onChooseAgain(): void;
 };
@@ -932,7 +942,13 @@ export function ChosenBlock({ chosen, fit = null, note, summaryRef, starting, er
       ) : null}
       {/* Always present, so a failure is announced when it appears. */}
       <div role="alert" className="mt-3 empty:hidden">
-        {error === "signed_out" ? <SignedOut /> : error ? <ErrorLine>Couldn&apos;t start the import. Check your connection and try again.</ErrorLine> : null}
+        {error === "signed_out" ? (
+          <SignedOut />
+        ) : error === "session_busy" ? (
+          <BusyLine>{BUSY_IMPORT_START_TEXT}</BusyLine>
+        ) : error ? (
+          <ErrorLine>Couldn&apos;t start the import. Check your connection and try again.</ErrorLine>
+        ) : null}
       </div>
       <div className={BUTTONS}>
         {choice.kind === "ok" && !blocked ? (

@@ -44,6 +44,7 @@ import { CODE_FORMAT_MESSAGE, codeSchema, removeCodeSpacing, resendLabel } from 
 import { clearAllImportRecords } from "@/lib/import/manifest";
 import { markSignedOut } from "@/lib/import/writer";
 
+import { BusyLine } from "../busy-line";
 import { ReviewAccountLine } from "../review-account-line";
 import { useSave } from "../save-provider";
 import { ErrorLine, InfoLine } from "../settings/messages";
@@ -258,6 +259,7 @@ function DeleteAccount({
     const outcome = await runDeleteAccount({
       call: () => deleteAccount(owner, code, authenticator ? appCode : null),
       check: () => checkSession(fetcher, owner),
+      withAppCode: authenticator,
       markSignedOut,
       clearImportRecords: clearAllImportRecords,
       markMaybeDeleted,
@@ -308,7 +310,7 @@ function DeleteAccount({
         <Fragment key="ask-lower">
           {/* Always present, so a screen reader announces a problem when it appears. */}
           <div role="alert" className={AREA}>
-            {sendProblem ? <Problem text={sendProblem.text} signInAgain={sendProblem.problem === "signed_out"} /> : null}
+            {sendProblem ? <Problem text={sendProblem.text} signInAgain={sendProblem.problem === "signed_out"} busy={sendProblem.problem === "session_busy"} /> : null}
             {signInWait ? (
               <p data-fade-in className="flex items-start gap-2 text-label text-foreground">
                 <InfoIcon className="mt-0.5" />
@@ -414,7 +416,7 @@ function DeleteAccount({
       <Fragment key="code-lower">
         <div role="alert" className={AREA}>
           {areaProblem?.info ? <InfoLine>{areaProblem.text}</InfoLine> : areaProblem ? <Problem text={areaProblem.text} signInAgain={areaProblem.signInAgain === true} /> : null}
-          {sendProblem ? <Problem text={sendProblem.text} signInAgain={sendProblem.problem === "signed_out"} /> : null}
+          {sendProblem ? <Problem text={sendProblem.text} signInAgain={sendProblem.problem === "signed_out"} busy={sendProblem.problem === "session_busy"} /> : null}
         </div>
         <div className={`${BUTTONS} md:flex-wrap`}>
           <Button ref={deleteButton} variant="danger" onClick={() => void confirm()} aria-disabled={deleting || undefined} className={`${BUSY} ${PAIR}`}>
@@ -505,10 +507,11 @@ function Line({ icon, children }: { icon: ReactNode; children: ReactNode }) {
 }
 
 /** A failure in the error area, and "Sign in again" under it when the session is gone, leading back here. */
-function Problem({ text, signInAgain }: { text: string; signInAgain: boolean }) {
+/** `busy`: Tuckaway is busy (USE-226), drawn as the notice it is, never as an error. */
+function Problem({ text, signInAgain, busy = false }: { text: string; signInAgain: boolean; busy?: boolean }) {
   return (
     <>
-      <ErrorLine>{text}</ErrorLine>
+      {busy ? <BusyLine>{text}</BusyLine> : <ErrorLine>{text}</ErrorLine>}
       {signInAgain ? (
         <form action={signInAgainFromForm}>
           <input type="hidden" name="next" value={DELETE_ACCOUNT_PATH} />

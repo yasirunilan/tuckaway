@@ -1,4 +1,5 @@
 import { PAGE_ACCOUNT_HEADER } from "@/lib/auth/page-account";
+import { readSessionBusy } from "@/lib/auth/session-busy";
 
 // The browser's side of the invitation to the Play test (USE-174): the one
 // request that both ways out send, and what this tab remembers once it is
@@ -17,6 +18,8 @@ export type CloseAnswer =
   | "account_changed"
   /** The owner turned the invitation off after the page was drawn. */
   | "off"
+  /** Tuckaway is busy (USE-226): the record was not saved. */
+  | "session_busy"
   /** No usable answer, a limit or a server error: the record may not be saved. */
   | "failed";
 
@@ -36,6 +39,7 @@ export async function sendPlayTestClose(owner: string): Promise<CloseAnswer> {
     });
     if (response.status === 401) return "signed_out";
     if (response.status === 404) return "off";
+    if (await readSessionBusy(response)) return "session_busy";
     const body = (await response.json().catch(() => null)) as { closed?: unknown; error?: unknown } | null;
     if (response.status === 409) return body?.error === "account_changed" ? "account_changed" : "failed";
     return response.status === 200 && body?.closed === true ? "closed" : "failed";

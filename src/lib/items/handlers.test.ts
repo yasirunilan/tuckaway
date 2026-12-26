@@ -360,6 +360,13 @@ describe("fetchMore", () => {
     expect(await fetchMore(slowed, "c", USER)).toMatchObject({ slowDown: { retryAfter: 25, forTheDay: false } });
   });
 
+  // USE-162: Show more's own line, and the same page asked for again on a press.
+  it("is busy when \"Show more\" gets the busy answer, and not when it gets a plain 503", async () => {
+    const busy = async () => Response.json({ error: "session_busy", message: "m" }, { status: 503, headers: { "retry-after": "60" } });
+    expect(await fetchMore(busy, "c", USER)).toBe("session_busy");
+    expect(await fetchMore(reply({ error: "server_error" }, 503), "c", USER)).toBeNull();
+  });
+
   it("asks for the page after the cursor, naming the account the page was drawn for", async () => {
     let asked = "";
     let named: string | null = null;

@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { Activity, createElement, StrictMode, useLayoutEffect, type ActivityProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { BUSY_IMPORT_STATUS, BUSY_IMPORT_TEXT } from "@/lib/auth/busy-words";
 import { createUploadGate, type UploadGate } from "@/lib/import/gate";
 import { markSignedOut, SIGNED_OUT_KEY } from "@/lib/import/writer";
 import { entryFor, newBatch, type Batch } from "@/lib/import/state";
@@ -1215,6 +1216,32 @@ describe("a running import, shown, after this device signs out in another tab", 
 // after a sign-out on this device, before the gate's next check. The sign-out
 // took the record, so the page gives way and says so; "sign in again and
 // choose the same images" would no longer carry the import on.
+// USE-162: its own note under the counts, said once, and gone when a file is saved.
+describe("an import while Tuckaway is busy", () => {
+  it("says so once, shows the note while it waits, never the minute's words, and carries on by itself", async () => {
+    work.prepare = async () => ready;
+    render(kept("visible", { started: two }));
+    await settle();
+    expect(work.saves).toHaveLength(2);
+    const texts = heard();
+    await act(async () => work.saves.shift()!({ outcome: "session_busy", retryAfter: 60 }));
+    await until(() => status() === BUSY_IMPORT_STATUS);
+    expect(screen.getByText(BUSY_IMPORT_TEXT)).toBeTruthy();
+    expect(screen.queryByText(/a minute of too many/i)).toBeNull();
+    // The other file is saved: the import moved again, and the note goes at the next redraw.
+    await act(async () => work.saves.shift()!(SAVED));
+    await settle(300);
+    expect(screen.queryByText(BUSY_IMPORT_TEXT)).toBeNull();
+    // After the wait the busy file is sent again, and saved.
+    await settle(60_000);
+    expect(work.saves).toHaveLength(1);
+    await act(async () => work.saves.shift()!(SAVED));
+    await until(() => heading() === "Import finished");
+    expect(texts.filter((text) => text === BUSY_IMPORT_STATUS)).toHaveLength(1);
+    expect(texts).not.toContain("Import waiting a minute.");
+  });
+});
+
 describe("an import the server turns away", () => {
   it.each(["signed_out", "account_changed"] as const)("after a sign-out on this device (%s), gives way as signed out, and leaves the gate to the next press", async (outcome) => {
     const gone = vi.fn();

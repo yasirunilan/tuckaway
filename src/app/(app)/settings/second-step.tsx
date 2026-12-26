@@ -6,6 +6,7 @@ import { BUTTON_LINK, Button, FOCUS, PRESS, TEXT_LINK } from "@/components/butto
 import { Disclosure } from "@/components/disclosure";
 import { CheckCircleIcon, CheckIcon, ClockIcon, CloseIcon, CopyIcon, InfoIcon, KeyIcon, OpenInAppIcon, PadlockIcon, UploadIcon } from "@/components/icons";
 import { TextField } from "@/components/text-field";
+import { BUSY_SECOND_STEP_TEXT, BUSY_SETUP_KEY_TEXT } from "@/lib/auth/busy-words";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { cancelSecondStepSetup, confirmSecondStep, readSecondStep, startSecondStep, turnOffSecondStep } from "@/lib/auth/second-step";
 import {
@@ -36,6 +37,7 @@ import {
 } from "@/lib/auth/second-step-state";
 import { signInAgainFromForm } from "@/lib/auth/sign-in-again";
 import { removeCodeSpacing } from "@/lib/auth/sign-in-state";
+import { isSessionBusyError } from "@/lib/auth/session-busy";
 import { IMPORT_LINE, tokenLine } from "@/lib/auth/sign-out-everywhere";
 import { clearAllImportRecords } from "@/lib/import/manifest";
 import { markSignedOut } from "@/lib/import/writer";
@@ -43,6 +45,7 @@ import { savedAt } from "@/lib/items/detail-view";
 import { explainFailure } from "@/lib/tokens/call";
 
 import { LostAuthenticatorApp } from "../../sign-in/app-code/lost-app";
+import { BusyLine } from "../busy-line";
 import { ReviewAccountLine } from "../review-account-line";
 import { useLeavingSheet } from "../sheet-leaving";
 import { ErrorLine, InfoLine, SignedOut } from "./messages";
@@ -103,7 +106,7 @@ export function keyGroups(key: string): string {
   return (key.match(/.{1,4}/g) ?? []).join(" ");
 }
 
-const KEY_PROBLEMS: Record<Exclude<KeyProblem, "signed_out" | "review_account">, string> = {
+const KEY_PROBLEMS: Record<Exclude<KeyProblem, "signed_out" | "review_account" | "session_busy">, string> = {
   offline: "Couldn't get a setup key. Nothing changed. Check your connection and try again.",
   server_error: "Couldn't get a setup key. Nothing changed. Something went wrong on our side. Try again.",
 };
@@ -252,14 +255,22 @@ export function SecondStep({ owner, screen, act, signedInAt, activeTokens, impor
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focus]);
 
-  /** A server function call, with no usable answer told apart from the function's own answers. */
-  async function call<T>(run: () => Promise<T>): Promise<T | { ok: false; error: "offline" | "signed_out" | "account_changed" }> {
+  /**
+   * A server function call, with no usable answer told apart from the
+   * function's own answers. `session_busy` only when the proxy answered the
+   * call itself busy, before any of it ran (USE-226): nothing was checked or
+   * changed. Any other failure is `offline`, even when the session check that
+   * follows meets busy, because the call may have run and only its reply
+   * been lost; the callers ask the state again before saying what changed.
+   */
+  async function call<T>(run: () => Promise<T>): Promise<T | { ok: false; error: "offline" | "session_busy" | "signed_out" | "account_changed" }> {
     try {
       return await run();
-    } catch {
+    } catch (error) {
+      if (isSessionBusyError(error)) return { ok: false, error: "session_busy" };
       // The sign-in gate redirects a signed-out call before the function can answer: the session check says which it was.
       const why = await explainFailure(fetcher, owner);
-      return { ok: false, error: why === "failed" ? "offline" : why };
+      return { ok: false, error: why === "failed" || why === "session_busy" ? "offline" : why };
     }
   }
 
@@ -294,7 +305,8 @@ export function SecondStep({ owner, screen, act, signedInAt, activeTokens, impor
     if (result.error === "account_changed") return changed("not_turned_on");
     if (result.error === "too_old") return act({ type: "too_old", request });
     if (result.error === "already_on") return void alreadyOn();
-    const problem: KeyProblem = result.error === "signed_out" || result.error === "offline" || result.error === "review_account" ? result.error : "server_error";
+    const problem: KeyProblem =
+      result.error === "signed_out" || result.error === "offline" || result.error === "review_account" || result.error === "session_busy" ? result.error : "server_error";
     act({ type: "key_failed", request, problem });
   }
 
@@ -328,6 +340,9 @@ export function SecondStep({ owner, screen, act, signedInAt, activeTokens, impor
       case "wrong":
       case "busy":
         return act({ type: "check_failed", field: result.error });
+      // Answered before the code was checked: the code field's busy notice, word for word (USE-226).
+      case "session_busy":
+        return act({ type: "check_failed", field: "busy" });
       case "too_late":
       case "setup_gone":
         return act({ type: "setup_over", reason: result.error });
@@ -359,6 +374,9 @@ export function SecondStep({ owner, screen, act, signedInAt, activeTokens, impor
     switch (result.error) {
       case "account_changed":
         return changed("not_turned_off");
+      // Answered before the code was checked or anything signed out: the code field's busy notice (USE-226).
+      case "session_busy":
+        return act(turnOffAnswer("busy"));
       case "offline": {
         const now = await call(() => readSecondStep(owner));
         if (now.ok) return now.status.on ? act({ type: "check_failed", problem: "offline" }) : act({ type: "turned_off" });
@@ -376,7 +394,7 @@ export function SecondStep({ owner, screen, act, signedInAt, activeTokens, impor
     const result = await call(() => readSecondStep(owner));
     if (result.ok) return act({ type: "reloaded", status: result.status });
     if (result.error === "account_changed") return changed(null);
-    act({ type: "reload_failed", signedOut: result.error === "signed_out" });
+    act({ type: "reload_failed", signedOut: result.error === "signed_out", ...(result.error === "session_busy" ? { sessionBusy: true as const } : {}) });
   }
 
   function escape() {
@@ -395,7 +413,15 @@ export function SecondStep({ owner, screen, act, signedInAt, activeTokens, impor
         <p className="mt-4 text-body font-medium">Authenticator app</p>
         {section.kind === "unknown" ? (
           <div className="mt-1">
-            <div role="alert">{section.signedOut ? <SignedOut /> : <ErrorLine>Couldn&apos;t check whether the authenticator app is on. Check your connection and try again.</ErrorLine>}</div>
+            <div role="alert">
+              {section.signedOut ? (
+                <SignedOut />
+              ) : section.sessionBusy ? (
+                <BusyLine>{BUSY_SECOND_STEP_TEXT}</BusyLine>
+              ) : (
+                <ErrorLine>Couldn&apos;t check whether the authenticator app is on. Check your connection and try again.</ErrorLine>
+              )}
+            </div>
             {section.signedOut ? null : (
               <Button variant="outlined" onClick={() => void reload()} aria-disabled={section.busy || undefined} className="mt-3 w-auto! aria-disabled:text-muted">
                 Try again<span className="sr-only"> to check the authenticator app</span>
@@ -675,6 +701,8 @@ function KeyView({ sheet, phone, act, onTryAgain, onGiveUp }: KeyProps) {
                   Sign in again
                 </a>
               </>
+            ) : sheet.problem === "session_busy" ? (
+              <BusyLine>{BUSY_SETUP_KEY_TEXT}</BusyLine>
             ) : (
               <ErrorLine>{KEY_PROBLEMS[sheet.problem]}</ErrorLine>
             )}

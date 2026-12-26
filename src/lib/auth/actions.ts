@@ -13,10 +13,9 @@ import { refusedForRoom } from "./no-room";
 import { isSameOrigin } from "./origin";
 import { reviewPair } from "./review-code";
 import { reviewSignIn } from "./review-sign-in";
-import { appCodePathFor, safeNextPath, SIGN_IN_PATH, signInAgainPathFor } from "./routes";
+import { appCodePathFor, safeNextPath, signInAgainPathFor } from "./routes";
 import { checkedSession, isAuthenticatorApp, listOwnFactors, renewAfterCodeCheck } from "./second-step-read";
 import { APP_CODE_WINDOW_MS, appCodeSchema, isSessionGone, NEAR_LIMIT_MS, readCheckError, RETRY_ONCE, signInAge, type VerifyAppCodeState } from "./second-step-state";
-import { requireUser } from "./session";
 import { sessionState } from "./session-ended";
 import { NO_ROOM_AT_CODE_MESSAGE } from "./sign-up-state";
 import {
@@ -244,17 +243,6 @@ export async function signInAgain(formData: FormData): Promise<void> {
     logFailure("Sign-in again", error);
   }
   redirect(signInAgainPathFor(safeNextPath(field(formData, "next"))));
-}
-
-export async function signOut(): Promise<void> {
-  await requireUser();
-  const supabase = await createClient();
-  // "local" ends this browser's session only; "Sign out everywhere" is
-  // signOutEverywhere below. Never call signOut() without a scope: the
-  // library's default is "global".
-  const { error } = await supabase.auth.signOut({ scope: "local" });
-  if (error) logFailure("Sign-out", error);
-  redirect(SIGN_IN_PATH);
 }
 
 export type SignOutEverywhereResult = { ok: true } | { ok: false; error: CallerRefusal | "failed" };

@@ -3,6 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { Activity, createElement, StrictMode, type ActivityProps, type MouseEventHandler, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { BUSY_IMPORT_SETTING_TEXT, BUSY_IMPORT_START_TEXT } from "@/lib/auth/busy-words";
+import { sessionBusyResponse } from "@/lib/auth/session-busy";
 import { recordOf } from "@/lib/import/manifest";
 import { entryFor, newBatch, type Entry } from "@/lib/import/state";
 import { markSignedOut, SIGNED_OUT_KEY } from "@/lib/import/writer";
@@ -31,6 +33,9 @@ vi.mock("next/link", () => ({
 }));
 // Asked when images are chosen; a failed read keeps the limits the page has (none here).
 vi.mock("@/lib/limits/actions", () => ({ getMyLimits: vi.fn(async () => ({ ok: false, error: "failed" })) }));
+// Only USE-226's tests read the setting again.
+const settingsServer = vi.hoisted(() => ({ get: vi.fn() }));
+vi.mock("@/lib/settings/manage", () => ({ getSkipAiByDefault: settingsServer.get }));
 // Uploading needs a server. Each upload waits until the test answers it, in the order they started.
 const saves = vi.hoisted(() => [] as ((result: SaveResult) => void)[]);
 vi.mock("@/lib/save/client", async (original) => ({
@@ -1813,5 +1818,69 @@ describe("a kept import page of one account, after another account signed in on 
     await settle();
     expect(heading()).toBe("Import screenshots");
     expect(records.has(BOB_IMPORT)).toBe(false);
+  });
+});
+
+// USE-226, docs/DESIGN.md "Tuckaway is busy in the other places": starting an
+// import (B34) and reading the setting for new items (B35). The busy answer
+// shows the Notice look, never `danger`; a plain 503 keeps today's words.
+describe("the import page while Tuckaway is busy (USE-226)", () => {
+  function busyLine(words: string) {
+    const line = screen.getByText(words).closest("p")!;
+    expect(line.className).toContain("text-pending");
+    expect(line.className).not.toContain("text-danger");
+    // It fades in as the failure line in its place does (look A's moment 14).
+    expect(line.hasAttribute("data-fade-in")).toBe(true);
+    expect(line.closest('[role="alert"]')).not.toBeNull();
+  }
+
+  it("Import: B34 under the chosen images, which stay chosen; a plain 503 keeps today's words", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    let start = () => sessionBusyResponse();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input) === "/api/imports") return start();
+        if (String(input) === "/api/session") return new Response(null, { status: 204 });
+        throw new Error(`unexpected request ${String(input)}`);
+      }),
+    );
+    prepare.answer = async () => ready;
+    render(page("visible"));
+    await settle();
+    await user.upload(picker(), shots());
+    await settle();
+    await user.click(button("Import 3 images"));
+    await settle();
+    busyLine(BUSY_IMPORT_START_TEXT);
+    expect(button("Import 3 images")).toBeTruthy();
+    expect(saves).toHaveLength(0);
+
+    start = () => Response.json({ error: "unavailable" }, { status: 503 });
+    await user.click(button("Import 3 images"));
+    await settle();
+    expect(screen.queryByText(BUSY_IMPORT_START_TEXT)).toBeNull();
+    expect(screen.getByText("Couldn't start the import. Check your connection and try again.").closest('[role="alert"]')).not.toBeNull();
+    expect(button("Import 3 images")).toBeTruthy();
+  });
+
+  it("the setting for new items: B35 in place of the choice, with Try again; another failure keeps today's words", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const check = vi.fn<typeof fetch>(async () => new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", check);
+    render(createElement(ImportScreen, { owner: OWNER, skipAiByDefault: null, backlogWaiting: 0, budget: null, serverNow: NOW, limits: null }));
+    await settle();
+    settingsServer.get.mockRejectedValue(new Error("session_busy"));
+    await user.click(button("Try again"));
+    await settle();
+    busyLine(BUSY_IMPORT_SETTING_TEXT);
+    // Known for certain from the action's answer: the session check isn't asked.
+    expect(check.mock.calls.filter(([input]) => String(input) === "/api/session")).toHaveLength(0);
+
+    settingsServer.get.mockRejectedValue(new Error("An unexpected response was received from the server."));
+    await user.click(button("Try again"));
+    await settle();
+    expect(screen.queryByText(BUSY_IMPORT_SETTING_TEXT)).toBeNull();
+    expect(screen.getByText("Couldn't load your setting for new items. Check your connection and try again.").closest('[role="alert"]')).not.toBeNull();
   });
 });

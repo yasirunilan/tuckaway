@@ -5,7 +5,8 @@ import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, 
 import { Button, FOCUS, PRESS } from "@/components/button";
 import { BlockedIcon, InfoIcon, PlusIcon } from "@/components/icons";
 import { hasPolicyLink, NO_POLICY_LINKS, PolicyLinksLine } from "@/components/policy-link";
-import { signOut } from "@/lib/auth/actions";
+import { BUSY_TOKENS_TEXT } from "@/lib/auth/busy-words";
+import { SIGN_OUT_PATH } from "@/lib/auth/routes";
 import { initialSecondStepScreen, secondStepReducer, type SecondStepScreen } from "@/lib/auth/second-step-screen";
 import type { SecondStepStatus } from "@/lib/auth/second-step-state";
 import type { PolicyLinks } from "@/lib/auth/sign-up-settings";
@@ -38,6 +39,7 @@ import { ImportSection, useUnfinishedImport } from "./import-section";
 import { LimitsLoading, LimitsSection } from "./limits-section";
 import { MetaPart } from "../item-row";
 import { ReviewAccountLine } from "../review-account-line";
+import { BusyLine } from "../busy-line";
 import { useSave } from "../save-provider";
 import { StaleNotice } from "../stale-notice";
 import { ErrorLine, SignedOut } from "./messages";
@@ -108,14 +110,19 @@ function Intro() {
 
 /**
  * "Sign out" stays a form post: a link can be prefetched, or opened from
- * another site. It also deletes this device's import records, whoever's
- * (threat 106; the coordinator's decision of 6 Dec 2026): file names can say
- * something private, and the next person to use the browser is not the owner.
+ * another site. A plain one to the sign-out route, not a server action, so it
+ * works while Tuckaway is busy (USE-162; src/lib/auth/sign-out.ts). It also
+ * deletes this device's import records, whoever's (threat 106; the
+ * coordinator's decision of 6 Dec 2026): file names can say something
+ * private, and the next person to use the browser is not the owner. The
+ * sign-in page clears them again on the route's marker, in case the page
+ * unloads before this clear is done.
  */
 function SignOutButton() {
   return (
     <form
-      action={signOut}
+      method="post"
+      action={SIGN_OUT_PATH}
       onSubmit={() => {
         // The marker first, so a tab that is importing writes no record back after the clear.
         markSignedOut(Date.now());
@@ -386,7 +393,7 @@ function Settings({
       return;
     }
     if (changed(result.error)) return;
-    const errors: Record<string, CreateError> = { invalid_label: labelProblem(label) ?? "invalid", too_many_tokens: "too_many", signed_out: "signed_out", review_account: "review_account" };
+    const errors: Record<string, CreateError> = { invalid_label: labelProblem(label) ?? "invalid", too_many_tokens: "too_many", signed_out: "signed_out", review_account: "review_account", session_busy: "session_busy" };
     act({ type: "create_failed", request, error: errors[result.error] ?? "failed" });
   }
 
@@ -396,7 +403,7 @@ function Settings({
     if (result.ok) return act({ type: "revoked", id, at: new Date().toISOString() });
     if (changed(result.error)) return;
     if (result.error === "not_found") return act({ type: "revoke_gone", id });
-    act({ type: "revoke_failed", error: result.error === "signed_out" ? "signed_out" : "failed" });
+    act({ type: "revoke_failed", error: result.error === "signed_out" || result.error === "session_busy" ? result.error : "failed" });
   }
 
   async function reload() {
@@ -405,7 +412,7 @@ function Settings({
     const result = await callServer(() => listTokens(owner), fetcher, owner);
     if (result.ok) return act({ type: "reloaded", tokens: result.tokens });
     if (changed(result.error)) return;
-    act({ type: "reload_failed", error: result.error === "signed_out" ? "signed_out" : "failed" });
+    act({ type: "reload_failed", error: result.error === "signed_out" || result.error === "session_busy" ? result.error : "failed" });
   }
 
   const limit = atLimit(screen.tokens);
@@ -514,7 +521,15 @@ function TokenList({ screen, serverNow, timeZone, act, onReload, reviewAccount =
   if (tokens === null) {
     return (
       <div className="mt-6 px-4 md:px-0">
-        <div role="alert">{load.error === "signed_out" ? <SignedOut /> : <ErrorLine>Couldn&apos;t load your tokens. Check your connection and try again.</ErrorLine>}</div>
+        <div role="alert">
+          {load.error === "signed_out" ? (
+            <SignedOut />
+          ) : load.error === "session_busy" ? (
+            <BusyLine>{BUSY_TOKENS_TEXT}</BusyLine>
+          ) : (
+            <ErrorLine>Couldn&apos;t load your tokens. Check your connection and try again.</ErrorLine>
+          )}
+        </div>
         {load.error === "signed_out" ? null : (
           <Button variant="outlined" onClick={onReload} aria-disabled={load.busy || undefined} className="mt-3 w-auto! aria-disabled:text-muted">
             Try again

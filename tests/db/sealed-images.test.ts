@@ -227,7 +227,7 @@ describe("an image saved by every way the app takes one", () => {
     const saved = await save({ session: a }, image, "image/png");
     const size = (await recorded(saved.path))!.size;
     const got = await downloadImage(() => picture(a, saved.itemId), `/api/items/${saved.itemId}/image`, size);
-    if (typeof got === "string" || "slowDown" in got || "dataBudget" in got) throw new Error(JSON.stringify(got));
+    if (typeof got === "string" || "slowDown" in got || "dataBudget" in got || "sessionBusy" in got) throw new Error(JSON.stringify(got));
     const kept = Buffer.from(await got.blob.arrayBuffer());
     expect(kept.toString("latin1")).not.toContain(MARKER);
     expect(got.sniffed.extension).toBe("png");
