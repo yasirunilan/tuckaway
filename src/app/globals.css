@@ -283,11 +283,10 @@ body {
    going as the other comes, added together, so what the two share (the
    wordmark) stays exactly as it is and the rest is a mix of the two, never
    lighter than both. Blended normally, the half-covered edges of shared text
-   would be covered more mid-fade than in either picture. A touch passes
-   through to the page underneath, which ends the change (page-change.tsx). */
-::view-transition {
-  pointer-events: none;
-}
+   would be covered more mid-fade than in either picture. While a change
+   runs, the browser sends every touch to the document's root:
+   page-change.tsx ends the change as the finger comes down, and the tap
+   then reaches what is under it. */
 
 ::view-transition-old(*),
 ::view-transition-new(*) {

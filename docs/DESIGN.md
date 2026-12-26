@@ -634,7 +634,7 @@ The screens are in Stitch ([A11](#a11-in-stitch)). Where a screen and this secti
 * **The loading shape under the title.** The metadata bar, `sunken`, 40% wide and 10px tall, centred in a box one `meta` line tall, 8px below the title, where the metadata line will be. 32px below it a bar 100% wide, and 10px below that one 60% wide, both 14px tall. Moment 9's band crosses the bars only, never the title, and the title never fades.
 * **Every other way in** (a reload, an address typed or opened from elsewhere, the share page's row, the browser's Forward) draws today's loading state, with the title bar.
 * **A tap before the empty frame has arrived,** such as the first of a visit, opens at today's moment, when the server's first part arrives. That part then draws the title over the loading shape, as the first frame does, not the title bar. Every tap once the frame is in the tab has the first frame at the tap, more than 5 minutes into a visit too.
-* **TalkBack and focus** are as today. The tab's title stays "Saved item · Tuckaway" and is read once, the hidden "Loading this item…" stays, and focus doesn't move to the title. The first frame's title takes no focus (it has no `tabindex`). `aria-busy` is on the bars only, never on the title.
+* **TalkBack and focus.** The tab's title stays "Saved item · Tuckaway". The new page is announced once, never twice: by its heading, which for an item is its kind word and its title, or by the tab's title. During a page change (moment 1) it is usually the heading. The hidden "Loading this item…" stays, and focus doesn't move to the title. The first frame's title takes no focus (it has no `tabindex`). `aria-busy` is on the bars only, never on the title.
 * **When the server answers:**
   * the same title: the loaded page's own title takes the first frame's place, drawn the same, so nothing flickers or moves and it isn't read again. The rest replaces the bars with moment 9's 100ms fade, or at once with reduced motion;
   * a different title (edited elsewhere, given by the AI since home drew the row, or a host replaced by a title): the words change in place, at once, in the same frame as the rest arrives. No fade, no highlight, no notice and no announcement. The title's top doesn't move; what's below starts where the new title ends;
@@ -688,7 +688,7 @@ The screens are in Stitch ([A11](#a11-in-stitch)). Where a screen and this secti
 * Nothing waits for an animation.
   * A save is sent on the tap, and its row shown at the tap (USE-172).
   * A page change starts on the tap.
-  * One exception: an item's answer that comes during the page change to it is drawn as the change ends, at most 180ms after the tap (S3). The tap, its action and focus still never wait.
+  * One exception: an item's answer that comes during the page change to it is drawn as the change ends (S3). The change's 180ms starts once the arriving page is ready, a few frames after the tap, so a quick answer shows about 250ms after the tap. The tap, its action and focus still never wait.
   * A second tap during a change ends the change at once, and does what it would have done. With a mouse, a click pressed while a link's change runs only ends the change: the browser aims it at the change, so nothing on either page is clicked.
 * Focus never moves because of motion. It moves at the start of a change, not after it. Something that is animating can already be focused and read.
 * Only opacity and transforms move, which the phone's graphics chip draws. No size or position in the layout is animated.
@@ -7992,7 +7992,7 @@ Built to the sections above, with the words word for word. Where the build settl
   - The top bar's action moves to a line of its own, still on the right, when it doesn't fit beside the logo mark and the wordmark (USE-315), as it does beside the wordmark today.
   - Two buttons side by side stack, full width, when either one's widest label doesn't fit its half on one line (USE-321's "Open link" and "Copy link").
   - The logo mark and the gear are decoration: TalkBack skips them, the home link is read as "Tuckaway, home", and the button as "Settings" (USE-315). The share page's circle and check are decoration too, and "Saved." is announced as today (USE-325). A site tile is decoration too, and its letter is at least 4.5 to 1 (USE-323).
-  - The item page's first frame (USE-313) changes nothing TalkBack hears: the tab's title is read once, the title is outside the busy part, the title takes no focus, and when the server's answer changes the title's words, nothing is announced. TalkBack's cursor on that title is treated as on today's loading state.
+  - The item page's first frame (USE-313) is announced once, by its heading or by the tab's title (A5's "TalkBack and focus"); the title is outside the busy part, the title takes no focus, and when the server's answer changes the title's words, nothing is announced. TalkBack's cursor on that title is treated as on today's loading state.
 - An invitation to do something outside the app says, before each of its links, what that step takes and who will see what (USE-174). Its steps come in order, each with its own link. Only the last step's link and "No thanks" end it, for good on every device, and after the last link every step stays on screen until home is next loaded.
 
 ## Stitch drift
