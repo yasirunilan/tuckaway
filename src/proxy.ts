@@ -1,9 +1,10 @@
 import { createServerClient, isChunkLike } from "@supabase/ssr";
-import { isAuthRetryableFetchError } from "@supabase/supabase-js";
+import { type AuthError, isAuthRetryableFetchError, type JWK } from "@supabase/supabase-js";
 import { NextResponse, type NextRequest } from "next/server";
 
 import { busyPageResponse } from "@/lib/auth/busy-page";
 import { ENDED_MARKER_VALUES, SESSION_ENDED_COOKIE, SESSION_ENDED_COOKIE_OPTIONS, type EndedReason } from "@/lib/auth/ended-marker";
+import { refreshGuardFor } from "@/lib/auth/refresh-guard";
 import { APP_CODE_PATH, decideRoute, NOT_FOUND_BODY, NOT_FOUND_PATH, SIGN_OUT_PATH, trailingSlashTarget, UNAUTHORIZED_BODY, type SessionKind } from "@/lib/auth/routes";
 import { sessionBusyActionResponse, sessionBusyResponse } from "@/lib/auth/session-busy";
 import { sessionState } from "@/lib/auth/session-ended";
@@ -21,8 +22,14 @@ const IMAGE_ROUTE_PATH = /^\/api\/items\/[^/]+\/image$/;
 
 type CookieToSet = { name: string; value: string; options: Parameters<NextResponse["cookies"]["set"]>[2] };
 
-/** Why a session is busy, as the log names it: the refresh was turned away for the allowance, or got no answer. */
-type BusyCause = "refresh_limited" | "refresh_unavailable";
+/**
+ * Why a session is busy, as the log names it: the refresh was turned away for
+ * the allowance, got no answer, or would have been over one of the refresh
+ * guard's budgets and was not sent (USE-225).
+ */
+type BusyCause = "refresh_limited" | "refresh_unavailable" | "refresh_budget";
+
+type ProxyClient = ReturnType<typeof createServerClient>;
 
 /** A reply made outside the proxy, as one the proxy can add its headers and cookies to. */
 function asNext(reply: Response): NextResponse {
@@ -37,6 +44,48 @@ function logBusy(cause: BusyCause, kind: "page" | "api" | "capture" | "action"):
   console.log(JSON.stringify({ source: "auth", event: cause, kind }));
 }
 
+/** The sign-in service's refusal for an account the owner has stopped. */
+const isStopped = (error: { code?: string } | null | undefined) => error?.code === "user_banned";
+
+/**
+ * Whether a token's signature is good, checked by the library with the
+ * guard's keys: no call is made. The client holds no session, so it never
+ * loads or refreshes one.
+ */
+async function verifies(url: string, publishableKey: string, token: string, jwks: { keys: JWK[] }): Promise<boolean> {
+  const checker = createServerClient(url, publishableKey, { cookieOptions, cookies: { getAll: () => [], setAll: () => {} } });
+  const { data, error } = await checker.auth.getClaims(token, { allowExpired: true, jwks });
+  return error === null && data !== null;
+}
+
+/**
+ * The refresh guard's one refresh of a session whose token it can't check
+ * (USE-225), through the proxy's client, so the refresh watch and the cookie
+ * writer apply to it. Gives the new access token when the service renewed
+ * the session. Exactly one call to the token endpoint: the library
+ * refreshes a session that is due as it loads it, and one that is not needs
+ * asking. Asking a due one again would spend two refreshes and rotate its
+ * token twice.
+ *
+ * A refusal inside the token's last 90 seconds leaves the session in place
+ * and says nothing on the load. The library keeps that refusal for the same
+ * refresh token (auth-js 2.121.0, a minute), so asking once more reads it
+ * without another call; src/proxy-guard.test.ts holds both.
+ */
+async function refreshOnce(supabase: ProxyClient, due: boolean, accessToken: string): Promise<{ renewed: string | null; error: AuthError | null }> {
+  if (!due) {
+    const { data, error } = await supabase.auth.refreshSession();
+    return { renewed: error === null ? (data.session?.access_token ?? null) : null, error };
+  }
+  const loaded = await supabase.auth.getSession();
+  if (loaded.error) return { renewed: null, error: loaded.error };
+  const kept = loaded.data.session?.access_token;
+  if (kept === undefined) return { renewed: null, error: null };
+  if (kept !== accessToken) return { renewed: kept, error: null };
+  const again = await supabase.auth.refreshSession();
+  return { renewed: null, error: again.error };
+}
+
 /**
  * A fresh nonce for one request: 18 bytes from the platform's secure random
  * source, as base64. This is the only place the app makes one.
@@ -48,9 +97,10 @@ function newNonce(): string {
 /**
  * Runs before every page and endpoint. It keeps the session fresh, turns
  * signed-out visitors away, answers "busy" while a session cannot be
- * refreshed (USE-162) and sets the content security policy. It is the
- * first gate only: server actions, route handlers and data reads check the
- * session again with requireUser().
+ * refreshed (USE-162), asks the sign-in service about a session cookie only
+ * when its session can be real (USE-225) and sets the content security
+ * policy. It is the first gate only: server actions, route handlers and data
+ * reads check the session again with requireUser().
  */
 export async function proxy(request: NextRequest) {
   const { url, publishableKey } = supabaseEnv();
@@ -70,7 +120,12 @@ export async function proxy(request: NextRequest) {
   // Notes a refresh the sign-in service turned away for its allowance.
   const watch = watchRefresh(url, request.cookies);
 
-  const supabase = createServerClient(url, publishableKey, {
+  // The library's client is made only once the guard has let the session
+  // through to it. Made earlier, it would load the session from the cookies
+  // by itself, and refresh one whose token has run out, whatever the guard
+  // decided.
+  let client: ProxyClient | null = null;
+  const supabase = () => (client ??= createServerClient(url, publishableKey, {
     cookieOptions,
     global: { fetch: watch.fetch },
     cookies: {
@@ -94,42 +149,111 @@ export async function proxy(request: NextRequest) {
         Object.assign(cacheHeaders, headers);
       },
     },
-  });
+  }));
+
+  // This browser's session cookies are taken off the request, so no page or
+  // endpoint behind this proxy sees them, and cleared on the reply.
+  const clearSession = () => {
+    for (const { name } of request.cookies.getAll()) {
+      if (!isSessionCookie(name)) continue;
+      request.cookies.delete(name);
+      if (!refreshed.some((cookie) => cookie.name === name)) refreshed.push({ name, value: "", options: { path: "/", maxAge: 0, httpOnly: true, sameSite: "lax", secure: cookieOptions.secure === true } });
+    }
+  };
 
   let signedIn = false;
   // Why this device's session was found refused, if it was: the ended marker's value.
   let ended: EndedReason | null = null;
   let busy: BusyCause | null = null;
+  // Whether the guard checked the session's token, or with legacy keys its
+  // cookie's shape, or found no session cookie: Sign out gets the cookies
+  // only then. A refresh that renewed the session counts: the service issued
+  // the new token.
+  let checked = false;
   try {
-    // getClaims() checks the token's signature and refreshes an expired session.
-    const { data, error } = await supabase.auth.getClaims();
-    signedIn = !error && typeof data?.claims.sub === "string" && data.claims.sub.length > 0;
-    // The refresh token is gone: the session was ended, here or elsewhere,
-    // and this device is coming back after its access token ran out.
-    if (!signedIn && error?.code === "refresh_token_not_found") ended = "ended";
-    // The account is stopped (USE-265), so its session wasn't renewed. The
-    // sign-in library has already removed the session, so its cookies are
-    // cleared on this reply.
-    if (!signedIn && error?.code === "user_banned") ended = "stopped";
-    // No usable session, and the service said nothing about it: it turned the
-    // refresh away for its allowance, or could not be reached or failed after
-    // the library's own retries. Neither ends the session (USE-162; threats
-    // 253 and 124). A refusal inside the token's last 90 seconds is not this:
-    // the library keeps that session, and it is signed in.
-    if (!signedIn && !ended) {
-      if (watch.refused()) busy = "refresh_limited";
-      else if (isAuthRetryableFetchError(error)) busy = "refresh_unavailable";
+    // The refresh guard reads the cookie before the library is asked anything
+    // (USE-225, threat 253).
+    const guard = refreshGuardFor(url, publishableKey);
+    const verdict = await guard.check(request.cookies, request.headers, (token, jwks) => verifies(url, publishableKey, token, jwks));
+    // The library is asked, with the guard's keys when it holds a set, unless
+    // the guard answered for it.
+    let ask = verdict.kind === "no_session" || verdict.kind === "ask_library";
+    checked = ask || (verdict.kind === "over_budget" && verdict.checked);
+    if (verdict.kind === "not_a_session") {
+      // A cookie of the wrong shape, or a token whose signature is wrong: no
+      // session is there, so no session has ended, and no ended marker is
+      // set. This holds on every path, Sign out included: Sign out then finds
+      // no session and makes no call.
+      clearSession();
+    } else if (verdict.kind === "over_budget") {
+      // Busy even inside the token's last 90 seconds, where a refused refresh
+      // on its own would leave the session signed in: passing the request on
+      // would let the page's own server client make the refresh the budget
+      // refused.
+      busy = "refresh_budget";
+    } else if (verdict.kind === "refresh") {
+      const { renewed, error } = await refreshOnce(supabase(), verdict.due, verdict.accessToken);
+      // The service issued this token itself, so it says how the service
+      // signs now.
+      if (renewed !== null) guard.learn(renewed);
+      // After a refresh that failed, the library is never asked to check the
+      // old token: for a key id it doesn't hold, it would fetch the key set
+      // and then call `/user`.
+      ask = renewed !== null;
+      checked = ask;
+      if (renewed === null) {
+        if (watch.refused()) busy = "refresh_limited";
+        else if (isAuthRetryableFetchError(error)) busy = "refresh_unavailable";
+        else {
+          // The service has said that nothing live is behind the cookie, or
+          // that its account is stopped, which only someone holding that
+          // account's real refresh token can hear. A refusal the library
+          // gives no code is not a session too. The library keeps a session
+          // whose token hasn't run out after a refusal, so it is cleared here.
+          if (isStopped(error)) ended = "stopped";
+          clearSession();
+        }
+      }
+    }
+    if (ask) {
+      // getClaims() checks the token's signature and refreshes an expired session.
+      const jwks = verdict.kind === "ask_library" || verdict.kind === "refresh" ? verdict.jwks : null;
+      const { data, error } = await supabase().auth.getClaims(undefined, jwks ? { jwks } : undefined);
+      signedIn = !error && typeof data?.claims.sub === "string" && data.claims.sub.length > 0;
+      // The refresh token is gone: the session was ended, here or elsewhere,
+      // and this device is coming back after its access token ran out.
+      if (!signedIn && error?.code === "refresh_token_not_found") ended = "ended";
+      // The account is stopped (USE-265), so its session wasn't renewed. The
+      // sign-in library has already removed the session, so its cookies are
+      // cleared on this reply.
+      if (!signedIn && isStopped(error)) ended = "stopped";
+      // No usable session, and the service said nothing about it: it turned the
+      // refresh away for its allowance, or could not be reached or failed after
+      // the library's own retries. Neither ends the session (USE-162; threats
+      // 253 and 124). A refusal inside the token's last 90 seconds is not this:
+      // the library keeps that session, and it is signed in.
+      if (!signedIn && !ended) {
+        if (watch.refused()) busy = "refresh_limited";
+        else if (isAuthRetryableFetchError(error)) busy = "refresh_unavailable";
+      }
     }
   } catch {
     // If the session cannot be checked, the visitor is treated as signed out.
     signedIn = false;
   }
+  // Sign out is passed on with the session's cookies as they are when the
+  // guard has checked the token (or, with legacy keys, the cookie's shape),
+  // and without them otherwise, which the proxy clears on the reply. A cookie
+  // the guard could not check, over a budget or after a refresh that failed,
+  // would otherwise have Sign out call the service with its token on every
+  // request.
+  if (!checked && request.nextUrl.pathname === SIGN_OUT_PATH) clearSession();
 
   // Busy is decided here, before anything of the app runs: no session probe,
   // no ended marker, and no session cookie written on the reply.
   let session: SessionKind = busy ? "session_busy" : "none";
   if (signedIn) {
-    const state = await sessionState(supabase);
+    const state = await sessionState(supabase());
     if (state === "ended" || state === "stopped") {
       // A good signature on a session the database says has ended ("Sign out
       // everywhere" on another device, the account deleted), or whose account
@@ -140,7 +264,7 @@ export async function proxy(request: NextRequest) {
       ended = state;
       try {
         // "local": the service has nothing left to end. Never without a scope.
-        await supabase.auth.signOut({ scope: "local" });
+        await supabase().auth.signOut({ scope: "local" });
       } catch {
         // The cookies stay; the next request is turned away the same way.
       }
@@ -148,11 +272,7 @@ export async function proxy(request: NextRequest) {
       // out after its refresh was refused, its sign-out ends on the refusal
       // it keeps, and a stored expiry the watch can't read keeps the hold.
       // The database says the session has ended, so its cookies go anyway.
-      for (const { name } of request.cookies.getAll()) {
-        if (!isSessionCookie(name)) continue;
-        request.cookies.delete(name);
-        if (!refreshed.some((cookie) => cookie.name === name)) refreshed.push({ name, value: "", options: { path: "/", maxAge: 0, httpOnly: true, sameSite: "lax", secure: cookieOptions.secure === true } });
-      }
+      clearSession();
     } else {
       // A session that has given only the email code, on an account with an
       // authenticator app, reaches the app-code step and nothing else (USE-49).
@@ -206,8 +326,9 @@ export async function proxy(request: NextRequest) {
       response = asNext(kind === "action" ? sessionBusyActionResponse() : sessionBusyResponse());
     }
   } else {
-    // Sign out keeps the cookies, whatever the session: it reads them itself
-    // and must be able to end a half-finished sign-in or a busy one.
+    // Sign out keeps the cookies the guard left it (above), whatever the
+    // session: it reads them itself and must be able to end a half-finished
+    // sign-in or a busy one.
     const strip = request.nextUrl.pathname !== SIGN_OUT_PATH && ((session === "email_code" && request.nextUrl.pathname !== APP_CODE_PATH) || session === "session_busy");
     if (strip) {
       // A public path (capture, upload) passed on for a session that has given
@@ -223,7 +344,8 @@ export async function proxy(request: NextRequest) {
 
   // Every response carries the refreshed cookies, redirects included. A
   // refresh token works once, so dropping the new one would end the session.
-  // (While busy there are none: the writer dropped the library's removal.)
+  // (While busy there are none, the writer having dropped the library's
+  // removal, except Sign out's clearing of a cookie the guard couldn't check.)
   for (const { name, value, options } of refreshed) response.cookies.set(name, value, options);
   for (const [name, value] of Object.entries(cacheHeaders)) response.headers.set(name, value);
   if (SECURE_COOKIES && session !== "session_busy") {

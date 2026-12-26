@@ -47,6 +47,13 @@ vi.mock("@supabase/ssr", async (importOriginal) => ({
   },
 }));
 
+// The refresh guard (USE-225) is replaced too, by one that leaves every
+// cookie to the library: these cases are about the probe, and
+// src/proxy-guard.test.ts runs the real guard with the real library.
+vi.mock("@/lib/auth/refresh-guard", () => ({
+  refreshGuardFor: () => ({ check: async () => ({ kind: "ask_library", jwks: null }) }),
+}));
+
 process.env.NEXT_PUBLIC_SUPABASE_URL = "http://127.0.0.1:54321";
 process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = ["sb", "publishable", "test"].join("_");
 const { proxy } = await import("./proxy");
