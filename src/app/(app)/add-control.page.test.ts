@@ -162,7 +162,7 @@ describe("the add sheet", () => {
 // USE-172: the function that takes a save is started while the person types
 // or picks. Each warm-up is a request of its own (src/lib/save/warm.ts).
 describe("the add sheet's warm-ups", () => {
-  const SHRUNK: ShrunkImage = { blob: new Blob(["x"], { type: "image/webp" }), contentType: "image/webp", width: 10, height: 10 };
+  const SHRUNK: ShrunkImage = { blob: new Blob(["x"], { type: "image/webp" }), contentType: "image/webp", width: 10, height: 10, small: null };
 
   beforeEach(() => {
     vi.mocked(warmSave).mockClear();
@@ -543,7 +543,7 @@ describe("the add sheet, at the press", () => {
 // button").
 describe("the add sheet that came back to copy first, while it saves", () => {
   const SIGNED_OUT = "You've been signed out, so this wasn't saved. Signing in again clears this form, so copy your text first.";
-  const SHRUNK: ShrunkImage = { blob: new Blob(["x"], { type: "image/webp" }), contentType: "image/webp", width: 10, height: 10 };
+  const SHRUNK: ShrunkImage = { blob: new Blob(["x"], { type: "image/webp" }), contentType: "image/webp", width: 10, height: 10, small: null };
 
   beforeEach(() => {
     shrink.waiting.length = 0;
@@ -705,15 +705,18 @@ describe("the add sheet that came back to copy first, while it saves", () => {
 
 // USE-311: the sheet slides down after it has closed, so what it showed at
 // that moment stays until it has gone: "Saving…" after a save, and an error
-// line after a close by any route. The next opening starts fresh.
+// line after a close by any route. The next opening starts fresh. Since
+// USE-172 a save from the sheet closes it at the press, so the sheet that
+// can show either is one that came back to copy first: it saves in place,
+// and says a refusal in place.
 describe("the add sheet, as it leaves", () => {
-  /** Each save waits until the test answers it. */
+  /** Each save waits until the test answers the oldest. */
   function server() {
     const waiting: ((response: Response) => void)[] = [];
     vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => waiting.push(resolve))));
     return async (response: Response) => {
       await act(async () => {
-        for (const answer of waiting.splice(0)) answer(response);
+        waiting.shift()?.(response);
         await new Promise((resolve) => setTimeout(resolve, 0));
       });
     };
@@ -724,14 +727,42 @@ describe("the add sheet, as it leaves", () => {
   const errorLine = (dialog: HTMLDialogElement) => dialog.querySelector('[role="alert"]')!.textContent;
   const FAILED = "Couldn't save. Something went wrong on our side. Try again.";
 
-  it("still reads Saving… and is still marked busy once a save has closed it, and opens next time with Save", async () => {
+  /** A note saved from the sheet, which closes; its save finds the person signed out, so it comes back in the sheet, where its Save is pressed and waits. */
+  async function cameBackSaving() {
     const answer = server();
     const user = userEvent.setup();
     const page = draw();
     await user.click(page.floating);
     await user.keyboard("a made-up note");
     await user.click(submitButton(page.dialog));
+    expect(page.dialog.open).toBe(false);
+    await answer(new Response(null, { status: 401 }));
+    expect(page.dialog.open).toBe(true);
+    await user.click(submitButton(page.dialog));
     expect(submitButton(page.dialog).textContent).toBe("Saving…");
+    return { answer, user, page };
+  }
+
+  it("leaves as it was at the press once a save from it has closed it, and opens next time empty", async () => {
+    server();
+    const user = userEvent.setup();
+    const page = draw();
+    await user.click(page.floating);
+    await user.keyboard("a made-up note");
+    await user.click(submitButton(page.dialog));
+    expect(page.dialog.open).toBe(false);
+    expect(errorLine(page.dialog)).toBe("");
+    expect(submitButton(page.dialog).textContent).toBe("Save");
+    expect(submitButton(page.dialog).hasAttribute("aria-disabled")).toBe(false);
+
+    await user.click(page.floating);
+    expect(page.dialog.open).toBe(true);
+    expect(submitButton(page.dialog).textContent).toBe("Save");
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Link or note" }).value).toBe("");
+  });
+
+  it("still reads Saving… and is still marked busy once a save has closed it, and opens next time with Save", async () => {
+    const { answer, user, page } = await cameBackSaving();
 
     await answer(Response.json({ skipAi: false }, { status: 201 }));
     expect(page.dialog.open).toBe(false);
@@ -752,12 +783,7 @@ describe("the add sheet, as it leaves", () => {
   ] as const;
 
   it.each(CLOSES)("closed by %s with an error showing, keeps the error line, and opens next time without it", async (_route, closeBy) => {
-    const answer = server();
-    const user = userEvent.setup();
-    const page = draw();
-    await user.click(page.floating);
-    await user.keyboard("a made-up note");
-    await user.click(submitButton(page.dialog));
+    const { answer, user, page } = await cameBackSaving();
     await answer(new Response(null, { status: 500 }));
     expect(page.dialog.open).toBe(true);
     expect(errorLine(page.dialog)).toBe(FAILED);
