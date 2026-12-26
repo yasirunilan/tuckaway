@@ -1298,6 +1298,78 @@ describe("the item page's loop (USE-172's PR (b), the architect's refresh 2bc359
     expect(times(w)).toEqual([10_000, 3_600_000, 7_200_000]);
   });
 
+  it("shown again by the router, at the slow pace, asks at once at the floor, 10 s after the last answer at the soonest, not at the 14-minute time; while paused too", async () => {
+    // Saved an hour ago: the slow pace. Answers at 14:00.
+    const w = world();
+    const watch = w.makeItem(1, T0 - 3_600_000);
+    watch.show();
+    await w.run(T0 + 840_000);
+    expect(times(w)).toEqual([840_000]);
+    // Back 2 minutes later, Forward 1 minute after that: asked at once.
+    await w.run(T0 + 960_000);
+    watch.hide();
+    await w.run(T0 + 1_020_000);
+    watch.show();
+    await w.run(T0 + 1_020_000);
+    expect(times(w)).toEqual([840_000, 1_020_000]);
+    // Then the slow pace again, from that answer.
+    await w.run(T0 + 1_860_000);
+    expect(times(w)).toEqual([840_000, 1_020_000, 1_860_000]);
+    // Back and Forward within 4 s of an answer: at 10 s after it, not sooner.
+    watch.hide();
+    await w.run(T0 + 1_862_000);
+    watch.show();
+    await w.run(T0 + 1_864_000);
+    expect(times(w)).toHaveLength(3);
+    await w.run(T0 + 1_870_000);
+    expect(times(w)).toEqual([840_000, 1_020_000, 1_860_000, 1_870_000]);
+    // The page's own read counts as the answer it is: no ask after it for being shown again.
+    watch.hide();
+    watch.show();
+    watch.readStarted();
+    await w.run(T0 + 1_900_000);
+    watch.readEnded(true);
+    await w.run(T0 + 1_900_000 + 839_999);
+    expect(times(w)).toHaveLength(4);
+
+    // While reading is paused, the same: shown again asks at the floor.
+    resetLiveHalt();
+    const paused = world();
+    const held = paused.makeItem(1, T0 - 60_000);
+    held.setBudget({ spentUsd: 3, ceilingUsd: 3, paused: "credit", resumesAt: null });
+    held.show();
+    await paused.run(T0 + 840_000);
+    expect(times(paused)).toEqual([840_000]);
+    held.hide();
+    await paused.run(T0 + 900_000);
+    held.show();
+    await paused.run(T0 + 900_000);
+    expect(times(paused)).toEqual([840_000, 900_000]);
+  });
+
+  it("asks no sooner for being shown the first time: the page's own read is its answer", async () => {
+    const w = world();
+    const watch = w.makeItem(1, T0 - 3_600_000);
+    // Drawn hidden, as a page the router keeps behind another, then shown.
+    await w.run(T0 + 30_000);
+    watch.show();
+    await w.run(T0 + 839_999);
+    expect(times(w)).toEqual([]);
+    await w.run(T0 + 840_000);
+    expect(times(w)).toEqual([840_000]);
+  });
+
+  it("gives the page the server's clock less the device's: from the page's read, then from each answer", async () => {
+    const w = world({ offset: -300_000 });
+    const watch = w.makeItem(1, T0 - 60_000, T0 - 280_000);
+    expect(watch.serverOffset()).toBe(-280_000);
+    watch.show();
+    await w.run(T0 + 10_000);
+    expect(times(w)).toEqual([10_000]);
+    expect(watch.serverOffset()).toBe(-300_000);
+    expect(w.makeItem(2, T0, null).serverOffset()).toBe(0);
+  });
+
   it("hands the page each answer that finds the item finished, and asks no more once an answer left it out", async () => {
     let finished = false;
     const w = world({ answer: (ids, at) => answering(() => finished)(ids, at) });

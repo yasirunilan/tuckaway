@@ -3,6 +3,8 @@ import { useEffect, useLayoutEffect, useState } from "react";
 import type { BudgetStatus } from "@/lib/budget/status";
 import { WaitingItemWatch, type ItemLiveHandlers, type WaitingItem } from "@/lib/items/live";
 
+import { usePauseClock } from "../../budget-notice";
+
 // The item page's waiting item turns into its finished form by itself while
 // the page is on screen (USE-172's PR (b); docs/DESIGN.md, "Saving feels
 // instant (USE-172)", section 5). The asking is src/lib/items/live.ts, at
@@ -50,4 +52,32 @@ export function useWaitingItem(watch: WaitingItemWatch, budget: BudgetStatus | n
       watch.hide();
     };
   }, [watch]);
+}
+
+/** setTimeout fires at once past this. */
+const LONGEST_TIMER_MS = 2 ** 31 - 1;
+
+/**
+ * The page's clock for its pause notice: the server's time as the page
+ * reckons it, the device's clock and the offset the watch last measured, so
+ * a device clock that is off doesn't end a pause early or late. It moves
+ * every 30 seconds, and at the moment a timed pause in `budget` ends, so the
+ * notice goes then without waiting for an ask (des207's condition,
+ * 651b6ca2). The server's time for the first render.
+ */
+export function useItemClock(watch: WaitingItemWatch, serverNow: number, budget: BudgetStatus | null): { now: number; inBrowser: boolean } {
+  const clock = usePauseClock(serverNow);
+  const resumesAt = budget?.paused ? budget.resumesAt : null;
+  const [ended, setEnded] = useState<string | null>(null);
+  useEffect(() => {
+    const resumes = resumesAt ? Date.parse(resumesAt) : Number.NaN;
+    if (!Number.isFinite(resumes)) return;
+    const wait = resumes - watch.serverOffset() - Date.now();
+    if (wait > LONGEST_TIMER_MS) return;
+    const timer = window.setTimeout(() => setEnded(resumesAt), Math.max(0, wait));
+    return () => window.clearTimeout(timer);
+  }, [watch, resumesAt]);
+  if (!clock.inBrowser) return clock;
+  const now = clock.now + watch.serverOffset();
+  return { now: resumesAt !== null && ended === resumesAt ? Math.max(now, Date.parse(resumesAt)) : now, inBrowser: true };
 }

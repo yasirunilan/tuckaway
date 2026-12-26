@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Activity, Component, createElement, type ActivityProps, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -94,6 +94,8 @@ function server() {
     owner: OWNER,
     item: READY,
     itemReply: null as Reply | null,
+    /** The server's clock less the device's. */
+    ahead: 0,
   };
   const answer = (reply: Reply) => (typeof reply === "function" ? reply() : Response.json(reply.body, { status: reply.status }));
   vi.stubGlobal("fetch", (input: string, init: RequestInit = {}) => {
@@ -102,7 +104,7 @@ function server() {
     if (url.pathname === "/api/items/status") {
       if (world.statusReply) return Promise.resolve(answer(world.statusReply));
       const items = world.leftOut ? [] : [world.finished ? { id: ID, status: world.finished, savedAt: stamp(LOADED_AT - 60_000), row: rowFor(world.finished) } : { id: ID, status: "pending", savedAt: stamp(LOADED_AT - 60_000) }];
-      return Promise.resolve(Response.json({ items, now: new Date(Date.now()).toISOString(), owner: world.owner, ...(world.budget === undefined ? {} : { budget: world.budget }) }));
+      return Promise.resolve(Response.json({ items, now: new Date(Date.now() + world.ahead).toISOString(), owner: world.owner, ...(world.budget === undefined ? {} : { budget: world.budget }) }));
     }
     if (url.pathname === `/api/items/${ID}/retry` || url.pathname === `/api/items/${ID}/analyze`) return Promise.resolve(Response.json({ owner: OWNER, result: "queued" }));
     if (url.pathname === `/api/items/${ID}`) return Promise.resolve(world.itemReply ? answer(world.itemReply) : Response.json({ owner: OWNER, item: world.item }));
@@ -127,13 +129,13 @@ class Caught extends Component<{ children: ReactNode }, { error: string | null }
   }
 }
 
-function page(item: ItemDetail, mode: "visible" | "hidden" = "visible", budget: BudgetStatus | null = null) {
-  const screenOf = createElement(ItemScreen, { owner: OWNER, initial: item, serverNow: LOADED_AT, budget });
+function page(item: ItemDetail, mode: "visible" | "hidden" = "visible", budget: BudgetStatus | null = null, serverNow = LOADED_AT) {
+  const screenOf = createElement(ItemScreen, { owner: OWNER, initial: item, serverNow, budget });
   return createElement(SaveProvider, { initial: { ...INITIAL_SAVE_STATE, owner: OWNER } }, createElement(Caught, null, createElement(Activity, { mode } as ActivityProps, screenOf)));
 }
 
-function draw(item: ItemDetail, mode: "visible" | "hidden" = "visible", budget: BudgetStatus | null = null) {
-  const view = render(page(item, mode, budget));
+function draw(item: ItemDetail, mode: "visible" | "hidden" = "visible", budget: BudgetStatus | null = null, serverNow = LOADED_AT) {
+  const view = render(page(item, mode, budget, serverNow));
   const status = document.querySelector<HTMLElement>('article > p[role="status"]');
   return { view, status: status! };
 }
@@ -342,6 +344,103 @@ describe("the item page's waiting item changes by itself (USE-172's PR (b))", ()
     expect(network.statusAsks()).toHaveLength(2);
     expect(section().textContent).toContain(PENDING_PARAGRAPH);
     expect(section().querySelector("[data-fade-in]")).toBeNull();
+  });
+
+  // The owner's approval of 26 December 2026: the person's own pause, the AI
+  // credit run out and reading turned off show on the item page too.
+  it.each([
+    ["the person's own daily limit", { spentUsd: 0.3, ceilingUsd: 0.3, paused: "user", resumesAt: "2026-12-06T00:00:00.000Z" }, /^Reading is paused until /],
+    ["the AI credit run out", { spentUsd: 0, ceilingUsd: 0.3, paused: "credit", resumesAt: null }, /^Reading is paused: this Tuckaway's AI credit has run out\.$/],
+    ["reading turned off", { spentUsd: 0, ceilingUsd: 0, paused: "off", resumesAt: null }, /^Reading is turned off$/],
+  ] satisfies [string, BudgetStatus, RegExp][])("shows %s in place of the paragraph once an answer says so, says nothing of it, and gives the paragraph back once an answer ends it", async (_what, budget, line1) => {
+    const network = server();
+    draw(detail());
+    const texts = heard();
+    const section = () => checkNow()!.closest("section")!;
+    network.world.budget = budget;
+    await wait(10_000);
+    expect(section().querySelector("[data-fade-in] p")?.textContent).toMatch(line1);
+    expect(section().textContent).not.toContain(PENDING_PARAGRAPH);
+    expect(section().querySelector(".animate-spin")).toBeNull();
+    network.world.budget = { spentUsd: 0, ceilingUsd: 0.3, paused: null, resumesAt: null };
+    await wait(840_000);
+    expect(network.statusAsks()).toHaveLength(2);
+    expect(section().querySelector("[data-fade-in]")).toBeNull();
+    expect(section().textContent).toContain(PENDING_PARAGRAPH);
+    expect(section().querySelector(".animate-spin")).not.toBeNull();
+    expect(texts).toEqual([]);
+  });
+
+  it("ends the person's own pause at its time on the server's clock, with no answer, though the device's clock is 5 minutes ahead; the credit and off notices stay until an answer", async () => {
+    // The device's clock is 5 minutes ahead of the server's.
+    vi.setSystemTime(LOADED_AT + 300_000);
+    const network = server();
+    network.world.ahead = -300_000;
+    // Ends 5 minutes 7 seconds after the page was read, by the server's clock: between two of the clock's 30-second steps.
+    const resumesAt = new Date(LOADED_AT + 307_000).toISOString();
+    draw(detail(), "visible", { spentUsd: 0.3, ceilingUsd: 0.3, paused: "user", resumesAt });
+    const texts = heard();
+    const section = () => checkNow()!.closest("section")!;
+    await wait(0);
+    // By the device's clock the pause would be over already.
+    expect(section().querySelector("[data-fade-in] p")?.textContent).toMatch(/^Reading is paused until /);
+    await wait(306_999);
+    expect(section().textContent).not.toContain(PENDING_PARAGRAPH);
+    await wait(1);
+    expect(section().querySelector("[data-fade-in]")).toBeNull();
+    expect(section().textContent).toContain(PENDING_PARAGRAPH);
+    expect(section().querySelector(".animate-spin")).not.toBeNull();
+    expect(network.asked).toEqual([]);
+    expect(texts).toEqual([]);
+
+    for (const budget of [
+      { spentUsd: 0, ceilingUsd: 0.3, paused: "credit", resumesAt: null },
+      { spentUsd: 0, ceilingUsd: 0, paused: "off", resumesAt: null },
+    ] satisfies BudgetStatus[]) {
+      // The page before goes, with its asks.
+      cleanup();
+      resetLiveHalt();
+      const again = server();
+      again.world.budget = budget;
+      draw(detail(), "visible", budget);
+      await wait(839_999);
+      expect(again.asked).toEqual([]);
+      expect(checkNow()!.closest("section")!.querySelector("[data-fade-in]")).not.toBeNull();
+      again.world.budget = { spentUsd: 0, ceilingUsd: 0.3, paused: null, resumesAt: null };
+      await wait(1);
+      expect(again.statusAsks()).toHaveLength(1);
+      expect(checkNow()!.closest("section")!.querySelector("[data-fade-in]")).toBeNull();
+      expect(checkNow()!.closest("section")!.textContent).toContain(PENDING_PARAGRAPH);
+    }
+  });
+
+  it("says nothing of a pause and keeps the paragraph for an item saved \"don't analyze\", whatever the answers say", async () => {
+    const network = server();
+    draw(detail({ skipAi: true }));
+    network.world.budget = { spentUsd: 0.3, ceilingUsd: 0.3, paused: "user", resumesAt: "2026-12-06T00:00:00.000Z" };
+    await wait(10_000);
+    expect(network.statusAsks()).toHaveLength(1);
+    expect(checkNow()!.closest("section")!.querySelector("[data-fade-in]")).toBeNull();
+    expect(checkNow()!.closest("section")!.textContent).toContain(PENDING_PARAGRAPH);
+  });
+
+  it("asks at once, at the floor, when the router shows the page of an item saved long ago again, and shows it finished", async () => {
+    const network = server();
+    const old = detail({ createdAt: stamp(LOADED_AT - 86_400_000) });
+    const { view } = draw(old);
+    await wait(840_000);
+    expect(network.statusAsks()).toHaveLength(1);
+    // Back: the router hides the page. The item finishes meanwhile. Forward 2 minutes later.
+    view.rerender(page(old, "hidden"));
+    network.world.finished = "ready";
+    await wait(120_000);
+    expect(network.statusAsks()).toHaveLength(1);
+    view.rerender(page(old, "visible"));
+    await wait(0);
+    expect(network.statusAsks()).toHaveLength(2);
+    expect(network.reads()).toHaveLength(1);
+    expect(checkNow()).toBeNull();
+    expect(screen.getByText("A made-up summary.")).toBeTruthy();
   });
 
   it("starts at the slow pace while the page's own ceiling pauses reading", async () => {

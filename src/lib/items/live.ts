@@ -683,7 +683,8 @@ export type ItemLiveHandlers = {
  * document's floor. Before the first answer, the page's own read dates the
  * item: `serverNow` is the server's time when it was read, so an item saved
  * long ago starts at the slow pace. The page tells it when it is shown and
- * hidden by the router (`show`, `hide`), when the tab is shown or hidden
+ * hidden by the router (`show`, `hide`; shown again, it asks at once at its
+ * floor), when the tab is shown or hidden
  * (`visibilityChanged`), when its own read of the item runs (`readStarted`,
  * `readEnded`), which counts as an answer, and when a press sent the item
  * back to be read (`pressed`). It asks only while shown, on screen, not
@@ -694,6 +695,15 @@ export class WaitingItemWatch {
   /** The item's save time on the server's clock: from the page's read, then from each answer that names it. */
   private savedAt: number | undefined;
   private shown = false;
+  /** Shown before, and hidden by the router since. */
+  private wasHidden = false;
+  /**
+   * Shown again by the router: the next ask goes at once, at the document's
+   * floor and 10 s after the last answer at the soonest, not at the pace's
+   * time, so an item that finished meanwhile shows within 12 s (line 2). An
+   * ask, or the page's own read of the item, ends it.
+   */
+  private again = false;
   /** The page's own read of the item is under way: it says more than an answer could, so the loop waits for it. */
   private reading = false;
   private asking = false;
@@ -727,6 +737,11 @@ export class WaitingItemWatch {
     return this.state;
   }
 
+  /** The server's clock less the device's, as the last answer or the page's own read gave it; 0 when neither did. */
+  serverOffset(): number {
+    return this.state.offset ?? 0;
+  }
+
   /** The ceiling as the page last heard it: while it holds the item back, the slow pace. */
   setBudget(budget: BudgetStatus | null | undefined): void {
     const pause = holdsRows(budget) ? { resumesAt: budget!.resumesAt } : null;
@@ -739,11 +754,13 @@ export class WaitingItemWatch {
   show(): void {
     this.shown = true;
     this.stopped = false;
+    if (this.wasHidden) this.again = true;
     this.plan();
   }
 
   /** The page is hidden by the router, or the item no longer waits: no timer, and an answer on its way draws nothing. */
   hide(): void {
+    if (this.shown) this.wasHidden = true;
     this.shown = false;
     this.reading = false;
     waitingForAsk.delete(this.replan);
@@ -765,7 +782,10 @@ export class WaitingItemWatch {
   /** The page's own read has ended: `usable` when it brought the item, which counts as an answer, so the pace starts again from it. */
   readEnded(usable: boolean): void {
     this.reading = false;
-    if (usable) this.state = { ...this.state, answeredAt: this.deps.now(), failures: 0, onlineAsked: false };
+    if (usable) {
+      this.state = { ...this.state, answeredAt: this.deps.now(), failures: 0, onlineAsked: false };
+      this.again = false;
+    }
     this.plan();
   }
 
@@ -794,7 +814,9 @@ export class WaitingItemWatch {
   private plan(): void {
     this.cancel();
     if (!this.active() || this.asking || waitForAsk(this.owner, this.replan)) return;
-    const due = nextAsk(withDocumentFloor(this.owner, this.state), this.rows())!;
+    const state = withDocumentFloor(this.owner, this.state);
+    let due = nextAsk(state, this.rows())!;
+    if (this.again) due = Math.min(due, Math.max(floor(state), this.state.answeredAt + LIVE_PACE.fastMs));
     this.timer = this.deps.setTimer(() => void this.ask(), Math.max(0, due - this.deps.now()));
   }
 
@@ -802,6 +824,7 @@ export class WaitingItemWatch {
     this.timer = null;
     if (!this.active() || this.asking || waitForAsk(this.owner, this.replan)) return;
     this.asking = true;
+    this.again = false;
     askSent(this.owner);
     // The pause's end is asked at once only, whatever the answer says.
     const resumes = resumesOnDevice(this.state);

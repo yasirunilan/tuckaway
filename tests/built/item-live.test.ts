@@ -15,6 +15,9 @@ import { startBuiltApp, type BuiltApp } from "./start-app";
 //   that item alone and one read of it, and says "Ready";
 // - while the tab is hidden it asks nothing, and shown again the page reads
 //   the item itself and shows it finished;
+// - an item page past its item's first 10 minutes, left by Back while the
+//   item finishes and shown again by Forward, shows the finished item within
+//   12 seconds, without a reload;
 // - once the browser is signed in as B in A's own tab, with no signal to it,
 //   A's next ask about its waiting item is refused with 409, the page shows
 //   the out-of-date notice without a reload and asks no more, and nothing of
@@ -42,9 +45,9 @@ let chrome: Chrome | undefined;
 
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
-/** A note of A's that waits to be read, saved just now, with its job parked: this test plays the worker. */
-async function waitingNote(): Promise<string> {
-  const row = await sealedItem({ user_id: madeA.id, kind: "note", user_note: NOTE });
+/** A note of A's that waits to be read, saved at `savedAt`, just now by default, with its job parked: this test plays the worker. */
+async function waitingNote(savedAt = Date.now()): Promise<string> {
+  const row = await sealedItem({ user_id: madeA.id, kind: "note", user_note: NOTE, created_at: new Date(savedAt).toISOString() });
   const { error } = await admin.from("items").insert(row);
   if (error) throw new Error(`note: ${error.message}`);
   await parkQueuedJobs(madeA);
@@ -67,6 +70,10 @@ beforeAll(async () => {
   app = await startBuiltApp({ CONTENT_KEY: process.env.CONTENT_KEY!, CONTENT_KEY_CHECK: process.env.CONTENT_KEY_CHECK! });
   madeA = await createUserWithData("item-live-a");
   const madeB = await createUserWithData(B_NAME);
+  // Nothing of A's waits but the notes the cases save, so home asks about nothing else.
+  const ready = await admin.from("items").update({ status: "ready" }).eq("user_id", madeA.id);
+  if (ready.error) throw new Error(`ready: ${ready.error.message}`);
+  await parkQueuedJobs(madeA);
   a = await signIn(madeA, { secure: true });
   b = await signIn(madeB, { secure: true });
 }, 120_000);
@@ -82,18 +89,30 @@ afterAll(async () => {
   await deleteUser(b);
 });
 
+/** The item page shown, as against one the router keeps hidden: its heading holds `text`. */
+const shownHeading = (text: string) => `[...document.querySelectorAll("main article h1")].some((h) => h.checkVisibility() && h.textContent.includes(${JSON.stringify(text)}))`;
+const checkNowShown = `[...document.querySelectorAll("button")].some((button) => button.checkVisibility() && button.textContent.trim() === "Check now")`;
+
 /**
  * A's page for item `id` in a new Chrome, 320 by 640, with every status ask
  * recorded in `window.asks` and every read of the item in `window.reads`, as
- * each is sent.
+ * each is sent. `from: "home"` opens home and taps the item's row, so the
+ * router keeps home behind it for Back.
  */
-async function itemPage(id: string): Promise<ChromeTab> {
+async function itemPage(id: string, from: "address" | "home" = "address"): Promise<ChromeTab> {
   chrome = await launchChrome();
   const tab = await chrome.newTab();
   await tab.bringToFront();
   await tab.send("Emulation.setDeviceMetricsOverride", { width: 320, height: 640, deviceScaleFactor: 1, mobile: true });
   await tab.setCookies(app.base, a.jar);
-  await tab.open(`${app.base}/items/${id}`, { until: `[...document.querySelectorAll("button")].some((button) => button.textContent.trim() === "Check now")` });
+  if (from === "home") {
+    const row = `document.querySelector('main li a[href="/items/${id}"]')`;
+    await tab.open(`${app.base}/`, { until: `!!${row}` });
+    await tab.run(`(${row}.click(), true)`);
+    await tab.waitFor(`location.pathname === "/items/${id}" && ${checkNowShown}`, "the item page");
+  } else {
+    await tab.open(`${app.base}/items/${id}`, { until: checkNowShown });
+  }
   await tab.run(`(() => {
     // Gone if the document is loaded again.
     window.sameDocument = true;
@@ -112,7 +131,7 @@ async function itemPage(id: string): Promise<ChromeTab> {
       return real(input, init);
     };
     // What the page's status region says, as it says it.
-    const region = document.querySelector('article > p[role="status"]');
+    const region = [...document.querySelectorAll('article > p[role="status"]')].find((p) => p.closest("article").checkVisibility());
     new MutationObserver(() => region.textContent && window.said.push(region.textContent)).observe(region, { childList: true, characterData: true, subtree: true });
     return true;
   })()`);
@@ -130,7 +149,7 @@ describe("an item page left on screen while its item waits", () => {
     await wait(3_000);
     await finish(id);
     const finishedAt = Date.now();
-    await tab.waitFor(`document.querySelector("h1")?.textContent.includes(${JSON.stringify(FINISHED)})`, "the page turned ready");
+    await tab.waitFor(shownHeading(FINISHED), "the page turned ready");
     const turnedIn = Date.now() - finishedAt;
     expect(turnedIn, `the page turned ${turnedIn} ms after the worker finished`).toBeLessThanOrEqual(LINE_TWO_MS);
     expect(await tab.run(`document.body.innerText.includes(${JSON.stringify(SUMMARY)})`)).toBe(true);
@@ -139,7 +158,7 @@ describe("an item page left on screen while its item waits", () => {
     for (const ask of sent) expect(ask).toMatchObject({ ids: [id], account: a.id, status: 200 });
     expect(await tab.run(`window.reads.length`), "one read of the item, after the answer that found it finished").toBe(1);
     expect(await tab.run(`window.said`)).toEqual(["Ready"]);
-    expect(await tab.run(`[...document.querySelectorAll("button")].some((button) => button.textContent.trim() === "Check now")`)).toBe(false);
+    expect(await tab.run(checkNowShown)).toBe(false);
     expect(await tab.run(`location.pathname`)).toBe(`/items/${id}`);
     expect(await tab.run(`window.sameDocument === true`), "no reload").toBe(true);
   }, 60_000);
@@ -159,10 +178,35 @@ describe("an item page left on screen while its item waits", () => {
 
     const shownAt = Date.now();
     await tab.bringToFront();
-    await tab.waitFor(`document.querySelector("h1")?.textContent.includes(${JSON.stringify(FINISHED)})`, "the page turned once shown");
+    await tab.waitFor(shownHeading(FINISHED), "the page turned once shown");
     expect(Date.now() - shownAt, "shown at once").toBeLessThan(3_000);
     expect((await asks(tab)).filter((ask) => ask.at >= hiddenAt), "the page's own read showed it").toEqual([]);
     expect(await tab.run(`window.reads.length`)).toBe(1);
+    expect(await tab.run(`window.sameDocument === true`), "no reload").toBe(true);
+  }, 60_000);
+});
+
+describe("an item page shown again by the router", () => {
+  it("past its item's first 10 minutes, left by Back while the item finishes and shown again by Forward, shows the finished item within 12 seconds, without a reload", async () => {
+    // Saved an hour ago: the page asks about it every 14 minutes.
+    const id = await waitingNote(Date.now() - 3_600_000);
+    const tab = await itemPage(id, "home");
+    // Longer than 10 s after the page's own read, so being shown again asks at once.
+    await wait(11_000);
+    expect(await asks(tab)).toEqual([]);
+    await tab.run(`(history.back(), true)`);
+    await tab.waitFor(`location.pathname === "/"`, "home shown again");
+    await finish(id);
+    await wait(2_000);
+    const forwardAt = Date.now();
+    await tab.run(`(history.forward(), true)`);
+    await tab.waitFor(`location.pathname === "/items/${id}" && ${shownHeading(FINISHED)}`, "the item page turned ready");
+    const turnedIn = Date.now() - forwardAt;
+    expect(turnedIn, `the page showed the finished item ${turnedIn} ms after Forward`).toBeLessThanOrEqual(LINE_TWO_MS);
+    const sent = (await asks(tab)).filter((ask) => ask.at >= forwardAt);
+    expect(sent.map((ask) => ({ ids: ask.ids, status: ask.status }))).toEqual([{ ids: [id], status: 200 }]);
+    expect(sent[0].at - forwardAt, "asked at once").toBeLessThan(3_000);
+    expect(await tab.run(`window.reads.length`), "one read of the item, after the answer that found it finished").toBe(1);
     expect(await tab.run(`window.sameDocument === true`), "no reload").toBe(true);
   }, 60_000);
 });

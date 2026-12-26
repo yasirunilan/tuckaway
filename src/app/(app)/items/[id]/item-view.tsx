@@ -51,7 +51,7 @@ import { StaleNotice } from "../../stale-notice";
 import { DeleteItem } from "./delete-item";
 import { EditTitleAndTags } from "./edit-sheet";
 import { ItemHeading } from "./heading";
-import { useItemWatch, useWaitingItem } from "./waiting-item";
+import { useItemClock, useItemWatch, useWaitingItem } from "./waiting-item";
 
 // The item page. Everything saved is untrusted, whoever wrote it: a person, a
 // fetched page or a model (threats 17 and 19). The rules, which the render
@@ -720,10 +720,16 @@ function PendingBlock({ item, owner, onItem, say, settle, moveFocus, focus, budg
   // The image allowance (USE-166) comes before the whole app's pause: it
   // lasts longer. Not for an item saved "don't analyze", which is not read.
   const held = allowance !== null && !item.skipAi ? allowance : null;
-  // Only the whole app's pause is shown here (USE-100): the other pauses keep
-  // the page's own words, as before. Not for an item saved "don't analyze",
-  // which no paid call holds back (design review of PR #116).
-  const paused = !held && !item.skipAi && pausedNow(budget, clock.now) === "app" ? "app" : null;
+  // The pauses that hold this item back, each in place of the paragraph: the
+  // whole app's (USE-100), the person's own daily limit, the AI credit run
+  // out and reading turned off (USE-172's PR (b), the owner's approval of 26
+  // December 2026). An import's pause holds only imported images, so the
+  // page keeps its paragraph. Not for an item saved "don't analyze", which
+  // no paid call holds back (design review of PR #116). On the page's clock,
+  // so a timed pause ends at its time, without waiting for an answer.
+  const pageClock = useItemClock(watch, serverNow, budget);
+  const pause = held || item.skipAi ? null : pausedNow(budget, pageClock.now);
+  const paused = pause === "app" || pause === "user" || pause === "credit" || pause === "off" ? pause : null;
   // `slowDown`: turned away for the account's request limits (USE-116).
   const [problem, setProblem] = useState<"signed_out" | "session_busy" | "failed" | SlowDown | null>(null);
   const busy = useRef(false);
@@ -803,7 +809,7 @@ function PendingBlock({ item, owner, onItem, say, settle, moveFocus, focus, budg
         <AllowanceNotice {...readingNotice(held.budgetBytes, allowanceClock(held, clock))} />
       ) : budget && paused ? (
         // In place of the paragraph, 8px below the status line; not a live region.
-        <PausedNotice budget={budget} paused={paused} now={clock.now} inBrowser={clock.inBrowser} where={{ place: "item" }} className="mt-2" />
+        <PausedNotice budget={budget} paused={paused} now={pageClock.now} inBrowser={pageClock.inBrowser} where={{ place: "item" }} className="mt-2" />
       ) : (
         <p className="mt-2 text-body-sm text-muted">{PENDING_PARAGRAPH}</p>
       )}
