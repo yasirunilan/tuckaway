@@ -11,9 +11,18 @@
 //   - no file: the refresh goes on to the local service (open);
 //   - `refuse`: answered as the hosted service turns a refresh away for its
 //     allowance, and never passed on;
-//   - `unreachable`: fails as a fetch does when the service can't be reached.
+//   - `unreachable`: fails as a fetch does when the service can't be reached;
+//   - `bucket <name>`: plays the hosted service's refresh allowance for the
+//     server's one address (USE-225): 30 at once, then one every 2 seconds.
+//     A refresh within it goes on to the local service; one past it is
+//     answered as `refuse` answers. Each new name starts a full allowance.
 // Each refresh adds one line to `<folder>/calls`: `429`, `unreachable` or the
 // service's status. Never a token, a body or a cookie.
+//
+// It also counts, in `<folder>/others`, the calls the refresh guard (USE-225)
+// must not cause: one line `user` for each `/auth/v1/user`, `logout` for each
+// `/auth/v1/logout` and `keys` for each fetch of the key set. They pass
+// through untouched.
 //
 // It installs itself only when TUCKAWAY_TEST_SIGN_IN_GATE names the folder,
 // and then writes `<folder>/loaded`, so the starter can tell it is in place.
@@ -53,6 +62,24 @@ function isRefresh(input, init) {
   return address.pathname.endsWith("/auth/v1/token") && address.searchParams.get("grant_type") === "refresh_token";
 }
 
+/** The calls counted in `others`, by the path's end. */
+const COUNTED = Object.freeze({ "/auth/v1/user": "user", "/auth/v1/logout": "logout", "/auth/v1/.well-known/jwks.json": "keys" });
+
+/**
+ * @param {Parameters<typeof fetch>[0]} input
+ * @returns {string | null}
+ */
+function counted(input) {
+  let address;
+  try {
+    address = new URL(input instanceof Request ? input.url : String(input));
+  } catch {
+    return null;
+  }
+  for (const [end, name] of Object.entries(COUNTED)) if (address.pathname.endsWith(end)) return name;
+  return null;
+}
+
 /** @param {string} folder */
 function modeIn(folder) {
   try {
@@ -71,10 +98,26 @@ function modeIn(folder) {
  */
 export function gatedFetch(inner, folder) {
   const record = (/** @type {string} */ line) => appendFileSync(path.join(folder, "calls"), `${line}\n`);
+  /** The allowance `bucket` plays, for the name it was started under. */
+  let allowance = { name: "", tokens: 0, at: 0 };
+  /** @param {string} name */
+  const withinAllowance = (name) => {
+    const now = Date.now();
+    if (allowance.name !== name) allowance = { name, tokens: 30, at: now };
+    allowance.tokens = Math.min(30, allowance.tokens + (now - allowance.at) / 2000);
+    allowance.at = now;
+    if (allowance.tokens < 1) return false;
+    allowance.tokens -= 1;
+    return true;
+  };
   return async (input, init) => {
-    if (!isRefresh(input, init)) return inner(input, init);
+    if (!isRefresh(input, init)) {
+      const name = counted(input);
+      if (name) appendFileSync(path.join(folder, "others"), `${name}\n`);
+      return inner(input, init);
+    }
     const mode = modeIn(folder);
-    if (mode === "refuse") {
+    if (mode === "refuse" || (mode.startsWith("bucket ") && !withinAllowance(mode))) {
       record(String(REFUSAL.status));
       return new Response(REFUSAL.body, { status: REFUSAL.status, headers: REFUSAL.headers });
     }
