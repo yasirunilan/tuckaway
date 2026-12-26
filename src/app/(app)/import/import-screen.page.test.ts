@@ -1868,7 +1868,8 @@ describe("the import page while Tuckaway is busy (USE-226)", () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     const check = vi.fn<typeof fetch>(async () => new Response(null, { status: 204 }));
     vi.stubGlobal("fetch", check);
-    render(createElement(ImportScreen, { owner: OWNER, skipAiByDefault: null, backlogWaiting: 0, budget: null, serverNow: NOW, limits: null }));
+    // Inside the shared state of saves, as the app's layout draws every page since USE-172.
+    render(createElement(SaveProvider, null, createElement(ImportScreen, { owner: OWNER, skipAiByDefault: null, backlogWaiting: 0, budget: null, serverNow: NOW, limits: null })));
     await settle();
     settingsServer.get.mockRejectedValue(new Error("session_busy"));
     await user.click(button("Try again"));
