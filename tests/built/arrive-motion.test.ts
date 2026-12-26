@@ -106,15 +106,20 @@ const PARTS = `
       moves: frames.some((frame) => MOVES.some((property) => property in frame)),
     };
   };
-  const on = (element) => document.getAnimations().filter((a) => a.effect?.target === element);
+  // A change between pages (USE-310) animates its pictures of the page on the document's root: those are page-change.test.ts's.
+  const changing = (a) => a.effect?.pseudoElement?.startsWith("::view-transition") ?? false;
+  const on = (element) => document.getAnimations().filter((a) => a.effect?.target === element && !changing(a));
+  // Ends a change between pages at once, as a touch does, so that what it holds back (the item's answer) is drawn.
+  const endChanges = () => { document.activeViewTransition?.skipTransition(); for (const a of document.getAnimations()) if (changing(a)) a.finish(); };
   const hold = (animations, ms) => { for (const a of animations) { a.pause(); a.currentTime = ms; } };
   // The sheet's own transitions, and home's first-load fade, which every case but the first lets run out.
   const finishSheet = () => { for (const a of document.getAnimations()) if (a.transitionProperty) a.finish(); };
   const finishFirstLoad = () => { for (const a of document.getAnimations()) if (a.animationName === "fade-in") a.finish(); };
 `;
 
-// Run in the page as soon as `until` holds, before the load's wait for the page's requests.
-const HOLD_ARRIVAL = `(() => { for (const a of document.getAnimations()) if (a.animationName === "fade-in") a.pause(); return true; })()`;
+// Run in the page as soon as `until` holds, before the load's wait for the page's requests. Never a change
+// between pages, which would then hold back everything React draws after it.
+const HOLD_ARRIVAL = `(() => { for (const a of document.getAnimations()) if (a.animationName === "fade-in" && !a.effect?.pseudoElement) a.pause(); return true; })()`;
 
 /** A tab in front, 320px wide, signed in, on `page`, in `theme`, its animations slowed from the load on, and what replaced the loading state held at once (HOLD_ARRIVAL). */
 async function tabOn(page: string, until: string, options: { theme?: Theme; reduced?: boolean } = {}): Promise<ChromeTab> {
@@ -345,10 +350,10 @@ describe("a message appearing (USE-312)", () => {
   });
 });
 
-/** Goes from home to the picture's item page, as a tap on its row does, and reads the picture as it arrives. */
+/** Goes from home to the picture's item page, as a tap on its row does, ending the change between pages at once, and reads the picture as it arrives. */
 async function pictureArriving(tab: ChromeTab): Promise<{ motion: Motion[]; opacity: string }> {
   await inPage(tab, `finishFirstLoad(); document.querySelector('main a[href="/items/${picture}"]').click(); return true;`);
-  await tab.waitFor(`(() => { const image = document.querySelector('img[alt="Saved image"]'); return !!image && image.classList.contains("w-full"); })()`, "the picture to arrive");
+  await tab.waitFor(`(() => { ${PARTS} endChanges(); const image = document.querySelector('img[alt="Saved image"]'); return !!image && image.classList.contains("w-full"); })()`, "the picture to arrive");
   return inPage(
     tab,
     `const image = document.querySelector('img[alt="Saved image"]');
@@ -400,6 +405,8 @@ describe("a picture arriving on the item page (USE-312)", () => {
       `finishFirstLoad();
        window.__frames = [];
        const sample = () => {
+         // The change between pages is ended as it starts.
+         endChanges();
          const image = document.querySelector('main img[alt="Saved image"]');
          if (image) {
            const box = image.parentElement.getBoundingClientRect();
@@ -568,7 +575,7 @@ describe("the item page's error replacing its loading state (USE-312)", () => {
       `const h1 = [...document.querySelectorAll("main h1")].find((h1) => h1.textContent === "Page not found");
        const around = [];
        for (let element = h1; element; element = element.parentElement) around.push(element);
-       const fades = document.getAnimations().filter((a) => a.animationName === "fade-in" || a.effect?.getKeyframes().some((frame) => "opacity" in frame));
+       const fades = document.getAnimations().filter((a) => !changing(a) && (a.animationName === "fade-in" || a.effect?.getKeyframes().some((frame) => "opacity" in frame)));
        return { fades: fades.map(info), opacity: [...around, ...h1.closest("main").querySelectorAll("*")].map((element) => getComputedStyle(element).opacity) };`,
     );
     expect(shown.fades).toEqual([]);

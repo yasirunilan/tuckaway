@@ -375,6 +375,8 @@ it("with the frame kept, the band crosses the first frame's three bars and never
   await touch(tab, href, "tap");
   const read = `Note: ${TITLE(11)}`;
   await tab.waitFor(`window.__frame.headings.some((h) => h.text === ${JSON.stringify(read)})`, "the first frame's heading");
+  // The change between pages that drew it ends on its own (USE-310): its animations are on the document's root, around the heading.
+  await tab.waitFor(`!document.activeViewTransition && !document.getAnimations().some((a) => a.effect?.pseudoElement?.startsWith("::view-transition"))`, "the change to end");
   const band = (await tab.run(`(() => {
     const h1 = document.querySelector("main section > h1");
     const around = [];
@@ -396,13 +398,15 @@ it("with the frame kept, the band crosses the first frame's three bars and never
   await tab.run(`(window.__holdAnswer = false, window.__frame.held.splice(0).forEach((go) => go()), true)`);
   await tab.waitFor(WHOLE_PAGE, "the item page");
   const arrived = (await tab.run(`(() => {
+    // A change React may play as it draws the answer, slowed with the rest, is ended as a touch would.
+    document.activeViewTransition?.skipTransition();
     const article = document.querySelector("main article");
     const header = article.querySelector(":scope > header");
     const h1 = header.querySelector(":scope > h1");
     // What the page drew under the heading: the header's other lines, and the
     // rest of the article. A closed sheet isn't drawn, so it has nothing to fade.
     const parts = [...[...header.children].filter((part) => part !== h1), ...[...article.children].filter((part) => part !== header)].filter((part) => part.checkVisibility());
-    const fades = document.getAnimations().filter((a) => a.animationName === "fade-in");
+    const fades = document.getAnimations().filter((a) => a.animationName === "fade-in" && !a.effect.pseudoElement);
     for (const a of fades) {
       a.pause();
       a.currentTime = 0;
