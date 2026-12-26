@@ -30,6 +30,8 @@ Designed and built on 20 December 2026: an item whose reading failed looks saved
 
 Designed on 21 December 2026: a swipe on a row on home or in search results reveals a red "Delete", which opens the item page's confirmation; keyboard, screen reader and switch users reach the same Delete right after each row's link, and a desktop shows it under the pointer (USE-214), see [Delete from a row (USE-214)](#delete-from-a-row-use-214).
 
+Designed on 22 December 2026 and built in USE-162's pull request 1, with the words the owner approved word for word on 26 December 2026: when the sign-in service can't refresh a session, because its refresh allowance is used up or it can't be reached, people stay signed in and are told that Tuckaway is busy (USE-162). A page opened meanwhile shows a busy page at its own address, with "Try again" and "Sign out", and a press on an open page gets a busy line in its own place. A save waits, or stays on screen. The other places' busy words come with USE-226. See [Tuckaway is busy (USE-162)](#tuckaway-is-busy-use-162).
+
 Designed on 22 December 2026, with the words awaiting the owner's approval on USE-221: "Lost your authenticator app?" no longer sends anyone to the README. It tells the person to email this Tuckaway's contact address from their account's own address, and what happens next, as the README's "Requests about an account" says (USE-118). See [5. A lost phone](#5-a-lost-phone).
 
 ## How to use this file
@@ -161,6 +163,14 @@ Screens, all at mobile width and light theme unless marked otherwise:
 | Home - Play test invitation, opened | `b5b0c6d3894f42f09f11c9d614c16259` | USE-174 (one link, superseded) |
 | Home - Play test invitation, dark (B) | `b65a8074a0774928a4507ba07fe12c91` | USE-174 (one link, dark theme, superseded) |
 | Home - Play test invitation at the end of the list (variant, not taken) | `458d90b4da624df6b9cb8258f5be2dbc` | USE-174 (variant, not taken) |
+| Tuckaway is busy | `873bf0686402401fa6615f91b34c65c5` | USE-162 (the busy page, variant A, taken) |
+| Tuckaway is busy, dark | `4b7db530339848bab006a015e9d5f866` | USE-162 (dark theme) |
+| You're still signed in | `93dae14675b748ffb23d4dddf694ba08` | USE-162 (variant B, not taken) |
+| Share - Tuckaway is busy | `6bd33d2c8adf48a4935475bb00dfce63` | USE-162 (the busy page at a share address) |
+| Share - Saving, Tuckaway is busy | `0d5445995c8643039b0f06ffbfee73a8` | USE-162 |
+| Home - Show more, Tuckaway is busy | `7e3015201c0d4d2da74b7d2b24248d92` | USE-162 |
+| Search - Tuckaway is busy | `73580e4b13c1451cac8cb314c43ee332` | USE-162 |
+| Home - Add sheet, Tuckaway is busy | `3ba42fda84df4144922b6ad02af6f77a` | USE-162 |
 | Home - Made again, back at the place (C) (USE-193) | `44072a2b7fb6421dae0441202c0bd841` | USE-193 (the row opened, at its place, with focus) |
 | Home - Made again, back from Settings (USE-193) | `0b2a8a0abc3b48f28218bf3bf3a7c8b2` | USE-193 (back from Settings: the top of home, focus on "Settings") |
 
@@ -179,6 +189,17 @@ Housekeeping in the Stitch project, for whoever next opens it:
 - USE-57, 8 December 2026: a variant of "Item - Link, ready, edited" (its description says it holds the two-part link block, with the edited line removed) and a generation titled "Item - Link, ready, led elsewhere" (timed out) both returned no screen id. "Item - Link, ready, edited" itself is unchanged. When either appears in the list, check it by eye against [Where a link led (USE-57)](#where-a-link-led-use-57), keep one, add it to the table above as "Item - Link, ready, led elsewhere", and delete the other.
 - Three USE-50 generations timed out on 7 December 2026 and returned no id: "Item - Edit title and tags" (a first try, from a prompt), "Item - Image, not analyzed, your title and tags" and "Item - Edit title and tags, desktop". The sheet in the table above was then made as a variant of "Item - Delete confirm", and the not-analyzed state as a link instead of an image. If screens with those three titles appear later: the sheet copy can be deleted (`cc859a53d5eb4a2291ff29322fef4ce2` is the one to use); the image and desktop ones may be kept and added to the table if they match [the USE-50 section](#correcting-an-items-title-and-tags-use-50), which specifies both in words either way.
 - USE-174, 19 December 2026: four tries timed out and returned no id. Two were the dark invitation, as an edit titled "Home - Play test invitation, dark" and as a colour-scheme variant; a third try succeeded, titled "Home - Play test invitation, dark (B)". Two were the two-link invitation with the final words, titled "Home - Play test invitation, two links" and "…, two links (B)". Copies with those titles may appear later and can be deleted; the ids in the table are the ones to use. None of the eleven USE-174 screens was in `list_screens` on 19 December 2026; each opens by its id.
+- USE-162, 22 December 2026:
+  - An edit makes a new screen, so fourteen earlier USE-162 screens can be deleted. Each has the same title as the one in the table, and older words:
+    - `bdcbd47baa184f71a8d7ea23a6705147` ("Home - Show more, Tuckaway is busy") draws two "Try again" buttons.
+    - `2dc606ac7c6e45ab910d9696291a9b7d` ("Home - Show more, Tuckaway is busy").
+    - `17717bd0bbe041599a57cc4b62f35c2f`, `6dbdcf8334454a9ca6b41972a09816c4` and `6eedccb51c03412dbb0d75d616872cc6` ("Share - Tuckaway is busy"). The last has no status line.
+    - `e348a1d6a6354543bc01b5b2448201cb` and `40cb9176b6074dfea4998af23e3f7dbb` ("Share - Saving, Tuckaway is busy").
+    - `b8fdc5353de44915b7b2e4259e23caa5` and `b1999c91746b4e9287abe214dd089c32` ("Tuckaway is busy"), and `6858ed0baea149d582fc84afc63bfbb7` and `5ecc12d907e0434a82886ff6d6acd2c1` ("Tuckaway is busy, dark"). None has "Sign out".
+    - `60e37f758d54430e83477c3309b1433c` and `d9c3a9829e0d4285ad711e2ab6d27529` ("Home - Add sheet, Tuckaway is busy").
+    - `ce13ca7b6d8342c6b816b40c610f2f80` ("Search - Tuckaway is busy").
+  - Two tries returned no id: a colour-scheme variant of "Tuckaway is busy", which failed with a dropped connection, and a first edit of "Share - Tuckaway is busy", which timed out. Copies of either may appear later and can be deleted; the ids in the table are the ones to use.
+  - The connector can't rename a screen, so these titles stay as Stitch made them.
 - USE-193, 22 December 2026:
   - `ecd7a6faf47643f79dcd5b816c0e77f7` ("Home - Made again, back at the place (USE-193)") can be deleted. It puts the thumbnails on the left, cuts titles off, tints the focused row and adds a bottom bar that Tuckaway doesn't have. The screen in the table is the one to use.
   - Eight tries returned no id. Five timed out: generations titled "Home - Made again, reading (USE-193)", "Home - Made again, couldn't read on (USE-193)" and "Home - Made again, back at the place (USE-193)" twice, and a variant titled "Home - Made again, back at the place (B) (USE-193)". Three more ended without an id: a generation and an edit of "Home - Loaded", both titled "Home - Made again, back at the place (USE-193)", and a variant of the screen above. Copies with those titles may appear later and can be deleted. "Home - Loaded" is unchanged.
@@ -191,7 +212,14 @@ The product owner split A into the build issues USE-309 to USE-324 (comment e824
 
 **How to read this section.**
 * It is the target for those build issues. Each part names the issue that builds it ([A9. Build issues](#a9-build-issues)).
-* Until a part is built, the rest of this file describes what is built, and stays true. Built so far: the add sheet's movement and the switch's (USE-311), and moments 2 and 3, a press that shows at once, and S5 (USE-309).
+* Until a part is built, the rest of this file describes what is built, and stays true. Built so far:
+  * moments 2 and 3, a press that shows at once, and S5 (USE-309);
+  * moment 1, S1 and S4: pages fade in, with no white flash in dark (USE-310);
+  * the add sheet's movement and the switch's (USE-311);
+  * moments 6, 8, 9 and 14, and S2: rows, pictures and notices fade in (USE-312);
+  * S3: a tapped item opens at once with its title (USE-313);
+  * moments 4 and 5 for every other sheet (USE-332);
+  * moment 15: a waiting row on home fills in by itself (USE-336).
 * When a part lands, its build issue moves the values from here into the sections they belong to, such as [Components](#components) or [Home (USE-18)](#home-use-18). It then marks the part here "Built in USE-nnn".
 * Where this section and another disagree about a part that isn't built yet, this section is the plan and the other is the app.
 
@@ -288,20 +316,21 @@ Rows and dividers stay square. A part that this file gives its own radius keeps 
 | Fields; primary and danger buttons | 3.25rem | 3.25rem, 10px corners |
 | Outlined and outlined danger buttons | 48px | **3.25rem** |
 | Outlined button inside a row | 44px | **3rem** |
-| Text buttons, including the top bar's actions | At least 44px | At least **3rem** tall and **48px** wide |
+| Text buttons, including the top bar's actions | At least 44px | At least **3rem** tall and **48px** wide. The pressed fill reaches **8px** past the label and icon on each side, without moving them |
 | Icon buttons: the sheet's and the full-size view's close, search's clear, the edit sheet's tag crosses | 44px square | **48px** square |
 | Item row (USE-323) | 14px top and bottom padding, 56px picture | **16px** padding, **64px** picture |
 | Switch row | At least 56px | Unchanged |
 
 **Nothing tappable is under 48px**, except a link inside a sentence, as today (WCAG 2.5.8 exempts inline links). Heights in rem grow with the text size, as today. Icons, pictures, tiles, the logo mark and the switch stay in px.
 
-**Motion.** The three tokens and two curves of USE-296's part 4, and the saved row's own length. Each build issue adds the ones it uses.
+**Motion.** The lengths and two curves of USE-296's part 4, with the sheet's length as two tokens, one for opening and one for closing, and the saved row's own length. Each build issue adds the ones it uses.
 
 | Token | Value | Use |
 |---|---|---|
 | `motion-fast` | 100ms | Presses, colour changes, messages fading in, rows replacing loading bars, and every reduced-motion fade |
 | `motion-base` | 180ms | A page arriving, pictures, the switch, a swiped row settling |
-| `motion-sheet` | 240ms in, 180ms out | Sheets and the desktop dialog |
+| `motion-sheet-in` | 240ms | A sheet or the desktop dialog opening |
+| `motion-sheet-out` | 180ms | A sheet or the desktop dialog closing |
 | `motion-saved` | 600ms | A row's tint when it has just arrived (moment 6). The one change longer than 240ms, and it moves nothing |
 | `ease-arrive` | `cubic-bezier(0.2, 0, 0, 1)` | Things arriving: fast start, gentle stop |
 | `ease-leave` | `cubic-bezier(0.3, 0, 1, 1)` | Things leaving: gentle start, fast exit. Leaving is always shorter than arriving |
@@ -463,7 +492,8 @@ Rows and dividers stay square. A part that this file gives its own radius keeps 
 **Buttons** (USE-320; presses built in USE-309).
 * Primary, outlined, danger and outlined danger buttons have 10px corners (was 6px).
 * Heights are as in A2: 3.25rem for each of these, 3rem for an outlined button inside a row, and at least 3rem for a text button.
-* The pressed state is moment 3 in A6. Hover, disabled and busy stay as they are. Built in USE-309: **Press** under [Components](#components).
+* A text button's pressed fill reaches 8px past its label and icon on each side, without moving them.
+* The pressed state is moment 3 in A6. Hover keeps its colours and fades in and out over 100ms, as a press does, except on "Continue with Google". Disabled and busy stay as they are. Built in USE-309: **Press** under [Components](#components).
 * "Continue with Google" grows with the outlined button to 3.25rem. It keeps its 4px corners, which are Google's rectangular shape ([Continue with Google (USE-119)](#continue-with-google-use-119)).
 * **Two buttons side by side stack when they don't fit.** The only pair A adds is on the item page (A5).
 
@@ -1059,8 +1089,9 @@ When the wordmark and the action do not fit on one line, as on a 320px screen at
 
 **Press** (look A, moments 2 and 3, built in USE-309). A tap shows at once, so even a quick one is seen. Nothing waits for it: the tap opens, saves or starts its action as it always has, and focus goes where it always went.
 * **A row that is a link,** an item row or home's import row, fills with `sunken` as soon as it is pressed. The fill fades out over 100ms `ease-leave` after release. Nothing on the row moves.
-* **Every button, and every link drawn as one,** takes its pressed fill and shrinks to 98% over 100ms `ease-arrive`, and comes back on release, except a row's Delete, which shows its press at once and doesn't shrink, as a row doesn't ([Delete from a row (USE-214)](#delete-from-a-row-use-214)). A primary button, the Save button among them, turns `accent-hover`. A danger button takes its hover colour. An outlined, outlined danger, text or icon button, such as a sheet's close button, gets the `sunken` fill. A text button's fill has the 6px radius and is the size of the button, so it sits close to its label and icon. USE-320 gives it 8px of room on each side, without moving the label.
+* **Every button, and every link drawn as one,** takes its pressed fill and shrinks to 98% over 100ms `ease-arrive`, and comes back on release, except a row's Delete, which shows its press at once and doesn't shrink, as a row doesn't ([Delete from a row (USE-214)](#delete-from-a-row-use-214)). A primary button, the Save button among them, turns `accent-hover`. A danger button takes its hover colour. An outlined, outlined danger, text or icon button, such as a sheet's close button, gets the `sunken` fill. A text button's fill has the 6px radius and is the size of the button, so it sits close to its label and icon. USE-320 makes it reach 8px past its label and icon on each side, without moving them.
 * **"Continue with Google"** keeps Google's own pressed overlay ([Continue with Google (USE-119)](#continue-with-google-use-119)) and only shrinks.
+* **Hover, with a mouse,** on a row or a button keeps the colours it had. Its fill fades in and out over the same 100ms and curve as the press: `ease-leave` on a row, `ease-arrive` on a button. As the pointer crosses a list, the fill passes from row to row without a jump. "Continue with Google" is the one exception: its overlay is Google's own and shows at once, as before. A press still shows as moments 2 and 3 say. A phone has no hover. (Designer's decision, after USE-309.)
 * **With reduced motion,** a press changes colour only. Nothing shrinks.
 * **A disabled or busy button** shows no press, as before.
 * **Contrast** on every pressed fill is in A2's table: `on-accent` on `accent-hover` is 9.45 to 1 light and 10.06 dark, and every text colour on `sunken` is at least 5.08.
@@ -1084,7 +1115,7 @@ When the wordmark and the action do not fit on one line, as on a 320px screen at
 
 **Item row.** Flat row, 16px side padding, 14px top and bottom padding, at least 64px tall, 1px `border` hairline between rows. Title on the first line in `title`, at most two lines, then an ellipsis. Metadata line below in `meta`: kind icon, then text parts separated by " · ". When the metadata line wraps, no line starts or ends with the " · " separator. A 56px thumbnail with 6px radius sits on the right, 12px from the text, when the item has one or is waiting for one. In search results a row can carry one more line under the metadata, the reason it matched, in `meta` and `muted`. See [Search](#search-use-20).
 
-Every row is a link to its item. The link is the title, and its hit area is stretched over the whole row, so the row itself is the target. The title is not underlined. Hover with a mouse and pressed: the row fills with `sunken`. Pressed, the fill shows at once and fades out over 100ms after release (**Press**, above). Keyboard focus: the 2px `accent` outline drawn just inside the row's edges. There is no chevron. A screen reader hears the kind and the title as the link's name, then the metadata and the status. The row of an image that is still uploading is not a link. Every row that is a link also has its Delete, right after the link and hidden until it is revealed: by a swipe toward the row's start or by keyboard focus on a touch screen, and by the pointer over the row or by keyboard focus with a mouse. See [Delete from a row (USE-214)](#delete-from-a-row-use-214). Text in a row cannot be selected by dragging: the row is one link, so a drag on it drags the link, and on a phone it scrolls, or reveals the row's Delete when it goes sideways toward the row's start. Nothing is added to change that either way. To copy a title, a note or an address, open the item: everything there can be selected, and "Copy link" copies the address. Search result rows behave the same. (Designer's decision, USE-32.)
+Every row is a link to its item. The link is the title, and its hit area is stretched over the whole row, so the row itself is the target. The title is not underlined. Hover with a mouse and pressed: the row fills with `sunken`. With a mouse, the fill fades in and out over 100ms. Pressed, the fill shows at once and fades out over 100ms after release (**Press**, above). Keyboard focus: the 2px `accent` outline drawn just inside the row's edges. There is no chevron. A screen reader hears the kind and the title as the link's name, then the metadata and the status. The row of an image that is still uploading is not a link. Every row that is a link also has its Delete, right after the link and hidden until it is revealed: by a swipe toward the row's start or by keyboard focus on a touch screen, and by the pointer over the row or by keyboard focus with a mouse. See [Delete from a row (USE-214)](#delete-from-a-row-use-214). Text in a row cannot be selected by dragging: the row is one link, so a drag on it drags the link, and on a phone it scrolls, or reveals the row's Delete when it goes sideways toward the row's start. Nothing is added to change that either way. To copy a title, a note or an address, open the item: everything there can be selected, and "Copy link" copies the address. Search result rows behave the same. (Designer's decision, USE-32.)
 
 | Kind | Title | Metadata when ready | Right side |
 |---|---|---|---|
@@ -1864,7 +1895,7 @@ The Save button opens a sheet. Focus goes to the text field.
 - From 768px wide, the list is a single column 640px wide, centred, with 24px side margins.
 - The Save button moves into the top bar, to the left of "Settings" with an 8px gap, 44px tall. The top bar's content lines up with the column.
 - The add control is a dialog, 480px wide, centred, 12px radius on all corners, 24px padding, over the same scrim. Same contents and order.
-- Rows are links and gain a `sunken` background on hover. From 768px a row has 12px side padding inside the column, so the fill and the focus outline never touch the text. The section label has the same 12px padding so it lines up with the titles.
+- Rows are links and gain a `sunken` background on hover, which fades in and out over 100ms (**Press** under [Components](#components)). From 768px a row has 12px side padding inside the column, so the fill and the focus outline never touch the text. The section label has the same 12px padding so it lines up with the titles.
 
 ### Do not approximate
 
@@ -8130,6 +8161,364 @@ Built to the sections above, with the words word for word. Where the build settl
 * **For USE-209** (the title a sharing app sends): no word here changes with a title, and none refers to one, so every state reads right with the shared title and without it. With one, the row's title and the page's heading are that title, shown as plain text like every title; it never goes into the status words, the paragraph or an announcement, and the link block still shows the address. Recommended to that issue: the shared title brings no "You edited the title." line (USE-50); a line saying where the title came from belongs in the header with the other quiet lines, not in the status block; while an item is read, its shared title is muted like any title of an item being read.
 * **For USE-172:** the reading times and the suggested sentence in section 4.
 
+## Tuckaway is busy (USE-162)
+
+*Designer, 22 December 2026* (the comment "Design: busy (USE-162)" on USE-162), against main at `4f4371c`, fitted to the architect's plan (comment 04b915ca on USE-162, "Pull request 1: busy", as edited later on 22 December) and to the issue as the product owner split and edited it the same day. Built in pull request 1, with W1 and the words B1 to B14 word for word. The designer checked wrapping at 320px with 200% text, in light and dark, in a throwaway mock built from this file's tokens. The mock is not in the repository. On 26 December 2026 the designer checked the built busy page the same way, against pull request 1 at `119db1f5`, and it matches section 1.
+
+Sometimes a session can't be refreshed. Either the sign-in service turns the refresh away because the project's refresh allowance is used up (threat 253), or the service is down or can't be reached (threat 124). When that happens, Tuckaway keeps the session and says it is busy, in the place where something didn't happen. It carries on once the service answers again. After a used-up allowance, that is usually within a minute. A save made meanwhile waits, or stays on screen. It is never lost to a sign-out.
+
+USE-162 covers the busy page, search, "Show more", the add sheet, the share page, the import, the export while it builds, and "Sign out". Settings, the item page's actions, the Play test invitation, account deletion, the export's count before it starts, starting an import, the import's setting for new items, and pictures keep their own words for now. Their busy words are proposed in [Later (USE-226)](#later-use-226).
+
+### Decisions (USE-162)
+
+* **It never looks like being signed out.** None of these appears:
+  * the sign-in page or its email field;
+  * "Sign in again" or "You've been signed out";
+  * the padlock or the session-ended line;
+  * `danger` or the error icon.
+
+  Busy never sends a sign-in code or asks for one.
+* **One phrase everywhere: "Tuckaway is busy".** Headings say "Tuckaway is busy". Sentences say "Tuckaway is busy right now.", after the place's own lead where there is one, then what is kept and what to do. Nothing starts with "Sign-in", so nobody reads it as being signed out. It names no cause, so the same words fit a used-up allowance and an outage. This is the same voice as the code steps' busy notices (USE-122, agreed with its designer).
+* **The words make no promise about the session** (the plan, 1g). They never say "You're still signed in". The same page shows when the service gave no answer about the session, so that can't be promised. The page shows it instead: there is no sign-in form, and there is a "Sign out" button. The owner chose W1 on 22 December 2026, so the issue's first wording, choice W2 in [the words](#words-for-the-owners-approval-use-162), is not used.
+* **A page opened while busy shows the busy page at its own address,** not the sign-in page. The proxy draws it, and its "Try again" loads the same address. This is variant A below.
+* **The busy page never checks by itself.** Each check would be one more refresh request, using up the allowance it waits for (the plan, 1e).
+* **A press on a page that is already open** leaves the page as it is. One busy line goes in that place's own error slot, in the Notice style (the clock and `pending`, never `danger`). The control stays usable.
+* **A save is never lost to busy.**
+  * The add sheet keeps everything while the screen is open, and "Save" sends the same item again.
+  * The share page, once it has loaded, waits and saves by itself.
+  * If the share page can't load, the busy page says that what was shared is kept on the device. Its "Try again" loads the share page, which asks before saving.
+* **Only these try again by themselves:** the share page once it has loaded, the import and the export. Everywhere else the person presses again.
+* **"Sign out" works while busy,** from Settings and from the busy page (the plan, 1h).
+* **The end is quiet.** The next try that works carries on as normal, with no "welcome back", banner or announcement.
+
+| Variant | The busy page | Verdict |
+|---|---|---|
+| A | Heading "Tuckaway is busy", then "Wait a minute, then try again.", "Try again" and a quiet "Sign out". Stitch: Tuckaway is busy; Tuckaway is busy, dark | **Taken.** The heading says what happened, as the app's other headings do. The same phrase is in every busy line, so it is learned once |
+| B | Heading "You're still signed in", then "Tuckaway is busy right now. Wait a minute, then try again." Stitch: You're still signed in | Not taken. It reassures before it gives the cause, which raises a worry the person didn't have yet. It also makes the promise the plan rules out |
+| C | The sign-in page, with a notice above the email field (USE-123's plan of 16 December 2026). Not rendered | Not taken. It looks exactly like being signed out, and it offers to send a code. Each code sent uses one of the emails that everyone shares each hour |
+
+### 1. The busy page
+
+It shows whenever a page is loaded while busy (the plan, 1d), and the browser keeps the address:
+* a new visit, a reload, or a link from another app;
+* a link pressed inside the app: the app's router doesn't keep a busy answer, so it loads the address as a new page;
+* the share page's first load;
+* every sign-in page and both Google steps. A press on the sign-in app-code step that meets busy reloads the page, so it shows the busy page too;
+* a form posted before the page's scripts have run.
+
+Stitch: Tuckaway is busy; Tuckaway is busy, dark.
+
+The proxy draws the page, as the service worker draws its offline page (`public/sw.js`; see [Android share and install (USE-22)](#android-share-and-install-use-22)). It uses the offline page's layout and style block, with other words and one more button:
+
+| Part | Spec |
+|---|---|
+| Tab title | Busy · Tuckaway |
+| Top bar | The wordmark as plain text, not a link, with nothing on the right. At least 3.5rem tall, 16px side padding, Georgia at 1.125rem, weight 500. A 1px `border` hairline below |
+| Heading | 48px below the top bar. Georgia at 1.375rem, weight 500, line height 1.3, `foreground`. The page's `h1`: Tuckaway is busy |
+| Paragraph | 12px below. The system sans at 0.9375rem, line height 1.5, `muted`: Wait a minute, then try again. |
+| "Try again" | 24px below. A link with `href=""`, so it loads the same address again, with its query. The offline page's button: full width, at least 3.25rem tall, `accent` fill, `on-accent` label at 1rem weight 500, a 6px radius |
+| "Sign out" | 24px below "Try again". A text button in a form that posts to `/api/sign-out` (the plan, 1h). Full width and at least 2.75rem (44px) tall, with no fill and no border. Its label is centred, `accent`, at 1rem weight 500. It sets `font: inherit`, because a button doesn't take the page's font by itself |
+| Focus | Both controls show the 2px `accent` outline, 2px outside |
+| Side margins | 24px on a phone. From 768px, the 640px column with no side padding |
+| Fonts | System fonts only, as on the offline page: Georgia for the wordmark and the heading, `system-ui` for the rest. The page loads no font file, so it doesn't match the app's fonts |
+| Colours | The tokens, light and dark. One `prefers-color-scheme` rule follows the system setting, as the offline page and the app do |
+
+* **"Sign out" is quiet on purpose.** It sits below "Try again" and apart from it, as a text button, so "Try again" reads as the way forward. Signing out while busy works. But signing back in needs a code, and every code uses one of the emails that everyone shares each hour.
+* **Nothing else is on the page:**
+  * no icon, except at a share address (below);
+  * no Settings;
+  * no "Go to your items", because home would be busy too;
+  * nothing of the account: no items, no address, no setting. Nothing from the request goes into the page (the plan, 1e).
+* **It never checks by itself.** There is no countdown, no "Checking…" and nothing announced. "Try again" pressed too early shows the same page again. That is the only sign, as on the offline page.
+* **It clears nothing:** not the session's cookies, not the share inbox, not an import's record. The answer is `503`, with `Retry-After: 60`, `Cache-Control: private, no-store` and `X-Tuckaway-Busy: 1` (the plan, 1d).
+
+**At a share address** (`/share` with exactly one `id` of the share inbox's shape and no `missed`: the plan's addendum, 2). That is the address the service worker opens for each share it receives. Any other address gets the plain page above, a bare `/share` and the share target's `/share?missed=1` included. Stitch: Share - Tuckaway is busy.
+
+| Part | Spec |
+|---|---|
+| Status | 48px below the top bar, above the heading: a 20px clock icon, an 8px gap, then "Not saved yet" at 0.875rem, weight 500, line height 1.4. Icon and words are both `pending`. The icon is hidden from screen readers. The heading then sits 8px below the status, as on the offline page |
+| Paragraph | In place of the plain one: What was shared is kept on this device for up to 10 minutes. Wait a minute, then try again. |
+| "Try again" and "Sign out" | As above |
+
+* **The address alone decides** (the plan, 1e, and its addendum, 2). The page never reads, prunes or deletes the share, so it doesn't know whether one is held. "Up to" keeps the line true when there is none.
+* **There is no "What was shared" block.**
+* **"Try again" loads the share page, which asks before saving** ("Save this to Tuckaway?"), as it does after any reload (decision 187). So a share that arrives while Tuckaway is busy is saved with one more press, "Save". Nobody has to share or type it again.
+* **"Up to 10 minutes" is the share inbox's limit** (`MAX_AGE_MS` in `src/lib/share/inbox.ts`). If that changes, this sentence changes with it.
+  * Once it has passed, the share page shows its existing state "The share has expired or was handled already".
+  * Keeping a share longer while busy is out of scope (threats 98 to 100).
+* **USE-208 doesn't change this line** (the plan, 1e). With USE-208, when the server answers busy, a share the service worker keeps, or hasn't yet decided on, shows the worker's own page instead, in USE-208's words. A share the worker doesn't keep is held on this device and gets this page, with "Not saved yet" and this line unchanged. So at a share address only a share held on this device sees the busy page, and the line stays true as written. The busy page never carries a script, at any address.
+* **The page never says the person shared anything** (threat 271). "What was shared" is the share page's own phrase. Nothing shared is in the page or its title.
+
+### 2. A press on a page that is already open
+
+When a press gets a busy answer, the page stays as it is. One line shows in the place that answered, in the slot where that place's errors go:
+
+| Part | Spec |
+|---|---|
+| Look | The Notice style (Text field, under [Components](#components); USE-31): a 16px clock icon, top-aligned with the first line, an 8px gap, then the words in `label` size, weight 400. Icon and words are both `pending`. Never `danger` or the error icon, even in slots whose errors are red, and even where a one-minute `slow_down` keeps the red ([Limits](#limits-use-100-use-101-use-102-use-116-use-189), section 0) |
+| Words | The place's own lead, then its busy sentences (below) |
+| The control | Stays where it is, enabled, with the label it has after any failure ("Show more" reads "Try again"). A press sends the same request again |
+| What stays | Everything on screen: rows, results, what was typed, the switch and a chosen image |
+| Announced | Once, from that place's alert region, as its errors are |
+| Focus | Stays on the control that was pressed |
+| Cleared | By that place's next answer, as errors are |
+
+| Place | Line |
+|---|---|
+| Home, "Show more" | Couldn't load more. Tuckaway is busy right now. Wait a minute, then try again. Stitch: Home - Show more, Tuckaway is busy |
+| Add sheet, "Save" | Section 3 |
+
+* **The leads are the built ones,** word for word: "Couldn't load more." (`src/app/(app)/item-list.tsx`) and "Couldn't save." (the add sheet's errors, [Built in USE-18](#built-in-use-18)).
+* **Home's "Couldn't load your items" block** gets no busy version. Its "Try again" refreshes the page, and while busy that loads the busy page (the plan, 1e).
+* **Checks that nobody pressed show nothing new while busy.** These are the tab's session check, thumbnails, home shown again (USE-154) and the import page's 30-second reading check. They keep what is on screen and try again on their own schedule. A thumbnail shows its placeholder.
+* **Until USE-226,** Settings, the item page's actions, account deletion, the tokens, the Play test invitation, starting an import, reading the import's setting for new items, and the export's count before it starts keep the screen and the control, and show their existing try-again line (the plan, 1f).
+
+### 3. The add sheet
+
+Stitch: Home - Add sheet, Tuckaway is busy.
+
+The line, after the lead "Couldn't save.":
+
+> Tuckaway is busy right now. What you added stays here while this screen is open. Wait a minute, then choose “Save” again.
+
+From 768px it says "while this tab is open".
+
+* **The line goes where the sheet's errors go,** above "Save", in the Notice style. The sheet stays open with the field, the image, the switch and the helper as they were. The field is not marked wrong.
+* **"Save" stays enabled.** A press sends the same item, with the same id, so it can never make two items. While the request is in flight, the button reads "Saving…", as always. It never sends by itself (the plan, 1f).
+* **"While this screen is open" is there because the draft lives only in this page's memory.** The plan says the words must say so.
+  * Closing the sheet keeps it, as always ("Closing does not discard").
+  * A reload, or a link pressed while busy, loads a new page and loses it.
+  * "Screen" shows below 768px and "tab" from 768px, the rule the export's notes use ([Export (USE-46)](#export-use-46)).
+* **"Which error shows"** ([Built in USE-18](#built-in-use-18)) gains one rule, checked first: a reply that says busy shows the busy line. That comes before the rule for a 5xx answer ("Something went wrong on our side") and before the signed-out reply.
+* **"Saved." is announced only after the server confirms,** as always.
+
+### 4. Search
+
+Stitch: Search - Tuckaway is busy.
+
+* **The layout is the error block's**, with other words:
+  * the heading "Tuckaway is busy", in `foreground`;
+  * 12px below, "Wait a minute, then try again." in `body-sm`, `muted`;
+  * 20px below, the outlined "Try again";
+  * 4px below that, "Clear search".
+* **The query stays in the box.** Previous results are removed, as for the error block.
+* **Announced** through the status region: "Tuckaway is busy".
+* **"Try again" sends the same query** and puts focus in the box, as for the error block. Typing a different query also searches again. Unlike `slow_down`, nothing is held back for a minute.
+
+### 5. Saves that wait by themselves
+
+**The share page, once it has loaded.** This covers "Save" in "Check before saving", and a share it saves at once. Stitch: Share - Saving, Tuckaway is busy.
+
+* **It stays in "Saving".** The status line keeps the spinner and "Saving…", and the heading stays "Saving to Tuckaway". "What was shared" stays below, with no buttons, as in Saving.
+* **The paragraph becomes:** Tuckaway is busy right now. Keep this screen open: it tries again by itself every minute.
+  * For an image, this replaces "Made smaller and location removed before upload."
+  * It says "screen" at every width: the share page opens from a phone's share sheet, or in the installed app's own window.
+* **It waits `Retry-After`,** then sends the same save again with the same id, for as long as the screen is open. It never deletes the share for busy.
+* **Announced once,** when the first wait starts, through the status region: "Tuckaway is busy. Waiting a minute, then saving." Later waits announce nothing.
+* **When a try works,** the page shows Saved and announces "Saved.", as always. Any other answer shows its own state, as today.
+* **With USE-208,** a share that was saved at once and meets busy goes to the service worker's waiting state instead, with USE-208's words. A share the person pressed "Save" on keeps this wait (the plan, 1f).
+
+**The import** behaves as for a one-minute `slow_down` ([Limits](#limits-use-100-use-101-use-102-use-116-use-189), section 7), with other words in the note under the counts (clock icon, `muted`):
+
+| Note | Status, announced once |
+|---|---|
+| Tuckaway is busy right now. The import tries again by itself every minute. | Import waiting: Tuckaway is busy. |
+
+It waits `Retry-After`, sends the same file again and spends none of its tries. The note goes when the import moves again.
+
+**The export, while it builds,** also behaves as for a one-minute `slow_down` ([Limits](#limits-use-100-use-101-use-102-use-116-use-189), section 7), with other words in the same note under the counts (clock icon, `muted`):
+
+| Note | Status, announced once |
+|---|---|
+| Tuckaway is busy right now. The export tries again by itself every minute. | Export waiting: Tuckaway is busy. |
+
+It waits `Retry-After` and sends the same request again (the plan, 1f). The note goes when the export moves again.
+
+* **Neither the import nor the export shows its minute's note for busy,** such as "Too many requests at once. The export carries on by itself in a minute." It would give the wrong cause, and an outage can last longer than a minute. A real `slow_down` keeps those words.
+* **Counting, before the export starts,** keeps its own words until USE-226 ([Later](#later-use-226)).
+
+### 6. Sign out while busy
+
+The plan makes "Sign out" a plain form post to a new route, `/api/sign-out` (1h), used by Settings and by the busy page. It never asks for a refresh, so it works while busy.
+
+* **Settings' "Sign out" looks and reads as today,** in the account row. Nothing changes on screen.
+* **Both land on the sign-in page,** as today. That page shows no new line: no "session ended", and nothing about being busy. Its email field is the next step, as after any sign-out. No new words are needed.
+* **While busy, it signs out this browser only** (the plan, 1h). The person can't see the difference, so nothing says it.
+* **It never falls through to the error page "Couldn't load this page".** Someone leaving a shared device has to know that they signed out, and landing on sign-in tells them.
+
+### 7. How it ends
+
+* **The allowance refills** at 30 a minute (threat 253), so a busy spell from a used-up allowance usually ends within a minute. An outage lasts as long as the outage. The next request that works carries on as if nothing had happened.
+* **Nothing marks the end:** no message, banner, toast or announcement.
+  * The busy page shows the page asked for when "Try again" is pressed after the spell.
+  * A busy line goes with that place's next answer.
+* **Saves go through:**
+  * The add sheet saves on the next press.
+  * The share page saves by itself and shows Saved. After the busy page, the share page asks, and one press saves.
+  * The import moves on, and its note goes. So does the export.
+* **If the session really ended meanwhile,** for example through "Sign out everywhere" on another device, the first answer after the spell is the usual signed-out one, as today. That is why the words promise nothing about the session.
+* **The tab's session check reads busy as "unknown" and does nothing,** as it does today with a 503 (`src/lib/auth/session-watch.ts`). It never sends anyone to sign-in because of busy.
+
+### 8. Phone, 320px, 200% text, desktop and dark
+
+* **Phone.** As above. Buttons sit in the page flow.
+* **320px, 200% text,** checked in the mock. Nothing scrolls sideways.
+  * The busy page's heading takes two lines and its paragraph two. "Try again" is 104px tall and "Sign out" 88px.
+  * At a share address, the status takes one line and the paragraph five.
+  * "Show more"'s busy line takes five lines and the add sheet's eight, beside a 16px clock that stays top-aligned with the first line. The control below grows with its label.
+  * The search block's heading takes two lines and its paragraph two.
+  * The share page's waiting paragraph takes five lines, and "What was shared" wraps anywhere.
+  * The import's note and the export's note take five lines each.
+  * With choice W2, the busy page's paragraph takes three lines.
+* **Desktop.** From 768px, the busy page sits in the 640px column, as the offline page does, and both its buttons are the column's full width. Busy lines sit where their places' errors sit on desktop. The add sheet says "tab".
+* **Dark.** Tokens only. Stitch: Tuckaway is busy, dark. The busy line is `pending` `#E0B565` on `#1A1714`, 9.3 to 1.
+
+### 9. Accessibility
+
+* **Contrast,** light then dark:
+
+  | Text | Token | Light | Dark |
+  |---|---|---|---|
+  | Busy lines and the status "Not saved yet" | `pending` | 6.7 | 9.3 |
+  | Paragraphs, and the import's and the export's notes | `muted` | 5.6 | 6.9 |
+  | Headings | `foreground` | 16.0 | 14.8 |
+  | The busy page's "Try again" | `on-accent` on `accent` | 7.5 | 8.5 |
+  | "Sign out", outlined and text buttons | `accent` | 7.0 | 9.4 |
+* **Targets.** The busy page's "Try again" is at least 3.25rem (52px) tall and "Sign out" at least 2.75rem (44px), both full width, with 24px between them. Everything else keeps its size.
+* **Not by colour alone.** Busy is shown by the clock icon and the words "Tuckaway is busy". On the busy page, the heading says it. At a share address, "Not saved yet" says it in words.
+* **Focus.** Every control keeps the visible 2px `accent` ring.
+  * After a busy answer, focus stays on the control that was pressed.
+  * Search keeps focus in the box.
+  * The share page keeps it on the `h1`.
+  * The busy page is a new page, so a screen reader starts at the top: the tab title, the wordmark, then the `h1`. Tab order is "Try again", then "Sign out".
+* **Nothing changes by itself** on the busy page. Nothing is typed on it, so nothing is lost when it reloads.
+* **Announced once.** Busy lines are announced from their alert regions. Search, the share page's wait, the import's wait and the export's wait are announced through their status regions. Nothing is announced again on each retry.
+
+### 10. Do not approximate
+
+* **The busy page is not the sign-in page.** It has no field, and its address is the one that was asked for.
+* **"Sign out" is the quiet text button below "Try again".** Never filled or outlined, and never above "Try again".
+* **No sign-out look anywhere while busy:**
+  * no "Sign in again" and no "You've been signed out";
+  * no padlock and no session-ended line;
+  * no request for a code, and no code sent.
+* **"Tuckaway is busy" is in every busy state,** and the words are exactly the table's. There is no "You're still signed in" unless the owner chooses W2.
+* **The busy line is `pending` with the clock, never `danger`,** even in slots whose errors are red.
+* **Busy never borrows the minute's words.** The import and the export show B11 to B14, never "Too many requests at once…".
+* **The control stays enabled and keeps its label.** Nothing on screen is cleared.
+* **At a share address, the status and its paragraph always show.** The address decides, not the inbox.
+* **When "Try again" loads the share page, the share page asks before saving.** Busy never weakens decision 187.
+* **"Saved" only after the server confirms.**
+* **The busy page never checks by itself.** No countdown, no "Checking…", and no message when the spell ends.
+* **No font file and no image file on the busy page.** System fonts, and the clock as inline SVG.
+
+### Later (USE-226)
+
+Proposed for the places USE-226 covers, which keep their own words in USE-162. These are not built now. They come back for the owner's approval with USE-226. They follow section 2: the place's own lead, then "Tuckaway is busy right now. Wait a minute, then try again." ("…" below).
+
+| Place | Line |
+|---|---|
+| Item page, "Check now" | Couldn't check. … |
+| Item page, "Show all" | Couldn't load the rest. … |
+| Item page, the picture's "Try again" | Couldn't show this image. … |
+| Item page, "Try again" to read it again, and "Analyze this" | Not started. … Both send to an AI provider, where every refusal starts "Not started." ([Analyze this (USE-61)](#analyze-this-use-61)) |
+| Item page, the edit sheet's "Save" | Couldn't save your changes. … |
+| Item page, deleting it (the confirmation's error area) | Couldn't delete this item. It is still saved. … |
+| Settings, capture tokens: loading the list, creating one, revoking one | Couldn't load your tokens. … / Couldn't create the token. … / Couldn't revoke the token. It is still active. … |
+| Settings, limits | Couldn't load your limits. … |
+| Settings, "Don't analyze new items" | Couldn't load this setting. … / Couldn't change this setting. It is still off. … (or "It is still on.") |
+| Settings, authenticator app: reading whether it is on, and getting a setup key | Couldn't check whether the authenticator app is on. … / Couldn't get a setup key. Nothing changed. … |
+| Settings, "Sign out everywhere" | Couldn't sign out everywhere. Nothing changed. … Its other failures go on "you're still signed in on every device". The busy one stops at "Nothing changed.", because busy can't promise the session (the plan, 1g) |
+| Delete account, sending the code | Couldn't send a code. Nothing was deleted. … |
+| Import, starting it, and reading the setting for new items | Couldn't start the import. … / Couldn't load your setting for new items. … |
+| Export, counting | Couldn't count what you've saved. … |
+
+* **A lead that says what is still true must stay true,** such as "It is still saved." or "Nothing changed." The plan answers busy before anything runs, which keeps them true.
+* **Steps where the person is already entering a code** keep their existing busy notices word for word. These are the authenticator app's "Turn on" and "Turn off" ([USE-49](#authenticator-app-second-step-use-49)), and deleting the account with the email code ([USE-105](#delete-your-account-use-105)). The codes stay in their fields.
+  * One new notice is needed for deleting an account that has the authenticator app on. The existing two-code notice says the email code has been used, which is not true when busy comes before either code is checked: "Sign-in is busy right now, so your codes weren't checked. Your account wasn't deleted. Wait a few minutes, then enter the same email code and the code your app shows now."
+  * Focus then goes to the app code field with its text selected.
+
+### Words for the owner's approval (USE-162)
+
+Every new word in USE-162. The leads "Couldn't load more." and "Couldn't save.", and the buttons "Try again" and "Sign out", are existing words. The owner approved every word in the table, word for word, on 26 December 2026 (comment 54ed6d35 on USE-162). They are built in `src/lib/auth/busy-words.ts`.
+
+| # | Where | Words |
+|---|---|---|
+| B1 | Busy page, tab title | Busy · Tuckaway |
+| B2 | Busy page and search, heading. Search also announces it | Tuckaway is busy |
+| B3 | Busy page and search, paragraph | Wait a minute, then try again. |
+| B4 | Busy page at a share address, status | Not saved yet |
+| B5 | Busy page at a share address, paragraph, in place of B3 | What was shared is kept on this device for up to 10 minutes. Wait a minute, then try again. |
+| B6 | Home, after "Couldn't load more." | Tuckaway is busy right now. Wait a minute, then try again. |
+| B7 | Add sheet, after "Couldn't save.", below 768px | Tuckaway is busy right now. What you added stays here while this screen is open. Wait a minute, then choose “Save” again. |
+| B8 | Add sheet, after "Couldn't save.", from 768px | Tuckaway is busy right now. What you added stays here while this tab is open. Wait a minute, then choose “Save” again. |
+| B9 | Share page, waiting, paragraph | Tuckaway is busy right now. Keep this screen open: it tries again by itself every minute. |
+| B10 | Share page, waiting, announced once | Tuckaway is busy. Waiting a minute, then saving. |
+| B11 | Import, note | Tuckaway is busy right now. The import tries again by itself every minute. |
+| B12 | Import, announced once | Import waiting: Tuckaway is busy. |
+| B13 | Export, while it builds, note | Tuckaway is busy right now. The export tries again by itself every minute. |
+| B14 | Export, announced once | Export waiting: Tuckaway is busy. |
+
+**One choice for the owner: whether the busy page says "You're still signed in".**
+
+| Choice | Words | Verdict |
+|---|---|---|
+| W1 | B1 to B14 as above. Nothing says whether the person is signed in. The busy page shows it instead: no sign-in form, and a "Sign out" button | **Recommended,** with the architect |
+| W2 | As W1, except on the busy page. B3 there becomes "You're still signed in. Wait a minute, then try again." B5 becomes "You're still signed in. What was shared is kept on this device for up to 10 minutes. Wait a minute, then try again." Search and the lines on open pages stay as in W1: the page around them shows the person is signed in | The issue's first wording. The architect advises against it. The same page shows when the service gave no answer about the session, or when it already ended on another device, so it can't always be promised |
+
+The owner took W1 on 22 December 2026 (comment 898fbca7 on USE-162). The issue's Done when 2 fits either choice, and USE-226 follows W1.
+
+### For the architect and the developer (USE-162)
+
+1. **Build to the plan** (04b915ca, 1d to 1h). This section adds the words and the looks.
+2. **The busy page's style block** is the offline page's, plus three rules: the status in `pending` with its clock, the "Sign out" text button, and its focus ring. One `prefers-color-scheme` rule gives dark.
+3. **Draw the clock as inline SVG** with presentation attributes only (`stroke="currentColor"` and the like) and no `style` attribute, so the page's policy allows it. Hide it from screen readers.
+4. **The add sheet's words** follow the export notes' width rule: "screen" below 768px, "tab" from 768px.
+5. **The busy reply's `message`** is for developers, in the style of `slow_down`'s. The app never shows it.
+6. **The words live in one module,** word for word from the table (the plan's file list). The busy page reads the same module.
+7. **The busy page has no script at any address,** the share address included (1e). With USE-208, its service worker shows its own page for a share it keeps, and tells busy from any other server error by `X-Tuckaway-Busy: 1`. The share line stays as written (section 1).
+8. **A real `slow_down` keeps its own words** in the import and the export. Only a `session_busy` answer shows B11 to B14 (1f).
+
+### Agreed with the architect (USE-162)
+
+The architect's plan (04b915ca) took the states the designer sent on 21 and 22 December (its 1g), and its later edits took the designer's answers. The designer confirmed the edited plan to the architect on 22 December, and the architect checked this design against the plan's last edit the same day. Checked against it:
+
+* **Agreed:**
+  * The busy page is the proxy's own page, at the same address, with status `503`, for every page load. That covers the sign-in pages, both Google steps, and links pressed inside the app (1d, 1e).
+  * It never checks by itself. "Try again" is a plain reload of the same address (1e).
+  * At a share address it always shows "Not saved yet" and the share line (1e). USE-208 doesn't change the line: its service worker shows its own page for a share it keeps, so only a share held on this device sees the busy page.
+  * "Sign out" is on the busy page and works while busy (1h). The sign-in page shows no line after it, so no new words are needed.
+  * Endpoints answer `session_busy`, and the add sheet, the share page, the import and the export tell it apart from signed out and from a plain 503 (1d, 1f).
+  * Busy is answered in the proxy before anything runs, so no code is checked or used, nothing is written, and nothing is cleared (1c, 1d).
+  * The behaviour of each place (1f, 1g):
+    * the add sheet keeps the draft and retries with the same id when pressed;
+    * the share page stays Saving and retries every minute, and never deletes the share;
+    * the import and the export wait, and the import spends no tries;
+    * search shows a block, and "Show more" a line.
+  * The rules for the words (1g): no "signed out", no request to sign in, not `danger`, no promise that the session is fine, no cause named and no account shown.
+  * The session checks and the real signed-out and session-ended states are unchanged.
+* **Changed here to follow the plan since the first design:**
+  * "You're still signed in" is gone from every line. It is offered to the owner as W2.
+  * The busy page uses system fonts, because the proxy draws it with no font file.
+  * The "Sign out" failure line is gone, because "Sign out" works while busy.
+  * Settings, the item page, account deletion, starting an import, the export's count before it starts, and pictures moved to [Later (USE-226)](#later-use-226), as the issue was split.
+  * The export's busy words while it builds are back in this issue (B13 and B14), as the plan's 1g.6 and the issue's Done when 3 say.
+  * The busy page carries no script at any address, and the share line no longer has to change with USE-208. The plan's later edit on 22 December replaced the script first agreed with the service worker's own page (des110's option A).
+* **Decided since:** the owner took W1 on 22 December 2026 and approved the words word for word on 26 December 2026. Nothing is still open.
+
+### Decisions to confirm (USE-162)
+
+* **The designer's, which the owner may change:**
+  * variant A;
+  * one phrase, "Tuckaway is busy", with "right now" in sentences;
+  * the Notice style for busy lines;
+  * "Sign out" as a quiet text button under "Try again";
+  * the status "Not saved yet" at a share address;
+  * "while this screen is open" in the add sheet.
+* **The architect's, which the design follows:** the proxy draws the busy page in system fonts, it never checks by itself, and "Sign out" works while busy.
+* **The product owner's, which the design follows:** the export's busy wait and its words are in this issue (Done when 3, edited on 22 December). Its count before it starts waits for USE-226.
+* **The owner's:** the words in the table, word for word, and W1 or W2. Both are decided: W1 on 22 December 2026 (898fbca7), and the words on 26 December 2026 (54ed6d35).
+
 ## Home fills in a waiting row by itself (USE-336)
 
 **Nothing new to draw.** The row turns into states home already draws: Ready, Ready not analyzed, Failed (USE-207) and "can't be shown" (USE-136), from Item status under Components. The Stitch screens that show them are Home - Saving and being read, R1 (USE-172) and USE-207's. This spec covers lines 2 and 3: what the row does as it changes, what stays still, and what a screen reader hears. How home learns of the change, and how often it asks, is the architect's plan (lines 4 to 6).
@@ -8287,6 +8676,7 @@ On screen, through all of these:
   - The logo mark and the gear are decoration: TalkBack skips them, the home link is read as "Tuckaway, home", and the button as "Settings" (USE-315). The share page's circle and check are decoration too, and "Saved." is announced as today (USE-325). A site tile is decoration too, and its letter is at least 4.5 to 1 (USE-323).
   - The item page's first frame (USE-313) is announced once, by its heading or by the tab's title (A5's "TalkBack and focus"); the title is outside the busy part, the title takes no focus, and when the server's answer changes the title's words, nothing is announced. TalkBack's cursor on that title is treated as on today's loading state.
 - An invitation to do something outside the app says, before each of its links, what that step takes and who will see what (USE-174). Its steps come in order, each with its own link. Only the last step's link and "No thanks" end it, for good on every device, and after the last link every step stays on screen until home is next loaded.
+- A busy sign-in service never looks like being signed out: no sign-in page, no "Sign in again", no padlock, no `danger`, and no request for a new code. Busy is said in words: by the busy page's heading, or by a line with the clock icon in the place where something didn't happen. What was on screen or typed stays, and "Sign out" still works (USE-162).
 
 ## Stitch drift
 
@@ -8364,6 +8754,11 @@ Differences between the renders and this specification. Build to the specificati
   - "…, two links, after Become a tester" draws curly quotes around "Become a tester" in the hint. The table's straight ones are the text, as in the app's other copy.
   - The background renders `#FCF9F4`, and "Reading this page…" renders red-brown, as on every home render.
   - "Home - Play test invitation at the end of the list (variant, not taken)" shows the floating Save button over the invitation's words. That is one reason the variant was not taken. Build nothing from it.
+- The USE-162 renders, all eight checked by eye. Most backgrounds render `#FCF9F4`, as everywhere; it is `background`.
+  - "Home - Add sheet, Tuckaway is busy" keeps the dimmed page of "Home - Add sheet": an invented list, "Sign out" in the top bar and an older placeholder. Ignore it; only the sheet is the design.
+  - "Share - Saving, Tuckaway is busy" draws the still clock in the status line, which is the reduced-motion form; with motion it is the spinner. Its top hairline renders grey-green; it is `border`.
+  - The busy page renders ("Tuckaway is busy", its dark one, and "Share - Tuckaway is busy") use the app's fonts. The built page uses system fonts, Georgia and `system-ui`, as the offline page does, because the proxy draws it with no font file.
+  - "You're still signed in" is variant B, which was not taken. Build nothing from it.
 
 ## Directions considered
 

@@ -62,6 +62,31 @@ describe("a running import", () => {
   });
 });
 
+// USE-162: the busy note, said once each time it starts and gone when the import moves again.
+describe("Tuckaway is busy", () => {
+  it("is noted while running, and stays while lanes send and wait", () => {
+    const busy = run(batchOf(3), ...send(0), { type: "busy" });
+    expect(busy.busy).toBe(true);
+    expect(run(busy, { type: "busy" })).toBe(busy);
+    expect(run(busy, ...send(1), { type: "wait" }, { type: "waited" }, { type: "requeue", index: 0 }).busy).toBe(true);
+  });
+
+  it("goes when a file is saved or fails, or the import stops", () => {
+    const busy = run(batchOf(3), ...send(0), { type: "busy" });
+    for (const action of [{ type: "saved", index: 0 }, { type: "failed", index: 0, reason: "server" }, { type: "pause" }, { type: "offline" }, { type: "signed_out" }, { type: "cancel" }] as BatchAction[]) {
+      expect(run(busy, action).busy, action.type).toBe(false);
+    }
+  });
+
+  it("is not noted when the import is not running", () => {
+    expect(run(batchOf(2), { type: "pause" }, { type: "busy" }).busy).toBe(false);
+  });
+
+  it("starts off", () => {
+    expect(batchOf(1).busy).toBe(false);
+  });
+});
+
 describe("connection losses", () => {
   it("pauses as 'connection lost' after three files in a row lose their connection, and those three wait again", () => {
     let batch = batchOf(10);

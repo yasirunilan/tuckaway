@@ -10,11 +10,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // emptied in the background (threat 208, USE-173).
 
 const storage = { name: "fake cache storage" };
-const calls = vi.hoisted(() => ({ clear: [] as unknown[], announce: 0, notice: null as string | null, ended: false, steps: [] as string[], pictures: 0 }));
+const calls = vi.hoisted(() => ({ clear: [] as unknown[], announce: 0, notice: null as string | null, ended: false, signedOut: false, steps: [] as string[], pictures: 0 }));
 
 vi.mock("react", async (original) => ({ ...(await original<typeof import("react")>()), useEffect: (effect: () => void) => effect() }));
 vi.mock("@/lib/auth/session-watch", () => ({ announceSessionChange: () => (calls.announce += 1) }));
-vi.mock("@/lib/auth/ended-marker", () => ({ takeSignInNotice: () => ({ notice: calls.notice, ended: calls.ended }) }));
+vi.mock("@/lib/auth/ended-marker", () => ({ takeSignInNotice: () => ({ notice: calls.notice, ended: calls.ended, signedOut: calls.signedOut }) }));
 vi.mock("@/lib/import/writer", () => ({ markSignedOut: (now: number) => calls.steps.push(`mark ${typeof now}`) }));
 vi.mock("@/lib/import/manifest", () => ({ clearAllImportRecords: async () => void calls.steps.push("clear") }));
 // Never settles, as Chrome's clear takes about 30 seconds: the page must not wait for it.
@@ -45,6 +45,7 @@ beforeEach(() => {
   calls.announce = 0;
   calls.notice = null;
   calls.ended = false;
+  calls.signedOut = false;
   calls.steps = [];
   calls.pictures = 0;
 });
@@ -75,6 +76,15 @@ describe("the sign-in page", () => {
   it("clears this device's import records, the marker first, when the proxy found the session ended from elsewhere", async () => {
     calls.notice = "ended";
     calls.ended = true;
+    await signInPageAt("");
+    expect(calls.steps).toEqual(["mark number", "clear"]);
+  });
+
+  // USE-162: Sign out is a form post to its route, whose reply sets the
+  // sign-out marker. It has no line of its own, and clears the records even
+  // when Settings' own clear was cut short by the page unloading.
+  it("clears this device's import records, the marker first, after Sign out", async () => {
+    calls.signedOut = true;
     await signInPageAt("");
     expect(calls.steps).toEqual(["mark number", "clear"]);
   });

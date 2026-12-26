@@ -5,7 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, 
 import { Button, FOCUS, PRESS } from "@/components/button";
 import { BlockedIcon, InfoIcon, PlusIcon } from "@/components/icons";
 import { hasPolicyLink, NO_POLICY_LINKS, PolicyLinksLine } from "@/components/policy-link";
-import { signOut } from "@/lib/auth/actions";
+import { SIGN_OUT_PATH } from "@/lib/auth/routes";
 import { initialSecondStepScreen, secondStepReducer, type SecondStepScreen } from "@/lib/auth/second-step-screen";
 import type { SecondStepStatus } from "@/lib/auth/second-step-state";
 import type { PolicyLinks } from "@/lib/auth/sign-up-settings";
@@ -108,14 +108,19 @@ function Intro() {
 
 /**
  * "Sign out" stays a form post: a link can be prefetched, or opened from
- * another site. It also deletes this device's import records, whoever's
- * (threat 106; the coordinator's decision of 6 Dec 2026): file names can say
- * something private, and the next person to use the browser is not the owner.
+ * another site. A plain one to the sign-out route, not a server action, so it
+ * works while Tuckaway is busy (USE-162; src/lib/auth/sign-out.ts). It also
+ * deletes this device's import records, whoever's (threat 106; the
+ * coordinator's decision of 6 Dec 2026): file names can say something
+ * private, and the next person to use the browser is not the owner. The
+ * sign-in page clears them again on the route's marker, in case the page
+ * unloads before this clear is done.
  */
 function SignOutButton() {
   return (
     <form
-      action={signOut}
+      method="post"
+      action={SIGN_OUT_PATH}
       onSubmit={() => {
         // The marker first, so a tab that is importing writes no record back after the clear.
         markSignedOut(Date.now());

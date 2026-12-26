@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { Activity, createElement, type ActivityProps, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { BUSY_MORE_TEXT } from "@/lib/auth/busy-words";
 import { resetOpened } from "@/lib/items/opened";
 import { toListItem, type ItemsPage, type ListItem } from "@/lib/items/summary";
 import { MINUTE_TEXT } from "@/lib/limits/slow-down";
@@ -58,6 +59,8 @@ const DAY = () => Response.json({ error: "slow_down" }, { status: 429, headers: 
 const MINUTE = () => Response.json({ error: "slow_down" }, { status: 429, headers: { "retry-after": "60" } });
 /** The browser is signed in to another account now (threat 53). */
 const ACCOUNT_CHANGED = () => Response.json({ error: "account_changed" }, { status: 409 });
+/** Tuckaway is busy (USE-162): the sign-in service couldn't refresh the session. */
+const BUSY = () => Response.json({ error: "session_busy", message: "m" }, { status: 503, headers: { "retry-after": "60" } });
 const PAGE =(ns: number[], nextCursor: string | null) => () => Response.json({ ...pageOf(ns, nextCursor), owner: OWNER });
 
 const settle = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 10))));
@@ -146,6 +149,24 @@ describe("home's Show more, while it loads", () => {
     expect(button()).toBe(pressed);
     expect(pressed.textContent).toBe("Show more");
     expect(pressed.hasAttribute("aria-disabled")).toBe(false);
+    expect(document.activeElement).toBe(pressed);
+  });
+
+  // USE-162: busy is a notice in the pending colour, never red, and fades in
+  // as it appears, as "Couldn't load more." does (look A's moment 14).
+  it("after a busy answer, says so in one line that fades in, with focus still on Try again", async () => {
+    const network = server(BUSY);
+    const user = userEvent.setup();
+    home();
+    const pressed = button();
+    await user.click(pressed);
+    await network.answer();
+    const lines = shownLines();
+    expect(lines.map((line) => line.textContent)).toEqual([`Couldn't load more. ${BUSY_MORE_TEXT}`]);
+    expect(lines[0].hasAttribute("data-fade-in")).toBe(true);
+    expect(lines[0].className).toContain("text-pending");
+    expect(lines[0].className).not.toContain("text-danger");
+    expect(pressed.textContent).toBe("Try again");
     expect(document.activeElement).toBe(pressed);
   });
 

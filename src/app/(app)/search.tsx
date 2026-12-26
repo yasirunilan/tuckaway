@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Keyboar
 
 import { Button, FOCUS, PRESS, TEXT_LINK } from "@/components/button";
 import { CloseIcon, ErrorIcon, SearchIcon } from "@/components/icons";
+import { BUSY_HEADING, BUSY_PARAGRAPH } from "@/lib/auth/busy-words";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { searchSlowDownView } from "@/lib/limits/slow-down";
 import { fetchSearch } from "@/lib/search/client";
@@ -376,10 +377,13 @@ function SearchView({ owner, search, slow, now, timeZone, onClear, onRetry }: Se
 
   // Too many searches (USE-116) is the error block with its own words, and
   // for the day it has no "Try again".
+  // Tuckaway is busy (USE-162) is the same block with the busy words, and "Try again".
   const failed =
     view.kind === "error" && view.slowDown
       ? searchSlowDownView(view.slowDown, { timeZone })
-      : { heading: "Search didn't work", paragraph: "Check your connection and try again.", retry: true };
+      : view.kind === "error" && view.busy
+        ? { heading: BUSY_HEADING, paragraph: BUSY_PARAGRAPH, retry: true }
+        : { heading: "Search didn't work", paragraph: "Check your connection and try again.", retry: true };
 
   return (
     <>

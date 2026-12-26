@@ -488,7 +488,7 @@ describe("search on home", () => {
   });
 
   it("puts the query nowhere but the box", () => {
-    for (const state of [settled({ items: [found()], more: false }), settled({ items: [], more: false }), settled(null), settled("signed_out")]) {
+    for (const state of [settled({ items: [found()], more: false }), settled({ items: [], more: false }), settled(null), settled("signed_out"), settled("session_busy")]) {
       const html = show(state);
       expect(html.split(QUERY)).toHaveLength(2);
       expect(html).toContain(`value="${QUERY}"`);
@@ -512,6 +512,20 @@ describe("search on home", () => {
     expect(html).toMatch(/<button type="button" class="[^"]*">Try again<\/button>/);
     // While the same query is on its way again the button cannot be pressed twice.
     expect(show(searched(ALICE, { type: "settle", query: QUERY, outcome: null }, { type: "start", query: QUERY }))).toMatch(/<button type="button" disabled="" class="[^"]*">Try again<\/button>/);
+    expect(html).not.toContain("home-row");
+    expectOnlyOwnMarkup(html);
+  });
+
+  // USE-162: "Tuckaway is busy" with its paragraph, Try again and Clear search; never signed out.
+  it("shows busy with its own words and a way to try again", () => {
+    const html = show(settled("session_busy"));
+    expect(html).toContain("Tuckaway is busy");
+    expect(html).toContain("Wait a minute, then try again.");
+    expect(html).toMatch(/<button type="button" class="[^"]*">Try again<\/button>/);
+    expect(html).toContain("Clear search");
+    expect(html).not.toContain("Search didn&#x27;t work");
+    expect(html).not.toContain("signed out");
+    expect(html).not.toContain('href="/sign-in"');
     expect(html).not.toContain("home-row");
     expectOnlyOwnMarkup(html);
   });
