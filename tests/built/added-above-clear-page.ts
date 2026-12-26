@@ -363,7 +363,10 @@ export function heldHome(name: string, { long = false }: { long?: boolean } = {}
    * set, the first page's request is held until `release` lets it go, with the
    * allowance's notice added to its answer when `window.change` says so; a
    * search is answered with the first page's rows; and "Show more"'s page
-   * brings the notice too when `window.pageNotice` is set.
+   * brings the notice too when `window.pageNotice` is set. Its one pointer
+   * is a touch screen, as on a phone, whatever this computer has: with a
+   * mouse or trackpad, as on a Mac, every row keeps room at its end for its
+   * 44px Delete (USE-214), so its lines wrap at other words than on a phone.
    */
   async function home(percent: number, width = 320, who: "owner" | "long" = "owner"): Promise<ChromeTab> {
     const user = who === "long" ? longUser! : owner;
@@ -371,6 +374,7 @@ export function heldHome(name: string, { long = false }: { long?: boolean } = {}
     tabs.push({ tab, who: user });
     await tab.bringToFront();
     await tab.send("Emulation.setDeviceMetricsOverride", { width, height: 640, deviceScaleFactor: 1, mobile: width < 768 });
+    await tab.emulate({ touch: true, reducedMotion: false });
     await tab.setCookies(app.base, user.jar);
     await tab.open(`${app.base}/`, { until: `document.querySelectorAll('main li a[href^="/items/"]').length >= ${PAGE_SIZE}` });
     await tab.run(`(() => {
