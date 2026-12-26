@@ -38,3 +38,23 @@ export const REFUSED_PATHS: [name: string, path: string][] = [
   ["a path longer than the database allows", `${A}/${"a".repeat(600)}.png`],
   ["an empty path", ""],
 ];
+
+/** An app-made small copy's name for the item in FILE (USE-115). */
+export const SMALL = FILE.replace(".png", ".small.webp");
+
+// Small copies' names that are not one the app makes in user A's own folder
+// (USE-115), beside every spelling REFUSED_PATHS already holds. Used by the
+// test of the rule itself and by the image-read module's.
+export const REFUSED_SMALL_PATHS: [name: string, path: string][] = [
+  ["an id in capitals", `${A}/3F2B8C1E-5D4A-4B6F-9A7E-0C1D2E3F4A5B.small.webp`],
+  ["an extension in capitals", `${A}/${FILE.replace(".png", ".small.WEBP")}`],
+  ["a small PNG, which the browser never draws", `${A}/${FILE.replace(".png", ".small.png")}`],
+  ["a small copy in a subfolder: three parts", `${A}/sub/${SMALL}`],
+  ["another user's folder", `${B}/${SMALL}`],
+  ["a climb out of the folder", `${A}/../${B}/${SMALL}`],
+  ["a percent escape", `${A}/${SMALL.replace(".small", "%2esmall")}`],
+  ["the original's name", `${A}/${FILE}`],
+  ["two small parts", `${A}/${FILE.replace(".png", ".small.small.webp")}`],
+  ["no extension after small", `${A}/${FILE.replace(".png", ".small")}`],
+  ["a page", `${A}/${FILE.replace(".png", ".small.html")}`],
+];

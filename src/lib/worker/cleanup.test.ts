@@ -5,7 +5,7 @@ import { AccountKeyError, ContentKeyError, newWrappedCandidate, openAccountKey, 
 import { withMainKey, wrongMainKeys } from "../../../tests/content-key-env";
 import { cleanOne, runCleanupLane, type CleanupOutcome } from "./cleanup";
 import { MAX_IMAGE_BYTES } from "./enrichers/image";
-import { cleanStoredImage } from "./enrichers/image-bytes";
+import { cleanStoredImage } from "@/lib/images/image-bytes";
 import { cameraJpeg, NOT_IMAGES, PNG_SAMPLE } from "./enrichers/image-samples";
 import type { LogFields } from "./log";
 import { QueueError, type ClaimedCleanup, type CleanupFinish, type CleanupQueue, type FileInfo, type FileRead } from "./queue";

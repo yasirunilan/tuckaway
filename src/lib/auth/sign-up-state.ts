@@ -1,3 +1,4 @@
+import { clockTime } from "@/lib/limits/browser-clock";
 import { localDateTime, localTime } from "@/lib/limits/limits";
 
 // The create-account step's answers and words (USE-106). Kept apart from the
@@ -88,11 +89,12 @@ export function fullParagraph(reason: EmailShareReason, resetsAt: unknown, now: 
  * wraps between "5:30" and "AM" at 320px with large text (QA on PR #142).
  * Some engines' `Intl` puts a plain space there. Only the full view does
  * this: `localTime` is shared with the limits screens and stays as it is.
- * The time is formatted with `localTime`'s own options, so it is found as
- * written; the words around it keep their ordinary spaces.
+ * The time is written by `clockTime` with the same options, as `localTime`
+ * writes it, so it is found as written; the words around it keep their
+ * ordinary spaces.
  */
 function keepTimeTogether(words: string, at: number, options: { timeZone?: string; locale?: string }): string {
-  const time = new Intl.DateTimeFormat(options.locale, { hour: "numeric", minute: "2-digit", timeZone: options.timeZone }).format(at);
+  const time = clockTime(at, options);
   return words.replace(time, time.replace(/[^\S\u00a0\u202f]/g, "\u00a0"));
 }
 

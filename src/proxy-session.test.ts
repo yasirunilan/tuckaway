@@ -13,6 +13,8 @@ const fake = vi.hoisted(() => ({
   signOuts: [] as unknown[],
   signal: null as AbortSignal | null,
   signedIn: true,
+  // The sign-in library's error when the visitor is not signed in.
+  claimsError: { code: "no_session" } as { code: string },
   // The cookie options the proxy gave the sign-in library, one per request.
   options: [] as unknown[],
 }));
@@ -25,7 +27,7 @@ vi.mock("@supabase/ssr", async (importOriginal) => ({
     return {
       auth: {
         getClaims: async () =>
-          fake.signedIn ? { data: { claims: { sub: "11111111-1111-4111-8111-111111111111" } }, error: null } : { data: { claims: null }, error: { code: "no_session" } },
+          fake.signedIn ? { data: { claims: { sub: "11111111-1111-4111-8111-111111111111" } }, error: null } : { data: { claims: null }, error: fake.claimsError },
         signOut: async (options: unknown) => {
           fake.signOuts.push(options);
           return { error: null };
@@ -52,11 +54,17 @@ const { proxy } = await import("./proxy");
 const page = () => new NextRequest("https://tuckaway.example/settings", { headers: { cookie: "tuckaway-auth-token=base64-x" } });
 const passed = (response: Response) => response.headers.get("x-middleware-next") === "1";
 const marker = (response: Response) => response.headers.getSetCookie().some((line) => /^(?:__Host-)?tuckaway-session-ended=/.test(line));
+/** The ended marker's value on the reply, or null when it sets none. */
+const markerValue = (response: Response) => {
+  const line = response.headers.getSetCookie().find((each) => /^(?:__Host-)?tuckaway-session-ended=/.test(each));
+  return line === undefined ? null : line.slice(line.indexOf("=") + 1).split(";")[0];
+};
 
 beforeEach(() => {
   fake.signOuts = [];
   fake.signal = null;
   fake.signedIn = true;
+  fake.claimsError = { code: "no_session" };
   fake.options = [];
 });
 
@@ -88,8 +96,58 @@ describe("the proxy's session probe", () => {
     fake.probe = () => Promise.resolve(answer);
     const response = await proxy(page());
     expect(new URL(response.headers.get("location")!).pathname).toBe("/sign-in");
-    expect(marker(response)).toBe(true);
+    expect(markerValue(response)).toBe("1");
     expect(fake.signOuts).toEqual([{ scope: "local" }]);
+  });
+
+  // USE-265: as an ended session, with the marker's stopped value, so the
+  // sign-in page says why.
+  it.each([
+    ["the rule's answer", { data: "stopped", error: null }],
+    ["the pre-request's refusal", { data: null, error: { code: "account_stopped" } }],
+  ])("signs a stopped account's session out on %s: sign-in, the stopped marker, and a local sign-out only", async (_name, answer) => {
+    fake.probe = () => Promise.resolve(answer);
+    const response = await proxy(page());
+    expect(new URL(response.headers.get("location")!).pathname).toBe("/sign-in");
+    expect(markerValue(response)).toBe("stopped");
+    const line = response.headers.getSetCookie().find((each) => each.startsWith("tuckaway-session-ended="))!;
+    expect(line.split(/;\s*/).slice(1).map((part) => part.toLowerCase())).toEqual(expect.arrayContaining(["path=/", "max-age=600", "samesite=lax"]));
+    expect(fake.signOuts).toEqual([{ scope: "local" }]);
+  });
+
+  it("answers a stopped account's endpoint request with 401, and lets the sign-in page through, with the stopped marker on both", async () => {
+    fake.probe = () => Promise.resolve({ data: "stopped", error: null });
+    const at = (path: string) => new NextRequest(`https://tuckaway.example${path}`, { headers: { cookie: "tuckaway-auth-token=base64-x" } });
+    const endpoint = await proxy(at("/api/items"));
+    expect(endpoint.status).toBe(401);
+    expect(await endpoint.json()).toEqual({ error: "unauthorized", message: "Sign in first." });
+    expect(markerValue(endpoint)).toBe("stopped");
+    const signIn = await proxy(at("/sign-in"));
+    expect(passed(signIn)).toBe(true);
+    expect(markerValue(signIn)).toBe("stopped");
+  });
+
+  // A renewal that was refused. The library has removed the session by then;
+  // the proxy sets the marker that says why.
+  it.each([
+    ["its refresh token is gone", "refresh_token_not_found", "1"],
+    ["the account is stopped (USE-265)", "user_banned", "stopped"],
+  ])("sends a session whose renewal was refused because %s to sign-in, with the marker %s", async (_name, code, value) => {
+    fake.signedIn = false;
+    fake.claimsError = { code };
+    const response = await proxy(page());
+    expect(new URL(response.headers.get("location")!).pathname).toBe("/sign-in");
+    expect(markerValue(response)).toBe(value);
+    // Nothing more to sign out, and no probe of a session that is gone.
+    expect(fake.signOuts).toEqual([]);
+  });
+
+  it.each(["no_session", "session_not_found", "bad_jwt", "user_not_found", "over_request_rate_limit"])("sets no marker for a visitor who is signed out for another reason (%s)", async (code) => {
+    fake.signedIn = false;
+    fake.claimsError = { code };
+    const response = await proxy(page());
+    expect(new URL(response.headers.get("location")!).pathname).toBe("/sign-in");
+    expect(marker(response)).toBe(false);
   });
 
   it.each([
@@ -251,6 +309,7 @@ describe("no reply asks the browser to empty its cache", () => {
   const SESSIONS = [
     ["no session", false, "live"],
     ["a session just found ended", true, "ended"],
+    ["a session of a stopped account", true, "stopped"],
     ["a session that has given only the email code", true, "second_factor_required"],
     ["a complete session", true, "live"],
   ] as const;

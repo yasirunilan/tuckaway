@@ -110,11 +110,14 @@ describe("past a column's limit", () => {
     expect(named(headTerms({ title: null, summary: note, tags: [] }))).toEqual(named(terms).map((name) => name.replace("note", "about")));
   });
 
+  // A whole page's text: 274 ms at a load of 16, and past the usual limit of
+  // five seconds at a load of about 57 (USE-200).
   it("keeps the first 16,384 words of a page", () => {
     const text = cyrillicProse(TEXT_CHARS);
-    expect(textTerms(text).map(({ stem }) => stem)).toEqual(pieceLexemes(text).slice(0, 16_384));
-    expect(textTerms(text)).toHaveLength(16_384);
-  });
+    const terms = textTerms(text);
+    expect(terms.map(({ stem }) => stem)).toEqual(pieceLexemes(text).slice(0, 16_384));
+    expect(terms).toHaveLength(16_384);
+  }, 60_000);
 
   it("is reached by a note of 130 links that share little: every whole word is kept, and some beginnings are not", () => {
     const random = seededRandom(138);

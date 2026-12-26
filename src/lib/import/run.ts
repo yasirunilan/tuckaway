@@ -97,8 +97,10 @@ export function createDriver(store: ImportStore, files: readonly (Blob | null)[]
         store.dispatch({ type: "requeue", index });
         return false;
       }
-      // Only the smaller copy is sent, never the chosen file.
-      const result = await deps.save({ id: itemId, blob: image.blob, contentType: image.contentType, note: "", importId });
+      // Only the smaller copies are sent, never the chosen file. The list's
+      // small copy goes once the file is saved, and its answer never changes
+      // the file's (USE-115).
+      const result = await deps.save({ id: itemId, blob: image.blob, contentType: image.contentType, note: "", importId, small: image.small });
       if (result.outcome === "saved") return end({ type: "saved", index });
       if (result.outcome === "signed_out" || result.outcome === "account_changed") return end({ type: result.outcome });
       // One of the account's limits (USE-102, USE-101): never tried again, and nothing more is sent.

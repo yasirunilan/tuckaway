@@ -204,10 +204,10 @@ grant execute on function public.complete_enrich_job(uuid, uuid, uuid, boolean, 
 -- ---------------------------------------------------------------------------
 -- 4. search_sealed_items
 --
--- The result gains read_failure and shared_title_sealed, so the function is
--- dropped and made again, as 20261216150000_no_readable_content.sql did: the
--- same arguments, body and grants, and still no comment, apart from three
--- things.
+-- The result gains read_failure and shared_title_sealed, after the columns
+-- of 20261223000000_small_images.sql (USE-115), the newest copy, so the
+-- function is dropped and made again, as that file did: the same arguments,
+-- body and grants, and still no comment, apart from three things.
 --
 --   * A link whose title the app shows is the shared one (`shown` below):
 --     its own_words are compared with the query's title fingerprints too.
@@ -243,6 +243,7 @@ returns table (
   skip_ai boolean,
   created_at timestamptz,
   file_path text,
+  small_file_path text,
   matched text[],
   source_url_sealed bytea,
   user_note_sealed bytea,
@@ -422,7 +423,7 @@ begin
       full join semantic s on s.id = k.id
   ),
   page as (
-    select i.id, i.kind, i.status, i.skip_ai, i.created_at, i.file_path,
+    select i.id, i.kind, i.status, i.skip_ai, i.created_at, i.file_path, i.small_file_path,
            i.source_url_sealed, i.user_note_sealed,
            ic.owner_title_sealed, ic.title_sealed,
            i.read_failure, i.shared_title_sealed,
@@ -438,7 +439,7 @@ begin
      limit v_limit
   )
   select p.id, p.kind, p.status,
-         p.skip_ai, p.created_at, p.file_path,
+         p.skip_ai, p.created_at, p.file_path, p.small_file_path,
          pg_catalog.array_remove(array[
            case when p.in_title then 'title' end,
            case when p.in_about then 'description' end,

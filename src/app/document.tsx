@@ -10,7 +10,7 @@ import { ShareWorker } from "./share-worker";
 // deliberately no `layout.tsx` beside this file. Next.js loads a new document
 // whenever a navigation crosses from one root layout to another, so signing
 // in and signing out both throw away everything the browser held for the
-// page before: rows, drafts, signed image links and the router's own cache
+// page before: rows, drafts and the router's own cache
 // (threat 53). A single layout here would turn both back into in-page
 // navigations that keep them.
 
@@ -41,7 +41,11 @@ export const documentMetadata: Metadata = {
 };
 
 // The browser's own bars, in the page's background colour for each theme.
+// `colorScheme` is the `color-scheme` meta tag, which the browser reads before
+// any stylesheet: in dark, the page's canvas is dark from its first frame,
+// with no white flash while globals.css loads (USE-310).
 export const documentViewport: Viewport = {
+  colorScheme: "light dark",
   themeColor: [
     { media: "(prefers-color-scheme: light)", color: "#FAF7F2" },
     { media: "(prefers-color-scheme: dark)", color: "#1A1714" },
@@ -54,7 +58,12 @@ export function Document({ children }: { children: ReactNode }) {
       lang="en"
       className={`${geistSans.variable} ${geistMono.variable} ${newsreader.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col">
+      {/* A column at least as tall as the visible screen (dvh), whether or
+          not Android's address bar shows: a short page fills the screen and
+          never scrolls. A page's <main> takes what the top bar leaves, so the
+          page arriving in a change covers the whole screen below the bar
+          (USE-310, globals.css). */}
+      <body className="min-h-dvh flex flex-col">
         <ShareWorker />
         {children}
       </body>

@@ -228,6 +228,7 @@ describe("search_sealed_items (USE-136, USE-143)", () => {
       const byId = Object.fromEntries(data.map((row: { id: string }) => [row.id, row]));
       expect(byId[note.id]).toMatchObject({ user_note_sealed: asBytea(big), title_sealed: asBytea(shaped(60)), matched: ["meaning"] });
       expect(byId[link.id]).toMatchObject({ source_url_sealed: asBytea(shaped(50)), user_note_sealed: null });
+      // small_file_path (USE-115): the small copy's name, derived from the ids, never content.
       // USE-209: why a link couldn't be read and the title its sharing app sent, so the app opens that title only when it shows it.
       expect(Object.keys(byId[note.id])).toEqual([
         "id",
@@ -236,6 +237,7 @@ describe("search_sealed_items (USE-136, USE-143)", () => {
         "skip_ai",
         "created_at",
         "file_path",
+        "small_file_path",
         "matched",
         "source_url_sealed",
         "user_note_sealed",

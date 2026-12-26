@@ -8,15 +8,18 @@ import {
   LIST_LIMITS,
   openFile,
   openList,
+  openSmallFile,
   openText,
   SEALED_FILE_LABEL,
   sealedFromDatabase,
   sealFile,
   sealList,
+  sealSmallFile,
   sealText,
   SealedValueError,
   type ListField,
   type SealedFile,
+  type SealedSmallFile,
   type SealedHex,
   type TextField,
 } from "./content";
@@ -269,5 +272,49 @@ describe("stored images (USE-140)", () => {
   it("holds the browser's number for the overhead equal to the format's, and stores every file with one label", () => {
     expect(SEALED_FILE_OVERHEAD).toBe(ENVELOPE_OVERHEAD);
     expect(SEALED_FILE_LABEL).toBe("application/octet-stream");
+  });
+});
+
+describe("small copies (USE-115)", () => {
+  const small = Buffer.concat([Buffer.from("RIFF\u0000\u0000\u0000\u0000WEBP", "latin1"), Buffer.from("MADE-UP-SMALL-MARKER and some picture bytes")]);
+
+  it("seals a small copy whole, 29 bytes longer, and opens it to exactly what was sealed", () => {
+    const key = keyOf(A);
+    const sealed = sealSmallFile(key, ITEM, small);
+    expect(sealed.length).toBe(small.length + 29);
+    expect(sealed[0]).toBe(0x01);
+    expect(sealed.includes(Buffer.from("MADE-UP-SMALL-MARKER"))).toBe(false);
+    expect(openSmallFile(key, ITEM, sealed).equals(small)).toBe(true);
+  });
+
+  // Its own field: an original never opens as a small copy, nor a small copy as an original.
+  it.each([
+    ["the original's own sealed bytes", () => openSmallFile(keyOf(A), ITEM, sealFile(keyOf(A), ITEM, small))],
+    ["another item's small copy", () => openSmallFile(keyOf(A), OTHER_ITEM, sealSmallFile(keyOf(A), ITEM, small))],
+    ["another account's small copy", () => openSmallFile(keyOf(B), ITEM, sealSmallFile(keyOf(A), ITEM, small))],
+    ["a small copy opened as the original", () => openFile(keyOf(A), ITEM, sealSmallFile(keyOf(A), ITEM, small))],
+    ["plain bytes", () => openSmallFile(keyOf(A), ITEM, small)],
+    ["a changed byte", () => {
+      const key = keyOf(A);
+      const sealed = Buffer.from(sealSmallFile(key, ITEM, small));
+      sealed[40] ^= 1;
+      return openSmallFile(key, ITEM, sealed);
+    }],
+  ])("refuses %s with SealedValueError", (_name, open) => {
+    expect(open).toThrow(SealedValueError);
+  });
+
+  it("passes a malformed id through as the caller's fault", () => {
+    expect(() => sealSmallFile(keyOf(A), "not-an-id", small)).toThrow(RangeError);
+    expect(() => openSmallFile(keyOf(A), "not-an-id", sealSmallFile(keyOf(A), ITEM, small))).toThrow(RangeError);
+  });
+
+  it("is made only by sealSmallFile: an original's sealed file is not a sealed small copy", () => {
+    const sealed: SealedSmallFile = sealSmallFile(keyOf(A), ITEM, small);
+    // @ts-expect-error An original's sealed file is not a small copy.
+    const original: SealedSmallFile = sealFile(keyOf(A), ITEM, small);
+    // @ts-expect-error Nor is a small copy an original's.
+    const back: SealedFile = sealed;
+    expect([sealed, original, back]).toHaveLength(3);
   });
 });

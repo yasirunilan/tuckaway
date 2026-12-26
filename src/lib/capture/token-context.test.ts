@@ -136,6 +136,19 @@ describe("openTokenContext", () => {
     expect(calls).toHaveLength(1);
   });
 
+  // USE-194, decision 203: a token never imports (threat 107), so a request
+  // asked for as the import's still gets the lookup's verdict, counted there
+  // with the whole minute, and nothing is counted again.
+  it.each([
+    ["let in", { user_id: OWNER, retry_after_seconds: 0 }, { outcome: "allowed" }],
+    ["over the minute", { user_id: OWNER, retry_after_seconds: 12 }, { outcome: "slow_down", retryAfter: 12 }],
+  ])("answers a request asked for as the import's with the lookup's verdict (%s), counted once with the whole minute", async (_name, data, verdict) => {
+    replies.verify_capture_token = { data, error: null };
+    const ctx = await open();
+    expect(await ctx!.takeRequest("import")).toEqual(verdict);
+    expect(calls).toEqual([{ name: "verify_capture_token", args: VERIFY_ARGS }]);
+  });
+
   it.each([
     ["no row", null],
     ["an empty row", { user_id: null, retry_after_seconds: null }],

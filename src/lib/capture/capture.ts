@@ -33,6 +33,15 @@ export function imagePath(userId: string, id: string, contentType: ImageType): s
 }
 
 /**
+ * Every path an item's image can have, one for each accepted type. An id
+ * holds one file whichever type it was sent as (USE-217): storage's trigger
+ * refuses a second of these names while one is stored.
+ */
+export function uploadPaths(userId: string, id: string): string[] {
+  return (Object.keys(IMAGE_TYPES) as ImageType[]).map((contentType) => imagePath(userId, id, contentType));
+}
+
+/**
  * Save one item. This is a single insert: the database chooses the status,
  * queues the job and counts the capture in the same transaction. Nothing here
  * fetches the link or calls a model.
@@ -123,16 +132,27 @@ export async function storeUpload(
   if (input.id !== undefined && (await ctx.idDeleted(id))) return { outcome: "conflict" };
 
   const path = imagePath(ctx.userId, id, input.contentType);
-  // Before the space is looked at: a file already uploaded for this id (an
-  // earlier try whose confirm was lost) is counted in the space used, and
-  // its confirm must still go through.
-  if (input.id !== undefined && (await ctx.fileInfo(path)) !== null) return { outcome: "upload_exists" };
+  // A file already stored for this id: an earlier try whose confirm was lost,
+  // or another upload of the id. Looked for under all three names, since one
+  // sent as another type holds the id too (USE-217). Only an id the client
+  // chose can have one.
+  const found = async () =>
+    input.id !== undefined && (await Promise.all(uploadPaths(ctx.userId, id).map((at) => ctx.fileInfo(at)))).some((file) => file !== null);
+  // Before the space is looked at: such a file is counted in the space used,
+  // and its confirm must still go through.
+  if (await found()) return { outcome: "upload_exists" };
 
   // What storage will hold, and count against the account's space.
   const storedBytes = input.bytes.byteLength + SEALED_FILE_OVERHEAD;
   const full = async (): Promise<StoreResult | null> => {
     const space = await ctx.fileSpace();
-    return space !== null && !fitsInSpace(space, storedBytes) ? { outcome: "storage_full", limitBytes: space.max } : null;
+    if (space === null || fitsInSpace(space, storedBytes)) return null;
+    // The space may be full just because another upload of this id stored
+    // its file after the look above, as when a retry is sent while the first
+    // try is still being stored (USE-131). This upload would add nothing to
+    // that file, so it gets the look's answer, and the client confirms the
+    // item: the client takes storage_full as final.
+    return (await found()) ? { outcome: "upload_exists" } : { outcome: "storage_full", limitBytes: space.max };
   };
   // An image that cannot fit is not sent to storage at all.
   const refused = await full();
@@ -143,15 +163,21 @@ export async function storeUpload(
     stored = await ctx.storeFile(path, sealFile(key, id, input.bytes));
   } catch (error) {
     // Another upload of the account's can take the room between the look
-    // above and the bytes: storage's trigger then refuses them. Read again,
-    // that is space, not a fault.
+    // above and the bytes, and storage's trigger then refuses them. Read
+    // again, that is space, or this id's own file, not a fault.
     if (error instanceof CaptureBackendError) {
       const late = await full();
       if (late) return late;
+      // The trigger also refuses a second file for this id (USE-217), which
+      // storage answers 409 as for the same name. Looked for here too, so
+      // the answer doesn't rest on how storage words that refusal.
+      if (await found()) return { outcome: "upload_exists" };
     }
     throw error;
   }
-  // The same id sent twice at the same moment: the first stored it.
+  // Another upload of this id, sent at the same moment, stored its file
+  // first: under this name, or under another, which storage's trigger then
+  // refuses this one for (USE-217).
   if (stored === "exists") return { outcome: "upload_exists" };
   return { outcome: "stored", id };
 }

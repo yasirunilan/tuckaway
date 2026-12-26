@@ -3,9 +3,10 @@
 import Link from "next/link";
 import type { ComponentType, ReactNode } from "react";
 
-import { FOCUS } from "@/components/button";
+import { FOCUS, PRESS } from "@/components/button";
 import { EyeOffIcon, ImagesIcon, InfoIcon, KeyIcon, PhoneIcon, PlusIcon, ShareIcon } from "@/components/icons";
 import { AI_NOTE_HEADING, aiNote, type AiNoteFacts } from "@/lib/guide/ai-note";
+import { noteLeftBy } from "@/lib/items/opened";
 import { GUIDE_SHARE_COPY } from "@/lib/share/install";
 
 import { useFocusWhenInstalled, useInstallPlace } from "./install-guidance";
@@ -32,7 +33,7 @@ const TEXT_IN_LINE = `text-accent underline underline-offset-2 ${FOCUS}`;
  * ture token"). The invitation to the Play test (USE-174) draws its links
  * with it too.
  */
-export const ACTION = `inline-flex min-h-12 max-w-full items-center gap-[8px] rounded-control border border-border-strong px-[16px] text-left text-body-sm font-medium wrap-anywhere text-accent ${FOCUS}`;
+export const ACTION = `inline-flex min-h-12 max-w-full items-center gap-[8px] rounded-control border border-border-strong px-[16px] text-left text-body-sm font-medium wrap-anywhere text-accent ${PRESS} ${FOCUS}`;
 
 type Heading = "h2" | "h3";
 
@@ -50,7 +51,7 @@ export function WaysToSave({ facts, place }: { facts: AiNoteFacts; place: GuideP
         <Row icon={ImagesIcon} level={level} heading="Screenshots you already have">
           <p className="mt-1 text-body-sm text-muted">Bring in hundreds at once. Each is made smaller and has its location removed on this device first.</p>
           {/* At 320px with 200% text "screenshots" is wider than the button: it breaks as "screen-shots", by the page's lang="en", not as "screenshot / s". */}
-          <Link href="/import" prefetch={false} className={`mt-3 hyphens-auto ${ACTION}`}>
+          <Link href="/import" prefetch={false} onNavigate={() => noteLeftBy("/import")} className={`mt-3 hyphens-auto ${ACTION}`}>
             <ImagesIcon size={20} />
             Import screenshots
           </Link>
@@ -75,7 +76,7 @@ function AiNote({ facts, level: Level }: { facts: AiNoteFacts; level: Heading })
               part
             ) : part.link === "skip-ai" ? (
               // To Settings, with the "New items" heading at the top and focused.
-              <Link key={index} href="/settings#new-items" prefetch={false} className={TEXT_IN_LINE}>
+              <Link key={index} href="/settings#new-items" prefetch={false} onNavigate={() => noteLeftBy("/settings#new-items")} className={TEXT_IN_LINE}>
                 Don&apos;t analyze new items
               </Link>
             ) : facts.privacyUrl ? (
@@ -132,7 +133,7 @@ function ShareRow({ level }: { level: Heading }) {
       ) : null}
       {/* "Install from Google Play" belongs with "menu", once the Play listing is public (USE-74): until then there is no button. */}
       {place === "ios" ? (
-        <Link href="/settings#capture-tokens" prefetch={false} className={`mt-3 ${ACTION}`}>
+        <Link href="/settings#capture-tokens" prefetch={false} onNavigate={() => noteLeftBy("/settings#capture-tokens")} className={`mt-3 ${ACTION}`}>
           <KeyIcon size={20} />
           Set up a capture token
         </Link>

@@ -33,12 +33,14 @@ const ENDED = { code: "session_ended", message: "This session has ended. Sign in
 
 // USE-49: a session that has given only the email code on an account with an authenticator app.
 const SECOND_STEP = { code: "second_factor_required", message: "Give the code from your authenticator app first.", details: null, hint: null };
+// USE-265: any session of a stopped account.
+const STOPPED = { code: "account_stopped", message: "This account can't sign in. If you think this is a mistake, ask whoever runs this Tuckaway.", details: null, hint: null };
 
 /**
  * A session client the database refuses: every query, function call and
  * storage call answers with the pre-request's error, whatever is chained.
  */
-function refusedClient(refusal: typeof ENDED | typeof SECOND_STEP = ENDED): SupabaseClient {
+function refusedClient(refusal: typeof ENDED | typeof SECOND_STEP | typeof STOPPED = ENDED): SupabaseClient {
   const answer = { data: null, error: refusal, count: null, status: 401, statusText: "Unauthorized" };
   const chain: unknown = new Proxy(function () {}, {
     get(_target, name) {
@@ -107,6 +109,7 @@ describe("the item endpoints", () => {
       authenticate: async () => ({ userId: USER, supabase: refusedClient() }),
       takeImage: allowEveryImageRequest,
       takeImageFile,
+      takeSmallImageFile: async () => ({ outcome: "missing" as const }),
       readImage,
       accountKey: async () => "account_key" as const,
       log: () => {},
@@ -163,9 +166,9 @@ describe("the import endpoints", () => {
 });
 
 // The export endpoints relied on the proxy alone before USE-49; they now map
-// a refused session as the others do, whichever of the two refusals it was.
+// a refused session as the others do, whichever of the refusals it was.
 describe("the export endpoints", () => {
-  const exportDeps = (ended: boolean, refusal: typeof ENDED | typeof SECOND_STEP): ExportDeps => ({
+  const exportDeps = (ended: boolean, refusal: typeof ENDED | typeof SECOND_STEP | typeof STOPPED): ExportDeps => ({
     authenticate: async () => ({ userId: USER, supabase: refusedClient(refusal) }),
     takeRequest: allowEveryRequest,
     weeklyImageCap: () => 100,
@@ -183,7 +186,7 @@ describe("the export endpoints", () => {
     ["POST /api/export/links", (deps) => handleLinks(withAccount(post("/api/export/links", { ids: [ITEM] })), deps)],
   ];
 
-  it.each(EXPORT_CALLS.flatMap(([name, call]) => [ENDED, SECOND_STEP].map((refusal) => [name, refusal.code, call, refusal] as const)))(
+  it.each(EXPORT_CALLS.flatMap(([name, call]) => [ENDED, SECOND_STEP, STOPPED].map((refusal) => [name, refusal.code, call, refusal] as const)))(
     "%s answers signed out for a session refused with %s",
     async (_name, _code, call, refusal) => {
       await expectSignedOut(await call(exportDeps(true, refusal)));

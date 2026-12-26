@@ -196,9 +196,45 @@ export const APP_CODE_VIEWS = {
   },
 } as const;
 
-/** "Lost your authenticator app?", on the app-code step and in Settings. The README heading it quotes must stay word for word. */
+/**
+ * "Lost your authenticator app?", on the app-code step and in Settings
+ * (docs/DESIGN.md, "5. A lost phone", USE-221): whom to email, from which
+ * address, and what happens next, as the README's "Requests about an account"
+ * says (USE-118). It sends no one to the README, which is written for whoever
+ * runs this Tuckaway.
+ */
 export const LOST_APP_SUMMARY = "Lost your authenticator app?";
-export const LOST_APP_PARAGRAPHS = [
-  "If you also added Tuckaway to another device or a password manager, use the code from there.",
-  'If not, whoever runs this Tuckaway can remove the authenticator app from your account. The README explains how, under "If you lose your authenticator app". Then a code from your email is enough to sign in. There are no backup codes.',
+
+/**
+ * Whether paragraph 4 says the removal takes at least 3 days. Only if the
+ * owner approves USE-118's wait (its question 1), as email 2's sentence in
+ * braces does: the owner's answer on USE-221 sets it.
+ */
+export const LOST_APP_WAIT_APPROVED = false;
+
+/** Paragraph 1. */
+export const LOST_APP_FIRST = "If you also added Tuckaway to another device or a password manager, use the code from there.";
+
+/** Paragraph 2, around this Tuckaway's contact address, which is a link; with none set, `nobody` takes its place. */
+export const LOST_APP_ASK = {
+  before: "If not, email ",
+  nobody: "whoever runs this Tuckaway",
+  after: " from the address your account uses, and ask for the authenticator app to be removed. There are no backup codes.",
+} as const;
+
+/** Paragraphs 3 to 5. */
+export const LOST_APP_LATER = [
+  "You'll then get a new email at that address asking you to confirm, with a reference to keep in your reply.",
+  LOST_APP_WAIT_APPROVED
+    ? "Within 7 days of your reply, the authenticator app is removed from your account. This takes at least 3 days. You'll get an email when it's done. Then a code from your email is enough to sign in."
+    : "Within 7 days of your reply, the authenticator app is removed from your account. You'll get an email when it's done. Then a code from your email is enough to sign in.",
+  "No one from Tuckaway will ask you for a sign-in code, so don't send one.",
 ] as const;
+
+/** The subject of the email that the contact address starts. */
+export const LOST_APP_EMAIL_SUBJECT = "Remove the authenticator app from my Tuckaway account";
+
+/** The contact address's link: `mailto:` the address, with the subject, and nothing else. */
+export function lostAppMailto(address: string): string {
+  return `mailto:${address}?subject=${encodeURIComponent(LOST_APP_EMAIL_SUBJECT)}`;
+}

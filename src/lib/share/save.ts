@@ -41,8 +41,8 @@ export async function saveShare({ what, id, owner, withTitle, fetcher, image }: 
   if (what.kind === "image") {
     const prepared = await image();
     if (!prepared.ok) return { outcome: "unusable_image", cause: prepared.cause };
-    const { blob, contentType } = prepared.image;
-    return saveImage(fetcher, { id, blob, contentType, note: "" }, owner);
+    const { blob, contentType, small } = prepared.image;
+    return saveImage(fetcher, { id, blob, contentType, note: "", small }, owner);
   }
   if (what.kind === "note") return saveText(fetcher, { kind: "note", id, note: what.note }, owner);
   const sharedTitle = withTitle ? what.sharedTitle : null;

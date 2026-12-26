@@ -1,11 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { failureOf, saveImage, saveText, type Fetcher, type ImageSave, type SaveResult } from "./client";
+import { failureOf, saveImage, saveText, sendSmallCopy, type Fetcher, type ImageSave, type SaveResult } from "./client";
 import { fitWithin } from "./shrink";
 
 const ID = "3f2b8c1e-5d4a-4b6f-9a7e-0c1d2e3f4a5b";
 
-type Call = { url: string; method?: string; type: string | null; body: unknown; account?: string | null };
+type Call = { url: string; method?: string; type: string | null; body: unknown; account?: string | null; imported?: string };
 
 const OWNER = "11111111-1111-4111-8111-111111111111";
 
@@ -18,6 +18,9 @@ function fakeFetch(replies: (Response | Error)[]): { fetcher: Fetcher; calls: Ca
     // Recorded only when sent, so the older expectations below also show that nothing is sent without an owner.
     const account = new Headers(init.headers).get("x-tuckaway-account");
     if (account !== null) call.account = account;
+    // The import's mark (USE-194), recorded the same way.
+    const imported = new Headers(init.headers).get("x-tuckaway-import");
+    if (imported !== null) call.imported = imported;
     calls.push(call);
     const reply = replies.shift();
     if (!reply) throw new Error("no reply left");
@@ -275,6 +278,94 @@ describe("saveImage", () => {
   });
 });
 
+describe("the small copy after a save (USE-115)", () => {
+  const SMALL = { blob: new Blob(["small pixels"], { type: "image/webp" }), contentType: "image/webp" as const };
+  const withSmall: ImageSave = { ...image, small: SMALL };
+  const confirmed = (status: 201 | 200) => json(status, { id: ID, status: "saved", skipAi: false });
+
+  it.each([201, 200] as const)("is sent after a %i confirm, to the item's own endpoint, with its exact type and the page's account", async (status) => {
+    const { fetcher, calls } = fakeFetch([uploaded(), confirmed(status), json(201, { result: "attached" })]);
+    expect(await saveImage(fetcher, withSmall, OWNER)).toEqual({ outcome: "saved", skipAi: false });
+    expect(calls.map(({ url, method }) => `${method} ${url}`)).toEqual([`POST /api/capture/upload?id=${ID}`, "POST /api/capture", `POST /api/items/${ID}/small-image`]);
+    expect(calls[2]).toEqual({ url: `/api/items/${ID}/small-image`, method: "POST", type: "image/webp", body: SMALL.blob, account: OWNER });
+  });
+
+  it("is sent as JPEG when it is one", async () => {
+    const jpeg = { blob: new Blob(["j"], { type: "image/jpeg" }), contentType: "image/jpeg" as const };
+    const { fetcher, calls } = fakeFetch([uploaded(), confirmed(201), json(201, {})]);
+    await saveImage(fetcher, { ...image, small: jpeg }, OWNER);
+    expect(calls[2].type).toBe("image/jpeg");
+  });
+
+  it("is waited for before the save answers, so a screen that closes on Saved does not cut it off", async () => {
+    let answerSmall: (response: Response) => void = () => {};
+    const replies = [uploaded(), confirmed(201)];
+    const fetcher: Fetcher = (url) => (url.endsWith("/small-image") ? new Promise((resolve) => (answerSmall = resolve)) : Promise.resolve(replies.shift()!));
+    let done = false;
+    const saving = saveImage(fetcher, withSmall, OWNER).then((result) => ((done = true), result));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(done).toBe(false);
+    answerSmall(json(201, {}));
+    expect(await saving).toEqual({ outcome: "saved", skipAi: false });
+  });
+
+  it("is given at most 15 seconds, and the save answers when they are up", async () => {
+    const ends = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(ends.signal);
+    try {
+      const replies = [uploaded(), confirmed(201)];
+      const fetcher: Fetcher = async (url, init) => {
+        if (!url.endsWith("/small-image")) return replies.shift()!;
+        // Ends only when its signal does, as fetch would.
+        return new Promise((_resolve, reject) => init.signal?.addEventListener("abort", () => reject(init.signal?.reason)));
+      };
+      const saving = saveImage(fetcher, withSmall, OWNER);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(timeout).toHaveBeenLastCalledWith(15_000);
+      ends.abort(new DOMException("The operation timed out.", "TimeoutError"));
+      expect(await saving).toEqual({ outcome: "saved", skipAi: false });
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
+  it.each([
+    ["refused", () => json(422, { error: "not_a_small_image" })],
+    ["over the storage limit", () => json(429, { error: "storage_full", message: "m" })],
+    ["turned away for a minute", () => json(429, { error: "slow_down", message: "m", retryAfter: 30 })],
+    ["signed out", () => json(401, { error: "unauthorized" })],
+    ["failed", () => new Response("down", { status: 500 })],
+    ["lost", () => new TypeError("Failed to fetch")],
+  ])("never changes the result when it is %s", async (_what, reply) => {
+    const { fetcher } = fakeFetch([uploaded(), confirmed(201), reply()]);
+    expect(await saveImage(fetcher, withSmall, OWNER)).toEqual({ outcome: "saved", skipAi: false });
+  });
+
+  it.each([
+    ["a refused upload", [json(422, { error: "unsupported_type" })]],
+    ["a refused confirm", [uploaded(), json(422, { error: "bad" })]],
+    ["the daily limit at the confirm", [uploaded(), json(429, { error: "daily_limit", message: "m", limit: 50, resetsAt: "2026-12-10T00:00:00.000Z" })]],
+    ["a confirm for another account", [uploaded(), json(409, { error: "account_changed" })]],
+    ["a lost confirm", [uploaded(), new TypeError("Failed to fetch")]],
+  ])("is never sent after %s", async (_what, replies) => {
+    const { fetcher, calls } = fakeFetch(replies);
+    expect((await saveImage(fetcher, withSmall, OWNER)).outcome).not.toBe("saved");
+    expect(calls.some((call) => call.url.endsWith("/small-image"))).toBe(false);
+  });
+
+  it("is not sent when there is none", async () => {
+    const { fetcher, calls } = fakeFetch([uploaded(), confirmed(201)]);
+    expect((await saveImage(fetcher, { ...image, small: null }, OWNER)).outcome).toBe("saved");
+    expect(calls).toHaveLength(2);
+  });
+
+  it("names no account when the page does not know it, and puts the id in the path only as itself", async () => {
+    const { fetcher, calls } = fakeFetch([json(201, {})]);
+    await sendSmallCopy(fetcher, "a/b?c", SMALL, null);
+    expect(calls).toEqual([{ url: "/api/items/a%2Fb%3Fc/small-image", method: "POST", type: "image/webp", body: SMALL.blob }]);
+  });
+});
+
 describe("fitWithin", () => {
   it("scales the longest side down to the limit and keeps the shape", () => {
     expect(fitWithin(4000, 3000, 2000)).toEqual({ width: 2000, height: 1500 });
@@ -324,6 +415,44 @@ describe("a save turned away for the account's request limits (USE-116)", () => 
     const { fetcher, calls } = fakeFetch([uploaded(), slowDown(30)]);
     expect(await outcome(saveImage(fetcher, image))).toBe("slow_down");
     expect(calls).toHaveLength(2);
+  });
+});
+
+// USE-194: an import's two requests per image carry its mark, so the server
+// counts them against the import's part of the minute. Nothing else does.
+describe("the import's mark", () => {
+  const IMPORT = "5b4e3c76-1d3a-4e9c-8f4b-8c7d6e5f4a3b";
+  const slowDown = (wait: number) => Response.json({ error: "slow_down", message: "m", retryAfter: wait }, { status: 429, headers: { "retry-after": String(wait) } });
+
+  it("is on both requests of an imported image, with the page's account", async () => {
+    const { fetcher, calls } = fakeFetch([uploaded(), json(201, { id: ID, status: "saved", skipAi: true })]);
+    expect(await outcome(saveImage(fetcher, { ...image, importId: IMPORT }, OWNER))).toBe("saved");
+    expect(calls.map((call) => [call.url, call.imported, call.account])).toEqual([
+      [`/api/capture/upload?id=${ID}`, "1", OWNER],
+      ["/api/capture", "1", OWNER],
+    ]);
+  });
+
+  it("is on the next try after a minute's refusal, and on an upload already stored", async () => {
+    const { fetcher, calls } = fakeFetch([uploaded(), slowDown(30), json(409, { error: "upload_exists" }), json(201, {})]);
+    expect(await outcome(saveImage(fetcher, { ...image, importId: IMPORT }))).toBe("slow_down");
+    expect(await outcome(saveImage(fetcher, { ...image, importId: IMPORT }))).toBe("saved");
+    expect(calls.map((call) => call.imported)).toEqual(["1", "1", "1", "1"]);
+  });
+
+  it("is on no request of an image saved from the add sheet or the share page", async () => {
+    const { fetcher, calls } = fakeFetch([uploaded(), json(201, {}), uploaded(), json(201, {})]);
+    await saveImage(fetcher, image, OWNER);
+    await saveImage(fetcher, { ...image, skipAi: undefined }, null);
+    expect(calls).toHaveLength(4);
+    for (const call of calls) expect(call).not.toHaveProperty("imported");
+  });
+
+  it("is never on a link or a note", async () => {
+    const { fetcher, calls } = fakeFetch([json(201, {}), json(201, {})]);
+    await saveText(fetcher, { kind: "link", id: ID, url: "https://example.com/" }, OWNER);
+    await saveText(fetcher, { kind: "note", id: ID, note: "n" });
+    for (const call of calls) expect(call).not.toHaveProperty("imported");
   });
 });
 

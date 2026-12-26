@@ -211,7 +211,7 @@ describe("GET /api/items/[id]", () => {
   it("gives an image item its image route, asks storage for nothing, and never sends the path (USE-130)", async () => {
     const { deps, calls } = fake({ rows: [imageRow()] });
     const text = await (await ask("detail", deps)).text();
-    expect(JSON.parse(text).item.image).toEqual({ url: `/api/items/${ID}/image` });
+    expect(JSON.parse(text).item.image).toEqual({ url: `/api/items/${ID}/image`, small: false });
     expect(calls.storage).toEqual([]);
     expect(text).not.toContain("file_path");
     expect(text).not.toContain(FILE);
@@ -221,7 +221,7 @@ describe("GET /api/items/[id]", () => {
   it("sends an image whose recorded path is outside the caller's folder with no address, and asks storage for nothing", async () => {
     const { deps, calls } = fake({ rows: [imageRow({ file_path: `${OTHER}/${FILE}` })] });
     const text = await (await ask("detail", deps)).text();
-    expect(JSON.parse(text).item.image).toEqual({ url: null });
+    expect(JSON.parse(text).item.image).toEqual({ url: null, small: false });
     expect(calls.storage).toEqual([]);
     expect(text).not.toContain(OTHER);
   });

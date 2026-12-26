@@ -144,19 +144,25 @@ describe("the main key's reader, src/lib/crypto/main-key", () => {
     expect(await violations(file, source)).toEqual(["reexport"]);
   });
 
+  // Inside src/lib/crypto/ too (USE-160): src/lib/crypto/index.ts could
+  // otherwise hand out a loader that gives the reader to whoever names it.
   it.each([
     ["the worker, where the service-key rule allows it", "src/lib/worker/queue.ts"],
     ["the token module", "src/lib/capture/token-context.ts"],
     ["a page", "src/app/(app)/settings/page.tsx"],
-  ])("cannot be reached by an import() this rule cannot read, in %s", async (_name, file) => {
+    ["the crypto folder's public surface", "src/lib/crypto/index.ts"],
+    ["another module in the crypto folder", "src/lib/crypto/other.ts"],
+  ])("cannot be reached by an import() or require() this rule cannot read, in %s", async (_name, file) => {
     expect(await violations(file, `export const load = (name: string) => import(name);`)).toEqual(["computed"]);
+    expect(await violations(file, `export const load = (name: string) => require(name);`)).toEqual(["computed"]);
+    expect(await violations(file, `export const load = (name: string) => import(\`./\${name}\`);`)).toEqual(["computed"]);
   });
 
   // Without these, a rule that refused everything would pass every test above.
   it.each([
     ["the account-key module", "src/lib/crypto/account-key.ts", `import { readMainKey } from "./main-key";\nexport const read = () => readMainKey().kekId;`],
     ["the reader's own test", "src/lib/crypto/main-key.test.ts", `import { readMainKey } from "./main-key";\nexport const read = () => readMainKey().kekId;`],
-    ["a computed import inside src/lib/crypto/", "src/lib/crypto/other.ts", `export const load = (name: string) => import(name);`],
+    ["an import() it can read, of another module, inside src/lib/crypto/", "src/lib/crypto/other.ts", `export const load = () => import("./fields");`],
     ["the public surface, from the session's door", "src/lib/keys/session.ts", `import { openAccountKey } from "@/lib/crypto";\nexport const open = openAccountKey;`],
     ["the public surface, from a test", "tests/db/some.test.ts", `import { newWrappedCandidate } from "@/lib/crypto";\nexport const make = newWrappedCandidate;`],
     ["a module with a similar name", "src/lib/keys/session.ts", `import { thing } from "@/lib/crypto/main-key-format";\nimport { other } from "@/lib/keys/main-key";\nexport const both = [thing, other];`],
@@ -230,8 +236,9 @@ describe("the real source tree", () => {
   it("reads the main key in the allowed files only, and loads its reader only inside src/lib/crypto/", async () => {
     // Every folder that holds code, and the files at the top such as
     // next.config.ts. Named one by one: in the main checkout, "." would also
-    // reach the agents' worktrees under .claude/.
-    const results = await eslint.lintFiles(["src", "tests", "scripts", "eslint-rules", "android", "public", "*.{ts,mts,cts,js,mjs,cjs}"]);
+    // reach the agents' worktrees under .claude/. With this rule alone: the
+    // project's other rules are what made it slow (USE-200).
+    const results = await new ESLint({ cwd: root, ruleFilter: ({ ruleId }) => ruleId === RULE }).lintFiles(["src", "tests", "scripts", "eslint-rules", "android", "public", "*.{ts,mts,cts,js,mjs,cjs}"]);
     const relative = (file: string) => path.relative(root, file).split(path.sep).join("/");
     expect(results.map((result) => relative(result.filePath))).toEqual(expect.arrayContaining(["next.config.ts", "eslint.config.mjs", "public/sw.js"]));
     const found = results.flatMap((result) => result.messages.filter((message) => message.ruleId === RULE).map(() => result.filePath));
@@ -261,6 +268,8 @@ describe("the real source tree", () => {
       .filter((file) => file !== "src/lib/crypto/content-key-rule.test.ts" && file !== "eslint-rules/content-key-read.mjs")
       .sort();
     expect(loaders).toEqual(["src/lib/crypto/account-key.ts", "src/lib/crypto/backup-proof.ts", "src/lib/crypto/main-key.test.ts"]);
-    // Lints the whole tree, which takes longer than the default 5 seconds on a slow machine.
-  }, 60_000);
+    // Lints the whole tree. With every rule it took 11 s at a load of 16 and
+    // went past 60 s at a load of about 57 (USE-200); with this rule alone it
+    // takes 4 s at a load of 25, and the limit allows for a machine far busier.
+  }, 120_000);
 });

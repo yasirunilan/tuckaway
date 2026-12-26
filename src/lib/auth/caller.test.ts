@@ -30,7 +30,8 @@ const { checkCaller } = await import("./caller");
 
 const OWNER = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d";
 const OTHER = "22222222-2222-4222-8222-222222222222";
-const PAGE = { host: "tuckaway.example", origin: "https://tuckaway.example", "sec-fetch-site": "same-origin" };
+// As the deployed app receives a request from its own page: Vercel names the scheme (USE-182).
+const PAGE = { host: "tuckaway.example", "x-forwarded-proto": "https", origin: "https://tuckaway.example", "sec-fetch-site": "same-origin" };
 
 beforeEach(() => {
   request.headers = new Headers(PAGE);
@@ -44,7 +45,7 @@ describe("checkCaller", () => {
   it("serves the page's own account, from the app's own pages", async () => {
     expect(await checkCaller(OWNER)).toEqual({ user: { id: OWNER }, live: true });
     // A browser that sends no Sec-Fetch-Site still passes on Origin.
-    request.headers = new Headers({ host: "tuckaway.example", origin: "https://tuckaway.example" });
+    request.headers = new Headers({ host: "tuckaway.example", "x-forwarded-proto": "https", origin: "https://tuckaway.example" });
     expect(await checkCaller(OWNER)).toEqual({ user: { id: OWNER }, live: true });
   });
 
@@ -67,6 +68,14 @@ describe("checkCaller", () => {
     probe.answer = { data: "second_factor_required", error: null };
     expect(await checkCaller(OWNER)).toEqual({ refused: "signed_out" });
     probe.answer = { data: null, error: { code: "second_factor_required", message: "Give the code from your authenticator app first." } };
+    expect(await checkCaller(OWNER)).toEqual({ refused: "signed_out" });
+  });
+
+  // USE-265: a stopped account's session, whatever it is, is signed out to every server function.
+  it("says signed out for a stopped account's session, by the rule's answer or by the pre-request's refusal", async () => {
+    probe.answer = { data: "stopped", error: null };
+    expect(await checkCaller(OWNER)).toEqual({ refused: "signed_out" });
+    probe.answer = { data: null, error: { code: "account_stopped", message: "This account can't sign in. If you think this is a mistake, ask whoever runs this Tuckaway." } };
     expect(await checkCaller(OWNER)).toEqual({ refused: "signed_out" });
   });
 

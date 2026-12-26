@@ -7,10 +7,11 @@ import { TOKENIZER_VERSION } from "@/lib/search/words";
 import { generateToken, hashToken } from "@/lib/tokens/format";
 
 import { authenticate } from "./authenticate";
+import { uploadPaths } from "./capture";
 import { CaptureBackendError, CaptureRefused, type CaptureContext, type FileSpace, type LimitReached, type NewItem, type StoredFile } from "./context";
 import { handleCapture, handleCaptureRequest, handleUpload, MAX_BODY_BYTES, type CaptureDeps } from "./handlers";
 import { createCaptureLogger } from "./log";
-import { MAX_FILE_BYTES } from "./schema";
+import { IMAGE_TYPES, MAX_FILE_BYTES } from "./schema";
 
 const USER = "11111111-1111-4111-8111-111111111111";
 const OTHER = "22222222-2222-4222-8222-222222222222";
@@ -48,6 +49,10 @@ function fakeBackend() {
   const verdicts = new Map<string, RequestVerdict | "fails">();
   /** Every call the endpoints made, in order, as `<method> <owner>`. */
   const asked: string[] = [];
+  /** Every path looked up, in order. */
+  const looked: string[] = [];
+  /** The three names an image's id can have, from one of them. */
+  const namesOfId = (path: string) => ["jpg", "png", "webp"].map((extension) => path.replace(/\.(jpg|png|webp)$/, `.${extension}`));
   let spaceUnreadable = false;
   let failing = false;
   /** What asking for the account's key throws (USE-134). Null: the key is given. */
@@ -86,8 +91,9 @@ function fakeBackend() {
   const context = (userId: string): CaptureContext => ({
     auth: "session",
     userId,
-    async takeRequest() {
-      asked.push(`takeRequest ${userId}`);
+    async takeRequest(part) {
+      // The import's part of the minute (USE-194) is named; the whole minute is not.
+      asked.push(part ? `takeRequest ${userId} ${part}` : `takeRequest ${userId}`);
       const verdict = verdicts.get(userId) ?? { outcome: "allowed" };
       if (verdict === "fails") throw new RequestCountError();
       return verdict;
@@ -116,7 +122,9 @@ function fakeBackend() {
     async storeFile(path, sealed) {
       asked.push(`storeFile ${userId}`);
       if (failing) throw new Error(`storage said: ${SENTINEL}`);
-      if (files.has(path)) return "exists";
+      // A file of this name, or of this id under another, which storage's
+      // trigger refuses as a second file for the id (USE-217): 409 both.
+      if (namesOfId(path).some((name) => files.has(name))) return "exists";
       // Storage's trigger refuses a file that would take the account past its limit (USE-101).
       const own = space.get(userId);
       if (own && own.used + sealed.byteLength > own.max) throw new CaptureBackendError("store");
@@ -133,6 +141,7 @@ function fakeBackend() {
     },
     async fileInfo(path) {
       asked.push(`fileInfo ${userId}`);
+      looked.push(path);
       return files.get(path) ?? null;
     },
     async fileSpace() {
@@ -159,6 +168,7 @@ function fakeBackend() {
     space,
     verdicts,
     asked,
+    looked,
     context,
     fail: () => (failing = true),
     spaceUnreadable: () => (spaceUnreadable = true),
@@ -654,6 +664,31 @@ describe("images", () => {
     await expectRefused(await upload({ contentType: "image/png", size: 10, id: ID }), 409, "upload_exists");
   });
 
+  // USE-217: an id holds one file whichever type it was sent as, so the look
+  // covers the id's three names, before the space is read.
+  it.each([
+    ["image/png", "image/jpeg"],
+    ["image/png", "image/webp"],
+    ["image/jpeg", "image/png"],
+    ["image/jpeg", "image/webp"],
+    ["image/webp", "image/png"],
+    ["image/webp", "image/jpeg"],
+  ] as const)("answers 409 upload_exists for an id stored as %s and sent again as %s, before the space is read (USE-217)", async (storedAs, sentAs) => {
+    backend.files.set(`${USER}/${ID}.${IMAGE_TYPES[storedAs]}`, { size: 39, contentType: SEALED });
+    // 16 bytes: room for the WebP signature.
+    await expectRefused(await upload({ contentType: sentAs, size: 16, id: ID }), 409, "upload_exists");
+    expect([...backend.looked].sort()).toEqual([`${USER}/${ID}.jpg`, `${USER}/${ID}.png`, `${USER}/${ID}.webp`]);
+    expect(backend.asked).not.toContain(`fileSpace ${USER}`);
+    expect(backend.storedPaths).toEqual([]);
+  });
+
+  it("looks for an id the client chose under its three names, each in the caller's own folder, and stores the image when none is there (USE-217)", async () => {
+    backend.files.set(`${OTHER}/${ID}.jpg`, { size: 39, contentType: SEALED });
+    expect((await upload({ contentType: "image/png", size: 10, id: ID })).status).toBe(201);
+    expect([...backend.looked].sort()).toEqual([`${USER}/${ID}.jpg`, `${USER}/${ID}.png`, `${USER}/${ID}.webp`]);
+    expect(backend.storedPaths).toEqual([path]);
+  });
+
   it("stores nothing for one of the caller's deleted items: the save's own 409 (USE-45)", async () => {
     backend.deleted.set(ID, USER);
     await expectRefused(await upload({ contentType: "image/png", size: 10, id: ID }), 409, "id_conflict");
@@ -662,6 +697,13 @@ describe("images", () => {
     // Another account's tombstone is not the caller's to know about.
     backend.deleted.set(OTHER_ID, OTHER);
     expect((await upload({ contentType: "image/png", size: 10, id: OTHER_ID })).status).toBe(201);
+  });
+
+  it.each(Object.keys(IMAGE_TYPES))("answers a deleted id sent as %s id_conflict before it looks for any of the id's files (USE-217)", async (contentType) => {
+    backend.deleted.set(ID, USER);
+    backend.files.set(`${USER}/${ID}.webp`, { size: 39, contentType: SEALED });
+    await expectRefused(await upload({ contentType, size: 16, id: ID }), 409, "id_conflict");
+    expect(backend.looked).toEqual([]);
   });
 
   it("answers 500 when the tombstone cannot be read, and stores nothing", async () => {
@@ -1044,6 +1086,14 @@ describe("logs and replies carry no content", () => {
     ]);
   });
 
+  it("keeps a file refused for its bytes out of the reply and the log, which names only the outcome (USE-131)", async () => {
+    const page = Buffer.from(`<!doctype html><title>${SENTINEL}</title><p>${SENTINEL}</p>`);
+    const response = await upload({ contentType: "image/png", id: ID }, { raw: new Uint8Array(page) });
+    expect(response.status).toBe(415);
+    expect(await response.text()).not.toContain(SENTINEL);
+    expect(lines.map((line) => JSON.parse(line))).toEqual([{ source: "capture", event: "upload_store", auth: "session", outcome: "unsupported_file_type", ms: 5 }]);
+  });
+
   it("answers a backend failure with a fixed 500 and logs no detail", async () => {
     backend.fail();
     const saved = await capture({ kind: "note", note: SENTINEL });
@@ -1364,8 +1414,112 @@ describe("the account's request limits (USE-116)", () => {
   });
 });
 
+// USE-194, decision 203: a session's request marked as the import's is
+// counted against the import's part of the minute; every other request, and a
+// token's whatever it carries, with the whole minute. The count still comes
+// first, and its refusal is the same reply, logged as the import's.
+describe("the import's part of the minute (USE-194)", () => {
+  const MARK = { "x-tuckaway-import": "1" };
+  const SLOW_DOWN = { error: "slow_down", message: "Too many requests. Try again after the number of seconds in Retry-After.", retryAfter: 37 };
+  const counted = () => backend.asked.filter((call) => call.startsWith("takeRequest"));
+
+  it("counts a session's marked upload and save against the import's part, first, and the same requests unmarked against the whole minute", async () => {
+    const importId = OTHER_ID;
+    backend.imports.set(importId, USER);
+    expect((await upload({ contentType: "image/png", size: 12, id: ID }, { headers: MARK })).status).toBe(201);
+    expect(backend.asked[0]).toBe(`takeRequest ${USER} import`);
+    expect((await capture({ kind: "image", contentType: "image/png", id: ID, importId }, { headers: MARK })).status).toBe(201);
+    expect(backend.asked[backend.asked.indexOf(`storeFile ${USER}`) + 1]).toBe(`takeRequest ${USER} import`);
+    const second = "5c6d7e8f-9a0b-4c1d-8e2f-3a4b5c6d7e8f";
+    expect((await upload({ contentType: "image/png", size: 12, id: second })).status).toBe(201);
+    expect((await capture({ kind: "image", contentType: "image/png", id: second })).status).toBe(201);
+    expect(counted()).toEqual([`takeRequest ${USER} import`, `takeRequest ${USER} import`, `takeRequest ${USER}`, `takeRequest ${USER}`]);
+  });
+
+  it("holds a marked link or note to the import's part too: the mark can only lower its own request's number", async () => {
+    expect((await capture({ kind: "link", url: "https://example.com/", id: ID }, { headers: MARK })).status).toBe(201);
+    expect((await capture({ kind: "note", note: "x", id: OTHER_ID }, { headers: MARK })).status).toBe(201);
+    expect(counted()).toEqual([`takeRequest ${USER} import`, `takeRequest ${USER} import`]);
+  });
+
+  it.each([
+    ["an empty value", ""],
+    ["0", "0"],
+    ["true", "true"],
+  ])("counts a request whose mark is %s with the whole minute", async (_name, value) => {
+    await capture({ kind: "note", note: "x", id: ID }, { headers: { "x-tuckaway-import": value } });
+    expect(counted()).toEqual([`takeRequest ${USER}`]);
+  });
+
+  it.each([
+    ["a save", () => capture({ kind: "note", note: "x", id: ID }, { headers: MARK })],
+    ["an image's confirm", () => capture({ kind: "image", contentType: "image/png", id: ID, importId: OTHER_ID }, { headers: MARK })],
+    ["an upload", () => upload({ contentType: "image/png", size: 12, id: ID }, { headers: MARK })],
+  ])("answers %s past the import's part with the same 429 slow_down and Retry-After, reads, stores and saves nothing, and logs it as the import's", async (_name, send) => {
+    backend.verdicts.set(USER, { outcome: "slow_down", retryAfter: 37 });
+    const response = await send();
+    expect(response.status).toBe(429);
+    expect(response.headers.get("retry-after")).toBe("37");
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(await response.json()).toEqual(SLOW_DOWN);
+    expect(backend.asked).toEqual([`takeRequest ${USER} import`]);
+    expect(backend.items.size).toBe(0);
+    expect(backend.storedPaths).toEqual([]);
+    // The same line as any refusal for the minute, with its own outcome and nothing more.
+    const line = JSON.parse(lines.at(-1)!);
+    expect(Object.keys(line).sort()).toEqual(["auth", "event", "ms", "outcome", "source"]);
+    expect(line).toMatchObject({ source: "capture", auth: "session", outcome: "import_slow_down" });
+  });
+
+  it("logs an unmarked request's refusal as before", async () => {
+    backend.verdicts.set(USER, { outcome: "slow_down", retryAfter: 37 });
+    await capture({ kind: "note", note: "x", id: ID });
+    expect(JSON.parse(lines.at(-1)!)).toMatchObject({ auth: "session", outcome: "slow_down" });
+  });
+
+  it("does not count a marked request turned away before the count: from another site, or for another account", async () => {
+    await capture({ kind: "note", note: "x", id: ID }, { headers: { ...MARK, origin: "https://evil.example" } });
+    await upload({ contentType: "image/png", size: 12, id: ID }, { headers: { ...MARK, "x-tuckaway-account": OTHER } });
+    expect(backend.asked).toEqual([]);
+  });
+
+  describe("with a capture token", () => {
+    const TOKEN = generateToken();
+
+    beforeEach(() => {
+      deps.authenticate = (request) =>
+        authenticate(request, {
+          session: async () => null,
+          token: async (tokenHash) => (tokenHash === hashToken(TOKEN) ? { ...backend.context(OTHER), auth: "token" } : null),
+        });
+    });
+
+    it("answers a marked request with the lookup's verdict over the whole minute: a token never imports", async () => {
+      const headers = { authorization: `Bearer ${TOKEN}`, origin: null, ...MARK };
+      expect((await capture({ kind: "note", note: "from a shortcut", id: ID }, { headers })).status).toBe(201);
+      expect((await upload({ contentType: "image/png", size: 12, id: OTHER_ID }, { headers })).status).toBe(201);
+      expect(counted()).toEqual([`takeRequest ${OTHER}`, `takeRequest ${OTHER}`]);
+    });
+
+    it("logs a token's refusal as the account's, not the import's", async () => {
+      backend.verdicts.set(OTHER, { outcome: "slow_down", retryAfter: 37 });
+      const response = await capture({ kind: "note", note: "x", id: ID }, { headers: { authorization: `Bearer ${TOKEN}`, origin: null, ...MARK } });
+      expect(response.status).toBe(429);
+      expect(JSON.parse(lines.at(-1)!)).toMatchObject({ auth: "token", outcome: "slow_down" });
+    });
+  });
+});
+
 describe("the account's space for images (USE-101)", () => {
   const path = `${USER}/${ID}.png`;
+
+  /** The context, with the first look, one call for each of the id's names (USE-217), made before another upload of the id stored its file. */
+  function lookedEarly(): CaptureContext {
+    const own = backend.context(USER);
+    const firstLook = uploadPaths(USER, ID).length;
+    let calls = 0;
+    return { ...own, fileInfo: async (at) => (calls++ < firstLook ? null : own.fileInfo(at)) };
+  }
 
   it("gives no link for an image that would pass the space once sealed: 429 storage_full with the limit, no Retry-After", async () => {
     // Room for 10 bytes of image: an 11-byte image is 40 bytes stored (USE-140).
@@ -1420,6 +1574,95 @@ describe("the account's space for images (USE-101)", () => {
     backend.files.set(path, { size: 39, contentType: SEALED });
     backend.space.set(USER, { used: SPACE_MAX - 5, max: SPACE_MAX });
     await expectRefused(await upload({ contentType: "image/png", size: 10, id: ID }), 409, "upload_exists");
+  });
+
+  // USE-131, QA's finding: a retry sent while its first try was still being
+  // stored. The retry looked for the file just before the first try's file
+  // was stored, and that file then took the last of the space. The retry
+  // would add nothing, so it gets 409 upload_exists and the client confirms
+  // the item; the client takes storage_full as final.
+  describe("when another upload of the id stored its file after the look, and the space then has no room for a second copy (USE-131)", () => {
+    const copy = 10 + OVERHEAD;
+
+    beforeEach(() => {
+      // As storage stands once the other upload is stored: its file, and
+      // room left for 5 bytes.
+      backend.files.set(path, { size: copy, contentType: SEALED });
+      backend.space.set(USER, { used: SPACE_MAX - 5, max: SPACE_MAX });
+    });
+
+    it("answers upload_exists, not storage_full, when the space read after the look counts that file", async () => {
+      deps = { ...deps, authenticate: async () => lookedEarly() };
+      await expectRefused(await upload({ contentType: "image/png", size: 10, id: ID }), 409, "upload_exists");
+      expect(backend.asked).not.toContain(`storeFile ${USER}`);
+      expect(JSON.parse(lines.at(-1)!)).toMatchObject({ event: "upload_store", outcome: "upload_exists" });
+    });
+
+    it("answers upload_exists, not storage_full, when storage refuses the bytes because that file took the room after the space was read", async () => {
+      let reads = 0;
+      deps = {
+        ...deps,
+        authenticate: async () => {
+          const early = lookedEarly();
+          return {
+            ...early,
+            // The first read, like the look, came before that file was stored.
+            fileSpace: async () => (reads++ === 0 ? { used: SPACE_MAX - 5 - copy, max: SPACE_MAX } : early.fileSpace()),
+            // Storage's trigger refuses the bytes, as storage holds that file now.
+            storeFile: async () => {
+              throw new CaptureBackendError("store");
+            },
+          };
+        },
+      };
+      await expectRefused(await upload({ contentType: "image/png", size: 10, id: ID }), 409, "upload_exists");
+      expect(reads).toBe(2);
+    });
+
+    it("still answers storage_full for another id, which has no file", async () => {
+      deps = { ...deps, authenticate: async () => lookedEarly() };
+      const response = await upload({ contentType: "image/png", size: 10, id: OTHER_ID });
+      expect(response.status).toBe(429);
+      expect(await response.json()).toMatchObject({ error: "storage_full", limitBytes: SPACE_MAX });
+    });
+  });
+
+  // USE-217: one id holds one file, whatever type it is sent as. Another
+  // upload of the id stored its file as a PNG just after this one, sent as a
+  // JPEG, looked under all three names and found nothing.
+  describe("when another upload of the id stored its file as another type after the look (USE-217)", () => {
+    beforeEach(() => {
+      backend.files.set(path, { size: 10 + OVERHEAD, contentType: SEALED });
+    });
+
+    it("answers upload_exists, not storage_full, when the space read after the look counts that file and has no room for a second", async () => {
+      backend.space.set(USER, { used: SPACE_MAX - 5, max: SPACE_MAX });
+      deps = { ...deps, authenticate: async () => lookedEarly() };
+      await expectRefused(await upload({ contentType: "image/jpeg", size: 10, id: ID }), 409, "upload_exists");
+      expect(backend.asked).not.toContain(`storeFile ${USER}`);
+    });
+
+    it("answers upload_exists when storage refuses the bytes with 409, as its trigger refuses a second file for the id", async () => {
+      backend.space.set(USER, { used: 0, max: SPACE_MAX });
+      deps = { ...deps, authenticate: async () => lookedEarly() };
+      await expectRefused(await upload({ contentType: "image/jpeg", size: 10, id: ID }), 409, "upload_exists");
+      expect(backend.asked).toContain(`storeFile ${USER}`);
+      expect(backend.storedPaths).toEqual([]);
+    });
+
+    it("answers upload_exists, not a server error, when storage refuses the bytes in a way the route can't read and the space has room", async () => {
+      backend.space.set(USER, { used: 0, max: SPACE_MAX });
+      const refusing = (): CaptureContext => ({
+        ...lookedEarly(),
+        storeFile: async () => {
+          throw new CaptureBackendError("store");
+        },
+      });
+      deps = { ...deps, authenticate: async () => refusing() };
+      await expectRefused(await upload({ contentType: "image/jpeg", size: 10, id: ID }), 409, "upload_exists");
+      // The same refusal for an id with no file is still a server error.
+      await expectRefused(await upload({ contentType: "image/jpeg", size: 10, id: OTHER_ID }), 500, "server_error");
+    });
   });
 
   it("sends the image to storage when the space can't be read: storage's trigger decides", async () => {

@@ -6,10 +6,10 @@ import type { BudgetSettings } from "@/lib/ai/budget";
 import { readOwnBudget } from "@/lib/budget/status";
 import { AccountKeyError, ContentKeyError, isScramblable, type AccountKey, type ScrambledVector } from "@/lib/crypto";
 import { isUuid, toCursorTime } from "@/lib/items/cursor";
-import { imageUrlOf } from "@/lib/items/image-url";
+import { smallImageUrlOf } from "@/lib/items/image-url";
 import { isUnreadable, openFields } from "@/lib/items/sealed-read";
 import { showsSharedTitle } from "@/lib/items/shared-title";
-import { displayTitle, toListItem, unreadableListItem, type ItemSource } from "@/lib/items/summary";
+import { displayTitle, pageTitle, toListItem, unreadableListItem, type ItemSource } from "@/lib/items/summary";
 import { KeyStoreError, sessionAccountKey } from "@/lib/keys/session";
 
 import type { SearchSettings } from "./config";
@@ -88,6 +88,8 @@ const rowSchema = z.object({
   skip_ai: z.boolean(),
   created_at: z.string().refine((value) => toCursorTime(value) !== null),
   file_path: z.string().nullable(),
+  // The picture's small copy (USE-115): the only picture a result asks for.
+  small_file_path: z.string().nullable(),
   matched: z.array(z.string()),
   // USE-136: the sealed values, and the two titles apart, so the title is
   // picked here once each is open. A sealed note comes whole, and only for a
@@ -280,9 +282,12 @@ async function toSearchItem(row: Row, userId: string, key: AccountKey, writeLine
     // The owner's title when they gave one (USE-50).
     title: opened.ownerTitle ?? opened.title,
     sharedTitle: opened.sharedTitle,
+    // The item page's, for its heading (USE-313).
+    pageTitle: pageTitle(opened.ownerTitle, opened.title, row.skip_ai),
   };
-  // A picture is shown through the app's own image route; storage is not asked.
-  return { ...toListItem(source, imageUrlOf(userId, row)), titleFrom: displayTitle(source).from, match };
+  // A picture is shown by its small copy, through the app's own image route
+  // (USE-115), or not at all: never the original. Storage is not asked.
+  return { ...toListItem(source, smallImageUrlOf(userId, row)), titleFrom: displayTitle(source).from, match };
 }
 
 export type SearchOptions = {

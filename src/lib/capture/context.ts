@@ -3,7 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { SEALED_FILE_LABEL, type AccountKey, type SealedFile, type SealedHex } from "@/lib/crypto";
 import { sessionAccountKey } from "@/lib/keys/session";
 import { readDataBudget, type DataBudget } from "@/lib/limits/data-budget";
-import { requestLimitOrReport, takeRequest, type RequestVerdict } from "@/lib/limits/requests";
+import { importCaptureLimit, requestLimitOrReport, takeRequest, type RequestVerdict } from "@/lib/limits/requests";
 
 /**
  * The columns a capture may set. The owner and the status are not among
@@ -73,9 +73,11 @@ export type CaptureContext = {
    * A session's request is counted here, with its own client; a token's was
    * counted when the token was looked up, and this gives that answer. The
    * endpoints ask before anything else is read or stored. Throws when the
-   * count could not be taken.
+   * count could not be taken. `"import"`: a session's request marked as the
+   * import's (USE-194), counted against the import's part of the minute on
+   * the same count; a token's context has no import and ignores it.
    */
-  takeRequest(): Promise<RequestVerdict>;
+  takeRequest(part?: "import"): Promise<RequestVerdict>;
   /**
    * The account's own content key (USE-134), made the first time the account
    * saves. The endpoints ask for it after `takeRequest` and before anything
@@ -261,8 +263,14 @@ export function sessionContext(userId: string, supabase: SupabaseClient, timeout
     userId,
 
     // The deployment's limit, read for each request. A wrong setting throws,
-    // and the request fails rather than going on uncounted.
-    takeRequest: () => takeRequest(supabase, "capture", requestLimitOrReport("capture"), timeoutMs),
+    // and the request fails rather than going on uncounted. An import's
+    // request is counted on the same row with a smaller minute (USE-194), so
+    // it is let in only while the minute's count, every way of saving
+    // included, leaves room for other saves.
+    takeRequest: (part) => {
+      const limit = requestLimitOrReport("capture");
+      return takeRequest(supabase, "capture", part === "import" ? importCaptureLimit(limit) : limit, timeoutMs);
+    },
 
     dataBudget: () => readDataBudget(supabase, timeoutMs),
 

@@ -15,6 +15,7 @@ import { readMyLimits } from "@/lib/limits/read";
 import { createClient } from "@/lib/supabase/server";
 import { namesBearerScheme } from "@/lib/tokens/format";
 
+import { PageChange } from "../page-change";
 import { SessionWatch } from "../session-watch";
 import { DeleteAccountTopBar } from "../top-bar";
 import { DeleteAccountIntro, DeleteAccountScreen } from "./delete-account-screen";
@@ -25,13 +26,15 @@ export default function DeleteAccountPage() {
   return (
     <>
       <DeleteAccountTopBar />
-      <main className="mx-auto w-full pb-[calc(2.5rem+env(safe-area-inset-bottom))] md:w-[640px]">
-        {/* Reading the session needs the request, so the page sits inside a boundary. */}
-        {/* The loading view is made when the app is built, and the settings change only with a new deployment, so it agrees with the page. */}
-        <Suspense fallback={<DeleteAccountIntro backups={backupsKept()} />}>
-          <DeleteAccount />
-        </Suspense>
-      </main>
+      <PageChange>
+        <main className="mx-auto w-full grow pb-[calc(2.5rem+env(safe-area-inset-bottom))] md:w-[640px]">
+          {/* Reading the session needs the request, so the page sits inside a boundary. */}
+          {/* The loading view is made when the app is built, and the settings change only with a new deployment, so it agrees with the page. */}
+          <Suspense fallback={<DeleteAccountIntro backups={backupsKept()} />}>
+            <DeleteAccount />
+          </Suspense>
+        </main>
+      </PageChange>
     </>
   );
 }

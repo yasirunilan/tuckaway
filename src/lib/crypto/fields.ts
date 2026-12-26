@@ -28,8 +28,9 @@ export const KEK_ID = new RegExp(`^${KEK_ID_PATTERN}$`);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /**
- * Every place content is stored, as `<table>.<column>`, and the stored image
- * as `storage.items` (its bucket). Closed: a value can be sealed for these
+ * Every place content is stored, as `<table>.<column>`, the stored image as
+ * `storage.items` (its bucket), and its small copy for the home list as
+ * `storage.items.small` (USE-115). Closed: a value can be sealed for these
  * and nothing else. The parts that encrypt content (USE-137 to USE-140) use
  * these names; adding one is a change to this list. The names are the
  * readable columns' that USE-143 dropped: each is stored in `<column>_sealed`
@@ -51,6 +52,7 @@ export const CONTENT_FIELDS = [
   "item_content.owner_tags_added",
   "item_content.owner_tags_removed",
   "storage.items",
+  "storage.items.small",
 ] as const;
 export type ContentField = (typeof CONTENT_FIELDS)[number];
 

@@ -152,6 +152,7 @@ export function row(change: Record<string, unknown> = {}, owner: string = ROW_OW
     skip_ai: false,
     created_at: "2026-12-05T11:00:00+00:00",
     file_path: null,
+    small_file_path: null,
     matched: ["note"],
     source_url_sealed: seal("items.source_url", source_url),
     user_note_sealed: seal("items.user_note", user_note),

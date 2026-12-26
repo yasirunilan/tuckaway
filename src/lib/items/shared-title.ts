@@ -106,7 +106,7 @@ const isSet = (value: unknown) => value !== null && value !== undefined;
  * the first time or again, shows its address, so a page that can be read
  * never shows the shared title, not even for a minute (Done when 3).
  * `search_sealed_items` holds the same rule on the stored values
- * (supabase/migrations/20261220150000_shared_title.sql). The title is
+ * (supabase/migrations/20261223180000_shared_title.sql). The title is
  * opened only when this is true.
  */
 export function showsSharedTitle({ kind, readFailure, titleSealed, ownerTitleSealed }: SharedTitleState): boolean {

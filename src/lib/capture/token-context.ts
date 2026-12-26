@@ -158,7 +158,9 @@ export async function openTokenContext(tokenHash: string, options: TokenContextO
     auth: "token",
     userId,
 
-    // Counted already, when the token was looked up.
+    // Counted already, when the token was looked up, with the whole minute
+    // whatever the request carries: a token never imports (threat 107), so
+    // the import's mark (USE-194) changes nothing here.
     takeRequest: async () => verdict,
 
     async accountKey() {

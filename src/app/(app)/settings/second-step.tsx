@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useLayoutEffect, useRef, useSyncExternalStore, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 
-import { BUTTON_LINK, Button, FOCUS, TEXT_LINK } from "@/components/button";
+import { BUTTON_LINK, Button, FOCUS, PRESS, TEXT_LINK } from "@/components/button";
 import { Disclosure } from "@/components/disclosure";
 import { CheckCircleIcon, CheckIcon, ClockIcon, CloseIcon, CopyIcon, InfoIcon, KeyIcon, OpenInAppIcon, PadlockIcon, UploadIcon } from "@/components/icons";
 import { TextField } from "@/components/text-field";
@@ -44,6 +44,7 @@ import { explainFailure } from "@/lib/tokens/call";
 
 import { LostAuthenticatorApp } from "../../sign-in/app-code/lost-app";
 import { ReviewAccountLine } from "../review-account-line";
+import { useLeavingSheet } from "../sheet-leaving";
 import { ErrorLine, InfoLine, SignedOut } from "./messages";
 import { copyText } from "./token-sheet";
 
@@ -163,6 +164,8 @@ type SecondStepProps = {
   phone?: boolean;
   /** The shared review account (USE-110), which the database refuses an authenticator app: a line in place of "Turn on". */
   reviewAccount?: boolean;
+  /** This Tuckaway's contact address for "Lost your authenticator app?" (USE-221), or null when it has none. */
+  contactEmail: string | null;
 };
 
 /** While the page is read: the label, and a stand-in for the lines. No paragraph and no button. */
@@ -177,7 +180,7 @@ export function SecondStepLoading({ headingClassName }: { headingClassName: stri
   );
 }
 
-export function SecondStep({ owner, screen, act, signedInAt, activeTokens, importOnDevice, timeZone, headingClassName, onAccountChanged, onSeeTokens, phone, reviewAccount = false }: SecondStepProps) {
+export function SecondStep({ owner, screen, act, signedInAt, activeTokens, importOnDevice, timeZone, headingClassName, onAccountChanged, onSeeTokens, phone, reviewAccount = false, contactEmail }: SecondStepProps) {
   const devicePhone = usePhone();
   const isPhone = phone ?? devicePhone;
   const dialog = useRef<HTMLDialogElement>(null);
@@ -191,16 +194,23 @@ export function SecondStep({ owner, screen, act, signedInAt, activeTokens, impor
 
   const sheet = screen.sheet;
   const open = sheet.step !== "closed";
+  // What the sheet draws. While it slides out it keeps the view it had, as it was (USE-332).
+  const shown = useLeavingSheet(dialog, open, { screen, activeTokens, importOnDevice, isPhone });
+  const drawn = shown?.screen.sheet;
 
   // The QR code's `blob:` address is revoked as soon as it leaves the value:
   // the sheet closed, the setup ended, the page was left or changed account.
+  // It is the value's, not what the sheet draws: at a close it goes then,
+  // while the sheet slides out with the picture it has (USE-332, threat 156).
   const qrUrl = setupOf(sheet)?.qrUrl ?? null;
   useEffect(() => () => void (qrUrl && URL.revokeObjectURL(qrUrl)), [qrUrl]);
 
   // Next.js keeps a page the person has left, hidden. This runs as it is
   // hidden (and as it unmounts): the setup is given up and its key dropped,
   // and the native dialog, which keeps its own open state, is closed.
-  // Switching apps does not hide the page; nothing here acts on that.
+  // Switching apps does not hide the page; while the sheet is open nothing
+  // here acts on that. Once it has closed, the key and the QR code it still
+  // draws as it slides out go at once if the document is hidden (USE-332).
   useLayoutEffect(() => {
     hidden.current = false;
     const element = dialog.current;
@@ -425,7 +435,7 @@ export function SecondStep({ owner, screen, act, signedInAt, activeTokens, impor
             {section.kind === "on" ? (
               <>
                 <p className="mt-4 text-meta text-muted">Moving to a new phone? Turn this off with a code from your old phone, then turn it on again with the new one.</p>
-                <LostAuthenticatorApp className="mt-1" />
+                <LostAuthenticatorApp contactEmail={contactEmail} className="mt-1" />
               </>
             ) : null}
           </>
@@ -439,6 +449,8 @@ export function SecondStep({ owner, screen, act, signedInAt, activeTokens, impor
 
       <dialog
         ref={dialog}
+        // While it slides out, nothing in it, the key and its link included, can be reached (USE-332).
+        inert={(!open && shown !== null) || undefined}
         role={open && alert ? "alertdialog" : undefined}
         aria-labelledby={open ? "second-step-sheet-heading" : undefined}
         aria-describedby={open ? describedBy(sheet, importOnDevice) : undefined}
@@ -456,6 +468,10 @@ export function SecondStep({ owner, screen, act, signedInAt, activeTokens, impor
         onClose={(event) => {
           // Closed because the page was left: it stays closed.
           if (hidden.current) return;
+          // A close event comes at the next frame. One from a close before,
+          // arriving once the sheet has been opened again, is about that close:
+          // the sheet stays open (USE-332).
+          if (event.currentTarget.open) return;
           // The browser closed it anyway. A view that may not be closed this way comes back.
           if (sheet.step !== "closed" && !closable(sheet)) event.currentTarget.showModal();
           else if (sheet.step !== "closed") act({ type: "close" });
@@ -464,20 +480,20 @@ export function SecondStep({ owner, screen, act, signedInAt, activeTokens, impor
         onClick={(event) => {
           if (event.target === event.currentTarget && closable(sheet)) act({ type: "close" });
         }}
-        className="fixed inset-0 m-0 mt-auto max-h-[calc(100dvh-1.5rem)] w-full max-w-none overflow-y-auto rounded-t-sheet border-t border-border bg-background text-foreground backdrop:bg-scrim max-md:motion-safe:open:animate-sheet-up md:m-auto md:w-[480px] md:rounded-sheet md:border"
+        className="sheet-motion fixed inset-0 m-0 mt-auto max-h-[calc(100dvh-1.5rem)] w-full max-w-none overflow-y-auto rounded-t-sheet border-t border-border bg-background text-foreground backdrop:bg-scrim md:m-auto md:w-[480px] md:rounded-sheet md:border"
       >
-        {open ? (
+        {shown && drawn ? (
           <div className="px-4 pt-5 pb-[calc(1rem+env(safe-area-inset-bottom))] md:p-6">
-            {sheet.step === "confirm" ? (
-              <ConfirmView sheet={sheet} activeTokens={activeTokens} importOnDevice={importOnDevice} act={act} onContinue={() => void startSetup()} />
+            {drawn.step === "confirm" ? (
+              <ConfirmView sheet={drawn} activeTokens={shown.activeTokens} importOnDevice={shown.importOnDevice} act={act} onContinue={() => void startSetup()} />
             ) : null}
-            {sheet.step === "key" ? <KeyView sheet={sheet} phone={isPhone} act={act} onTryAgain={() => void startSetup()} onGiveUp={giveUp} /> : null}
-            {sheet.step === "code" ? <CodeView sheet={sheet} act={act} onSubmit={() => void confirm()} onGiveUp={giveUp} /> : null}
-            {sheet.step === "ended" ? <EndedView sheet={sheet} importOnDevice={importOnDevice} act={act} onStartAgain={startAgain} /> : null}
-            {sheet.step === "off" ? <OffView sheet={sheet} activeTokens={activeTokens} act={act} onSubmit={() => void turnOff()} /> : null}
+            {drawn.step === "key" ? <KeyView sheet={drawn} phone={shown.isPhone} act={act} onTryAgain={() => void startSetup()} onGiveUp={giveUp} /> : null}
+            {drawn.step === "code" ? <CodeView sheet={drawn} act={act} onSubmit={() => void confirm()} onGiveUp={giveUp} /> : null}
+            {drawn.step === "ended" ? <EndedView sheet={drawn} importOnDevice={shown.importOnDevice} act={act} onStartAgain={startAgain} /> : null}
+            {drawn.step === "off" ? <OffView sheet={drawn} activeTokens={shown.activeTokens} act={act} onSubmit={() => void turnOff()} /> : null}
             {/* After the content. While the sheet is open the page behind it is inert, so "Getting your setup key…" and "Copied…" are read out from in here, and only while they are true. */}
             <p role="status" className="sr-only">
-              {sheetAnnouncement(screen)}
+              {sheetAnnouncement(shown.screen)}
             </p>
           </div>
         ) : null}
@@ -516,7 +532,7 @@ function Header({ title, onClose, disabled = false }: { title: string; onClose()
         }}
         aria-label="Close"
         aria-disabled={disabled || undefined}
-        className={`-mr-[8px] flex size-[44px] shrink-0 items-center justify-center rounded-control text-muted ${FOCUS}`}
+        className={`-mr-[8px] flex size-[44px] shrink-0 items-center justify-center rounded-control text-muted ${PRESS} ${FOCUS}`}
       >
         <CloseIcon size={20} />
       </button>

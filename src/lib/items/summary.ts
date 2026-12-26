@@ -1,4 +1,4 @@
-import { siteName } from "./url";
+import { safeHttpUrl, siteName } from "./url";
 
 // What one row of the home list needs, and no more. The full note, the page
 // text, the summary and the file path stay on the server.
@@ -23,6 +23,13 @@ export type ListItem = {
    * and its kind and date, and `title`, `site` and `thumbUrl` are empty.
    */
   unreadable: boolean;
+  /**
+   * The words the item page's heading will show, from the same rule
+   * (`itemHeading`), for its first frame at a tap (USE-313). Null when they
+   * are longer than `MAX_TITLE_LENGTH`: the first frame then draws the title
+   * bar. Plain text, like `title`.
+   */
+  heading: string | null;
 };
 
 /** One page of the list. `nextCursor` is null on the last page. */
@@ -36,7 +43,7 @@ export type ItemSource = {
   note: string | null;
   skipAi: boolean;
   createdAt: string;
-  /** From enrichment: written by a model or taken from a page. */
+  /** The title the row shows: the owner's, else the one from enrichment, written by a model or taken from a page. */
   title: string | null;
   /**
    * A link's title as the sharing app sent it (USE-209), only while the row
@@ -44,6 +51,12 @@ export type ItemSource = {
    * caller opens it then and at no other time. Left out, the row has none.
    */
   sharedTitle?: string | null;
+  /**
+   * The title the item page shows (`pageTitle`), when the caller holds the
+   * owner's and the AI's apart: it leaves out the AI's for an item marked
+   * "don't analyze". Left out, it is `title`.
+   */
+  pageTitle?: string | null;
 };
 
 // A title is cut to two lines on screen. This bounds what is sent to the
@@ -83,7 +96,51 @@ export function displayTitle(source: ItemSource): { text: string; from: TitleSou
   return { text: KIND_LABEL[source.kind], from: "kind" };
 }
 
+const filled = (text: string | null | undefined): string | null => (text ? text : null);
+
+/**
+ * The title the item page shows: the owner's (USE-50), else the AI's, and
+ * the AI's only when the item is analysed. Null when there is none. The one
+ * rule for the page and for the heading a row carries (USE-313).
+ */
+export function pageTitle(ownerTitle: string | null | undefined, aiTitle: string | null | undefined, skipAi: boolean): string | null {
+  return filled(ownerTitle) ?? (skipAi ? null : filled(aiTitle));
+}
+
+/**
+ * The item page's heading: its title (`pageTitle`), or a link's shared
+ * title while the page shows it (USE-209), or the host of a link, or the
+ * kind's own word. Never the note or the address. For an item that can't be
+ * read, the fixed words (USE-136). The host is as the link block writes it:
+ * whole, with `www.` and the port.
+ */
+export function itemHeading(item: { kind: ItemKind; title: string | null; url: string | null; sharedTitle?: string | null; unreadable?: boolean }): string {
+  if (item.unreadable) return UNREADABLE_TITLE;
+  const title = item.title?.trim();
+  if (title) return title;
+  if (item.kind === "link") {
+    const shared = item.sharedTitle?.trim();
+    if (shared) return shared;
+    return safeHttpUrl(item.url)?.host ?? KIND_LABEL.link;
+  }
+  return KIND_LABEL[item.kind];
+}
+
+/** Whether `text` has at most `MAX_TITLE_LENGTH` code points. */
+export const withinTitleLength = (text: string): boolean => text.length <= MAX_TITLE_LENGTH || Array.from(text).length <= MAX_TITLE_LENGTH;
+
+/**
+ * The heading a row hands the item page (USE-313): `itemHeading`, or null
+ * past `MAX_TITLE_LENGTH` code points, so what reaches the browser stays
+ * within the row's own bound.
+ */
+export function pageHeading(item: Parameters<typeof itemHeading>[0]): string | null {
+  const heading = itemHeading(item);
+  return withinTitleLength(heading) ? heading : null;
+}
+
 export function toListItem(source: ItemSource, thumbUrl: string | null = null): ListItem {
+  const title = source.pageTitle === undefined ? source.title : source.pageTitle;
   return {
     id: source.id,
     kind: source.kind,
@@ -94,6 +151,7 @@ export function toListItem(source: ItemSource, thumbUrl: string | null = null): 
     createdAt: source.createdAt,
     thumbUrl: source.kind === "note" ? null : thumbUrl,
     unreadable: false,
+    heading: pageHeading({ kind: source.kind, title, url: source.kind === "link" ? source.sourceUrl : null, sharedTitle: source.kind === "link" ? source.sharedTitle : null }),
   };
 }
 
@@ -122,6 +180,7 @@ export function unreadableListItem(source: Pick<ItemSource, "id" | "kind" | "sta
     createdAt: source.createdAt,
     thumbUrl: null,
     unreadable: true,
+    heading: UNREADABLE_TITLE,
   };
 }
 

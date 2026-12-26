@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { clockTime, dayAndMonth } from "./browser-clock";
+
 // The account's limits: how many items it may hold and how many new items it
 // may add in a UTC day (USE-102), the space its images may use (USE-101), and
 // the part of the day an import may use (USE-189). The numbers live in the
@@ -263,8 +265,7 @@ function dayIn(instant: number, timeZone: string | undefined): string {
 export function localTime(at: string, now: number, options: { timeZone?: string; locale?: string } = {}): string {
   const instant = Date.parse(at);
   if (!Number.isFinite(instant)) return "tomorrow";
-  const time = new Intl.DateTimeFormat(options.locale, { hour: "numeric", minute: "2-digit", timeZone: options.timeZone }).format(instant);
-  return `${time} ${dayIn(instant, options.timeZone) === dayIn(now, options.timeZone) ? "today" : "tomorrow"}`;
+  return `${clockTime(instant, options)} ${dayIn(instant, options.timeZone) === dayIn(now, options.timeZone) ? "today" : "tomorrow"}`;
 }
 
 /**
@@ -284,9 +285,7 @@ export function localDateTime(at: string, now: number, options: { timeZone?: str
   // Calendar days apart, worked out on the date alone so a change of clocks cannot shift it.
   const apart = Math.round((Date.parse(`${day}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000);
   if (apart === 0 || apart === 1) return localTime(at, now, options);
-  const time = new Intl.DateTimeFormat(options.locale, { hour: "numeric", minute: "2-digit", timeZone: options.timeZone }).format(instant);
-  const date = new Intl.DateTimeFormat(options.locale, { day: "numeric", month: "long", timeZone: options.timeZone }).format(instant);
-  return `${time} on ${date}`;
+  return `${clockTime(instant, options)} on ${dayAndMonth(instant, options)}`;
 }
 
 /** Seconds from `now` until `at`, rounded up, at least 1: the `Retry-After` of a daily refusal. */

@@ -16,6 +16,18 @@ function busy(count: number): number {
 
 const sleep = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
+/**
+ * That `ms`, cpuMs's time for one of `runs` runs, comes from a measurement
+ * that filled `least`, the trusted length, and from more than one run.
+ * Compared as cpuMs divides, so that a total exactly on the trusted length
+ * passes: multiplied back, 50 ms over 97 runs gives 49.99999999999999
+ * (USE-244).
+ */
+function expectTrusted(ms: number, runs: number, least = trustedMs()) {
+  expect(runs).toBeGreaterThan(1);
+  expect(ms).toBeGreaterThanOrEqual(least / runs);
+}
+
 describe("CPU time", () => {
   it("finds how far this thread's clock moves at a time", () => {
     // Microseconds on macOS; on Linux a tick, of 1 to 10 ms by the kernel's
@@ -48,8 +60,31 @@ describe("CPU time", () => {
       runs++;
       busy(10_000);
     });
-    expect(runs).toBeGreaterThan(1);
-    expect(runs * ms).toBeGreaterThanOrEqual(trustedMs());
+    expectTrusted(ms, runs);
+  });
+
+  // USE-244: a total of exactly the trusted length is enough, even for a
+  // count of runs where the time of one run, multiplied back, rounds to under
+  // it: 50 ms over 97 runs. The test sets the length as well as the clock.
+  // The machine's own length follows its clock's step, a scheduler tick on
+  // Linux, and for some of those lengths no count of runs rounds down.
+  it("trusts a measurement that lands exactly on the trusted length", () => {
+    const least = 50;
+    const count = 97;
+    // The check as it was, the time multiplied back, fails at this count.
+    expect(count * (least / count)).toBeLessThan(least);
+    // The start, readings short of the trusted length, then one exactly on it.
+    const readings = [0, ...Array.from({ length: count - 1 }, (_, n) => (least * (n + 1)) / count), least];
+    let runs = 0;
+    const ms = cpuMs(
+      () => {
+        runs++;
+      },
+      { clock: () => readings.shift() ?? Number.NaN, trusted: least },
+    );
+    expect(runs).toBe(count);
+    expect(runs * ms).toBeLessThan(least);
+    expectTrusted(ms, runs, least);
   });
 
   it("gives up on work that waits, which it cannot time", () => {

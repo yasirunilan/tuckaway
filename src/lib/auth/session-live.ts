@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 
 import { appCodePathFor, safeNextPath, signInPathFor } from "./routes";
-import { sessionState, type SessionState } from "./session-ended";
+import { isRefusedState, sessionState, type SessionState } from "./session-ended";
 
 /**
  * What the database says about the request's session cookie, or null for no
@@ -21,13 +21,13 @@ async function cookieSessionState(): Promise<SessionState | null> {
 
 /**
  * Whether the database refuses the request's session cookie: an ended
- * session, or one that has given only the email code on an account with an
- * authenticator app. Both are signed out to the app. A request with no
- * session, or no usable answer, is not. Never throws.
+ * session, one that has given only the email code on an account with an
+ * authenticator app, or one of a stopped account (USE-265). Each is signed
+ * out to the app. A request with no session, or no usable answer, is not.
+ * Never throws.
  */
 export async function cookieSessionEnded(): Promise<boolean> {
-  const state = await cookieSessionState();
-  return state === "ended" || state === "second_factor_required";
+  return isRefusedState(await cookieSessionState());
 }
 
 /**
@@ -40,15 +40,16 @@ export async function failedOrSignedOut(): Promise<"failed" | "signed_out"> {
 }
 
 /**
- * For a page whose read failed: if the reason was an ended session, go to
- * sign-in, and if it was a session that has not given its app code, to the
- * app-code step, instead of drawing the page's error state. Asked only after
- * a failure, so a page that read well costs nothing more. `next` is where
- * sign-in leads back to, checked as every such address is.
+ * For a page whose read failed: if the reason was a session that has not
+ * given its app code, go to the app-code step, and if it was an ended session
+ * or a stopped account's (USE-265), to sign-in, instead of drawing the page's
+ * error state. Asked only after a failure, so a page that read well costs
+ * nothing more. `next` is where sign-in leads back to, checked as every such
+ * address is.
  */
 export async function signInIfEnded(next?: string): Promise<void> {
   const state = await cookieSessionState();
-  if (state !== "ended" && state !== "second_factor_required") return;
+  if (!isRefusedState(state)) return;
   const back = next === undefined ? "/" : safeNextPath(next);
-  redirect(state === "ended" ? signInPathFor(back) : appCodePathFor(back));
+  redirect(state === "second_factor_required" ? appCodePathFor(back) : signInPathFor(back));
 }
