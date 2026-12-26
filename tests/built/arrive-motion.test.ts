@@ -24,7 +24,8 @@ import { startBuiltApp, type BuiltApp } from "./start-app";
 //   the rows below stay where they moved to, with focus left on Save;
 // - a failed save's "Not saved" line, reason and buttons fade in over 100ms
 //   as one, and never slide, while its title shows at once, with focus left
-//   on Save, where the sheet closing at the tap put it (USE-172);
+//   on Save, where the sheet closing at the tap put it (USE-172); the same
+//   for a save answered busy (USE-162), with B6's words;
 // - the item page's picture fades in over 180ms when it arrives, and at 320px
 //   with 200% text its box keeps the 4:3 loading shape until then, takes
 //   the picture's shape in the frame its fade starts, and keeps it after;
@@ -49,6 +50,19 @@ type Theme = (typeof THEMES)[number];
 const TINT: Record<Theme, string> = { light: "rgb(228, 238, 233)", dark: "rgb(36, 53, 47)" };
 // A row's reason when its save gets no answer (USE-172, section 6).
 const NOT_REACHED = "Tuckaway couldn't be reached. Check your connection and try again.";
+// How a save fails, by the page's own fetch replaced in the page: with no
+// answer, as on a phone with no signal, or with USE-162's busy answer to the
+// save itself; and the row's reason then.
+const FAILS = {
+  offline: { reason: NOT_REACHED, page: `window.fetch = () => Promise.reject(new TypeError("Failed to fetch"));` },
+  busy: {
+    reason: "Tuckaway is busy right now. Wait a minute, then try again.",
+    page: `const real = window.fetch.bind(window);
+     window.fetch = (input, init) => (String(input) === "/api/capture" && init?.method === "POST"
+       ? Promise.resolve(Response.json({ error: "session_busy", message: "m" }, { status: 503, headers: { "retry-after": "60" } }))
+       : real(input, init));`,
+  },
+} as const;
 
 let app: BuiltApp;
 let chrome: Chrome;
@@ -90,7 +104,7 @@ const PARTS = `
   const rows = () => [...document.querySelectorAll("main li")].filter((row) => row.querySelector('a[href^="/items/"]'));
   const rowOf = (text) => rows().find((row) => row.textContent.includes(text));
   // The part of a row that says it isn't saved, and why: what fades in as the row turns.
-  const notSavedPart = () => [...document.querySelectorAll("main li [data-fade-in]")].find((part) => part.textContent.includes(${JSON.stringify(NOT_REACHED)}));
+  const notSavedPart = (reason) => [...document.querySelectorAll("main li [data-fade-in]")].find((part) => part.textContent.includes(reason));
   const focused = () => document.activeElement === field() ? "field" : document.activeElement === shownSave() ? "save" : document.activeElement?.tagName ?? null;
   const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
   // Every animation and transition, its length, curve and keyframes, and whether any of them moves or sizes something.
@@ -314,20 +328,21 @@ describe("a row saved on home (USE-312)", () => {
 
 type Shown = { before: string | null; motion: Motion[]; opacity: string; translate: string; title: Motion[]; focus: string | null };
 
-/** Sends a save from the sheet that fails as on a phone with no signal, and reads its row's "Not saved" part as it appears (USE-172). */
-async function failedSave(tab: ChromeTab): Promise<Shown> {
+/** Sends a save from the sheet that fails as `cause` says, and reads its row's "Not saved" part as it appears (USE-172). */
+async function failedSave(tab: ChromeTab, cause: keyof typeof FAILS = "offline"): Promise<Shown> {
+  const { reason, page } = FAILS[cause];
   await typeInSheet(tab, "Made-up note that can't be sent");
   const before = await inPage<string | null>(
     tab,
-    `window.fetch = () => Promise.reject(new TypeError("Failed to fetch"));
+    `${page}
      const focus = focused();
      sheet().querySelector('button[type="submit"]').click();
      return focus;`,
   );
-  await tab.waitFor(`(() => { ${PARTS} return !!notSavedPart(); })()`, "the row's Not saved part");
+  await tab.waitFor(`(() => { ${PARTS} return !!notSavedPart(${JSON.stringify(reason)}); })()`, "the row's Not saved part");
   const shown = await inPage<Omit<Shown, "before">>(
     tab,
-    `const line = notSavedPart();
+    `const line = notSavedPart(${JSON.stringify(reason)});
      const motion = document.getAnimations().filter((a) => line.contains(a.effect?.target));
      const title = line.previousElementSibling;
      hold(motion, 0);
@@ -352,6 +367,24 @@ describe("a message appearing (USE-312)", () => {
   it('with "Remove animations" on, it shows at once', async () => {
     const tab = await home({ reduced: true });
     expect(await failedSave(tab)).toEqual({ before: "field", motion: [], opacity: "1", translate: "none", title: [], focus: "save" });
+  });
+
+  // USE-162's busy answer reaches the row as any cause does (the product owner's ruling 3295980c on USE-172).
+  it("a save answered busy: its Not saved line, B6's reason and buttons fade in as one over 100ms and never slide, its title shows at once, and focus stays on Save", async () => {
+    const tab = await home();
+    expect(await failedSave(tab, "busy")).toEqual({
+      before: "field",
+      motion: [{ name: "script", on: "div", ms: 100, delay: 0, forever: false, easing: ARRIVE, frames: [{ offset: 0, easing: "linear", opacity: "0" }], moves: false }],
+      opacity: "0",
+      translate: "none",
+      title: [],
+      focus: "save",
+    });
+  });
+
+  it('a save answered busy, with "Remove animations" on: it shows at once', async () => {
+    const tab = await home({ reduced: true });
+    expect(await failedSave(tab, "busy")).toEqual({ before: "field", motion: [], opacity: "1", translate: "none", title: [], focus: "save" });
   });
 });
 

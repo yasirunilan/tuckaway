@@ -4,7 +4,6 @@ import { Activity, createElement, type ActivityProps } from "react";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { BUSY_SHEET_TEXT } from "@/lib/auth/busy-words";
 import type { ShrunkImage } from "@/lib/save/shrink";
 import { EMPTY_DRAFT, INITIAL_SAVE_STATE, type SaveState } from "@/lib/save/state";
 import { warmSave } from "@/lib/save/warm";
@@ -465,46 +464,6 @@ describe("the add sheet, closed by the browser and on a home left and shown agai
     expect(alertWords()).toBe(SIGNED_OUT);
     // The last sheet to come back: the way out is offered.
     expect(screen.getByRole("link", { name: "Sign in again" })).toBeTruthy();
-  });
-
-  // USE-162: busy keeps the draft in the sheet with its own line, and Save
-  // sends the same item again when pressed. Nothing is sent by itself.
-  it("keeps a note turned away while Tuckaway is busy, says so in its own line, and saves the same item again on Save", async () => {
-    const user = userEvent.setup();
-    const sent: { id: string }[] = [];
-    const replies = [
-      Response.json({ error: "session_busy", message: "m" }, { status: 503, headers: { "retry-after": "60" } }),
-      Response.json({ id: "x", status: "saved", skipAi: false }, { status: 201 }),
-    ];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (_input: string, init: RequestInit) => {
-        sent.push(JSON.parse(String(init.body)));
-        return replies.shift()!;
-      }),
-    );
-    render(homePage("visible"));
-    await user.click(document.querySelector<HTMLButtonElement>("main > button")!);
-    await user.keyboard("a made-up note");
-    await user.click(sheet().querySelector<HTMLButtonElement>('button[type="submit"]')!);
-
-    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
-    expect(sheet().open).toBe(true);
-    expect(field().value).toBe("a made-up note");
-    const line = screen.getByRole("alert");
-    expect(line.textContent).toBe(`Couldn't save. ${BUSY_SHEET_TEXT.screen}${BUSY_SHEET_TEXT.tab}`);
-    // The Notice style: the pending colour, never the danger one.
-    expect(line.querySelector("p")?.className).toContain("text-pending");
-    expect(line.innerHTML).not.toContain("text-danger");
-    // A notice, so it fades in as it appears, as the error line beside it does (look A's moment 14).
-    expect(line.querySelector("p")?.hasAttribute("data-fade-in")).toBe(true);
-    expect(sent).toHaveLength(1);
-
-    await user.click(sheet().querySelector<HTMLButtonElement>('button[type="submit"]')!);
-    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
-    expect(sent).toHaveLength(2);
-    expect(sent[1].id).toBe(sent[0].id);
-    expect(screen.queryByText(BUSY_SHEET_TEXT.screen)).toBeNull();
   });
 
   it.each([

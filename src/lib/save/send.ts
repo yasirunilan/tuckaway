@@ -21,7 +21,10 @@ export function sendSave(fetcher: Fetcher, sending: Sending, owner: string | nul
 export function answerOf(id: string, result: SaveResult, now: number): SaveAction {
   if (result.outcome === "saved") return { type: "saved", id, skipAi: result.skipAi };
   const error = failureOf(result);
-  // Another account, or signed out: the draft comes back in the sheet, whose alert says why.
+  // Another account, or signed out: the draft comes back in the sheet, whose
+  // alert says why. A busy answer (USE-162) is never one of them: the client
+  // decides it first, before a 5xx and before a sign-out, and it stays on its
+  // row.
   if (error === "account_changed" || error === "signed_out") return { type: "fail", id, error, announce: "" };
   return { type: "fail", id, error, announce: notSavedAnnouncement(error, now) };
 }

@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { createElement, type ReactNode, type Ref } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { BUSY_SHEET_TEXT } from "@/lib/auth/busy-words";
 import { resetOpened } from "@/lib/items/opened";
 import { toListItem, type ListItem } from "@/lib/items/summary";
 
@@ -85,6 +86,8 @@ function server() {
 
 const SAVED = () => Response.json({ skipAi: false }, { status: 201 });
 const SERVER = () => new Response(null, { status: 500 });
+/** Tuckaway is busy (USE-162): the session couldn't be refreshed, and nothing was stored. */
+const BUSY = () => Response.json({ error: "session_busy", message: "m" }, { status: 503, headers: { "retry-after": "60" } });
 
 /** Home with `rows` saved, and the floating Save button and its sheet after the list, as the page draws them. */
 function home(rows: ListItem[] = [saved(2), saved(1)]) {
@@ -300,6 +303,58 @@ describe("a row whose save failed", () => {
     expect(within(second).getByText("Your library has reached its limit of 500 items. Delete items you don't need to make room.")).toBeTruthy();
     expect(within(second).queryByRole("link")).toBeNull();
     expect(rowTitles()).toEqual(["a made-up second note", "a made-up first note", "Item 2", "Item 1"]);
+  });
+
+  // USE-162's busy answer. On main the sheet stayed open with its busy line;
+  // since the sheet closes at the tap, the answer reaches the row (the
+  // product owner's ruling 3295980c on USE-172; docs/DESIGN.md, section 6's
+  // "Busy" row).
+  it("while Tuckaway is busy: stays, says Not saved with B6's words beside the clock in the pending colour, never a limit's words, sends nothing by itself, and Try again sends the same save once", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    try {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const network = server();
+      const saves = () => network.sent.filter((sent) => sent.method === "POST");
+      const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+      home();
+      await add(user, "a made-up note");
+      network.release(BUSY());
+      await wait(0);
+      const row = rowOf("a made-up note");
+      expect(within(row).getByText("Not saved")).toBeTruthy();
+      expect(within(row).getByText("Tuckaway is busy right now. Wait a minute, then try again.")).toBeTruthy();
+      expect(said()).toBe("Not saved. Tuckaway is busy right now. Wait a minute, then try again.");
+      // The clock, in the pending colour, beside "Not saved" in the text colour: never red.
+      const status = within(row).getByText("Not saved");
+      expect(status.className).toContain("text-foreground");
+      expect(status.querySelector("svg")?.getAttribute("class")).toContain("text-pending");
+      expect(row.innerHTML).not.toContain("text-danger");
+      // Never a limit's or a minute's words.
+      expect(row.textContent).not.toMatch(/limit|Delete items|Too many requests/);
+      expect(within(row).getAllByRole("button").map((button) => button.textContent)).toEqual(["Try again", "Discard"]);
+      expect(document.querySelector("dialog")?.open).toBe(false);
+      // "Not saved", the reason and the buttons are one message, which fades in as the row turns, as for every cause (look A's moment 14).
+      const fading = row.querySelectorAll<HTMLElement>("[data-fade-in]");
+      expect(fading).toHaveLength(1);
+      expect(fading[0].textContent).toBe("Not savedTuckaway is busy right now. Wait a minute, then try again.Try againDiscard");
+      expect(row.hasAttribute("data-fade-in")).toBe(false);
+
+      // Nothing is sent again by itself, however long it waits.
+      await wait(5 * 60_000);
+      expect(saves()).toHaveLength(1);
+
+      await user.click(within(row).getByRole("button", { name: "Try again" }));
+      expect(saves()).toHaveLength(2);
+      // The same save, its id included: it can only ever save once.
+      expect(saves()[1]).toEqual(saves()[0]);
+      network.release(SAVED());
+      await wait(0);
+      expect(within(row).getByText("Saved")).toBeTruthy();
+      await wait(5 * 60_000);
+      expect(saves()).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("never opens the sheet by itself", async () => {
@@ -571,6 +626,31 @@ describe("rows that aren't saved, when a save finds the person signed out", () =
     expect(dialog.open).toBe(true);
     expect(field().value).toBe("a made-up first note");
     expect(within(dialog).getByRole("link", { name: "Sign in again" })).toBeTruthy();
+  });
+
+  // USE-162's busy line in the sheet, which this sheet still answers in
+  // place: what was added stays, and Save sends the same item again.
+  it("busy in place: the sheet keeps what was added, says so in its own line, never red, and Save sends the same save again", async () => {
+    const user = userEvent.setup();
+    const network = server();
+    const dialog = await cameBack(user, network);
+    await user.click(submit());
+    await network.answer(BUSY());
+    expect(dialog.open).toBe(true);
+    expect(field().value).toBe("a made-up second note");
+    const line = dialog.querySelector('[role="alert"]')!;
+    expect(line.textContent).toBe(`Couldn't save. ${BUSY_SHEET_TEXT.screen}${BUSY_SHEET_TEXT.tab}`);
+    // The Notice style: the pending colour, never the danger one, fading in as it appears (look A's moment 14).
+    expect(line.querySelector("p")?.className).toContain("text-pending");
+    expect(line.innerHTML).not.toContain("text-danger");
+    expect(line.querySelector("p")?.hasAttribute("data-fade-in")).toBe(true);
+    expect(submit().textContent).toBe("Save");
+    expect(rowTitles()).toEqual(["Item 2", "Item 1"]);
+    expect(network.sent).toHaveLength(3);
+
+    await user.click(submit());
+    expect(network.sent).toHaveLength(4);
+    expect(network.sent[3]).toEqual(network.sent[1]);
   });
 
   it("refused again in place: the sheet says why and adds no row", async () => {

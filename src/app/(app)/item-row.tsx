@@ -643,7 +643,7 @@ function NotSaved({ item, now, timeZone, row }: Pick<ItemRowProps, "item" | "now
       {/* Fades in as the row turns, as a message does; the title doesn't (look A's moment 14). */}
       <div data-fade-in>
         <p className={`mt-1 flex items-center gap-1.5 text-meta font-medium ${why.icon === "error" ? "text-danger" : "text-foreground"}`}>
-          {why.icon === "error" ? <ErrorIcon /> : why.icon === "pause" ? <PauseCircleIcon className="text-pending" /> : <InfoIcon />}
+          {why.icon === "error" ? <ErrorIcon /> : why.icon === "pause" ? <PauseCircleIcon className="text-pending" /> : why.icon === "clock" ? <ClockIcon className="text-pending" /> : <InfoIcon />}
           Not saved
         </p>
         <p className="mt-0.5 text-meta text-foreground">{why.reason}</p>

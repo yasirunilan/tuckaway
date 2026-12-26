@@ -8008,7 +8008,7 @@ Every kind's row shows at the tap, before the server answers, and the sheet clos
 * **Right side:** an image shows the picture from this device, as the uploading row does today; a link shows the placeholder; a note has none.
 * **Not a link,** no hover or press fill, as the uploading row today.
 * **"Saving…" never becomes "Saved" before the server's answer.** On the answer the row becomes the row of section 3 in place, without moving.
-* **Home never sends by itself.** A refusal for a minute (`slow_down`), or busy once USE-162 is built, turns the row "Not saved" with "Try again" (section 6), as the sheet shows an error and waits for a press today (USE-162's plan, 1f). Only the share page waits a minute and saves by itself, as built.
+* **Home never sends by itself.** A refusal for a minute (`slow_down`), or a busy answer from USE-162, turns the row "Not saved" with "Try again" (section 6), as the sheet shows an error and waits for a press today (USE-162's plan, 1f). Only the share page waits a minute and saves by itself, as built.
 
 ### 3. The row once saved, while it is read
 
@@ -8107,7 +8107,7 @@ Every kind's row shows before the server answers (the plan, PR a), so every kind
 | Refused (any other 4xx, and `id_conflict`) | error, `danger` | Tuckaway refused it, and trying again won't help. (the share page's) | Discard |
 | Signed out (PR (c), not built yet: until then the sheet comes back, "Copy first" below) | padlock, `foreground`, as the share page | You've been signed out. Sign in again, then check it before saving. (the share page's) | Sign in again, Discard |
 | `slow_down` for a minute | error, `danger` | **Changed:** Too many requests at once. Wait a minute, then try again. (the sheet's) | Try again, Discard |
-| Busy, once USE-162 is built | clock, `pending` (never `danger`, USE-162); "Not saved" in `foreground` | Tuckaway is busy right now. Wait a minute, then try again. (USE-162's line for "Show more", awaiting the owner's approval there) | Try again, Discard |
+| Busy (USE-162) | clock, `pending` (never `danger`, USE-162); "Not saved" in `foreground` | Tuckaway is busy right now. Wait a minute, then try again. (USE-162's B6 line for "Show more", which the owner approved on 26 December 2026) | Try again, Discard |
 | `daily_limit` | pause-circle, `pending`; "Not saved" in `foreground` | **Changed:** You've reached the daily limit of 50 new items. You can save again from 1:00 tomorrow. (the sheet's, without "Couldn't save:") | Discard; "Try again" too once that time has passed |
 | `slow_down` for the day | the same | **Changed:** Too many requests from your account today. You can save again from 1:00 tomorrow. (the sheet's) | Discard; "Try again" too once that time has passed |
 | `item_limit` | info, `foreground` | **Changed:** Your library has reached its limit of 500 items. Delete items you don't need to make room. (the sheet's, without "Couldn't save:") | Try again, Discard |
@@ -8115,6 +8115,8 @@ Every kind's row shows before the server answers (the plan, PR a), so every kind
 | Signed in to another account | Not a row: the out-of-date notice replaces the list, as built, and the sheet opens again with what was added (below, "Copy first") | This tab is signed in to a different account now. Copy your text, then reload. (the sheet's, as built) | "Reload", as built |
 
 * The numbers and times follow Limits, section 0: from the reply, never written into code, left out when the reply doesn't carry them.
+* **Busy is checked first.** It comes before a 5xx and before the signed-out reply, as on the sheet (USE-162, section 3). So a busy answer never shows the words or the icon of a limit or a failure. Its reason is in `foreground`, as every row's reason is, and only the clock is `pending`.
+* **Motion.** When a row turns "Not saved", for any cause, its status line, reason and buttons fade in together, by moment 14, and show at once with reduced motion. The row itself doesn't move, and its tint doesn't play again.
 * **"Try again"** sends the same save again, with the same id, so it saves once, never twice. The row goes back to "Saving…" in place. It shows only where another try could work (USE-207's rule), and the limits never try again by themselves.
 * **As a row turns "Not saved",** it takes its new height at once, and its "Not saved" line, the reason and the buttons fade in over 100ms `ease-arrive`, as a message does (look A's moment 14). The title and the right side don't fade. With reduced motion they show at once. "Try again" turns it back to "Saving…" at once.
 * **"Discard"** removes the row and what was added, with no confirmation, as the share page's Discard. Nothing was saved, so nothing is deleted.
@@ -8375,6 +8377,7 @@ From 768px it says "while this tab is open".
   * A reload, or a link pressed while busy, loads a new page and loses it.
   * "Screen" shows below 768px and "tab" from 768px, the rule the export's notes use ([Export (USE-46)](#export-use-46)).
 * **"Which error shows"** ([Built in USE-18](#built-in-use-18)) gains one rule, checked first: a reply that says busy shows the busy line. That comes before the rule for a 5xx answer ("Something went wrong on our side") and before the signed-out reply.
+* **Since USE-172 the row says it.** The sheet closes at the tap, so a busy answer to a save shows on its row instead, with B6's words and "Try again" (section 6 of [Saving feels instant (USE-172)](#saving-feels-instant-use-172)). This line shows only in a sheet that came back to copy first, whose "Save" keeps it open.
 * **"Saved." is announced only after the server confirms,** as always.
 
 ### 4. Search

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { BUSY_MORE_TEXT } from "@/lib/auth/busy-words";
 import { failView } from "@/lib/share/screen";
 
 import { notSavedAnnouncement, notSavedView } from "./not-saved";
@@ -64,6 +65,15 @@ describe("a row that isn't saved", () => {
       reason: "You've reached the daily limit of new items. You can save again from 1:00 AM tomorrow.",
       retry: false,
     });
+  });
+
+  // USE-162's busy answer reaches a row since the sheet closes at the tap
+  // (the product owner's ruling 3295980c on USE-172): B6's sentences.
+  it("words busy with B6's sentences and the clock in pending, never a limit's words, and offers Try again", () => {
+    const view = notSavedView({ outcome: "session_busy", retryAfter: 60 }, NOW, ZONE);
+    expect(view).toEqual({ icon: "clock", reason: "Tuckaway is busy right now. Wait a minute, then try again.", retry: true });
+    expect(view.reason).toBe(BUSY_MORE_TEXT);
+    expect(notSavedAnnouncement({ outcome: "session_busy", retryAfter: 60 }, NOW, ZONE)).toBe("Not saved. Tuckaway is busy right now. Wait a minute, then try again.");
   });
 
   it("is announced as Not saved, then the reason", () => {

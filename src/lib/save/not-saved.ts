@@ -1,3 +1,4 @@
+import { BUSY_MORE_TEXT } from "@/lib/auth/busy-words";
 import { rowSlowDownText } from "@/lib/limits/slow-down";
 import { rowLimitText, type TimeOptions } from "@/lib/limits/words";
 
@@ -8,8 +9,8 @@ import type { RowError } from "./state";
 // reasons are fixed words, or the limits' words with the reply's numbers and
 // times. Nothing that was added and nothing else from a reply goes into them.
 
-/** The status line's icon: the error icon in `danger`, the pause in `pending`, or the info icon in `foreground`. */
-export type NotSavedIcon = "error" | "pause" | "info";
+/** The status line's icon: the error icon in `danger`, the pause or the clock in `pending`, or the info icon in `foreground`. */
+export type NotSavedIcon = "error" | "pause" | "clock" | "info";
 
 export type NotSavedView = {
   icon: NotSavedIcon;
@@ -35,6 +36,10 @@ const passed = (at: string, now: number) => now >= Date.parse(at);
  * whether a wait for the day is over, after which "Try again" is offered.
  */
 export function notSavedView(error: RowError, now: number, options: TimeOptions = {}): NotSavedView {
+  // Tuckaway is busy (USE-162), decided first: B6's sentences, never a
+  // limit's or a failure's words, and never red. Only a press sends it
+  // again, as the sheet's Save did.
+  if (typeof error !== "string" && error.outcome === "session_busy") return { icon: "clock", reason: BUSY_MORE_TEXT, retry: true };
   if (typeof error === "string") return { icon: "error", reason: REASONS[error], retry: error !== "rejected" };
   if (error.outcome === "slow_down") {
     const view = rowSlowDownText(error.slowDown, now, options);

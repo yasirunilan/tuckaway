@@ -51,6 +51,28 @@ describe("what the state is told", () => {
     });
   });
 
+  // USE-162's busy answer, at a link's or a note's save, a picture's upload
+  // or its confirm: Not saved on its row, with B6's words (the product
+  // owner's ruling 3295980c on USE-172), never a 5xx's words or the sheet.
+  it("is Not saved with B6's words for a busy answer at any step of a save", async () => {
+    const busy = () => Response.json({ error: "session_busy", message: "m" }, { status: 503, headers: { "retry-after": "60" } });
+    const blob = new Blob(["pixels"], { type: "image/webp" });
+    const image = { kind: "image", input: { id: ID, blob, contentType: "image/webp", note: "" } } as const;
+    const answers = [
+      await sendSave(recorder([busy()]).fetcher, { kind: "text", input: { kind: "note", id: ID, note: "n" } }, OWNER),
+      await sendSave(recorder([busy()]).fetcher, image, OWNER),
+      await sendSave(recorder([Response.json({ id: ID }, { status: 201 }), busy()]).fetcher, image, OWNER),
+    ];
+    for (const result of answers) {
+      expect(answerOf(ID, result, NOW)).toEqual({
+        type: "fail",
+        id: ID,
+        error: { outcome: "session_busy", retryAfter: 60 },
+        announce: "Not saved. Tuckaway is busy right now. Wait a minute, then try again.",
+      });
+    }
+  });
+
   it("reads out nothing for another account or a sign-out, whose sheet says why", () => {
     expect(answerOf(ID, { outcome: "account_changed" }, NOW)).toEqual({ type: "fail", id: ID, error: "account_changed", announce: "" });
     expect(answerOf(ID, { outcome: "signed_out" }, NOW)).toEqual({ type: "fail", id: ID, error: "signed_out", announce: "" });
