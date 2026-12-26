@@ -3,6 +3,10 @@
 /* The Quiet Paper tokens. docs/DESIGN.md is the source; change it there first. */
 
 :root {
+  /* The browser's own canvas and controls follow the theme, so a page in dark
+     is dark from its first frame, before this file has loaded (USE-310). The
+     same is declared in the page's head: src/app/document.tsx. */
+  color-scheme: light dark;
   --background: #faf7f2;
   --surface: #ffffff;
   --sunken: #f1ece3;
@@ -318,12 +322,6 @@
   }
 }
 
-@keyframes fade-in {
-  from {
-    opacity: 0;
-  }
-}
-
 /* While the floating Save button shows (USE-184), a control that takes focus
    is scrolled clear of it: the button's 3.5rem, its 1rem from the bottom, the
    safe area, and 1rem to spare. From 48rem the button is hidden. The root
@@ -341,4 +339,129 @@ body {
   background: var(--background);
   color: var(--foreground);
   font-family: var(--font-geist-sans), system-ui, sans-serif;
+}
+
+/* A change between pages (USE-310; docs/DESIGN.md, A6 moment 1). Forward,
+   by a link, the next page fades in as it rises 8px while the one before
+   fades out, both from the commit; the top bar stays where it is and only
+   what differs in it cross-fades. Back, by any way, nothing moves: the page
+   leaving goes at once, with the top bar's old picture, and the page it
+   returns to fades in where it is. A link back is a view transition of type
+   page-back; a step through history is none, and fades by the mark that
+   src/app/(app)/page-change.tsx puts on the document. Forward, the two pages'
+   pictures are each painted on the page colour and blended normally, the new
+   one over the old: where they overlap, the page arriving covers the page
+   leaving instead of both showing at once. A picture is otherwise see-through
+   wherever its page draws nothing, and two letters' soft edges, one over the
+   other, would come out lighter than either page has them. Each page's <main>
+   reaches the bottom of the screen (the body's column, ../document.tsx), so
+   the picture arriving covers all of it, with no edge where a short page
+   ends. The page a Back returns to is the only picture in its change, over
+   the page colour, so it needs none of its own. The top bar's two
+   pictures are one true cross-fade instead: the same time and curve, one
+   going as the other comes, added together, so what the two share (the
+   wordmark) stays exactly as it is and the rest is a mix of the two, never
+   lighter than both. Blended normally, the half-covered edges of shared text
+   would be covered more mid-fade than in either picture. While a change
+   runs, the browser sends every touch to the document's root:
+   page-change.tsx ends the change as the finger comes down, and the tap
+   then reaches what is under it. */
+
+::view-transition-old(*),
+::view-transition-new(*) {
+  mix-blend-mode: normal;
+}
+
+::view-transition-old(.page-out),
+::view-transition-new(.page-in) {
+  background-color: var(--background);
+}
+
+/* The browser cross-fades the document's root over its own 0.25s, unseen:
+   React hides the root's old picture. A change ends only when every part of
+   it has, and React holds what comes later (the rest of a tapped item, S3)
+   until then, so the root takes the arriving page's 180ms too: the change
+   ends when it looks ended (A6, moment 1). The root's pictures take their
+   timing from its group. */
+::view-transition-group(root) {
+  animation-duration: var(--motion-base);
+}
+
+::view-transition-old(.page-out) {
+  animation: page-out var(--motion-fast) var(--ease-leave) both;
+}
+
+::view-transition-new(.page-in) {
+  animation: page-in var(--motion-base) var(--ease-arrive) both;
+}
+
+::view-transition-new(.page-back-in) {
+  animation: fade-in var(--motion-base) var(--ease-arrive) both;
+}
+
+::view-transition-group(top-bar) {
+  animation: none;
+}
+
+::view-transition-old(top-bar),
+::view-transition-new(top-bar) {
+  mix-blend-mode: plus-lighter;
+}
+
+::view-transition-old(top-bar) {
+  animation: page-out var(--motion-base) var(--ease-arrive) both;
+}
+
+::view-transition-new(top-bar) {
+  animation: fade-in var(--motion-base) var(--ease-arrive) both;
+}
+
+:root:active-view-transition-type(page-back)::view-transition-old(top-bar) {
+  animation: none;
+  opacity: 0;
+}
+
+:root:active-view-transition-type(page-back)::view-transition-new(top-bar) {
+  animation: none;
+}
+
+:root[data-page-step] main {
+  animation: page-step var(--motion-base) var(--ease-arrive) both;
+}
+
+@keyframes page-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes page-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+@keyframes page-step {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Also what replaces a loading state (`.rows-arrive`, `.item-arrive`). */
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Reduced motion, which Android's "Remove animations" turns on: the pages
+   swap at once, as before. */
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*),
+  :root[data-page-step] main {
+    animation: none !important;
+  }
 }

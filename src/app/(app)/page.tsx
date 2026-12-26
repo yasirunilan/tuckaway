@@ -10,6 +10,7 @@ import { ItemFrameAsk } from "./item-frame-ask";
 import { ItemList, LoadError } from "./item-list";
 import { HomeHeading } from "./item-row";
 import { ListSkeleton } from "./list-skeleton";
+import { PageChange } from "./page-change";
 import { RowsArrive } from "./rows-arrive";
 import { SessionWatch } from "./session-watch";
 import { HomeTopBar } from "./top-bar";
@@ -25,25 +26,27 @@ export default function Home() {
 
 function HomeMain() {
   return (
-    <main className="mx-auto w-full md:w-[640px]">
-      {/* Hidden from view. Focus goes to it when the control that led away is gone (USE-188). */}
-      <HomeHeading />
-      {/* Reading the session needs the request, so the list sits inside a
-          boundary. A touch on a row, in the list or in search results, asks
-          for the item page's empty frame (USE-313). */}
-      <ItemFrameAsk>
-        <Suspense fallback={<ListSkeleton />}>
-          {/* The list, the guide or the error replaces the loading rows with a fade (look A, moment 9). */}
-          <RowsArrive>
-            <SavedItems />
-          </RowsArrive>
-        </Suspense>
-      </ItemFrameAsk>
-      {/* Outside the boundary, so Save works while the list is still loading.
-          After it, so the floating Save button follows the search box and the
-          list in the tab order. */}
-      <AddControl />
-    </main>
+    <PageChange>
+      <main className="mx-auto w-full grow md:w-[640px]">
+        {/* Hidden from view. Focus goes to it when the control that led away is gone (USE-188). */}
+        <HomeHeading />
+        {/* Reading the session needs the request, so the list sits inside a
+            boundary. A touch on a row, in the list or in search results, asks
+            for the item page's empty frame (USE-313). */}
+        <ItemFrameAsk>
+          <Suspense fallback={<ListSkeleton />}>
+            {/* The list, the guide or the error replaces the loading rows with a fade (look A, moment 9). */}
+            <RowsArrive>
+              <SavedItems />
+            </RowsArrive>
+          </Suspense>
+        </ItemFrameAsk>
+        {/* Outside the boundary, so Save works while the list is still loading.
+            After it, so the floating Save button follows the search box and the
+            list in the tab order. */}
+        <AddControl />
+      </main>
+    </PageChange>
   );
 }
 
