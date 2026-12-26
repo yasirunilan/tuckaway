@@ -2769,7 +2769,7 @@ Every block of saved text sets its own reading direction from its content, and l
 | Metadata, not analyzed | Not analyzed |
 | Token line | Added with Phone shortcut |
 | Pending, status | Reading this page… / Reading this image… / Reading this note… |
-| Pending, paragraph | The summary and tags will show here when it's done. That can take a few minutes. |
+| Pending, paragraph | The summary and tags will show here when it's done. You can close this screen. (USE-172) |
 | Pending, text button | Check now |
 | Pending, text button while asking | Checking… |
 | Failed, status | Page couldn't be read / Image couldn't be read / Note couldn't be read (USE-207) |
@@ -2879,7 +2879,7 @@ All six were accepted by the owner on 6 December 2026 as built.
 - A host outside ASCII is shown as `xn--…`. That is safe against look-alikes and unfriendly to real names in other scripts.
 - "Written automatically. It may be wrong." under every summary.
 - The picture is enlarged inside the app. Opening it in a new tab would be simpler and would put the picture's address in the address bar, where it could be opened as a page.
-- A pending item is refreshed by "Check now" or by coming back to the tab, not by itself.
+- A pending item is refreshed by "Check now" or by coming back to the tab, not by itself. Since USE-172's PR (b) it also changes by itself while its page is on screen, and both of these stay (section 5 of [Saving feels instant (USE-172)](#saving-feels-instant-use-172)).
 - The token line shows for revoked tokens too.
 
 ### Built in USE-21
@@ -6064,7 +6064,7 @@ Today the tags section shows on ready, analyzed items only. It now shows wheneve
 
 #### Words that change with the owner's title and tags
 
-The failed paragraph and the not-analyzed paragraph say what is missing. Once the item has tags, or a title the owner gave it, part of that stops being true. The pending paragraph ("The summary and tags will show here when it's done. That can take a few minutes.") stays: the AI's tags join the owner's when it is done.
+The failed paragraph and the not-analyzed paragraph say what is missing. Once the item has tags, or a title the owner gave it, part of that stops being true. The pending paragraph ("The summary and tags will show here when it's done. You can close this screen.") stays: the AI's tags join the owner's when it is done.
 
 The failed paragraph, in the status block. Since USE-207 this table is its sentence 2, after a sentence 1 chosen by kind and the item's value, and before "Trying again won't help." for a final value; see [A link whose page can't be read (USE-207)](#a-link-whose-page-cant-be-read-use-207). With no value, the paragraph is as below.
 
@@ -7889,7 +7889,7 @@ A value a kind has no sentence 1 for, which the database never writes for it, ta
    * An older `timeout` gets none, with "Try again".
 4. **Waiting for an automatic try: no change.** While an item is pending, the system can't tell a first read from an automatic retry. The row keeps "Reading this page…" and the page keeps "The summary and tags will show here when it's done. That can take a few minutes."
    * **How long the tries really take.** A new save gets 5 tries. The waits add up to about 40 minutes: about 30 seconds, then 2, 8 and 32 minutes. Each try also waits for the next run of the 15-minute backstop, unless another save starts one. So a site that doesn't answer keeps its link reading for about 40 minutes to 2 hours, and for 1.5 to 2 hours when nothing else is saved (README health check 8). A press of "Try again" or "Analyze this" gets 3 tries.
-   * **The designer's call:** keep "That can take a few minutes" here. It is true for nearly every save, and USE-172 owns the reading state. Suggested to USE-172 for links: "That usually takes a few minutes, but can take up to 2 hours if the site doesn't answer."
+   * **The designer's call:** keep "That can take a few minutes" here. It is true for nearly every save, and USE-172 owns the reading state. Suggested to USE-172 for links: "That usually takes a few minutes, but can take up to 2 hours if the site doesn't answer." USE-172 took neither: since its PR (b) the second sentence is "You can close this screen." (the owner, 26 December 2026; section 4 of [Saving feels instant (USE-172)](#saving-feels-instant-use-172)).
 
 **The share result screen** doesn't change. Its "Saved" state shows the row as the save's reply gives it, "Reading this page…" or ready with "Not analyzed", and reading starts only after the save, so it never shows a page that couldn't be read.
 
@@ -7965,7 +7965,7 @@ Built to the sections above, with the words word for word. Where the build settl
 
 ### Decisions (USE-207)
 
-* **The designer's, which the owner may change:** variant A for the row, with "Saved {time}"; the words; the info icon; the retry-limit line in the Limits style; one focus rule for a failed item without "Try again"; keeping "That can take a few minutes"; "Not read" on the import page.
+* **The designer's, which the owner may change:** variant A for the row, with "Saved {time}"; the words; the info icon; the retry-limit line in the Limits style; one focus rule for a failed item without "Try again"; keeping "That can take a few minutes" (USE-172's PR (b) changed it); "Not read" on the import page.
 * **Agreed with the architect, and fixed as final by the team lead:** the seven values (six and none); rows without a value; older `http_status` items sorted by when they failed; no waiting state.
 * **For USE-209** (the title a sharing app sends): no word here changes with a title, and none refers to one, so every state reads right with the shared title and without it. With one, the row's title and the page's heading are that title, shown as plain text like every title; it never goes into the status words, the paragraph or an announcement, and the link block still shows the address. Recommended to that issue: the shared title brings no "You edited the title." line (USE-50); a line saying where the title came from belongs in the header with the other quiet lines, not in the status block; while an item is read, its shared title is muted like any title of an item being read.
 * **For USE-172:** the reading times and the suggested sentence in section 4.
@@ -7974,7 +7974,7 @@ Built to the sections above, with the words word for word. Where the build settl
 
 What a save looks like from the tap to the finished item: **saving**, **still being read**, **not saved** and **couldn't be read**, on home, on the item page and on the share page, for the add sheet, the share sheet and a capture token alike. "Couldn't be read" is USE-207's, as built. The words of every new or changed string wait for the owner's approval, word for word, on USE-172.
 
-The architect's plan (arch110, comment 9aeccb59 on USE-172) shows every kind's row before the server answers, as an image's row already does, and builds this design in three pull requests. Section 10 says which brings what. **PR (a) is built** (see [Built in USE-172's PR (a)](#built-in-use-172s-pr-a)). Parts marked "PR (b), not built yet" or "PR (c), not built yet" are designed but not built: until they are, the app does what the rest of this file says for them.
+The architect's plan (arch110, comment 9aeccb59 on USE-172) shows every kind's row before the server answers, as an image's row already does, and builds this design in three pull requests. Section 10 says which brings what. **PRs (a) and (b) are built** (see [Built in USE-172's PR (a)](#built-in-use-172s-pr-a) and [Built in USE-172's PR (b)](#built-in-use-172s-pr-b)). Parts marked "PR (c), not built yet" are designed but not built: until they are, the app does what the rest of this file says for them.
 
 Stitch, project 8161054487235058509:
 
@@ -7985,8 +7985,8 @@ Stitch, project 8161054487235058509:
 | Home - Not saved, the row stays (recommended) | ad7af6bd… | An image not saved (no answer, with "Try again"), a note refused (no "Try again"), a link over the daily limit |
 | Home - Not saved, the sheet comes back (variant, not taken) | 9e4ad6f4… | Today's behaviour for a failed image, for comparison |
 | Home - Not saved after a reload, and a hold that ended | 78969eca… | A link not saved, shown again after a reload, with no reason line; the line for a note whose hold ended. PR (c), not built yet |
-| Item - Link, being read | 30b905b3… | The status block with the new paragraph and "Check now". PR (b), not built yet |
-| Item - Link, being read, AI credit run out | 989db29b… | The credit notice in place of the paragraph, with the still clock. PR (b), not built yet |
+| Item - Link, being read | 30b905b3… | The status block with the new paragraph and "Check now" |
+| Item - Link, being read, AI credit run out | 989db29b… | The credit notice in place of the paragraph, with the still clock |
 | Share - Saved, link, being read | e48a642e… | Its row in R1 |
 | Share - Saved, link, being read | 0890938e… | Its row in R2 (not taken) |
 
@@ -7995,7 +7995,7 @@ Stitch, project 8161054487235058509:
 | State | Home's list (and search results) | Item page | Share page | Add sheet | Capture token |
 |---|---|---|---|---|---|
 | Saving | Row: site or kind, then "Saving…" (section 2) | None: the item has no page yet | "Saving" state, as built | Closed at the tap for every kind, as for an image today. A sheet that came back to copy first stays open while it saves (section 6) | Nothing to show: the reply comes when it is saved |
-| Saved, still being read | Row: site or kind, "Saved {time}", then "Reading this page…" (section 3) | Status block with the new paragraph, or a pause notice; it changes by itself when done (sections 4 and 5). PR (b), not built yet: until then as built | "Saved" state, its row as on home | Closed; "Saved." is announced, as built | `201 {"id", "status": "saved"}`, as built; never waits for reading |
+| Saved, still being read | Row: site or kind, "Saved {time}", then "Reading this page…" (section 3) | Status block with the new paragraph, or a pause notice; it changes by itself when done (sections 4 and 5) | "Saved" state, its row as on home | Closed; "Saved." is announced, as built | `201 {"id", "status": "saved"}`, as built; never waits for reading |
 | Not saved | Row: "Not saved", the reason, "Try again" where it could work, "Discard" (section 6). Kept through a reload, and a line under the search box when its hold ends: PR (c), not built yet | None | The "Not saved" states, as built; USE-208's kept states once that is built (section 7) | Closed: the row says it. It opens again with what was added, and today's words, when the next step would lose it: when a press finds that another account has signed in on this browser, and until PR (c) when a save is refused because the person was signed out (section 6, "Copy first") | The fixed `error` and `message`, as built (section 8) |
 | Couldn't be read | USE-207's row, as built | USE-207's block, as built | Never shown: the page shows the row as the save's reply gives it | None | None |
 
@@ -8034,13 +8034,11 @@ R1 in detail:
 
 ### 4. The item page while it is read
 
-**PR (b), not built yet.** Until then the item page's pending block is as built: today's paragraph, "The summary and tags will show here when it's done. That can take a few minutes.", and only the whole app's pause notice (USE-100).
-
 The status block stays where it is, and so does its status line. Under the status line, 8px below it, the first of these that applies:
 
 * **The image allowance notice** (USE-166), as built.
-* **The notice of a pause that holds this item back**, in place of the paragraph. Today only the whole app's pause shows here (USE-100). USE-172 adds the others (table below).
-* **The paragraph**, `body-sm` `muted`: **The summary and tags will show here when it's done. You don't need to keep this page open.** It names no time, so it stays true for a wait of 2 hours or more. Today's second sentence, "That can take a few minutes.", goes.
+* **The notice of a pause that holds this item back**, in place of the paragraph. The whole app's pause shows here since USE-100, and the others since USE-172's PR (b) (table below).
+* **The paragraph**, `body-sm` `muted`: **The summary and tags will show here when it's done. You can close this screen.** The owner approved these words on 26 December 2026. It names no time, so it stays true for a wait of 2 hours or more. "You can close this screen." is the import page's sentence, and says "screen" at every width, as it does there. Today's second sentence, "That can take a few minutes.", goes.
 
 **The pause notices.** The words are those `noticeText(…, { place: "item" })` already gives, so none is new:
 
@@ -8056,24 +8054,28 @@ The status block stays where it is, and so does its status line. Under the statu
 * The import pauses hold only imported images, which home lists only once read. The page doesn't know an item was imported, so it keeps the paragraph for them.
 * The item-specific sentences for `credit` and `off` designed under USE-100 (Limits, section 5) stay unbuilt: the shared ones are true here too.
 
-**"Check now" stays**, 4px below, as built, and so does the check when the tab comes back to the front. The page now also changes by itself (section 5), so the button matters less, but not for long waits: with the plan's option B, a change after the first 10 minutes can take up to a minute to show, and "Check now" still shows it at once. Removing it would move many focus rules that point at it (USE-33, USE-50, USE-61, USE-116, USE-207); if the owner wants it gone, that is a small issue of its own.
+**"Check now" stays**, 4px below, as built, and so does the check when the tab comes back to the front. The page now also changes by itself (section 5), so the button matters less, but not for long waits: at home's pace, a change more than about 10 minutes after the save, or after a "Try again" or "Analyze this" pressed on the page, can take up to 15 minutes to show, and "Check now" still shows it at once. Removing it would move many focus rules that point at it (USE-33, USE-50, USE-61, USE-116, USE-207); if the owner wants it gone, that is a small issue of its own.
 
 ### 5. Changing by itself while open
 
-**Home's part is built in USE-336,** to [Home fills in a waiting row by itself (USE-336)](#home-fills-in-a-waiting-row-by-itself-use-336), which holds for home wherever it and this section differ. **The rest is PR (b), not built yet.** Until then the item page and search results change only as built: when the page loads, when its tab comes back to the front, and with the item page's "Check now".
+**Home's part is built in USE-336,** to [Home fills in a waiting row by itself (USE-336)](#home-fills-in-a-waiting-row-by-itself-use-336), which holds for home wherever it and this section differ. **The item page's part is built in PR (b).**
 
-Line 2: while home or the item page is open, a waiting item changes to its finished form within 10 seconds of being read, without a reload. How the page learns it is the plan's (section 10).
+Line 2: while the item page is open and on screen, a waiting item changes to its finished form by itself, without a reload. Line 2 also says how soon. How the page learns it is the plan's (section 10).
 
-**Home and search results.** The row changes in place: the title (the address becomes the page's title, `muted` becomes `foreground`), the metadata (section 3's line becomes the ready line, "Not analyzed" or USE-207's failed line), and the picture when there is one.
+**Home.** The row changes in place: the title (the address becomes the page's title, `muted` becomes `foreground`), the metadata (section 3's line becomes the ready line, "Not analyzed" or USE-207's failed line), and the picture when there is one.
 
 * No animation, no highlight, nothing announced, and focus stays where it is. A row with focus keeps it: it is the same element.
 * A row that grows above the part on screen doesn't move what is on screen (the browser's scroll anchoring; nothing to turn off).
 * Only rows that are loaded and waiting are asked about. Nothing changes while the tab is hidden; on coming back it checks at once, as home does today (USE-154).
-* While reading is paused or turned off, pages ask once a minute instead of every 8 seconds (the plan). Then, and for a minute after reading resumes, an item can take up to 70 seconds to change instead of 10, and a pause notice can stay up to a minute after its pause ended. Line 2 says so since the product owner amended it on 22 December 2026 (answer f234cbd3). No notice names a time that the wait could go past.
-* With the plan's option B (its owner question 3, recommended by the plan and by po111, 3a8ca793), pages ask every 8 seconds for the first 10 minutes of a wait and once a minute after that, so an item that waits longer can take up to a minute to change. po111 words line 2 once the owner answers. Nothing on screen names a time, so no words here change either way.
 * When the account's asks for the day run out (their own limit, section 10), pages stop changing by themselves until the next day, and nothing on screen says so. "Check now", and opening or reloading the item, still show its state.
 
+**Search results don't change by themselves** (the issue's Out of scope; the product owner, 26 December 2026). Nothing asks about them. A result that home or the item page has learned is finished shows its finished row, through home's overlay (USE-336, section 1), and a search that runs again shows every result as it now is.
+
 **The item page.** The page turns into the ready, not-analyzed or failed page, as a press of "Check now" does today, with the same announcement, politely: "Ready", "Not analyzed", or the failed words ("Page couldn't be read", or image, note), also for a failed item with no "Try again", since nothing moves focus to it. Focus stays where it is. If it was on "Check now", which goes, it moves as after a press: to the title when ready, to "Try again" when failed with it, to the status line when failed without it. The words or the move, never both, as USE-207 section 5 says.
+
+* **It asks at home's pace** (USE-336, decision 237), under the same `status` limit, and never within 10 seconds of home's last ask in the same tab (arch207's refresh 2bc35931, section 1). It asks every 10 seconds while the item is under about 10 minutes old, and for about 10 minutes after a "Try again" or "Analyze this" pressed on the page; every 14 minutes after that; and while reading is paused or turned off, at most 5 times an hour, with one ask once the pause's known time passes. So a change, or a pause that ends early, can take up to 15 minutes to show. A pause with a known time ends on the page at that time, as on home: the notice is taken away with no announcement, the paragraph comes back and so does the spinner, without waiting for an ask.
+* **No word on the item page names a shorter wait.** Its only times are a pause's end, "at the latest", which the page keeps to as above, and the answers to a press ("Try again in 24 hours", "Try again in a few minutes", and the busy lines of USE-162 and USE-226), which time the next press, not the page's change.
+* Nothing is asked while the page is hidden, by its tab or by a page change. When it is shown again, an item that finished meanwhile shows within 12 seconds (line 2), and at once when its tab comes back, as built.
 
 **The share page doesn't change by itself.** It shows the row as the save's reply gives it, as built.
 
@@ -8186,7 +8188,7 @@ Nothing on screen. The reply is as built: `201` with `"status": "saved"` as soon
 
 ### 9. Couldn't be read
 
-USE-207 as built, on the row and the item page. "Try again" goes back to section 3's row and section 4's block (from PR (b), not built yet; until then the block as built), with no new item. Nothing new.
+USE-207 as built, on the row and the item page. "Try again" goes back to section 3's row and section 4's block (from PR (b)), with no new item. Nothing new.
 
 ### 10. The architect's plan
 
@@ -8195,7 +8197,7 @@ The plan is arch110's comment 9aeccb59 on USE-172 (22 December 2026). It builds 
 | PR | What it brings to the screen |
 |---|---|
 | (a), built | Every kind's row at the tap ("Saving…"); "Saved" only once the server has the item; the row once saved, with section 3's words, which are what says "Saved" on home (line 1); N2 with "Try again" on the same id and "Discard"; the share page's row; "Added in this visit"; the sheet that comes back first when a press finds another account, or the person signed out (section 6, "Copy first"). Warm-up requests, and a text save that finishes after the app closes, change nothing on screen |
-| (b), not built yet | Live refresh on the item page and in search results (section 5; home's is built in USE-336); the item page's paragraph and pause notices (section 4) |
+| (b), built | Live refresh on the item page (section 5; home's is built in USE-336, and search results don't change by themselves); the item page's paragraph and pause notices (section 4) |
 | (c), not built yet | After USE-208 merges: rows kept through a reload and signing in again, "Sign in again" and the signed-out reason on a row, and the line when a hold ends or another account's sign-in ended a row (section 6) |
 
 1. **The row comes first for every kind** (PR a).
@@ -8204,7 +8206,7 @@ The plan is arch110's comment 9aeccb59 on USE-172 (22 December 2026). It builds 
    * **Another account signing in on this browser** ends the first account's rows at once, as the plan has it and po111 confirmed (f234cbd3). A press that finds it shows them first in the sheet (section 6, "Copy first"). The first account is told if it signs in here again within 7 days, with section 6's line for that case. That needs a record bound to it, holding nothing that was added, that the other account never sees. The plan's records do (arch111's plan v9 for USE-208). Signing out, a session ended from elsewhere and deleting the account remove only that account's records, so the other account's sign-out here leaves the first account's record until its 7 days are up (po111, des110's option 2 on USE-208).
    * **A session ended from elsewhere** removes the rows as soon as this browser finds out, and a session that only ran out leaves them (po111, 278f63f6). The plan carries it (arch110, 9aeccb59, as changed after 00:30 UTC on 22 December 2026): every mark lives 10 minutes, as the privacy page promises; the browser is emptied at once wherever the page's script reads the reply that ended the session, and the share worker empties at once on its own request. Its one stated case is a reply that is read but whose page never runs its script within 10 minutes: the rows then stay until their hold ends, never reach another account, and come back if the same account signs in again.
 3. **The share page's 10 minutes** are unchanged (po111): 10 minutes, then USE-208's limit for the shares it keeps. A record of a share whose 10 minutes end while its page isn't shown, so home can show W22 and W23 (section 7), was asked of the plan on 22 December 2026.
-4. **Asking whether items are done** (PR b) uses a request kind of its own, `status`, with its own limits (the plan's owner question 3), so it never uses the item page's. Pages ask every 8 seconds, only while visible and only about waiting items on screen; once a minute while reading is paused or turned off; and, with the plan's option B, once a minute after the first 10 minutes of a wait (section 5).
+4. **Asking whether items are done** uses a request kind of its own, `status`, with its own limits (the plan's owner question 3), so it never uses the item page's. Home's asks are built in USE-336 (decision 237). PR (b) has the item page ask at the same pace, under the same limits and floor (arch207's refresh 2bc35931), only while it is on screen and its item waits (section 5).
 5. **The item page learns of a pause while it waits** (PR b): the status reply carries the reading pauses.
 6. **A repeated id** is already answered as saved, for every kind and both steps of a picture.
 
@@ -8219,7 +8221,7 @@ The plan is arch110's comment 9aeccb59 on USE-172 (22 December 2026). It builds 
 * Every state is words with an icon; colour never carries it alone. "Saved" is always in words.
 * Text contrast as the colour table: `pending` 6.7, `danger` 6.9, `muted` 5.6 to 1 in light.
 * Every button is at least 44px tall, with the visible focus style.
-* Live changes (PR (b), not built yet) don't move focus or scroll, and announce only on the item page (section 5). Home's are built in USE-336 and follow its sections 2 and 3: focus stays, one line is said per answer that finishes rows, and on a phone the page moves only by USE-297's rule. The one exception is a hold that ends while home is shown (PR (c), not built yet): line 1 is said once, and focus moves only if it was in the row that went (section 6).
+* Live changes (on the item page from PR (b)) don't move scroll, and don't move focus unless it was on "Check now", which goes. They announce only on the item page (section 5). Home's are built in USE-336 and follow its sections 2 and 3: focus stays, one line is said per answer that finishes rows, and on a phone the page moves only by USE-297's rule. The one exception is a hold that ends while home is shown (PR (c), not built yet): line 1 is said once, and focus moves only if it was in the row that went (section 6).
 * Announcements hold fixed words only.
 
 ### 13. Do not approximate
@@ -8228,7 +8230,7 @@ The plan is arch110's comment 9aeccb59 on USE-172 (22 December 2026). It builds 
 * No time, and no "usually", anywhere in the waiting state: row, item page or share page.
 * A row that isn't saved never looks saved: `muted` title, no time, "Not saved" in words, not a link.
 * "Try again" only where another try could work, and always with the same id. Nothing on home sends by itself.
-* Every pause that holds an item back is named on its page (from PR (b), not built yet).
+* Every pause that holds an item back is named on its page (from PR (b)).
 * Changes made by themselves never move focus or the page, except to keep focus when its row goes (section 6), and on a phone to keep the focused control clear of the Save button and on screen, by USE-297's rule (USE-336 section 2).
 * What was added never just disappears. When a press would drop it for a reason the person didn't choose, the sheet shows it first, where it can be copied, and no "Reload" for another account, on any page, goes before that (section 6). From PR (c), a hold that ends, or another account's sign-in, leaves a line on home, and the line holds nothing that was added. The exceptions are po111's: "Sign out" and a session ended from elsewhere, without a word, and a reload the page makes by itself (section 6, "Copy first").
 * A row that isn't saved shows only to the account that added it, in the browser it was added in.
@@ -8240,10 +8242,18 @@ Sections 1 to 3, section 6 but for what PR (c) brings, and section 7's row, with
 * **A sheet that came back, closed while it saves** (its close button, Escape, or leaving home): saved, its row shows at the top as saved and the kept draft goes; refused, it comes back next with the refusal's words, before any draft already waiting, as a failed save that waited did before.
 * **The warm-ups** (decision 209) change nothing on screen. The sheet warms the save when it opens, and the upload when a picture is chosen or the sheet opens with one; the share page's worker warms them at a share.
 
+### Built in USE-172's PR (b)
+
+Sections 4 and 5 for the item page, with the words word for word: the paragraph, the three pause notices, and the page changing by itself at home's pace (arch207's refresh 2bc35931). Where the build settles something those sections leave open:
+
+* **The page's clock is the server's.** The page reckons the server's time from when the server read the page and from each answer, so a device clock that is off ends a pause neither early nor late. A pause with a known time ends at that time, also between the clock's 30-second steps.
+* **Coming back to the tab** reads the item at once, as built, and a change it finds is said once, as a change the page finds by itself (section 5).
+* **Shown again by Back or Forward,** the page asks at once, and no sooner than 10 seconds after the last answer in the tab.
+
 ### Decisions (USE-172)
 
 * **The designer's, which the owner may change:** R1 for the row; N2 for a save that fails on home; keeping "Check now"; the paragraph's words; every pause's notice on the item page with the words it already has; "Added in this visit"; the sheet as the way to copy first, one item at a time, with the step that drops them only in the last, and saving from it in place.
-* **The product owner's** (7eb03c9a, 278f63f6, f234cbd3, 3a8ca793 and 398a5391, 22 December 2026): a row that isn't saved is kept in this browser for its account, through a reload and a session that only ran out. It goes without a word and with no warning first at "Sign out" and "Sign out everywhere", when the session was ended from elsewhere, and when the account is deleted here, at once when another account signs in, and with a line when its hold ends; nothing else removes it, and signing in again as the same person isn't a sign-out (the closed list po111 ruled for USE-208, 0bbad04f). Each of those removes only what is kept for its own account: another account's records stay until their 7 days are up (po111, des110's option 2 on USE-208). Until (c) it lives in the page's memory only, and a signed-out failure keeps today's sheet. Wherever a step the person takes would lose what was added, they are told first and can copy it; when the page finds another account by itself, it loads again as built, and what wasn't saved isn't shown. While reading is paused or turned off, an item may take up to 70 seconds to change. Kept shares follow the same rule for sign-outs. The share page keeps its 10 minutes until USE-208; a capture token's replies don't change; home never sends again by itself.
+* **The product owner's** (7eb03c9a, 278f63f6, f234cbd3, 3a8ca793 and 398a5391, 22 December 2026): a row that isn't saved is kept in this browser for its account, through a reload and a session that only ran out. It goes without a word and with no warning first at "Sign out" and "Sign out everywhere", when the session was ended from elsewhere, and when the account is deleted here, at once when another account signs in, and with a line when its hold ends; nothing else removes it, and signing in again as the same person isn't a sign-out (the closed list po111 ruled for USE-208, 0bbad04f). Each of those removes only what is kept for its own account: another account's records stay until their 7 days are up (po111, des110's option 2 on USE-208). Until (c) it lives in the page's memory only, and a signed-out failure keeps today's sheet. Wherever a step the person takes would lose what was added, they are told first and can copy it; when the page finds another account by itself, it loads again as built, and what wasn't saved isn't shown. While reading is paused or turned off, an item may take up to 70 seconds to change; since USE-336 and PR (b), at home's pace, up to 15 minutes (section 5). Kept shares follow the same rule for sign-outs. The share page keeps its 10 minutes until USE-208; a capture token's replies don't change; home never sends again by itself.
 * **For the owner, word for word, before merge:** the final list in the design comment on USE-172 (940a1767), updated on 22 December 2026 to match the plan, with the pull request that first shows each line.
 * **For the architect:** section 10.
 
@@ -8588,11 +8598,11 @@ The architect's plan (04b915ca) took the states the designer sent on 21 and 22 D
 
 **Nothing new to draw.** The row turns into states home already draws: Ready, Ready not analyzed, Failed (USE-207) and "can't be shown" (USE-136), from Item status under Components. The Stitch screens that show them are Home - Saving and being read, R1 (USE-172) and USE-207's. This spec covers lines 2 and 3: what the row does as it changes, what stays still, and what a screen reader hears. How home learns of the change, and how often it asks, is the architect's plan (lines 4 to 6).
 
-It builds on USE-172's design for live refresh: section 5, "Changing by itself while open", of [Saving feels instant (USE-172)](#saving-feels-instant-use-172) above. For home, this section replaces that section's home part wherever the two differ: home says what finished (section 3 below; that part had "nothing announced", and line 3 asks for an announcement), a row's picture stays as it was, on a phone the page can move by USE-297's rule (section 2), and home asks at the pace in section 5 below. The item page, and search results apart from the overlay in section 1, change by themselves only from USE-172's PR (b).
+It builds on USE-172's design for live refresh: section 5, "Changing by itself while open", of [Saving feels instant (USE-172)](#saving-feels-instant-use-172) above. For home, this section replaces that section's home part wherever the two differ: home says what finished (section 3 below; that part had "nothing announced", and line 3 asks for an announcement), a row's picture stays as it was, on a phone the page can move by USE-297's rule (section 2), and home asks at the pace in section 5 below. The item page changes by itself only from USE-172's PR (b). Search results never do: they change only through the overlay in section 1, or when the search runs again (USE-172's Out of scope).
 
 ### 1. The row changes in place, and nothing else does
 
-* **Which rows.** Home's waiting rows: those on the first page, on every page "Show more" brought, and those saved in this visit. Search results aren't asked about, because they stay in USE-172. A result that is also one of home's waiting rows shows the finished row too, through the same overlay the item page feeds today (the plan). While a search shows, the list behind it changes, so clearing the search shows the finished rows.
+* **Which rows.** Home's waiting rows: those on the first page, on every page "Show more" brought, and those saved in this visit. Search results aren't asked about, and don't change by themselves (USE-172's Out of scope). A result that is also one of home's waiting rows shows the finished row too, through the same overlay the item page feeds today (the plan). While a search shows, the list behind it changes, so clearing the search shows the finished rows.
 * **"Added in this visit" too.** When the list couldn't load, the rows added in this visit show above "Couldn't load your items", under the label "Added in this visit" (USE-172 section 6). Those that are saved and waiting change by themselves in the same way (the plan). Every rule here holds for them: the row changes in place, section 2's focus rule holds, and section 3's line counts them. A row still saving, or one that says "Not saved", isn't asked about: it changes only as USE-172 says, when its save is answered, or at "Try again" or "Discard". When a row there grows, the error block below it moves down at once, and it keeps its space below "Try again" (USE-297).
 * **What changes.** The row takes its finished state exactly as home draws it on a load, except for its picture:
   * the title: a link's address becomes the page's title, and `muted` becomes `foreground` (a failed row's title stays, in `foreground`);
@@ -8922,9 +8932,9 @@ If the owner chooses USE-162's W2, nothing here changes: W2 changes only the bus
   - The logo mark and the gear are decoration: TalkBack skips them, the home link is read as "Tuckaway, home", and the button as "Settings" (USE-315). The share page's circle and check are decoration too, and "Saved." is announced as today (USE-325). A site tile is decoration too, and its letter is at least 4.5 to 1 (USE-323).
   - The item page's first frame (USE-313) is announced once, by its heading or by the tab's title (A5's "TalkBack and focus"); the title is outside the busy part, the title takes no focus, and when the server's answer changes the title's words, nothing is announced. TalkBack's cursor on that title is treated as on today's loading state.
 - An invitation to do something outside the app says, before each of its links, what that step takes and who will see what (USE-174). Its steps come in order, each with its own link. Only the last step's link and "No thanks" end it, for good on every device, and after the last link every step stays on screen until home is next loaded.
-- A wait whose end isn't known names no time and no "usually". It says what happens when the wait ends, and that nothing has to stay open (USE-172; on the item page from its PR (b), not built yet).
+- A wait whose end isn't known names no time and no "usually". It says what happens when the wait ends, and that nothing has to stay open (USE-172; on the item page from its PR (b)).
 - A save that fails after its row showed keeps the row where it was. It says "Not saved" and why in words, keeps what was added until it is saved or discarded, and never sends again by itself (USE-172). Until its PR (c), not built yet, a reload loses it; from (c) it is kept in that browser for that account until it is saved, discarded or signed out, or its hold ends, and when the hold ends, a line says so.
-- A row that changes by itself as its item is read leaves focus where it is. In search results it says nothing and leaves scroll where it is (USE-172, PR (b), not built yet). On home one line is said per answer that finishes rows, and on a phone the page moves only by USE-297's rule (USE-336).
+- A row that changes by itself as its item is read leaves focus where it is. In search results it says nothing and leaves scroll where it is (USE-172 and USE-336). On home one line is said per answer that finishes rows, and on a phone the page moves only by USE-297's rule (USE-336).
 - A busy sign-in service never looks like being signed out: no sign-in page, no "Sign in again", no padlock, no `danger`, and no request for a new code. Busy is said in words: by the busy page's heading, or by a line with the clock icon in the place where something didn't happen. What was on screen or typed stays, and "Sign out" still works (USE-162).
 
 ## Stitch drift

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import type { BudgetStatus } from "@/lib/budget/status";
 
-import { askedRows, askStatus, finishedLine, floor, LIVE_PACE, nextAsk, resetLiveHalt, startPace, WaitingRowsWatch, type LiveHandlers, type PacedRow, type PaceState, type WaitingRow } from "./live";
+import { askedRows, askStatus, finishedLine, floor, LIVE_PACE, nextAsk, resetLiveHalt, startPace, WaitingItemWatch, WaitingRowsWatch, type ItemLiveHandlers, type LiveHandlers, type PacedRow, type PaceState, type WaitingRow } from "./live";
 import { toItem } from "./client";
 import type { SeenRow } from "./opened";
 import { MAX_TITLE_LENGTH, UNREADABLE_TITLE } from "./summary";
@@ -111,6 +111,17 @@ describe("the pace (USE-336)", () => {
     // A pause that ends after the slow pace's ask keeps that one.
     expect(nextAsk(at({ offset: 0, pause: { resumesAt: ends(20) } }), rows)).toBe(T0 + 14 * 60_000);
     expect(LIVE_PACE.pausedGapMs).toBe(13 * 60_000);
+  });
+
+  it("keeps the fast pace for 10:12 after a press sent an old item back to be read, by the device's clock, and not while paused (USE-172's PR (b))", () => {
+    const old = [paced(1, T0 - 86_400_000)];
+    // The server's clock runs 15 minutes behind: the press's span is the device's alone.
+    const answered = (pressedAt: number | null, change: Partial<PaceState> = {}) => at({ statusAt: T0, offset: -900_000, pressedAt, ...change });
+    expect(nextAsk(answered(null), old)).toBe(T0 + 840_000);
+    expect(nextAsk(answered(T0 - 611_999), old)).toBe(T0 + 10_000);
+    expect(nextAsk(answered(T0 - 612_000), old)).toBe(T0 + 840_000);
+    expect(nextAsk(answered(T0 - 1000, { pause: { resumesAt: null } }), old)).toBe(T0 + 840_000);
+    expect(startPace(T0).pressedAt).toBeNull();
   });
 
   it("never asks sooner than 10 s after the last status answer, nor before a refusal's wait", () => {
@@ -357,26 +368,40 @@ function world(options: { answer?: Answer; up?: () => number; down?: () => numbe
     if (reply === "offline") throw new TypeError("Failed to fetch");
     return Response.json(reply.body, { status: reply.status, headers: reply.headers });
   };
-  const heard = { finished: [] as string[][], budgets: [] as BudgetStatus[], changed: 0, signedOut: 0 };
+  const heard = { finished: [] as string[][], budgets: [] as BudgetStatus[], changed: 0, signedOut: 0, settled: 0 };
   const handlers: LiveHandlers = {
     onFinished: (rows) => heard.finished.push(rows.map((one) => `${one.id.slice(-2)}:${one.kind}:${one.status}`)),
     onBudget: (budget) => heard.budgets.push(budget),
     onAccountChanged: () => (heard.changed += 1),
     onSignedOut: () => (heard.signedOut += 1),
   };
+  const deps = {
+    fetcher,
+    now: () => now,
+    setTimer: (run: () => void, ms: number) => {
+      const timer = next++;
+      timers.set(timer, { at: now + ms, run });
+      return timer;
+    },
+    clearTimer: (timer: unknown) => void timers.delete(timer as number),
+    visible: () => visible,
+  };
   const make = () => {
-    const watch = new WaitingRowsWatch(OWNER, {
-      fetcher,
-      now: () => now,
-      setTimer: (run, ms) => {
-        const timer = next++;
-        timers.set(timer, { at: now + ms, run });
-        return timer;
-      },
-      clearTimer: (timer) => void timers.delete(timer as number),
-      visible: () => visible,
-    });
+    const watch = new WaitingRowsWatch(OWNER, deps);
     watch.handle(handlers);
+    return watch;
+  };
+  const itemHandlers: ItemLiveHandlers = {
+    onSettled: () => (heard.settled += 1),
+    onBudget: handlers.onBudget,
+    onAccountChanged: handlers.onAccountChanged,
+    onSignedOut: handlers.onSignedOut,
+  };
+  /** The item page's watch for row `n`, saved at `savedAt` by the server's clock, on a page the server read at `serverNow` (USE-172's PR (b)). */
+  const makeItem = (n: number, savedAt: number, serverNow: number | null = now + offset) => {
+    serverSaves.set(id(n), savedAt);
+    const watch = new WaitingItemWatch(OWNER, { id: id(n), kind: "note", createdAt: iso(savedAt) }, serverNow, deps);
+    watch.handle(itemHandlers);
     return watch;
   };
   /** Lets every answer on its way take its next steps. */
@@ -398,6 +423,7 @@ function world(options: { answer?: Answer; up?: () => number; down?: () => numbe
   };
   return {
     make,
+    makeItem,
     run,
     arrivals,
     others,
@@ -1154,4 +1180,399 @@ describe("on a device whose clock is off (USE-336, lines 1 and 5)", () => {
     expect(w.heard.finished).toEqual([["02:note:ready"]]);
     expect(w.arrivals.at(-1)!.at).toBeLessThanOrEqual(T0 + 3_600_000 + 42_000);
   });
+});
+
+const times = (w: ReturnType<typeof world>) => w.arrivals.map((one) => one.at - T0);
+const every = (from: number, to: number, step = 10_000) => Array.from({ length: (to - from) / step + 1 }, (_, n) => from + n * step);
+
+describe("the item page's loop (USE-172's PR (b), the architect's refresh 2bc35931)", () => {
+  it("asks about its item 10 s after the page's read while it is under 10:12 old by the server's clock, then every 14 minutes", async () => {
+    const w = world();
+    const watch = w.makeItem(1, T0 - 60_000);
+    watch.show();
+    await w.run(T0 + 1_400_000);
+    // The last fast answer is at 9:20 after the save; the one at 9:20 + 10 s is past 10:12.
+    expect(times(w)).toEqual([...every(10_000, 560_000), 1_400_000]);
+    expect(w.arrivals.every((one) => one.ids.length === 1 && one.ids[0] === id(1))).toBe(true);
+    expect(w.others).toEqual([]);
+  });
+
+  it("dates an item saved long ago by the page's read, so it starts at the slow pace; with no time for the read, at the fast one until an answer dates it", async () => {
+    // The server's clock runs 5 minutes ahead of the device's.
+    const w = world({ offset: 300_000 });
+    w.makeItem(1, T0 - 3_600_000).show();
+    await w.run(T0 + 840_000);
+    expect(times(w)).toEqual([840_000]);
+
+    resetLiveHalt();
+    const unknown = world({ offset: 300_000 });
+    unknown.makeItem(1, T0 - 3_600_000, null).show();
+    await unknown.run(T0 + 850_000);
+    expect(times(unknown)).toEqual([10_000, 850_000]);
+  });
+
+  it("after a press sent an old item back to be read, asks at the fast pace for 10:12 by the device's clock, then every 14 minutes", async () => {
+    const w = world({ offset: -900_000 });
+    const watch = w.makeItem(1, T0 - 900_000 - 86_400_000);
+    watch.show();
+    await w.run(T0 + 100_000);
+    expect(times(w)).toEqual([]);
+    watch.pressed();
+    await w.run(T0 + 1_560_000);
+    expect(times(w)).toEqual([...every(110_000, 720_000), 1_560_000]);
+  });
+
+  it("starts at the slow pace while the page's own ceiling pauses reading, asks at most 5 times in any hour, and once at the pause's known end", async () => {
+    const paused: BudgetStatus = { ...PAUSED, paused: "credit", resumesAt: null };
+    const w = world({ answer: answering(() => false, { budget: paused }) });
+    const watch = w.makeItem(1, T0 - 1000);
+    watch.setBudget(paused);
+    watch.show();
+    await w.run(T0 + DAY - 1);
+    expect(times(w)[0]).toBe(840_000);
+    expect(busiest(w.arrivals.map((one) => one.at), 3_600_000)).toBeLessThanOrEqual(5);
+    expect(w.heard.budgets.length).toBe(w.arrivals.length);
+
+    resetLiveHalt();
+    const end = T0 + 810_000;
+    const ending = world({ answer: (ids, at) => answering(() => false, { budget: at < end ? { ...PAUSED, resumesAt: new Date(end).toISOString() } : { ...PAUSED, paused: null, resumesAt: null } })(ids, at) });
+    const again = ending.makeItem(1, T0 - 1000);
+    again.setBudget({ ...PAUSED, resumesAt: new Date(end).toISOString() });
+    again.show();
+    await ending.run(T0 + 1_650_000);
+    // At the pause's end, and then the pace of an item over 10:12 old.
+    expect(times(ending)).toEqual([810_000, 1_650_000]);
+  });
+
+  it("after asks that fail, waits 16, 32 and 60 s, and after a refusal its Retry-After, then keeps the pace", async () => {
+    let failures = 3;
+    const w = world({ answer: (ids, at) => (failures-- > 0 ? { status: 500, body: { error: "server_error" } } : answering()(ids, at)) });
+    w.makeItem(1, T0).show();
+    await w.run(T0 + 130_000);
+    expect(times(w)).toEqual([10_000, 26_000, 58_000, 118_000, 128_000]);
+
+    resetLiveHalt();
+    let refused = true;
+    const slowed = world({ answer: (ids, at) => (refused ? ((refused = false), refusal(45)) : answering()(ids, at)) });
+    slowed.makeItem(1, T0).show();
+    await slowed.run(T0 + 65_000);
+    expect(times(slowed)).toEqual([10_000, 55_000, 65_000]);
+  });
+
+  it("starts the pace again from the page's own read that brought the item, \"Check now\" or the tab shown again, and waits for a read on its way", async () => {
+    const w = world();
+    const watch = w.makeItem(1, T0);
+    watch.show();
+    await w.run(T0 + 5_000);
+    watch.readStarted();
+    await w.run(T0 + 8_000);
+    watch.readEnded(true);
+    await w.run(T0 + 20_000);
+    watch.readStarted();
+    await w.run(T0 + 40_000);
+    // Nothing is asked while the read is on its way, and a read that brought nothing isn't an answer.
+    expect(times(w)).toEqual([18_000]);
+    watch.readEnded(false);
+    await w.run(T0 + 40_000);
+    expect(times(w)).toEqual([18_000, 40_000]);
+  });
+
+  it("asks nothing while the router hides the page or the tab is hidden, and asks at once when it is shown again after the pace's time", async () => {
+    const w = world();
+    const watch = w.makeItem(1, T0);
+    watch.show();
+    await w.run(T0 + 10_000);
+    watch.hide();
+    await w.run(T0 + 3_600_000);
+    expect(times(w)).toEqual([10_000]);
+    watch.show();
+    await w.run(T0 + 3_600_000);
+    expect(times(w)).toEqual([10_000, 3_600_000]);
+    w.setVisible(false);
+    watch.visibilityChanged();
+    await w.run(T0 + 7_200_000);
+    expect(times(w)).toHaveLength(2);
+    w.setVisible(true);
+    watch.visibilityChanged();
+    await w.run(T0 + 7_200_000);
+    expect(times(w)).toEqual([10_000, 3_600_000, 7_200_000]);
+  });
+
+  it("shown again by the router, at the slow pace, asks at once at the floor, 10 s after the last answer at the soonest, not at the 14-minute time; while paused too", async () => {
+    // Saved an hour ago: the slow pace. Answers at 14:00.
+    const w = world();
+    const watch = w.makeItem(1, T0 - 3_600_000);
+    watch.show();
+    await w.run(T0 + 840_000);
+    expect(times(w)).toEqual([840_000]);
+    // Back 2 minutes later, Forward 1 minute after that: asked at once.
+    await w.run(T0 + 960_000);
+    watch.hide();
+    await w.run(T0 + 1_020_000);
+    watch.show();
+    await w.run(T0 + 1_020_000);
+    expect(times(w)).toEqual([840_000, 1_020_000]);
+    // Then the slow pace again, from that answer.
+    await w.run(T0 + 1_860_000);
+    expect(times(w)).toEqual([840_000, 1_020_000, 1_860_000]);
+    // Back and Forward within 4 s of an answer: at 10 s after it, not sooner.
+    watch.hide();
+    await w.run(T0 + 1_862_000);
+    watch.show();
+    await w.run(T0 + 1_864_000);
+    expect(times(w)).toHaveLength(3);
+    await w.run(T0 + 1_870_000);
+    expect(times(w)).toEqual([840_000, 1_020_000, 1_860_000, 1_870_000]);
+    // The page's own read counts as the answer it is: no ask after it for being shown again.
+    watch.hide();
+    watch.show();
+    watch.readStarted();
+    await w.run(T0 + 1_900_000);
+    watch.readEnded(true);
+    await w.run(T0 + 1_900_000 + 839_999);
+    expect(times(w)).toHaveLength(4);
+
+    // While reading is paused, the same: shown again asks at the floor.
+    resetLiveHalt();
+    const paused = world();
+    const held = paused.makeItem(1, T0 - 60_000);
+    held.setBudget({ spentUsd: 3, ceilingUsd: 3, paused: "credit", resumesAt: null });
+    held.show();
+    await paused.run(T0 + 840_000);
+    expect(times(paused)).toEqual([840_000]);
+    held.hide();
+    await paused.run(T0 + 900_000);
+    held.show();
+    await paused.run(T0 + 900_000);
+    expect(times(paused)).toEqual([840_000, 900_000]);
+  });
+
+  it("asks no sooner for being shown the first time: the page's own read is its answer", async () => {
+    const w = world();
+    const watch = w.makeItem(1, T0 - 3_600_000);
+    // Drawn hidden, as a page the router keeps behind another, then shown.
+    await w.run(T0 + 30_000);
+    watch.show();
+    await w.run(T0 + 839_999);
+    expect(times(w)).toEqual([]);
+    await w.run(T0 + 840_000);
+    expect(times(w)).toEqual([840_000]);
+  });
+
+  it("gives the page the server's clock less the device's: from the page's read, then from each answer", async () => {
+    const w = world({ offset: -300_000 });
+    const watch = w.makeItem(1, T0 - 60_000, T0 - 280_000);
+    expect(watch.serverOffset()).toBe(-280_000);
+    watch.show();
+    await w.run(T0 + 10_000);
+    expect(times(w)).toEqual([10_000]);
+    expect(watch.serverOffset()).toBe(-300_000);
+    expect(w.makeItem(2, T0, null).serverOffset()).toBe(0);
+  });
+
+  it("hands the page each answer that finds the item finished, and asks no more once an answer left it out", async () => {
+    let finished = false;
+    const w = world({ answer: (ids, at) => answering(() => finished)(ids, at) });
+    const watch = w.makeItem(1, T0);
+    watch.show();
+    await w.run(T0 + 20_000);
+    expect(w.heard.settled).toBe(0);
+    finished = true;
+    await w.run(T0 + 30_000);
+    expect(w.heard.settled).toBe(1);
+
+    resetLiveHalt();
+    const left = world({ answer: (_ids, at) => answering()([], at) });
+    const gone = left.makeItem(1, T0);
+    gone.show();
+    await left.run(T0 + 3_600_000);
+    gone.hide();
+    gone.show();
+    await left.run(T0 + 7_200_000);
+    expect(times(left)).toEqual([10_000]);
+    expect(left.heard.settled).toBe(1);
+  });
+
+  it("shows nothing for an answer that lands once the page is hidden, and asks again once it is shown", async () => {
+    const w = world({ answer: answering(() => true), down: () => 2_000 });
+    const watch = w.makeItem(1, T0);
+    watch.show();
+    await w.run(T0 + 11_000);
+    watch.hide();
+    await w.run(T0 + 60_000);
+    expect(w.heard.settled).toBe(0);
+    watch.show();
+    await w.run(T0 + 62_000);
+    expect(w.heard.settled).toBe(1);
+  });
+
+  it("on 401, has the session checked at once; on 409 or an answer for another account, takes the page down; and asks no more", async () => {
+    const signedOut = world({ answer: () => ({ status: 401, body: { error: "unauthorized" } }) });
+    signedOut.makeItem(1, T0).show();
+    await signedOut.run(T0 + 3_600_000);
+    expect(signedOut.arrivals).toHaveLength(1);
+    expect(signedOut.heard).toMatchObject({ signedOut: 1, settled: 0 });
+
+    for (const answer of [
+      () => ({ status: 409, body: { error: "account_changed" } }),
+      (ids: string[], at: number) => ({ status: 200, body: { items: ids.map((one) => ({ id: one, status: "ready", savedAt: iso(T0), row: READY })), now: new Date(at).toISOString(), owner: OTHER } }),
+    ]) {
+      resetLiveHalt();
+      const changed = world({ answer });
+      changed.makeItem(1, T0).show();
+      await changed.run(T0 + 3_600_000);
+      expect(changed.arrivals).toHaveLength(1);
+      expect(changed.heard).toMatchObject({ changed: 1, settled: 0 });
+    }
+  });
+});
+
+describe("one floor for the document: home's loop and the item page's (USE-172's PR (b))", () => {
+  it("opening an item, Back, then Forward and Back again in one tab: each ask comes 10 s after the other loop's answer, not at its own page's time", async () => {
+    const w = world();
+    const home = w.make();
+    home.show();
+    home.setRows([row(1, T0)]);
+    // The item is opened at 5 s, its page read then; Back at 8 s.
+    await w.run(T0 + 5_000);
+    home.hide();
+    const page = w.makeItem(2, T0);
+    page.show();
+    await w.run(T0 + 8_000);
+    page.hide();
+    home.readStarted();
+    home.show();
+    home.pageRead(null);
+    // Home asks at 10 s. Forward at 12 s: the item page's own time is 15 s, but home's answer was at 10 s.
+    await w.run(T0 + 12_000);
+    home.hide();
+    page.show();
+    // Back at 22 s: home's own time, 20 s, has passed, but the item page's answer was at 20 s.
+    await w.run(T0 + 22_000);
+    page.hide();
+    home.readStarted();
+    home.show();
+    home.pageRead(null);
+    await w.run(T0 + 30_000);
+    expect(w.arrivals.map((one) => [one.at - T0, one.ids])).toEqual([
+      [10_000, [id(1)]],
+      [20_000, [id(2)]],
+      [30_000, [id(1)]],
+    ]);
+  });
+
+  it("waits for an ask still on its way from the other loop, then 10 s after its answer", async () => {
+    const w = world({ up: () => 3_000, down: () => 3_000 });
+    const home = w.make();
+    home.show();
+    home.setRows([row(1, T0)]);
+    await w.run(T0 + 11_000);
+    // Home's ask left at 10 s and is answered at 16 s; the item page's own time has passed.
+    const page = w.makeItem(2, T0, null);
+    page.pressed();
+    home.hide();
+    page.show();
+    await w.run(T0 + 30_000);
+    expect(times(w)).toEqual([13_000, 29_000]);
+  });
+
+  it("a refusal one loop gets holds the other until its Retry-After", async () => {
+    let refused = true;
+    const w = world({ answer: (ids, at) => (refused ? ((refused = false), refusal(60)) : answering()(ids, at)) });
+    const home = w.make();
+    home.show();
+    home.setRows([row(1, T0)]);
+    await w.run(T0 + 15_000);
+    home.hide();
+    w.makeItem(2, T0).show();
+    await w.run(T0 + 70_000);
+    expect(w.arrivals.map((one) => [one.at - T0, one.ids])).toEqual([
+      [10_000, [id(1)]],
+      [70_000, [id(2)]],
+    ]);
+  });
+
+  // QA's case on #294 (qa113): the same hold, the other way round.
+  it("a refusal the item page's loop gets holds home's until its Retry-After", async () => {
+    let refused = true;
+    const w = world({ answer: (ids, at) => (refused ? ((refused = false), refusal(60)) : answering()(ids, at)) });
+    const page = w.makeItem(2, T0);
+    page.show();
+    await w.run(T0 + 15_000);
+    page.hide();
+    const home = w.make();
+    home.show();
+    home.setRows([row(1, T0)]);
+    await w.run(T0 + 75_000);
+    expect(w.arrivals.map((one) => [one.at - T0, one.ids])).toEqual([
+      [10_000, [id(2)]],
+      [70_000, [id(1)]],
+    ]);
+  });
+
+  it.each([
+    ["403", () => ({ status: 403, body: { error: "forbidden_origin" } })],
+    ["503 not_ready", () => ({ status: 503, body: { error: "not_ready" } })],
+  ])("on %s to either loop, both stop for the rest of the visit", async (_what, answer) => {
+    const first = world({ answer });
+    const home = first.make();
+    home.show();
+    home.setRows([row(1, T0)]);
+    await first.run(T0 + 15_000);
+    home.hide();
+    first.makeItem(2, T0).show();
+    await first.run(T0 + DAY);
+    expect(first.arrivals).toHaveLength(1);
+    resetLiveHalt();
+
+    const second = world({ answer });
+    second.makeItem(2, T0).show();
+    await second.run(T0 + 15_000);
+    const again = second.make();
+    again.show();
+    again.setRows([row(1, T0)]);
+    await second.run(T0 + DAY);
+    expect(second.arrivals).toHaveLength(1);
+  });
+
+  it.each([1, 2, 3, 4, 5, 6])("through open, Back, Forward, tab changes, presses and the page's own reads, with random answer times (seed %i), no two asks reach the server less than 10 s apart", async (seed) => {
+    const random = seeded(seed);
+    const leg = () => (random() < 0.05 ? 20_000 : Math.floor(random() * 6000));
+    const w = world({ up: leg, down: leg, offset: Math.floor(random() * 120_000) - 60_000, answer: anyAnswer(random, 0.8) });
+    const home = w.make();
+    const page = w.makeItem(2, T0);
+    home.show();
+    home.setRows([row(1, T0)]);
+    let on: "home" | "item" = "home";
+    for (let at = T0; at < T0 + 2 * 3_600_000; at += 500 + Math.floor(random() * 30_000)) {
+      await w.run(at);
+      const pick = random();
+      if (pick < 0.3) {
+        // Open the item, or go Back or Forward: the router hides one page and shows the other.
+        if (on === "home") {
+          home.hide();
+          page.show();
+          on = "item";
+        } else {
+          page.hide();
+          home.readStarted();
+          home.show();
+          home.pageRead(random() < 0.5 ? null : new Set([id(1)]));
+          on = "home";
+        }
+      } else if (pick < 0.4) {
+        w.setVisible(random() < 0.5);
+        home.visibilityChanged();
+        page.visibilityChanged();
+      } else if (pick < 0.5 && on === "item") page.pressed();
+      else if (pick < 0.6 && on === "item") {
+        page.readStarted();
+        page.readEnded(random() < 0.5);
+      }
+    }
+    const arrivals = w.arrivals.map((one) => one.at);
+    for (let n = 1; n < arrivals.length; n++) expect(arrivals[n] - arrivals[n - 1]).toBeGreaterThanOrEqual(10_000);
+    expect(busiest(arrivals)).toBeLessThanOrEqual(6);
+    expect(new Set(w.arrivals.map((one) => one.ids.join()))).toEqual(new Set([id(1), id(2)]));
+  }, 30_000);
 });

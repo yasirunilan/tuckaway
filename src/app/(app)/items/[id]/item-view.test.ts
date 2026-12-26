@@ -1054,10 +1054,27 @@ describe("a waiting item while the whole app's ceiling holds reading back", () =
     expect(html).not.toMatch(/\$0/);
   });
 
-  it("keeps today's words for the other pauses, and for no status", () => {
-    for (const budget of [null, { ...app, paused: "user" as const }, { ...app, paused: "credit" as const, resumesAt: null }]) {
+  // Since USE-172's PR (b) the person's own pause, the AI credit run out and
+  // reading turned off are shown here too, in the item page's words that the
+  // owner approved on 26 December 2026. Before, only the whole app's was.
+  it.each([
+    ["the person's own daily limit", { spentUsd: 0.1, ceilingUsd: 0.1, paused: "user" as const, resumesAt: RESUMES }, "Reading is paused</p>", "Today&#x27;s AI use: $0.10 of your $0.10 daily limit. The pause can end sooner if this Tuckaway&#x27;s limit is raised. This item is read after that, with nothing for you to do."],
+    ["the AI credit run out", { ...app, paused: "credit" as const, resumesAt: null }, "Reading is paused: this Tuckaway&#x27;s AI credit has run out.</p>", "What you save is kept and read once credit is added."],
+    ["reading turned off", { spentUsd: 0, ceilingUsd: 0, paused: "off" as const, resumesAt: null }, "Reading is turned off</p>", "This Tuckaway&#x27;s daily AI limit is $0, so new items aren&#x27;t described. They&#x27;re kept, and you can find them by their link and your note."],
+  ])("says so for %s in place of the paragraph, keeps \"Check now\", and stills the clock", (_what, budget, line1, line2) => {
+    const html = drawn(budget);
+    expect(html).toContain(line1);
+    expect(html).toContain(line2);
+    expect(html).not.toContain("The summary and tags will show here");
+    expect(html.indexOf(line1)).toBeLessThan(html.indexOf("Check now"));
+    expect(html).not.toContain("animate-spin");
+  });
+
+  it("keeps the paragraph and the turning clock with no status, and while only imported images are paused", () => {
+    for (const budget of [null, { ...app, paused: "imports" as const }, { ...app, paused: "app_imports" as const }]) {
       const html = drawn(budget);
-      expect(html).not.toContain("Reading is paused for everyone");
+      expect(html).not.toMatch(/Reading (imported images )?is paused/);
+      expect(html).toContain("The summary and tags will show here when it&#x27;s done. You can close this screen.");
       expect(html).toContain("animate-spin");
     }
   });
