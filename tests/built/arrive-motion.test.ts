@@ -421,16 +421,19 @@ describe("a picture arriving on the item page (USE-312)", () => {
     // The loading box was drawn, and then the picture, which stayed.
     expect(first).toBeGreaterThan(0);
     expect(frames.slice(first).filter((frame) => !frame.shown)).toEqual([]);
-    // The column is 288px wide at 320px, in every frame.
-    expect(new Set(frames.map((frame) => frame.width))).toEqual(new Set([288]));
-    // 4:3 until the picture shows, whatever the text size.
-    expect(new Set(frames.slice(0, first).map((frame) => frame.height))).toEqual(new Set([216]));
+    // The column's width, the same in every frame: 320px less the page's side margins, which grow with the text (256px at 200%).
+    const widths = new Set(frames.map((frame) => frame.width));
+    expect(widths.size).toBe(1);
+    const [width] = widths;
+    expect(width).toBe(256);
+    // 4:3 of it until the picture shows.
+    expect(new Set(frames.slice(0, first).map((frame) => frame.height))).toEqual(new Set([(width * 3) / 4]));
     // From the frame the picture shows on, one size: the made-up picture's own, 1 by 1, at the column's width.
-    expect(new Set(frames.slice(first).map((frame) => frame.height))).toEqual(new Set([288]));
+    expect(new Set(frames.slice(first).map((frame) => frame.height))).toEqual(new Set([width]));
     // In that frame the fade has started.
     expect(frames[first].fading).toBe(true);
     // After the fade, the box stays as it was.
-    expect(frames.slice(faded).filter((frame) => frame.fading || frame.height !== 288)).toEqual([]);
+    expect(frames.slice(faded).filter((frame) => frame.fading || frame.height !== width)).toEqual([]);
   });
 });
 
