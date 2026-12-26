@@ -724,7 +724,7 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
 /** Why the page gave way from a kept import (USE-149): info icon, `label`, `foreground`, 16px under the paragraph. */
 function GaveWayNote({ line }: { line: GaveWayLine }) {
   return (
-    <p className="mt-4 flex items-start gap-2 text-label text-foreground">
+    <p data-fade-in className="mt-4 flex items-start gap-2 text-label text-foreground">
       <InfoIcon className="mt-0.5" />
       <span>{gaveWayText(line)}</span>
     </p>

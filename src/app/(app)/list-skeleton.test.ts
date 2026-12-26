@@ -13,4 +13,12 @@ describe("the loading list", () => {
       expect(classes).not.toContain("md:px-0");
     }
   });
+
+  // Look A's moment 9 (USE-312): the band crosses every bar, the search box's included.
+  it("lets the loading band cross every bar it draws", () => {
+    const bars = [...renderToStaticMarkup(createElement(ListSkeleton)).matchAll(/class="([^"]*\bbg-sunken\b[^"]*)"/g)].map((match) => match[1].split(" "));
+    // The search box, then a title, a line of metadata and a picture for each of the six rows.
+    expect(bars).toHaveLength(1 + 6 * 3);
+    for (const classes of bars) expect(classes).toContain("loading-bar");
+  });
 });

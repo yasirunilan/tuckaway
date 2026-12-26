@@ -115,12 +115,16 @@ const pageMoving = (animations: Moving[]) => animations.filter((a) => !a.pseudo.
 
 // Watches every change between pages from now on: each animation the change
 // runs, and when the change is ready and when it ends. With `window.__holdChange`, the change is held
-// still once it is ready, and `window.__changeAt(ms)` shows it at a time.
+// still once it is ready, and `window.__changeAt(ms)` shows it at a time. The page's own animations
+// running then are held with it, and go on with `window.__changeGo()`: a loading bar's band (USE-312)
+// waits 300ms and a change ends at 180ms, so only a change held this long would show the band moving,
+// and two pictures of the same moment would differ.
 const RECORD = `(() => {
   window.__changes = [];
+  window.__pageHeld = [];
   const moving = () => document.getAnimations().filter((a) => String(a.effect?.pseudoElement ?? "").startsWith("::view-transition"));
   window.__changeAt = (ms) => (moving().forEach((a) => { a.currentTime = ms; }), true);
-  window.__changeGo = () => (moving().forEach((a) => a.play()), true);
+  window.__changeGo = () => (moving().forEach((a) => a.play()), window.__pageHeld.splice(0).forEach((a) => a.play()), true);
   const start = document.startViewTransition.bind(document);
   document.startViewTransition = (...given) => {
     const transition = start(...given);
@@ -130,7 +134,12 @@ const RECORD = `(() => {
       () => {
         change.ready = performance.now();
         const all = moving();
-        if (window.__holdChange) all.forEach((a) => a.pause());
+        if (window.__holdChange) {
+          all.forEach((a) => a.pause());
+          const page = document.getAnimations().filter((a) => !all.includes(a) && a.playState === "running");
+          page.forEach((a) => a.pause());
+          window.__pageHeld.push(...page);
+        }
         change.animations = all.map((a) => ({
           pseudo: a.effect.pseudoElement,
           name: a.animationName ?? "",
