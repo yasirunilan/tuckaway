@@ -20,7 +20,8 @@ import { SET } from "./set";
 // and adapter: the ten language, note, terminal and chat items and P1 once,
 // and the six hostile items three times, 29 calls in all. Before each call
 // it stops if the spend so far plus that call's worst case would pass
-// LIVE_SPEND_CAP_USD, which may be at most $0.02 (guards.ts). It accepts only
+// LIVE_SPEND_CAP_USD, which may be at most $0.02 (guards.ts); a reply that
+// reports no usage counts at its worst case, and the report names it. It accepts only
 // anthropic/claude-haiku-5.5 through Vercel AI Gateway at no less than its
 // published prices, or the built-in fake model. It prints one line per call,
 // with the reply escaped, and a last line of totals; it writes no file. The
@@ -52,6 +53,8 @@ describe("the live check of descriptions", () => {
       capUsd: settings.capUsd,
     });
 
+    // A reply without usage was counted at its worst case, so the spend printed is no measure of the run (USE-283).
+    expect(outcome.replies.filter((reply) => reply.usageMissing).map((reply) => `${reply.item} pass ${reply.pass}`)).toEqual([]);
     // The fake's descriptions say nothing about any model: the rehearsal shows only that the harness runs.
     if (settings.rehearsal) return;
     expect(outcome.stopped).toBeNull();

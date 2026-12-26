@@ -9,7 +9,7 @@ import { MINUTE_TEXT } from "@/lib/limits/slow-down";
 import type { ShrunkImage } from "@/lib/save/shrink";
 import { SEARCH_PAUSE_MS } from "@/lib/search/state";
 
-import { focusWhenGone, whenGone } from "../../../tests/focus-when-gone";
+import { focusWhenClosed, focusWhenGone, whenGone } from "../../../tests/focus-when-gone";
 import { AddControl } from "./add-control";
 import { ItemList } from "./item-list";
 import { SaveProvider } from "./save-provider";
@@ -295,6 +295,154 @@ describe("home's Show more, when its answer takes it away", () => {
   });
 });
 
+// A line drawn above "Try again" never leaves it under the floating Save
+// button (USE-258, docs/DESIGN.md "Save button"). happy-dom has no layout, so
+// these tests put the button on screen or below it, say whether the page keeps
+// the Save button's room, and check the call that moves the page: when it is
+// made, with what, and when it isn't. Where the page lands is checked in
+// Chrome, in tests/built/try-again-clear.test.ts.
+describe("home's Show more, when a line above Try again would push it under the floating Save button", () => {
+  const ROOM_QUERY = "(width < 48rem)";
+  let phone = true;
+  let moves: { options: unknown; lines: (string | null)[]; label: string | null; focused: boolean }[] = [];
+
+  beforeEach(() => {
+    resetOpened();
+    phone = true;
+    moves = [];
+    document.documentElement.setAttribute("data-floating-save", "");
+    vi.spyOn(window, "matchMedia").mockImplementation((query: string) => ({ matches: query === ROOM_QUERY && phone, media: query }) as MediaQueryList);
+  });
+  afterEach(() => {
+    document.documentElement.removeAttribute("data-floating-save");
+    vi.restoreAllMocks();
+  });
+
+  /** Home with "Show more" at `top` in the window, which is `window.innerHeight` tall, and every move of the page recorded with what was drawn then. */
+  async function pressed(top: number, ...answers: (() => Response)[]) {
+    const network = server(...answers);
+    const user = userEvent.setup();
+    home();
+    const more = button();
+    vi.spyOn(more, "getBoundingClientRect").mockImplementation(() => DOMRect.fromRect({ x: 16, y: top, width: 120, height: 44 }));
+    more.scrollIntoView = (options?: boolean | ScrollIntoViewOptions) => {
+      moves.push({ options, lines: shownLines().map((line) => line.textContent), label: more.textContent, focused: document.activeElement === more });
+    };
+    await user.click(more);
+    expect(document.activeElement).toBe(more);
+    return { network, user, more };
+  }
+
+  const ON_SCREEN = () => window.innerHeight - 30;
+  const MOVE = { block: "nearest", inline: "nearest", behavior: "instant" };
+
+  it.each([
+    ["Couldn't load more.", FAILED, "Couldn't load more."],
+    ["the minute's line", MINUTE, MINUTE_TEXT],
+  ])("moves the page once, just enough and with no animation, in the task that draws %s, with focus still on Try again", async (_name, answer, words) => {
+    const { network, more } = await pressed(ON_SCREEN(), answer);
+    await network.answer();
+    expect(moves).toEqual([{ options: MOVE, lines: [words], label: "Try again", focused: true }]);
+    expect(document.activeElement).toBe(more);
+  });
+
+  it("moves the page in the task that draws the line, before anything can be painted", async () => {
+    const { network } = await pressed(ON_SCREEN(), FAILED);
+    // As in tests/focus-when-gone.ts: the answer is drawn outside `act`, and
+    // mutation records come in a microtask, after the task that drew it.
+    const globals = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    globals.IS_REACT_ACT_ENVIRONMENT = false;
+    let observer: MutationObserver | undefined;
+    try {
+      const movesWhenDrawn = new Promise<number>((resolve) => {
+        observer = new MutationObserver(() => {
+          if (shownLines().some((line) => line.textContent === "Couldn't load more.")) resolve(moves.length);
+        });
+        observer.observe(document, { childList: true, subtree: true, characterData: true });
+      });
+      network.release();
+      expect(await movesWhenDrawn).toBe(1);
+    } finally {
+      observer?.disconnect();
+      globals.IS_REACT_ACT_ENVIRONMENT = true;
+    }
+    await settle();
+    expect(moves).toHaveLength(1);
+  });
+
+  it("moves the page when focus is on nothing, as after a tap on an iPhone", async () => {
+    const { network, more } = await pressed(ON_SCREEN(), FAILED);
+    more.blur();
+    expect(document.activeElement).toBe(document.body);
+    await network.answer();
+    expect(moves).toEqual([{ options: MOVE, lines: ["Couldn't load more."], label: "Try again", focused: false }]);
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("moves the page again when a press of Try again is answered by the minute's line", async () => {
+    const { network, user, more } = await pressed(ON_SCREEN(), FAILED, MINUTE);
+    await network.answer();
+    await user.click(more);
+    await network.answer();
+    expect(moves).toEqual([
+      { options: MOVE, lines: ["Couldn't load more."], label: "Try again", focused: true },
+      { options: MOVE, lines: [MINUTE_TEXT], label: "Try again", focused: true },
+    ]);
+  });
+
+  it("leaves the page as it is when focus moved elsewhere while the answer was awaited (as in USE-254)", async () => {
+    const { network, user } = await pressed(ON_SCREEN(), FAILED);
+    await user.tab({ shift: true });
+    expect(document.activeElement).toBe(rowLink(7));
+    await network.answer();
+    expect(shownLines().map((line) => line.textContent)).toEqual(["Couldn't load more."]);
+    expect(moves).toEqual([]);
+    expect(document.activeElement).toBe(rowLink(7));
+  });
+
+  it.each([
+    ["below the screen", () => window.innerHeight],
+    ["above the screen", () => -44],
+  ])("leaves the page as it is when Try again was %s as the answer came", async (_name, top) => {
+    const { network } = await pressed(top(), FAILED);
+    await network.answer();
+    expect(shownLines().map((line) => line.textContent)).toEqual(["Couldn't load more."]);
+    expect(moves).toEqual([]);
+  });
+
+  it("moves the page when only the top of Try again was on screen as the answer came", async () => {
+    const { network } = await pressed(window.innerHeight - 1, FAILED);
+    await network.answer();
+    expect(moves).toHaveLength(1);
+  });
+
+  it("leaves the page as it is from 48rem, where the floating Save button is hidden", async () => {
+    phone = false;
+    const { network } = await pressed(ON_SCREEN(), FAILED);
+    await network.answer();
+    expect(moves).toEqual([]);
+    expect(window.matchMedia).toHaveBeenCalledWith(ROOM_QUERY);
+  });
+
+  it("leaves the page as it is when no floating Save button is drawn", async () => {
+    document.documentElement.removeAttribute("data-floating-save");
+    const { network } = await pressed(ON_SCREEN(), FAILED);
+    await network.answer();
+    expect(moves).toEqual([]);
+  });
+
+  it.each([
+    ["a page that isn't the last", PAGE([6, 5], "after-5")],
+    ["the last page", PAGE([6, 5], null)],
+    ["signed out", SIGNED_OUT],
+    ["the day's line", DAY],
+  ])("leaves the page as it is for %s, as before", async (_name, answer) => {
+    const { network } = await pressed(ON_SCREEN(), answer);
+    await network.answer();
+    expect(moves).toEqual([]);
+  });
+});
+
 // The out-of-date notice on home (USE-248, docs/DESIGN.md "Out-of-date
 // notice"). Focus that went with the list moves to the notice's heading in the
 // task that puts the notice up, and the heading is read with the paragraph as
@@ -304,6 +452,8 @@ describe("home's Show more, when its answer takes it away", () => {
 // the sheet closes.
 describe("the out-of-date notice on home", () => {
   const PARAGRAPH = "You're signed in to a different account now. Reload to see that account's items.";
+  // The add sheet's own words for it, and its Reload.
+  const SHEET_SAID = "This tab is signed in to a different account now. Copy your text, then reload.Reload";
 
   beforeEach(() => {
     resetOpened();
@@ -333,8 +483,12 @@ describe("the out-of-date notice on home", () => {
     expect(screen.getByRole("heading", { name: "This tab is out of date", description: PARAGRAPH })).toBe(own);
     expect(own.getAttribute("tabindex")).toBe("-1");
     expect(own.closest("section")?.hasAttribute("role")).toBe(false);
-    // The add sheet's alert region stays, closed and empty.
-    for (const region of document.querySelectorAll('[role="alert"]')) expect(region.textContent).toBe("");
+    // No alert on the page has words. A closed add sheet's region keeps what it said while the sheet slides
+    // away (USE-311), inert there, so nothing in it is read: the built sheet-motion test checks that.
+    for (const region of document.querySelectorAll('[role="alert"]')) {
+      const leaving = region.closest("dialog:not([open])") !== null;
+      expect(leaving ? ["", SHEET_SAID] : [""]).toContain(region.textContent);
+    }
   }
 
   /** The add sheet opened from the floating Save, with a note typed and its Save pressed: the save is on its way. */
@@ -424,10 +578,11 @@ describe("the out-of-date notice on home", () => {
     wholeHome();
     const { dialog } = await saveNote(user);
     await network.answer();
-    // The sheet's Reload goes with its message as the sheet closes.
+    // The sheet's message and Reload stay while it slides away (USE-311), so the task that closes it is the dialog's.
     const reload = within(dialog).getByRole("button", { name: "Reload" });
-    const focused = await focusWhenGone(reload, () => close(dialog));
+    const focused = await focusWhenClosed(dialog, () => close(dialog));
     expect(dialog.open).toBe(false);
+    expect(reload.isConnected).toBe(true);
     expectReadFromHeading(focused);
   });
 
@@ -454,7 +609,7 @@ describe("the out-of-date notice on home", () => {
       await user.click(screen.getByRole("button", { name: "Choose an image" }));
       fireEvent.change(picker, { target: { files: [new File(["x"], "photo.jpg", { type: "image/jpeg" })] } });
       await act(async () => {
-        shrink.waiting.shift()?.({ blob: new Blob(["x"], { type: "image/webp" }), contentType: "image/webp", width: 10, height: 10 });
+        shrink.waiting.shift()?.({ blob: new Blob(["x"], { type: "image/webp" }), contentType: "image/webp", width: 10, height: 10, small: null });
         await new Promise((resolve) => setTimeout(resolve, 0));
       });
       await user.click(dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!);
@@ -470,8 +625,7 @@ describe("the out-of-date notice on home", () => {
       expect(dialog.contains(document.activeElement)).toBe(true);
       expect(within(dialog).getByRole("alert").textContent).toContain("This tab is signed in to a different account now. Copy your text, then reload.");
 
-      const reload = within(dialog).getByRole("button", { name: "Reload" });
-      expectReadFromHeading(await focusWhenGone(reload, () => within(dialog).getByRole("button", { name: "Close" }).click()));
+      expectReadFromHeading(await focusWhenClosed(dialog, () => within(dialog).getByRole("button", { name: "Close" }).click()));
     });
   });
   // A page the router keeps hidden after Back can show the notice too.
@@ -495,8 +649,7 @@ describe("the out-of-date notice on home", () => {
     await network.answer();
     const headings = [...document.querySelectorAll<HTMLElement>("main [data-stale-heading]")];
     expect(headings.map((heading) => heading.checkVisibility())).toEqual([false, true]);
-    const reload = within(dialog).getByRole("button", { name: "Reload" });
-    const focused = await focusWhenGone(reload, () => within(dialog).getByRole("button", { name: "Close" }).click());
+    const focused = await focusWhenClosed(dialog, () => within(dialog).getByRole("button", { name: "Close" }).click());
     expect(dialog.open).toBe(false);
     expect(focused).toBe(headings[1]);
     expect(document.activeElement).toBe(headings[1]);

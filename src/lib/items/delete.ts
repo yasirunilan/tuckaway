@@ -1,6 +1,6 @@
 import { signedOutIfEnded } from "@/lib/auth/session-ended";
 import { isObjectNotFound } from "@/lib/storage-errors";
-import { isInOwnFolder } from "@/lib/storage-path";
+import { isInOwnFolder, SMALL_IMAGE_EXTENSIONS, smallImagePath } from "@/lib/storage-path";
 
 import { loadItemRef } from "./detail";
 import { check, MESSAGES as ITEM_MESSAGES, NO_STORE, type ItemEditDeps, type Who } from "./detail-handlers";
@@ -15,7 +15,9 @@ import { itemLogLine } from "./log";
 // is still there and the owner can try again; the other way round would leave
 // a file that nothing on screen points to (threat 46). The database function
 // `delete_item` refuses to delete an item whose file is still in storage, so
-// no caller can leave one behind.
+// no caller can leave one behind. Since USE-115 an item with a file has two
+// more names, its small copy's (`.small.jpg` and `.small.webp`, attached or
+// not), removed in the same call and checked by `delete_item` alike.
 
 const BUCKET = "items";
 
@@ -31,18 +33,18 @@ function refuse(status: number, code: Code): Response {
 }
 
 /**
- * Remove the item's file with the caller's own session, so storage's folder
- * rule applies too. True when the file is gone, whether this call removed it
- * or it was missing already. Never throws.
+ * Remove the item's files in one call with the caller's own session, so
+ * storage's folder rule applies too. True when they are gone, whether this
+ * call removed them or they were missing already. Never throws.
  */
-async function removeFile(supabase: Who["supabase"], path: string): Promise<boolean> {
+async function removeFiles(supabase: Who["supabase"], paths: string[]): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   // The storage client takes no abort signal: the wait is bounded here instead.
   const timeout = new Promise<null>((resolve) => {
     timer = setTimeout(() => resolve(null), BACKEND_TIMEOUT_MS);
   });
   try {
-    const answer = await Promise.race([supabase.storage.from(BUCKET).remove([path]), timeout]);
+    const answer = await Promise.race([supabase.storage.from(BUCKET).remove(paths), timeout]);
     if (answer === null) return false;
     // A missing file is answered with an empty list on the local stack; some
     // versions answer it with an error instead. Either way it is gone.
@@ -99,7 +101,10 @@ async function deleteItem(request: Request, id: unknown, deps: ItemEditDeps): Pr
 
     // A recorded path outside the caller's folder is never handed to storage.
     // The database refuses such paths since USE-30, so this is defence only.
-    if (item.file_path && isInOwnFolder(who.userId, item.file_path) && !(await removeFile(who.supabase, item.file_path))) {
+    // The small copy's two names are made here from the caller's own id and
+    // the item's, never read from the row (USE-115).
+    const files = item.file_path && isInOwnFolder(who.userId, item.file_path) ? [item.file_path, ...SMALL_IMAGE_EXTENSIONS.map((extension) => smallImagePath(who.userId, item.id, extension))] : [];
+    if (files.length > 0 && !(await removeFiles(who.supabase, files))) {
       log("storage_error", item.id, item.kind);
       return refuse(500, "server_error");
     }

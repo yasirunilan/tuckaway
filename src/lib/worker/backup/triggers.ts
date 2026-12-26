@@ -66,8 +66,20 @@ export const EXPECTED_TRIGGERS: readonly ExpectedTrigger[] = [
   {
     schema: "auth",
     table: "mfa_factors",
+    name: "removal_takes_account_first",
+    definition: "CREATE TRIGGER removal_takes_account_first BEFORE DELETE ON auth.mfa_factors FOR EACH ROW EXECUTE FUNCTION private.removal_takes_account_first()",
+  },
+  {
+    schema: "auth",
+    table: "mfa_factors",
     name: "review_account_no_factor",
     definition: "CREATE TRIGGER review_account_no_factor BEFORE INSERT OR UPDATE OF status ON auth.mfa_factors FOR EACH ROW EXECUTE FUNCTION private.review_account_no_factor()",
+  },
+  {
+    schema: "auth",
+    table: "mfa_challenges",
+    name: "confirm_takes_account_first",
+    definition: "CREATE TRIGGER confirm_takes_account_first BEFORE UPDATE OF verified_at ON auth.mfa_challenges FOR EACH ROW EXECUTE FUNCTION private.confirm_takes_account_first()",
   },
   {
     schema: "auth",
@@ -75,6 +87,12 @@ export const EXPECTED_TRIGGERS: readonly ExpectedTrigger[] = [
     name: "google_identity_allowed",
     definition:
       "CREATE TRIGGER google_identity_allowed BEFORE INSERT OR UPDATE OF identity_data, provider, user_id ON auth.identities FOR EACH ROW EXECUTE FUNCTION private.google_identity_allowed()",
+  },
+  {
+    schema: "auth",
+    table: "flow_state",
+    name: "flow_state_account_exists",
+    definition: "CREATE TRIGGER flow_state_account_exists BEFORE INSERT OR UPDATE ON auth.flow_state FOR EACH ROW EXECUTE FUNCTION private.flow_state_account_exists()",
   },
   {
     schema: "storage",

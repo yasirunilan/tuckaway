@@ -2,7 +2,7 @@ import { AccountKeyError, ContentKeyError, openFile, requireMainKey, sealFile, S
 import { isInOwnFolder } from "@/lib/storage-path";
 
 import { MAX_IMAGE_BYTES } from "./enrichers/image";
-import { cleanStoredImage, type StoredImageClean } from "./enrichers/image-bytes";
+import { cleanStoredImage, type StoredImageClean } from "@/lib/images/image-bytes";
 import type { WorkerLogger } from "./log";
 import type { ClaimedCleanup, CleanupFinish, CleanupQueue, FileInfo } from "./queue";
 

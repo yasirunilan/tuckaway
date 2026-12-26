@@ -3,6 +3,10 @@
 /* The Quiet Paper tokens. docs/DESIGN.md is the source; change it there first. */
 
 :root {
+  /* The browser's own canvas and controls follow the theme, so a page in dark
+     is dark from its first frame, before this file has loaded (USE-310). The
+     same is declared in the page's head: src/app/document.tsx. */
+  color-scheme: light dark;
   --background: #faf7f2;
   --surface: #ffffff;
   --sunken: #f1ece3;
@@ -17,6 +21,10 @@
   --danger: #a3271f;
   --disabled: #e4ddd1;
   --scrim: rgb(31 27 22 / 0.4);
+  --motion-fast: 100ms;
+  --motion-base: 180ms;
+  --motion-sheet-in: 240ms;
+  --motion-sheet-out: 180ms;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -84,11 +92,148 @@
   --radius-control: 6px;
   --radius-sheet: 12px;
 
-  --animate-sheet-up: sheet-up 200ms ease-out;
+  --ease-arrive: cubic-bezier(0.2, 0, 0, 1);
+  --ease-leave: cubic-bezier(0.3, 0, 1, 1);
+}
 
-  @keyframes sheet-up {
-    from {
-      transform: translateY(100%);
+/* Every sheet's movement (USE-311, USE-332; docs/DESIGN.md, look A's moments
+   4 and 5). Nothing waits for it. close() has run when the slide down starts, so
+   focus has moved and the page is usable again. The dialog stays drawn
+   until the slide ends, kept in the top layer by `display` and `overlay`
+   moving as discrete steps, but it is inert, so a tap goes through to
+   the page under it. The six sheets of USE-332 also set the `inert`
+   attribute while they slide out, for browsers without `interactivity`. Opening again, or closing, part way through turns the
+   movement round from where it is. A browser without `overlay` closes the
+   sheet at once, as before. Only translate and opacity move. While a sheet
+   slides out it draws what it showed at its last moment open
+   (useLeavingSheet in src/app/(app)/sheet-leaving.ts). */
+@layer components {
+  .sheet-motion {
+    translate: 0 100%;
+    transition-property: translate, opacity;
+    transition-duration: var(--motion-sheet-out);
+    transition-timing-function: var(--ease-leave);
+  }
+  .sheet-motion[open] {
+    translate: 0 0;
+    transition-duration: var(--motion-sheet-in);
+    transition-timing-function: var(--ease-arrive);
+  }
+  .sheet-motion::backdrop {
+    opacity: 0;
+    transition-property: opacity;
+    transition-duration: var(--motion-sheet-out);
+    transition-timing-function: var(--ease-leave);
+  }
+  .sheet-motion[open]::backdrop {
+    opacity: 1;
+    transition-duration: var(--motion-sheet-in);
+    transition-timing-function: var(--ease-arrive);
+  }
+  @starting-style {
+    .sheet-motion[open] {
+      translate: 0 100%;
+    }
+    .sheet-motion[open]::backdrop {
+      opacity: 0;
+    }
+  }
+
+  @supports (overlay: auto) {
+    .sheet-motion {
+      transition-property: translate, opacity, display, overlay;
+      transition-behavior: allow-discrete;
+    }
+    .sheet-motion::backdrop {
+      transition-property: opacity, display, overlay;
+      transition-behavior: allow-discrete;
+    }
+    .sheet-motion:not([open]) {
+      interactivity: inert;
+      pointer-events: none;
+    }
+  }
+
+  /* The desktop dialog doesn't slide: it rises 8px as it fades in, and sinks 8px as it fades out. */
+  @media (width >= 48rem) {
+    .sheet-motion {
+      translate: 0 8px;
+      opacity: 0;
+    }
+    .sheet-motion[open] {
+      translate: 0 0;
+      opacity: 1;
+    }
+    @starting-style {
+      .sheet-motion[open] {
+        translate: 0 8px;
+        opacity: 0;
+      }
+    }
+  }
+
+  /* Android's "Remove animations": a 100ms fade, with nothing moving. */
+  @media (prefers-reduced-motion: reduce) {
+    .sheet-motion,
+    .sheet-motion[open] {
+      translate: none;
+    }
+    .sheet-motion {
+      opacity: 0;
+    }
+    .sheet-motion[open] {
+      opacity: 1;
+    }
+    .sheet-motion,
+    .sheet-motion[open],
+    .sheet-motion::backdrop,
+    .sheet-motion[open]::backdrop {
+      transition-duration: var(--motion-fast);
+    }
+    @starting-style {
+      .sheet-motion[open] {
+        translate: none;
+        opacity: 0;
+      }
+    }
+  }
+}
+
+/* Look A, moments 2 and 3 (USE-309; docs/DESIGN.md, A6): a press shows at
+   once, so a quick tap is seen. Only colour and scale change, never the
+   layout, and nothing waits for them: the tap acts as it always has. Chrome's
+   own tap box stays off everywhere, as Tailwind's base styles turn it off on
+   `html` (S5). */
+
+/* A row that is a link. Chrome marks the row pressed along with its link. The
+   fill shows at once and fades over 100ms after release, as the transition
+   in force is the one of the state being entered. */
+@utility press-row {
+  transition: background-color var(--motion-fast) --theme(--ease-leave);
+
+  &:active {
+    background-color: var(--sunken);
+    transition-duration: 0s;
+  }
+}
+
+/* A button, or a link drawn as one. Pressed, it takes `--press-fill`
+   (`sunken` unless the button names its own) and shrinks to 98%, except with
+   reduced motion. A disabled or busy button keeps its look, as before. */
+@utility press {
+  &:not(:disabled, [aria-disabled="true"]) {
+    transition:
+      background-color var(--motion-fast) --theme(--ease-arrive),
+      scale var(--motion-fast) --theme(--ease-arrive);
+
+    &:active {
+      background-color: var(--press-fill, var(--sunken));
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      &:active {
+        scale: 0.98;
+      }
     }
   }
 }
@@ -110,4 +255,128 @@ body {
   background: var(--background);
   color: var(--foreground);
   font-family: var(--font-geist-sans), system-ui, sans-serif;
+}
+
+/* A change between pages (USE-310; docs/DESIGN.md, A6 moment 1). Forward,
+   by a link, the next page fades in as it rises 8px while the one before
+   fades out, both from the commit; the top bar stays where it is and only
+   what differs in it cross-fades. Back, by any way, nothing moves: the page
+   leaving goes at once, with the top bar's old picture, and the page it
+   returns to fades in where it is. A link back is a view transition of type
+   page-back; a step through history is none, and fades by the mark that
+   src/app/(app)/page-change.tsx puts on the document. Forward, the two pages'
+   pictures are each painted on the page colour and blended normally, the new
+   one over the old: where they overlap, the page arriving covers the page
+   leaving instead of both showing at once. A picture is otherwise see-through
+   wherever its page draws nothing, and two letters' soft edges, one over the
+   other, would come out lighter than either page has them. Each page's <main>
+   reaches the bottom of the screen (the body's column, ../document.tsx), so
+   the picture arriving covers all of it, with no edge where a short page
+   ends. The page a Back returns to is the only picture in its change, over
+   the page colour, so it needs none of its own. The top bar's two
+   pictures are one true cross-fade instead: the same time and curve, one
+   going as the other comes, added together, so what the two share (the
+   wordmark) stays exactly as it is and the rest is a mix of the two, never
+   lighter than both. Blended normally, the half-covered edges of shared text
+   would be covered more mid-fade than in either picture. While a change
+   runs, the browser sends every touch to the document's root:
+   page-change.tsx ends the change as the finger comes down, and the tap
+   then reaches what is under it. */
+
+::view-transition-old(*),
+::view-transition-new(*) {
+  mix-blend-mode: normal;
+}
+
+::view-transition-old(.page-out),
+::view-transition-new(.page-in) {
+  background-color: var(--background);
+}
+
+/* The browser cross-fades the document's root over its own 0.25s, unseen:
+   React hides the root's old picture. A change ends only when every part of
+   it has, and React holds what comes later (the rest of a tapped item, S3)
+   until then, so the root takes the arriving page's 180ms too: the change
+   ends when it looks ended (A6, moment 1). The root's pictures take their
+   timing from its group. */
+::view-transition-group(root) {
+  animation-duration: var(--motion-base);
+}
+
+::view-transition-old(.page-out) {
+  animation: page-out var(--motion-fast) var(--ease-leave) both;
+}
+
+::view-transition-new(.page-in) {
+  animation: page-in var(--motion-base) var(--ease-arrive) both;
+}
+
+::view-transition-new(.page-back-in) {
+  animation: fade-in var(--motion-base) var(--ease-arrive) both;
+}
+
+::view-transition-group(top-bar) {
+  animation: none;
+}
+
+::view-transition-old(top-bar),
+::view-transition-new(top-bar) {
+  mix-blend-mode: plus-lighter;
+}
+
+::view-transition-old(top-bar) {
+  animation: page-out var(--motion-base) var(--ease-arrive) both;
+}
+
+::view-transition-new(top-bar) {
+  animation: fade-in var(--motion-base) var(--ease-arrive) both;
+}
+
+:root:active-view-transition-type(page-back)::view-transition-old(top-bar) {
+  animation: none;
+  opacity: 0;
+}
+
+:root:active-view-transition-type(page-back)::view-transition-new(top-bar) {
+  animation: none;
+}
+
+:root[data-page-step] main {
+  animation: page-step var(--motion-base) var(--ease-arrive) both;
+}
+
+@keyframes page-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes page-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+@keyframes page-step {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Reduced motion, which Android's "Remove animations" turns on: the pages
+   swap at once, as before. */
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*),
+  :root[data-page-step] main {
+    animation: none !important;
+  }
 }

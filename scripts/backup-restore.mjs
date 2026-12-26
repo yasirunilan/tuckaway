@@ -7,12 +7,22 @@
 //     is asked for when the file has one);
 //   * the main key, from one of the owner's offline copies (the file
 //     `pnpm content-key:new` wrote: CONTENT_KEY and CONTENT_KEY_CHECK);
-//   * the new project's database address and secret key.
+//   * the new project's database address, its database password and its
+//     secret key.
 //
 //   BACKUP_B2_KEY_ID=… BACKUP_B2_KEY=… BACKUP_B2_BUCKET=… SUPABASE_SECRET_KEY=… \
 //   pnpm backup:restore --age-key <file> --main-key <file> \
-//     --db <postgres address> [--db-ca <file>] --api <project address> [--at <stamp>] \
+//     --db <postgres address, without its password> [--db-ca <file>] --api <project address> [--at <stamp>] \
 //     [--deletions-from <stamp>] [--check]
+//
+// The database password is asked for at a hidden prompt (decision 235,
+// USE-306): a command's arguments are listed to every user of the computer,
+// so --db holds the address without it, and an address that holds one is
+// refused, except the drill's stack on this computer, whose password every
+// local stack shares. The prompt comes after the other arguments and settings
+// are checked, and before a key file, a snapshot or the target is read. The
+// password goes only into the database driver's options: never into an
+// address, a message or a file.
 //
 //   pnpm backup:restore --list
 //     Lists the snapshots in the bucket, oldest first, with every stored
@@ -91,8 +101,8 @@
 // Exit codes: 0 complete, 2 incomplete, 1 refused or failed (nothing was
 // loaded unless the report says so). With --check, 0 when every object
 // read, 2 when one is missing or bad, 1 on a refusal. It prints counts,
-// stamps, fixed codes and opaque names only: no account, item, address, key
-// or content.
+// stamps, fixed codes and opaque names only: no account, item, address, key,
+// password or content.
 
 import { createDecipheriv, createHash, createHmac, createSecretKey, hkdfSync, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -109,11 +119,12 @@ import { keyMatchesCheck } from "./content-key.mjs";
 import { localTargetProblem, readStackConfig } from "./backup-drill.mjs";
 
 export const USAGE = [
-  "Usage: pnpm backup:restore --age-key <file> --main-key <file> --db <postgres address> --api <project address> [--db-ca <file>] [--at <stamp>]",
-  "                           [--deletions-from <stamp>] [--check] [--from-dir <folder>]",
+  "Usage: pnpm backup:restore --age-key <file> --main-key <file> --db <postgres address, without its password> --api <project address>",
+  "                           [--db-ca <file>] [--at <stamp>] [--deletions-from <stamp>] [--check] [--from-dir <folder>]",
   "       pnpm backup:restore --list [--from-dir <folder>]",
   "The bucket's restore key comes from BACKUP_B2_KEY_ID, BACKUP_B2_KEY and BACKUP_B2_BUCKET, and the",
-  "new project's secret key from SUPABASE_SECRET_KEY, set in the shell for this one command.",
+  "new project's secret key from SUPABASE_SECRET_KEY, set in the shell for this one command. The tool",
+  "asks for the new project's database password.",
 ].join("\n");
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -995,21 +1006,56 @@ export async function prepare({ reader, identities, snapshot, mainKeys, deletion
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
 const quote = (name) => `"${name.replace(/"/g, '""')}"`;
 
-export function openTarget(address, caText) {
+const NOT_POSTGRES = "--db is not a Postgres address.";
+export const PASSWORD_QUESTION = "Password for the new project's database: ";
+export const PASSWORD_IN_DB = "--db holds a password. Give the address without it, and the tool asks for it.";
+export const NO_PASSWORD = "No database password was given. Run it again, and paste the new project's database password when it asks.";
+
+function postgresUrl(address) {
   let url;
   try {
     url = new URL(address);
   } catch {
-    throw new Refused("usage", "--db is not a Postgres address.");
+    throw new Refused("usage", NOT_POSTGRES);
   }
-  if (url.protocol !== "postgres:" && url.protocol !== "postgresql:") throw new Refused("usage", "--db is not a Postgres address.");
+  if (url.protocol !== "postgres:" && url.protocol !== "postgresql:") throw new Refused("usage", NOT_POSTGRES);
+  return url;
+}
+
+/**
+ * The --db address, read before anything else is (decision 235): whether it
+ * is on this computer, and the password it holds there, or null when the
+ * tool must ask for one. A password anywhere else is in the command's
+ * arguments, which every program on the computer can list, so it is refused
+ * without repeating it. On this computer only the drill's stack is reached,
+ * and its password is the one every local stack has.
+ */
+export function targetAddress(address) {
+  const url = postgresUrl(address);
+  const local = LOOPBACK.has(url.hostname);
+  if (!local) {
+    if (url.password !== "" || url.searchParams.has("password")) throw new Refused("usage", PASSWORD_IN_DB);
+    return { local, password: null };
+  }
+  try {
+    return { local, password: url.password === "" ? null : decodeURIComponent(url.password) };
+  } catch {
+    throw new Refused("usage", NOT_POSTGRES);
+  }
+}
+
+/** postgres.js for the target, with the password given: never one from the address. */
+export function openTarget(address, caText, password) {
+  const url = postgresUrl(address);
+  // postgres.js takes PGPASSWORD, or no password, in place of an empty one.
+  if (typeof password !== "string" || password === "") throw new Refused("usage", NO_PASSWORD);
   const loopback = LOOPBACK.has(url.hostname);
   return postgres({
     host: url.hostname,
     port: url.port === "" ? 5432 : Number(url.port),
     database: decodeURIComponent(url.pathname.replace(/^\//, "")) || "postgres",
     username: decodeURIComponent(url.username),
-    password: decodeURIComponent(url.password),
+    password,
     // A hosted project is reached over TLS with its certificate checked.
     ssl: loopback ? false : caText ? { ca: caText, rejectUnauthorized: true } : "verify-full",
     max: 1,
@@ -1019,8 +1065,8 @@ export function openTarget(address, caText) {
 }
 
 /** The target through postgres.js: step 2's checks, its columns against the rows, then steps 6 and 7. */
-export function postgresTarget(address, caText) {
-  const sql = openTarget(address, caText);
+export function postgresTarget(address, caText, password) {
+  const sql = openTarget(address, caText, password);
   return {
     check: (snapshot) => checkTarget(sql, snapshot),
     fits: async (prepared, columns) => checkColumns(prepared, columns),
@@ -1126,6 +1172,22 @@ export function loadRefusal(error, table) {
   return new Refused("snapshot_rejected", `snapshot_rejected: ${table}, ${broken}. The load was rolled back, so nothing was loaded.`);
 }
 
+/**
+ * A block as it is loaded. Only an item's original is backed up
+ * (`backup.files` reads `file_path`), so a small copy's name (USE-115) would
+ * name a file the new project never gets: the list would ask for it and get
+ * `file_missing`, and neither the item page nor the upload makes one while a
+ * name is recorded. It is loaded as none, with its row, so the row's
+ * `updated_at` stays as backed up, and the item page makes the copy again the
+ * first time it is opened. A snapshot from before USE-115 has no such column,
+ * and its blocks are loaded as they are.
+ */
+export function withoutSmallCopy(block) {
+  const at = block.table === "public.items" ? block.columns.indexOf("small_file_path") : -1;
+  if (at === -1) return block;
+  return { ...block, rows: block.rows.map((row) => row.map((field, column) => (column === at ? "\\N" : field))) };
+}
+
 /** Every column the rows name is one the target has, or `columns_differ` before anything is loaded. */
 export function checkColumns(prepared, columns) {
   for (const account of prepared.accounts) {
@@ -1149,7 +1211,7 @@ export async function loadRows(sql, prepared, columns) {
       for (const block of [...account.blocks, ...account.items.flatMap((item) => item.blocks)]) {
         if (block.rows.length === 0) continue;
         try {
-          await copyIn(tx, block);
+          await copyIn(tx, withoutSmallCopy(block));
         } catch (error) {
           throw loadRefusal(error, block.table) ?? error;
         }
@@ -1263,10 +1325,21 @@ function countsLine(verb, prepared, snapshot, named) {
   return `${loaded} (${deleted} left out as deleted before the snapshot; ${plural(prepared.accountsGone, "account")} and ${plural(gone, "item")} left out as deleted after it).`;
 }
 
-async function askHidden(question) {
-  const input = process.stdin;
-  if (!input.isTTY) throw new Refused("age_key_unreadable", "The age key file has a passphrase. Run this in a terminal, so it can ask for it.");
-  process.stdout.write(question);
+/**
+ * A question answered on the terminal, the answer never shown. Off a
+ * terminal it refuses with `notTerminal()`; Ctrl-C stops the tool.
+ */
+const hiddenReader =
+  (notTerminal) =>
+  (question, input = process.stdin, output = process.stdout) =>
+    askHidden(question, notTerminal, input, output);
+
+export const askHiddenPassphrase = hiddenReader(() => new Refused("age_key_unreadable", "The age key file has a passphrase. Run this in a terminal, so it can ask for it."));
+export const askHiddenPassword = hiddenReader(() => new Refused("usage", "Run this in a terminal, so it can ask for the new project's database password."));
+
+async function askHidden(question, notTerminal, input, output) {
+  if (!input.isTTY) throw notTerminal();
+  output.write(question);
   input.setRawMode(true);
   input.resume();
   input.setEncoding("utf8");
@@ -1276,7 +1349,7 @@ async function askHidden(question) {
       input.setRawMode(false);
       input.pause();
       input.off("data", onData);
-      process.stdout.write("\n");
+      output.write("\n");
     };
     const onData = (chunk) => {
       for (const ch of chunk) {
@@ -1303,7 +1376,8 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     log = console.log,
     error = console.error,
     fetchImpl = fetch,
-    askPassphrase = askHidden,
+    askPassphrase = askHiddenPassphrase,
+    askPassword = askHiddenPassword,
     target = postgresTarget,
     uploader = storageUploader,
     limits = SNAPSHOT_LIMITS,
@@ -1315,6 +1389,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     const options = parseArgs(argv);
     const local = localTargetProblem({ db: options.db, api: options.api, local: LOOPBACK, config: stackConfig });
     if (local) throw new Refused("local_target_refused", `local_target_refused: ${local} Nothing was loaded.`);
+    const address = options.db === undefined ? null : targetAddress(options.db);
     if (!options.fromDir && !(env.BACKUP_B2_KEY_ID && env.BACKUP_B2_KEY && env.BACKUP_B2_BUCKET)) throw new Refused("usage", USAGE);
     const reader = options.fromDir
       ? createDirReader(options.fromDir)
@@ -1339,6 +1414,11 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     const secretKey = (env.SUPABASE_SECRET_KEY ?? "").trim();
     if (!secretKey) throw new Refused("usage", "Set SUPABASE_SECRET_KEY, the new project's secret key, in the shell for this command.");
     const api = checkApi(options.api);
+    // Asked once every argument and setting has passed, so a missing or wrong
+    // one is refused before the owner types the password, and before any key,
+    // snapshot or target is read.
+    const password = address?.password ?? (await askPassword(PASSWORD_QUESTION));
+    if (typeof password !== "string" || password === "") throw new Refused("usage", NO_PASSWORD);
     const mainKeys = readMainKeys(options.mainKeys.map((file) => readFileSync(file, "utf8")));
     const identities = await readAgeIdentities(readFileSync(options.ageKey), askPassphrase);
 
@@ -1350,7 +1430,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     const named = deletionsFrom.stamp !== stamp || options.deletionsFrom !== undefined;
     if (named) log(`Deletions taken from snapshot ${deletionsFrom.stamp}.`);
     if (deletionsFrom.failed.length > 0) log(warning(deletionsFrom.stamp, deletionsFrom.failed));
-    opened = target(options.db, options.dbCa ? readFileSync(options.dbCa, "utf8") : null);
+    opened = target(options.db, options.dbCa ? readFileSync(options.dbCa, "utf8") : null, password);
     const columns = await opened.check(snapshot);
 
     const prepared = await prepare({ reader, identities, snapshot, mainKeys, deletionsFrom });

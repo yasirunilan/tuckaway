@@ -144,7 +144,7 @@ describe("toItemDetail", () => {
     expect(sent).not.toContain("receipt");
     expect(sent).not.toContain("file_path");
     expect(detail.text).toEqual({ start: "x".repeat(1200), more: true });
-    expect(detail.image).toEqual({ url: `/api/items/${ID}/image` });
+    expect(detail.image).toEqual({ url: `/api/items/${ID}/image`, small: false });
     expect(Object.keys(detail).sort()).toEqual(["createdAt", "finalUrl", "id", "image", "kind", "note", "readFailure", "skipAi", "status", "summary", "tags", "tagsChanged", "text", "title", "titleChanged", "tokenLabel", "unreadable", "url"]);
   });
 
@@ -185,7 +185,7 @@ describe("toItemDetail", () => {
   });
 
   it("gives an image item its picture entry even when it has no address, and no other kind one", () => {
-    expect(toItemDetail(stored({ kind: "image", file_path: `${USER}/x.png` })).image).toEqual({ url: null });
+    expect(toItemDetail(stored({ kind: "image", file_path: `${USER}/x.png` })).image).toEqual({ url: null, small: false });
     expect(toItemDetail(stored({ kind: "note" }), USER).image).toBeNull();
     expect(toItemDetail(stored({ kind: "link" }), USER).image).toBeNull();
   });
@@ -223,29 +223,37 @@ describe("the picture's address (USE-130)", () => {
   const image = (path: string | null = `${USER}/${FILE}`) => stored({ kind: "image", source_url: null, file_path: path });
 
   it("is the item's own image route, for its owner, and storage is never asked", () => {
-    expect(toItemDetail(image(), USER).image).toEqual({ url: `/api/items/${ID}/image` });
+    expect(toItemDetail(image(), USER).image).toEqual({ url: `/api/items/${ID}/image`, small: false });
   });
 
   it("is none without the caller, for an image with no path, and for a path in another folder", () => {
-    expect(toItemDetail(image()).image).toEqual({ url: null });
-    expect(toItemDetail(image(null), USER).image).toEqual({ url: null });
-    expect(toItemDetail(image(`${FOLDER_OWNER}/${FILE}`), "22222222-2222-4222-8222-222222222222").image).toEqual({ url: null });
+    expect(toItemDetail(image()).image).toEqual({ url: null, small: false });
+    expect(toItemDetail(image(null), USER).image).toEqual({ url: null, small: false });
+    expect(toItemDetail(image(`${FOLDER_OWNER}/${FILE}`), "22222222-2222-4222-8222-222222222222").image).toEqual({ url: null, small: false });
   });
 
   // The folder rule shared with the worker: the same spellings its own test refuses.
   it.each(REFUSED_PATHS)("is none when the recorded path is %s", (_name, path) => {
-    expect(toItemDetail(image(path), FOLDER_OWNER).image).toEqual({ url: null });
+    expect(toItemDetail(image(path), FOLDER_OWNER).image).toEqual({ url: null, small: false });
   });
 
   it.each(["x.png", "33333333-3333-4333-8333-333333333333.gif", "33333333-3333-4333-8333-333333333333.png.html", "sub/33333333-3333-4333-8333-333333333333.png"])(
     "is none for a name the app does not give a picture: %s",
     (name) => {
-      expect(toItemDetail(image(`${FOLDER_OWNER}/${name}`), FOLDER_OWNER).image).toEqual({ url: null });
+      expect(toItemDetail(image(`${FOLDER_OWNER}/${name}`), FOLDER_OWNER).image).toEqual({ url: null, small: false });
     },
   );
 
+  it("says whether the picture has a small copy for the list, and never sends its name (USE-115)", () => {
+    const small = stored({ kind: "image", source_url: null, file_path: `${USER}/${FILE}`, small_file_path: `${USER}/${ID}.small.webp` });
+    const detail = toItemDetail(small, USER);
+    expect(detail.image).toEqual({ url: `/api/items/${ID}/image`, small: true });
+    expect(JSON.stringify(detail)).not.toContain(".small.");
+    expect(toItemDetail(image(), USER).image?.small).toBe(false);
+  });
+
   it("is the route for a path in the user's own folder, so the cases above are not refused for some other reason", () => {
-    expect(toItemDetail(image(`${FOLDER_OWNER}/${FILE}`), FOLDER_OWNER).image).toEqual({ url: `/api/items/${ID}/image` });
+    expect(toItemDetail(image(`${FOLDER_OWNER}/${FILE}`), FOLDER_OWNER).image).toEqual({ url: `/api/items/${ID}/image`, small: false });
   });
 });
 
@@ -524,10 +532,12 @@ describe("an item with sealed content (USE-136)", () => {
 });
 
 describe("loadItemRef", () => {
-  it("reads the item's id, kind and file path only, with the id and the session's user as filters", async () => {
-    const { supabase, calls } = fakeSupabase({ rows: [{ id: ID, kind: "image", file_path: `${USER}/${FILE}` }] });
-    expect(await loadItemRef(supabase, USER, ID)).toEqual({ id: ID, kind: "image", file_path: `${USER}/${FILE}` });
-    expect(calls.columns).toEqual(["id, kind, file_path"]);
+  it("reads the item's id, kind and file paths only, with the id and the session's user as filters", async () => {
+    const row = { id: ID, kind: "image", file_path: `${USER}/${FILE}`, small_file_path: `${USER}/${ID}.small.webp` };
+    const { supabase, calls } = fakeSupabase({ rows: [row] });
+    expect(await loadItemRef(supabase, USER, ID)).toEqual(row);
+    // The small copy's name too (USE-115): the image route and the endpoint decide by it.
+    expect(calls.columns).toEqual(["id, kind, file_path, small_file_path"]);
     expect(calls.filters).toEqual([`id=${ID}`, `user_id=${USER}`]);
     expect(calls.limit).toBe(1);
   });

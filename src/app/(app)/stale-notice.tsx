@@ -75,7 +75,6 @@ export function StaleNotice({
     if (focused === null || focused === document.body) own.focus();
     const stays = focused !== null && focused !== document.body && focused !== own && focused.closest("dialog[open]") === null;
     // Where focus is can only be read once the screen it was on has gone.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     setAlert(stays);
   }, []);
 

@@ -4,19 +4,23 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { ODD_CHARACTERS, oddName, onlyPrintable } from "../tests/odd-names";
+
 import {
+  childEnvironment,
   CLI,
-  cliEnvironment,
   DB_START,
+  DOCKER_SELECTORS,
   dockerHolds,
   envFileProblems,
+  FROM_SHELL,
   listBunConfigs,
   listEnvFiles,
   localTargetProblem,
   main,
-  readCheckoutFile,
   readStackConfig,
   ROOT,
+  SET_BY_DRILL,
   stackCheck,
   tablePort,
   writtenProjectId,
@@ -55,17 +59,29 @@ const SHARED_ID = 'supabase/config.toml still has the project_id every checkout 
 const SHARED_API_PORT = "supabase/config.toml still has port = 54321 in [api], a port of the shared stack (the API on 54321, the database on 54322).";
 const SHARED_DB_PORT = "supabase/config.toml still has port = 54322 in [db], a port of the shared stack (the API on 54321, the database on 54322).";
 const STOPS = "The drill stops here: nothing was run.";
+const LEFT_IN_PLACE =
+  "The drill's stack, if one is running, is left as it is, with any accounts restored into it: fix this, then run `pnpm backup:drill stop` again at once.";
+/** How a refusal ends: on `stop`, it says the drill's stack is still there. */
+const stopsFor = (step: string) => (step === "stop" ? `${STOPS} ${LEFT_IN_PLACE}` : STOPS);
+const NOT_OWN = "This checkout's local stack isn't one of its own (README, health check 42):";
+const LIST_LINE =
+  "The CLI and Docker get only PATH and HOME from this shell, DO_NOT_TRACK=1, and DOCKER_HOST set to the socket checked above (the reasons are in scripts/backup-drill.mjs).";
+const STEPS = ["check", "start", "reset", "stop"];
 
 type Ran = { status: number | null; stdout: string; stderr: string; error?: Error & { code?: string } };
 type Row = { name: string; project?: string; state?: string };
-type Call = { command: string; args: string[]; options?: { cwd?: string; env?: Record<string, string>; stdio?: string } };
+type Call = { command: string; args: string[]; options?: { cwd?: string; env?: Record<string, string>; stdio?: string; timeout?: number } };
 
 const answered = (lines: string[]): Ran => ({ status: 0, stdout: lines.map((line) => `${line}\n`).join(""), stderr: "" });
+
+/** The socket Docker's current context names, made up. */
+const SOCKET = "unix:///made-up/docker.sock";
 
 /**
  * Docker, the CLI and `pnpm db:start`'s script, made up. The CLI's stop
  * removes what carries the stopped project's label, unless `stopLeaves`;
- * `docker network rm` removes a network by name.
+ * `docker network rm` removes a network by name. `docker context inspect`
+ * answers `address`: it reads files, so it answers while the daemon is down.
  */
 function machine({
   containers = [] as Row[],
@@ -76,6 +92,9 @@ function machine({
   cliMissing = false,
   stopLeaves = false,
   networkStays = false,
+  address = `${SOCKET}\n`,
+  contextStatus = 0,
+  dockerMissing = false,
 } = {}) {
   const calls: Call[] = [];
   const held = { containers: [...containers], volumes: [...volumes], networks: [...networks] };
@@ -92,6 +111,11 @@ function machine({
     }
     if (command === process.execPath && args[0] === DB_START) return { status: cliStatus, stdout: "", stderr: "" };
     if (command !== "docker") throw new Error(`unexpected command ${command}`);
+    if (dockerMissing) return { status: null, stdout: "", stderr: "", error: Object.assign(new Error("spawnSync docker ENOENT"), { code: "ENOENT" }) };
+    if (args[0] === "context") {
+      if (args.join(" ") !== "context inspect --format {{ .Endpoints.docker.Host }}") throw new Error(`unexpected docker ${args.join(" ")}`);
+      return contextStatus === 0 ? { status: 0, stdout: address, stderr: "" } : { status: contextStatus, stdout: "", stderr: 'context "made-up-marker": context not found\n' };
+    }
     if (dockerDown) return { status: 1, stdout: "", stderr: "Cannot connect to the Docker daemon at unix:///var/run/docker.sock.\n" };
     const what = args.slice(0, 2).join(" ");
     if (args[0] === "ps") return answered(held.containers.map((row) => `${row.name}\t${row.project ?? ""}\t${row.state ?? "running"}`));
@@ -109,14 +133,44 @@ function machine({
 }
 
 const ENV = { PATH: "/usr/bin:/bin", HOME: "/home/made-up" };
+/** What the address check runs with. */
+const BARE = { ...ENV, DO_NOT_TRACK: "1" };
+/** What every process after it runs with. */
+const LISTED = { ...BARE, DOCKER_HOST: SOCKET };
+
+/**
+ * A shell with much more in it than the list, other than the Docker
+ * variables the drill refuses, each value holding a marker.
+ */
+const BUSY_SHELL = {
+  ...ENV,
+  TMPDIR: "/made-up-marker/tmp",
+  TERM: "made-up-marker-term",
+  NODE_ENV: "made-up-marker",
+  BUN_ENV: "made-up-marker",
+  BUN_OPTIONS: "--env-file=/made-up-marker.env",
+  NODE_OPTIONS: "--require=/made-up-marker.cjs",
+  NODE_PATH: "/made-up-marker/node_modules",
+  SUPABASE_DB_PORT: "made-up-marker-port",
+  supabase_stack: "made-up-marker",
+  DOCKER_TLS_VERIFY: "made-up-marker",
+  PGHOST: "made-up-marker.example.com",
+  OPENAI_API_KEY: "made-up-marker-key",
+  S3_HOST: "made-up-marker.example.com",
+  HTTPS_PROXY: "http://made-up-marker.example.com:3128",
+  path: "/made-up-marker/bin",
+  Home: "/made-up-marker/home",
+  DO_NOT_TRACK: "0",
+  TUCKAWAY_MADE_UP_SETTING: "made-up-marker",
+};
 
 function drill(
   argv: string[],
   {
     config = drillConfig() as string | null,
-    files = {} as Record<string, string>,
+    envFiles = [] as string[],
     bunfigs = [] as string[],
-    env = ENV as Record<string, string>,
+    env = ENV as Record<string, string | undefined>,
     stand = machine(),
     installed = true,
   } = {},
@@ -125,8 +179,7 @@ function drill(
   const errors: string[] = [];
   const code = main(argv, {
     config: () => config,
-    envFiles: () => Object.keys(files).sort(),
-    envFile: (file: string) => files[file] ?? null,
+    envFiles: () => envFiles,
     bunConfigs: () => bunfigs,
     env,
     run: stand.run,
@@ -143,6 +196,7 @@ function drill(
 const cliCalls = (calls: Call[]) => calls.filter((call) => call.command === CLI);
 const startCalls = (calls: Call[]) => calls.filter((call) => call.command === process.execPath);
 const dockerCalls = (calls: Call[]) => calls.filter((call) => call.command === "docker").map((call) => call.args.slice(0, 2).join(" "));
+const ASK = "context inspect";
 const LISTINGS = ["ps --all", "volume ls", "network ls"];
 
 describe("the project id, as Supabase CLI 3.7.0 reads it", () => {
@@ -213,6 +267,24 @@ describe("the check: a stack of its own", () => {
     expect(stackCheck(drillConfig({ id })).problems).toEqual([`supabase/config.toml has project_id ${JSON.stringify(id)}, the same stack as "tuckaway", the project_id every checkout has.`]);
   });
 
+  // USE-307: the id as the checkout writes it follows the rule for a file's
+  // name. The CLI drops what it can't use at the start, so each of these is
+  // the shared stack. A newline isn't here: it ends the line, and the CLI
+  // then reads no id.
+  it.each(ODD_CHARACTERS.filter(([, point]) => point !== 0x0a))("refuses a project_id that holds %s, printing it in quotes with the character escaped", (...[, point, hex]) => {
+    const id = `${String.fromCodePoint(point)}tuckaway`;
+    expect(sanitizeProjectId(id)).toBe("tuckaway");
+    const { problems } = stackCheck(drillConfig({ id }));
+    expect(problems).toEqual([`supabase/config.toml has project_id "\\u${hex}tuckaway", the same stack as "tuckaway", the project_id every checkout has.`]);
+    expect(problems.every(onlyPrintable)).toBe(true);
+  });
+
+  it("refuses a project_id with a letter outside ASCII, printing it escaped, as the local stack's check prints a name", () => {
+    expect(stackCheck(drillConfig({ id: `${String.fromCodePoint(0xe9)}tuckaway` })).problems).toEqual([
+      'supabase/config.toml has project_id "\\u00e9tuckaway", the same stack as "tuckaway", the project_id every checkout has.',
+    ]);
+  });
+
   it.each([
     ["an escape", "\\u0074uckaway"],
     ["an env(…)", "env(DRILL_PROJECT_ID)"],
@@ -246,7 +318,7 @@ describe("the check: a stack of its own", () => {
   });
 });
 
-describe("the .env files the CLI could read", () => {
+describe("the .env files in the checkout", () => {
   const folders: string[] = [];
   afterEach(() => {
     for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
@@ -259,11 +331,10 @@ describe("the .env files the CLI could read", () => {
     const root = path.join(outside, "checkout");
     mkdirSync(path.join(root, "supabase", "functions"), { recursive: true });
     for (const [file, text] of Object.entries(files)) writeFileSync(path.join(root, file), text);
-    return { root, outside, problems: () => envFileProblems(listEnvFiles(root), (file) => readCheckoutFile(file, root)) };
+    return { root, outside, problems: () => envFileProblems(listEnvFiles(root)) };
   }
 
-  const reads = (text: string, file = ".env.local") => envFileProblems([file], () => text);
-  const refused = (file: string, names: string) => `${file} sets ${names}, which the CLI would take in place of supabase/config.toml's settings.`;
+  const refused = (file: string) => `\`${file}\` is an \`.env\` file. The CLI takes settings from it, whatever the drill passes. Move it out of this checkout.`;
 
   it("are every file whose name starts with .env, in the checkout's folder and in supabase/, sorted, other than .env.example", () => {
     const made = checkout({
@@ -284,102 +355,108 @@ describe("the .env files the CLI could read", () => {
     expect(listEnvFiles(made.root)).toEqual(listed);
     // Sorted, whatever order the file system gives.
     expect(listEnvFiles(made.root, (folder) => readdirSync(folder).reverse())).toEqual(listed);
+    expect(made.problems()).toEqual(listed.map(refused));
   });
 
   // On a disk that ignores letter case, as this Mac's does, the CLI opens
   // .ENV.LOCAL as .env.local. On one that doesn't, refusing it costs nothing.
   it("are found in any letter case, other than .env.example in any letter case", () => {
-    const made = checkout({
-      ".ENV.LOCAL": "SUPABASE_PROJECT_ID=made-up\n",
-      ".Env": "SUPABASE_DB_PORT=58322\n",
-      ".ENV.EXAMPLE": "SUPABASE_SECRET_KEY=\n",
-      "supabase/.ENV": "SUPABASE_API_PORT=58321\n",
-    });
+    const made = checkout({ ".ENV.LOCAL": "", ".Env": "", ".ENV.EXAMPLE": "", "supabase/.ENV": "" });
 
     expect(listEnvFiles(made.root)).toEqual([".ENV.LOCAL", ".Env", "supabase/.ENV"]);
-    expect(made.problems()).toEqual([refused(".ENV.LOCAL", "SUPABASE_PROJECT_ID"), refused(".Env", "SUPABASE_DB_PORT"), refused("supabase/.ENV", "SUPABASE_API_PORT")]);
+    expect(made.problems()).toEqual([refused(".ENV.LOCAL"), refused(".Env"), refused("supabase/.ENV")]);
   });
 
   it("are none in a checkout without them", () => {
     expect(listEnvFiles(checkout({}).root)).toEqual([]);
-    expect(envFileProblems([], () => null)).toEqual([]);
+    expect(envFileProblems([])).toEqual([]);
   });
 
-  it("refuses each that sets a SUPABASE_* variable, naming the variables and never their values", () => {
-    const made = checkout({
-      ".env.local": "CONTENT_KEY=made-up\nSUPABASE_PROJECT_ID=made-up-value-one\nexport SUPABASE_DB_PORT=made-up-value-two\n",
-      "supabase/.env": "supabase_stack=made-up-value-three\n",
-      ".env": "# SUPABASE_DB_PORT=54322\nNEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:58321\n",
-    });
+  // USE-307: a name that isn't plain prints as the local stack's check
+  // prints it (USE-304), in double quotes, escaped, with no backticks.
+  const printed = (name: string) => `${name} is an \`.env\` file. The CLI takes settings from it, whatever the drill passes. Move it out of this checkout.`;
 
-    const problems = made.problems();
+  it.each(ODD_CHARACTERS)("include a file whose name holds %s, which every subcommand names escaped, in both folders, before anything runs", (...kind) => {
+    const inRoot = oddName(".env.local", kind);
+    const inSupabase = oddName("supabase/.env", kind);
+    const made = checkout({ [inRoot.name]: "", [inSupabase.name]: "" });
+    expect(listEnvFiles(made.root)).toEqual([inRoot.name, inSupabase.name]);
+    for (const step of STEPS) {
+      const run = drill([step], { envFiles: listEnvFiles(made.root) });
 
-    expect(problems).toEqual([refused(".env.local", "SUPABASE_PROJECT_ID, SUPABASE_DB_PORT"), refused("supabase/.env", "supabase_stack")]);
-    expect(problems.join("\n")).not.toContain("made-up-value");
+      expect(run.code).toBe(1);
+      expect(run.errors).toBe([NOT_OWN, `  ${printed(inRoot.printed)}`, `  ${printed(inSupabase.printed)}`, stopsFor(step)].join("\n"));
+      expect(onlyPrintable(run.errors)).toBe(true);
+      expect(run.calls).toEqual([]);
+    }
+  });
+
+  it("quote a name with a space, a quote, a backslash or a letter outside ASCII, and keep a plain name's backticks", () => {
+    expect(envFileProblems([".env copy", '.env"x', ".env\\x", `.env.caf${String.fromCodePoint(0xe9)}`, ".env.qa-1:2$x"])).toEqual([
+      printed('".env copy"'),
+      printed('".env\\"x"'),
+      printed('".env\\\\x"'),
+      printed('".env.caf\\u00e9"'),
+      refused(".env.qa-1:2$x"),
+    ]);
+  });
+
+  // The file isn't read: Bun loads every variable in it into the CLI, and the
+  // CLI reads it for its file's env(…) values, whatever it sets.
+  it.each([
+    ["an empty .env", ".env", ""],
+    ["a .env.local holding only a comment", ".env.local", "# made-up-marker\n"],
+    ["a .env holding only DOCKER_HOST", ".env", "DOCKER_HOST=ssh://made-up-marker-host\n"],
+    ["a .env.development setting NODE_OPTIONS", ".env.development", "NODE_OPTIONS=--require=/made-up-marker.cjs\n"],
+    ["a .ENV.LOCAL setting OPENAI_API_KEY", ".ENV.LOCAL", "OPENAI_API_KEY=made-up-marker\n"],
+    ["a supabase/.env setting S3_HOST", "supabase/.env", "S3_HOST=made-up-marker.example.com\n"],
+  ])("include %s, which every subcommand refuses by the file's name, never showing what it holds, before anything runs", (_, file, text) => {
+    const made = checkout({ [file]: text });
+    for (const step of STEPS) {
+      const run = drill([step], { envFiles: listEnvFiles(made.root) });
+
+      expect(run.code).toBe(1);
+      expect(run.errors).toBe([NOT_OWN, `  ${refused(file)}`, stopsFor(step)].join("\n"));
+      expect(`${run.out}\n${run.errors}`).not.toContain("made-up-marker");
+      expect(run.calls).toEqual([]);
+    }
   });
 
   // NODE_ENV is unset while the tests run: these are read only with it, or with BUN_ENV, set.
-  it.each([".env.test", ".env.production.local"])("refuses %s, which the CLI reads only by NODE_ENV or BUN_ENV", (file) => {
-    expect(checkout({ [file]: "SUPABASE_PROJECT_ID=made-up\n" }).problems()).toEqual([refused(file, "SUPABASE_PROJECT_ID")]);
+  it.each([".env.test", ".env.production.local"])("include %s, which the CLI reads only by NODE_ENV or BUN_ENV", (file) => {
+    expect(checkout({ [file]: "" }).problems()).toEqual([refused(file)]);
   });
 
-  it("refuses supabase/.env.staging, a name CLI 3.7.0 doesn't read, in case a later one does", () => {
-    expect(checkout({ "supabase/.env.staging": "SUPABASE_DB_PORT=58322\n" }).problems()).toEqual([refused("supabase/.env.staging", "SUPABASE_DB_PORT")]);
+  it("include supabase/.env.staging, a name CLI 3.7.0 doesn't read, in case a later one does", () => {
+    expect(checkout({ "supabase/.env.staging": "" }).problems()).toEqual([refused("supabase/.env.staging")]);
   });
 
-  it("refuses a symbolic link named .env.local, read through the link", () => {
+  it("include a symbolic link named .env.local, which the CLI reads through the link", () => {
     const made = checkout({});
-    writeFileSync(path.join(made.outside, "another-checkout.env"), "SUPABASE_PROJECT_ID=made-up\n");
+    writeFileSync(path.join(made.outside, "another-checkout.env"), "");
     symlinkSync(path.join(made.outside, "another-checkout.env"), path.join(made.root, ".env.local"));
 
     expect(listEnvFiles(made.root)).toEqual([".env.local"]);
-    expect(made.problems()).toEqual([refused(".env.local", "SUPABASE_PROJECT_ID")]);
+    expect(made.problems()).toEqual([refused(".env.local")]);
   });
 
-  it("passes over a link that leads nowhere, which the CLI can't read either", () => {
+  it("leave out a link that leads nowhere, which the CLI can't read either", () => {
     const made = checkout({});
     symlinkSync(path.join(made.outside, "gone.env"), path.join(made.root, ".env.local"));
     expect(listEnvFiles(made.root)).toEqual([]);
   });
 
-  it("doesn't read supabase/functions/.env, which the CLI doesn't read, or a folder named .env.d", () => {
-    const made = checkout({ "supabase/functions/.env": "SUPABASE_PROJECT_ID=made-up\n" });
+  it("leave out supabase/functions/.env, which the CLI doesn't read, and a folder named .env.d", () => {
+    const made = checkout({ "supabase/functions/.env": "" });
     mkdirSync(path.join(made.root, ".env.d"));
-    writeFileSync(path.join(made.root, ".env.d", "local"), "SUPABASE_PROJECT_ID=made-up\n");
+    writeFileSync(path.join(made.root, ".env.d", "local"), "");
 
     expect(made.problems()).toEqual([]);
   });
 
-  it("leaves out the committed .env.example, which names the app's SUPABASE_* settings and which the CLI never reads", () => {
-    expect(readCheckoutFile(".env.example")).toMatch(/^SUPABASE_SECRET_KEY=/m);
+  it("leave out the committed .env.example, which names the app's settings and which the CLI never reads", () => {
+    expect(readFileSync(new URL("../.env.example", import.meta.url), "utf8")).toMatch(/^SUPABASE_SECRET_KEY=/m);
     expect(listEnvFiles()).not.toContain(".env.example");
-  });
-
-  it.each([
-    ["a byte-order mark before the first line", "\ufeff" + "SUPABASE_PROJECT_ID=made-up\n", "SUPABASE_PROJECT_ID"],
-    ["Windows line ends", "CONTENT_KEY=made-up\r\nSUPABASE_PROJECT_ID=made-up\r\n", "SUPABASE_PROJECT_ID"],
-    ["old Mac line ends, a lone CR", "CONTENT_KEY=made-up\rSUPABASE_PROJECT_ID=made-up\r", "SUPABASE_PROJECT_ID"],
-    ["export and a tab", "export\tSUPABASE_DB_PORT=58322\n", "SUPABASE_DB_PORT"],
-    ["export and two spaces", "export  SUPABASE_DB_PORT=58322\n", "SUPABASE_DB_PORT"],
-    ["export and a no-break space", "export\u00a0SUPABASE_DB_PORT=58322\n", "SUPABASE_DB_PORT"],
-    ["export and a vertical tab", "export\vSUPABASE_DB_PORT=58322\n", "SUPABASE_DB_PORT"],
-    ["export and a form feed", "export\fSUPABASE_DB_PORT=58322\n", "SUPABASE_DB_PORT"],
-    ["export and an ideographic space", "export\u3000SUPABASE_DB_PORT=58322\n", "SUPABASE_DB_PORT"],
-    ["export and a byte-order mark", "export\ufeffSUPABASE_DB_PORT=58322\n", "SUPABASE_DB_PORT"],
-    ["a no-break space at the line's start, which CLI 3.7.0 stops on anyway", "\u00a0SUPABASE_DB_PORT=58322\n", "SUPABASE_DB_PORT"],
-    ["a colon in place of =", "SUPABASE_DB_PORT: 1\n", "SUPABASE_DB_PORT"],
-    ["a quoted name", '"SUPABASE_DB_PORT"=58322\n', "SUPABASE_DB_PORT"],
-    ["a lower-case name", "supabase_db_port=58322\n", "supabase_db_port"],
-  ])("refuses a name after %s", (_, text, name) => {
-    expect(reads(text)).toEqual([refused(".env.local", name)]);
-  });
-
-  it.each([
-    ["a comment", "# SUPABASE_PROJECT_ID=made-up\n"],
-    ["a name that only holds SUPABASE_", "NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:58321\n"],
-    ["a name that only starts with export", "exportSUPABASE_DB_PORT=58322\n"],
-  ])("passes %s", (_, text) => {
-    expect(reads(text)).toEqual([]);
   });
 });
 
@@ -425,24 +502,156 @@ describe("the checkout's bunfig.toml", () => {
   });
 });
 
-describe("the CLI's environment", () => {
-  it("leaves out every SUPABASE_* variable, NODE_ENV, BUN_ENV, BUN_OPTIONS and NODE_OPTIONS, in any letter case, and keeps the rest", () => {
-    const env = {
-      ...ENV,
-      SUPABASE_DB_PORT: "54322",
-      SUPABASE_WORKDIR: "/elsewhere",
-      supabase_stack: "tuckaway",
-      NODE_ENV: "test",
-      BUN_ENV: "production",
-      BUN_OPTIONS: "--env-file=/made-up.env",
-      NODE_OPTIONS: "--require=/made-up.cjs",
-      node_options: "--import=/made-up.mjs",
-      DOCKER_HOST: "unix:///made-up.sock",
-    };
-    expect(cliEnvironment(env)).toEqual({
-      env: { ...ENV, DOCKER_HOST: "unix:///made-up.sock" },
-      removed: ["BUN_ENV", "BUN_OPTIONS", "NODE_ENV", "NODE_OPTIONS", "SUPABASE_DB_PORT", "SUPABASE_WORKDIR", "node_options", "supabase_stack"],
-    });
+describe("what the drill starts", () => {
+  const SHELL_DOCKER = { ...BUSY_SHELL, DOCKER_HOST: "tcp://203.0.113.9:2375" };
+
+  it("gets PATH and HOME from the shell, by their exact names, and DO_NOT_TRACK=1, whatever else the shell sets", () => {
+    expect(FROM_SHELL).toEqual(["PATH", "HOME"]);
+    expect(SET_BY_DRILL).toEqual({ DO_NOT_TRACK: "1" });
+    // Exactly, never the shell's DOCKER_HOST or its DO_NOT_TRACK=0.
+    expect(childEnvironment(SHELL_DOCKER)).toEqual(BARE);
+  });
+
+  it("gets DOCKER_HOST only as the checked socket, never the shell's", () => {
+    expect(childEnvironment(SHELL_DOCKER, SOCKET)).toEqual(LISTED);
+  });
+
+  it("goes without PATH or HOME when the shell doesn't set them, rather than get the text undefined", () => {
+    expect(childEnvironment({ HOME: "/home/made-up" })).toEqual({ HOME: "/home/made-up", DO_NOT_TRACK: "1" });
+    expect(Object.keys(childEnvironment({ PATH: undefined, HOME: undefined }))).toEqual(["DO_NOT_TRACK"]);
+  });
+
+  const kinds = (calls: Call[]) => calls.map((call) => (call.command === CLI ? "cli" : call.command === process.execPath ? "db:start" : `docker ${call.args[0]}`));
+
+  it.each([
+    ["check", ["docker context", "docker ps", "docker volume", "docker network"]],
+    ["start", ["docker context", "docker ps", "docker volume", "docker network", "db:start"]],
+    ["reset", ["docker context", "cli"]],
+    ["stop", ["docker context", "cli", "docker network", "docker ps", "docker volume", "docker network"]],
+  ])("under %s: the address check gets the list without DOCKER_HOST, and every later process the list with the checked socket", (step, expected) => {
+    // Docker's answer, trimmed, is what every later process gets.
+    const run = drill([step], { env: BUSY_SHELL, stand: machine({ address: `  ${SOCKET}  \n` }) });
+
+    expect(run.code).toBe(0);
+    expect(kinds(run.calls)).toEqual(expected);
+    const [ask, ...later] = run.calls;
+    expect(ask).toEqual({ command: "docker", args: ["context", "inspect", "--format", "{{ .Endpoints.docker.Host }}"], options: { env: BARE } });
+    // Exactly: toMatchObject would pass an environment with more in it.
+    for (const call of later) expect(call.options?.env).toEqual(LISTED);
+  });
+
+  it.each(STEPS)("under %s: says the list once, with no address, and none of the shell's other names or values", (step) => {
+    const run = drill([step], { env: BUSY_SHELL });
+    const said = `${run.out}\n${run.errors}`;
+
+    expect(run.code).toBe(0);
+    expect(run.out.split("\n").filter((line) => line === LIST_LINE)).toHaveLength(1);
+    for (const name of ["PATH", "HOME", "DO_NOT_TRACK", "DOCKER_HOST"]) expect(LIST_LINE).toContain(name);
+    expect(said).not.toMatch(/made-up|TUCKAWAY_MADE_UP_SETTING|unix:|docker\.sock/);
+  });
+});
+
+describe("the shell's Docker variables", () => {
+  it.each(STEPS.flatMap((step) => DOCKER_SELECTORS.map((name) => [step, name])))("%s refuses while the shell sets %s, before Docker is asked anything", (step, name) => {
+    const run = drill([step], { env: { ...ENV, [name]: "ssh://made-up-user:made-up-marker@made-up-host" } });
+
+    expect(run.code).toBe(1);
+    expect(run.errors).toBe(
+      `This shell sets ${name}. Unset it, then run this again. The drill uses Docker's current context, and checks that it's a socket on this computer.\n${stopsFor(step)}`,
+    );
+    expect(run.out).toBe("");
+    expect(run.calls).toEqual([]);
+  });
+
+  it("are named together, after the checkout's own problems", () => {
+    const run = drill(["check"], { config: REPOSITORY_CONFIG, env: { ...ENV, DOCKER_HOST: "made-up-marker", DOCKER_CONFIG: "/made-up-marker" } });
+
+    expect(run.errors).toBe(
+      [
+        NOT_OWN,
+        `  ${SHARED_ID}`,
+        `  ${SHARED_API_PORT}`,
+        `  ${SHARED_DB_PORT}`,
+        "This shell sets DOCKER_HOST and DOCKER_CONFIG. Unset them, then run this again. The drill uses Docker's current context, and checks that it's a socket on this computer.",
+        STOPS,
+      ].join("\n"),
+    );
+    expect(run.calls).toEqual([]);
+  });
+
+  it("pass when set to nothing, which Docker takes as unset", () => {
+    const run = drill(["check"], { env: { ...ENV, DOCKER_HOST: "", DOCKER_CONTEXT: "", DOCKER_CONFIG: "" } });
+
+    expect(run.code).toBe(0);
+    expect(run.calls[0].options?.env).toEqual(BARE);
+    expect(run.calls.at(-1)?.options?.env).toEqual(LISTED);
+  });
+});
+
+describe("Docker's current context", () => {
+  it.each(STEPS.flatMap((step) => [SOCKET, "unix:///made-up/new-place/engine.sock"].map((address) => [step, address])))(
+    "%s runs on %s, whatever the context is called and wherever its socket is",
+    (step, address) => {
+      const run = drill([step], { stand: machine({ address: `${address}\n` }) });
+
+      expect(run.code).toBe(0);
+      expect(run.calls[0]).toMatchObject({ command: "docker", args: ["context", "inspect", "--format", "{{ .Endpoints.docker.Host }}"] });
+      expect(run.calls.slice(1).map((call) => call.options?.env?.DOCKER_HOST)).toEqual(run.calls.slice(1).map(() => address));
+    },
+  );
+
+  it("is said to be a socket on this computer by check", () => {
+    const run = drill(["check"]);
+    expect(run.out).toBe(
+      [
+        "The drill's stack: project_id restore-drill, the API on 58321 and the database on 58322.",
+        "Docker's current context is a socket on this computer.",
+        LIST_LINE,
+        "No other local stack is running.",
+      ].join("\n"),
+    );
+  });
+
+  const elsewhere = (scheme: string) =>
+    `Docker's current context reaches its daemon through ${scheme}, not a socket on this computer. The drill runs only on this computer's Docker (README, health check 42).`;
+  const unclear = "Docker's current context gives a `unix` address that isn't one path to a socket on this computer. The drill runs only on this computer's Docker (README, health check 42).";
+  const answers = [
+    ["an ssh:// address", "ssh://made-up-user:made-up-secret@made-up-host", elsewhere("`ssh`")],
+    ["a tcp:// address", "tcp://203.0.113.7:2376", elsewhere("`tcp`")],
+    ["a Windows pipe", "npipe:////./pipe/docker_engine", elsewhere("`npipe`")],
+    ["fd://", "fd://", elsewhere("`fd`")],
+    ["an empty answer", "", elsewhere("an address with no scheme")],
+    ["<no value>", "<no value>", elsewhere("an address with no scheme")],
+    ["an address with no scheme", "made-up-host:2375", elsewhere("an address with no scheme")],
+    ["two lines, the first a socket", "unix:///made-up/one.sock\nunix:///made-up/two.sock", unclear],
+    ["a socket with a space in its path", "unix:///made-up/two words.sock", unclear],
+    ["a unix:// address without a whole path", "unix://made-up.sock", unclear],
+  ];
+
+  it.each(STEPS.flatMap((step) => answers.map(([what, address, said]) => [step, what, address, said])))(
+    "%s stops on %s, naming only its scheme, before anything else runs",
+    (step, _, address, said) => {
+      const run = drill([step], { stand: machine({ address: `${address}\n` }) });
+
+      expect(run.code).toBe(1);
+      expect(run.errors).toBe(`${said} ${stopsFor(step)}`);
+      expect(run.out).toBe("");
+      expect(run.errors).not.toMatch(/made-up|203\.0\.113|docker_engine|no value|2375|2376/);
+      expect(run.calls).toHaveLength(1);
+    },
+  );
+
+  it.each(STEPS)("%s stops, running nothing else, when docker isn't found or fails", (step) => {
+    for (const stand of [machine({ dockerMissing: true }), machine({ contextStatus: 1 })]) {
+      const run = drill([step], { stand });
+
+      expect(run.code).toBe(1);
+      expect(run.errors).toBe(
+        "Docker didn't answer, so this can't check that its current context is a socket on this computer. Check that Docker Desktop is running, and that `docker context ls` marks its context with `*`, then run this again. " +
+          stopsFor(step),
+      );
+      expect(run.calls).toHaveLength(1);
+    }
   });
 });
 
@@ -483,49 +692,70 @@ describe("pnpm backup:drill", () => {
     expect(run.calls).toEqual([]);
   });
 
-  it.each(["check", "start", "reset", "stop"])("%s refuses the committed supabase/config.toml before it runs anything", (step) => {
+  it.each(STEPS)("%s refuses the committed supabase/config.toml before it runs anything", (step) => {
     const run = drill([step], { config: REPOSITORY_CONFIG });
 
     expect(run.code).toBe(1);
-    expect(run.errors).toBe(
-      ["This checkout's local stack isn't one of its own (README, health check 42):", `  ${SHARED_ID}`, `  ${SHARED_API_PORT}`, `  ${SHARED_DB_PORT}`, STOPS].join("\n"),
-    );
+    expect(run.errors).toBe([NOT_OWN, `  ${SHARED_ID}`, `  ${SHARED_API_PORT}`, `  ${SHARED_DB_PORT}`, stopsFor(step)].join("\n"));
     expect(run.calls).toEqual([]);
   });
 
-  it.each(["check", "start", "reset", "stop"])("%s refuses an .env file that sets a SUPABASE_* variable before it runs anything", (step) => {
-    const run = drill([step], { files: { "supabase/.env.local": "SUPABASE_PROJECT_ID=tuckaway\n" } });
-
-    expect(run.code).toBe(1);
-    expect(run.errors).toContain("  supabase/.env.local sets SUPABASE_PROJECT_ID, which the CLI would take in place of supabase/config.toml's settings.");
-    expect(run.calls).toEqual([]);
-  });
-
-  it.each(["check", "start", "reset", "stop"])("%s refuses a checkout with a bunfig.toml before it runs anything", (step) => {
+  it.each(STEPS)("%s refuses a checkout with a bunfig.toml before it runs anything", (step) => {
     const run = drill([step], { bunfigs: ["BUNFIG.TOML"] });
 
     expect(run.code).toBe(1);
-    expect(run.errors).toContain(
-      "  BUNFIG.TOML is in this checkout's folder: the Bun the CLI is built with reads it, and its preload could set SUPABASE_* variables inside the CLI.",
+    expect(run.errors).toBe(
+      [
+        NOT_OWN,
+        "  BUNFIG.TOML is in this checkout's folder: the Bun the CLI is built with reads it, and its preload could set SUPABASE_* variables inside the CLI. Move it out of this checkout.",
+        stopsFor(step),
+      ].join("\n"),
     );
     expect(run.calls).toEqual([]);
   });
 
-  it.each(["check", "start", "reset", "stop"])("%s refuses a checkout with no supabase/config.toml", (step) => {
+  // USE-307: the name is always bunfig.toml in some letter case, but it is
+  // printed by the same rule as any other.
+  it.each(ODD_CHARACTERS)("names a bunfig.toml given with %s in its name escaped", (...kind) => {
+    const { name, printed } = oddName("bunfig.toml", kind);
+    const run = drill(["check"], { bunfigs: [name] });
+
+    expect(run.code).toBe(1);
+    expect(run.errors).toBe(
+      [
+        NOT_OWN,
+        `  ${printed} is in this checkout's folder: the Bun the CLI is built with reads it, and its preload could set SUPABASE_* variables inside the CLI. Move it out of this checkout.`,
+        stopsFor("check"),
+      ].join("\n"),
+    );
+    expect(onlyPrintable(run.errors)).toBe(true);
+  });
+
+  it("refuses a project_id holding ESC on the shared stack, escaped, and runs nothing", () => {
+    const run = drill(["check"], { config: drillConfig({ id: `${String.fromCodePoint(0x1b)}tuckaway` }) });
+
+    expect(run.code).toBe(1);
+    expect(run.errors).toBe(
+      [NOT_OWN, '  supabase/config.toml has project_id "\\u001btuckaway", the same stack as "tuckaway", the project_id every checkout has.', stopsFor("check")].join("\n"),
+    );
+    expect(run.calls).toEqual([]);
+  });
+
+  it.each(STEPS)("%s refuses a checkout with no supabase/config.toml", (step) => {
     const run = drill([step], { config: null });
     expect(run.code).toBe(1);
-    expect(run.errors).toBe(`This checkout has no supabase/config.toml. ${STOPS}`);
+    expect(run.errors).toBe(`This checkout has no supabase/config.toml. ${stopsFor(step)}`);
     expect(run.calls).toEqual([]);
   });
 
   describe("check", () => {
-    it("prints the drill's project id and ports, and only asks Docker what it holds", () => {
+    it("prints the drill's project id and ports, and only asks Docker for its address and what it holds", () => {
       const run = drill(["check"]);
 
       expect(run.code).toBe(0);
-      expect(run.out).toBe("The drill's stack: project_id restore-drill, the API on 58321 and the database on 58322.\nNo other local stack is running.");
+      expect(run.out).toContain("The drill's stack: project_id restore-drill, the API on 58321 and the database on 58322.");
       expect(run.errors).toBe("");
-      expect(dockerCalls(run.calls)).toEqual(LISTINGS);
+      expect(dockerCalls(run.calls)).toEqual([ASK, ...LISTINGS]);
       expect(cliCalls(run.calls)).toEqual([]);
     });
 
@@ -537,33 +767,37 @@ describe("pnpm backup:drill", () => {
         "Warning: other local stacks are running: tuckaway, tuckaway-qa1. Health check 42 runs the drill only while no coding agent works on this computer: whatever runs here can reach the drill's stack until `pnpm backup:drill stop`.",
       );
     });
+
+    // USE-307: the names come from Docker's labels, and are repeated as a
+    // line from Docker is: any control character or bidi mark escaped,
+    // nothing else changed, no quotes. A newline in a label splits Docker's
+    // row, which then names no running stack.
+    it.each(ODD_CHARACTERS.filter(([, point]) => point !== 0x0a))("warns about another running stack whose name holds %s, with the character escaped", (...[, point, hex]) => {
+      const project = `tuckaway-qa${String.fromCodePoint(point)}[2J`;
+      const run = drill(["check"], { stand: machine({ containers: [{ name: "supabase_db_x", project }, { name: "supabase_db_y", project: `r${String.fromCodePoint(0xe9)}seau "y"` }] }) });
+
+      expect(run.code).toBe(0);
+      expect(run.errors).toBe(
+        `Warning: other local stacks are running: r${String.fromCodePoint(0xe9)}seau "y", tuckaway-qa\\u${hex}[2J. Health check 42 runs the drill only while no coding agent works on this computer: whatever runs here can reach the drill's stack until \`pnpm backup:drill stop\`.`,
+      );
+      expect(run.errors).not.toMatch(/[\p{Cc}\p{Bidi_Control}]/u);
+    });
   });
 
   describe("start", () => {
-    it("starts the stack with `pnpm db:start`'s script from this checkout, with no other argument and no SUPABASE_* variable, NODE_ENV, BUN_ENV, BUN_OPTIONS or NODE_OPTIONS", () => {
-      const env = {
-        ...ENV,
-        SUPABASE_DB_PORT: "made-up-port",
-        SUPABASE_PROJECT_ID: "made-up-id",
-        SUPABASE_WORKDIR: "/made-up",
-        NODE_ENV: "test",
-        BUN_ENV: "made-up-bun",
-        BUN_OPTIONS: "--env-file=/made-up.env",
-        NODE_OPTIONS: "--require=/made-up.cjs",
-      };
-
-      const run = drill(["start"], { env });
+    it("starts the stack with `pnpm db:start`'s script from this checkout, with no other argument and only the listed variables", () => {
+      const run = drill(["start"], { env: BUSY_SHELL });
 
       expect(run.code).toBe(0);
-      expect(dockerCalls(run.calls)).toEqual(LISTINGS);
+      expect(dockerCalls(run.calls)).toEqual([ASK, ...LISTINGS]);
       expect(cliCalls(run.calls)).toEqual([]);
       const [start] = startCalls(run.calls);
       expect(startCalls(run.calls)).toHaveLength(1);
       expect(start.args).toEqual([path.join(ROOT, "scripts", "db-start.mjs")]);
       expect(start.options).toMatchObject({ cwd: ROOT, stdio: "inherit" });
       // Exactly, since toMatchObject would pass an environment with more in it.
-      expect(start.options?.env).toEqual(ENV);
-      expect(run.out).toContain("Left out of the CLI's environment: BUN_ENV, BUN_OPTIONS, NODE_ENV, NODE_OPTIONS, SUPABASE_DB_PORT, SUPABASE_PROJECT_ID, SUPABASE_WORKDIR.");
+      expect(start.options?.env).toEqual(LISTED);
+      expect(run.out).toContain(LIST_LINE);
       expect(run.out).not.toContain("made-up");
     });
 
@@ -618,13 +852,14 @@ describe("pnpm backup:drill", () => {
   });
 
   describe("reset", () => {
-    it("runs `db reset` only, with the same environment rules, and asks Docker nothing", () => {
+    it("runs `db reset` only, with the listed variables, and asks Docker only for its address", () => {
       const run = drill(["reset"], { env: { ...ENV, SUPABASE_STACK: "made-up", NODE_OPTIONS: "--require=/made-up.cjs" } });
 
       expect(run.code).toBe(0);
-      expect(run.calls).toHaveLength(1);
-      expect(run.calls[0]).toMatchObject({ command: CLI, args: ["db", "reset"], options: { cwd: ROOT } });
-      expect(run.calls[0].options?.env).toEqual(ENV);
+      expect(run.calls).toHaveLength(2);
+      expect(dockerCalls(run.calls)).toEqual([ASK]);
+      expect(run.calls[1]).toMatchObject({ command: CLI, args: ["db", "reset"], options: { cwd: ROOT } });
+      expect(run.calls[1].options?.env).toEqual(LISTED);
     });
 
     it("fails when the CLI does, and says to install when it isn't there", () => {
@@ -653,13 +888,14 @@ describe("pnpm backup:drill", () => {
 
       expect(run.code).toBe(0);
       expect(run.calls.map((call) => (call.command === CLI ? `supabase ${call.args.join(" ")}` : `docker ${call.args.slice(0, 3).join(" ")}`))).toEqual([
+        "docker context inspect --format",
         "supabase stop --no-backup --project-id restore-drill",
         "docker network rm supabase_network_restore-drill",
         "docker ps --all --format",
         "docker volume ls --format",
         "docker network ls --format",
       ]);
-      expect(cliCalls(run.calls)[0].options?.env).toEqual(ENV);
+      expect(cliCalls(run.calls)[0].options?.env).toEqual(LISTED);
       expect(run.out).toContain("Nothing of the drill's stack is left: no container, volume or network with project_id restore-drill.");
       expect(run.held).toEqual({ containers: [], volumes: [], networks: [] });
     });
@@ -781,5 +1017,27 @@ describe("a restore target on this computer (the restore tool's check)", () => {
       problem(DRILL_DB, DRILL_API, REPOSITORY_CONFIG),
     ].join("\n");
     expect(said).not.toMatch(/made-up-password|example\.com|127\.0\.0\.1|postgres/);
+  });
+});
+
+// The reasons are written once, beside FROM_SHELL. The docs name the list, so
+// that a name added there without them shows here.
+describe("the docs name the same list", () => {
+  const lines = (file: string) => readFileSync(new URL(`../${file}`, import.meta.url), "utf8").split("\n");
+  const fromShell = `only ${FROM_SHELL.map((name) => `\`${name}\``).join(" and ")} from`;
+
+  it.each([
+    ["README's health check 42, step 2", "README.md", "    2. Make a fresh checkout of the deployed commit."],
+    ["threat 286", "docs/THREAT_MODEL.md", "| 286 |"],
+    ["ARCHITECTURE's bullet on the drill", "docs/ARCHITECTURE.md", "- **The drill's own stack"],
+  ])("in %s", (_, file, start) => {
+    const found = lines(file).filter((line) => line.startsWith(start));
+    expect(found).toHaveLength(1);
+    const [text] = found;
+
+    expect(text).toContain(fromShell);
+    for (const [name, value] of Object.entries(SET_BY_DRILL)) expect(text).toContain(`\`${name}=${value}\``);
+    expect(text).toContain("`DOCKER_HOST` set to the socket");
+    for (const name of DOCKER_SELECTORS) expect(text).toContain(`\`${name}\``);
   });
 });

@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-import { FOCUS } from "./button";
+import { FOCUS, PRESS } from "./button";
 import { ChevronDownIcon } from "./icons";
 
 const TONES = { muted: "text-muted", accent: "text-accent" } as const;
@@ -16,7 +16,7 @@ export function Disclosure({ summary, tone, className, children }: { summary: st
   return (
     <details className={`group ${className ?? ""}`}>
       <summary
-        className={`inline-flex min-h-11 cursor-pointer list-none items-center gap-1 rounded-control text-label font-medium ${TONES[tone]} ${FOCUS} [&::-webkit-details-marker]:hidden`}
+        className={`inline-flex min-h-11 cursor-pointer list-none items-center gap-1 rounded-control text-label font-medium ${TONES[tone]} ${PRESS} ${FOCUS} [&::-webkit-details-marker]:hidden`}
       >
         {summary}
         <ChevronDownIcon className="group-open:rotate-180 motion-safe:transition-transform" />

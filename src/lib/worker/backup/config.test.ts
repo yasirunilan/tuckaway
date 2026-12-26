@@ -1,3 +1,5 @@
+import { randomBytes } from "node:crypto";
+
 import { generateHybridIdentity, generateX25519Identity, identityToRecipient } from "age-encryption";
 import { beforeAll, describe, expect, it } from "vitest";
 
@@ -59,6 +61,43 @@ describe("the backup's settings", () => {
 
   it("take a post-quantum age recipient too", () => {
     expect(readBackupConfig(settings({ BACKUP_AGE_RECIPIENT: hybrid })).status).toBe("ok");
+  });
+
+  // USE-335: both kinds `age-keygen -o` makes. Today's age makes the post-quantum
+  // kind, whose public half is 1,959 characters; an older one, or -pq=false, the classic.
+  it("take each kind age-keygen makes, at the length it prints", () => {
+    expect([hybrid.length, hybrid.startsWith("age1pq1")]).toEqual([1959, true]);
+    expect([recipient.length, recipient.startsWith("age1")]).toEqual([62, true]);
+    for (const key of [hybrid, recipient]) expect(readBackupConfig(settings({ BACKUP_AGE_RECIPIENT: key }))).toMatchObject({ status: "ok", config: { recipient: key } });
+  });
+
+  describe("refuse an age recipient that isn't one, naming the setting and never the value (USE-335)", () => {
+    /** `key` with its character at `at` changed to another that bech32 allows, so only the checksum can tell. */
+    const changed = (key: string, at: number) => key.slice(0, at) + (key[at] === "q" ? "p" : "q") + key.slice(at + 1);
+    const forms: [string, () => Promise<string>][] = [
+      ["the post-quantum key with one character changed", async () => changed(hybrid, 1000)],
+      ["the post-quantum key with its last character changed", async () => changed(hybrid, hybrid.length - 1)],
+      ["the post-quantum key cut by one character", async () => hybrid.slice(0, -1)],
+      ["the post-quantum key cut at 1,000 characters", async () => hybrid.slice(0, 1000)],
+      ["the post-quantum key with a space inside", async () => `${hybrid.slice(0, 900)} ${hybrid.slice(900)}`],
+      ["the post-quantum key with a line break inside", async () => `${hybrid.slice(0, 900)}\n${hybrid.slice(900)}`],
+      ["the key file's comment line", async () => `# public key: ${hybrid}`],
+      ["age-keygen's own line", async () => `Public key: ${hybrid}`],
+      ["the classic key with age-keygen's label", async () => `Public key: ${recipient}`],
+      ["a post-quantum private key", () => generateHybridIdentity()],
+      ["a classic private key", () => generateX25519Identity()],
+      ["an SSH public key", async () => `ssh-ed25519 ${Buffer.concat([Buffer.from([0, 0, 0, 11]), Buffer.from("ssh-ed25519"), Buffer.from([0, 0, 0, 32]), randomBytes(32)]).toString("base64")}`],
+      ["a tagged recipient", async () => `age1tag1${hybrid.slice(7, 66)}`],
+    ];
+
+    it.each(forms)("%s", async (_name, make) => {
+      const value = await make();
+      const answer = readBackupConfig(settings({ BACKUP_AGE_RECIPIENT: value }));
+
+      expect(answer).toEqual({ status: "config_error", setting: "age_recipient" });
+      const text = JSON.stringify(answer);
+      for (let at = 0; at + 16 <= value.length; at += 1) expect(text).not.toContain(value.slice(at, at + 16));
+    });
   });
 
   it.each([

@@ -1,6 +1,7 @@
 import "server-only";
 
-import { isOwnImagePath } from "@/lib/storage-path";
+import { SMALL_IMAGE_STORED_MAX_BYTES } from "@/lib/images/small-size";
+import { isOwnImagePath, isOwnSmallImagePath } from "@/lib/storage-path";
 import { serviceStorageHeaders } from "@/lib/supabase/service";
 
 // The only module that reads a stored picture's bytes for a browser (USE-130,
@@ -11,19 +12,23 @@ import { serviceStorageHeaders } from "@/lib/supabase/service";
 // can read a file. The read is tied to one account by three things:
 //
 //   - the image route has counted the file's units, from storage's own record
-//     of the file (`take_image_file`, USE-183), and read the item with the
-//     caller's own session, under row-level security, and the path is that
-//     item's recorded file;
-//   - `isOwnImagePath` here, before the key is read or storage is asked: an
-//     app-made picture directly in the signed-in caller's own folder;
-//   - the file is sealed with the caller's account key for that item
-//     (USE-140), so another account's or item's file won't open.
+//     of the file (`take_image_file`, USE-183, or for a small copy
+//     `take_small_image_file`, USE-115), and read the item with the caller's
+//     own session, under row-level security, and the path is that item's
+//     recorded file;
+//   - `isOwnImagePath` or `isOwnSmallImagePath` here, before the key is read
+//     or storage is asked: an app-made picture, or its small copy (USE-115),
+//     directly in the signed-in caller's own folder;
+//   - the file is sealed with the caller's account key for that item and
+//     its own field (USE-140, USE-115), so another account's or item's file,
+//     or an original read as a small copy, won't open.
 //
 // With no service key (a preview deployment), the read fails: it never falls
 // back to the session.
 //
 // It asks for the one object, for no more than the bytes the route counted
-// (`Range`, USE-183, decision 173, threat 258), and follows no redirect. Only
+// (`Range`, USE-183, decision 173, threat 258), and follows no redirect: for
+// a small copy never more than 61,469 bytes, the largest one stored. Only
 // a whole file of at most those bytes is taken: anything larger changed after
 // its count, and is let go before a byte of its body is read. A raw request
 // and not supabase-js's `download()`, which cannot send a range. It sends no
@@ -63,7 +68,7 @@ export type OwnImage =
   | "refused"
   /** Storage holds a larger file than the bytes asked for: it changed after its count. None of its body was read. */
   | "changed"
-  /** The service key is not set, `bytes` is not a size this module reads, or storage did not answer in time, or answered with something unusable. */
+  /** The service key is not set, `bytes` is not a size this module reads for the path, or storage did not answer in time, or answered with something unusable. */
   | "failed";
 
 export type ReadOwnImageInput = {
@@ -72,7 +77,7 @@ export type ReadOwnImageInput = {
   /** The signed-in caller, after the route has read the item with their session. */
   userId: string;
   path: string;
-  /** The bytes the route counted for this file (`take_image_file`): the most this read asks for and takes, 1 to 10 MiB. */
+  /** The bytes the route counted for this file (`take_image_file` or `take_small_image_file`): the most this read asks for and takes, 1 to 10 MiB, or for a small copy at most 61,469. */
   bytes: number;
   fetcher?: typeof fetch;
   timeoutMs?: number;
@@ -82,9 +87,10 @@ export type ReadOwnImageInput = {
 
 /** Read one of the signed-in caller's own pictures, with the service key. Never throws. */
 export async function readOwnImage(input: ReadOwnImageInput): Promise<OwnImage> {
-  if (!isOwnImagePath(input.userId, input.path)) return "refused";
+  const small = isOwnSmallImagePath(input.userId, input.path);
+  if (!small && !isOwnImagePath(input.userId, input.path)) return "refused";
   const { bytes } = input;
-  if (!Number.isSafeInteger(bytes) || bytes < 1 || bytes > MAX_READ_BYTES) return "failed";
+  if (!Number.isSafeInteger(bytes) || bytes < 1 || bytes > (small ? SMALL_IMAGE_STORED_MAX_BYTES : MAX_READ_BYTES)) return "failed";
   let base: URL;
   try {
     base = new URL(input.storageUrl);

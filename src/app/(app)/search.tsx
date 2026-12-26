@@ -1,8 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
-import { Button, FOCUS, TEXT_LINK } from "@/components/button";
+import { Button, FOCUS, PRESS, TEXT_LINK } from "@/components/button";
 import { CloseIcon, ErrorIcon, SearchIcon } from "@/components/icons";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { searchSlowDownView } from "@/lib/limits/slow-down";
@@ -13,6 +13,7 @@ import { MAX_QUERY_LENGTH } from "@/lib/search/query";
 import { reasonLine } from "@/lib/search/reason";
 import {
   isSearching,
+  keptSearch,
   queryToRetry,
   queryToSearch,
   queryToSubmit,
@@ -22,8 +23,10 @@ import {
   SEARCHING_LABEL,
   SEARCHING_LABEL_MS,
   SEARCH_PAUSE_MS,
+  searchFromKept,
   searchReducer,
   startSearch,
+  type KeptSearch,
   type SearchAction,
   type SearchState,
 } from "@/lib/search/state";
@@ -55,10 +58,17 @@ type Search = {
  * two clocks (the pause after typing, the wait before "Searching…") and the
  * request itself. Everything is held in memory, for `owner` only.
  */
-function useSearch(owner: string, initial?: SearchState): Search {
+function useSearch(owner: string, initial?: SearchState, kept?: KeptSearch): Search {
   const { dispatch: tellPage } = useSave();
   // A refusal met before leaving home holds when it is drawn again (USE-116).
-  const [held, setHeld] = useState(() => initial ?? { ...startSearch(owner), slowed: heldRefusal(owner, Date.now()) });
+  // A home that the router let go of, made again by Back, starts from the
+  // search it held (USE-249), in its first render, so that the browser puts
+  // the view back as it does for a kept home.
+  const [held, setHeld] = useState(() => {
+    if (initial) return initial;
+    const refused = heldRefusal(owner, Date.now());
+    return kept ? searchFromKept(owner, kept, refused) : { ...startSearch(owner), slowed: refused };
+  });
   // Not `held` as it is: if it was filled for another account, it is not used.
   const state = searchFor(held, owner);
   const dispatch = useCallback((action: SearchAction) => setHeld((current) => searchReducer(searchFor(current, owner), action)), [owner]);
@@ -66,7 +76,8 @@ function useSearch(owner: string, initial?: SearchState): Search {
 
   // A search given up is not cut off: its reply is still read, because a
   // refusal for the account's request limits (USE-116) must hold even when it
-  // answers a query typed over since. Only its rows are dropped, by the rules.
+  // answers a query typed over since. Only its rows are dropped, by the rules:
+  // `leave`, or a newer text, has cleared `pending`, and `settle` needs it.
   const cancel = useCallback(() => {
     if (!flight.current) return;
     clearTimeout(flight.current.clock);
@@ -126,6 +137,13 @@ function useSearch(owner: string, initial?: SearchState): Search {
 
   useEffect(() => cancel, [cancel]);
 
+  // Home is hidden, or let go of: the search is given up (USE-249), so that it
+  // comes back as a home made again brings it back. Its answer isn't drawn,
+  // and the typing pause sends nothing when home is shown again. Not through
+  // `dispatch`, whose `searchFor` could swap the state held for another
+  // account's empty one.
+  useEffect(() => () => setHeld((current) => searchReducer(current, { type: "leave" })), []);
+
   // A minute's refusal (USE-116) ends by itself at its Retry-After: then the
   // box's text is searched once more. Nothing is sent before it.
   const slowed = state.slowed;
@@ -149,6 +167,15 @@ function useSearch(owner: string, initial?: SearchState): Search {
   return { state, type, submit, retry, clear };
 }
 
+/**
+ * Hands home what its copy keeps of the search (USE-249) each time the text,
+ * what is below the box or the refusal changes while home is shown. In a
+ * layout effect, never during render.
+ */
+function useKeepSearch({ text, view, slowed }: SearchState, onKeep: ((search: KeptSearch) => void) | undefined) {
+  useLayoutEffect(() => onKeep?.(keptSearch({ text, view, slowed })), [onKeep, text, view, slowed]);
+}
+
 type SearchAreaProps = {
   /** Whose search this is, from the server. */
   owner: string;
@@ -161,6 +188,10 @@ type SearchAreaProps = {
   children(searching: boolean): ReactNode;
   /** For tests, which have no other way to start from results. */
   initial?: SearchState;
+  /** What home's copy held of the search, for a home made again by Back (USE-249). */
+  kept?: KeptSearch;
+  /** Told what home's copy is to keep of the search, each time that changes (USE-249). */
+  onKeep?(search: KeptSearch): void;
   /** Shown under the box whatever is below it, so it does not move while a query is typed: the paused notice (USE-38). */
   notice?: ReactNode;
   /**
@@ -176,9 +207,10 @@ type SearchAreaProps = {
  * results in its place. The content is not unmounted by typing: whatever was
  * on screen stays, at full strength, until its replacement arrives.
  */
-export function SearchArea({ owner, now, timeZone, children, initial, notice, invitation }: SearchAreaProps) {
-  const search = useSearch(owner, initial);
+export function SearchArea({ owner, now, timeZone, children, initial, kept, onKeep, notice, invitation }: SearchAreaProps) {
+  const search = useSearch(owner, initial, kept);
   const { state, clear } = search;
+  useKeepSearch(state, onKeep);
   const box = useRef<HTMLInputElement>(null);
 
   // Every way of clearing ends the same: the list is back, the page is at
@@ -278,7 +310,7 @@ export function SearchArea({ owner, now, timeZone, children, initial, notice, in
               type="button"
               aria-label="Clear search"
               onClick={clearAndFocus}
-              className={`absolute top-1/2 right-[4px] flex size-[44px] -translate-y-1/2 items-center justify-center rounded-control text-muted ${FOCUS}`}
+              className={`absolute top-1/2 right-[4px] flex size-[44px] -translate-y-1/2 items-center justify-center rounded-control text-muted ${PRESS} ${FOCUS}`}
             >
               <CloseIcon size={20} />
             </button>
@@ -322,7 +354,7 @@ function SearchView({ owner, search, slow, now, timeZone, onClear, onRetry }: Se
         {/* The server's order, best first. Not sorted again here. */}
         <ul>
           {found.map((item) => (
-            <ItemRow key={item.id} item={item} now={now} timeZone={timeZone} reason={reasonLine(item)} />
+            <ItemRow key={item.id} item={item} now={now} timeZone={timeZone} reason={reasonLine(item)} firstFrame />
           ))}
         </ul>
         {view.more ? <p className="px-4 pt-4 text-body-sm text-muted md:px-0">These are the 50 best matches. More items matched, so add a word to narrow it down.</p> : null}
@@ -368,7 +400,7 @@ function SearchView({ owner, search, slow, now, timeZone, onClear, onRetry }: Se
                   type="button"
                   onClick={onRetry}
                   disabled={pending !== null || search.state.slowed !== null}
-                  className={`min-h-11 rounded-control border border-border-strong px-4 text-body-sm font-medium text-accent disabled:text-muted ${FOCUS}`}
+                  className={`min-h-11 rounded-control border border-border-strong px-4 text-body-sm font-medium text-accent disabled:text-muted ${PRESS} ${FOCUS}`}
                 >
                   Try again
                 </button>

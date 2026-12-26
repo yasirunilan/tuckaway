@@ -97,10 +97,13 @@ async function list(request: Request, deps: ItemsDeps): Promise<Response> {
 
     if (!cursor) {
       // What home loads with, as `loadFirstPage` reads it: the rows, the
-      // imported images folded into one row, and the ceiling.
+      // imported images folded into one row, and the ceiling. The images
+      // that wait are read before the rows, never beside them (decision
+      // 214): Back compares them with the ones its rows were read under, and
+      // a count newer than the rows would hide an image read in between.
       const backlog = deps.importBacklog(who.supabase);
       const [page, importBacklog, budget, dataBudget] = await Promise.all([
-        listItems(who.supabase, who.userId, null, PAGE_SIZE, deps.log),
+        backlog.then(() => listItems(who.supabase, who.userId, null, PAGE_SIZE, deps.log)),
         backlog,
         deps.budget(who.supabase, { userId: who.userId, when: backlog.then((found) => found !== null) }),
         deps.dataBudget(who.supabase),

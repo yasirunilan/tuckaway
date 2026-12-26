@@ -77,12 +77,31 @@ describe("createToken for the review account", () => {
     }
   });
 
-  it.each([["TA001"], ["23514"], ["42501"], ["PGRST301"], [undefined]])("answers the plain failure for any other code: %s", async (code) => {
+  it.each([["TA001"], ["23514"], ["42501"], ["PGRST301"], ["TA004"], [undefined]])("answers the plain failure for any other code: %s", async (code) => {
     fake.caller = { user: { id: OWNER }, live: true };
     fake.answer = { data: null, error: { code, message: "no" } };
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       expect(await createToken(OWNER, "phone")).toEqual({ ok: false, error: "failed" });
+    } finally {
+      logged.mockRestore();
+    }
+  });
+});
+
+// USE-265: the database refuses a stopped account a new token with TA003
+// (tests/db/sessions.test.ts). The caller check refuses such a session first,
+// so this is the backstop's answer: signed out, as everything else a stopped
+// account asks for is, so the page offers sign-in, which then says why.
+describe("createToken for a stopped account", () => {
+  it("answers signed_out, with no token, when the database refuses with TA003, and logs the code alone", async () => {
+    fake.caller = { user: { id: OWNER }, live: true };
+    fake.answer = { data: null, error: { code: "TA003", message: "A stopped account can't have new capture tokens." } };
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(await createToken(OWNER, "phone")).toEqual({ ok: false, error: "signed_out" });
+      expect(fake.serviceCalls).toHaveLength(1);
+      expect(logged.mock.calls.map((call: unknown[]) => call.join(" "))).toEqual(["Capture token create failed: TA003"]);
     } finally {
       logged.mockRestore();
     }

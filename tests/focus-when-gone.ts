@@ -16,7 +16,20 @@ const { setTimeout: realSetTimeout } = globalThis;
  * records come in a microtask, so after the task that made them and before
  * the next one.
  */
-export async function whenGone<Seen>(control: Element, change: () => void, read: () => Seen): Promise<Seen> {
+export function whenGone<Seen>(control: Element, change: () => void, read: () => Seen): Promise<Seen> {
+  return whenSeen(() => !control.isConnected, { childList: true, subtree: true }, "The control was never taken away.", change, read);
+}
+
+/**
+ * Runs `change` outside `act` and gives back the element that had focus once
+ * `dialog` was closed. For the add sheet, whose controls stay while it slides
+ * away (USE-311), so none of them goes in the task that closes it.
+ */
+export function focusWhenClosed(dialog: HTMLDialogElement, change: () => void): Promise<Element | null> {
+  return whenSeen(() => !dialog.open, { attributes: true, attributeFilter: ["open"], subtree: true }, "The dialog never closed.", change, () => document.activeElement);
+}
+
+async function whenSeen<Seen>(done: () => boolean, watch: MutationObserverInit, never: string, change: () => void, read: () => Seen): Promise<Seen> {
   const globals = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
   const before = globals.IS_REACT_ACT_ENVIRONMENT;
   // Updates outside `act` are expected here: React is told not to warn.
@@ -25,10 +38,10 @@ export async function whenGone<Seen>(control: Element, change: () => void, read:
   try {
     const gone = new Promise<Seen>((resolve, reject) => {
       observer = new MutationObserver(() => {
-        if (!control.isConnected) resolve(read());
+        if (done()) resolve(read());
       });
-      observer.observe(document, { childList: true, subtree: true });
-      realSetTimeout(() => reject(new Error("The control was never taken away.")), 2000);
+      observer.observe(document, watch);
+      realSetTimeout(() => reject(new Error(never)), 2000);
     });
     change();
     const seen = await gone;

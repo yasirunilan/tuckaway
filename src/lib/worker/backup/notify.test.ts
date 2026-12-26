@@ -85,6 +85,45 @@ describe("the backup's ping", () => {
     expect(calls[0].init?.body).toBe("outcome=store_error");
   });
 
+  it("gives the sign-in service's version on a third line, after the trigger check's field (USE-290)", async () => {
+    const { calls, fetchImpl } = recorder();
+
+    const sent: [kind: "success" | "fail", outcome: string, triggers: string, signInVersion: string][] = [
+      ["fail", "ok", "ok", "moved:v2.200.0->v2.201.0"],
+      ["success", "ok", "ok", "moved:v2.200.0->v2.201.0"],
+      ["success", "ok", "ok", "ok"],
+      ["fail", "store_error", "ok", "moved:v2.200.0->v2.199.0"],
+      ["fail", "ok", "missing:one_authenticator", "unreadable"],
+      ["fail", "timeout", "unreadable", "not_a_version"],
+    ];
+    for (const [kind, outcome, triggers, signInVersion] of sent) {
+      expect(await sendBackupPing(BASE, kind, outcome, { triggers, signInVersion, fetchImpl })).toBe("ok");
+      expect(String(calls.at(-1)!.init?.body).split("\n")).toEqual([`outcome=${outcome}`, `triggers=${triggers}`, `signInVersion=${signInVersion}`]);
+    }
+    expect(calls.map((call) => call.url)).toEqual(sent.map(([kind]) => backupPingTarget(BASE, kind).href));
+  });
+
+  it.each([
+    ["a second line", "ok\noutcome=ok"],
+    ["a version alone", "v2.201.0"],
+    ["the reply's text", '{"version":"v2.201.0","name":"GoTrue"}'],
+    ["a pre-release", "moved:v2.200.0->v2.201.0-rc.1"],
+    ["markup", "moved:v2.200.0-><b>v2.201.0</b>"],
+    ["nothing", ""],
+  ])("still pings, without the version line, when the version field holds %s", async (_what, signInVersion) => {
+    const { calls, fetchImpl } = recorder();
+
+    expect(await sendBackupPing(BASE, "fail", "store_error", { triggers: "ok", signInVersion, fetchImpl })).toBe("ok");
+    expect(calls[0].init?.body).toBe("outcome=store_error\ntriggers=ok");
+  });
+
+  it("keeps the version line when the trigger field is dropped, so each line still says which field it is", async () => {
+    const { calls, fetchImpl } = recorder();
+
+    expect(await sendBackupPing(BASE, "success", "ok", { triggers: "OK", signInVersion: "ok", fetchImpl })).toBe("ok");
+    expect(calls[0].init?.body).toBe("outcome=ok\nsignInVersion=ok");
+  });
+
   it("answers failed, and never throws, when the ping is refused, breaks or takes too long", async () => {
     expect(await sendBackupPing(BASE, "success", "ok", { fetchImpl: recorder(() => new Response("no", { status: 404 })).fetchImpl })).toBe("failed");
     expect(await sendBackupPing(BASE, "success", "ok", { fetchImpl: recorder(() => Promise.reject(new TypeError("network"))).fetchImpl })).toBe("failed");

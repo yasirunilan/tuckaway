@@ -145,7 +145,12 @@ export const COMPANION_HEADERS: readonly { key: string; value: string }[] = [
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "X-Frame-Options", value: "DENY" },
   { key: "Referrer-Policy", value: "same-origin" },
-  { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(), payment=(), usb=(), browsing-topics=()" },
+  // Only names Chrome recognises: for any other it logs an error on every
+  // page (USE-205). So not `browsing-topics`: Google has removed the Topics
+  // API from Chrome, and Chrome 159 no longer knows the name. A Chrome that
+  // still has the API (151 does) leaves it to the browser's own setting; no
+  // script of the app's own calls it.
+  { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(), payment=(), usb=()" },
 ];
 
 /**

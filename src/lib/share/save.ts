@@ -34,8 +34,8 @@ export async function saveShare({ what, id, owner, fetcher, image }: ShareSaveIn
   if (what.kind === "image") {
     const prepared = await image();
     if (!prepared.ok) return { outcome: "unusable_image", cause: prepared.cause };
-    const { blob, contentType } = prepared.image;
-    return saveImage(fetcher, { id, blob, contentType, note: "" }, owner);
+    const { blob, contentType, small } = prepared.image;
+    return saveImage(fetcher, { id, blob, contentType, note: "", small }, owner);
   }
   // A share's page is often left at once, for the app the share came from:
   // keepalive lets the save finish if the page closes first (USE-172). An

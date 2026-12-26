@@ -2,7 +2,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 
 import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
-import { isSecondFactorRequired, isSessionEnded } from "@/lib/auth/session-ended";
+import { isSessionRefused } from "@/lib/auth/session-ended";
+import { SMALL_IMAGE_STORED_MAX_BYTES, SMALL_IMAGE_STORED_MIN_BYTES } from "@/lib/images/small-size";
 
 import { dataBudgetResponse } from "./data-budget";
 
@@ -11,15 +12,17 @@ import { dataBudgetResponse } from "./data-budget";
 // capture with upload, and images. They guard the hosting plan's monthly
 // function allowance and transfer, which every account shares, and the
 // database behind it. The count is kept in the database (`take_request`,
-// `take_image_units`, `take_image_file`, `verify_capture_token`), so it holds
-// across function instances and regions, and requests sent at the same moment
-// are counted one after the other.
+// `take_image_units`, `take_image_file`, `take_small_image_file`,
+// `verify_capture_token`), so it holds across function instances and
+// regions, and requests sent at the same moment are counted one after the
+// other.
 //
 // Images are counted in units of 256 KiB (`IMAGE_UNIT_BYTES`), not in
 // requests, so their limit also caps the bytes the app sends: each image
 // request is one unit, and a file larger than a unit one more for each unit
 // it has started, counted from storage's own record of the file before it is
-// read (USE-183).
+// read (USE-183). A small copy is one unit at most, and its stored length is
+// what it counts as sent (USE-115).
 //
 // The numbers are deployment settings, because only the app's own server
 // spends the allowance: a person who calls `take_request` with larger numbers
@@ -188,7 +191,7 @@ async function answerOf(ask: () => PromiseLike<{ data: unknown; error: unknown }
     throw new RequestCountError();
   }
   if (answer.error) {
-    if (isSessionEnded(answer.error) || isSecondFactorRequired(answer.error)) return SIGNED_OUT;
+    if (isSessionRefused(answer.error)) return SIGNED_OUT;
     throw new RequestCountError();
   }
   return Array.isArray(answer.data) ? answer.data[0] : answer.data;
@@ -351,6 +354,54 @@ export type TakeImageFile = (supabase: SupabaseClient, itemId: string, ifNoneMat
 
 /** The app's: the deployment's image limit, read for each request, then the file's count. */
 export const takeSessionImageFile: TakeImageFile = async (supabase, itemId, ifNoneMatch) => takeImageFile(supabase, itemId, ifNoneMatch, requestLimitOrReport("image"));
+
+/**
+ * The count of one of the caller's own small copies (USE-115, decision 166),
+ * made as `takeImageFile` makes an original's, before storage is asked for
+ * it. There is no `slow_down`: a small copy is one unit at most, which the
+ * route's first count took, and `allowed` counts its stored length, 30 to
+ * 61,469 bytes, as sent; `unusable` is a stored size outside those.
+ */
+export type SmallImageFileVerdict = Exclude<ImageFileVerdict, { outcome: "slow_down" }>;
+
+/**
+ * Count the signed-in account's own small copy of an item with its own
+ * client: `take_small_image_file` answers for `auth.uid()` only, and only
+ * for the one name derived for the caller's own image item that the item
+ * records. It takes no limits. `ifNoneMatch` is the browser's one checked
+ * ETag, or null. Throws `RequestCountError` as `takeImageFile` does.
+ */
+export async function takeSmallImageFile(
+  supabase: SupabaseClient,
+  itemId: string,
+  ifNoneMatch: string | null,
+  timeoutMs: number = REQUEST_COUNT_TIMEOUT_MS,
+): Promise<SmallImageFileVerdict> {
+  if (!ITEM_ID.test(itemId)) throw new RequestCountError();
+  const answer = await answerOf(() => supabase.rpc("take_small_image_file", { p_item_id: itemId, p_if_none_match: ifNoneMatch }).abortSignal(AbortSignal.timeout(timeoutMs)));
+  if (answer === SIGNED_OUT) return SIGNED_OUT;
+  const row = fileRow.safeParse(answer);
+  if (!row.success) throw new RequestCountError();
+  const { outcome, retry_after_seconds: seconds, budget_resets_at: resetsAt, file_bytes: bytes, etag } = row.data;
+  if (outcome === "allowed") {
+    if (seconds !== 0 || resetsAt !== null || bytes === null || bytes < SMALL_IMAGE_STORED_MIN_BYTES || bytes > SMALL_IMAGE_STORED_MAX_BYTES) throw new RequestCountError();
+    return { outcome, bytes };
+  }
+  if (bytes !== null || outcome === "slow_down") throw new RequestCountError();
+  if (outcome === "data_budget") {
+    if (seconds === null || seconds < 1 || resetsAt === null) throw new RequestCountError();
+    return { outcome, retryAfter: seconds, resetsAt: new Date(Date.parse(resetsAt)).toISOString() };
+  }
+  if (seconds !== null || resetsAt !== null) throw new RequestCountError();
+  if (outcome === "not_modified") {
+    if (etag === null) throw new RequestCountError();
+    return { outcome, etag };
+  }
+  return { outcome };
+}
+
+/** What the image route is given for `?size=small`: count the caller's own small copy, with the caller's own client. */
+export type TakeSmallImageFile = (supabase: SupabaseClient, itemId: string, ifNoneMatch: string | null) => Promise<SmallImageFileVerdict>;
 
 /** Fixed words, for every caller: the app's own pages show their own. */
 export const SLOW_DOWN_MESSAGE = "Too many requests. Try again after the number of seconds in Retry-After.";

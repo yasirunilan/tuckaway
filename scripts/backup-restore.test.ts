@@ -1,10 +1,13 @@
 import { createHash, randomBytes } from "node:crypto";
+import { EventEmitter } from "node:events";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { Writable } from "node:stream";
+import { gunzipSync } from "node:zlib";
 
-import { armor, Encrypter, generateX25519Identity, identityToRecipient } from "age-encryption";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { armor, Decrypter, Encrypter, generateHybridIdentity, generateX25519Identity, identityToRecipient } from "age-encryption";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { newWrappedCandidate } from "@/lib/crypto";
 import { sealFileCopy, sealSnapshot, sealText } from "@/lib/worker/backup/crypt";
@@ -16,6 +19,8 @@ import { objectName, PAYLOAD_HEADER as WRITTEN_HEADER, payloadText, sha256Hex, t
 import { mainKeySettings, withMainKey, type MainKeySettings } from "../tests/content-key-env";
 import {
   ACCOUNT_OBJECT_TABLES,
+  askHiddenPassphrase,
+  askHiddenPassword,
   byteaFromText,
   checkSnapshotVersion,
   checkTarget,
@@ -27,6 +32,10 @@ import {
   loadRefusal,
   loadRows,
   main,
+  NO_PASSWORD,
+  openTarget,
+  PASSWORD_IN_DB,
+  PASSWORD_QUESTION,
   PAYLOAD_HEADER,
   parseArgs,
   parsePayload,
@@ -35,7 +44,10 @@ import {
   Refused,
   SNAPSHOT_LIMITS,
   snapshotProofTag,
+  targetAddress,
+  USAGE,
   unwrapsAccountKey,
+  withoutSmallCopy,
 } from "./backup-restore.mjs";
 import { readStackConfig } from "./backup-drill.mjs";
 import { makeContentKey } from "./content-key.mjs";
@@ -329,12 +341,19 @@ type Loaded = {
   goneAt: string;
 };
 
-/** A stand-in for the new project: what was checked, loaded and uploaded. */
-function project({ notEmpty = false } = {}) {
+type LoadCounts = { tokens: number; jobs: number; cleanups: number };
+
+/** A stand-in for the new project: what was checked, loaded and uploaded. `load` runs in place of the stand-in's own answer. */
+function project({ notEmpty = false, load }: { notEmpty?: boolean; load?: (prepared: Loaded) => Promise<LoadCounts> } = {}) {
   const calls: string[] = [];
   const uploads: { target: string; bytes: Uint8Array }[] = [];
+  const opened: { address: string; ca: string | null; password: string }[] = [];
   let loaded: Loaded | null = null;
-  const target = () => ({
+  const target = (address = "", ca: string | null = null, password = "") => {
+    opened.push({ address, ca, password });
+    return stand;
+  };
+  const stand = {
     check: async () => {
       calls.push("check");
       if (notEmpty) throw new Refused("target_not_empty", "The target project is not empty: it has accounts or items. Restore only into a new project.");
@@ -346,18 +365,21 @@ function project({ notEmpty = false } = {}) {
     load: async (prepared: Loaded) => {
       calls.push("load");
       loaded = prepared;
-      return { tokens: 2, jobs: 3, cleanups: 0 };
+      return load ? load(prepared) : { tokens: 2, jobs: 3, cleanups: 0 };
     },
     end: async () => {
       calls.push("end");
     },
-  });
+  };
   const uploader = () => async (where: string, bytes: Uint8Array) => {
     uploads.push({ target: where, bytes });
     return true;
   };
-  return { calls, uploads, loaded: () => loaded, target, uploader };
+  return { calls, uploads, opened, loaded: () => loaded, target, uploader };
 }
+
+// The new project's made-up database password, which the stand-in prompt answers (USE-306).
+const DB_PASSWORD = "made-up database password";
 
 // The drill's checkout: a local stack of its own, at its own ports (USE-233).
 const OWN_CONFIG = 'project_id = "restore-test"\n\n[api]\nport = 56721\n\n[db]\nport = 56722\nshadow_port = 56720\n';
@@ -375,9 +397,23 @@ type RunOptions = {
   stackConfig?: () => string | null;
   db?: string;
   api?: string;
+  password?: string;
+  ask?: (question: string) => Promise<string>;
 };
 
-async function restore({ mainKeys = [mainKeySettings() as MainKeyFile], ageKey, extra = [], dir, project: stand = project(), limits, stackConfig = () => OWN_CONFIG, db = OWN_DB, api = OWN_API }: RunOptions) {
+async function restore({
+  mainKeys = [mainKeySettings() as MainKeyFile],
+  ageKey,
+  extra = [],
+  dir,
+  project: stand = project(),
+  limits,
+  stackConfig = () => OWN_CONFIG,
+  db = OWN_DB,
+  api = OWN_API,
+  password = DB_PASSWORD,
+  ask,
+}: RunOptions) {
   const files = folder();
   const keyArgs = mainKeys.flatMap((mainKey, at) => {
     const file = path.join(files, `main-key-${at}.txt`);
@@ -387,6 +423,7 @@ async function restore({ mainKeys = [mainKeySettings() as MainKeyFile], ageKey, 
   writeFileSync(path.join(files, "age-key.txt"), ageKey ?? ageKeyText(identity, recipient));
   const out: string[] = [];
   const errors: string[] = [];
+  const asked: string[] = [];
   const code = await main(
     ["--age-key", path.join(files, "age-key.txt"), ...keyArgs, "--db", db, "--api", api, "--from-dir", dir, ...extra],
     {
@@ -394,13 +431,48 @@ async function restore({ mainKeys = [mainKeySettings() as MainKeyFile], ageKey, 
       log: (line: string) => out.push(line),
       error: (line: string) => errors.push(line),
       askPassphrase: async () => "made-up passphrase",
+      askPassword: async (question: string) => {
+        asked.push(question);
+        return ask ? ask(question) : password;
+      },
       target: stand.target,
       uploader: stand.uploader,
       stackConfig,
       ...(limits ? { limits } : {}),
     },
   );
-  return { code, out: out.join("\n"), errors: errors.join("\n"), project: stand };
+  return { code, out: out.join("\n"), errors: errors.join("\n"), asked, project: stand };
+}
+
+/**
+ * postgres.js as loadRows uses it, with no database: what each COPY sends,
+ * kept by table, and every other statement answered with no rows.
+ */
+function recordingSql() {
+  const copied = new Map<string, string>();
+  const tx = Object.assign(async () => Object.assign([], { count: 0 }), {
+    unsafe: (text: string) => ({
+      writable: async () => {
+        const table = /^copy "([a-z_]+)"\."([a-z_]+)"/.exec(text)!.slice(1).join(".");
+        return new Writable({
+          write(chunk, _encoding, done) {
+            copied.set(table, (copied.get(table) ?? "") + String(chunk));
+            done();
+          },
+        });
+      },
+    }),
+  });
+  return { sql: { begin: async (run: (inner: typeof tx) => Promise<unknown>) => run(tx) }, copied };
+}
+
+/** Every column the prepared blocks name, as a target that has them all would list them. */
+function columnsIn(prepared: Loaded) {
+  const columns = new Map<string, string[]>();
+  for (const account of prepared.accounts) {
+    for (const block of [...account.blocks, ...account.items.flatMap((item) => item.blocks)]) columns.set(block.table, [...new Set([...(columns.get(block.table) ?? []), ...block.columns])]);
+  }
+  return columns;
 }
 
 /** A refusal that loaded and uploaded nothing. */
@@ -436,6 +508,32 @@ describe("a restore from the drill's folder", () => {
     ]);
     expect(run.project.uploads).toEqual([{ target: `${A}/${A2}.png`, bytes: IMAGE }]);
     expect(run.project.calls).toEqual(["check", "fits", "load", "end"]);
+  });
+
+  it("loads a picture's small copy as none, since no backup holds it, uploads the original only, and reports complete (USE-115)", async () => {
+    const small = `${A}/${A2}.small.webp`;
+    const { dir } = await writeBackup({
+      change: (kind, _user, item, text) =>
+        kind === "item" && item === A2 ? text.replace('"file_path") FROM stdin;', '"file_path", "small_file_path") FROM stdin;').replace(`\t${A}/${A2}.png\n`, `\t${A}/${A2}.png\t${small}\n`) : text,
+    });
+    const database = recordingSql();
+
+    const run = await restore({ dir, project: project({ load: (prepared) => loadRows(database.sql, prepared, columnsIn(prepared)) }) });
+
+    expect(run.errors).toBe("");
+    expect(run.code).toBe(0);
+    expect(run.out).toContain("Images: 1 of 1 restored.");
+    expect(run.out).toContain("Result: complete.");
+    expect(run.project.uploads).toEqual([{ target: `${A}/${A2}.png`, bytes: IMAGE }]);
+    // The snapshot records the name, which passed every check...
+    const picture = run.project.loaded()!.accounts[0].items.find((item) => item.id === A2)!.blocks.find((block) => block.table === "public.items")!;
+    expect(picture.columns).toEqual(["id", "user_id", "file_path", "small_file_path"]);
+    expect(picture.rows).toEqual([[A2, A, `${A}/${A2}.png`, small]]);
+    // ... and the load sends none in its place; the note, from before the column, goes as it was.
+    const items = database.copied.get("public.items")!.split("\n").filter(Boolean);
+    expect(items).toContain(`${A2}\t${A}\t${A}/${A2}.png\t\\N`);
+    expect(items).toContain(`${A1}\t${A}\t\\N`);
+    expect(database.copied.get("public.items")).not.toContain(".small.");
   });
 
   it("prints counts and opaque names only: no account, address or key", async () => {
@@ -1308,6 +1406,18 @@ describe("its parts", () => {
     expect(SNAPSHOT_LIMITS).toEqual(RUN_LIMITS);
   });
 
+  it("load a small copy's name as none, and every other block, or one from before USE-115, as it is (USE-115)", () => {
+    const items = { table: "public.items", columns: ["id", "small_file_path", "file_path"], rows: [[A2, `${A}/${A2}.small.webp`, `${A}/${A2}.png`], [A1, "\\N", "\\N"]] };
+    expect(withoutSmallCopy(items)).toEqual({ ...items, rows: [[A2, "\\N", `${A}/${A2}.png`], [A1, "\\N", "\\N"]] });
+    expect(decodeCopyField(withoutSmallCopy(items).rows[0][1])).toBeNull();
+    // A copy: the rows the checks read are left as they were.
+    expect(items.rows[0][1]).toBe(`${A}/${A2}.small.webp`);
+    const before = { table: "public.items", columns: ["id", "file_path"], rows: [[A2, `${A}/${A2}.png`]] };
+    expect(withoutSmallCopy(before)).toBe(before);
+    const other = { table: "public.jobs", columns: ["item_id", "small_file_path"], rows: [[A2, "kept"]] };
+    expect(withoutSmallCopy(other)).toBe(other);
+  });
+
   it("read the header and the tables the run writes", () => {
     expect(PAYLOAD_HEADER).toBe(WRITTEN_HEADER);
     expect(Object.keys(ACCOUNT_OBJECT_TABLES).sort()).toEqual([...AUTH_SOURCES.map((source) => `auth.${source.table}`), ...ACCOUNT_TABLES.map((table) => `public.${table}`)].sort());
@@ -1457,6 +1567,25 @@ describe("its parts", () => {
     expect(await readAgeIdentities(Buffer.from(armor.encode(sealed)), async () => "made-up passphrase")).toEqual([identity]);
     await expect(readAgeIdentities(sealed, async () => "another passphrase")).rejects.toThrow(Refused);
     await expect(readAgeIdentities(Buffer.from("# no key here\n"), async () => "")).rejects.toThrow(Refused);
+  });
+
+  // USE-335: a key from today's age-keygen, from the password manager's whole
+  // file or typed in from the paper copy's one line, opens what the run sealed.
+  it.each<[string, (secret: string, publicKey: string) => string]>([
+    ["the whole post-quantum key file", (secret, publicKey) => ageKeyText(secret, publicKey)],
+    ["a file holding only its AGE-SECRET-KEY- line", (secret) => `${secret}\n`],
+    ["that line with Windows line ends and spaces after it", (secret) => `${secret}   \r\n`],
+  ])("read a post-quantum key from %s, and open an object sealed to it", async (_name, file) => {
+    const secret = await generateHybridIdentity();
+    const publicKey = await identityToRecipient(secret);
+    expect([secret.startsWith("AGE-SECRET-KEY-PQ-1"), publicKey.length]).toEqual([true, 1959]);
+
+    const identities = await readAgeIdentities(Buffer.from(file(secret, publicKey)), async () => "unused");
+    expect(identities).toEqual([secret]);
+    const decrypter = new Decrypter();
+    for (const identity of identities) decrypter.addIdentity(identity);
+    const sealed = await sealText(publicKey, "a made-up row");
+    expect(gunzipSync(await decrypter.decrypt(sealed)).toString("utf8")).toBe("a made-up row");
   });
 
   it("open an account key the app wrapped, for its own account only", () => {
@@ -1609,21 +1738,24 @@ describe("a target on this computer (USE-233)", () => {
     expect(run.code).toBe(1);
     expect(run.errors).toBe(`local_target_refused: ${why} Nothing was loaded.`);
     expect(run.out).toBe("");
+    expect(run.asked).toEqual([]);
     expect(run.project.calls).toEqual([]);
     expect(run.project.uploads).toEqual([]);
   }
 
-  it("restores into the checkout's own stack, at the ports its supabase/config.toml names", async () => {
+  it("restores into the checkout's own stack, at the ports its supabase/config.toml names, with the password its address holds and no question", async () => {
     const { dir } = await writeBackup();
 
     const run = await restore({ dir });
 
     expect(run.errors).toBe("");
     expect(run.code).toBe(0);
+    expect(run.asked).toEqual([]);
+    expect(run.project.opened).toEqual([{ address: OWN_DB, ca: null, password: "postgres" }]);
     expect(run.project.calls).toEqual(["check", "fits", "load", "end"]);
   });
 
-  it("refuses the shared stack's addresses with the committed supabase/config.toml, before the store, a key, a passphrase, a fetch or the target", async () => {
+  it("refuses the shared stack's addresses with the committed supabase/config.toml, before the store, a key, a question, a fetch or the target", async () => {
     const missing = path.join(folder(), "not-there");
     const called: string[] = [];
     const stand = project();
@@ -1641,6 +1773,10 @@ describe("a target on this computer (USE-233)", () => {
         askPassphrase: async () => {
           called.push("passphrase");
           return "made-up passphrase";
+        },
+        askPassword: async () => {
+          called.push("password");
+          return DB_PASSWORD;
         },
         target: () => {
           called.push("target");
@@ -1712,14 +1848,389 @@ describe("a target on this computer (USE-233)", () => {
     expect(run.project.calls).toEqual(["check", "fits", "load", "end"]);
   });
 
-  it("lists snapshots as before: --list has no target", async () => {
+  it("lists snapshots as before: --list has no target, and asks nothing", async () => {
     const { dir } = await writeBackup();
     const out: string[] = [];
+    const asked: string[] = [];
     const stackConfig = () => {
       throw new Error("supabase/config.toml was read");
     };
+    const askPassword = async (question: string) => {
+      asked.push(question);
+      return DB_PASSWORD;
+    };
 
-    expect(await main(["--list", "--from-dir", dir], { env: {}, log: (line: string) => out.push(line), error: () => {}, stackConfig })).toBe(0);
+    expect(await main(["--list", "--from-dir", dir], { env: {}, log: (line: string) => out.push(line), error: () => {}, stackConfig, askPassword })).toBe(0);
     expect(out.join("\n")).toContain("Snapshots, oldest first");
+    expect(asked).toEqual([]);
+  });
+});
+
+describe("the new project's database password (USE-306, decision 235)", () => {
+  // Every target here is a stand-in: no test reaches a database.
+  const HOSTED_DB = "postgresql://postgres.new-ref@db.example.com:5432/postgres";
+  const HOSTED_API = "https://new-ref.example.com";
+  const B2_ENV = { BACKUP_B2_KEY_ID: "005madeupkeyid0000000002", BACKUP_B2_KEY: "K005MadeUpRestoreKeyValue00", BACKUP_B2_BUCKET: "tuckaway-backups-test01" };
+  const NOT_A_TERMINAL = "Run this in a terminal, so it can ask for the new project's database password.";
+
+  /** Standard input on a terminal, or off one, that types `typed` once the tool listens. */
+  class Keyboard extends EventEmitter {
+    readonly raw: boolean[] = [];
+    constructor(
+      readonly isTTY: boolean,
+      readonly typed: string,
+    ) {
+      super();
+    }
+    setRawMode(on: boolean) {
+      this.raw.push(on);
+    }
+    resume() {
+      setImmediate(() => this.emit("data", this.typed));
+    }
+    pause() {}
+    setEncoding() {}
+  }
+
+  /**
+   * A terminal that types `typed` once the tool listens, with what the tool
+   * showed on it and the raw modes it set. `reader` is the tool's own hidden
+   * reader that asks on it: the database password's, unless told.
+   */
+  function terminal(typed: string, isTTY = true, reader = askHiddenPassword) {
+    const input = new Keyboard(isTTY, typed);
+    const { raw } = input;
+    const shown: string[] = [];
+    const output = {
+      write: (text: string) => {
+        shown.push(text);
+        return true;
+      },
+    };
+    const ask = (question: string): Promise<string> => reader(question, input as unknown as typeof process.stdin, output as unknown as typeof process.stdout);
+    return { raw, shown, ask };
+  }
+
+  /** The tool run on its own arguments, with everything it asks for, opens or fetches recorded. */
+  async function run(argv: string[], env: Record<string, string>) {
+    const called: string[] = [];
+    const errors: string[] = [];
+    const stand = project();
+    const code = await main(argv, {
+      env,
+      log: () => {},
+      error: (line: string) => errors.push(line),
+      fetchImpl: (async () => {
+        called.push("fetch");
+        throw new Error("no fetch in this test");
+      }) as typeof fetch,
+      askPassword: async () => {
+        called.push("password");
+        return DB_PASSWORD;
+      },
+      askPassphrase: async () => {
+        called.push("passphrase");
+        return "made-up passphrase";
+      },
+      target: (address = "", ca: string | null = null, password = "") => {
+        called.push("target");
+        return stand.target(address, ca, password);
+      },
+      uploader: stand.uploader,
+    });
+    return { code, errors, called, stand };
+  }
+
+  it("asks once, with its own question, after every argument and setting is checked and before a key file, the passphrase, the bucket or the target is read", async () => {
+    const files = folder();
+    const ageFile = path.join(files, "age-key.age");
+    const keyFile = path.join(files, "main-key.txt");
+    const encrypter = new Encrypter();
+    encrypter.setPassphrase("made-up passphrase");
+    encrypter.setScryptWorkFactor(10);
+    const sealed = await encrypter.encrypt(ageKeyText(identity, recipient));
+    const mainKey = mainKeySettings();
+    const events: string[] = [];
+    const errors: string[] = [];
+
+    const code = await main(["--age-key", ageFile, "--main-key", keyFile, "--db", HOSTED_DB, "--api", HOSTED_API], {
+      env: { ...B2_ENV, SUPABASE_SECRET_KEY: "made-up-secret-key" },
+      log: () => {},
+      error: (line: string) => errors.push(line),
+      fetchImpl: (async () => {
+        events.push("fetch");
+        throw new Error("no fetch in this test");
+      }) as typeof fetch,
+      // Neither key file is there until the password is given, so a read before the question fails the run.
+      askPassword: async (question: string) => {
+        events.push(question);
+        writeFileSync(ageFile, sealed);
+        writeFileSync(keyFile, keyFileText(mainKey.key!, mainKey.check!));
+        return DB_PASSWORD;
+      },
+      askPassphrase: async () => {
+        events.push("passphrase");
+        return "made-up passphrase";
+      },
+      target: () => {
+        events.push("target");
+        return project().target();
+      },
+    });
+
+    expect(events).toEqual([PASSWORD_QUESTION, "passphrase", "fetch"]);
+    expect(code).toBe(1);
+    expect(errors).toEqual(["B2 could not be reached."]);
+  });
+
+  it.each([
+    ["no password", HOSTED_DB, HOSTED_API],
+    ["an empty password", "postgresql://postgres.new-ref:@db.example.com:5432/postgres", HOSTED_API],
+    ["no password, for the checkout's own stack", "postgresql://postgres@127.0.0.1:56722/postgres", OWN_API],
+  ])("asks for the password of an address with %s, and gives the target the address as written and that password", async (_, db, api) => {
+    const { dir } = await writeBackup();
+
+    const run = await restore({ dir, db, api });
+
+    expect(run.errors).toBe("");
+    expect(run.code).toBe(0);
+    expect(run.asked).toEqual([PASSWORD_QUESTION]);
+    expect(run.project.opened).toEqual([{ address: db, ca: null, password: DB_PASSWORD }]);
+    expect(run.project.calls).toEqual(["check", "fits", "load", "end"]);
+  });
+
+  it.each([
+    ["a password", "postgresql://postgres.new-ref:made-up-plain-password@db.example.com:5432/postgres", ["made-up-plain-password"]],
+    ["a percent-encoded password", "postgresql://postgres.new-ref:made%40up%23pass@db.example.com:5432/postgres", ["made%40up%23pass", "made@up#pass"]],
+    ["a password in its query", "postgresql://postgres.new-ref@db.example.com:5432/postgres?password=made-up-query-password", ["made-up-query-password"]],
+    ["a password on 127.0.0.2, outside this computer's own names", "postgresql://postgres:made-up-pass@127.0.0.2:5432/postgres", ["made-up-pass"]],
+  ])("refuses a hosted --db that holds %s, without repeating it, before the question and before the store or a key is read", async (_, db, secrets) => {
+    const missing = path.join(folder(), "not-there");
+
+    const result = await run(["--age-key", path.join(missing, "age-key.txt"), "--main-key", path.join(missing, "main-key.txt"), "--db", db, "--api", HOSTED_API, "--from-dir", missing], { SUPABASE_SECRET_KEY: "made-up-secret-key" });
+
+    expect(result.code).toBe(1);
+    expect(result.errors).toEqual([PASSWORD_IN_DB]);
+    for (const secret of secrets) expect(result.errors.join("\n")).not.toContain(secret);
+    expect(result.called).toEqual([]);
+    expect(result.stand.calls).toEqual([]);
+  });
+
+  it("refuses every other argument and setting before the question", async () => {
+    const { dir } = await writeBackup();
+    const files = folder();
+    const keys = ["--age-key", path.join(files, "age-key.txt"), "--main-key", path.join(files, "main-key.txt")];
+    const secretKey = { SUPABASE_SECRET_KEY: "made-up-secret-key" };
+    const cases: [string[], Record<string, string>, string][] = [
+      [[...keys, "--db", HOSTED_DB, "--api", HOSTED_API], secretKey, USAGE],
+      [[...keys, "--db", HOSTED_DB, "--api", HOSTED_API, "--from-dir", dir], {}, "Set SUPABASE_SECRET_KEY, the new project's secret key, in the shell for this command."],
+      [[...keys, "--db", HOSTED_DB, "--api", "http://new-ref.example.com", "--from-dir", dir], secretKey, "--api must be https, or http on this computer."],
+      [[...keys, "--db", "mysql://postgres@db.example.com/postgres", "--api", HOSTED_API, "--from-dir", dir], secretKey, "--db is not a Postgres address."],
+    ];
+
+    for (const [argv, env, why] of cases) {
+      const result = await run(argv, env);
+      expect(result.code).toBe(1);
+      expect(result.errors).toEqual([why]);
+      expect(result.called).toEqual([]);
+    }
+  });
+
+  it("never prints the password, or any 16 characters of it: in a restore, a check, a refusal after the question, and from a target whose error holds it", async () => {
+    const password = randomBytes(30).toString("base64url");
+    expect(password).toHaveLength(40);
+    const pieces = Array.from({ length: password.length - 15 }, (_, at) => password.slice(at, at + 16));
+    const { dir } = await writeBackup();
+    const hosted = { dir, db: HOSTED_DB, api: HOSTED_API, password };
+    const leaking = project();
+    const throwing = {
+      ...leaking,
+      target: (_address?: string, _ca?: string | null, given = "") => {
+        throw new Error(`could not connect as postgres.new-ref:${given}@db.example.com`);
+      },
+    };
+
+    const runs = [
+      await restore(hosted),
+      await restore({ ...hosted, extra: ["--check"] }),
+      await restore({ ...hosted, project: project({ notEmpty: true }) }),
+      await restore({ ...hosted, project: throwing }),
+    ];
+
+    expect(runs.map((one) => one.code)).toEqual([0, 0, 1, 1]);
+    expect(runs[0].out).toContain("Result: complete.");
+    expect(runs[0].project.opened).toEqual([{ address: HOSTED_DB, ca: null, password }]);
+    expect(runs[2].errors).toBe("The target project is not empty: it has accounts or items. Restore only into a new project.");
+    expect(runs[3].errors).toBe("The restore stopped on an unexpected error. Nothing was loaded.");
+    for (const one of runs) {
+      expect(one.asked).toEqual([PASSWORD_QUESTION]);
+      for (const piece of pieces) expect(`${one.out}\n${one.errors}`).not.toContain(piece);
+    }
+  });
+
+  it("can save nothing: the tool imports no way to write a file or start a program", () => {
+    const source = readFileSync(path.join(process.cwd(), "scripts", "backup-restore.mjs"), "utf8");
+    const imports = [...source.matchAll(/^import\s+(.+?)\s+from\s+"([^"]+)";$/gm)].map((match) => [match[2], match[1]]);
+
+    expect(imports.map(([from]) => from)).toEqual(["node:crypto", "node:fs", "node:path", "node:url", "node:zlib", "@supabase/supabase-js", "age-encryption", "postgres", "zod", "./content-key.mjs", "./backup-drill.mjs"]);
+    expect(imports.filter(([from]) => from === "node:fs")).toEqual([["node:fs", "{ readFileSync }"]]);
+    // From the drill's module it takes only its two checks, which write nothing and read only the checkout's supabase/config.toml.
+    expect(imports.filter(([from]) => from === "./backup-drill.mjs")).toEqual([["./backup-drill.mjs", "{ localTargetProblem, readStackConfig }"]]);
+    expect(source).not.toMatch(/writeFile|appendFile|createWriteStream|writeSync|fs\/promises|child_process|\bimport\(|\brequire\(/);
+  });
+
+  it("reads the password hidden on a terminal: it shows only the question, takes Backspace and leaves raw mode", async () => {
+    const tty = terminal("made-up pass\u007f\u007f\u007f\u007fpassword\r");
+
+    expect(await tty.ask(PASSWORD_QUESTION)).toBe("made-up password");
+    expect(tty.shown).toEqual([PASSWORD_QUESTION, "\n"]);
+    expect(tty.raw).toEqual([true, false]);
+  });
+
+  it.each([
+    ["off a terminal", "", false, NOT_A_TERMINAL],
+    ["an empty answer", "\r", true, NO_PASSWORD],
+    ["Ctrl-C at the question", "made-up\u0003", true, "Stopped."],
+  ])("refuses %s with fixed text, and opens and loads nothing", async (_, typed, isTTY, why) => {
+    const { dir } = await writeBackup();
+    const tty = terminal(typed, isTTY);
+
+    const run = await restore({ dir, db: HOSTED_DB, api: HOSTED_API, ask: tty.ask });
+
+    expect(run.code).toBe(1);
+    expect(run.errors).toBe(why);
+    expect(run.out).toBe("");
+    expect(run.asked).toEqual([PASSWORD_QUESTION]);
+    expect(run.project.opened).toEqual([]);
+    expectNothingLoaded(run);
+    if (isTTY) expect(tty.raw).toEqual([true, false]);
+  });
+
+  // The plan's "--list never asks" (USE-334): a listing reads no database, so
+  // a --db beside it, even one the tool would ask about, changes nothing.
+  it.each([
+    ["--db with no password", () => ["--db", HOSTED_DB]],
+    ["--db with an empty password", () => ["--db", "postgresql://postgres.new-ref:@db.example.com:5432/postgres"]],
+    [
+      "every other argument of a restore",
+      (files: string) => ["--age-key", path.join(files, "age-key.txt"), "--main-key", path.join(files, "main-key.txt"), "--db", HOSTED_DB, "--api", HOSTED_API],
+    ],
+  ])("--list given %s still lists, asks nothing and reads nothing from the terminal", async (_, given) => {
+    const { dir } = await writeBackup();
+    const files = folder();
+    writeFileSync(path.join(files, "age-key.txt"), ageKeyText(identity, recipient));
+    const argv = ["--list", "--from-dir", dir, ...given(files)];
+    const env = { SUPABASE_SECRET_KEY: "made-up-secret-key" };
+    const stackConfig = () => {
+      throw new Error("supabase/config.toml was read");
+    };
+    // Any read of the terminal goes through standard input. None is let through.
+    const stdin = process.stdin as NodeJS.ReadStream & { setRawMode?: (on: boolean) => unknown };
+    const reads = [
+      vi.spyOn(stdin, "on").mockImplementation(() => stdin),
+      vi.spyOn(stdin, "once").mockImplementation(() => stdin),
+      vi.spyOn(stdin, "resume").mockImplementation(() => stdin),
+      vi.spyOn(stdin, "read").mockImplementation(() => null),
+      ...(typeof stdin.setRawMode === "function" ? [vi.spyOn(stdin, "setRawMode").mockImplementation(() => stdin)] : []),
+    ];
+    try {
+      const asked: string[] = [];
+      const out: string[] = [];
+      const errors: string[] = [];
+      const code = await main(argv, {
+        env,
+        log: (line: string) => out.push(line),
+        error: (line: string) => errors.push(line),
+        stackConfig,
+        askPassword: async (question: string) => {
+          asked.push(question);
+          return DB_PASSWORD;
+        },
+        askPassphrase: async (question: string) => {
+          asked.push(question);
+          return "made-up passphrase";
+        },
+      });
+
+      expect(errors).toEqual([]);
+      expect(code).toBe(0);
+      expect(out.join("\n")).toContain("Snapshots, oldest first");
+      expect(out.join("\n")).toMatch(/^\d{8}T\d{6}Z$/m);
+      expect(asked).toEqual([]);
+
+      // With the tool's own readers, which off a terminal refuse rather than ask.
+      const own: string[] = [];
+      const ownErrors: string[] = [];
+      expect(await main(argv, { env, log: (line: string) => own.push(line), error: (line: string) => ownErrors.push(line), stackConfig })).toBe(0);
+      expect(ownErrors).toEqual([]);
+      expect(own).toEqual(out);
+
+      for (const read of reads) expect(read).not.toHaveBeenCalled();
+    } finally {
+      for (const read of reads) read.mockRestore();
+    }
+  });
+
+  // The plan's "the two questions must differ" (USE-334): both readers hide
+  // what is typed, so the words are how the owner knows which secret to paste.
+  it("asks for the database password and the age key's passphrase in different words, as the terminal shows them", async () => {
+    const { dir } = await writeBackup();
+    const files = folder();
+    const ageFile = path.join(files, "age-key.age");
+    const keyFile = path.join(files, "main-key.txt");
+    const encrypter = new Encrypter();
+    encrypter.setPassphrase("made-up passphrase");
+    encrypter.setScryptWorkFactor(10);
+    writeFileSync(ageFile, await encrypter.encrypt(ageKeyText(identity, recipient)));
+    const mainKey = mainKeySettings();
+    writeFileSync(keyFile, keyFileText(mainKey.key!, mainKey.check!));
+    const password = terminal(`${DB_PASSWORD}\r`);
+    const passphrase = terminal("made-up passphrase\r", true, askHiddenPassphrase);
+    const stand = project();
+    const out: string[] = [];
+    const errors: string[] = [];
+
+    const code = await main(["--age-key", ageFile, "--main-key", keyFile, "--db", HOSTED_DB, "--api", HOSTED_API, "--from-dir", dir], {
+      env: { SUPABASE_SECRET_KEY: "made-up-secret-key" },
+      log: (line: string) => out.push(line),
+      error: (line: string) => errors.push(line),
+      askPassword: password.ask,
+      askPassphrase: passphrase.ask,
+      target: stand.target,
+      uploader: stand.uploader,
+      stackConfig: () => OWN_CONFIG,
+    });
+
+    expect(errors).toEqual([]);
+    expect(code).toBe(0);
+    expect(out.join("\n")).toContain("Result: complete.");
+    expect(stand.opened).toEqual([{ address: HOSTED_DB, ca: null, password: DB_PASSWORD }]);
+    // Each terminal showed one question, then the line the reader ends it with.
+    expect(password.shown).toHaveLength(2);
+    expect(passphrase.shown).toHaveLength(2);
+    // The words alone, as the owner reads them: case, spaces and punctuation aside.
+    const words = (shown: string[]) => shown.join(" ").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+    expect(words(password.shown).length).toBeGreaterThan(1);
+    expect(words(passphrase.shown).length).toBeGreaterThan(1);
+    expect(words(password.shown)).not.toEqual(words(passphrase.shown));
+  });
+
+  it("takes a password in --db only on this computer, where the drill's stack is", () => {
+    expect(targetAddress(OWN_DB)).toEqual({ local: true, password: "postgres" });
+    expect(targetAddress("postgresql://postgres:made%40up@localhost:56722/postgres")).toEqual({ local: true, password: "made@up" });
+    expect(targetAddress("postgres://postgres@[::1]:56722/postgres")).toEqual({ local: true, password: null });
+    expect(targetAddress(HOSTED_DB)).toEqual({ local: false, password: null });
+    expect(() => targetAddress("postgresql://postgres.new-ref:made-up@db.example.com:5432/postgres")).toThrow(PASSWORD_IN_DB);
+    expect(() => targetAddress("https://db.example.com/postgres")).toThrow("--db is not a Postgres address.");
+  });
+
+  it("hands postgres.js the password given, never the address's own and never an empty one, without connecting", async () => {
+    const sql = openTarget("postgresql://postgres.new-ref:address-password@db.example.com:5432/postgres", null, "made-up given password");
+
+    expect(sql.options.pass).toBe("made-up given password");
+    expect(sql.options.user).toBe("postgres.new-ref");
+    await sql.end();
+    // postgres.js would take PGPASSWORD, or no password, in place of either.
+    for (const password of ["", undefined]) expect(() => openTarget(HOSTED_DB, null, password)).toThrow(NO_PASSWORD);
   });
 });

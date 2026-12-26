@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 
-import { Button, FOCUS, TEXT_LINK } from "@/components/button";
+import { Button, FOCUS, PRESS, PRESS_FILLED, TEXT_LINK } from "@/components/button";
 import { CloseIcon, ErrorIcon, InfoIcon, PauseCircleIcon, PlusIcon } from "@/components/icons";
 import { Switch } from "@/components/switch";
 import { TextArea } from "@/components/text-field";
@@ -55,7 +55,7 @@ const UNUSABLE_IMAGE = "That file can't be saved as an image. Choose a different
 // never has to refuse a note for its length.
 const MAX_NOTE_LENGTH = 10_000;
 
-const SAVE_BUTTON = `items-center gap-2 rounded-control bg-accent font-medium text-on-accent hover:bg-accent-hover active:bg-accent-hover ${FOCUS}`;
+const SAVE_BUTTON = `items-center gap-2 rounded-control bg-accent font-medium text-on-accent hover:bg-accent-hover ${PRESS_FILLED} ${FOCUS}`;
 /** A busy button keeps focus: it is marked aria-disabled, never disabled. */
 const BUSY = "aria-disabled:bg-disabled aria-disabled:text-muted";
 /**
@@ -80,6 +80,15 @@ function floatingSaveButton(element: HTMLElement | null) {
     floatingSaves -= 1;
     if (floatingSaves === 0) root.removeAttribute(FLOATING_SAVE);
   };
+}
+
+/**
+ * Whether the page keeps room for the floating Save button now: the button
+ * is drawn, and the screen is narrower than 48rem, as in globals.css. From
+ * 48rem the button is hidden and there is no room (USE-258).
+ */
+export function floatingSaveRoomKept(): boolean {
+  return document.documentElement.hasAttribute(FLOATING_SAVE) && window.matchMedia("(width < 48rem)").matches;
 }
 
 /** The Save button of the top bar. Desktop only: on a phone it floats at the bottom. */
@@ -123,6 +132,16 @@ export function AddControl() {
   const dialog = useRef<HTMLDialogElement>(null);
   // What had focus when the sheet opened: the Save button that was pressed.
   const opener = useRef<HTMLElement | null>(null);
+  const busy = sheetSaving(sheet);
+  const last = isLastSheet(sheet);
+  // What the sheet showed while it was last open. It slides down after it
+  // has closed (USE-311), and leaves as it was: a save's "Saving…", an error
+  // line and the last sheet's own button stay until it has gone, so the
+  // sheet doesn't change or shrink on its way out. Taken during the render,
+  // like `noted` in the form.
+  const [leaving, setLeaving] = useState({ error: sheet.error, busy, last });
+  if (sheet.open && (leaving.error !== sheet.error || leaving.busy !== busy || leaving.last !== last)) setLeaving({ error: sheet.error, busy, last });
+  const shown = sheet.open ? { error: sheet.error, busy, last } : leaving;
   const setting = skipAiSetting(sheet);
   // The state knows the dialog is closed: true while it is, false from each
   // showModal(). Kept here and not read from the state, which a second event
@@ -237,7 +256,7 @@ export function AddControl() {
     let sending: Sending;
     if (image) {
       item = toListItem({ ...row, kind: "image", sourceUrl: null, note: null }, image.previewUrl);
-      sending = { kind: "image", input: { id, blob: image.blob, contentType: image.contentType, note: draft.text, skipAi } };
+      sending = { kind: "image", input: { id, blob: image.blob, contentType: image.contentType, note: draft.text, skipAi, small: image.small } };
     } else {
       const text = classifyText(draft.text);
       if (text.kind === "empty") return;
@@ -287,15 +306,15 @@ export function AddControl() {
         onClick={(event) => {
           if (event.target === event.currentTarget) close();
         }}
-        className="fixed inset-0 m-0 mt-auto max-h-[calc(100dvh-3rem)] w-full max-w-none overflow-y-auto rounded-t-sheet border-t border-border bg-background text-foreground backdrop:bg-scrim max-md:motion-safe:open:animate-sheet-up md:m-auto md:w-[480px] md:rounded-sheet md:border"
+        className="sheet-motion fixed inset-0 m-0 mt-auto max-h-[calc(100dvh-3rem)] w-full max-w-none overflow-y-auto rounded-t-sheet border-t border-border bg-background text-foreground backdrop:bg-scrim md:m-auto md:w-[480px] md:rounded-sheet md:border"
       >
         <AddForm
           key={sheet.key}
           initial={sheet.draft}
           setting={setting}
-          error={sheet.error}
-          busy={sheetSaving(sheet)}
-          last={isLastSheet(sheet)}
+          error={shown.error}
+          busy={shown.busy}
+          last={shown.last}
           onSubmit={(draft) => submit(draft, sheet.key)}
           onDraft={(draft) => {
             current.current = draft;
@@ -421,7 +440,7 @@ function AddForm({ initial, setting, error, busy, last, onSubmit, onDraft, onClo
         <h2 id="save-heading" className="font-serif text-heading font-medium">
           Save something
         </h2>
-        <button type="button" onClick={onClose} aria-label="Close" className={`-mr-2 flex size-11 items-center justify-center rounded-control text-muted ${FOCUS}`}>
+        <button type="button" onClick={onClose} aria-label="Close" className={`-mr-2 flex size-11 items-center justify-center rounded-control text-muted ${PRESS} ${FOCUS}`}>
           <CloseIcon size={20} />
         </button>
       </div>

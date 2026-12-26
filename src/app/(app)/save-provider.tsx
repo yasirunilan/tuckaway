@@ -2,6 +2,7 @@
 
 import { createContext, use, useCallback, useEffect, useMemo, useReducer, useState, type Dispatch, type ReactNode } from "react";
 
+import { forgetHome } from "@/lib/items/kept-home";
 import { previewKeeper, type PreviewKeeper } from "@/lib/save/previews";
 import { answerOf, sendSave } from "@/lib/save/send";
 import { INITIAL_SAVE_STATE, saveReducer, type SaveAction, type SaveState, type Sending } from "@/lib/save/state";
@@ -45,6 +46,11 @@ export function SaveProvider({ children, initial = INITIAL_SAVE_STATE }: { child
     },
     [onTheirWay],
   );
+  // Once the page is out of date, home made again by Back draws nothing it kept (USE-193).
+  const stale = state.stale;
+  useEffect(() => {
+    if (stale) forgetHome();
+  }, [stale]);
   const value = useMemo(() => ({ state, dispatch, previews, send }), [state, previews, send]);
   return <SaveContext value={value}>{children}</SaveContext>;
 }

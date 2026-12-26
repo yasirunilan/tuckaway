@@ -21,6 +21,12 @@
 // After a start, it runs `pnpm db:ports`'s check. Ports that answer beyond
 // this computer get a warning, and the stack keeps running.
 //
+// Before anything else, it runs scripts/stack-guard.mjs's check (USE-247):
+// it stops, running nothing, while a setting in the checkout's .env files or
+// in the shell could point the CLI at another stack, or at another Docker or
+// Podman. It also refuses NOT_TAKEN's flags, and passes the others on
+// (USE-298).
+//
 // Node's standard library only, so that CI can start the stack while the
 // dependencies install.
 
@@ -30,6 +36,29 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { checkPorts, runCommand, sanitizeProjectId, stackProjectId } from "./db-ports.mjs";
+import { checkStack, flagName, leftOutLine, lineShown, orList, refusal } from "./stack-guard.mjs";
+
+/**
+ * The flags `pnpm db:start` refuses, in any position and either form,
+ * `--flag value` or `--flag=value`. A `--network-id` of the caller's would
+ * stand beside this script's own, and could put the stack on a network
+ * without the 127.0.0.1 address (threat 276). With `--workdir`, CLI 3.7.0
+ * reads another folder's config and .env files, which the check never reads.
+ * Its `start` takes `--stack`, which opens another stack, once the config
+ * turns on its experimental stacks. Every other flag goes on to `supabase start`.
+ */
+export const NOT_TAKEN = Object.freeze(["--network-id", "--workdir", "--stack"]);
+
+/**
+ * The line refusing NOT_TAKEN's flags, or null when none was given.
+ * @param {readonly string[]} argv
+ * @returns {string | null}
+ */
+export function notTakenLine(argv) {
+  const given = [...new Set(argv.map(flagName).filter((name) => name !== null && NOT_TAKEN.includes(name)))].sort();
+  if (given.length === 0) return null;
+  return `\`pnpm db:start\` starts only this checkout's local stack, on the network it makes for it, so it doesn't take ${orList(given)}. Its other flags, such as --exclude, go on to \`supabase start\`.`;
+}
 
 /** The network option that sets the default address of the network's published ports. */
 export const BINDING_OPTION = "com.docker.network.bridge.host_binding_ipv4";
@@ -45,10 +74,12 @@ export function networkName(projectId) {
 }
 
 /**
- * What went wrong with a Docker command, in one line.
+ * What went wrong with a Docker command, in one line, with any control
+ * character or bidi mark in it escaped and nothing else changed (lineShown,
+ * USE-307): the reply is another program's text.
  * @param {import("./db-ports.mjs").Ran} ran
  */
-const said = (ran) => (ran.error?.code === "ENOENT" ? "the docker command wasn't found" : ran.stderr.trim().split("\n")[0] || ran.error?.message || "no reply");
+const said = (ran) => lineShown(ran.error?.code === "ENOENT" ? "the docker command wasn't found" : ran.stderr.trim().split("\n")[0] || ran.error?.message || "no reply");
 
 /**
  * Makes sure the network exists, with 127.0.0.1 as its published ports'
@@ -99,11 +130,19 @@ function makeNetwork(name, run, log, again) {
 }
 
 /**
- * @param {string[]} [argv] supabase start's own flags, passed on
- * @param {{ root?: string, run?: import("./db-ports.mjs").Run, log?: (line: string) => void, error?: (line: string) => void }} [options]
+ * @param {string[]} [argv] supabase start's own flags, passed on, other than NOT_TAKEN's
+ * @param {{ root?: string, env?: { [name: string]: string | undefined }, run?: import("./db-ports.mjs").Run, log?: (line: string) => void, error?: (line: string) => void }} [options]
  * @returns {number}
  */
-export function main(argv = process.argv.slice(2), { root = process.cwd(), run = runCommand, log = console.log, error = console.error } = {}) {
+export function main(argv = process.argv.slice(2), { root = process.cwd(), env = process.env, run = runCommand, log = console.log, error = console.error } = {}) {
+  const checked = checkStack(root, env);
+  const refused = refusal(checked.problems, notTakenLine(argv));
+  if (refused !== null) {
+    error(refused);
+    return 1;
+  }
+  if (checked.removed.length > 0) log(leftOutLine(checked.removed));
+
   // The repository's own CLI (USE-146), never one installed some other way,
   // such as Homebrew's. CI starts the stack before `pnpm install`, with
   // setup-cli's CLI of the same version on PATH; this looks before the
@@ -125,7 +164,11 @@ export function main(argv = process.argv.slice(2), { root = process.cwd(), run =
     return 1;
   }
 
-  const started = spawnSync(cli, ["start", "--network-id", network, ...argv], { cwd: root, stdio: "inherit" });
+  // The CLI gets this script's environment without the names cliEnvironment
+  // leaves out (USE-247). `pnpm backup:drill start` relies on it keeping
+  // PATH, HOME, DO_NOT_TRACK and DOCKER_HOST, the drill's list (USE-260).
+  // This script's own Docker commands and port check keep the whole of it.
+  const started = spawnSync(cli, ["start", "--network-id", network, ...argv], { cwd: root, stdio: "inherit", env: checked.env });
   if (started.error) {
     error(`The Supabase CLI didn't run (${started.error.message}). Run \`pnpm install\` first.`);
     return 1;

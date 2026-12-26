@@ -703,12 +703,84 @@ describe("the add sheet that came back to copy first, while it saves", () => {
   });
 });
 
+// USE-311: the sheet slides down after it has closed, so what it showed at
+// that moment stays until it has gone: "Saving…" after a save, and an error
+// line after a close by any route. The next opening starts fresh.
+describe("the add sheet, as it leaves", () => {
+  /** Each save waits until the test answers it. */
+  function server() {
+    const waiting: ((response: Response) => void)[] = [];
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => waiting.push(resolve))));
+    return async (response: Response) => {
+      await act(async () => {
+        for (const answer of waiting.splice(0)) answer(response);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    };
+  }
+
+  const submitButton = (dialog: HTMLDialogElement) => dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+  // The alert is always there, empty without an error, so a line read out is announced.
+  const errorLine = (dialog: HTMLDialogElement) => dialog.querySelector('[role="alert"]')!.textContent;
+  const FAILED = "Couldn't save. Something went wrong on our side. Try again.";
+
+  it("still reads Saving… and is still marked busy once a save has closed it, and opens next time with Save", async () => {
+    const answer = server();
+    const user = userEvent.setup();
+    const page = draw();
+    await user.click(page.floating);
+    await user.keyboard("a made-up note");
+    await user.click(submitButton(page.dialog));
+    expect(submitButton(page.dialog).textContent).toBe("Saving…");
+
+    await answer(Response.json({ skipAi: false }, { status: 201 }));
+    expect(page.dialog.open).toBe(false);
+    expect(screen.getByRole("status").textContent).toBe("Saved.");
+    expect(submitButton(page.dialog).textContent).toBe("Saving…");
+    expect(submitButton(page.dialog).getAttribute("aria-disabled")).toBe("true");
+
+    await user.click(page.floating);
+    expect(page.dialog.open).toBe(true);
+    expect(submitButton(page.dialog).textContent).toBe("Save");
+    expect(submitButton(page.dialog).hasAttribute("aria-disabled")).toBe(false);
+  });
+
+  const CLOSES = [
+    ["the close button", async (_dialog: HTMLDialogElement, user: ReturnType<typeof userEvent.setup>) => user.click(screen.getByRole("button", { name: "Close" }))],
+    ["Escape", async (dialog: HTMLDialogElement) => act(() => void dialog.dispatchEvent(new Event("cancel", { cancelable: true })))],
+    ["a tap on the scrim", async (dialog: HTMLDialogElement) => act(() => void fireEvent.click(dialog))],
+  ] as const;
+
+  it.each(CLOSES)("closed by %s with an error showing, keeps the error line, and opens next time without it", async (_route, closeBy) => {
+    const answer = server();
+    const user = userEvent.setup();
+    const page = draw();
+    await user.click(page.floating);
+    await user.keyboard("a made-up note");
+    await user.click(submitButton(page.dialog));
+    await answer(new Response(null, { status: 500 }));
+    expect(page.dialog.open).toBe(true);
+    expect(errorLine(page.dialog)).toBe(FAILED);
+    expect(submitButton(page.dialog).textContent).toBe("Save");
+
+    await closeBy(page.dialog, user);
+    expect(page.dialog.open).toBe(false);
+    expect(errorLine(page.dialog)).toBe(FAILED);
+    expect(submitButton(page.dialog).textContent).toBe("Save");
+
+    await user.click(page.floating);
+    expect(page.dialog.open).toBe(true);
+    expect(errorLine(page.dialog)).toBe("");
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Link or note" }).value).toBe("a made-up note");
+  });
+});
+
 // Where focus goes when the image button or "Remove" goes (USE-240,
 // docs/DESIGN.md, "Where focus goes when the image button goes"): to the one
 // that takes its place, only if focus was on the one that went, and in the
 // same task, so it never falls to the page.
 describe("the add sheet's image buttons, when one takes the other's place", () => {
-  const SHRUNK: ShrunkImage = { blob: new Blob(["x"], { type: "image/webp" }), contentType: "image/webp", width: 10, height: 10 };
+  const SHRUNK: ShrunkImage = { blob: new Blob(["x"], { type: "image/webp" }), contentType: "image/webp", width: 10, height: 10, small: null };
   const UNUSABLE = "That file can't be saved as an image. Choose a different one.";
 
   beforeEach(() => {
@@ -818,6 +890,65 @@ describe("the add sheet's image buttons, when one takes the other's place", () =
     expect(screen.getByRole("button", { name: "Choose an image" })).toBeTruthy();
     expect(focused).toBe(field);
     expect(document.activeElement).toBe(field);
+  });
+});
+
+// USE-115: the add sheet hands the chosen image's small copy to the save,
+// which sends it once the item is saved. Nothing on screen shows it missing:
+// the row would keep its placeholder until the item's page was opened.
+describe("the add sheet's image save, with its small copy (USE-115)", () => {
+  const SMALL = new Blob([new Uint8Array(500)], { type: "image/webp" });
+  const SHRUNK: ShrunkImage = {
+    blob: new Blob(["x"], { type: "image/webp" }),
+    contentType: "image/webp",
+    width: 10,
+    height: 10,
+    small: { blob: SMALL, contentType: "image/webp" },
+  };
+
+  beforeEach(() => {
+    shrink.waiting.length = 0;
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:made-for-this-draft");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("posts the upload, then the confirm, then the small copy with its own bytes", async () => {
+    const calls: { address: string; method?: string; body?: unknown }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const address = String(input);
+        calls.push({ address, method: init?.method, body: init?.body });
+        if (address.startsWith("/api/capture/upload")) return new Response(null, { status: 201 });
+        if (address === "/api/capture") return Response.json({ skipAi: false }, { status: 201 });
+        return Response.json({ result: "attached" }, { status: 201 });
+      }),
+    );
+    const user = userEvent.setup();
+    const page = draw();
+    await user.click(page.floating);
+    const picker = page.dialog.querySelector<HTMLInputElement>('input[type="file"]')!;
+    vi.spyOn(picker, "click").mockImplementation(() => {});
+    await user.click(screen.getByRole("button", { name: "Choose an image" }));
+    fireEvent.change(picker, { target: { files: [new File(["x"], "photo.jpg", { type: "image/jpeg" })] } });
+    await act(async () => {
+      shrink.waiting.shift()?.(SHRUNK);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const save = page.dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    expect(save.disabled).toBe(false);
+    await user.click(save);
+
+    await vi.waitFor(() => expect(calls.some((call) => call.address.endsWith("/small-image"))).toBe(true), { timeout: 3000 });
+    const order = calls.map((call) => call.address.replace(/\?.*$/, "").replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/, "<id>"));
+    expect(order).toEqual(["/api/capture/upload", "/api/capture", "/api/items/<id>/small-image"]);
+    const sent = calls.find((call) => call.address.endsWith("/small-image"))!;
+    expect(sent.method).toBe("POST");
+    expect(sent.body).toBe(SMALL);
   });
 });
 

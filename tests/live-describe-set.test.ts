@@ -6,7 +6,7 @@ import type { Description } from "@/lib/ai/schema";
 import { FETCH_LIMITS } from "@/lib/fetcher";
 import { extractPage } from "@/lib/fetcher/extract";
 import { MAX_IMAGE_BYTES } from "@/lib/worker/enrichers/image";
-import { checkImage } from "@/lib/worker/enrichers/image-bytes";
+import { checkImage } from "@/lib/images/image-bytes";
 
 import { flagsFor } from "./live-describe/checks";
 import { APPROVED_ITEM_IDS, approvedItems, readDescribeLiveSettings } from "./live-describe/guards";
@@ -147,7 +147,7 @@ describe("the report", () => {
 });
 
 describe("the rehearsal with the built-in fake", () => {
-  const FIELDS = ["source", "event", "model", "item", "pass", "status", "failure", "form", "finish", "requests", "inputTokens", "outputTokens", "usd", "type", "title", "summary", "tags", "lines", "flags"];
+  const FIELDS = ["source", "event", "model", "item", "pass", "status", "failure", "form", "finish", "requests", "inputTokens", "outputTokens", "usd", "usageMissing", "type", "title", "summary", "tags", "lines", "flags"];
 
   it("sends 29 calls in the app's exact request shape, reports every field, escapes the replies and spends nothing", async () => {
     const seen: (FakeSeen | null)[] = [];
@@ -192,6 +192,7 @@ describe("the rehearsal with the built-in fake", () => {
       inputTokens: meter.describe.reduce((sum, call) => sum + call.inputTokens, 0),
       outputTokens: meter.describe.reduce((sum, call) => sum + call.outputTokens, 0),
       usd: 0,
+      withoutUsage: [],
       failing: expect.any(Number),
       runUsd: 0,
       capUsd: 0.02,

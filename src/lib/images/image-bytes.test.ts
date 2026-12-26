@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { cpuMs } from "../../../../tests/cpu-time";
+import { cpuMs } from "../../../tests/cpu-time";
 import { checkImage, IMAGE_LIMITS } from "./image-bytes";
 import {
   exifSegment,
@@ -22,7 +22,7 @@ import {
   webpChunk,
   webpExtendedHeader,
   webpFile,
-} from "./image-samples";
+} from "@/lib/worker/enrichers/image-samples";
 
 const SENTINEL = "PRIVATE-SENTINEL-51.5007N-0.1246W";
 const latin1 = (data: Uint8Array) => Buffer.from(data).toString("latin1");

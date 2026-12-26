@@ -136,8 +136,9 @@ describe("sign-in settings in supabase/config.toml", () => {
   it("keeps Google off locally, with its client from the environment and the nonce check on", () => {
     const google = section("auth.external.google");
     expect(google.enabled).toBe("false");
-    expect(google.client_id).toBe('"env(SUPABASE_AUTH_EXTERNAL_GOOGLE_CLIENT_ID)"');
-    expect(google.secret).toBe('"env(SUPABASE_AUTH_EXTERNAL_GOOGLE_SECRET)"');
+    // Not SUPABASE_* names, which `pnpm db:start` refuses in an .env file (USE-247).
+    expect(google.client_id).toBe('"env(LOCAL_GOOGLE_CLIENT_ID)"');
+    expect(google.secret).toBe('"env(LOCAL_GOOGLE_SECRET)"');
     expect(google.skip_nonce_check).toBe("false");
     expect(google.email_optional).toBe("false");
     expect(auth.enable_manual_linking).toBe("false");
@@ -228,6 +229,18 @@ describe("sign-in settings in supabase/config.toml", () => {
     ]);
   });
 
+  // USE-268: a name or an address of numbers whose dot is the ideographic
+  // full stop or its half-width form, which a browser reads as a dot.
+  it.each([
+    ["evil\u3002example", "the ideographic full stop"],
+    ["evil\uff61example", "the half-width ideographic full stop"],
+    ["203\u30020\uff61113\u30027", "both"],
+  ])("would refuse a template that names %s, with %s as its dot", (address) => {
+    expect(markupProblems(`${template("invite")}<p>Write to ${address} for help.</p>\n`)).toEqual([
+      "holds text that looks like a web address or domain name, which a mail app may make a link.",
+    ]);
+  });
+
   // USE-223: what `pnpm hosted:auth` refuses in a subject, refused here first.
   // The sign-in service runs a subject as a template too, and inbox lists and
   // lock screens show it: no template action, no link and no address.
@@ -250,6 +263,13 @@ describe("sign-in settings in supabase/config.toml", () => {
     const edited = config.replace('subject = "About your Tuckaway account"', `subject = ${JSON.stringify(subject)}`);
     expect(edited).not.toBe(config);
     expect(subjects(edited).flatMap((one) => subjectProblems(one))).toEqual(problems);
+  });
+
+  // USE-268: the same three, each in place of a real subject.
+  it.each(["Visit evil\u3002example", "Visit evil\uff61example", "Visit 203\u30020\uff61113\u30027 now"])("would refuse the subject %s", (subject) => {
+    const edited = config.replace('subject = "About your Tuckaway account"', `subject = ${JSON.stringify(subject)}`);
+    expect(edited).not.toBe(config);
+    expect(subjects(edited).flatMap((one) => subjectProblems(one))).toEqual([ADDRESS]);
   });
 
   // USE-31: a stranger's request for either email must put a working code in

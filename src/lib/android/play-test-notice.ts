@@ -3,7 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { isSameOrigin } from "@/lib/auth/origin";
 import { accountChanged } from "@/lib/auth/page-account";
 import { NOT_FOUND_BODY, UNAUTHORIZED_BODY } from "@/lib/auth/routes";
-import { isSecondFactorRequired, isSessionEnded, signedOutIfEnded } from "@/lib/auth/session-ended";
+import { isSessionRefused, signedOutIfEnded } from "@/lib/auth/session-ended";
 import { refusedRequest, type TakeRequest } from "@/lib/limits/requests";
 import { namesBearerScheme } from "@/lib/tokens/format";
 
@@ -91,7 +91,7 @@ async function close(request: Request, deps: PlayTestNoticeDeps): Promise<Respon
       .abortSignal(AbortSignal.timeout(WRITE_TIMEOUT_MS))
       .single();
     if (error) {
-      if (isSessionEnded(error) || isSecondFactorRequired(error)) return Response.json(UNAUTHORIZED_BODY, { status: 401, headers: NO_STORE });
+      if (isSessionRefused(error)) return Response.json(UNAUTHORIZED_BODY, { status: 401, headers: NO_STORE });
       return failed(codeOf(error));
     }
     const row = (data ?? {}) as { user_id?: unknown; play_test_notice_closed?: unknown };

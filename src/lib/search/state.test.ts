@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { reasonLine } from "./reason";
-import { isSearching, queryToRetry, queryToSearch, queryToSubmit, resultsLabel, retryFromButton, searchFor, searchReducer, startSearch, type SearchAction, type SearchState } from "./state";
+import { isSearching, keptSearch, queryToRetry, queryToSearch, queryToSubmit, resultsLabel, retryFromButton, searchFor, searchFromKept, searchReducer, startSearch, type SearchAction, type SearchState } from "./state";
 import type { SearchItem } from "./types";
 
 const ALICE = "11111111-1111-4111-8111-111111111111";
@@ -18,6 +18,7 @@ function item(change: Partial<SearchItem> = {}): SearchItem {
     createdAt: "2026-12-05T11:00:00+00:00",
     thumbUrl: null,
     unreadable: false,
+    heading: "A title",
     titleFrom: "title",
     match: { in: ["note"], meaning: false },
     ...change,
@@ -35,7 +36,7 @@ function settle(query: string, outcome: Extract<SearchAction, { type: "settle" }
 
 describe("when a search starts", () => {
   it("starts with the home list and nothing to search", () => {
-    expect(start()).toEqual({ owner: ALICE, text: "", view: { kind: "recent" }, pending: null, searching: false, announcement: "", slowed: null });
+    expect(start()).toEqual({ owner: ALICE, text: "", view: { kind: "recent" }, pending: null, searching: false, announcement: "", slowed: null, leftWith: null });
     expect(queryToSearch(start())).toBeNull();
     expect(queryToSubmit(start())).toBeNull();
     expect(isSearching(start())).toBe(false);
@@ -401,3 +402,119 @@ describe("a refusal that answers a search given up since (USE-116, fix round 2)"
   });
 });
 
+
+// USE-249: a search left behind as home is hidden or let go of, and home's
+// copy of it (src/lib/items/kept-home.ts), which a home made again by Back
+// starts from. Nothing is sent by itself on return.
+describe("a search left behind, and home's copy of it (USE-249)", () => {
+  const slowDown = (retryAfter: number) => ({ retryAfter, forTheDay: retryAfter > 60, resetsAt: "2026-12-10T00:00:00.000Z", at: 0 });
+  const leave = (state: SearchState) => run(state, { type: "leave" });
+  /** Left, and made again from the copy, with no refusal held now. */
+  const madeAgain = (state: SearchState) => searchFromKept(ALICE, keptSearch(state), null);
+  const matches = answered("cat", page(3));
+
+  it("keeps the text exactly as typed, what was below the box and the refusal, and nothing of the search on its way", () => {
+    const typed = run(matches, { type: "type", text: "  Cat  Food " }, { type: "start", query: "Cat  Food" }, { type: "slow", query: "Cat  Food" });
+    expect(typed.pending).not.toBeNull();
+    expect(typed.searching).toBe(true);
+    expect(typed.announcement).not.toBe("");
+    expect(keptSearch(typed)).toEqual({ text: "  Cat  Food ", view: matches.view, slowed: null });
+    const refused = run(start(), { type: "type", text: "Pricing" }, { type: "refused", slowDown: slowDown(30) });
+    expect(keptSearch(refused)).toEqual({ text: "Pricing", view: { kind: "error", query: "Pricing", slowDown: slowDown(30) }, slowed: slowDown(30) });
+    // The same objects, not copies.
+    expect(keptSearch(matches).view).toBe(matches.view);
+  });
+
+  it("gives up the search on its way, and its answer is not drawn, but a refusal in its reply holds", () => {
+    const typed = run(matches, { type: "type", text: "cats" }, { type: "start", query: "cats" }, { type: "slow", query: "cats" });
+    const left = leave(typed);
+    expect(left.pending).toBeNull();
+    expect(left.searching).toBe(false);
+    expect(left.leftWith).toBe("cats");
+    expect(left.view).toBe(matches.view);
+    expect(run(left, settle("cats", page(5)))).toBe(left);
+    const refused = run(left, { type: "refused", slowDown: slowDown(30) });
+    expect(refused.view).toEqual({ kind: "error", query: "cats", slowDown: slowDown(30) });
+    expect(refused.slowed).toEqual(slowDown(30));
+  });
+
+  it.each<[string, SearchState]>([
+    ["text whose query isn't the one on screen", run(matches, { type: "type", text: "cats" })],
+    ["text typed during the pause", run(start(), { type: "type", text: "harb" })],
+    ["Search didn't work", answered("harbour", null)],
+    ["signed out", answered("harbour", "signed_out")],
+    ["the day's refusal", answered("harbour", { slowDown: slowDown(3000) })],
+  ])("sends nothing by itself after it, nor once made again from the copy: %s", (_what, state) => {
+    expect(queryToSearch(leave(state))).toBeNull();
+    expect(queryToSearch(madeAgain(state))).toBeNull();
+  });
+
+  it("still sends what is asked for: Enter for new text, Try again for a search that didn't work", () => {
+    for (const state of [run(matches, { type: "type", text: "cats" }), run(start(), { type: "type", text: "harb" })]) {
+      expect(queryToSubmit(leave(state))).toBe(state.text);
+      expect(queryToSubmit(madeAgain(state))).toBe(state.text);
+    }
+    const failed = answered("harbour", null);
+    expect(queryToRetry(leave(failed))).toBe("harbour");
+    expect(queryToRetry(madeAgain(failed))).toBe("harbour");
+  });
+
+  it("searches as before once the text is typed, even back to the same text", () => {
+    const left = leave(run(start(), { type: "type", text: "harb" }));
+    for (const text of ["harbo", "harb"]) {
+      const typed = run(left, { type: "type", text });
+      expect(typed.leftWith).toBeNull();
+      expect(queryToSearch(typed)).toBe(text);
+    }
+    const madeAgainTyped = run(madeAgain(run(start(), { type: "type", text: "harb" })), { type: "type", text: "harb" });
+    expect(queryToSearch(madeAgainTyped)).toBe("harb");
+    expect(run(left, { type: "clear" }).leftWith).toBeNull();
+  });
+
+  it("searches the text once a minute's refusal is over, as on a kept home: its one exception", () => {
+    const minute = run(start(), { type: "type", text: "pricing" }, { type: "refused", slowDown: slowDown(30) });
+    for (const state of [leave(minute), madeAgain(minute)]) {
+      expect(queryToSearch(state)).toBeNull();
+      const over = run(state, { type: "resume" });
+      expect(queryToSearch(over)).toBe("pricing");
+      expect(queryToSearch(run(over, { type: "start", query: "pricing" }))).toBeNull();
+    }
+    // No refusal kept, the minute's error block on screen: the same.
+    const shown = { text: "pricing", view: minute.view, slowed: null };
+    expect(queryToSearch(searchFromKept(ALICE, shown, null))).toBe("pricing");
+  });
+
+  it("holds a refusal the copy didn't know, shown for the text in the box, and announces nothing", () => {
+    const madeAgainRefused = searchFromKept(ALICE, keptSearch(run(matches, { type: "type", text: "cats" })), slowDown(30));
+    expect(madeAgainRefused.view).toEqual({ kind: "error", query: "cats", slowDown: slowDown(30) });
+    expect(madeAgainRefused.slowed).toEqual(slowDown(30));
+    expect(madeAgainRefused.announcement).toBe("");
+    expect([queryToSearch(madeAgainRefused), queryToSubmit(madeAgainRefused), queryToRetry(madeAgainRefused)]).toEqual([null, null, null]);
+    // With an empty box, the list stays.
+    const empty = searchFromKept(ALICE, keptSearch(start()), slowDown(30));
+    expect(empty.view).toEqual({ kind: "recent" });
+    expect(empty.slowed).toEqual(slowDown(30));
+    expect(empty.announcement).toBe("");
+  });
+
+  it.each<[string, SearchState]>([
+    ["matches", matches],
+    ["best 50", answered("cat", page(50, true))],
+    ["no matches", answered("cat", page(0))],
+    ["Search didn't work", answered("cat", null)],
+    ["a minute's refusal", answered("cat", { slowDown: slowDown(30) })],
+    ["the day's refusal", answered("cat", { slowDown: slowDown(3000) })],
+    ["signed out", answered("cat", "signed_out")],
+    ["a search on its way", run(matches, { type: "type", text: "cats" }, { type: "start", query: "cats" }, { type: "slow", query: "cats" })],
+    ["one character", run(start(), { type: "type", text: "c" })],
+    ["text typed during the pause", run(start(), { type: "type", text: "harb" })],
+  ])("comes back from the copy with nothing announced, nothing on its way and no Searching…: %s", (_what, state) => {
+    const again = searchFromKept(ALICE, keptSearch(state), null);
+    expect(again.announcement).toBe("");
+    expect(again.pending).toBeNull();
+    expect(again.searching).toBe(false);
+    expect(again.owner).toBe(ALICE);
+    expect(again.text).toBe(state.text);
+    expect(again.view).toBe(state.view);
+  });
+});

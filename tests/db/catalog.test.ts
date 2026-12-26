@@ -164,16 +164,18 @@ describe("every table, including ones added in future", () => {
     );
   });
 
+  // small_file_path (USE-115) is a name the database makes from the item's own
+  // ids, like file_path: never content, and its check holds it to that.
   // items.read_failure (USE-207) is not content: like status, it is one of a
   // few fixed words chosen by Tuckaway's code, and holds nothing the person
   // saved and nothing a site sent (rule 8). The next test holds it to them.
-  it("has no text, text list or tsvector column on items, item_content or item_embeddings but kind, status, read_failure, file_path and model (USE-143, USE-207)", async () => {
+  it("has no text, text list or tsvector column on items, item_content or item_embeddings but kind, status, read_failure, file_path, small_file_path and model (USE-143, USE-207)", async () => {
     const columns = await sql`
       select table_name || '.' || column_name as name from information_schema.columns
        where table_schema = 'public' and table_name in ('items', 'item_content', 'item_embeddings')
          and (data_type in ('text', 'character varying', 'character', 'tsvector', 'json', 'jsonb') or (data_type = 'ARRAY' and udt_name not in ('_int4')))
        order by 1`;
-    expect(columns.map((row) => row.name)).toEqual(["item_content.model", "item_embeddings.model", "items.file_path", "items.kind", "items.read_failure", "items.status"]);
+    expect(columns.map((row) => row.name)).toEqual(["item_content.model", "item_embeddings.model", "items.file_path", "items.kind", "items.read_failure", "items.small_file_path", "items.status"]);
     // The positive side: the sealed columns are there to be found by the same read.
     const [{ count }] = await sql`
       select count(*)::int as count from information_schema.columns
@@ -205,6 +207,53 @@ describe("every table, including ones added in future", () => {
     expect(trigger.definition).toBe(
       "CREATE TRIGGER item_content_touch_updated_at BEFORE UPDATE OF title_sealed, summary_sealed, item_type_sealed, tags_sealed, extracted_text_sealed, model ON public.item_content FOR EACH ROW EXECUTE FUNCTION private.touch_updated_at()",
     );
+  });
+
+  it("holds an item's small copy's name to the two its own ids make, on an image with an original, found by an index of its own (USE-115)", async () => {
+    const [shape] = await sql`select pg_get_constraintdef(oid) as definition from pg_constraint where conrelid = 'public.items'::regclass and conname = 'items_small_file_path_shape'`;
+    expect(shape.definition).toBe(
+      "CHECK (((small_file_path IS NULL) OR ((kind = 'image'::text) AND (file_path IS NOT NULL) AND ((small_file_path = ((((user_id)::text || '/'::text) || (id)::text) || '.small.jpg'::text)) OR (small_file_path = ((((user_id)::text || '/'::text) || (id)::text) || '.small.webp'::text))))))",
+    );
+    const [index] = await sql`select indexdef from pg_indexes where schemaname = 'public' and indexname = 'items_user_small_file_idx'`;
+    expect(index.indexdef).toBe("CREATE INDEX items_user_small_file_idx ON public.items USING btree (user_id, small_file_path) WHERE (small_file_path IS NOT NULL)");
+    // No role writes it but attach_small_image.
+    const [grants] = await sql`
+      select has_column_privilege('authenticated', 'public.items', 'small_file_path', 'insert') as insert,
+             has_column_privilege('authenticated', 'public.items', 'small_file_path', 'update') as update,
+             has_column_privilege('authenticated', 'public.items', 'small_file_path', 'select') as select`;
+    expect({ ...grants }).toEqual({ insert: false, update: false, select: true });
+  });
+
+  it("moves an item's updated_at on every change but the small copy's name (USE-115)", async () => {
+    const [trigger] = await sql`
+      select pg_get_triggerdef(t.oid) as definition from pg_trigger t
+       where t.tgrelid = 'public.items'::regclass and t.tgname = 'items_touch_updated_at'`;
+    expect(trigger.definition).toBe(
+      "CREATE TRIGGER items_touch_updated_at BEFORE UPDATE ON public.items FOR EACH ROW WHEN ((NOT (old.small_file_path IS DISTINCT FROM new.small_file_path))) EXECUTE FUNCTION private.touch_updated_at()",
+    );
+  });
+
+  it("keeps the small copies' sent bytes on the image count with their own cycle, both or neither, and the day's with sent_day (USE-115)", async () => {
+    const checks = await sql`
+      select pg_get_constraintdef(oid) as definition from pg_constraint
+       where conrelid = 'private.request_counts'::regclass
+         and (pg_get_constraintdef(oid) like '%month_sent%' or pg_get_constraintdef(oid) like '%sent_day_small%')
+       order by pg_get_constraintdef(oid) collate "C"`;
+    expect(checks.map((row) => row.definition)).toEqual([
+      "CHECK (((month_sent_start IS NULL) = (month_sent_bytes IS NULL)))",
+      "CHECK (((sent_day IS NULL) = (sent_day_small_bytes IS NULL)))",
+      "CHECK ((month_sent_bytes >= 0))",
+      "CHECK ((sent_day_small_bytes >= 0))",
+    ]);
+    const columns = await sql`
+      select column_name, data_type, is_nullable from information_schema.columns
+       where table_schema = 'private' and table_name = 'request_counts' and (column_name like 'month_sent%' or column_name = 'sent_day_small_bytes')
+       order by 1`;
+    expect(columns.map((row) => ({ ...row }))).toEqual([
+      { column_name: "month_sent_bytes", data_type: "bigint", is_nullable: "YES" },
+      { column_name: "month_sent_start", data_type: "date", is_nullable: "YES" },
+      { column_name: "sent_day_small_bytes", data_type: "integer", is_nullable: "YES" },
+    ]);
   });
 
   it("lets the items bucket take only the sealed label (USE-143, threat 217)", async () => {
@@ -239,7 +288,7 @@ describe("every table, including ones added in future", () => {
       select pg_get_function_result(p.oid) as result from pg_proc p join pg_namespace n on n.oid = p.pronamespace
       where n.nspname = 'public' and p.proname = 'search_sealed_items'`;
     expect(row.result).toBe(
-      "TABLE(id uuid, kind text, status text, skip_ai boolean, created_at timestamp with time zone, file_path text, matched text[], " +
+      "TABLE(id uuid, kind text, status text, skip_ai boolean, created_at timestamp with time zone, file_path text, small_file_path text, matched text[], " +
         "source_url_sealed bytea, user_note_sealed bytea, owner_title_sealed bytea, title_sealed bytea)",
     );
   });
@@ -329,6 +378,8 @@ describe("the rest of the schema", () => {
   const API_FUNCTIONS = [
     { name: "ai_budget_for_me", arguments: "", definer: true },
     { name: "analyze_item", arguments: "p_item_id uuid", definer: true },
+    // USE-115: records the caller's own item's small copy, once its file is checked (tests/db/small-images.test.ts).
+    { name: "attach_small_image", arguments: "p_item_id uuid, p_extension text", definer: true },
     { name: "check_import", arguments: "p_import_id uuid", definer: true },
     { name: "correct_item", arguments: "p_item_id uuid, p_owner_title_sealed bytea, p_owner_tags_added_sealed bytea, p_owner_tags_removed_sealed bytea, p_head_words integer[], p_words_version smallint, p_expected_updated_at timestamp with time zone, p_expected_owner_changed_at timestamp with time zone", definer: true },
     // USE-134: the account's own content key, made once, for auth.uid() only (tests/db/account-keys.test.ts).
@@ -356,18 +407,24 @@ describe("the rest of the schema", () => {
     // USE-166: the image route's count since then, rate and sent units, for auth.uid() only (tests/db/data-budget.test.ts).
     { name: "take_image_units", arguments: "p_units integer, p_sent_units integer, p_per_minute integer, p_per_day integer, OUT allowed boolean, OUT retry_after_seconds integer, OUT budget_resets_at timestamp with time zone", definer: true },
     { name: "take_request", arguments: "p_kind text, p_per_minute integer, p_per_day integer, OUT allowed boolean, OUT retry_after_seconds integer", definer: true },
+    // USE-115: the image route's count of the caller's own small copy, by its stored length, before storage is asked for it, for auth.uid() only (tests/db/small-image-count.test.ts, tests/db/data-budget.test.ts).
+    { name: "take_small_image_file", arguments: "p_item_id uuid, p_if_none_match text, OUT outcome text, OUT retry_after_seconds integer, OUT budget_resets_at timestamp with time zone, OUT file_bytes integer, OUT etag text", definer: true },
   ];
   // The uuid parameters a user may pass: an item id and an import id, each
   // checked against auth.uid() inside its function (tests/db/retry.test.ts,
   // tests/db/imports.test.ts, tests/db/delete.test.ts, tests/db/correct.test.ts,
-  // tests/db/analyze.test.ts, tests/db/image-file-count.test.ts). Never a user.
+  // tests/db/analyze.test.ts, tests/db/image-file-count.test.ts,
+  // tests/db/small-images.test.ts, tests/db/small-image-count.test.ts).
+  // Never a user.
   const UUID_PARAMETERS: Record<string, string[]> = {
     retry_item: ["p_item_id"],
     analyze_item: ["p_item_id"],
+    attach_small_image: ["p_item_id"],
     check_import: ["p_import_id"],
     delete_item: ["p_item_id"],
     correct_item: ["p_item_id"],
     take_image_file: ["p_item_id"],
+    take_small_image_file: ["p_item_id"],
   };
 
   it("exposes exactly the reviewed functions to signed-in users", async () => {
@@ -390,6 +447,19 @@ describe("the rest of the schema", () => {
       }
       expect(source, proname).toMatch(/\b(tags|owner_title|user_note)_sealed\b/);
     }
+  });
+
+  // USE-203 (20261221200000) made check_capacity choose the old sign-in
+  // email rows once, in an array, so no plan removes more than 1,000 a run.
+  // USE-115 replaces check_capacity again, for its egress sum alone, from
+  // that copy: a replacement made from an older copy would quietly undo the
+  // fix, and fails here (arch110, USE-115).
+  it("keeps USE-203's one choice of old sign-in email rows in check_capacity", async () => {
+    const [row] = await sql`select regexp_replace(prosrc, '--[^\n]*', '', 'g') as source from pg_proc where oid = 'public.check_capacity(integer, bigint, bigint, bigint, integer)'::regprocedure`;
+    expect(row.source).toContain("= any (array(");
+    expect(row.source).not.toMatch(/\bctid\s+in\s*\(/);
+    // And the egress sum is USE-115's, with the small copies' real bytes.
+    expect(row.source).toContain("private.capacity_served(v_cycle)");
   });
 
   // USE-106: sign_up_state, the one function a signed-out visitor may call.
@@ -607,7 +677,7 @@ describe("the rest of the schema", () => {
     const [row] = await sql`select prosrc as body, prosecdef as definer, proconfig::text[] as config from pg_proc where oid = 'private.refresh_takes_account_first()'::regprocedure`;
     expect({ definer: row.definer, config: row.config }).toEqual({ definer: false, config: ['search_path=""'] });
     const body = (row.body as string).replace(/--[^\n]*/g, "");
-    expect(body).toMatch(/\bif\s+coalesce\(old\.revoked,\s*false\)\s+or\s+not\s+coalesce\(new\.revoked,\s*false\)\s+then\s+return\s+new;\s+end\s+if;/);
+    expect(body).toMatch(/\bif\s+not\s+coalesce\(new\.revoked,\s*false\)\s+then\s+return\s+new;\s+end\s+if;/);
     expect(body).toMatch(/\bfrom\s+auth\.users\s+u\s+where\s+u\.id\s*=\s*new\.user_id::uuid\s+for\s+key\s+share\s+nowait\s*;/);
     expect(body.match(/\bfor\s+(key\s+share|share|no\s+key\s+update|update)\b/g)).toEqual(["for key share"]);
 
@@ -626,6 +696,8 @@ describe("the rest of the schema", () => {
   // account has one authenticator, and removing it through the sign-in
   // service needs a code from the last 5 minutes (tests/db/second-step.test.ts).
   // USE-110: the review account can't have one (tests/db/review-account.test.ts).
+  // USE-228 and USE-236: confirming and removing an app take the account's
+  // row first (tests/db/delete-account.test.ts).
   it("has exactly the reviewed triggers on the sign-in service's sessions and authenticators, each for the service only", async () => {
     const triggers = await sql`
       select t.tgrelid::regclass::text as "table", t.tgname as name, p.oid::regprocedure::text as function,
@@ -635,25 +707,57 @@ describe("the rest of the schema", () => {
         and not t.tgisinternal
       order by 1, 2`;
     expect(triggers.map((row) => ({ table: row.table, name: row.name, function: row.function }))).toEqual([
+      { table: "auth.mfa_challenges", name: "confirm_takes_account_first", function: "private.confirm_takes_account_first()" },
       { table: "auth.mfa_factors", name: "one_authenticator", function: "private.one_authenticator()" },
       { table: "auth.mfa_factors", name: "removal_needs_code", function: "private.removal_needs_code()" },
+      { table: "auth.mfa_factors", name: "removal_takes_account_first", function: "private.removal_takes_account_first()" },
       { table: "auth.mfa_factors", name: "review_account_no_factor", function: "private.review_account_no_factor()" },
       { table: "auth.sessions", name: "second_step_in_time", function: "private.second_step_in_time()" },
     ]);
     const definitions = triggers.map((row) => row.definition as string);
-    expect(definitions[0]).toMatch(/BEFORE UPDATE OF status ON auth\.mfa_factors FOR EACH ROW/);
-    expect(definitions[1]).toMatch(/BEFORE DELETE ON auth\.mfa_factors FOR EACH ROW/);
-    expect(definitions[2]).toMatch(/BEFORE INSERT OR UPDATE OF status ON auth\.mfa_factors FOR EACH ROW/);
-    expect(definitions[3]).toMatch(/BEFORE UPDATE OF aal ON auth\.sessions FOR EACH ROW/);
+    expect(definitions[0]).toMatch(/BEFORE UPDATE OF verified_at ON auth\.mfa_challenges FOR EACH ROW/);
+    expect(definitions[1]).toMatch(/BEFORE UPDATE OF status ON auth\.mfa_factors FOR EACH ROW/);
+    expect(definitions[2]).toMatch(/BEFORE DELETE ON auth\.mfa_factors FOR EACH ROW/);
+    expect(definitions[3]).toMatch(/BEFORE DELETE ON auth\.mfa_factors FOR EACH ROW/);
+    expect(definitions[4]).toMatch(/BEFORE INSERT OR UPDATE OF status ON auth\.mfa_factors FOR EACH ROW/);
+    expect(definitions[5]).toMatch(/BEFORE UPDATE OF aal ON auth\.sessions FOR EACH ROW/);
 
     const runners = await sql`
       select f.name, r.rolname, has_function_privilege(r.rolname, f.name::regprocedure, 'execute') as allowed
-      from unnest(array['private.second_step_in_time()', 'private.one_authenticator()', 'private.removal_needs_code()', 'private.review_account_no_factor()']) as f(name)
+      from unnest(array['private.second_step_in_time()', 'private.one_authenticator()', 'private.removal_needs_code()', 'private.review_account_no_factor()', 'private.confirm_takes_account_first()', 'private.removal_takes_account_first()']) as f(name)
       cross join pg_roles r
       where r.rolname in ('anon', 'authenticated', 'service_role', 'supabase_auth_admin')
       order by 1, 2`;
     for (const row of runners) expect(row.allowed, `${row.name} ${row.rolname}`).toBe(row.rolname === "supabase_auth_admin");
-    expect(runners).toHaveLength(16);
+    expect(runners).toHaveLength(24);
+  });
+
+  // USE-228 (decision 204): the confirmation's lock on the account never
+  // waits, or the confirmation would wait for a deletion while it holds the
+  // challenge, which the deletion's cascade then waits for.
+  it("takes only a key share on the account at a confirmation's challenge, without waiting, with the caller's rights and its pinned search path", async () => {
+    const [row] = await sql`select prosrc as body, prosecdef as definer, proconfig::text[] as config from pg_proc where oid = 'private.confirm_takes_account_first()'::regprocedure`;
+    const body = (row.body as string).replace(/--[^\n]*/g, "");
+    expect(body).toMatch(/\bfrom\s+auth\.users\s+u\s+where\s+u\.id\s*=\s*v_user\s+for\s+key\s+share\s+nowait\s*;/);
+    expect(body.match(/\bfor\s+(key\s+share|share|no\s+key\s+update|update)\b/g)).toEqual(["for key share"]);
+    expect(body).not.toMatch(/\b(insert|delete|raise)\b|\bupdate\s+(auth|public|private)\./);
+    expect({ definer: row.definer, config: row.config }).toEqual({ definer: false, config: ['search_path=""'] });
+  });
+
+  // USE-236 (decision 211): a removal's lock on the account never waits, or
+  // the removal would wait for a deletion while it holds the factor, which the
+  // deletion's cascade then waits for. Only a confirmed app's: every setup
+  // sweeps all accounts' old unconfirmed apps, and a lock there would let one
+  // account's deletion fail another's setup.
+  it("takes only a key share on the account at a confirmed app's removal, without waiting, with the caller's rights and its pinned search path", async () => {
+    const [row] = await sql`select prosrc as body, prosecdef as definer, proconfig::text[] as config from pg_proc where oid = 'private.removal_takes_account_first()'::regprocedure`;
+    const body = (row.body as string).replace(/--[^\n]*/g, "");
+    expect(body).toMatch(/\bif\s+old\.status::text\s*<>\s*'verified'\s+then\s+return\s+old\s*;\s*end\s+if\s*;/);
+    expect(body).toMatch(/\bfrom\s+auth\.users\s+u\s+where\s+u\.id\s*=\s*old\.user_id\s+for\s+key\s+share\s+nowait\s*;/);
+    expect(body.match(/\bfor\s+(key\s+share|share|no\s+key\s+update|update)\b/g)).toEqual(["for key share"]);
+    expect(body.match(/\bnowait\b/g)).toEqual(["nowait"]);
+    expect(body).not.toMatch(/\b(insert|delete|raise)\b|\bupdate\s+(auth|public|private)\./);
+    expect({ definer: row.definer, config: row.config }).toEqual({ definer: false, config: ['search_path=""'] });
   });
 
   // USE-246 (decision 217): the backup run's list of the app's triggers on
@@ -706,6 +810,71 @@ describe("the rest of the schema", () => {
     expect(listed).toHaveLength(EXPECTED_TRIGGERS.length + 2);
     const [{ left }] = await sql`select count(*)::int as left from pg_catalog.pg_proc where proname = 'catalog_probe'`;
     expect(left).toBe(0);
+  });
+
+  // USE-243 (decision 213): the deletion locks an account's rows in the
+  // sign-in service's auth.identities with its owner's rights. That owner
+  // must be postgres, whose SELECT and UPDATE there were checked on the
+  // hosted project (comment 74f5adf4 on USE-243); the README's note checks
+  // them again.
+  it("runs the deletion, which locks identities, as postgres, with its owner's rights and a pinned search path", async () => {
+    const [row] = await sql`
+      select pg_get_userbyid(p.proowner) as owner, p.prosecdef as definer, p.proconfig::text[] as config
+        from pg_proc p
+       where p.oid = 'private.delete_account_now(uuid)'::regprocedure`;
+    expect({ ...row }).toEqual({ owner: "postgres", definer: true, config: ['search_path=""'] });
+    const [grants] = await sql`
+      select has_table_privilege('postgres', 'auth.identities', 'SELECT') as can_read, has_table_privilege('postgres', 'auth.identities', 'UPDATE') as can_lock`;
+    expect({ ...grants }).toEqual({ can_read: true, can_lock: true });
+  });
+
+  // USE-245 (decision 213): the scheduled removal of sign-ups nobody claimed
+  // locks a sign-up's rows in auth.identities with its owner's rights too,
+  // so that owner must be postgres as well, with the grants above.
+  it("runs the removal of sign-ups nobody claimed, which locks identities, as postgres, with its owner's rights and a pinned search path", async () => {
+    const [row] = await sql`
+      select pg_get_userbyid(p.proowner) as owner, p.prosecdef as definer, p.proconfig::text[] as config
+        from pg_proc p
+       where p.oid = 'public.remove_unclaimed_sign_up(uuid)'::regprocedure`;
+    expect({ ...row }).toEqual({ owner: "postgres", definer: true, config: ['search_path=""'] });
+  });
+
+  // USE-242 (decision 208): a sign-in in progress may get an account only
+  // while that account exists (tests/db/flow-state-guard.test.ts). No column
+  // list and no `when`, or Postgres would refuse the sign-in service's own
+  // migrations a change of the column's type; the column read through
+  // to_jsonb, so a renamed or dropped one lets every row through; and only
+  // the lock a foreign key's check takes.
+  it("has exactly the reviewed trigger on the sign-in service's sign-ins in progress, which fails open and takes only a foreign key's lock, for the service only", async () => {
+    const triggers = await sql`
+      select t.tgname as name, p.oid::regprocedure::text as function, pg_get_triggerdef(t.oid) as definition
+      from pg_trigger t join pg_proc p on p.oid = t.tgfoid
+      where t.tgrelid = 'auth.flow_state'::regclass and not t.tgisinternal order by 1`;
+    expect(triggers.map((row) => ({ ...row }))).toEqual([
+      {
+        name: "flow_state_account_exists",
+        function: "private.flow_state_account_exists()",
+        definition: "CREATE TRIGGER flow_state_account_exists BEFORE INSERT OR UPDATE ON auth.flow_state FOR EACH ROW EXECUTE FUNCTION private.flow_state_account_exists()",
+      },
+    ]);
+    const [row] = await sql`select prosrc as body, prosecdef as definer, proconfig::text[] as config from pg_proc where oid = 'private.flow_state_account_exists()'::regprocedure`;
+    const body = (row.body as string).replace(/--[^\n]*/g, "");
+    expect(body).toMatch(/\bv_user\s+text\s*:=\s*pg_catalog\.to_jsonb\(new\)\s*->>\s*'user_id'\s*;/);
+    expect(body).not.toMatch(/\b(new|old)\.user_id\b/);
+    expect(body).toMatch(/\bfrom\s+auth\.users\s+u\s+where\s+u\.id\s*=\s*v_user::uuid\s+for\s+key\s+share\s*;/);
+    expect(body.match(/\bfor\s+(key\s+share|share|no\s+key\s+update|update)\b/g)).toEqual(["for key share"]);
+    expect(body).not.toMatch(/\b(insert|delete|nowait|skip\s+locked)\b|\bupdate\s+(auth|public|private)\./);
+    expect(body).toContain("raise exception 'flow_state_account_missing' using errcode = 'foreign_key_violation';");
+    expect({ definer: row.definer, config: row.config }).toEqual({ definer: false, config: ['search_path=""'] });
+    const runners = await sql`
+      select r.rolname, has_function_privilege(r.rolname, 'private.flow_state_account_exists()'::regprocedure, 'execute') as allowed
+      from pg_roles r where r.rolname in ('anon', 'authenticated', 'service_role', 'supabase_auth_admin') order by 1`;
+    expect(runners.map((row) => ({ ...row }))).toEqual([
+      { rolname: "anon", allowed: false },
+      { rolname: "authenticated", allowed: false },
+      { rolname: "service_role", allowed: false },
+      { rolname: "supabase_auth_admin", allowed: true },
+    ]);
   });
 
   // USE-110: the review account can't have a capture token, however one is
@@ -918,8 +1087,9 @@ describe("the rest of the schema", () => {
         cmd: "INSERT",
         roles: ["authenticated"],
         qual: null,
+        // USE-115: and the small copy's name beside the original's.
         with_check:
-          "((bucket_id <> 'items'::text) OR (name ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.(jpg|png|webp)$'::text))",
+          "((bucket_id <> 'items'::text) OR (name ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.(jpg|png|webp)$'::text) OR (name ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.small\\.(jpg|webp)$'::text))",
       },
       { policyname: "items_files_guard", cmd: "ALL", roles: ["authenticated"], qual: "( SELECT guard.request_allowed() AS request_allowed)", with_check: "( SELECT guard.request_allowed() AS request_allowed)" },
       // USE-133: a session sees a row of the items bucket only to upload, look up,
@@ -949,7 +1119,8 @@ describe("the session check (USE-48)", () => {
     expect(rolconfig).toContain("pgrst.db_pre_request=guard.check_request");
   });
 
-  it("keeps guard to exactly its four functions, with owner's rights and a pinned search path", async () => {
+  // USE-265 added session_status, the one copy of the session test, which the others answer from.
+  it("keeps guard to exactly its five functions, with owner's rights and a pinned search path", async () => {
     const functions = await sql`
       select p.proname as name, pg_get_function_identity_arguments(p.oid) as arguments, p.prosecdef as definer,
              exists (select 1 from unnest(coalesce(p.proconfig, '{}')) setting where setting = 'search_path=""') as pinned
@@ -960,6 +1131,7 @@ describe("the session check (USE-48)", () => {
       { name: "request_allowed", arguments: "", definer: true, pinned: true },
       { name: "second_factor_given", arguments: "", definer: true, pinned: true },
       { name: "session_live", arguments: "", definer: true, pinned: true },
+      { name: "session_status", arguments: "", definer: true, pinned: true },
     ]);
   });
 
@@ -970,14 +1142,15 @@ describe("the session check (USE-48)", () => {
              has_schema_privilege(r.role, 'guard', 'create') as create,
              has_function_privilege(r.role, 'guard.check_request()', 'execute') as check_request,
              has_function_privilege(r.role, 'guard.session_live()', 'execute') as session_live,
+             has_function_privilege(r.role, 'guard.session_status()', 'execute') as session_status,
              has_function_privilege(r.role, 'guard.second_factor_given()', 'execute') as second_factor_given,
              has_function_privilege(r.role, 'guard.request_allowed()', 'execute') as request_allowed,
              has_function_privilege(r.role, 'public.session_state()', 'execute') as probe
       from (values ('anon'), ('authenticated'), ('service_role')) as r(role) order by r.role`;
     expect(rows.map((row) => ({ ...row }))).toEqual([
-      { role: "anon", usage: true, create: false, check_request: true, session_live: false, second_factor_given: false, request_allowed: false, probe: false },
-      { role: "authenticated", usage: true, create: false, check_request: true, session_live: true, second_factor_given: true, request_allowed: true, probe: true },
-      { role: "service_role", usage: true, create: false, check_request: true, session_live: false, second_factor_given: false, request_allowed: false, probe: false },
+      { role: "anon", usage: true, create: false, check_request: true, session_live: false, session_status: false, second_factor_given: false, request_allowed: false, probe: false },
+      { role: "authenticated", usage: true, create: false, check_request: true, session_live: true, session_status: true, second_factor_given: true, request_allowed: true, probe: true },
+      { role: "service_role", usage: true, create: false, check_request: true, session_live: false, session_status: false, second_factor_given: false, request_allowed: false, probe: false },
     ]);
     // The old probe is gone, not left beside the new one with its grants.
     const [{ old }] = await sql`select count(*)::int as old from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = 'session_is_live'`;
@@ -987,6 +1160,50 @@ describe("the session check (USE-48)", () => {
       where n.nspname = 'guard'
         and exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) acl where acl.grantee = 0 and acl.privilege_type = 'EXECUTE')`;
     expect(open.map((row) => row.proname)).toEqual([]);
+  });
+
+  // USE-265, decision 226: the one answer to whether an account is stopped.
+  // The guard's functions and review_sign_in ask it with their owner's
+  // rights; verify_capture_token and create_capture_token run as the service
+  // role, which alone may run it; restart_account runs as the database
+  // owner, in the SQL Editor. The Data API reaches neither schema
+  // (tests/db/sessions.test.ts, "a stopped account").
+  it("keeps the answer to whether an account is stopped in one function, with owner's rights and a pinned search path, for the service role only", async () => {
+    const rows = await sql`
+      select pg_get_function_identity_arguments(p.oid) as arguments, pg_get_function_result(p.oid) as result, p.prosecdef as definer, p.provolatile as volatility,
+             exists (select 1 from unnest(coalesce(p.proconfig, '{}')) setting where setting = 'search_path=""') as pinned,
+             has_function_privilege('anon', p.oid, 'execute') as anon,
+             has_function_privilege('authenticated', p.oid, 'execute') as authenticated,
+             has_function_privilege('service_role', p.oid, 'execute') as service_role,
+             exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) acl where acl.grantee = 0) as everyone
+        from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+       where n.nspname = 'private' and p.proname = 'account_stopped'`;
+    expect(rows.map((row) => ({ ...row }))).toEqual([
+      { arguments: "p_user_id uuid", result: "boolean", definer: true, volatility: "s", pinned: true, anon: false, authenticated: false, service_role: true, everyone: false },
+    ]);
+  });
+
+  it("has every check of a stopped account ask that one function", async () => {
+    const rows = await sql`
+      select p.oid::regprocedure::text as name, position('private.account_stopped(' in p.prosrc) > 0 as asks
+        from pg_proc p
+       where p.oid in ('guard.session_status()'::regprocedure, 'public.verify_capture_token(text,integer,integer)'::regprocedure,
+                       'public.create_capture_token(uuid,text,text)'::regprocedure, 'public.review_sign_in(text)'::regprocedure,
+                       'private.restart_account(text)'::regprocedure)
+       order by 1`;
+    expect(rows.map((row) => ({ ...row }))).toEqual([
+      { name: "create_capture_token(uuid,text,text)", asks: true },
+      { name: "guard.session_status()", asks: true },
+      { name: "private.restart_account(text)", asks: true },
+      { name: "review_sign_in(text)", asks: true },
+      { name: "verify_capture_token(text,integer,integer)", asks: true },
+    ]);
+    // The others answer from session_status. Only account_stopped reads the ban; stop_account sets it and restart_account clears it.
+    const banReaders = await sql`
+      select n.nspname || '.' || p.proname as name from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+       where n.nspname in ('public', 'private', 'guard') and regexp_replace(p.prosrc, '--[^\n]*', '', 'g') ~ 'banned_until'
+       order by 1`;
+    expect(banReaders.map((row) => row.name)).toEqual(["private.account_stopped", "private.restart_account", "private.stop_account"]);
   });
 });
 

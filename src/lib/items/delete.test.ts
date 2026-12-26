@@ -108,12 +108,19 @@ describe("DELETE /api/items/[id]", () => {
     expect(rpcs).toEqual([{ name: "delete_item", args: { p_item_id: ID } }]);
   });
 
-  it("removes an image's file first, from the items bucket, with the caller's own client, then the row", async () => {
+  it("removes an image's file and both names of its small copy first, in one call to the items bucket with the caller's own client, then the row", async () => {
     const { deps, calls, removed } = fake({ rows: [imageRow()] });
     const response = await ask(deps);
     expect(response.status).toBe(200);
     expect(calls).toEqual(["read", "remove:items", "rpc"]);
-    expect(removed).toEqual([[PATH]]);
+    // USE-115: attached or not, both small names go with the original.
+    expect(removed).toEqual([[PATH, `${USER}/${ID}.small.jpg`, `${USER}/${ID}.small.webp`]]);
+  });
+
+  it("makes the small copy's names from the caller's own id and the item's, never from the row", async () => {
+    const { deps, removed } = fake({ rows: [imageRow({ small_file_path: `${OTHER}/${ID}.small.webp` })] });
+    expect((await ask(deps)).status).toBe(200);
+    expect(removed).toEqual([[PATH, `${USER}/${ID}.small.jpg`, `${USER}/${ID}.small.webp`]]);
   });
 
   it("deletes an image whose file is already missing: storage answers with an empty list", async () => {
