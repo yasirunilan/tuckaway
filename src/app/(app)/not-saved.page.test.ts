@@ -153,6 +153,13 @@ describe("a row whose save failed", () => {
       expect(button.getAttribute("aria-describedby")).toBe(title.id);
       expect(button.hasAttribute("disabled")).toBe(false);
     }
+    // "Not saved", the reason and the buttons are one message, which fades in as the row turns; the title doesn't (look A's moment 14).
+    const fading = row.querySelectorAll<HTMLElement>("[data-fade-in]");
+    expect(fading).toHaveLength(1);
+    expect(fading[0].textContent).toContain("Not saved");
+    expect(fading[0].textContent).toContain("Something went wrong on our side. Try again.");
+    expect(within(fading[0]).getAllByRole("button").map((button) => button.textContent)).toEqual(["Try again", "Discard"]);
+    expect(title.closest("[data-fade-in]")).toBeNull();
   });
 
   it("on Try again, sends the same save with the same id, puts focus on the row, and moves it to the row's link once saved", async () => {

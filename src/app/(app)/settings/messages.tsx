@@ -7,7 +7,7 @@ import { SIGN_IN_PATH } from "@/lib/auth/routes";
 /** An error in `label` size and `danger`, with its icon. */
 export function ErrorLine({ children }: { children: ReactNode }) {
   return (
-    <p className="flex items-start gap-2 text-label text-danger">
+    <p data-fade-in className="flex items-start gap-2 text-label text-danger">
       <ErrorIcon className="mt-0.5" />
       <span className="min-w-0 wrap-break-word">{children}</span>
     </p>
@@ -21,7 +21,7 @@ export function ErrorLine({ children }: { children: ReactNode }) {
  */
 export function InfoLine({ children }: { children: ReactNode }) {
   return (
-    <p className="flex items-start gap-2 text-label text-foreground">
+    <p data-fade-in className="flex items-start gap-2 text-label text-foreground">
       <InfoIcon className="mt-0.5" />
       <span className="min-w-0 wrap-break-word">{children}</span>
     </p>

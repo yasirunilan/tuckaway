@@ -1,10 +1,11 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Activity, createElement, Fragment, StrictMode, type ActivityProps } from "react";
 import { flushSync } from "react-dom";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 
+import { PICTURE_FADE } from "@/components/motion";
 import type { BudgetStatus } from "@/lib/budget/status";
 import type { ItemDetail } from "@/lib/items/detail";
 import { PENDING_PARAGRAPH } from "@/lib/items/detail-view";
@@ -709,6 +710,126 @@ describe("the picture's blob: address", () => {
 // the dialog and sends `toggle`. Chrome 158 often sent `close` as well only for
 // the first such close in a page, which QA's steps met: Escape, leave, come
 // back, open, Escape. The view follows whichever of these arrives.
+// Look A's moment 8 (USE-312): a picture that arrives while its box is on
+// screen fades in over it, and one already there when the page's script runs
+// shows at once. The box keeps its loading shape until the picture arrives
+// (S2). The simulated page draws no CSS: what is checked is the picture's classes.
+describe("a picture arriving on the item page", () => {
+  const PNG = () => new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2]), { status: 200, headers: { "content-type": "image/png" } });
+  const IMAGE = detail({ kind: "image", status: "ready", image: { url: `/api/items/${ID}/image` } });
+  const picture = () => document.querySelector<HTMLImageElement>('img[alt="Saved image"]');
+  const classes = () => picture()?.getAttribute("class")?.split(" ") ?? [];
+  const FADE = PICTURE_FADE.split(" ");
+  const settle = () => act(async () => void (await vi.advanceTimersByTimeAsync(10)));
+  const screenOf = () => createElement(SaveProvider, null, createElement(ItemScreen, { owner: OWNER, initial: IMAGE }));
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("fades in over its box when it arrives, and is hidden in the box's loading shape until then", async () => {
+    // The simulated page loads no picture, so the page checks once by itself, and the answer's bytes are drawn.
+    const network = heldFetch();
+    render(screenOf());
+    await network.answer(PNG());
+    expect(classes()).toEqual(expect.arrayContaining(["absolute", "size-px", "opacity-0"]));
+    expect(picture()?.parentElement?.className).toContain("aspect-4/3");
+
+    vi.spyOn(HTMLImageElement.prototype, "naturalWidth", "get").mockReturnValue(160);
+    await act(async () => void picture()!.dispatchEvent(new Event("load")));
+    expect(classes()).not.toContain("opacity-0");
+    expect(classes()).toEqual(expect.arrayContaining(FADE));
+    expect(screen.getByRole("button", { name: "View full size" })).toBeTruthy();
+  });
+
+  it("shows at once, with no fade, when it was there before the page's script ran", async () => {
+    vi.spyOn(HTMLImageElement.prototype, "naturalWidth", "get").mockReturnValue(1200);
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>(async () => {
+      throw new Error("nothing is asked for");
+    }));
+    render(screenOf());
+    await settle();
+    expect(screen.getByRole("button", { name: "View full size" })).toBeTruthy();
+    for (const name of FADE) expect(classes()).not.toContain(name);
+    expect(classes()).not.toContain("opacity-0");
+    vi.unstubAllGlobals();
+  });
+});
+
+// Look A's moment 9 (USE-312): as the item takes the loading shape's place,
+// all of it but its title fades in (`.item-arrive`, in CSS, so it also plays
+// before the page's script runs), and only once: a page shown again doesn't
+// fade again. The simulated page plays no CSS, so the fade the browser would
+// be running is stood in for.
+describe("the item replacing the loading shape", () => {
+  const UNREADABLE = detail({ id: "7e2f3a4b-5c6d-4e7f-8a9b-9c0d1e2f3a4b", status: "failed", unreadable: true, title: null, note: null });
+  const page = (item: ItemDetail, mode: "visible" | "hidden" = "visible") => createElement(Activity, { mode } as ActivityProps, createElement(SaveProvider, null, createElement(ItemScreen, { owner: OWNER, initial: item })));
+  const article = () => document.querySelector("article")!;
+  const settle = () => act(async () => void (await vi.advanceTimersByTimeAsync(10)));
+
+  /** Whether the browser is still running the fade, in the article's parts, when the script starts. */
+  function fadeRunning(running: boolean) {
+    vi.spyOn(HTMLElement.prototype, "getAnimations").mockImplementation(function (this: HTMLElement, options?: GetAnimationsOptions) {
+      return running && options?.subtree && this.classList.contains("item-arrive") ? [{ animationName: "fade-in" } as CSSAnimation] : [];
+    });
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    resetOpened();
+  });
+
+  it.each([
+    ["an item", detail()],
+    ["an item that can't be shown", UNREADABLE],
+  ])("%s is drawn by the server with its fade, and its title where the fade leaves it out", (_what, item) => {
+    const drawn = new DOMParser().parseFromString(renderToString(page(item)), "text/html");
+    expect(drawn.querySelector("article")?.classList).toContain("item-arrive");
+    // `.item-arrive` fades the article's parts but its header, and the header's parts but its heading.
+    expect(drawn.querySelectorAll("article h1")).toHaveLength(1);
+    expect(drawn.querySelector("article > header > h1")).not.toBeNull();
+  });
+
+  it.each([
+    ["an item", detail()],
+    ["an item that can't be shown", UNREADABLE],
+  ])("%s keeps its fade until the fade has played, and then drops it", async (_what, item) => {
+    fadeRunning(true);
+    render(page(item));
+    await settle();
+    expect(article().classList).toContain("item-arrive");
+    fireEvent.animationEnd(article().querySelector("header > p")!, { animationName: "fade-in" });
+    expect(article().classList).not.toContain("item-arrive");
+  });
+
+  it("keeps its fade when something inside it ends an animation of its own", async () => {
+    fadeRunning(true);
+    render(page(detail()));
+    await settle();
+    fireEvent.animationEnd(article().querySelector("dialog")!, { animationName: "sheet-up" });
+    expect(article().classList).toContain("item-arrive");
+  });
+
+  it("drops the fade at once when it played before the script ran, or with Remove animations", async () => {
+    fadeRunning(false);
+    render(page(detail()));
+    await settle();
+    expect(article().classList).not.toContain("item-arrive");
+  });
+
+  it("doesn't fade again when the router hides the page and shows it again", async () => {
+    fadeRunning(true);
+    const view = render(page(detail()));
+    await settle();
+    fireEvent.animationEnd(article().querySelector("header > p")!, { animationName: "fade-in" });
+    view.rerender(page(detail(), "hidden"));
+    await settle();
+    view.rerender(page(detail(), "visible"));
+    await settle();
+    expect(article().classList).not.toContain("item-arrive");
+  });
+});
+
 describe("the full-size view, on a page left and shown again", () => {
   const IMAGE = detail({ kind: "image", status: "ready", image: { url: `/api/items/${ID}/image` } });
   const page = (mode: "visible" | "hidden") => createElement(Activity, { mode } as ActivityProps, createElement(SaveProvider, null, createElement(ItemScreen, { owner: OWNER, initial: IMAGE })));

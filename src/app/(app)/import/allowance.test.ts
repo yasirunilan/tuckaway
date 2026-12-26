@@ -79,7 +79,7 @@ describe("the note before starting", () => {
   it("is the allowance's, in the page's Note style: the pause-circle in pending, the words muted", () => {
     const html = renderToStaticMarkup(createElement(StartNoteLine, { note: { icon: "allowance", resetsAt: RESETS, now: NOW }, id: "import-start-note" }));
     expect(html).toMatch(new RegExp(`Your image allowance for this month is reached, so these are imported now and read after ${TIME}\\.`));
-    expect(html).toContain('<p id="import-start-note" class="flex items-start gap-2 text-meta text-muted ">');
+    expect(html).toContain('<p id="import-start-note" data-fade-in="true" class="flex items-start gap-2 text-meta text-muted ">');
     expect(html).toMatch(/<svg[^>]*class="[^"]*text-pending"/);
   });
 });
