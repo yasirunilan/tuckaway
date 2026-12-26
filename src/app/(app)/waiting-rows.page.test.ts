@@ -299,6 +299,27 @@ describe("a save on a device whose clock is slow (USE-336, QA's finding)", () =>
     expect(first.ids[0]).toBe(network.saved[0]);
   });
 
+  it("numbers two saves through the sheet in the order they were made: the later is named first, though its id is the lower", async () => {
+    vi.setSystemTime(SLOW);
+    const [higher, lower] = ["ffffffff-ffff-4fff-bfff-ffffffffffff", "00000000-0000-4000-8000-0000000000aa"];
+    const ids = vi.spyOn(crypto, "randomUUID").mockReturnValueOnce(higher).mockReturnValueOnce(lower);
+    try {
+      const network = server();
+      render(home("visible", { initial: { items: waiting(1, 30), nextCursor: null } }));
+      await wait(5_000);
+      await saveNote("A first made-up note");
+      await wait(1_000);
+      await saveNote("A second made-up note");
+      expect(network.saved).toEqual([higher, lower]);
+      await wait(10_000);
+      const [first] = network.statusAsks();
+      // Saves with the same number, or numbers that don't grow, are put in the ids' order or the saves' own.
+      expect(first.ids.slice(0, 2)).toEqual([lower, higher]);
+    } finally {
+      ids.mockRestore();
+    }
+  });
+
   it("names a row saved through the sheet after Show more first in the next status ask", async () => {
     vi.setSystemTime(SLOW);
     const network = server();
