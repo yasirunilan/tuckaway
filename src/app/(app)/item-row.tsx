@@ -21,6 +21,7 @@ import {
   withSeen,
   type SeenRow,
 } from "@/lib/items/opened";
+import { clearSeqNow, endedSeqNow, lastSent, subscribeSpell } from "@/lib/auth/busy-spell";
 import { rowView, UNREADABLE_TITLE, type ListItem } from "@/lib/items/summary";
 import { midSentence, relativeTime } from "@/lib/items/time";
 
@@ -240,8 +241,26 @@ export function DeletedLine({ owner, className }: { owner: string; className: st
 
 const KIND_ICON = { link: LinkIcon, image: ImageIcon, note: NoteIcon } as const;
 
+/**
+ * A thumbnail that failed (USE-226): `at`, the requests sent before it
+ * failed; `tried`, whether that was its one more try.
+ */
+type Failed = { at: number; tried: boolean };
+const failedNow = (was: Failed | null): Failed => ({ at: lastSent(), tried: was !== null });
+// A thumbnail that hasn't failed doesn't listen, so an answer redraws only the failed ones.
+const none = () => 0;
+const notListening = () => () => {};
+
 function Thumbnail({ item }: { item: ListItem }) {
-  const [broken, setBroken] = useState(false);
+  const [failed, setFailed] = useState<Failed | null>(null);
+  // A failed picture doesn't say why, so each one tries once more at the
+  // first answer that isn't busy to a request sent after it failed, still
+  // lazily, and never on a timer (docs/DESIGN.md "Tuckaway is busy in the
+  // other places", section 4). One that fails that try too waits until a
+  // later request is answered busy and a request after that isn't, so
+  // nothing loops.
+  const passed = useSyncExternalStore(failed ? subscribeSpell : notListening, failed === null ? none : failed.tried ? endedSeqNow : clearSeqNow, none);
+  const broken = failed !== null && passed <= failed.at;
   const image = useRef<HTMLImageElement>(null);
   // Look A's moment 8 (docs/DESIGN.md, A6): a picture that arrives while its
   // box is on screen fades in over the placeholder. One the browser already
@@ -262,15 +281,16 @@ function Thumbnail({ item }: { item: ListItem }) {
     // would show instead of the placeholder. A lazy picture not yet asked for
     // is not `complete`, and is left to its own events.
     const element = image.current;
-    if (element?.complete && element.naturalWidth === 0) setBroken(true);
+    if (element?.complete && element.naturalWidth === 0) setFailed(failedNow);
   }, []);
 
   // Before the first paint of a row drawn here, so its picture is never seen
-  // drawn and then hidden.
+  // drawn and then hidden. Again when a failed picture is drawn for its one
+  // more try (USE-226): that try arrives while its box is on screen.
   useLayoutEffect(() => {
     const element = image.current;
     if (element && !element.complete) setArrival("waiting");
-  }, []);
+  }, [broken]);
 
   return (
     // Sized in px: a thumbnail does not grow with the text size.
@@ -289,7 +309,7 @@ function Thumbnail({ item }: { item: ListItem }) {
           decoding="async"
           referrerPolicy="no-referrer"
           onLoad={() => setArrival((now) => (now === "waiting" ? "arriving" : now))}
-          onError={() => setBroken(true)}
+          onError={() => setFailed(failedNow)}
           // The `after:` layer covers a picture that failed before the
           // effect above can run, in CSS alone (USE-148): Chromium draws an
           // image's ::after only once the image has failed, so the plain

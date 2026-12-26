@@ -11,9 +11,13 @@ import type { TokenSummary } from "./types";
 export const MAX_ACTIVE_TOKENS = 10;
 
 export type LabelProblem = "empty" | "too_long" | "invalid";
-/** `review_account`: the shared review account, which can't have tokens (USE-110). */
-export type CreateError = LabelProblem | "too_many" | "review_account" | "failed" | "signed_out";
-export type RevokeError = "failed" | "signed_out";
+/**
+ * `review_account`: the shared review account, which can't have tokens (USE-110).
+ * `session_busy`: Tuckaway is busy (USE-226). Nothing was done.
+ */
+export type CreateError = LabelProblem | "too_many" | "review_account" | "session_busy" | "failed" | "signed_out";
+export type RevokeError = "session_busy" | "failed" | "signed_out";
+export type LoadError = "session_busy" | "failed" | "signed_out";
 export type CopyResult = "none" | "copied" | "failed";
 
 export type Sheet =
@@ -41,7 +45,7 @@ export type TokenScreenState = {
   /** Null while the list could not be read. */
   tokens: TokenSummary[] | null;
   /** Why the list is not shown, and whether "Try again" is on its way. */
-  load: { error: "failed" | "signed_out" | null; busy: boolean };
+  load: { error: LoadError | null; busy: boolean };
   sheet: Sheet;
   /** Read out politely from a region on the page. Never a label or a token. */
   announcement: string;
@@ -81,7 +85,7 @@ export type TokenScreenAction =
   | { type: "revoke_gone"; id: string }
   | { type: "reload_start" }
   | { type: "reloaded"; tokens: TokenSummary[] }
-  | { type: "reload_failed"; error: "failed" | "signed_out" }
+  | { type: "reload_failed"; error: LoadError }
   /**
    * The page is no longer on screen: Next.js keeps a page the person has
    * left, hidden, and can show it again on Back, Forward or a link. Whatever
