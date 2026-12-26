@@ -1,14 +1,24 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Activity, createElement, type ActivityProps } from "react";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BUSY_SHEET_TEXT } from "@/lib/auth/busy-words";
+import type { ShrunkImage } from "@/lib/save/shrink";
 import { EMPTY_DRAFT, INITIAL_SAVE_STATE, type SaveState } from "@/lib/save/state";
 
+import { focusWhenGone } from "../../../tests/focus-when-gone";
 import { AddControl, TopBarSave } from "./add-control";
 import { SaveProvider } from "./save-provider";
+
+// A chosen image is made smaller only when a test answers, so focus can be
+// checked while it is and once it is done (USE-240).
+const shrink = vi.hoisted(() => ({ waiting: [] as ((image: ShrunkImage | null) => void)[] }));
+vi.mock("@/lib/save/shrink", async (original) => ({
+  ...(await original<typeof import("@/lib/save/shrink")>()),
+  shrinkImage: () => new Promise<ShrunkImage | null>((resolve) => shrink.waiting.push(resolve)),
+}));
 
 // The add sheet's focus on a simulated page (USE-35): where focus starts, the
 // order through the sheet, and focus going back to the Save button that
@@ -437,5 +447,392 @@ describe("the add sheet, closed by the browser and on a home left and shown agai
     await user.click(save);
     expect(sheet().open).toBe(true);
     expect(field().value).toBe("a made-up note");
+  });
+});
+
+// USE-239: while a note saves, "Saving…" is a busy button, and the switch and
+// the image button are locked the same way: marked, doing nothing, never
+// disabled, so focus stays where the person pressed (docs/DESIGN.md, "Busy
+// button"). "Remove" is locked too, but never shows while the sheet saves: an
+// image's save closes the sheet at once.
+describe("the add sheet, while a note saves", () => {
+  /** A server that keeps each save waiting until it is answered. */
+  function server() {
+    const waiting: ((response: Response) => void)[] = [];
+    const fetch = vi.fn(() => new Promise<Response>((resolve) => waiting.push(resolve)));
+    vi.stubGlobal("fetch", fetch);
+    return {
+      fetch,
+      async fail() {
+        await act(async () => {
+          for (const answer of waiting.splice(0)) answer(new Response(null, { status: 500 }));
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+      },
+    };
+  }
+
+  /** The sheet with a note typed, its save pressed and waiting. */
+  async function saving() {
+    const network = server();
+    const user = userEvent.setup();
+    const page = draw();
+    await user.click(page.floating);
+    await user.keyboard("a made-up note");
+    const save = page.dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    await user.click(save);
+    expect(network.fetch).toHaveBeenCalledTimes(1);
+    return { network, user, page, save };
+  }
+
+  function expectMarked(control: HTMLElement) {
+    expect(control.getAttribute("aria-disabled")).toBe("true");
+    expect(control.hasAttribute("disabled")).toBe(false);
+    expect(control.isConnected).toBe(true);
+  }
+
+  it("keeps Saving… focused and marked busy, and a second press, Space or Enter on it sends nothing", async () => {
+    const { network, user, save } = await saving();
+    expect(document.activeElement).toBe(save);
+    expect(save.textContent).toBe("Saving…");
+    expectMarked(save);
+    // The look of a busy primary button, as `disabled` gave it before.
+    expect(save.className).toContain("aria-disabled:bg-disabled");
+    expect(save.className).toContain("aria-disabled:text-muted");
+
+    await user.click(save);
+    await user.keyboard(" ");
+    await user.keyboard("{Enter}");
+    expect(network.fetch).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(save);
+    expect(save.textContent).toBe("Saving…");
+
+    // The save fails: the sheet stays open with the error, and focus is still on Save.
+    await network.fail();
+    expect(screen.getByRole("alert").textContent).toBe("Couldn't save. Something went wrong on our side. Try again.");
+    expect(save.textContent).toBe("Save");
+    expect(save.hasAttribute("aria-disabled")).toBe(false);
+    expect(save.disabled).toBe(false);
+    expect(document.activeElement).toBe(save);
+    expect(network.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("locks the switch and the image button: marked, doing nothing, keeping focus, and working again after the answer", async () => {
+    const { network, user, page } = await saving();
+    const toggle = screen.getByRole<HTMLInputElement>("switch", { name: /Don't analyze/ });
+    const image = screen.getByRole("button", { name: "Choose an image" });
+    const pick = vi.spyOn(page.dialog.querySelector<HTMLInputElement>('input[type="file"]')!, "click").mockImplementation(() => {});
+    expectMarked(toggle);
+    expectMarked(image);
+    // Locked, not busy: no change of the switch's own is on its way.
+    expect(toggle.closest("label")?.hasAttribute("aria-busy")).toBe(false);
+    // The look of a busy outlined button, as `disabled` gave it before.
+    expect(image.className).toContain("aria-disabled:text-muted");
+
+    // Checked after each press: two changes would cancel out.
+    await user.click(toggle);
+    expect(toggle.checked).toBe(false);
+    expect(document.activeElement).toBe(toggle);
+    await user.keyboard(" ");
+    expect(toggle.checked).toBe(false);
+    expect(document.activeElement).toBe(toggle);
+
+    await user.click(image);
+    await user.keyboard("{Enter}");
+    await user.keyboard(" ");
+    expect(pick).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(image);
+
+    await network.fail();
+    expect(toggle.hasAttribute("aria-disabled")).toBe(false);
+    expect(image.hasAttribute("aria-disabled")).toBe(false);
+    await user.click(toggle);
+    expect(toggle.checked).toBe(true);
+    await user.click(image);
+    expect(pick).toHaveBeenCalledTimes(1);
+  });
+});
+
+// USE-311: the sheet slides down after it has closed, so what it showed at
+// that moment stays until it has gone: "Saving…" after a save, and an error
+// line after a close by any route. The next opening starts fresh.
+describe("the add sheet, as it leaves", () => {
+  /** Each save waits until the test answers it. */
+  function server() {
+    const waiting: ((response: Response) => void)[] = [];
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => waiting.push(resolve))));
+    return async (response: Response) => {
+      await act(async () => {
+        for (const answer of waiting.splice(0)) answer(response);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    };
+  }
+
+  const submitButton = (dialog: HTMLDialogElement) => dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+  // The alert is always there, empty without an error, so a line read out is announced.
+  const errorLine = (dialog: HTMLDialogElement) => dialog.querySelector('[role="alert"]')!.textContent;
+  const FAILED = "Couldn't save. Something went wrong on our side. Try again.";
+
+  it("still reads Saving… and is still marked busy once a save has closed it, and opens next time with Save", async () => {
+    const answer = server();
+    const user = userEvent.setup();
+    const page = draw();
+    await user.click(page.floating);
+    await user.keyboard("a made-up note");
+    await user.click(submitButton(page.dialog));
+    expect(submitButton(page.dialog).textContent).toBe("Saving…");
+
+    await answer(Response.json({ skipAi: false }, { status: 201 }));
+    expect(page.dialog.open).toBe(false);
+    expect(screen.getByRole("status").textContent).toBe("Saved.");
+    expect(submitButton(page.dialog).textContent).toBe("Saving…");
+    expect(submitButton(page.dialog).getAttribute("aria-disabled")).toBe("true");
+
+    await user.click(page.floating);
+    expect(page.dialog.open).toBe(true);
+    expect(submitButton(page.dialog).textContent).toBe("Save");
+    expect(submitButton(page.dialog).hasAttribute("aria-disabled")).toBe(false);
+  });
+
+  const CLOSES = [
+    ["the close button", async (_dialog: HTMLDialogElement, user: ReturnType<typeof userEvent.setup>) => user.click(screen.getByRole("button", { name: "Close" }))],
+    ["Escape", async (dialog: HTMLDialogElement) => act(() => void dialog.dispatchEvent(new Event("cancel", { cancelable: true })))],
+    ["a tap on the scrim", async (dialog: HTMLDialogElement) => act(() => void fireEvent.click(dialog))],
+  ] as const;
+
+  it.each(CLOSES)("closed by %s with an error showing, keeps the error line, and opens next time without it", async (_route, closeBy) => {
+    const answer = server();
+    const user = userEvent.setup();
+    const page = draw();
+    await user.click(page.floating);
+    await user.keyboard("a made-up note");
+    await user.click(submitButton(page.dialog));
+    await answer(new Response(null, { status: 500 }));
+    expect(page.dialog.open).toBe(true);
+    expect(errorLine(page.dialog)).toBe(FAILED);
+    expect(submitButton(page.dialog).textContent).toBe("Save");
+
+    await closeBy(page.dialog, user);
+    expect(page.dialog.open).toBe(false);
+    expect(errorLine(page.dialog)).toBe(FAILED);
+    expect(submitButton(page.dialog).textContent).toBe("Save");
+
+    await user.click(page.floating);
+    expect(page.dialog.open).toBe(true);
+    expect(errorLine(page.dialog)).toBe("");
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Link or note" }).value).toBe("a made-up note");
+  });
+});
+
+// Where focus goes when the image button or "Remove" goes (USE-240,
+// docs/DESIGN.md, "Where focus goes when the image button goes"): to the one
+// that takes its place, only if focus was on the one that went, and in the
+// same task, so it never falls to the page.
+describe("the add sheet's image buttons, when one takes the other's place", () => {
+  const SHRUNK: ShrunkImage = { blob: new Blob(["x"], { type: "image/webp" }), contentType: "image/webp", width: 10, height: 10, small: null };
+  const UNUSABLE = "That file can't be saved as an image. Choose a different one.";
+
+  beforeEach(() => {
+    shrink.waiting.length = 0;
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:made-for-this-draft");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** The sheet open, "Choose an image" pressed, and a file chosen in the dialog it opened: it is being made smaller. */
+  async function chosen() {
+    const user = userEvent.setup();
+    const page = draw();
+    await user.click(page.floating);
+    const picker = page.dialog.querySelector<HTMLInputElement>('input[type="file"]')!;
+    // The browser's own file dialog: focus stays on the page's button while it is open.
+    const pick = vi.spyOn(picker, "click").mockImplementation(() => {});
+    const choose = screen.getByRole("button", { name: "Choose an image" });
+    await user.click(choose);
+    expect(pick).toHaveBeenCalledTimes(1);
+    fireEvent.change(picker, { target: { files: [new File(["x"], "photo.jpg", { type: "image/jpeg" })] } });
+    expect(shrink.waiting).toHaveLength(1);
+    const alert = page.dialog.querySelector('[role="alert"]')!;
+    return { user, choose, pick, alert };
+  }
+
+  /** The image made smaller, answered inside `act`, for a test that checks only where focus ends up. */
+  async function shrunk(image: ShrunkImage | null) {
+    await act(async () => {
+      shrink.waiting.shift()?.(image);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+
+  it("keeps Choose an image in place, focused and marked, while the chosen image is made smaller, and a press does nothing", async () => {
+    const { user, choose, pick } = await chosen();
+    expect(screen.getByRole("button", { name: "Choose an image" })).toBe(choose);
+    expect(document.activeElement).toBe(choose);
+    expect(choose.getAttribute("aria-disabled")).toBe("true");
+    expect(choose.hasAttribute("disabled")).toBe(false);
+    // The look it had when it was disabled.
+    expect(choose.className).toContain("aria-disabled:text-muted");
+
+    await user.click(choose);
+    await user.keyboard("{Enter}");
+    await user.keyboard(" ");
+    expect(pick).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(choose);
+  });
+
+  it("moves focus to Remove in the task that draws the image row, and announces nothing new", async () => {
+    const { choose, alert } = await chosen();
+    const focused = await focusWhenGone(choose, () => shrink.waiting.shift()?.(SHRUNK));
+    const remove = screen.getByRole("button", { name: "Remove" });
+    expect(screen.getByText("1 image chosen")).toBeTruthy();
+    expect(focused).toBe(remove);
+    expect(document.activeElement).toBe(remove);
+    expect(alert.textContent).toBe("");
+  });
+
+  it("moves focus to Choose an image in the task that takes the image row away after Remove", async () => {
+    const { choose } = await chosen();
+    await focusWhenGone(choose, () => shrink.waiting.shift()?.(SHRUNK));
+    const remove = screen.getByRole("button", { name: "Remove" });
+    expect(document.activeElement).toBe(remove);
+
+    // Enter or a tap on it: focus is on it as it goes.
+    const focused = await focusWhenGone(remove, () => remove.click());
+    const again = screen.getByRole("button", { name: "Choose an image" });
+    expect(focused).toBe(again);
+    expect(document.activeElement).toBe(again);
+    expect(again.hasAttribute("aria-disabled")).toBe(false);
+  });
+
+  it("keeps focus on Choose an image when the file can't be used, and the error is read out", async () => {
+    const { user, choose, pick, alert } = await chosen();
+    await shrunk(null);
+    expect(screen.getByRole("button", { name: "Choose an image" })).toBe(choose);
+    expect(document.activeElement).toBe(choose);
+    expect(choose.hasAttribute("aria-disabled")).toBe(false);
+    expect(alert.textContent).toBe(UNUSABLE);
+    expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
+
+    await user.click(choose);
+    expect(pick).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves focus where it was moved while the image was made smaller", async () => {
+    const { user, choose } = await chosen();
+    const field = screen.getByRole("textbox");
+    await user.click(field);
+    const focused = await focusWhenGone(choose, () => shrink.waiting.shift()?.(SHRUNK));
+    expect(screen.getByRole("button", { name: "Remove" })).toBeTruthy();
+    expect(focused).toBe(field);
+    expect(document.activeElement).toBe(field);
+  });
+
+  it("leaves focus where it is when Remove is clicked without focus on it", async () => {
+    await chosen();
+    await shrunk(SHRUNK);
+    const remove = screen.getByRole("button", { name: "Remove" });
+    const field = screen.getByRole("textbox");
+    act(() => field.focus());
+    const focused = await focusWhenGone(remove, () => remove.click());
+    expect(screen.getByRole("button", { name: "Choose an image" })).toBeTruthy();
+    expect(focused).toBe(field);
+    expect(document.activeElement).toBe(field);
+  });
+});
+
+// USE-115: the add sheet hands the chosen image's small copy to the save,
+// which sends it once the item is saved. Nothing on screen shows it missing:
+// the row would keep its placeholder until the item's page was opened.
+describe("the add sheet's image save, with its small copy (USE-115)", () => {
+  const SMALL = new Blob([new Uint8Array(500)], { type: "image/webp" });
+  const SHRUNK: ShrunkImage = {
+    blob: new Blob(["x"], { type: "image/webp" }),
+    contentType: "image/webp",
+    width: 10,
+    height: 10,
+    small: { blob: SMALL, contentType: "image/webp" },
+  };
+
+  beforeEach(() => {
+    shrink.waiting.length = 0;
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:made-for-this-draft");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("posts the upload, then the confirm, then the small copy with its own bytes", async () => {
+    const calls: { address: string; method?: string; body?: unknown }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const address = String(input);
+        calls.push({ address, method: init?.method, body: init?.body });
+        if (address.startsWith("/api/capture/upload")) return new Response(null, { status: 201 });
+        if (address === "/api/capture") return Response.json({ skipAi: false }, { status: 201 });
+        return Response.json({ result: "attached" }, { status: 201 });
+      }),
+    );
+    const user = userEvent.setup();
+    const page = draw();
+    await user.click(page.floating);
+    const picker = page.dialog.querySelector<HTMLInputElement>('input[type="file"]')!;
+    vi.spyOn(picker, "click").mockImplementation(() => {});
+    await user.click(screen.getByRole("button", { name: "Choose an image" }));
+    fireEvent.change(picker, { target: { files: [new File(["x"], "photo.jpg", { type: "image/jpeg" })] } });
+    await act(async () => {
+      shrink.waiting.shift()?.(SHRUNK);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const save = page.dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    expect(save.disabled).toBe(false);
+    await user.click(save);
+
+    await vi.waitFor(() => expect(calls.some((call) => call.address.endsWith("/small-image"))).toBe(true), { timeout: 3000 });
+    const order = calls.map((call) => call.address.replace(/\?.*$/, "").replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/, "<id>"));
+    expect(order).toEqual(["/api/capture/upload", "/api/capture", "/api/items/<id>/small-image"]);
+    const sent = calls.find((call) => call.address.endsWith("/small-image"))!;
+    expect(sent.method).toBe("POST");
+    expect(sent.body).toBe(SMALL);
+  });
+});
+
+// USE-184: while the floating Save button is drawn, the page keeps room for
+// it at the bottom, so a control that takes focus is scrolled clear of it.
+// The room itself is a rule in globals.css, checked in Chrome by
+// tests/built/floating-save.test.ts; here, when the root carries its mark.
+describe("the room the page keeps for the floating Save button", () => {
+  const ROOM = "data-floating-save";
+  const kept = () => document.documentElement.hasAttribute(ROOM);
+  const homePage = (mode: "visible" | "hidden", initial?: SaveState) =>
+    createElement(SaveProvider, { initial }, createElement(Activity, { mode } as ActivityProps, createElement("main", null, createElement(AddControl))));
+
+  it("is kept while the button is drawn, and not while the router keeps home hidden", () => {
+    expect(kept()).toBe(false);
+    const view = render(homePage("visible"));
+    expect(document.querySelector("main > button")?.textContent).toBe("Save");
+    expect(kept()).toBe(true);
+    view.rerender(homePage("hidden"));
+    expect(kept()).toBe(false);
+    view.rerender(homePage("visible"));
+    expect(kept()).toBe(true);
+    view.unmount();
+    expect(kept()).toBe(false);
+  });
+
+  it("is not kept while the tab is out of date, when there is no button", () => {
+    render(homePage("visible", { ...INITIAL_SAVE_STATE, stale: true }));
+    expect(document.querySelector("main > button")).toBeNull();
+    expect(kept()).toBe(false);
+  });
+
+  it("is not kept for the top bar's Save button alone, as on a page without the floating one", () => {
+    render(createElement(SaveProvider, null, createElement("header", null, createElement(TopBarSave))));
+    expect(kept()).toBe(false);
   });
 });

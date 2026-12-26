@@ -2,7 +2,7 @@
 
 Status: 7 December 2026. The design system is set and the sign-in, home, search, item detail and settings screens are designed. Built so far: the authenticator app as a second step at sign-in (USE-49, see [Authenticator app second step (USE-49)](#authenticator-app-second-step-use-49)), the sign-in code changes of USE-31 (see [Sign-in codes that can't be used against you](#sign-in-codes-that-cant-be-used-against-you-use-31)), the export page's wording for images whose files can't be cleaned (USE-58, see [its section](#export-files-that-couldnt-be-cleaned-use-58)), the export page (USE-46), the states for turning "Don't analyze new items" on over waiting items (USE-54, see [its section](#turning-dont-analyze-on-stops-waiting-items-use-54)), sign out everywhere (USE-48, see [Built in USE-48](#built-in-use-48)), deleting an item (USE-45, see [Built in USE-45](#built-in-use-45)), the screenshot import (USE-24) and its big imports that leave room for new saves (USE-56, see [Built in USE-56](#built-in-use-56)), Android share and install (USE-22), "don't analyze" by default (USE-25), the theme, the fonts, the sign-in screens and the top bar (USE-12), home with its add control (USE-18), search on home (USE-20), the item page (USE-21), and the settings page with capture tokens, where "Sign out" now is (USE-17). Where the build differs from this file is listed under [Built in USE-18](#built-in-use-18), [Built in USE-21](#built-in-use-21) and [Built in USE-17](#built-in-use-17).
 
-**Chosen direction: Quiet Paper** (team default on the designer's recommendation; the owner may still change it).
+**Chosen direction: Quiet Paper, refined** (USE-296, the owner's choice of 25 December 2026). It keeps Quiet Paper's palette and fonts, and is built in parts, one issue at a time. Until a part is built, the app is Quiet Paper as the sections below describe it. See [Quiet Paper, refined (USE-296)](#quiet-paper-refined-use-296). Quiet Paper itself was the team default on the designer's recommendation, in December 2026.
 
 Also built: big screenshot imports that leave room in the day for new saves, with the owner told it may take days (USE-56), see [Big imports leave room for new saves (USE-56)](#big-imports-leave-room-for-new-saves-use-56) and [Built in USE-56](#built-in-use-56); items held at the daily AI limit resuming when room returns, with the pause's time given "at the latest" (USE-69), see [Built in USE-69](#built-in-use-69); and correcting an item's title and tags (USE-50), not yet checked on the owner's phone, see [Correcting an item's title and tags (USE-50)](#correcting-an-items-title-and-tags-use-50).
 
@@ -18,6 +18,8 @@ The state for an item whose saved text won't open is designed for USE-136 (11 De
 
 The image allowance (USE-166) is designed (17 December 2026), see [Image allowance (USE-166)](#image-allowance-use-166).
 
+Designed overnight on 19 December 2026, while the owner was asleep; the owner may revisit it: what an image row shows with small copies of saved images (USE-115), see [Small copies of saved images (USE-115)](#small-copies-of-saved-images-use-115).
+
 Links to the privacy policy and the terms on the sign-in email step and at the foot of Settings (USE-169, 18 December 2026), see [Policy links (USE-169)](#policy-links-use-169).
 
 Home's empty state is the guide to the ways to save, with what is sent to an AI provider above them, and `/guide` shows it again from Settings (USE-107, built 18 December 2026), see [First screen: ways to save (USE-107)](#first-screen-ways-to-save-use-107).
@@ -27,6 +29,8 @@ Designed overnight on 19 December 2026, while the owner was asleep; the owner ma
 Designed and built on 20 December 2026: an item whose reading failed looks saved, with no `danger` and no error icon; its page says why in fixed words and shows "Try again" only when another try could work; the import page counts such images as "Not read" (USE-207), see [A link whose page can't be read (USE-207)](#a-link-whose-page-cant-be-read-use-207).
 
 Designed on 22 December 2026, not built, with the words awaiting the owner's approval: when the sign-in service can't refresh a session, because its refresh allowance is used up or it can't be reached, people stay signed in and are told that Tuckaway is busy (USE-162). A page opened meanwhile shows a busy page at its own address, with "Try again" and "Sign out", and a press on an open page gets a busy line in its own place. A save waits, or stays on screen. The other places' busy words come with USE-226. See [Tuckaway is busy (USE-162)](#tuckaway-is-busy-use-162).
+
+Designed on 22 December 2026, with the words awaiting the owner's approval on USE-221: "Lost your authenticator app?" no longer sends anyone to the README. It tells the person to email this Tuckaway's contact address from their account's own address, and what happens next, as the README's "Requests about an account" says (USE-118). See [5. A lost phone](#5-a-lost-phone).
 
 ## How to use this file
 
@@ -41,7 +45,10 @@ Designed on 22 December 2026, not built, with the words awaiting the owner's app
 | Project | Tuckaway |
 | Project id | `8161054487235058509` |
 | Open | https://stitch.withgoogle.com/projects/8161054487235058509 |
-| Design system asset | `assets/fbe5982c3dd2450caaac5a2e03c44165` (Quiet Paper) |
+| Design system asset | `assets/4595f6a55dc0424684e8fa9b875c9cdd` (Quiet Paper, refined; USE-296, 25 December 2026) |
+| Earlier design system | `assets/fbe5982c3dd2450caaac5a2e03c44165` (Quiet Paper), for the screens below that were drawn with it |
+| Look A's boards (USE-308) | In this project, titled "A - …", one board per state with light and dark side by side. Ids under [A11. In Stitch](#a11-in-stitch) |
+| USE-296's study | Project `13475683181058887039`, https://stitch.withgoogle.com/projects/13475683181058887039: the screens the owner chose from, kept as they were. See A11 |
 
 Screens, all at mobile width and light theme unless marked otherwise:
 
@@ -162,6 +169,8 @@ Screens, all at mobile width and light theme unless marked otherwise:
 | Home - Show more, Tuckaway is busy | `7e3015201c0d4d2da74b7d2b24248d92` | USE-162 |
 | Search - Tuckaway is busy | `73580e4b13c1451cac8cb314c43ee332` | USE-162 |
 | Home - Add sheet, Tuckaway is busy | `3ba42fda84df4144922b6ad02af6f77a` | USE-162 |
+| Home - Made again, back at the place (C) (USE-193) | `44072a2b7fb6421dae0441202c0bd841` | USE-193 (the row opened, at its place, with focus) |
+| Home - Made again, back from Settings (USE-193) | `0b2a8a0abc3b48f28218bf3bf3a7c8b2` | USE-193 (back from Settings: the top of home, focus on "Settings") |
 
 Housekeeping in the Stitch project, for whoever next opens it:
 
@@ -189,8 +198,683 @@ Housekeeping in the Stitch project, for whoever next opens it:
     - `ce13ca7b6d8342c6b816b40c610f2f80` ("Search - Tuckaway is busy").
   - Two tries returned no id: a colour-scheme variant of "Tuckaway is busy", which failed with a dropped connection, and a first edit of "Share - Tuckaway is busy", which timed out. Copies of either may appear later and can be deleted; the ids in the table are the ones to use.
   - The connector can't rename a screen, so these titles stay as Stitch made them.
+- USE-193, 22 December 2026:
+  - `ecd7a6faf47643f79dcd5b816c0e77f7` ("Home - Made again, back at the place (USE-193)") can be deleted. It puts the thumbnails on the left, cuts titles off, tints the focused row and adds a bottom bar that Tuckaway doesn't have. The screen in the table is the one to use.
+  - Eight tries returned no id. Five timed out: generations titled "Home - Made again, reading (USE-193)", "Home - Made again, couldn't read on (USE-193)" and "Home - Made again, back at the place (USE-193)" twice, and a variant titled "Home - Made again, back at the place (B) (USE-193)". Three more ended without an id: a generation and an edit of "Home - Loaded", both titled "Home - Made again, back at the place (USE-193)", and a variant of the screen above. Copies with those titles may appear later and can be deleted. "Home - Loaded" is unchanged.
+
+## Quiet Paper, refined (USE-296)
+
+*Designer, 25 December 2026, for USE-308.* The owner chose direction A, **Quiet Paper, refined, with the motion changes**, at about 02:57 UTC on 25 December 2026 (USE-296, Linear comment 0625ce24). B ("Label shelf"), C ("Ink index") and "today's look with only the motion changes" were not taken: see [Directions considered](#directions-considered). The study behind it is in the five "Design study" comments on USE-296. A is the study's ranked improvements 1 to 13 and 17.
+
+The product owner split A into the build issues USE-309 to USE-324 (comment e82418af on USE-296). Every one of them is blocked by USE-308, which writes A into this section and into the Stitch design system.
+
+**How to read this section.**
+* It is the target for those build issues. Each part names the issue that builds it ([A9. Build issues](#a9-build-issues)).
+* Until a part is built, the rest of this file describes what is built, and stays true. Built so far: the add sheet's movement and the switch's (USE-311), and moments 2 and 3, a press that shows at once, and S5 (USE-309).
+* When a part lands, its build issue moves the values from here into the sections they belong to, such as [Components](#components) or [Home (USE-18)](#home-use-18). It then marks the part here "Built in USE-nnn".
+* Where this section and another disagree about a part that isn't built yet, this section is the plan and the other is the app.
+
+The owner's choice keeps accessibility as it is: TalkBack, large text, focus, contrast and reduced motion, Android first ([A7. Accessibility](#a7-accessibility)).
+
+### A1. What changes and what stays
+
+**Changes.**
+1. Motion that confirms each tap, and page changes that fade (A6). USE-309 to USE-312, USE-318. A tapped item opens at once with its title (S3, and A5's first frame). USE-313.
+2. Labels in sentence case instead of 12px capitals, larger titles and headings, and serif section headings in Settings (A2, A3). USE-314.
+3. One family of shapes and sizes: 10px corners, pills for the search box and the Save button, a handle on the sheet, and nothing tappable under 48px (A2, A3). USE-320.
+4. A site tile, the site's first letter on a soft square, instead of a grey box with a link icon, and 64px pictures (A3). USE-323.
+5. Home in date groups instead of one "Recent" list (A4). USE-319. This needs new words (A8).
+6. The app icon tile beside the wordmark in the top bar and above the sign-in form, and a gear before "Settings" (A3, A5). USE-315.
+7. Single screens (A5):
+   * the item page's title, buttons and tags (USE-321);
+   * a block around each "Don't analyze" switch: in the add sheet, at the top of Settings and on the import page (USE-322);
+   * a tinted block for the AI note on the empty home, and the ways to save as steps (USE-316);
+   * an icon on search's reason line (USE-317);
+   * a check in a tinted circle when a share is saved, on a status line of one height (USE-325).
+
+**Stays.**
+* The palette in [Colour](#colour), light and dark, and every contrast figure there. Two colours are added (A2).
+* Newsreader, Geist and Geist Mono. No new font.
+* Flat: no cards, no shadows, no gradients, no blur.
+* Every word in the app, except the names of the date groups and a heading for "Don't analyze new items", both approved by the owner (A8).
+* The floating Save button's height, 3.5rem, and its place, 1rem from the bottom and right edges. USE-184's padding and the checks of USE-258 and USE-297 therefore hold as written.
+* Every focus, announcement and keep-clear rule in this file. Motion never changes where focus goes.
+* The search box at the top of home, the whole row as the link, status in words plus an icon, and capture in two taps.
+* The share page, the add sheet and the import page, apart from the tokens, labels, sizes, tiles and motion that every page takes, the "Don't analyze" block (USE-322) and the share page's status line (USE-325).
+
+### A2. Tokens
+
+**Colour, added.** Built with the first issue that uses each one: `accent-tint` with USE-312 (moment 6), USE-316 or USE-325, whichever lands first, and `tile` with USE-323.
+
+| Token | Use | Light | Dark |
+|---|---|---|---|
+| `tile` | A link's site tile (USE-323) | `#EDE6DA` | `#2E2924` |
+| `accent-tint` | Tag chips (USE-321); the AI note block on the empty home (USE-316); the first moment of a row that has just arrived (USE-312); the circle behind the share page's "Saved" check (USE-325) | `#E4EEE9` | `#24352F` |
+
+In dark, `tile` and `sunken` are the same colour. A link's tile and an image's placeholder then differ by what is in them, a letter or the image icon. That is enough, because neither one is a status.
+
+**Contrast of the new pairs.** Computed by script with the WCAG 2.x formula, as in USE-296's part 3. Text needs 4.5 to 1. Borders, the focus ring and other parts of controls need 3 to 1.
+
+| Pair | Light | Dark | Where |
+|---|---|---|---|
+| `muted` on `tile` | 4.82 | 5.53 | The site tile's letter, which is 24px (large text), and its fallback icon |
+| `foreground` on `accent-tint` | 14.43 | 10.71 | Tag chip text; the AI note's line 1; a row's title while its tint shows |
+| `muted` on `accent-tint` | 5.04 | 4.96 | The AI note's line 2; a row's metadata while its tint shows |
+| `accent` on `accent-tint` | 6.32 | 6.77 | The AI note's links and icon; the focus ring on a link inside the note; the share page's check (USE-325, which needs 3 to 1) |
+| `pending` on `accent-tint` | 6.01 | 6.75 | "Reading this page…" on a row while its tint shows |
+| `danger` on `accent-tint` | 6.17 | 6.60 | An error line on a row while its tint shows |
+| `foreground` on `sunken` | 14.55 | 11.93 | The "Don't analyze" block's label; a pressed row's or button's text (moments 2 and 3) |
+| `muted` on `sunken` | 5.08 | 5.53 | The block's helper lines; a pressed row's metadata |
+| `accent` on `sunken` | 6.37 | 7.54 | The switch's track when on, inside the block; a pressed outlined or text button's label |
+| `pending` on `sunken` | 6.06 | 7.52 | A pressed row that is still being read |
+| `danger` on `sunken` | 6.22 | 7.35 | A pressed outlined danger button's label |
+| `border-strong` on `sunken` (not text) | 3.21 | 3.81 | The switch's track when off, inside the block |
+| `on-accent` on `accent-hover` | 9.45 | 10.06 | A pressed primary button and the pressed Save pill (moment 3) |
+| `border-strong` on `background` (not text) | 3.53 | 4.73 | The sheet's handle. It is decoration, so it needs none, but it meets 3 to 1 |
+| The logo mark `#FAF7F2` on its tile `#2F5D50` | 7.01 | 7.01 | The top bar and sign-in (USE-315) |
+| The logo tile `#2F5D50` on `background` (not text) | 7.01 | 2.38 | The tile's edge. A logo has no contrast requirement (WCAG 1.4.3 and 1.4.11), and the mark is read against its own tile. The app icon stays green in dark, as [Logo (USE-73)](#logo-use-73) says |
+
+Every text in a tinted row stays above 4.5 to 1 for the whole of its fade: the tint fades straight to `background`, so the contrast moves steadily from one end's figure to the other's.
+
+**Type.** Build issue: USE-314.
+
+| Style | Today | Refined | Use |
+|---|---|---|---|
+| `heading` | Newsreader 22px, line height 1.3 | Newsreader **24px** (1.5rem), weight 500, line height **1.25** | Page and sheet headings, the item page's title, empty states |
+| `title` | Newsreader 17px | Newsreader **18px** (1.125rem), weight 500, line height 1.3 | Item titles in rows |
+| `label` | Geist 14px, weight 500, line height 1.4 | Unchanged | It now also sets every section label (A3), in sentence case |
+| `section` (new) | – | Newsreader 20px (1.25rem), weight 500, line height 1.3 | Settings' section headings only |
+| `caps` | Geist 12px, uppercase, 0.06em | **Retired** | Every use becomes `label` or `section` (A3) |
+
+`display`, `wordmark`, `body`, `body-sm`, `meta` and `code` don't change.
+
+**Shape.** Build issue: USE-320.
+
+| Token | Today | Refined | Where |
+|---|---|---|---|
+| `--radius-control` | 6px | **10px** | Everything that uses it today (fields, buttons, thumbnails), and the site tile, the "Don't analyze" block, the AI note block and the skeleton square |
+| `--radius-sheet` | 12px | **20px** | The sheet's top corners and the desktop dialog's corners |
+| Pill | – | `rounded-full` | The search box, the floating Save button, tag chips and the sheet's handle. The switch is fully rounded already |
+
+Rows and dividers stay square. A part that this file gives its own radius keeps it, such as the progress bar and "Continue with Google".
+
+**Sizes.** Build issue: USE-320, except the row and its picture, which USE-323 builds.
+
+| What | Today | Refined |
+|---|---|---|
+| Search box | 3.25rem field, 6px corners | **3.5rem pill** |
+| Floating Save button | 3.5rem, 6px corners | 3.5rem **pill**. Same height and place |
+| Fields; primary and danger buttons | 3.25rem | 3.25rem, 10px corners |
+| Outlined and outlined danger buttons | 48px | **3.25rem** |
+| Outlined button inside a row | 44px | **3rem** |
+| Text buttons, including the top bar's actions | At least 44px | At least **3rem** tall and **48px** wide |
+| Icon buttons: the sheet's and the full-size view's close, search's clear, the edit sheet's tag crosses | 44px square | **48px** square |
+| Item row (USE-323) | 14px top and bottom padding, 56px picture | **16px** padding, **64px** picture |
+| Switch row | At least 56px | Unchanged |
+
+**Nothing tappable is under 48px**, except a link inside a sentence, as today (WCAG 2.5.8 exempts inline links). Heights in rem grow with the text size, as today. Icons, pictures, tiles, the logo mark and the switch stay in px.
+
+**Motion.** The three tokens and two curves of USE-296's part 4, and the saved row's own length. Each build issue adds the ones it uses.
+
+| Token | Value | Use |
+|---|---|---|
+| `motion-fast` | 100ms | Presses, colour changes, messages fading in, rows replacing loading bars, and every reduced-motion fade |
+| `motion-base` | 180ms | A page arriving, pictures, the switch, a swiped row settling |
+| `motion-sheet` | 240ms in, 180ms out | Sheets and the desktop dialog |
+| `motion-saved` | 600ms | A row's tint when it has just arrived (moment 6). The one change longer than 240ms, and it moves nothing |
+| `ease-arrive` | `cubic-bezier(0.2, 0, 0, 1)` | Things arriving: fast start, gentle stop |
+| `ease-leave` | `cubic-bezier(0.3, 0, 1, 1)` | Things leaving: gentle start, fast exit. Leaving is always shorter than arriving |
+
+**Theme changes for `src/app/globals.css`.** These are additions and changes to the block under [Theme for `src/app/globals.css`](#theme-for-srcappglobalscss), each added by the issue that first uses it. Tailwind v4 syntax: check the names against the installed version.
+
+```css
+:root {
+  color-scheme: light dark;
+  --tile: #ede6da;
+  --accent-tint: #e4eee9;
+  --motion-fast: 100ms;
+  --motion-base: 180ms;
+  --motion-sheet-in: 240ms;
+  --motion-sheet-out: 180ms;
+  --motion-saved: 600ms;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --tile: #2e2924;
+    --accent-tint: #24352f;
+  }
+}
+
+@theme inline {
+  --color-tile: var(--tile);
+  --color-accent-tint: var(--accent-tint);
+
+  --text-heading: 1.5rem;
+  --text-heading--line-height: 1.25;
+  --text-title: 1.125rem;
+  --text-section: 1.25rem;
+  --text-section--line-height: 1.3;
+  /* --text-caps goes once nothing uses it. */
+
+  --radius-control: 10px;
+  --radius-sheet: 20px;
+
+  --ease-arrive: cubic-bezier(0.2, 0, 0, 1);
+  --ease-leave: cubic-bezier(0.3, 0, 1, 1);
+}
+```
+
+`color-scheme` changes how the browser draws anything the app leaves unstyled. USE-310 adds it and checks that no control changes because of it.
+
+### A3. Components
+
+**Each part, its build issue, and what reduced motion shows.** Reduced motion means Android's "Remove animations", read as `prefers-reduced-motion: reduce`.
+
+| Part | Built in | With reduced motion |
+|---|---|---|
+| Row press (moment 2) | Built in USE-309 | The same: it is colour only |
+| Button press, the Save pill's included (moment 3) | Built in USE-309 | The colour only. Nothing shrinks |
+| Page change (moment 1) | USE-310 | An instant swap, as today |
+| The sheet's slide and the scrim (moments 4 and 5) | Built in USE-311, for the add sheet, and in USE-332, for every other sheet | The sheet and scrim fade over 100ms, with no slide |
+| The sheet's 20px corners and grab handle | USE-320 | Nothing moves: the handle is still |
+| The switch (moment 12) | Built in USE-311 | The thumb and the colour change at once |
+| Loading rows (moment 9) | USE-312 | Still bars, and rows at once |
+| A row arriving (moment 6) | USE-312 | The same tint fade, because it moves nothing |
+| Pictures fading in (moment 8) | USE-312 | They show at once |
+| Messages fading in (moment 14) | USE-312 | They show at once |
+| Pictures at 64px, and the site tile | USE-323 | Nothing moves: a tile is there from the first paint |
+| The tag chip | USE-321 | Nothing moves |
+| The Save pill's shape | USE-320 | Nothing moves; its press is as above |
+| The top bar's logo mark and gear | USE-315 | Nothing moves |
+| A swiped row settling (moment 13) | USE-318 | It follows the finger, then goes to where it settles at once |
+| Labels and headings | USE-314 | Nothing moves |
+
+**Top bar** (USE-315).
+* The wordmark link, "Tuckaway, home", gets the logo mark before the word.
+  * The mark is the app icon tile from [Logo (USE-73)](#logo-use-73): `docs/design/logo/icon.svg`, a `#FAF7F2` mark on a `#2F5D50` tile, green in both themes, as the launcher icon is.
+  * It is 32px square, one of the grid's whole-pixel sizes (16, 32 and 48), so its edges stay sharp, and sits 10px before the wordmark, centred on the word's line. Its size is in px, so it doesn't grow with the text. The tile's own margin is its clear space.
+  * It is an inline SVG shipped with the app, `aria-hidden`, with no text of its own. The link's name stays "Tuckaway, home".
+  * The link's focus ring goes around the mark and the word together, whole, at 200% text too (USE-273's rule).
+* Home's "Settings" gets a 20px outline gear before the word, 8px apart, in `muted` like the word. "Back" doesn't change.
+  * The gear is `aria-hidden`, and the button's name stays "Settings".
+  * It is a new icon, drawn in the app's outline style (1.5px strokes on the 20px grid, as the other icons) and shipped with the app. It stays 20px at every text size.
+  * The button stays at least 48px tall and wide. The gear makes it 28px wider, so the action wraps a little sooner (see the bar's rules below).
+* The hairline below the bar stays. A's render 01 draws none.
+* The bar's other rules stay:
+  * it is 56px tall;
+  * at least 12px separates the wordmark from the action;
+  * the action moves to its own line when the two don't fit, as at 320px with 200% text.
+* On an out-of-date page the bar keeps the wordmark with its mark.
+
+**Search box** (USE-320).
+* A 3.5rem (56px) pill: `surface` fill, 1px `border-strong` border, fully rounded.
+* The magnifier is 20px, in `muted`, 16px from the left edge. The text starts 48px from the left edge, as today.
+* Once the box holds text, a clear button shows: 48px square (was 44px), 4px inside the right edge, with a 20px cross. The text stops 52px from the right edge.
+* When focused it has the 2px `accent` border, and the text doesn't move (USE-75's rule).
+* At 200% text the pill grows taller with its text and stays a pill. The icons and the spaces kept for them stay in px.
+* On home's first load it is stood in for by a 3.5rem `sunken` pill.
+
+**Item row.**
+* 16px top and bottom padding (was 14px), and 16px side padding, as today (USE-323).
+* Hairlines between rows stop 16px short of each edge on a phone. From 768px they stop at the row's own 12px padding, so they line up with the text. There is no hairline above a list's first row or below its last (USE-320).
+* The title is in `title`, now 18px (USE-314).
+* On the right, 12px from the text, a 64px square with 10px corners (was 56px with 6px corners) (USE-323):
+  * an image: its small copy (USE-115) or the placeholder, as today;
+  * a link: its site tile (below);
+  * a note: nothing, as today.
+* With a picture or a tile the row is 96px tall at the default text size (was 84px). A note row is at least 64px, as today.
+* The small copy is about 400px on its longest side. On a 3× screen the 64px box takes 192 device pixels, so a very tall screenshot cropped to the square can look slightly soft. This is accepted.
+* Pressed: moment 2. Built in USE-309.
+
+**Site tile** (new; links only; USE-323).
+* A 64px square with 10px corners and a `tile` fill.
+* In its centre, one character in Newsreader 24px, weight 500, `muted`, line height 1. It is worked out from the saved address, never from the title or anything fetched:
+  1. Take the host that the row's metadata shows (`siteName`: the host as the address parser prints it, in ASCII and lower case, without a leading "www.").
+  2. If there is no host, show the fallback.
+  3. If the host's first label starts with "xn--", show the fallback. That is a name with letters outside a to z, held in its encoded form, whose first letter would be "X" for every such site.
+  4. If the host's first character is a letter from a to z, show it as a capital, A to Z. If it is a digit, show the digit.
+  5. Anything else, such as the "[" of an IPv6 address or a "-", shows the fallback.
+* So only one of 36 fixed characters is ever drawn, in an element of its own. Nothing from the address can change the text around the tile, its direction or its size.
+* The **fallback** is the same tile with a 20px globe icon in `muted`: a new outline icon, drawn in the app's own style (a circle, one meridian and the equator) and shipped with the app. It is not the link icon, so no tile looks like a picture that failed.
+* Examples, all made up:
+
+| Saved address | Host shown | Tile |
+|---|---|---|
+| `https://news.example/today` | news.example | N |
+| `https://www.garden.example/roses` | garden.example | G |
+| `https://WWW.Garden.Example/` | garden.example | G |
+| `https://www.www.example/` | www.example | W |
+| `https://3d-prints.example/` | 3d-prints.example | 3 |
+| `https://192.0.2.7/notes` | 192.0.2.7 | 1 |
+| `https://bücher.example/` | xn--bcher-kva.example | Fallback |
+| `https://[2001:db8::1]/` | [2001:db8::1] | Fallback |
+| An address the parser can't read | None | Fallback |
+
+* It is decoration: `aria-hidden`, because the site's name is already in the row's metadata, read once. It is text, not a picture, so nothing is loaded for it from anywhere.
+* It shows from the moment a link is saved, in every status (pending, ready, failed, not analyzed), because the host is known at once. Status stays in words.
+* It shows wherever a link's row has a picture box: home's list, in its date groups (USE-319) and before them; "Saved in this visit"; search results; and the share page's saved row. Not on the item page, where a link shows no picture; not in the edit sheet; not on the import page.
+* Link thumbnails are not built. If they are built later, the tile is their placeholder, and their USE-148 cover uses `tile`, not `sunken`.
+
+**Thumbnail placeholder** (images; USE-323). 64px square, 10px corners, `sunken`, with the 20px image icon in `muted`. The USE-148 cover, the pause circle (USE-166) and the other rules stay. The share page's 56px preview of a shared image becomes 64px with 10px corners too.
+
+**Labels** (the `caps` style goes; USE-314).
+* Every 12px capital label becomes `label` (Geist 14px, weight 500) in `muted`, sentence case, with no letter spacing.
+* The words don't change. The markup already holds them in sentence case, and only CSS turns them into capitals.
+* The hairline under a label goes. What follows starts 8px below the label, and blocks keep the space they have between them.
+* Each label stays the element it is, such as an `h2`.
+* This covers:
+  * home: "Recent" until USE-319 replaces it with the date groups (A4), and "Saved in this visit";
+  * search: the count line ("3 matches", "Searching…", "Best 50 matches");
+  * the item page: "Your note", "Summary", "Tags", "Text from the page" and "Text in the image";
+  * the share page: "What was shared", whose block keeps its hairlines above and below;
+  * the import page's failure lists;
+  * the delete-account page's labels.
+
+**Settings section headings** (USE-314; po111 took the serif for Settings, comment cea23986 on USE-296).
+* Settings' section headings, including the install section's, take the new `section` style: Newsreader 20px, weight 500, `foreground`, sentence case. Each stays an `h2`.
+* Why not `label`: Settings' paragraphs are `body-sm`, 15px, in `muted`. A 14px label in `muted` would be smaller than the text it heads. USE-296's improvement 3 allowed 14 to 28px, and A's render 09 draws these headings in the serif.
+* A 1px `border` hairline sits above each section except the first, 40px below the previous section's content. The heading sits 24px below the hairline, and the section's content starts 16px below the heading.
+* There is no hairline under a heading.
+* The first section sits 24px below the page heading, with no hairline above it. Once USE-322 is built, its heading is "What's sent to an AI provider", the owner's words (A8), in place of "New items", and the "Don't analyze new items" block sits under it (A5).
+* Side padding stays as today: 16px on a phone, none from 768px.
+
+**Buttons** (USE-320; presses built in USE-309).
+* Primary, outlined, danger and outlined danger buttons have 10px corners (was 6px).
+* Heights are as in A2: 3.25rem for each of these, 3rem for an outlined button inside a row, and at least 3rem for a text button.
+* The pressed state is moment 3 in A6. Hover, disabled and busy stay as they are. Built in USE-309: **Press** under [Components](#components).
+* "Continue with Google" grows with the outlined button to 3.25rem. It keeps its 4px corners, which are Google's rectangular shape ([Continue with Google (USE-119)](#continue-with-google-use-119)).
+* **Two buttons side by side stack when they don't fit.** The only pair A adds is on the item page (A5).
+
+**Save button** (floating; the pill in USE-320, the press built in USE-309). Fully rounded. Its height, padding, icon, place and keep-clear rules stay. Pressed: moment 3.
+* From 768px, the Save button in the top bar is a full pill too. It grows from 44px to 3rem tall, as every control does, and keeps its 16px side padding, 20px plus icon and `body-sm` label. The bar's 56px minimum height holds it.
+
+**Sheet** (shape and handle in USE-320; motion built in USE-311, for the add sheet, and in USE-332, for every other sheet). Every sheet moves the same way ([Spacing, shape and motion](#spacing-shape-and-motion)).
+* The top corners are 20px (was 12px). The desktop dialog's corners are 20px too.
+* A handle: 32 by 4px, fully rounded, in `border-strong`, centred, 12px from the top edge. The header row starts 16px below it, so the sheet's top padding becomes 32px (was 20px).
+* The handle shows only on a sheet that a tap on the scrim closes.
+  * A sheet that can't be dismissed that way has no handle and keeps 20px top padding. Examples are the token reveal, and a confirmation while it works.
+  * The desktop dialog has no handle.
+* The handle is decoration: `aria-hidden`, and not a control. Dragging the sheet is not designed ([A10](#a10-open-points) point 7). The close button, Escape and a tap on the scrim close it, as today.
+* The fill stays `background`, with its 1px `border` top line. A's render 03 draws the sheet white.
+* Motion: moments 4 and 5 in A6.
+
+**Switch** (built in USE-311). Its sizes and colours stay. The thumb slides and the track's colour cross-fades (moment 12). Its 52 by 32px stays fixed at every text size.
+
+**"Don't analyze" block** (new; USE-322). Every "Don't analyze" switch row sits on a block. There are three: in the add sheet, in Settings ("Don't analyze new items") and on the import page.
+* The switch row sits on a `sunken` block with 10px corners and 16px padding on every side.
+* The block is the switch row: the whole block is the touch target, as the row is today. The label, the switch and the helper lines keep their places and styles inside the padding.
+* There is no pressed fill, because the switch's own slide shows the press.
+* The focus ring is the usual 2px `accent` outline with a 2px offset. It goes where today's goes, which is now around the block.
+* For contrast on `sunken`, see A2. Each block's place and states are in A5: the add sheet, Settings and the import page.
+
+**Tag chip** (new; USE-321).
+* On the item page each tag is a pill:
+  * at least 2rem tall, with 12px side padding;
+  * `accent-tint` fill, fully rounded, no border;
+  * text in `label` size, weight 400, `foreground`;
+  * 8px between chips, across and down.
+* They are words, not controls. They are not links or buttons, not in the tab order, have no hover or pressed state, keep the default cursor, and do nothing when tapped, which is what tags do on this page today.
+* In the markup they are a list, as today, so a screen reader says how many there are, and each chip reads as its tag. Each tag is a text node.
+* A long tag wraps inside its chip, which grows taller. Each tag sets its own reading direction. At 200% text the chips grow with their text and wrap onto new lines.
+* A's render draws the chip text in `accent`. The spec uses `foreground`, because in this app `accent` text means a link or a button.
+* The edit sheet's tags (USE-50) are a different part. Each has a remove cross, so they are controls, not chips. They keep their look, with 10px corners and 48px crosses.
+* po111 chose the chips in USE-321. When USE-321 lands, it changes the two lines that say tags are never styled as controls (in [Accessibility checks](#accessibility-checks) and the item page's tags) to: "Tags are words, not controls: no accent colour, no border, no hover or pressed state, not in the tab order, and nothing happens on a tap."
+
+**Skeleton row.** A 64px `sunken` square with 10px corners (was 56px) (USE-323). The bars are as today. Moment 9 adds a moving band (USE-312). The stand-in for the first date group's label is in A4 (USE-319).
+
+### A4. Home in date groups
+
+Build issue: USE-319. The owner approved the words in this part on 25 December 2026 (A8).
+
+**The groups.** In place of the one "Recent" list, home's rows are grouped by the day they were saved, newest first:
+
+1. "Today".
+2. "Yesterday".
+3. "Earlier this week": from this week's Monday to the day before yesterday.
+4. Then one group per calendar month, named by the month: "December". A month in an earlier year adds the year: "December 2025".
+
+* A group with no rows doesn't show. On a Monday or a Tuesday there is no "Earlier this week".
+* When the week started in the month before, "Earlier this week" still holds those days, and that month's group starts after them. On Wednesday 2 December, Monday 30 November is under "Earlier this week" and "November" starts at Sunday 29 November.
+* Days, weeks and months are in the device's time zone, which the row times use too.
+* The names are written out in a fixed list, as the short month names are in `src/lib/items/time.ts`, so the server's words match the browser's.
+* The groups never change the order of the rows. They only put labels between them.
+
+**Layout.**
+* Each group's label is an `h2` in `label`, `muted` (A3).
+* The first label sits 16px below the search box, or below a notice or the deleted line, where "Recent" sits today. Each later label sits 24px below the last row of the group before it. A group's first row starts 8px below its label.
+* Each group is its own list (`ul`), named by its label (`aria-labelledby`). TalkBack's heading navigation then jumps between groups and says how many rows each one has.
+* Hairlines go between the rows of a group, never between a label and its rows.
+* The import row (USE-161) stays the first row, above the first label, in a list of its own and in no group. It stands for work going on now, not for a day.
+* The notices above the list stay above everything, as today. These are the paused notice, the image allowance, the Play test invitation and the deleted line.
+* At 320px with 200% text a label wraps onto a second line. Nothing is cut off.
+
+**Loading, errors and the other states.**
+* On home's first load, a `sunken` bar 64px wide and 10px tall stands in for the first label, 16px below the search box's stand-in and 8px above the six skeleton rows.
+* "Couldn't load your items", the out-of-date notice, an empty library (the guide) and offline are as today. Only a list with rows has groups.
+* Rows inside a group keep every state they have today: pending with "Reading this page…", failed, not analyzed, uploading, and the image allowance's pause.
+
+**"Show more".**
+* It brings in the next page as today. Rows that belong to the last group continue it. Rows that don't start new groups below it. A label never repeats.
+* "Show more", its "Loading…", its failures and their lines stay at the end of the list, as today.
+
+**When the groups change.**
+* Home works out the groups each time it draws its list:
+  * on load and on a reload;
+  * when it reads its first page again after Back (USE-154), or keeps its rows from "Show more" (USE-193), which then shows the same groups as before unless the day has changed;
+  * when a save adds a row.
+* Never on the 30-second tick of the row times, so a label never changes while the person is looking at it.
+* A row added at the top goes into "Today". That may be a row saved here (USE-172) or one saved elsewhere (USE-154). If there is no "Today" group yet, its label appears with the row. That is a change of height above the focused control, and USE-297's rule applies to the label and the row together.
+* A page left open past midnight keeps its labels until home next draws its list, while the row times keep ticking. A row saved before midnight can then read "5 hours ago" under "Today". This is accepted: both were true when they were drawn, and the next draw puts them right.
+* After the device's time zone changes, home keeps the zone it was drawn in, for its labels and its row times, until it next draws its list. This is the midnight rule again (arch207, 25 December 2026).
+
+**At the first paint.**
+* The groups must be right in the first paint, and never rearranged after it.
+* Today the server draws row times in UTC, and the browser swaps in its own time zone once it starts. Only a date can change then, and it changes in place.
+* A group can't work that way. Moving a label to another row after the first paint moves the page under the person, and can move a row that has focus.
+* The architect's answer (arch207, comment b46832ec on USE-319): a cookie that holds only the device's time zone, so the server draws the groups right in the first paint. The owner chose it on 25 December 2026 (comment f7e78f3e on USE-319). The cookie is USE-330 and the privacy page's words are USE-329. Both come before USE-319.
+* With no usable cookie, which happens once per browser (for example the first home after the cookie ships, or the first after "Continue with Google", as arch207's reply de99d283 says), the server draws the first-load skeleton above in place of the list: the `sunken` label bar and six rows. The browser then draws the groups. No other state is needed.
+
+**Row times inside the groups.**
+* Row times keep their words, and their steps by time passed.
+* One rule stops a time from contradicting its label: a row says "Yesterday" only in the "Yesterday" group. po111 accepted it as existing words (comment cea23986), so it isn't an owner question.
+  * An item between 24 and 48 hours old that falls under "Earlier this week" says "2 days ago" instead. For example, one saved at 20:00 on Monday and seen at 08:00 on Wednesday.
+  * The words already exist: today's pattern gives "3 days ago".
+* Rows in "Today" are all less than 24 hours old, so their times always agree with the label. A row in "Yesterday" that is less than 24 hours old says, for example, "9 hours ago", which is also true.
+* Search results and "Saved in this visit" aren't grouped, and keep today's times.
+
+**Search and other lists.**
+* Search keeps its ranked list and its count line. Clearing the box brings back the grouped list exactly as it was.
+* "Saved in this visit", shown when the list couldn't load, stays one list with its label.
+* Focus on a Back follows USE-192's rule, unchanged. The labels are not focusable.
+* A large library makes many month groups, each drawn only when "Show more" reaches it. Nothing is counted per group, so no label says how many items its group holds.
+
+Wherever this file says "Recent" or "the recent list", it means home's list, grouped once USE-319 is built.
+
+### A5. Screen by screen
+
+The screens are in Stitch ([A11](#a11-in-stitch)). Where a screen and this section differ, this section wins.
+
+**Home.**
+* The top bar with its tile and gear (USE-315), the search pill (USE-320), and the rows with their tiles and 64px pictures (USE-323).
+* The date groups (A4, USE-319). "Recent" goes.
+* "Show more" as a 3.25rem outlined button, and the Save button as a pill (USE-320).
+
+**Empty home: the guide** (USE-316; [First screen: ways to save (USE-107)](#first-screen-ways-to-save-use-107)). The same on home and on `/guide`.
+* The AI note sits on an `accent-tint` block, with 10px corners and 16px padding.
+  * Its 16px icon is in `accent`.
+  * Line 1 stays an `h3` (an `h2` on `/guide`), in `label` weight 500, `foreground`. A's render 02 leaves line 1 out; it stays.
+  * Line 2 stays in `body-sm`, `muted`. Its links stay `accent` and underlined.
+  * The block sits 20px below the paragraph, as the note does today, and the ways start 24px below it.
+  * This replaces "No box and no colour" in the guide's section 3.
+* **Each way is a step of its own.** The three rows keep their order, words, icons and hairlines (above the first, between them and below the last). Each row's top and bottom padding grows from 16px to **20px**, and its icon from 20px to **22px**, so each step stands apart. The text column keeps its 12px gap from the icon. The buttons are 3.25rem outlined, with 10px corners (USE-320).
+* When the text column would be narrower than 200px, the icon moves above the heading, as today.
+* **Not measured:** whether row 1's button still fits the first screen at 390×844 with the block and the taller rows. It did without them. USE-316 checks it. If it doesn't fit, the rows' padding goes back to 16px first, then the block's padding drops to 12px.
+
+**Add sheet.**
+* The sheet with its handle (A3).
+* Fields and the Save button with 10px corners. A's render draws Save as a pill; it isn't one.
+* The "Don't analyze" switch row sits in its block (A3), where the row is today: 16px below "Choose an image" or the picture, with Save 16px below the block. The label, the helper line and the switch keep their places inside it, and the helper line wraps inside the block at 320px with 200% text.
+* While "Saving…" shows, the block is `aria-disabled` with its switch and does nothing, as the row is today.
+
+**Search** (USE-317).
+* The pill, and the count line as a label (A3).
+* **The reason line** ("Found in your note", "Similar in meaning") gets a 16px magnifier, the app's search icon, in `muted`, before its words, 6px apart. The icon sits on the first line of the words, centred on it, and the words wrap beside it, not under it.
+  * The same icon for every reason. The words say which reason it is.
+  * The line moves 4px below the metadata line (was 2px).
+  * Its words and their colour, `muted`, stay, so its contrast is today's: 5.6 to 1 in light and 6.9 in dark.
+  * The icon is `aria-hidden`. TalkBack reads the line once, as today.
+* Results stay one ranked list, with no groups.
+
+**Item page** (USE-321, with the title's size from USE-314).
+* The title is an `h1` in `heading`, now 24px, `foreground`. It is the largest and darkest thing on the page.
+* The link block:
+  * "Open link" (primary) and "Copy link" sit side by side, 16px under the address. "Copy link" becomes an outlined button, 3.25rem. Each takes half the column, 12px apart.
+  * They stack, with "Copy link" full width 12px below a full-width "Open link", when either button's widest label doesn't fit its half on one line. For the first that is "Open link" with its icon, or the host that USE-57 puts on it. For the second it is "Couldn't copy". So the layout never changes when "Copy link" reads "Copied" or "Couldn't copy".
+  * At 320px with 200% text they stack.
+  * USE-57's second part keeps its outlined "Open" and "Copy address", now 3.25rem.
+* A link shows no picture. A's render 05 draws a large one, which the app doesn't have.
+* The section labels are in `label` (A3). Tags are chips (A3).
+* The image block's picture gets 10px corners and fades in (moment 8, USE-312).
+* Heights:
+  * "View full size", "Show full address", "Check now" and the other text buttons are at least 48px tall;
+  * "Show all" and "Delete item" are 3.25rem.
+* Pending, failed and not-analyzed items keep their blocks and order, as today.
+
+**Item page, first frame** (USE-313, S3). What the item page draws at a tap on a row on home or in search, before the server answers. Boards: "A - Item page, first frame" (A11).
+* **The check passed.** dev207 checked the empty frame on a production build (comment dc039c9d on USE-313). One empty frame serves every row. Asking for it costs two requests, reads no item and counts nothing. A tap with the frame already in the tab showed the loading shape 2 to 5 ms after the tap. The router keeps a frame for 5 minutes by itself. The first frame still works for the whole visit; whether by a longer keep or by asking again is arch207's choice.
+* **Parts.** The top bar with "Back", as today. Then the title, then the loading shape. Nothing else comes early: no metadata words, no "Edit title and tags", no status block, no picture box and no link block.
+* **The title** is the loaded page's title, in the same place, style and accessible name: the `h1` in `heading`, `foreground`, 24px below the top bar, with the hidden kind word before it ("Link: ", "Note: ", "Image: "). It wraps whole and long words break. It is never cut to two lines as on the row, and never `muted`, even for a waiting item.
+* **Its words** are those the loaded page's heading would show, worked out from the row this tab drew for the same account and item, as [Header](#header)'s "Title when the item has none" says:
+  * the item's own title, the AI's or the owner's, whole;
+  * a link with no title: its host, written as the link block writes it, never the address the row showed;
+  * a note with no title: "Note", never the note's words; an image with no title: "Image";
+  * an item that can't be read: "This item can't be shown" (USE-136).
+  * A waiting row's "Reading this page…" is its status line, not its title, and doesn't come early.
+  * When the tab can't work out these words exactly as the page will, the first frame draws today's 70% title bar in the title's place. It never guesses. Two cases: a host it can't read from the row, and a title longer than the row's 300 characters, which the row cut and the tab doesn't hold whole.
+* **The loading shape under the title.** The metadata bar, `sunken`, 40% wide and 10px tall, centred in a box one `meta` line tall, 8px below the title, where the metadata line will be. 32px below it a bar 100% wide, and 10px below that one 60% wide, both 14px tall. Moment 9's band crosses the bars only, never the title, and the title never fades.
+* **Every other way in** (a reload, an address typed or opened from elsewhere, the share page's row, the browser's Forward) draws today's loading state, with the title bar.
+* **A tap before the empty frame has arrived,** such as the first of a visit, opens at today's moment, when the server's first part arrives. That part then draws the title over the loading shape, as the first frame does, not the title bar. Every tap once the frame is in the tab has the first frame at the tap, more than 5 minutes into a visit too.
+* **TalkBack and focus.** The tab's title stays "Saved item · Tuckaway". The new page is announced once, never twice: by its heading, which for an item is its kind word and its title, or by the tab's title. During a page change (moment 1) it is usually the heading. The hidden "Loading this item…" stays, and focus doesn't move to the title. The first frame's title takes no focus (it has no `tabindex`). `aria-busy` is on the bars only, never on the title.
+* **When the server answers:**
+  * the same title: the loaded page's own title takes the first frame's place, drawn the same, so nothing flickers or moves and it isn't read again. The rest replaces the bars with moment 9's 100ms fade, or at once with reduced motion;
+  * a different title (edited elsewhere, given by the AI since home drew the row, or a host replaced by a title): the words change in place, at once, in the same frame as the rest arrives. No fade, no highlight, no notice and no announcement. The title's top doesn't move; what's below starts where the new title ends;
+  * TalkBack's cursor on the first frame's title is treated as a cursor on today's loading state is: the loaded page's title replaces it, and the cursor isn't kept on it. Keeping one title across the answer would leave a title for every other answer to clear, such as an account change, so it waits for QA to find TalkBack losing its place in practice;
+  * gone, never existed, or not this account's: "Page not found" replaces everything at once, as today. Couldn't load: "Couldn't load this item" replaces the title and the bars, as today. Can't be read now: "This item can't be shown". Signed out, or the tab out of date: as today.
+* **The page change** (moment 1) fades in the first frame, title included. The answer never restarts, holds up or cuts short the change. An answer that comes before the change ends fills in the rest of the page as it ends (S3).
+* **At 320px with 200% text** the title wraps whole, the bars keep their px heights and their widths, and nothing scrolls sideways. On a computer it is the same, in the 640px column.
+
+**Sign-in, and the steps that share its header** (USE-315; [Sign-in (USE-12)](#sign-in-use-12), [Create an account (USE-106)](#create-an-account-use-106)).
+* The column still starts 96px from the top. From the top:
+  * the logo mark tile, 48px, one of the grid's whole-pixel sizes, `aria-hidden`. A's render draws it at 40px;
+  * the wordmark in `display`, 16px below the tile;
+  * the tagline 8px below, and the heading 40px below, as today.
+* The form is therefore 64px lower than today.
+* This is the email step, the code step and "Create an account". The tile and the wordmark don't move between the steps, as the wordmark and tagline don't today.
+* Fields and buttons have 10px corners (USE-320). A's render 07 draws the field square and the button as a pill.
+
+**Settings** (USE-322, with the headings from USE-314).
+* Top to bottom:
+  1. The page heading "Settings", the `h1`.
+  2. 24px below, the block's heading, "What's sent to an AI provider" (the owner's words, A8), in `section`, an `h2`. It takes the place of "New items". The guide's AI note links to it, at `/settings#new-items`, as it links to "New items" today: the heading comes to the top and takes focus. The fragment stays `#new-items`.
+  3. 16px below the heading, the "Don't analyze new items" block (A3).
+  4. The could-not-save error, 8px below the block, outside it, as today.
+  5. The line about searching (USE-55), 8px below the block or the error, at the page's margin, as today.
+  6. "Save from other apps", the next section, with the hairline above it (A3). So the block stands apart from every section below it.
+* While the page loads the setting, the block shows at its full size with nothing in it. When the setting couldn't be read, the could-not-load line and its outlined "Try again" take the block's place, as today, with no block.
+* Saving, saved and could-not-save are as today ([Don't analyze by default (USE-25)](#dont-analyze-by-default-use-25)), inside the block.
+* Focus: when Settings opens, focus goes where it does today. TalkBack reads the block first, after the page heading.
+* At 320px with 200% text the label and helper lines wrap inside the block, and the switch moves above the label when the text column would be narrower than 160px, as today.
+
+**Share page** ([Android share and install (USE-22)](#android-share-and-install-use-22)).
+* Its layout and words stay. It takes the labels (USE-314), the saved row's tile and the 64px preview (USE-323), the press on its row and buttons (built in USE-309) and the new corners (USE-320).
+* **The status line** (USE-325) is 40px tall in every state, so the heading and the shared item don't move when "Saving…" becomes "Saved" or "Not saved". Its icon sits in a 40px box, 12px before the words, and the heading stays 8px below the line. The status words are short, so the line stays one line in every state, up to 200% text.
+* In the saved state, the box is an `accent-tint` circle, fully rounded, holding a 24px check in `accent`: 6.32 to 1 in light and 6.77 in dark, where 3 is needed. It takes the place of today's check-circle icon. It is `aria-hidden`, and the status region announces "Saved." as today.
+* The circle fades in over 100ms (moment 14). With reduced motion it shows at once.
+* Every other state keeps today's icon, colour and words, centred in the 40px box. "Saved" stays in `foreground`, though A's render 04 draws it in `accent`.
+
+**Import page** (USE-322).
+* The "Don't analyze" switch row sits in its block (A3), where the row is today. Its words, and its rule that it starts at the owner's setting, don't change.
+* Once the import starts, the switch becomes today's read-only note, which has no block: a block is only ever around a switch.
+* When the owner's setting couldn't be read, today's line and "Try again" take the block's place, with no block, as in Settings.
+
+**Other pages.** The export, delete-account, guide and limit pages, and the rest of the import page, take the new tokens, labels and sizes, and nothing else changes on them. Their words stay.
+
+### A6. Motion
+
+**Rules every movement keeps.**
+* Motion confirms something the person did, and never plays on its own.
+  * One change lasts at most 240ms. The exception is a row's 600ms tint, which moves nothing.
+  * A loop runs only while something really waits.
+* Nothing waits for an animation.
+  * A save is sent on the tap, and its row shown at the tap (USE-172).
+  * A page change starts on the tap.
+  * One exception: an item's answer that comes during the page change to it is drawn as the change ends (S3). The change's 180ms starts once the arriving page is ready, a few frames after the tap, so a quick answer shows about 250ms after the tap. The tap, its action and focus still never wait.
+  * A second tap during a change ends the change at once, and does what it would have done. With a mouse, a click pressed while a link's change runs only ends the change: the browser aims it at the change, so nothing on either page is clicked.
+* Focus never moves because of motion. It moves at the start of a change, not after it. Something that is animating can already be focused and read.
+* Only opacity and transforms move, which the phone's graphics chip draws. No size or position in the layout is animated.
+* Arriving uses `ease-arrive` and leaving uses `ease-leave`. Leaving is always the shorter. One exception: a cross-fade in one place, such as the top bar's in moment 1, gives both pictures the arriving length and curve, so the two always add up to whole.
+* With reduced motion every movement becomes nothing, or a fade of 100ms or less with no change of position. The spinner stays the still clock.
+* Nothing that arrives above a focused control pushes it under the floating Save button. The rules of USE-184, USE-258 and USE-297 hold as written, and motion adds no exception to them.
+
+**The moments.**
+
+| # | Moment | What happens | Time and curve | Reduced motion | Built in |
+|---|---|---|---|---|---|
+| 1 | A page change: home to an item, Back, home to Settings, Settings to its pages | **Forward,** the new page fades in, rising from 8px below, while the old one fades out. The top bar doesn't move; only its right-hand action cross-fades. Same-document View Transitions. A browser without them swaps at once. **Back,** by any way (the app's "Back", Android's back gesture, the browser's buttons, leaving a deleted item): the old page goes at once, and the page it returns to fades in where it is, with opacity only. Nothing moves, so home's kept scroll position and focus are exactly as today (S1): its first frame shows home at that place, with focus on its row (USE-154, USE-188), never at the top first. A "Back" that is a plain link, because this visit has no step to go back to, looks the same and never rises. On every Back the top bar's action changes at once, with the old page. When the browser has already drawn its own change for a step, as Chrome does for a swipe back on Android, the page isn't faded again. The browser's Forward button is a history step too, and looks like Back. TalkBack reads the new page once | Forward: new page 180ms `ease-arrive`, old page 100ms `ease-leave`, starting together. The top bar's old and new pictures both take 180ms `ease-arrive`, blended with `plus-lighter` so they always add up to whole: what the two bars share never changes, and the old action is under 10% by 100ms. Both page pictures have the page colour behind their content, and every page's main part reaches at least the bottom of the screen, so the arriving page covers the leaving one evenly, with no edge where a short page ends. At rest this changes nothing on any page. The change ends when the arriving page's 180ms ends: no part of it, seen or not, runs longer. Anything held for the change, such as the rest of a tapped item (S3), shows as it ends. Back: the page returned to, 180ms `ease-arrive` | An instant swap, as today | USE-310 |
+| 2 | Tapping a row, on home, in search and on the share page | The `sunken` fill shows at once on touch and fades out after release, so even a quick tap is seen. Nothing moves | 0ms in, 100ms out | The same: it is colour only | Built in USE-309 |
+| 3 | Pressing a button: filled, outlined, text, and the Save button | A filled button turns `accent-hover`. A danger button takes its own pressed colour, as today. Outlined and text buttons get the `sunken` fill. Every button shrinks to 98%, and comes back on release | 100ms `ease-arrive` | The colour only, with no shrinking | Built in USE-309 |
+| 4 | A sheet opening (the add sheet in USE-311; the other six in USE-332) | It slides up from below while the scrim fades in. Focus goes into the sheet at the start, as today, and typing works at once. The desktop dialog doesn't slide: it fades in while rising 8px, over the same time and curve | 240ms `ease-arrive` | The sheet and scrim fade in over 100ms | Built in USE-311, for the add sheet, and in USE-332, for the other six |
+| 5 | A sheet closing: Save, the close button, Escape, or the scrim (the add sheet in USE-311; the other six in USE-332) | It slides down while the scrim fades out. Focus moves at the start. On Save, the new row is already in the list before the sheet leaves. The desktop dialog fades out, sinking 8px | 180ms `ease-leave` | A 100ms fade | Built in USE-311, for the add sheet, and in USE-332, for the other six |
+| 6 | A row arriving at the top of home: saved here (USE-172), or saved elsewhere and brought in when home reads its first page again (USE-154) | It appears in place at once, at full height. Its background starts at `accent-tint` and fades to none. What is below moves once, in the same frame. Rows from "Show more" and from the first load don't get the tint. Focus follows USE-297's rule as written: Chrome keeps a focused control in place when the change is above the screen, and the page moves only when the control would end under the button or below the screen | 600ms, linear | The same fade, because it moves nothing | USE-312 |
+| 7 | Waiting ("Reading this page…") | The spinner turns as today | 1 second a turn | The still clock, as today | Unchanged |
+| 8 | A picture arriving, on home, in search and on the item page | It fades in over the placeholder, in its fixed box. A picture already loaded when its box is drawn, as on a Back, shows at once with no fade. USE-148's retry states settle as they do today. This replaces USE-115's "no fade" | 180ms `ease-arrive` | It shows at once | USE-312 |
+| 9 | Loading bars, on home's first load and on the item page | After 300ms of waiting, a lighter band crosses the bars from left to right. It is `background` at 50% opacity, 40% of a bar's width, and moved by a transform. A fast load never shows it. Rows then replace the bars with a fade. "Show more" has no loading rows: it says "Loading…" in its button, as today | A band crossing every 1.6s, linear; the rows 100ms | Still bars, and rows at once | USE-312 |
+| 10 | The floating Save button while scrolling | It stays put. It doesn't hide on scroll and has no entrance animation. Only moment 3 applies to it | – | – | – |
+| 11 | Search results while typing | They are replaced, as today, with no animation. Focus stays in the box | – | – | – |
+| 12 | The switch, in the add sheet, in Settings and on the import page | The thumb slides and the track's colour cross-fades. TalkBack reads the new state as soon as it changes, as today | 180ms `ease-arrive` | An instant change | Built in USE-311 |
+| 13 | Swiping a row to delete (USE-214, held in #188) | The row follows the finger exactly. On release it settles onto Delete or back closed, by USE-214's rules | 180ms `ease-arrive` | It still follows the finger, but goes to where it settles at once | USE-318 |
+| 14 | Messages appearing: errors, notices, "Saved." lines, the deleted line, and the share page's circle (USE-325) | They fade in and never slide. A notice that adds height above a focused control follows moment 6's focus rule. Nothing fades away on its own: the lines that say they don't fade still don't | 100ms `ease-arrive` | They show at once | USE-312 |
+
+**Which sheets move.** Every sheet. USE-311 built moments 4 and 5 for the add sheet, and USE-332 gave its motion to the six other sheets: the import confirmation (the export page's confirmations are the same sheet), "Edit title and tags", the delete confirmation, the authenticator app's second step, "Sign out everywhere", and the capture token sheets. While one slides out it draws what it showed at its last moment open, and once it has gone it draws nothing.
+
+**Smoothness that isn't animation.**
+* **S1. Back keeps home's place and focus** (USE-154, USE-188). Moment 1 must keep it exactly, so Back doesn't play the forward change in reverse. A step back through history is drawn at once, which is what lets Chrome put home back where it was, and the old page isn't held on screen. Playing Back in reverse would need its own plan, built on the Navigation API; none is planned. USE-310.
+* **S2. Fixed boxes.** Pictures and tiles keep their 64px box. The item page's picture box keeps its loading shape until the picture arrives, as today. USE-312 and USE-323.
+* **S3. A tapped item opens at once with its title.** A tap on a row, on home or in search, opens the item page at the tap with the title the page will give it, from the row this tab already drew. The rest of the page fills in when the server answers, as today, and the answer always wins. An answer that comes while the page is still fading in (moment 1) fills in the rest as the fade ends, never part-way through it, and the title shows throughout. So the rest of the page shows when its answer is in or when the fade ends, whichever is later. A tap or key that ends the fade early ends the wait with it. With reduced motion there is no fade to wait for. Nothing is read for a row before its tap: a scroll, a swipe or a long-press that starts on a row reads nothing. The item page's empty frame holds nothing of any item or account, and asking for it reads no item and counts nothing. It may load before a tap, at most once every 5 minutes, at 2 requests each time, and never once per row, so the first frame keeps working for the whole visit. A5's "Item page, first frame" has the spec. dev207's check of the empty frame passed (dc039c9d). USE-313 (rewritten by po111 on 25 December 2026, from arch207's plan 2df44f05 and its correction fa87df24).
+* **S4. No white flash in dark.** The page declares `color-scheme: light dark` in its head, through Next's viewport `colorScheme`, so the browser's own canvas is dark before the styles load. The theme colour already matches. In dark, no frame of a page change is lighter than both of its pages, beyond 2 levels of rounding. USE-310.
+* **S5. Chrome's tap box stays off everywhere.** The app's base styles (Tailwind's) already turn it off for the whole page, with `-webkit-tap-highlight-color: transparent` on `html`, so no control shows it, today or after USE-309. Rows and buttons show moments 2 and 3 instead. Every other control keeps what it shows today: a field shows its focus ring when tapped, and a link inside a sentence shows nothing extra on a press. A press of their own for those links may come in a later issue. USE-309.
+
+### A7. Accessibility
+
+These hold from when each part is built. Their lasting rules are in [Accessibility checks](#accessibility-checks), marked as A's.
+* **Targets.** Nothing tappable is under 48px tall and wide, except a link inside a sentence, as today. Stitch draws some controls smaller, such as the switch track and the text inside the search pill. The spec holds, not the drawing.
+* **Contrast.** Text stays at least 4.5 to 1 in every state, in both themes.
+  * The new pairs are in A2. The lowest text pair is 4.82, the site tile's letter, which is 24px.
+  * Every text in a tinted row stays above 4.5 for the whole fade.
+* **Focus.** The 2px `accent` outline with a 2px offset on every control, and the 2px border on a focused field, as today. The ring shows whole around every pill and rounded control. On a tinted or sunken block, the ring is at least 6.32 to 1 against the block.
+* **Decoration is hidden from screen readers.** That is the logo mark in the top bar and on sign-in, the gear, the site tile, the sheet's handle, the share page's circle and check, and the reason line's icon. Their meaning is already in words.
+* **Headings.** Date group labels are `h2`s and each group is a list, so TalkBack can jump between groups and hears how many rows each one has.
+* **Tags are words, not controls** (A3).
+* **Large text.**
+  * Sizes stay in rem and grow with Android's font size.
+  * Pictures, tiles, the logo mark, the switch and icons stay in px.
+  * The search pill, chips and buttons grow with their text.
+  * The top bar's action wraps to its own line when it doesn't fit beside the wordmark.
+  * Two buttons side by side stack when they don't fit.
+* **Reduced motion** is as in A3's table and A6. Moment 6's tint and moment 2's fill are colour only, so they stay.
+* **Nothing is said by colour alone.** The new colours carry no meaning.
+
+### A8. Words
+
+* No word in the app changes, except as listed here. The labels keep their words; only their case on screen changes, because the markup already holds them in sentence case.
+* **The owner's words,** approved on 25 December 2026 at 11:38 UTC (comment d255da5c on USE-308, answering the questions in comment 95cb1811). The owner took the recommended option for each:
+  1. The date group names: "Today", "Yesterday", "Earlier this week".
+  2. How a month is written: "December" in the current year, and "December 2025" in an earlier year.
+  3. The week starts on Monday, whatever the phone's region.
+  4. The heading of the "Don't analyze new items" block in Settings: "What's sent to an AI provider", the AI note's own line 1. It takes the place of "New items".
+  5. Dragging the add sheet down to close it: not now ([A10](#a10-open-points) point 7).
+* "2 days ago" (A4) was not asked: po111 accepted it as existing words (comment cea23986).
+* **Words in A's study renders are not proposals.** Stitch shortened some paragraphs, made up the numbers under Limits, and added a "Show all" under the page text. This file's copy tables are the text.
+
+### A9. Build issues
+
+po111's order (comment e82418af on USE-296), with USE-325, which po111 added with the single screens (comment cea23986). Each is Low priority, in After MVP, and blocked by USE-308.
+
+| Order | Issue | What | From this section | Needs the designer's screens first | Waits on |
+|---|---|---|---|---|---|
+| 1 | USE-309, built | Every tap shows at once | Moments 2 and 3, S5 | No | – |
+| 2 | USE-310 | Pages fade in; no white flash in dark | Moment 1, S1, S4; `color-scheme` | No | USE-193 and USE-249, for line 3 |
+| 3 | USE-311 | The add sheet and the switch move. **Built** | Moments 4 and 5, for the add sheet only, and 12 | No | – |
+| 4 | USE-312 | Rows, pictures and notices fade in | Moments 6, 8, 9 and 14, S2; `accent-tint` | No | – |
+| 5 | USE-314 | Sentence-case labels; larger titles and headings | A2's type; A3's labels and Settings headings | No | – |
+| 6 | USE-320 | One shape family; the Save pill | A2's shape and sizes; A3's search box, hairlines, buttons, Save button, sheet and handle | No | USE-309, USE-311 |
+| 7 | USE-323 | Site tiles; 64px pictures | A3's item row, site tile, placeholder, skeleton square; `tile` | Yes | USE-312, USE-320 |
+| 8 | USE-319 | Home in date groups | A4 | Yes. The owner's words are in A8 | USE-314, USE-193, USE-249; USE-330 (the time-zone cookie) and USE-329 (its privacy page words) |
+| 9 | USE-321 | The item page | A3's tag chip; A5's item page | Yes | USE-201, USE-226 |
+| 10 | USE-315 | The logo tile and the gear in the top bar, and the tile on sign-in | A3's top bar; A5's sign-in | Yes | – |
+| 11 | USE-322 | Each "Don't analyze" switch in its own block | A3's block; A5's add sheet, Settings and import page | Yes. The owner's heading is in A8 | USE-162, USE-226; USE-311, for the add sheet |
+| 12 | USE-316 | The empty home | A5's empty home | Yes | – |
+| 13 | USE-317 | Search's reason line | A5's search | Yes | – |
+| 14 | USE-325 | The share page's check in a tinted circle, on a line of one height | A5's share page; moment 14; `accent-tint` | No | – |
+| Later | USE-332 | The six other sheets move as the add sheet does. **Built** | Moments 4 and 5; "Which sheets move" | No | USE-311 |
+| Alongside | USE-313 | A tapped item opens at once with its title | S3; A5's item page, first frame | Yes, done (A11) | arch207's plan; dev207's check of the empty frame passed (dc039c9d) |
+| Later | USE-318 | A swiped row settles | Moment 13 | No | USE-214 |
+| Later | USE-324 | The Play listing's screenshots retaken in A | – | No | USE-215, and the parts that show in screenshots |
+
+* After USE-320 and again after USE-323, run the checks of USE-184, USE-258 and USE-297 again. "Show more", "Try again" and the rows get taller, though the rules and the Save button don't change.
+* Each issue updates the sections it touches and [Stitch drift](#stitch-drift), and marks itself built here.
+
+### A10. Open points
+
+| # | Point | For | Designer's recommendation |
+|---|---|---|---|
+| 1 | Settings' section headings: USE-314 line 1 asked for 14px weight 500 everywhere, Settings included. A3 gives Settings the serif `section` style, because a 14px `muted` label is smaller than the 15px paragraphs it heads | Decided: po111 took the serif, in USE-314's line 2 (25 December 2026, 05:01 UTC; comment cea23986 on USE-296) | As decided |
+| 2 | The words in A8 | Owner: decided (d255da5c) | The owner took every recommendation |
+| 3 | How the server knows the device's time zone, and so the date groups, before the first paint (A4) | Decided: arch207's time-zone cookie (b46832ec), chosen by the owner (f7e78f3e on USE-319). USE-330 and USE-329 | Agreed. A4 has the no-cookie first load |
+| 4 | USE-312 line 3 says loading rows show "for Show more" too. "Show more" has none: it says "Loading…" in its button | Decided: po111, as recommended (25 December 2026, 12:20 UTC). Line 3 now names home's first load and the item page | As decided |
+| 5 | USE-311 line 6 says the desktop dialog "moves the same way" as the sheet | Decided: po111, as recommended (25 December 2026, 12:20 UTC). Line 6 now says the dialog fades in rising 8px and out sinking 8px, with the sheet's times and curves | As decided: moments 4 and 5 |
+| 7 | Dragging the sheet to close it | Owner: decided, not now (d255da5c) | Not now. The handle is decoration, as the study accepted (part 3) |
+
+Decided, in the first draft's numbering (bc039a5): points 1, 2, 6 and 7 (the date group words, the week starting on Monday, dragging the sheet, and the Settings heading) by the owner on 25 December 2026 (d255da5c on USE-308); points 4 and 5 (tag chips, and "2 days ago") by po111 (cea23986 on USE-296); point 3 (the time zone) by the owner (f7e78f3e on USE-319). In this table's numbering, point 6 (the gear and the 32px tile, the "Don't analyze" block in the add sheet and on the import page, and the share page's circle) was decided by team-lead on 25 December 2026: the first draft's spec, which po111's USE-315, USE-322 and USE-325 already ask for, and which A3 and A5 now give.
+
+### A11. In Stitch
+
+**Design system.**
+* `assets/4595f6a55dc0424684e8fa9b875c9cdd`, "Quiet Paper, refined", in the Tuckaway project (`8161054487235058509`). Made from this section's tokens on 25 December 2026. Its version 6, saved for USE-308 on 25 December 2026, has this section's parts: the 32px logo tile and the gear, tag chips in `foreground`, a "Don't analyze" block on all three switches, the share page's circle, and Settings headings in `section`.
+* Stitch works out its own colour roles from the accent and the paper colour, so they differ a little from the tokens. Stitch offers corners of 4, 8 or 12px only, so it is set to 8px. 10px is the spec.
+* The earlier "Quiet Paper" (`assets/fbe5982c3dd2450caaac5a2e03c44165`) stays, for the screens drawn with it.
+* "Study A - Quiet Paper, refined", "Study B - Label shelf" and "Study C - Ink index" are the study's copies in the same project. They can be deleted.
+
+**Boards (USE-308).** Look A's build references are 24 boards in the Tuckaway project, made on 25 December 2026, and USE-313's three, the last three rows below. Each is 1280 by 1024 and shows one state at 412px wide, mostly light and dark side by side, with a caption naming its build issues. Every name, site and item on them is made up, and every site ends in `.example`.
+* Each board was drawn from this section's own HTML, not by Stitch, so its colours, sizes and words are the spec's. A board marked "Board, not a screen" carries a line of explanation that is not in the app.
+* Stitch's screen list for the project stopped updating, so a board may be missing from the canvas and from the list, but every one opens by its id below.
+* Some boards timed out while Stitch made them and were sent again, so a title can appear more than once. The ids here are the ones to use.
+
+| Board title in Stitch | Screen id | Issues |
+|---|---|---|
+| A - Home, date groups - light and dark | `29072e6494594447bf6c84d9ca82a257` | USE-319, USE-323, USE-315 |
+| A - Home, date groups after Show more - light and dark | `a1cad1a4bec04aadab5054f73cdc77a8` | USE-319 |
+| A - Home, first load - light | `c5037150987a46c1bea08b701e947c0f` | USE-319, USE-312 |
+| A - Home, 320px at 200% text - light | `e158971eb2174213969246f106bd88f4` | USE-319, USE-323 |
+| A - Home on a computer - light | `d73cb99a12e047a79f6aa0316b34fc5c` | USE-319, USE-320 |
+| A - Home on a computer, first load - light | `117668a640f44175b53c81ece4223521` | USE-319 |
+| A - Site tiles, every case - light and dark | `13cadb2d86eb454a960cf0e7221fd36d` | USE-323 |
+| A - Empty home - light, dark, and Don't analyze on | `8446fc4d2de542f2867ea3720a94139b` | USE-316 |
+| A - Empty home, 320px at 200% text - light | `ef189945c5ff4852b6ce30a9e624f486` | USE-316 |
+| A - Add sheet - light and dark | `c57c96e5199e4a48a654d93777ea02fe` | USE-320, USE-311, USE-322 |
+| A - Share, saved - light and dark | `8f8ddca27f6244c3a437af2f16d7ddeb` | USE-323, USE-325 |
+| A - Item page, link - light, dark, and pending | `b316d61ce50a4068956bfabc04bda770` | USE-321 |
+| A - Item page, 320px at 200% text - light | `34793b7fbc7147cdaf133f49490d2297` | USE-321 |
+| A - Search results - light and dark | `60eeb595c9f34e489ad96b29dc397ab3` | USE-317 |
+| A - Search, every reason - light and dark | `c1ee0fb80da641358c7ad1e3a92ee6c1` | USE-317 |
+| A - Search on a computer - light | `075c95e5a61b4990b4a1131f52217e77` | USE-317 |
+| A - Search, 320px at 200% text - light | `414c166eee43427593e552c92fe1d944` | USE-317 |
+| A - Sign in, email and code - light and dark | `2d593be7db6e4bf6818e3cd6000468ff` | USE-315 |
+| A - Create an account - light | `edf835d14aae44569270897e1b75d195` | USE-315 |
+| A - Sign in, 320px at 200% text - dark | `2e0b9bc7f15f4196b8f8b10ffc1065cc` | USE-315 |
+| A - Settings - light and dark | `aa616be141f9492cbfc8a4278478e7c5` | USE-322, USE-314 |
+| A - Settings, Don't analyze states - light and dark | `a79993fd44134d6fb7548c3d531d1c2b` | USE-322 |
+| A - Settings, heading choices - light | `dc7010b7d680437398585057fbffa099` | USE-322 |
+| A - Settings, 320px at 200% text - light | `3aa3abf71a8740da88d377e771d4cef9` | USE-322 |
+| A - Item page, first frame - light and dark | `854c939558944835b41e3ffb9460b114` | USE-313 |
+| A - Item page, first frame, the server's answer - light | `7dc449820775432e909356e2c1ed552c` | USE-313 |
+| A - Item page, first frame, 320px at 200% text - light and dark | `7c543a26152c4ff098a5d73893d19fdf` | USE-313 |
+
+**Where the boards differ from this section.** Build to this section.
+* Stitch draws the boards with its own copies of the fonts. Some paragraphs wrap a line later than in the app, and the sign-in code's Geist Mono comes out lighter and thinner (the "A - Sign in" boards).
+* Only three boards draw the top bar's 32px tile and its gear: "A - Home, date groups", "A - Add sheet" (behind the sheet) and "A - Share, saved" (tile only, as the share page has no "Settings"). The other home, search, item and Settings boards draw the first version's 28px tile, and their home bars have no gear. The first versions of those three boards, under the same titles, now hold only a note that points to the ids above.
+* "A - Settings, heading choices - light" draws each heading the owner could choose. The owner chose the first, "What's sent to an AI provider", which the other Settings boards show.
+* "A - Site tiles, every case - light and dark" shows only its light frame: Stitch moved the dark frame below the board's edge. The dark tiles are on "A - Home, date groups - light and dark" and "A - Share, saved - light and dark", and the full board is on USE-323.
+* The boards are still pictures, so the 30-second tick, moving bands and fades don't show.
+
+**USE-296's study.** Its screens stay in their own project, https://stitch.withgoogle.com/projects/13475683181058887039, as the record of what the owner chose from. Build nothing from them. Where they differ from this section, this section wins (A3, A5). 23 slots made there for USE-308 and not used say "Unused slot".
+
+**What Stitch can't show.** The screens are still pictures. Motion, focus, TalkBack and large text are specified in words above and in the sections each issue updates.
 
 ## Design system
+
+USE-296 changes parts of this section: two colours, the type, the corners, the sizes and the motion. Until each part is built, this section describes the app as built. The target is [Quiet Paper, refined (USE-296)](#quiet-paper-refined-use-296).
 
 ### Principles
 
@@ -260,6 +944,10 @@ This replaces the current contents. Tailwind v4 syntax; check the names against 
   --danger: #a3271f;
   --disabled: #e4ddd1;
   --scrim: rgb(31 27 22 / 0.4);
+  --motion-fast: 100ms;
+  --motion-base: 180ms;
+  --motion-sheet-in: 240ms;
+  --motion-sheet-out: 180ms;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -324,6 +1012,9 @@ This replaces the current contents. Tailwind v4 syntax; check the names against 
 
   --radius-control: 6px;
   --radius-sheet: 12px;
+
+  --ease-arrive: cubic-bezier(0.2, 0, 0, 1);
+  --ease-leave: cubic-bezier(0.3, 0, 1, 1);
 }
 
 body {
@@ -362,7 +1053,13 @@ Field text is never smaller than 16px, so phones do not zoom the page on focus.
 - **Borders:** 1px. A field in error has a 2px `danger` border.
 - **Shadows:** none.
 - **Focus:** 2px `accent` outline with a 2px offset, on every interactive element, shown for keyboard focus. A focused text field instead changes its border to 2px `accent`. A focused text field that is in error keeps its 2px `danger` border and also shows the 2px `accent` outline with a 2px offset, so focus can still be seen.
-- **Motion:** the sheet slides up in 200ms; the pending spinner turns once a second. With "reduce motion" on, the sheet appears without sliding and the spinner is replaced by a still clock icon.
+- **Motion:** lengths and curves are the tokens of [A2](#a2-tokens): `motion-fast` 100ms, `motion-base` 180ms, `motion-sheet-in` 240ms and `motion-sheet-out` 180ms, with `ease-arrive` for what arrives and `ease-leave` for what leaves. Only translate, scale and opacity move, and nothing waits for a movement.
+  - **A press** (USE-309) starts at the touch. A row's fill shows at once and fades out over 100ms `ease-leave` after release. A button's fill and its shrink to 98% take 100ms `ease-arrive`, in and back (**Press** under [Components](#components)).
+  - **The add sheet** (USE-311) slides up over 240ms `ease-arrive` while the scrim fades in, and slides down over 180ms `ease-leave` while it fades out, by Save, the close button, Escape or a tap on the scrim. From 768px the dialog doesn't slide: it fades in rising 8px and fades out sinking 8px, over the same times and curves. Focus moves at the start of each, as it does without motion. The leaving sheet is still drawn until it has gone, but takes no taps and no focus, so a tap on Save behind it opens it again at once. Opening or closing part way through turns the movement round from where the sheet is.
+  - **The other sheets** (USE-332) move as the add sheet does. While one slides out it draws what it showed at its last moment open, takes no taps and no focus, and once it has gone draws nothing.
+  - **The switch** (USE-311): the thumb slides and the track's colour fades, over 180ms `ease-arrive`. The state changes at the press, so a screen reader hears it at once.
+  - The pending spinner turns once a second.
+  - With "reduce motion" on, every sheet and its scrim fade in and out over 100ms and nothing moves, a pressed button doesn't shrink, the switch changes at once, and the spinner is replaced by a still clock icon.
 - **Icons:** outline style, 16px beside metadata and 20px in buttons and placeholders, drawn in the colour of the text beside them. Icons ship with the app; none are loaded from another site.
 
 ### Components
@@ -371,23 +1068,40 @@ Field text is never smaller than 16px, so phones do not zoom the page on focus.
 
 When the wordmark and the action do not fit on one line, as on a 320px screen at 200% text, the action moves to a line of its own, still on the right, and the bar grows taller. Nothing runs off the edge.
 
-**Button, primary.** At least 3.25rem tall, which is 52px at the default text size, `accent` fill, `on-accent` label in `body` weight 500, 6px radius. The height is set in rem so the button grows with the person's text size. Hover and pressed: `accent-hover`. Disabled: `disabled` fill, `muted` label. Busy: label changes to the "-ing" wording given per screen and the button is disabled.
+**Button, primary.** At least 3.25rem tall, which is 52px at the default text size, `accent` fill, `on-accent` label in `body` weight 500, 6px radius. The height is set in rem so the button grows with the person's text size. Hover and pressed: `accent-hover`, and pressed it also shrinks (**Press**, below). Disabled: `disabled` fill, `muted` label. Busy: the label changes to the "-ing" wording given per screen, on the `disabled` fill with a `muted` label, and the button is marked busy, never `disabled` (**Busy button**, below).
 
-**Button, outlined.** 48px tall, transparent, 1px `border-strong` border, `accent` label in `body-sm` weight 500. In a list row it is 44px tall with 16px side padding and a `label` size label. Disabled: `muted` label.
+**Button, outlined.** 48px tall, transparent, 1px `border-strong` border, `accent` label in `body-sm` weight 500. Pressed: `sunken` fill (**Press**, below). In a list row it is 44px tall with 16px side padding and a `label` size label. Disabled: `muted` label. Busy: the busy label in `muted`, marked busy (**Busy button**, below).
 
-**Button, text.** No border or fill, `label` size, weight 500, at least 44px tall. Colour `accent`, or `muted` for low-priority actions such as "Settings" and "Back" in the top bar. A text button that sits in a line of text, such as "Change" beside the address, is underlined, so it does not rely on colour to be seen as a link. A text button that stands alone is not underlined.
+**Button, text.** No border or fill, `label` size, weight 500, at least 44px tall. Colour `accent`, or `muted` for low-priority actions such as "Settings" and "Back" in the top bar. A text button that sits in a line of text, such as "Change" beside the address, is underlined, so it does not rely on colour to be seen as a link. A text button that stands alone is not underlined. Pressed: `sunken` fill, with the 6px radius (**Press**, below). Busy: the busy label in `muted`, marked busy (**Busy button**, below).
 
-**Save button.** The floating primary action on home. 56px tall, 20px side padding, plus icon and "Save", fixed 16px from the bottom and right edges, above the safe area.
+**Press** (look A, moments 2 and 3, built in USE-309). A tap shows at once, so even a quick one is seen. Nothing waits for it: the tap opens, saves or starts its action as it always has, and focus goes where it always went.
+* **A row that is a link,** an item row or home's import row, fills with `sunken` as soon as it is pressed. The fill fades out over 100ms `ease-leave` after release. Nothing on the row moves.
+* **Every button, and every link drawn as one,** takes its pressed fill and shrinks to 98% over 100ms `ease-arrive`, and comes back on release. A primary button, the Save button among them, turns `accent-hover`. A danger button takes its hover colour. An outlined, outlined danger, text or icon button, such as a sheet's close button, gets the `sunken` fill. A text button's fill has the 6px radius and is the size of the button, so it sits close to its label and icon. USE-320 gives it 8px of room on each side, without moving the label.
+* **"Continue with Google"** keeps Google's own pressed overlay ([Continue with Google (USE-119)](#continue-with-google-use-119)) and only shrinks.
+* **With reduced motion,** a press changes colour only. Nothing shrinks.
+* **A disabled or busy button** shows no press, as before.
+* **Contrast** on every pressed fill is in A2's table: `on-accent` on `accent-hover` is 9.45 to 1 light and 10.06 dark, and every text colour on `sunken` is at least 5.08.
 
-**Text field.** Label above in `label`. Field at least 3.25rem tall, which is 52px at the default text size (a text area grows from 6rem, which is 96px), `surface` fill, 1px `border-strong` border, 16px side padding, `body` text. The height is set in rem so the field grows with the person's text size. The side padding is set in px and stays 16px at any text size (USE-75); while the field is focused or in error, its 2px border takes 1px of it, so the text is 17px from the field's left and right edges in every state and never moves sideways. This holds for the text area too, and for every field built as the Text field, such as the edit sheet's title and add fields. At 320px with 200% text, the sign-in column's field has 190px for text: a 6-digit code (173px) shows whole, and longer text, such as the 10-digit email code or an address, scrolls inside the field. Placeholder text in `muted`. Helper text 8px below in `meta`, colour `muted`. Error: 2px `danger` border and, 8px below, an error icon and message in `label` size, colour `danger`. The error replaces the helper text. Notice (USE-31): a message that is not a verdict on what was typed, such as the sign-in service being busy, goes in the same place with a 16px clock icon and text in `label` size, weight 400, colour `pending`. It leaves the border as it is and does not mark the field invalid. See [3. Code step, service busy](#3-code-step-service-busy).
+**Save button.** The floating primary action on home. 56px tall, 20px side padding, plus icon and "Save", fixed 16px from the bottom and right edges, above the safe area. These sizes are set in rem, so they grow with the text size: at 200% text the button is 112px tall and 32px from the edges.
+
+* **It never covers the control that has keyboard focus** (USE-184; WCAG 2.2, 2.4.11). While it shows, the page's scroller has `scroll-padding-bottom: calc(5.5rem + env(safe-area-inset-bottom))`. That is the button's 3.5rem, its 1rem from the bottom edge and the safe area, plus 1rem to spare. A control that takes focus, by Tab or by a script that doesn't ask for no scrolling, is then scrolled clear of the button. Its focus ring ends at least 12px above the button at the default text size, and 28px above it at 200%. Nothing on screen changes until focus moves, except as the next point says.
+* **A line that appears above the pressed button doesn't push it under the button either** (USE-258). When home's "Show more" fails, "Couldn't load more." appears above it. When it is turned away for a minute, the minute's line does (see [Limits](#limits-use-100-use-101-use-102-use-116-use-189)). Either way the button reads "Try again", still with focus (USE-239). The first line pushes it down by the line's height and 12px. After a press of "Try again", a line that needs more room than the one before pushes it down by the difference (see "Try again" after a failure, under home). If "Try again" would then end lower than the room above the button allows, the page moves just enough to bring it back into that room: its ring ends 12px above the button at the default text size and 28px at 200%, as for a control that takes focus, give or take the pixel Chrome scrolls by. This happens only when focus is still on "Try again", or on nothing, and some of "Try again" was on screen when the answer came. It happens in the same task as the line is drawn, before anything is painted, and with no animation, so "Try again" is never seen under the button. Otherwise the page doesn't move: not when "Try again" stays in the room, not when focus moved elsewhere while the answer was awaited (as in USE-254), and not when the person scrolled it out of view. Focus stays where it is, and the line is announced by its alert region, as it is today. From 768px, where the button isn't shown, nothing changes.
+* **Nor does any change of height above the focused control** (USE-297). On home, something above the focused control can get taller in three ways. A row can be added at the top of the list, such as one saved elsewhere, which home shows when it reads its first page again after Back (USE-154). A notice can appear above the list, or above search results, such as the paused notice or the image allowance's. And a row above can grow, as rows will when their titles fill in on their own (USE-172). Each pushes down everything below it. When the change is above the top of the screen, Chrome keeps the focused control where it is (its scroll anchoring), and nothing more is needed. When the change is on screen, as with a row or notice added while the top bar or the search box is still at the top of the screen, or a row on screen that grows, a focused row or "Show more" near the bottom of the screen can end under the button, or below the screen. The page then moves just enough to bring it back into the room above the button, as for a control that takes focus: a row whole, and its ring at least 12px above the button at the default text size and 28px at 200%, give or take the pixel Chrome scrolls by. This happens only when some of the focused control was on screen just before the change. It happens in the same task as the change is drawn, before anything is painted, and with no animation, so the control is never seen under the button. Otherwise the page doesn't move: not when the control stays in the room, not when it was off screen, and not when focus is on nothing or on something above the change. Nor does it move for a page of rows that "Show more" brings in, or for what comes with that page: those rows are what was asked for, so the page stays where it is, as on main. Focus follows USE-240, and a line above "Try again" follows USE-258's rule above. Something above that gets shorter moves the control up, away from the button, and keeps it on screen, so it needs nothing. Focus stays where it is, and nothing is announced that isn't today. From 768px, where the button isn't shown, nothing changes.
+  * **Checked by the designer** (24 December 2026) in headless Chrome at 320×640, with home's markup and built styles. At 100% text, after Tab to the fourth row, a row added at the top left that row 69px under the button, and the paused notice left it 82px under. At 200%, with focus on the first row, a new row left it 194px under the button, and the notice pushed it below the screen. Further down the list, and on "Show more" at its end, Chrome kept the control where it was. With the move, every case ended in the room: a row 16px above the button at 100% and 32px at 200%, and "Show more" 12px and 28px. No row grows on its own on main yet, so that case was not measured.
+* **It shows** on home below 768px, in every state except "This tab is out of date": the list, search results, the guide for an empty library, and "Couldn't load your items". From 768px it is hidden, and the padding is 0.
+* **Every one of those states ends with at least 6rem of space below its last control** (96px at the default text size, 192px at 200%). Scrolling to the end then always brings the last control clear of the button, where the padding can't help because the page can't scroll further. "Couldn't load your items" with no rows saved in this visit has no space below its "Try again" today, and needs it.
+* **A row taller than the space above that room can't show whole and end 12px or 28px clear at once.** At 200% text that happens to the import row on a 320×568 screen, and to taller rows on a phone on its side (640×360). Chrome's focus scroll then centres the row in the space: the button covers none of it, and only its top padding and the top edge of its ring go past the top of the screen. In those sizes every line stays on screen. That is accepted, and nothing more is done for such a row.
+* **Checked by the designer** (22 December 2026) in headless Chrome at 320px wide, at 100% and 200% text, with the button's own sizes and this padding. A row that took focus while under the button moved above it: 28px clear at 200% text, and centred on screen at 100%, as Chrome does. The last row, scrolled to the end, sat 20px above the button at 100% and 44px at 200%. Without the padding, the focused row stayed under the button at both sizes. Colour plays no part, so light and dark behave the same.
+
+**Text field.** Label above in `label`. Field at least 3.25rem tall, which is 52px at the default text size (a text area grows from 6rem, which is 96px), `surface` fill, 1px `border-strong` border, 16px side padding, `body` text. The height is set in rem so the field grows with the person's text size. The side padding is set in px and stays 16px at any text size (USE-75); while the field is focused or in error, its 2px border takes 1px of it, so the text is 17px from the field's left and right edges in every state and never moves sideways. This holds for the text area too, and for every field built as the Text field, such as the edit sheet's title and add fields. At 320px with 200% text, the sign-in column's field has 190px for text: a 6-digit code (173px) shows whole, and longer text, such as the 10-digit email code or an address, scrolls inside the field. Placeholder text in `muted`. Helper text 8px below in `meta`, colour `muted`. A message under the field breaks between words. An email or web address in it, with the punctuation that ends it, is kept whole: when it doesn't fit at the end of a line, it starts the next one. Only an address wider than a whole line breaks, and then only after its "@" or before a "." that has a letter or digit on both sides, never inside a word, and anywhere only when one piece is longer than the line (USE-164). At the default text size the address stays whole at every width from 320px. At 320px with 200% text, the error on sign-in and on the create-account step takes five lines: "Enter a valid", "email address,", "like", "name@" and "example.com.". Nothing scrolls sideways. Chrome's accessible text for the message has a space at each break point ("name@ example .com."). The words are the same, so this is accepted. The words don't change. Error: 2px `danger` border and, 8px below, an error icon and message in `label` size, colour `danger`. The error replaces the helper text. Notice (USE-31): a message that is not a verdict on what was typed, such as the sign-in service being busy, goes in the same place with a 16px clock icon and text in `label` size, weight 400, colour `pending`. It leaves the border as it is and does not mark the field invalid. See [3. Code step, service busy](#3-code-step-service-busy).
 
 **Search box.** A text field with a 20px magnifier icon on the left and, once it holds text, a 44px clear button on the right. Placeholder "Search everything you've saved". Full spec under [Search](#search-use-20).
 
-**Switch.** Track 52 by 32px, fully rounded. Off: `border-strong` track, white thumb on the left. On: `accent` track, thumb on the right with a check mark inside it. The whole row is the touch target and is at least 56px tall. Label in `body` weight 500, helper text below in `meta`. The track and thumb keep these sizes at every text size; only the label and helper text grow.
+**Switch.** Track 52 by 32px, fully rounded. The 24px thumb sits 4px inside the track on every side, at every text size, so it slides 20px. Off: `border-strong` track, white thumb on the left. On: `accent` track, thumb on the right with a check mark inside it. The thumb slides between them and the track's colour fades, over 180ms (USE-311; [Spacing, shape and motion](#spacing-shape-and-motion)). The whole row is the touch target and is at least 56px tall. Label in `body` weight 500, helper text below in `meta`. The track and thumb keep these sizes at every text size; only the label and helper text grow.
 
 **Item row.** Flat row, 16px side padding, 14px top and bottom padding, at least 64px tall, 1px `border` hairline between rows. Title on the first line in `title`, at most two lines, then an ellipsis. Metadata line below in `meta`: kind icon, then text parts separated by " · ". When the metadata line wraps, no line starts or ends with the " · " separator. A 56px thumbnail with 6px radius sits on the right, 12px from the text, when the item has one or is waiting for one. In search results a row can carry one more line under the metadata, the reason it matched, in `meta` and `muted`. See [Search](#search-use-20).
 
-Every row is a link to its item. The link is the title, and its hit area is stretched over the whole row, so the row itself is the target. The title is not underlined. Hover with a mouse and pressed: the row fills with `sunken`. Keyboard focus: the 2px `accent` outline drawn just inside the row's edges. There is no chevron. A screen reader hears the kind and the title as the link's name, then the metadata and the status. The row of an image that is still uploading is not a link. Text in a row cannot be selected by dragging: the row is one link, so a drag on it drags the link, and on a phone it scrolls. Nothing is added to change that either way. To copy a title, a note or an address, open the item: everything there can be selected, and "Copy link" copies the address. Search result rows behave the same. (Designer's decision, USE-32.)
+Every row is a link to its item. The link is the title, and its hit area is stretched over the whole row, so the row itself is the target. The title is not underlined. Hover with a mouse and pressed: the row fills with `sunken`. Pressed, the fill shows at once and fades out over 100ms after release (**Press**, above). Keyboard focus: the 2px `accent` outline drawn just inside the row's edges. There is no chevron. A screen reader hears the kind and the title as the link's name, then the metadata and the status. The row of an image that is still uploading is not a link. Text in a row cannot be selected by dragging: the row is one link, so a drag on it drags the link, and on a phone it scrolls. Nothing is added to change that either way. To copy a title, a note or an address, open the item: everything there can be selected, and "Copy link" copies the address. Search result rows behave the same. (Designer's decision, USE-32.)
 
 | Kind | Title | Metadata when ready | Right side |
 |---|---|---|---|
@@ -411,9 +1125,15 @@ A pending or failed item with no title shows its raw link or note as the title. 
 
 **Thumbnail placeholder.** 56px square, 6px radius, `sunken` fill, the kind icon centred in `muted`. Shown while an image is loading, when it fails to load, and when the item has no image.
 
+* **A picture that failed never shows the browser's broken-image icon,** not even before the page's script runs (USE-148). The server draws home's thumbnails, so one can fail before the script is running, for example on a quick 429 from the image route. Until now the browser then drew its broken-image icon and a grey border over the placeholder until the script removed the picture. That lasted 55 to 94 ms with Chrome's processor slowed 4×, and lasts longer while the script is still downloading.
+  * The picture's `::after` is a plain `sunken` layer over the whole picture, set in CSS alone: `content: ""`, `position: absolute`, `inset: 0`, `background: var(--sunken)`.
+  * Chromium, the engine of Chrome on Android, draws an image's `::after` only when the image has failed. A picture that is still loading, or has loaded, looks exactly as before ([the checks](#retry-states-use-148)).
+  * So a failed picture shows the plain `sunken` box, with no icon, until the script removes the picture. Then the kind icon shows, as today (or the pause circle while the image allowance is reached, USE-166).
+  * Every thumbnail gets it: home and search.
+
 **Empty state.** Left aligned, 24px side margins, about 120px below the top bar. Heading in `heading`, one paragraph in `body-sm` colour `muted`, then an optional quiet line with an icon in `meta`. No illustration. The empty home is the guide of USE-107, 40px below the top bar.
 
-**Sheet.** Slides up from the bottom over a `scrim`. `background` fill, 12px top radius, 1px `border` top line, 16px side padding, 20px top padding, bottom padding 16px plus the safe area. Height fits its content. Header row: heading on the left, a 44px close button on the right. Focus moves into the sheet when it opens and returns to the control that opened it. Escape, the close button and a tap on the scrim all close it.
+**Sheet.** Slides up from the bottom over a `scrim`, and slides back down as it closes ([Spacing, shape and motion](#spacing-shape-and-motion)). `background` fill, 12px top radius, 1px `border` top line, 16px side padding, 20px top padding, bottom padding 16px plus the safe area. Height fits its content. Header row: heading on the left, a 44px close button on the right. Focus moves into the sheet when it opens and returns to the control that opened it. Escape, the close button and a tap on the scrim all close it.
 
 **Skeleton row.** Same height as an item row. Two `sunken` bars (60% and 35% wide, 14px and 10px tall) and a `sunken` 56px square. No animation. On home's first load a skeleton block also stands in for the search box: 52px tall, full width, 6px radius, `sunken`.
 
@@ -423,7 +1143,26 @@ A pending or failed item with no title shows its raw link or note as the title. 
 
 **Security check slot.** Specified under [Security check (USE-103)](#security-check-use-103).
 
-**Button, outlined danger.** The outlined button with its label and its 20px icon in `danger` instead of `accent`; border `border-strong`, transparent fill, 48px tall, `body-sm` weight 500, 6px radius. Hover and pressed: `sunken` fill. Focus: the usual 2px `accent` outline. Label contrast 6.9 to 1 light, 9.1 dark. It opens the confirmation of an action that cannot be undone, and is used twice: "Delete item" at the end of the item page (USE-45) and "Delete account" at the end of Settings (USE-105).
+**Button, outlined danger.** The outlined button with its label and its 20px icon in `danger` instead of `accent`; border `border-strong`, transparent fill, 48px tall, `body-sm` weight 500, 6px radius. Hover and pressed: `sunken` fill, and pressed it also shrinks (**Press**). Focus: the usual 2px `accent` outline. Label contrast 6.9 to 1 light, 9.1 dark. It opens the confirmation of an action that cannot be undone, and is used twice: "Delete item" at the end of the item page (USE-45) and "Delete account" at the end of Settings (USE-105).
+
+**Busy button.** One rule for every button that shows a busy label, such as "Saving…", "Signing in…" or "Loading…" (USE-239):
+
+* **Marked busy, never `disabled`.** From the press until the answer, the button has `aria-disabled="true"`. It never gets the `disabled` attribute, which takes focus off a button and drops it to the page.
+* **Focus stays where the person pressed,** with a keyboard and with a screen reader, until the answer. The focus outline stays visible. After the answer, focus goes where the screen's design says. Where it says nothing, focus stays on the button.
+* **A second press sends nothing.** A click or tap, Enter or Space on the button, and Enter in a field of the same form are all ignored until the answer. `aria-disabled` stops none of these by itself.
+* **It looks as it does today:** the screen's busy label in `muted`, on the `disabled` fill for a primary or danger button. Hover and pressed colours don't show. The busy label's contrast is an open point ([Open points (USE-50)](#open-points-use-50)).
+* **Controls that a screen locks while it waits** are marked the same way: `aria-disabled`, doing nothing, never `disabled`. Each screen names them, such as a sheet's other buttons, its close button or a switch. A field that waits is read-only.
+* **`disabled` stays only for a button that can't be used for some other reason,** such as the add sheet's "Save" with nothing to save. This rule doesn't cover those.
+* **A button that shows no busy label isn't covered.** Search's "Try again" puts focus in the search box when it is pressed, because the block it sits in goes when the search answers ([Keyboard and focus](#keyboard-and-focus)).
+
+**Out-of-date notice.** Home's "This tab is out of date": heading, paragraph and an outlined "Reload" ([Home (USE-18)](#home-use-18), States). It takes the place of everything below the top bar on home, the item page, Settings and the delete-account page when a press or a search there finds the browser signed in to another account. Some screens add a sentence to the paragraph, such as "No device was signed out." Where focus goes and what a screen reader reads is one rule on all four screens (USE-248):
+
+* **Focus moves to the heading** (`tabindex="-1"`, no visible outline) when the control that had it goes with the screen. That is the button or switch that was pressed, the search box, a row or a field, the top bar's "Back", "Settings" or Save, and anything in a sheet or confirmation that goes too, such as the edit sheet, a token sheet or "Sign out everywhere". Focus that was on the page itself moves there too. Focus never falls to the page.
+* **Focus on something that stays, stays.** On an out-of-date page the top bar keeps only the wordmark, so focus moved there meanwhile stays there.
+* **Closing the add sheet over it.** When the add sheet's own reply finds the tab out of date, the notice goes up behind the sheet and focus stays in the sheet. When the sheet then closes, by its close button, Escape or a tap on the scrim, nothing it could give focus back to is left, so focus moves to the heading.
+* **Read once: the heading, then the paragraph.** The heading is described by the paragraph (`aria-describedby`), the screen's added sentence included. When the heading takes focus, the notice is not an alert, so a screen reader reads the heading, then the paragraph, once. When focus stays on the wordmark, the notice is an alert, as today. Behind the open add sheet it isn't an alert either: the sheet says the tab is out of date in its own words, and the notice is read when the sheet closes.
+* **Before anything is painted.** Focus moves in the same task as the change that puts the notice up or closes the sheet, as in USE-240. Whether the notice is an alert is settled in that task too, before a screen reader learns of it.
+* **Then "Reload".** From the heading, Tab goes to "Reload". The notice's words, its look and what "Reload" does stay as they are.
 
 ## Logo (USE-73)
 
@@ -547,9 +1286,10 @@ Stitch: Sign in - Code, and Sign in - Code error.
 - The paragraph is the same whether or not the address has an account. Do not add wording that confirms an email was sent.
 - The code is one field, not a box per digit, in the `code` style. Spaces typed or pasted are ignored; USE-31 also removes line breaks and invisible characters (see [4. Ten-digit codes and the field](#4-ten-digit-codes-and-the-field)).
 - "Change" returns to step 1 with the address still filled in.
-- The second button is disabled after each request, then becomes "Send a new code". The wait is 60 seconds since USE-119; it was 60 minutes in USE-31, and 60 seconds before that. After it is used, the paragraph stays as it is and the wait restarts.
+- After each request the second button is marked `aria-disabled` and does nothing when pressed, never `disabled`, so it keeps focus through the wait. Then it becomes "Send a new code". The wait is 60 seconds since USE-119; it was 60 minutes in USE-31, and 60 seconds before that. After it is used, the paragraph stays as it is and the wait restarts.
 - On an error the code stays in the field, the field takes focus, and the message is announced to screen readers.
 - Whenever a new code is requested, by "Send a new code" or by "Change" followed by "Send code", the code field is emptied and any error under it is removed. An old code and its error never show beside a newly sent code.
+- While it reads "Signing in…", "Sign in" is a **Busy button** ([Components](#components)). It keeps focus, and neither a press nor Enter in the field sends the code again. The create path's "Continue" ("Checking…") and the review sign-in use this step, so they do the same. Where focus goes after the answer doesn't change.
 
 ### Sign-in email
 
@@ -582,7 +1322,7 @@ Source for the button: Google's "Sign in with Google Branding Guidelines", https
 - **The email code stays the main way in.** "Send code" keeps the only filled `accent` button. The Google button is below it, after an "or" line, as wide as its content and in Google's neutral colours. Google's page asks that its button be "at least as prominently as other third party sign-in options". There are no other third-party options, so it can sit below the app's own sign-in.
 - **The label is "Continue with Google".** It is one of the three labels Google's page allows, and it is true both for a first Google sign-in, which links Google to the account, and for later ones. "Sign up with Google" would be false, because no account is created.
 - **Google's look inside the button, the app's look around it.** The fill, border, label colour, font and the G follow Google's page. The height, the focus ring and the spacing follow this file.
-- **Three notices, not four.** The app can't tell an address that isn't Gmail or Workspace from any other failure: Supabase turns the database's refusal into a general error, and the app never reads the error's text. So "failed" explains the rule too.
+- **No separate notice for an address that isn't Gmail or Workspace.** The app can't tell such an address from any other failure: Supabase turns the database's refusal into a general error, and the app never reads the error's text. So "failed" explains the rule too.
 
 ### Where it goes
 
@@ -614,7 +1354,7 @@ It is a link, not a form button: `/sign-in/google`, with the page's `next` value
 - **The G:** 20 by 20px, Google's standard-colour G, vertically centred. It keeps its size at every text size. Never monochrome, recoloured, redrawn or stretched, and never the older flat G.
 - **Label:** Google Sans, weight 500, 0.875rem on a 1.25rem line (14/20px at the default text size), as Google's page says. Self-host it through `next/font/google` with weight 500 and the `latin` subset, loaded only on the sign-in page. It is downloaded at build time and served by the app, as Newsreader is. Fallback: the app's Geist stack.
 - **Focus:** the app's 2px `accent` outline with a 2px offset.
-- **Pressed:** the button doesn't change its words or disable itself. The label is Google's fixed text, and the browser shows that the next page is loading. Pressing twice starts the flow twice, which does no harm.
+- **Pressed:** Google's overlay, as on hover, and the button shrinks to 98% as every button does (**Press** under [Components](#components), USE-309). It doesn't change its words or disable itself. The label is Google's fixed text, and the browser shows that the next page is loading. Pressing twice starts the flow twice, which does no harm.
 - **Contrast:** label 16.5 to 1 light and 14.5 to 1 dark. The border is 4.2 to 1 on `background` light and 5.6 to 1 on `background` dark. Its text says what it is, so it never relies on colour.
 
 **The G file.** The G comes from Google's asset bundle, "Android + Web", "Show text=No, Shape=Square", in the Light and Dark themes. Use the PNG @2x or @4x, cut to the 20 by 20px square the G occupies in that button (x 10 to 30, y 10 to 30 at 1x). There is one file for each theme, because the G's square keeps that theme's fill. Don't use the bundle's SVG as it is: it draws the G's gradient with an inline `style` inside a `foreignObject`. The app's `style-src 'self'` blocks that, so the G would show without its colours. Use the SVG only if the developer shows it rendering identically under the production headers. Serve the files from the app, as `img-src 'self'` needs. They must load for a signed-out visitor, so add them to the proxy's list of public files. `alt=""`: the label names the link.
@@ -631,7 +1371,7 @@ When the flow returns to `/sign-in?google=…`, one line shows above the "Sign i
 | `no_room` (USE-106; designer, 16 December 2026) | info-circle, `foreground` | Tuckaway couldn't sign you in just now. | If you already have an account, try again. If you're new, Tuckaway isn't taking new accounts right now. |
 
 - **Any other value, or none,** shows no line.
-- **"Cancelled" is not an error,** and neither is "no account": the person chose, or used an address with no account. Only "failed" uses `danger`, always with the error icon and words.
+- **"Cancelled" is not an error,** and neither is "no account": the person chose, or used an address with no account. Only "failed" and "stopped" (USE-116) use `danger`, always with the error icon and words; "no room" is not an error either.
 - **Shown once.** After the line is drawn, `google` is removed from the address (with `next` kept), so a reload shows the plain page. The line goes when "Send code" or "Continue with Google" is pressed.
 - **Only one line.** If a USE-48 marker is also present, the Google line wins.
 - **Never in the line:** the address, Google's error text, or an error code.
@@ -655,12 +1395,12 @@ When the flow returns to `/sign-in?google=…`, one line shows above the "Sign i
 - The label "Continue with Google", exactly. No icon-only button, and never the word "Google" alone.
 - Google's colours, 4px radius, padding and 20px standard-colour G, from Google's own files. The G is never drawn by hand, recoloured or made monochrome.
 - The email code stays first and is the only filled button. The Google button is never full width and never `accent`.
-- The three notices' words, icons and colours, and that `cancelled` and `no_account` are not in `danger`.
+- The notices' words, icons and colours: the four in the table above, and `stopped` in [8. Stopped account (USE-116)](#8-stopped-account-use-116). Only `failed` and `stopped` are in `danger`; `no_account`, `cancelled` and `no_room` are not.
 - No Google script, font or image loaded from Google at run time.
 
 ### Open points
 
-- **For the architect, not blocking.** The "failed" and "no account" notices differ. Someone whose Google account uses a non-Gmail address they no longer own sees "failed" when that address has a Tuckaway account, and "no account" when it hasn't. That tells them an account exists. The "failed" words are general, so the signal is weak. Showing the "failed" words for `no_account` too would close it, at the cost of a less specific message for the common case. This is awaiting the architect's view on threat 37.
+- **Decided: "failed" and "no account" stay apart** (the architect, 22 December 2026; USE-128, decision 198). Someone whose Google account uses a non-Gmail address they no longer hold can tell from them whether that address has an account. The sign-in service's own code request already tells anyone that about any address (threat 37), and, while sign-ups are open, "no account" is what sends someone new to create an account by email. The notices above are unchanged.
 - **Stage 2** (sign-up with Google, USE-106) will need its own design: the terms box before the button, and USE-106's "sign-ups are closed" words. Not designed here. USE-106 designed sign-up by email only. A Google button on the create-account step is still not designed.
 
 ## Create an account (USE-106)
@@ -791,8 +1531,8 @@ Each view replaces the heading and everything below it. The wordmark and the tag
 | Reason | {When} | When `resetsAt` is missing, can't be read, or isn't later than the browser's clock |
 | -- | -- | -- |
 | `full_hour` | Try again in about an hour. | The same |
-| `full_day` | Try again after {time}. For example "05:30 tomorrow" or "05:30 today" | Try again tomorrow. |
-| `full_month` | Try again after {time}. For example "05:30 tomorrow", or "05:30 on 1 January" when it is further away | Try again next month. |
+| `full_day` | Try again after {time}. For example "5:30 tomorrow" or "5:30 today" | Try again tomorrow. |
+| `full_month` | Try again after {time}. For example "5:30 tomorrow", or "5:30 on 1 January" when it is further away | Try again next month. |
 
 * **When they show.** The closed view shows when the page is drawn while sign-ups are closed or the accounts are full, and when "Send code" or "Continue" is answered that way while the page is open. A full view shows only when "Send code" is answered with one of the three reasons. The page itself is drawn from the settings alone, so it never opens on a full view. Both are the same for every address, typed or not.
 * **The owner's switch, the account cap (USE-106) and USE-108's latch show "Sign-ups are closed".** The words name none of them and say nothing about when it opens. The server answers these first, so a full view never shows while sign-ups are closed or the cap is reached.
@@ -800,7 +1540,7 @@ Each view replaces the heading and everything below it. The wordmark and the tag
 * **"After", not "from".** Unlike Limits, another limit can still apply at that moment, so the words say when to try and don't promise that sign-up opens.
 * **`{time}` for `full_hour`:** none. The hour is a rolling 60 minutes, so it can open sooner or stay full longer; "in about an hour" holds either way.
 * **`{time}` for `full_day`:** `localTime(resetsAt, now)`, by the Limits rules: the browser's time zone and clock style ("5:30 AM tomorrow" in a 12-hour locale), "today" or "tomorrow" from the browser's calendar, never "midnight", never UTC. Check `resetsAt` before calling it: `localTime` returns "tomorrow" for an unreadable time, which would read "after tomorrow".
-* **`{time}` for `full_month`:** `localDateTime(resetsAt, now)` in `src/lib/limits/limits.ts`. Today or tomorrow by the browser's calendar: `localTime`'s form. Otherwise "{time} on {date}": the time as `localTime` writes it, and the date as `Intl.DateTimeFormat(locale, { day: "numeric", month: "long" })` gives it, so "05:30 on 1 January" (en-GB) or "7:00 PM on December 31" (en-US). No weekday, no year, and the month always spelled out.
+* **`{time}` for `full_month`:** `localDateTime(resetsAt, now)` in `src/lib/limits/limits.ts`. Today or tomorrow by the browser's calendar: `localTime`'s form. Otherwise "{time} on {date}": the time as `localTime` writes it, and the date as `Intl.DateTimeFormat(locale, { day: "numeric", month: "long" })` gives it, so "5:30 on 1 January" (en-GB) or "7:00 PM on December 31" (en-US). No weekday, no year, and the month always spelled out.
 * **Drawn in the browser only.** A full view appears after the reply, in the browser, so the time is always local. If a full view is ever drawn on the server, it uses the fallback sentence, never a time worked out on the server.
 * **No number, no limit and no count,** in the words or anywhere on the page.
 * No icon and no `danger`. Nothing is broken, and the words carry it.
@@ -942,7 +1682,7 @@ The code step stays. The code field keeps its text. The answer goes 8px below "S
 
 ## Home (USE-18)
 
-Layout, top to bottom: top bar; search box; section label "RECENT" in `caps`, colour `muted`, with a hairline below; the item rows; "Show more"; the Save button floating at the bottom right. The list has 96px of bottom padding so the Save button never covers the last row.
+Layout, top to bottom: top bar; search box; section label "RECENT" in `caps`, colour `muted`, with a hairline below; the item rows; "Show more"; the Save button floating at the bottom right. The list has 6rem (96px at the default text size) of bottom padding so the Save button never covers the last row, at any text size. The Save button also never covers the control that has focus (USE-184; see the Save button under [Components](#components)).
 
 The search box sits 12px below the top bar and the section label 16px below the box. While the box holds a query the section label and rows show search results instead; see [Search](#search-use-20). In the empty state there is no search box.
 
@@ -956,17 +1696,119 @@ The top bar's only action on a phone is a text button, "Settings", in `muted`. I
 | Empty | The guide: see [First screen: ways to save (USE-107)](#first-screen-ways-to-save-use-107). No section label and no search box. |
 | Loaded | Stitch: Home - Loaded. Newest first |
 | More to load | An outlined "Show more" button, full width, 16px below the last row |
-| Loading more | The button reads "Loading…" and is disabled |
+| Loading more | The button reads "Loading…" and is a **Busy button** ([Components](#components)): it keeps focus, and a press sends nothing. After a failure it doesn't move either: see below |
 | No more | No button and no message |
 | Could not load | In place of the list: heading "Couldn't load your items", paragraph "Check your connection and try again.", outlined button "Try again". If items were saved in this visit, they are listed first under the section label "Saved in this visit", and the error block follows 40px below the last row. The search box stays above all of it |
 | Could not load more | Rows stay. Below them, error icon and "Couldn't load more." in `danger`, then the "Show more" button reading "Try again" |
 | Signed out while loading more | Rows stay. Below them, error icon and "You've been signed out. Sign in again to see more." in `danger`, then a text button "Sign in again" in place of "Show more" |
-| The tab is out of date | The browser has become signed in to another account in another tab, and this tab pressed "Show more" or saved. The notice replaces everything below the top bar (a search box, when there is one, goes too): heading "This tab is out of date", paragraph "You're signed in to a different account now. Reload to see that account's items.", outlined button "Reload". All item data held in the page is dropped and no rows of either account are shown. Copy reviewed by the designer |
+| The tab is out of date | The browser has become signed in to another account in another tab, and this tab pressed "Show more" or saved. The notice replaces everything below the top bar (a search box, when there is one, goes too): heading "This tab is out of date", paragraph "You're signed in to a different account now. Reload to see that account's items.", outlined button "Reload". All item data held in the page is dropped and no rows of either account are shown. Focus moves as the **Out-of-date notice** says ([Components](#components)). Copy reviewed by the designer |
 | Offline | Not part of USE-18. A later issue adds a line under the top bar |
 
-"Show more" is a button, not automatic loading on scroll, so the page never moves on its own and the end of the list can be reached.
+**"Try again" after a failure** (USE-239). A line shows above the button after a failed press, such as "Couldn't load more." or the minute's line ([Limits](#limits-use-100-use-101-use-102-use-116-use-189), section 0), and the button reads "Try again". When it is pressed:
 
-Coming back from an item, home shows what it showed before: the same rows with every loaded page, at the same scroll position, with focus on the row that was opened. This is kept in memory only.
+* **Nothing moves while it loads.** The line's words go, but its space stays at the height it had, with the gap below it. The button, now "Loading…", stays exactly where it was, at 320px with 200% text too. Nothing in that space is shown or read.
+* **The answer shows in that space.** A line that comes back is put in afresh, so a screen reader says it as it does today, even when its words are the same. If the answer needs more or less room than the line before it, what is below moves then, once. New rows show above, as today, and the day's line and the signed-out message take the button's place, as today.
+* **Until now** the line went at the press, so the button moved up under the finger: by 32px at 320px, and by 102px with 200% text. After the minute's line, by 51px and 181px.
+
+**Where focus goes when "Show more" goes** (USE-240). Focus never falls to the page. It moves only if it was on the button:
+
+* **The last page comes:** the button goes, and focus moves to the first new row, where the rows just loaded start. If that page brought no row, focus moves to the last row.
+* **Signed out:** "Sign in again" takes the button's place, and focus moves to it, as the item page's picture does (USE-148). The message above it is read out as today.
+* **The day's line** takes the button's place and its focus, as [Limits](#limits-use-100-use-101-use-102-use-116-use-189) says.
+* **A page that isn't the last, a failure and the minute's line** leave the button in place, and it keeps focus.
+* Focus is moved in the same task as the change that removes the button, before anything is painted. Nothing new is announced: a screen reader reads the row or the link that takes focus.
+
+"Show more" is a button, not automatic loading on scroll, so the page never moves on its own and the end of the list can be reached. The one move it makes follows the person's own press. On a phone, if "Couldn't load more." or the minute's line would push "Try again" under the floating Save button, the page moves just enough to keep it clear (USE-258; see the Save button under [Components](#components)).
+
+Coming back from an item, home shows what it showed before: the same rows with every loaded page, at the same scroll position, with focus on the row that was opened. This is kept in memory only. It is the same once the router has let home go: see [Home made again (USE-193)](#home-made-again-use-193). Where focus goes on a Back from any other page, and when the control it would go to is gone, is in [Focus when home is shown again (USE-188)](#focus-when-home-is-shown-again-use-188).
+
+### Focus when home is shown again (USE-188)
+
+*Designer, 22 December 2026.* This covers home shown again by a step through history: Back or Forward, by the browser, the system's back gesture or an item's "Back". Arriving at home by a link, such as the wordmark or Settings' "Back", is unchanged: focus goes where home puts it on arrival.
+
+1. **Focus goes back to the control on home that led away.**
+   * That is the row that was opened, the top bar's "Settings", the import row, or a link in the guide for an empty library.
+   * It doesn't matter how many pages the person went through. Two steps back through history from the import page, through Settings, land on "Settings". (Settings' own "Back" is a link, so it arrives as above.)
+   * So the row that was opened takes focus only on the Back from its own item. A later Back from Settings goes to "Settings", even though that row was opened earlier in the visit.
+   * Going Forward to the item and Back again still lands on its row, as before.
+2. **The page doesn't move.** Home comes back at the scroll position it was left at (USE-154), so the control is where the person left it.
+3. **When that control is gone:**
+   * A row that was deleted, or that has folded into the import row (USE-161): the row that took its place, else the row above. If no row is left, the empty state's heading or the "No matches" line. This is the rule after a delete ([Delete an item (USE-45)](#delete-an-item-use-45)), now for any row that is gone.
+   * Any other control, such as a guide link once the list has replaced the guide: the page's heading "Saved items". It is hidden from view, takes focus by script only (tabindex -1), and shows no outline.
+   * **A link in the guide, on a Back to an empty library.** Home that was empty shows the loading list until its answer is in (USE-154), so the link isn't there yet. Focus waits on the heading "Saved items". When the answer is drawn, if focus is still on the heading, it goes back to the link. If an import has started, it goes to the import row instead, which leads to the same page. If rows came instead, focus stays on the heading. If the person moved focus meanwhile, it stays where they put it. A screen reader may say the heading and then the link.
+4. **After home's answer.** Home reads its list again when it is shown (USE-154). If the answer takes away the control that has focus, such as a row that folds, focus moves at once as in 3. Focus never falls to the page itself (`body`), in a production build or under StrictMode.
+5. **Nothing new is announced.** The screen reader reads the control that takes focus. A row that folded says nothing, as home says nothing about its other changes on return (USE-154). After a delete, "Item deleted." is still announced once (USE-45).
+
+| Variant | Where focus goes on a Back | Verdict |
+|---|---|---|
+| A | The control that led away from home, with the rule above when it is gone | **Taken.** It is where the person was. A browser does the same when it restores a page from its cache. On a Back from Settings it is "Settings", so a row that folds can't take focus with it. The product owner recommended it (USE-192) |
+| B | Always the row that was opened, else the row that took its place | Not taken. On a Back from Settings it puts focus deep in the list, where the person wasn't |
+| C | The section label "Recent" | Not taken. In a long list the person loses their place, and the label isn't focusable today |
+
+### Home made again (USE-193)
+
+*Designer, 22 December 2026.* The router keeps home for a while after it is left. Once three other pages have been opened it lets home go, and a step back through history makes home again. Until now, home made again showed only its first page: the rows from "Show more" were gone, and so was the person's place among them.
+
+From USE-193, home made again shows its list exactly as home kept by the router does. The person can't tell from the list which of the two happened. There is no new state and there are no new words.
+
+Stitch: Home - Made again, back at the place (C) (USE-193), and Home - Made again, back from Settings (USE-193). The focused row's outline is the row's own, as built: 2px `accent`, 2px inside the row's full width. Stitch draws it inside the side padding.
+
+1. **The same rows, at once.** Home draws every row it showed when it was left, the pages from "Show more" included, in its first frame, however long the list was. A list longer than 150 rows comes back whole (the product owner's note on Done when 3, 22 December 2026). There is no loading list, and the list doesn't grow while the person watches.
+2. **The same place.** Home comes back at the scroll position it was left at, as a kept home does. The control that led away (USE-188, rule 1) is where the person left it on screen: a row opened far down the list is at the same height in the view, and when home was left from the top bar, as by "Settings", home shows from the top. The place is there in the first frame the person sees: they never see the top of the list and then a jump. If the window's width or the text size has changed meanwhile, the place can shift a little, as it does for a kept home, and focus is still on that control.
+   * For the developer: no script places the view. Home is drawn with the same rows, and so the same height, in its first frame, and the browser puts the view back where it was, as it does for a kept home (the plan on USE-193).
+3. **The same focus.** As [Focus when home is shown again (USE-188)](#focus-when-home-is-shown-again-use-188): on the control that led away, with its rule 3 when that control is gone. The row opened is the one that has the outline, at its place.
+4. **Then up to date, as a kept home is** (USE-154, and USE-190 for how many pages that reads). What was saved meanwhile joins at the top, the rows on screen don't move, and nothing says so. With no answer, a refusal or no connection, home stays as it was drawn. After more than five pages (150 items) were saved meanwhile, the list starts over from the newest, as it does for a kept home. A row deleted meanwhile goes as it does for a kept home. If it had focus, focus moves as USE-188's rule 3 says.
+5. **In memory only, for one account, for the life of the page.** The rows are held in the page's memory, for the account they were read for, never in the browser's storage or the address. A reload, a sign-in, a sign-out or closing the tab drops them, and so do a page drawn for another account and "This tab is out of date". Home then starts from its first page, as it does today.
+6. **Only a step through history uses them:** Back or Forward, as in USE-188. Home reached by a link, such as the wordmark, is drawn as it is today.
+7. **When a search was on screen as the router let home go,** home made again shows the search, as a kept home does: see [Home made again with a search (USE-249)](#home-made-again-with-a-search-use-249).
+
+Not part of this:
+* A new design for what shows above the list. The import row, its estimate, the paused notice and the image allowance's notice come back with the rows, as home held them, so that the first frame has the same height (rule 2). They are then brought up to date as on a kept home (rule 4). The invitation and the other notices show as they do today when home is made again.
+
+| Variant | Home made again with rows from "Show more" | Verdict |
+|---|---|---|
+| A | The rows it showed, held for the life of the page, drawn at once at the place | **Taken** (the architect agreed to hold the rows in the page's memory, 22 December 2026). It looks the same as a kept home, in every state. A read that fails changes nothing on screen, as for a kept home |
+| B | The loading list under the search box while home reads its pages again, up to five, then the list at the place | Not taken. A loading list where the person expects their list, a row more than five pages down can't come back, and a read that fails needs a state of its own: the rows read so far with "Couldn't load more." and "Try again" |
+| C | The first page at once, then the rest added below as it is read | Not taken. The place can't be set until the reading reaches it, so the view jumps, or the person starts at the top and focus is far below them |
+
+### Home made again with a search (USE-249)
+
+*Designer, 22 December 2026.* Results open their item, and Back brings the search back: the same query, the same results, the same place, with focus on the result that was opened ("Returning to a search" in [Built in USE-21](#built-in-use-21)). That held only while the router kept home. Once it let home go, home made again showed its list instead, and the person had to type the search again and find their place.
+
+From USE-249, home made again shows the search exactly as a kept home does. The search is held with home's rows ([Home made again (USE-193)](#home-made-again-use-193)). There is no new state and there are no new words.
+
+Stitch: no new screen, because nothing new is drawn. What shows is Search - Results, or Search - Best 50, with the opened result focused as in Home - Made again, back at the place (C) (USE-193).
+
+1. **The same search, at once.** The box holds the text it held, exactly as typed. Below it, in the first frame, is what was there when home was left: the matches with their label ("1 match", "14 matches" or "Best 50 matches") and the best-50 line; "No matches"; the error block, including "Too many searches" (USE-116); or the signed-out block. A refusal that came after home was left shows too (rule 3). With one character not yet searched, the list is below the box, as it was. There is no loading list and no "Searching…", and the list never shows first.
+2. **The same place and the same focus,** as USE-193's rules 2 and 3. After a result was opened, that result has focus, at the height in the view where the person left it. A search left by "Settings" comes back from the top, with focus on "Settings". When the result that was opened is gone, because it was deleted in this visit, focus goes to the result that took its place, else the one above, else the "No matches" heading (USE-188, rule 3).
+   * For the developer: no script places the view. Home's first frame has the text in the box, the invitation hidden as it is whenever the box holds text, the same label and the same rows. So the page has the same height, and the browser puts the view back where it was, as for a kept home.
+3. **Nothing is sent on return.** The text isn't searched again, so nothing more goes to the AI provider and nothing more counts against search's limits. A search is sent when the person asks for one, by Enter, by "Try again" or by changing the text, as on a kept home. With no connection, the search comes back the same, because it needs nothing from the server.
+   * **A search still on its way when home was left** comes back given up, as "Returning to a search" says. The box holds its text. Below it is what was on screen while it was on its way: the earlier matches with their label, or the list. "Searching…" doesn't show, and Enter searches again. An answer that came after home was left isn't shown, with one exception: a refusal, "Too many searches" or "Too many searches today". USE-116 puts a refusal on the text in the box, whichever search it answered, so one that came while home was away shows when home comes back, as the error block for that text, on a kept home and on home made again alike (arch194's plan, 22 December 2026). Showing it sends nothing. If it was the minute's refusal and the minute ended while the person was away, the text is searched once, as "The one search that can follow by itself" says below.
+   * For the developer: on return, the typing pause sends nothing, even when the text in the box isn't the query whose matches are on screen.
+   * **The one search that can follow by itself** is the one a kept home sends too. When search was turned away for a minute (USE-116) and the minute ended while the person was away, the text in the box is searched once, after the usual pause, as USE-116 designed. The search that was turned away never reached the AI provider: the limits are checked before anything is asked of it. Done when 4 names this as its one exception (the product owner, 22 December 2026).
+4. **Then up to date, as a kept home is.** The matches are not searched again (the issue's "Out of scope"). What this tab saw in this visit shows on them, as on a kept home:
+   * A result whose item was opened shows what its page last showed: its status, title and site, "Not analyzed", or "This item can't be shown". Its reason line keeps saying what a new title doesn't show (USE-50).
+   * A result deleted in this visit is left out, and the label counts one fewer. If it was the only match, "No matches" shows.
+   * A change this tab didn't see, made in another tab or by the reading in the background, shows when the person searches again, as on a kept home.
+   * Behind the search, home reads its list as it does whenever it is shown again (USE-154), so clearing the search shows what was saved meanwhile.
+5. **In memory only, for one account, for the life of the page.** The text and what was below the box are held with home's rows, for the account they were read for. They are never in the browser's storage, the address or the history entry. A reload, a sign-in, a sign-out or closing the tab drops them, and so do a page drawn for another account and "This tab is out of date". Home then starts with the box empty, as it does today.
+6. **What comes back is what home showed when it was last left.** A search cleared before leaving doesn't come back, and a new search on home made again replaces the old one. The wordmark clears it, as on a kept home.
+7. **Only a step through history brings it back:** Back or Forward, as USE-193's rule 6 says. Home reached by a link once the router has let it go, such as Settings' "Back", shows the box empty and its list from the top, as it does today.
+8. **Clearing the search** on home made again brings the list back as on a kept home: every row the list had (USE-193), from the top, with focus in the box. The matches are at most 50 rows, so how long the list is doesn't change what comes back of the search.
+9. **Nothing new is announced:** not the count, and not "Search cleared". The screen reader reads the control that takes focus (USE-188, rule 5).
+   * For the developer: the hidden status region starts empty on home made again. What it said before home was left isn't written to it again.
+
+Decided by the product owner on 22 December 2026: the minute's search in rule 3 is sent as a kept home sends it, and Done when 4 names it as its one exception. Sending nothing until "Try again" or Enter was the alternative; it would have made home made again differ from a kept home.
+
+Not part of this:
+* Links to home once the router has let it go, such as Settings' "Back" (rule 7). A kept home reached by that link can still show the search. The product owner accepted this, with no follow-up (22 December 2026).
+* A search history, saved searches, a search kept across a reload, a new tab or another visit, and searching again on return to bring the matches up to date (the issue's "Out of scope").
+
+| Variant | Home made again after a search | Verdict |
+|---|---|---|
+| A | The search as it was left: the text, what was below the box, the place and the focus, at once | **Taken.** It looks the same as a kept home, in every state, and sends nothing |
+| B | The list, with the text kept in the box, and Enter to search again | Not taken. Nothing is sent, but the matches and the person's place are gone, which is what USE-249 fixes |
+| C | The text searched again on return | Not taken. It asks the AI provider again and counts against search's limits (Done when 4). "Searching…" shows where the person expects their matches, and the answer can differ, so the place and focus can't be kept |
 
 ### Copy
 
@@ -1007,7 +1849,7 @@ The Save button opens a sheet. Focus goes to the text field.
 | Primary button while saving | Saving… |
 | Error, could not save: no usable answer came back | Couldn't save. Check your connection and try again. |
 | Error, could not save: the server or storage failed (a 5xx answer) | Couldn't save. Something went wrong on our side. Try again. |
-| Error, could not save: refused for now, another try can work (409, or a 429 without a code that [Limits](#limits-use-100-use-101-use-102-use-116) covers) | Couldn't save. Try again. |
+| Error, could not save: refused for now, another try can work (409, or a 429 without a code that [Limits](#limits-use-100-use-101-use-102-use-116-use-189) covers) | Couldn't save. Try again. |
 | Error, could not save: refused, and the same request would be refused again (400, 413, a 409 `id_conflict` and other 4xx) | Couldn't save this. |
 | Error, signed out | You've been signed out, so this wasn't saved. Signing in again clears this form, so copy your text first. |
 | Error, signed out, action | Sign in again |
@@ -1017,14 +1859,19 @@ The Save button opens a sheet. Focus goes to the text field.
 
 - **One field, no kind picker.** The app decides link or note from what was typed and says which in the helper text. The helper is empty while the field is empty.
 - **Image.** "Choose an image" opens the system picker. Once chosen, the button is replaced by the image row with a 56px preview. One image per save.
+- **Where focus goes when the image button goes** (USE-240). Focus never falls to the page. It moves only if it was on the control that goes:
+  - **While the chosen image is made smaller,** "Choose an image" stays in place, marked `aria-disabled`, never `disabled`, so it keeps focus. A press does nothing, and it looks as it does today.
+  - **Once the image row shows,** focus moves to its "Remove". If the file can't be used, the button stays with focus, and the error is read out as today.
+  - **After "Remove",** focus moves to "Choose an image", which takes the row's place.
+  - Focus is moved in the same task as the change that removes the old control, before anything is painted. Nothing new is announced: a screen reader reads the control that takes focus.
 - **Switch.** Starts at the owner's "Don't analyze new items" setting for every new draft: off unless that setting is on. It is never carried from one save to the next. See [Don't analyze by default](#dont-analyze-by-default-use-25).
 - **Closing does not discard.** If the sheet is closed with text, an image or the switch on, that draft is kept in memory for the rest of the visit and the sheet opens with it next time, switch included. It is cleared when it is saved or when the person empties it. It is never written to storage, so a reload starts fresh.
 - **Save** is disabled until the field has text or an image is chosen.
-- While the button reads "Saving…", the field is read-only and the switch, the image button and "Remove" are disabled.
+- While the button reads "Saving…", it is a **Busy button** ([Components](#components)) and keeps focus. The field is read-only. The switch, the image button and "Remove" are marked `aria-disabled` and do nothing, never `disabled`.
 - **After Save** the sheet closes and the item is at the top of the list at once: a link or note as pending, an image as "Uploading…" then pending. With the switch on, the item shows as ready with "Not analyzed".
 - **If saving fails** the sheet stays open with everything still filled in, and the error shows above the primary button with an error icon.
 - **If the reply says the person is signed out,** the sheet stays open with everything in it and shows the signed-out message with a "Sign in again" text button below it. The draft is not carried through sign-in, and the message says so.
-- **If the reply says the tab is out of date** (written by the team, awaiting the designer's review), nothing was saved. The sheet stays open with everything in it and shows the out-of-date message with a "Reload" text button directly below it, styled as "Sign in again" is. "Saved." is not shown or announced, and the list behind the sheet is replaced by the out-of-date notice.
+- **If the reply says the tab is out of date** (written by the team, awaiting the designer's review), nothing was saved. The sheet stays open with everything in it and shows the out-of-date message with a "Reload" text button directly below it, styled as "Sign in again" is. "Saved." is not shown or announced, and the list behind the sheet is replaced by the out-of-date notice. When the sheet closes, focus moves to the notice's heading, as the **Out-of-date notice** says ([Components](#components)).
 - Pasting is the system's own paste. The app does not read the clipboard, so no permission prompt appears and nothing is saved before the person has had the chance to set the switch.
 
 ### Desktop
@@ -1052,9 +1899,9 @@ Home is built to this section. These are the places where the build differs from
 
 - **Rows are links** to the item page since USE-21. A failed row has no button of its own.
 - **Pending and failed rows also show the time**, after the status: "Reading this page… · Just now". The row of an image that is still uploading shows no time.
-- **Thumbnails.** An image row shows the saved image itself, scaled down by the browser, over the placeholder. A link row always shows the placeholder, because link thumbnails are not built. An image that fails to load leaves the placeholder showing.
+- **Thumbnails.** An image row shows the saved image itself, scaled down by the browser, over the placeholder. A link row always shows the placeholder, because link thumbnails are not built. An image that fails to load leaves the placeholder showing, and never the browser's broken-image icon, even before the page's script runs (USE-148; see [Thumbnail placeholder](#components)).
 - **What counts as a link.** The field holds a link when its text is one address that starts with `http://` or `https://` and nothing else. An address typed without that start, such as `example.com`, is saved as a note, and the helper text says so and how to make it a link. That helper shows only for text that looks like a host: no spaces, labels separated by dots, the last label two or more letters, then perhaps a port and a path. `hello.`, `e.g.`, `3.14` and `a.b` get the plain note helper.
-- **Which error shows.** "Check your connection" shows only when no usable answer came back. A 5xx answer shows the "on our side" message. A 409 or 429 shows "Couldn't save. Try again.", except a 409 `id_conflict`: the item id is taken, and an unchanged retry sends the same id, so it shows "Couldn't save this." like any other 4xx, with no invitation to retry. A refused upload link (401 or 403 from storage) counts as "try again", since the next try gets a new link.
+- **Which error shows.** "Check your connection" shows only when no usable answer came back. A 5xx answer shows the "on our side" message. A 409 or 429 shows "Couldn't save. Try again.", except a 409 `id_conflict`: the item id is taken, and an unchanged retry sends the same id, so it shows "Couldn't save this." like any other 4xx, with no invitation to retry. Since USE-101 the image's bytes go to the app's own upload endpoint, whose answers read the same way, except a 409 `upload_exists`: an earlier try stored the file, so the save goes on to its last step.
 - **"Sign in again" and "Reload" under a message** are text buttons in `accent`, `label` size, weight 500, at least 44px tall, left aligned, not underlined, directly below the message. "Sign in again" is a link to `/sign-in` that loads it as a new page.
 - **Kept draft.** Built as designed: closing by the scrim, Escape or the close button keeps a draft that has text, an image or the switch on, and Save opens with it. Leaving home while the sheet is open closes it the same way, and it stays closed when home is shown again (USE-149). The fallback (a scrim tap that does nothing) was not needed. The draft is held with the rest of the page's per-account state, so it goes on sign-out, on a change of account and on reload.
 - **Other tabs.** When the session changes in another tab (sign-out, or sign-in as someone else), a tab showing items checks with the server and, if it is no longer signed in as the account it was drawn for, loads itself again without being pressed: to the sign-in screen, or to the other account's home. An unsaved draft in that tab is lost. It checks again when the tab comes back to the front. The out-of-date notice above is what shows if a press gets there first.
@@ -1066,7 +1913,7 @@ Home is built to this section. These are the places where the build differs from
 - **Screen readers.** A row reads its kind before the title ("Link: …"). "Uploading…" and "Saved." are announced after a save. The helper text under the field is announced when it changes between link and note. Every save announces, also when two in a row say the same "Saved.": the second differs by a trailing no-break space, which is not shown or spoken. Checked in the page's markup only, not with a screen reader.
 - **Sizes in rem.** The Save button is at least 3.5rem tall (56px) on a phone and at least 2.75rem (44px) in the desktop top bar, and the top bar is at least 3.5rem tall. They grow with the person's text size. Thumbnails, the skeleton square, the image preview and the switch do not: they are fixed in px.
 - **Switch.** The check mark on the white thumb is `#1F1B16` in both themes, since the thumb does not change with the theme.
-- **Desktop dialog.** It has a 1px `border` line on all sides. It does not slide; it appears at once.
+- **Desktop dialog.** It has a 1px `border` line on all sides. It does not slide: it fades in rising 8px, and fades out sinking 8px (USE-311; [Spacing, shape and motion](#spacing-shape-and-motion)).
 - **Top bar on desktop.** The Save button sits 8px to the left of "Settings" ("Sign out" until USE-17).
 - **The wordmark is a link to home** with the accessible name "Tuckaway, home", not underlined.
 - **Image size.** A chosen image is redrawn so its longest side is at most 2000px and saved as WebP, or as JPEG where the browser cannot write WebP.
@@ -1166,7 +2013,7 @@ Line 2 by state. Bracketed words are links. Since USE-175 (18 December 2026), "N
 | Not known | Yes | info | What you save and what you type in search are sent to an AI provider, so that your items can be described and found. If [Don't analyze new items] is on in Settings, what you save isn't sent, but what you type in search is still sent; the [privacy policy] names the providers. |
 | Not known | No | info | Unless [Don't analyze new items] is on in Settings, what you save is sent to an AI provider, so that it can be described and found by search. The [privacy policy] names the providers. |
 
-* **[Don't analyze new items]** links to Settings, with the "New items" heading at the top and focused (`tabindex="-1"`, no outline), as "See your capture tokens" does. It sits in a line of text, so it is underlined, in `accent`.
+* **[Don't analyze new items]** links to Settings, with the "New items" heading at the top and focused (`tabindex="-1"`, no outline), as "See your capture tokens" does. Once USE-322 is built, that heading is "What's sent to an AI provider" (A8), at the same `#new-items`. It sits in a line of text, so it is underlined, in `accent`.
 * **[privacy policy]** goes to the deployment's privacy policy address (USE-99) in a new tab. Its name is "privacy policy", then " (opens in a new tab)" as visually hidden text. Underlined, in `accent`. When the deployment has no address, only the words that hold that link are left out; what is said about search always stays. Line 2 then ends at "in Settings." (Off), "by its link and your note." (On, search not sent), "to find items by meaning." (On, search sent), "is still sent." (Not known, search sent) or "found by search." (Not known, search not sent).
 * **"Search sends what is typed"** is the same test as the Settings line about searching (USE-55): an embedding model is set.
 * **The note never changes while the page is open.** If the setting is changed in another tab, it is right at the next load.
@@ -1216,7 +2063,7 @@ Line 2 by state. Bracketed words are links. Since USE-175 (18 December 2026), "N
 
 * **A1.** Home already holds the setting (`skipAi`). It also needs whether search sends what is typed (as Settings has `searchSendsQueries`), and the privacy policy address. Both are deployment values with no per-user data.
 * **A2.** The Play listing address is a deployment value (USE-74). Without it, the "Install from Google Play" action is not drawn.
-* **A3.** Settings' "New items" heading takes `tabindex="-1"`, and the link that lands on it focuses it, as the "Capture tokens" heading does.
+* **A3.** Settings' "New items" heading takes `tabindex="-1"`, and the link that lands on it focuses it, as the "Capture tokens" heading does. USE-322 renames that heading "What's sent to an AI provider" (A8), and it keeps both.
 * **A4.** Nothing new is stored, in the browser or on the server.
 * **A5.** The share page's privacy line (USE-22) is unchanged. A new account's first share, made straight after signing up through a share, is still told there, while the item is pending, before it is read.
 
@@ -1290,7 +2137,7 @@ Hairlines start and end where they do on home, so the two pages line up.
 
 **Token box.** Shows the token once, in the reveal step. `sunken` fill, 1px `border` border, 6px radius, 16px padding. Text in Geist Mono at `body` size (16px), weight 400, line height 1.5, colour `foreground`, no letter spacing. The token is 47 characters and wraps onto two or three lines, breaking anywhere (`overflow-wrap: anywhere; word-break: break-all`). It is never cut, shortened, hidden behind dots or scrolled sideways. A tap or click selects the whole token (`user-select: all`). It is a text element, not a form field, so no browser or password manager offers to save it, and spell checking and translation are off (`translate="no"`). Contrast: `foreground` on `sunken` is 14.5 to 1 in light and 11.9 to 1 in dark.
 
-**Button, danger.** The primary button with a `danger` fill and a `background` label, for the confirming step of an action that cannot be undone. 52px tall, `body` weight 500, 6px radius. Hover and pressed: the fill is 88% `danger` mixed with 12% `foreground`. Busy and focus as the primary button. Label contrast is 6.8 to 1 in light and 9.1 to 1 in dark. Used once on this screen, for "Revoke token". It never appears on the page itself, only inside a confirmation.
+**Button, danger.** The primary button with a `danger` fill and a `background` label, for the confirming step of an action that cannot be undone. 52px tall, `body` weight 500, 6px radius. Hover and pressed: the fill is 88% `danger` mixed with 12% `foreground`, and pressed it also shrinks (**Press** under [Components](#components)). Busy and focus as the primary button. Label contrast is 6.8 to 1 in light and 9.1 to 1 in dark. Used once on this screen, for "Revoke token". It never appears on the page itself, only inside a confirmation.
 
 No other new components. The sheets are the Sheet; the label field is the Text field; "Create a token", "Revoke", "Done", "Cancel" and "Sign out" are outlined buttons; "Create token", "Copy token" and "Back to the token" are primary buttons.
 
@@ -1326,7 +2173,7 @@ No other new components. The sheets are the Sheet; the label field is the Text f
 | Account line | Signed in as, then the address |
 | Account button | Sign out |
 
-Token saves count towards the account's daily limit of new items, shown in [Limits](#limits-use-100-use-101-use-102-use-116). The line names no number, because numbers come from the server. A deployment can set `CAPTURE_TOKEN_DAILY_CAP` lower to stop token saves sooner; the line stays true.
+Token saves count towards the account's daily limit of new items, shown in [Limits](#limits-use-100-use-101-use-102-use-116-use-189). The line names no number, because numbers come from the server. A deployment can set `CAPTURE_TOKEN_DAILY_CAP` lower to stop token saves sooner; the line stays true.
 
 ### Create a token
 
@@ -1389,7 +2236,7 @@ Contents, top to bottom:
 - **Leaving after a copy worked:** the sheet closes, focus returns to "Create a token", and the new token is the first row, reading "Never used".
 - **Leaving before any copy worked:** the sheet shows the confirmation below instead of closing.
 - **Reloading the page or closing the app on this step:** the token is gone. The app does not show a browser "leave this page?" prompt, because phones do not show it reliably. The token's row is in the list as "Never used"; the owner revokes it and creates another.
-- The token lives only in this step's memory. It is never in the address, in storage, in the list or in a log, and it is cleared when the sheet closes. There is no way to show it again.
+- The token lives only in this step's memory. It is never in the address, in storage, in the list or in a log. When the sheet closes, it slides away still showing the token, for 180ms (100ms with reduced motion), and takes no taps or focus while it does. The token is gone once the sheet has slid away, and at once if the page is left or hidden, or the sheet opens again. There is no way to show it again.
 
 ### Leave without copying
 
@@ -1427,7 +2274,7 @@ Contents, top to bottom: header row (heading, close button); 12px; the token's l
 | Announcement after revoking | Token revoked. |
 
 - "Cancel", the close button, Escape and the scrim close the sheet and change nothing. Focus returns to the row's "Revoke" button.
-- While the button reads "Revoking…", both buttons are disabled and the sheet cannot be closed.
+- While the button reads "Revoking…", it is a **Busy button** ([Components](#components)) and keeps focus. "Cancel" and the close button are marked `aria-disabled` and do nothing, and the sheet cannot be closed.
 - On success the sheet closes and the row moves to the revoked group in its revoked state. Its "Revoke" button no longer exists, so focus goes to the row itself.
 - On failure the sheet stays open with the error above the danger button, with an error icon. The error says the token is still active, because someone revoking a leaked token must not believe it worked.
 
@@ -1493,7 +2340,7 @@ The settings page is built to this section. These are the places where the build
 - **Buttons at work** ("Creating…", "Revoking…", "Try again" while it asks) are marked `aria-disabled`, not `disabled`, so they keep focus, as the accessibility checks ask. A sheet's close button and "Cancel" are marked the same way while it works and do nothing.
 - **Line 2 of a row** is built like the item row's metadata line: each part keeps its own separator, and no line starts or ends with " · ".
 - **Dates** are drawn in UTC by the server and in the device's time zone as soon as the page runs.
-- **Desktop dialog.** As the add sheet: a 1px `border` on all sides, and it appears at once.
+- **Desktop dialog.** As the add sheet's, a 1px `border` on all sides, and it moves as the add sheet's does (USE-311, USE-332).
 - **A copy that gets no answer.** If the browser has not said whether the copy worked after 3 seconds, the failure line shows. Chrome was seen leaving the request unanswered.
 - **Leaving the page while a sheet is open.** Next.js keeps a page that is left, hidden, and shows it again on Back, Forward or a link. As the settings page is hidden, its sheet is closed and given up, whatever step it was on, and a token on it is dropped from the page. Coming back shows the list, with a token made meanwhile as a row reading "Never used", never the token. Leaving the token step by the browser's Back does not ask "Leave without copying?" first: the browser does not let a page hold up its own Back. No link on the page can be pressed while the token step is open, because the sheet is modal.
 - **Returning by "Settings" after leaving by "Back"** in the same visit otherwise shows the page as it was left, so "Last used" is not read again until the page is loaded again.
@@ -1643,7 +2490,7 @@ USE-105 puts two more lines in the same place: "Your account is deleted." and "Y
 ### Phone, desktop, 320px, 200% text and dark theme
 
 - **Phone.** The control is at the end of settings; the confirmation's buttons are in the lower half of the screen, in thumb reach.
-- **Desktop.** From 768px the 640px column; the button stays as wide as its label. The confirmation is the 480px dialog, 12px radius, 24px padding, with a 1px `border` on all sides, appearing at once.
+- **Desktop.** From 768px the 640px column; the button stays as wide as its label. The confirmation is the 480px dialog, 12px radius, 24px padding, with a 1px `border` on all sides, fading in as it rises 8px (moment 4).
 - **320px and 200% text.** The paragraph and lines wrap; icons keep 16px and align with the first line. When the sheet is taller than the screen less 24px, it scrolls inside its frame, header row included, and focus on "Cancel" scrolls into view. Buttons never clip their labels.
 - **Dark theme.** Tokens only. Stitch: Settings - Sign out everywhere, working, dark. The danger button is `#F2A69E` with a `#1A1714` label, 9.1 to 1; the lines are `muted` `#A99F92`, 6.9 to 1; the token link is `accent` `#8FC7B4`, 9.4 to 1.
 - **Not by colour alone.** Failures have an error icon and words; the done line a check icon; the ended line an info icon. The page button and the danger button differ by place and wording, not only by colour.
@@ -1680,10 +2527,10 @@ Everything that came from a page, a picture or a model is shown as plain text. T
 
 - Every row on home and in search results is a link to its item. See [Item row](#components).
 - The top bar has the wordmark on the left and one action on the right: the `muted` text button "Back" with a 16px left-arrow icon, the same control in the same place as on settings. There is no Save button on this page, on phone or desktop. The top bar is therefore set per page, not once for the whole signed-in area; see [Top bar per page](#top-bar-per-page).
-- **Back returns to where the person was.** When they came from home in this visit, "Back" goes one step back in history, exactly like the browser's back button, and home shows what it showed before: the same rows, with every page loaded by "Show more"; or the same search query and results; at the same scroll position; with keyboard focus on the row that was opened. The list is then brought up to date in place (USE-154): what was saved meanwhile, and imported images read meanwhile, take their place in it, the rows on screen stay where they are when the list is scrolled down, and nothing says so. On the Back from the item, the row that was opened stays, with focus on it, even when the item is now counted in the import row, as an imported image is after "Analyze this" or "Try again". It also stays on a later Back to home made before home has been read once since then, as when the person goes to Settings and back while home is still being read. Otherwise it folds into the import row the next time home is read, on a later Back or by a link to home (USE-161). The one exception: after more than five pages (150 items) were saved meanwhile, the list starts over from the newest. Home that was empty shows the loading list until it knows, never the guide (USE-107) first. When the page was opened directly (a new tab, a reload, a bookmark), "Back" is a plain link to `/`.
-- Home's list, the search query and its results are kept in memory for this step only. Never in the address, never in storage. A reload of home starts fresh, as before.
+- **Back returns to where the person was.** When they came from home in this visit, "Back" goes one step back in history, exactly like the browser's back button, and home shows what it showed before: the same rows, with every page loaded by "Show more"; or the same search query and results; at the same scroll position; with keyboard focus on the row that was opened. The rows, the search, the place and the focus are the same once the router has let home go ([Home made again (USE-193)](#home-made-again-use-193), [Home made again with a search (USE-249)](#home-made-again-with-a-search-use-249)). The list is then brought up to date in place (USE-154): what was saved meanwhile, and imported images read meanwhile, take their place in it, the rows on screen stay where they are when the list is scrolled down, and nothing says so. On the Back from the item, the row that was opened stays, with focus on it, even when the item is now counted in the import row, as an imported image is after "Analyze this" or "Try again". It also stays on a later Back to home made before home has been read once since then, as when the person goes to Settings and back while home is still being read. Otherwise it folds into the import row the next time home is read, on a later Back or by a link to home (USE-161). The one exception: after more than five pages (150 items) were saved meanwhile, the list starts over from the newest. Home that was empty shows the loading list until it knows, never the guide (USE-107) first. When the page was opened directly (a new tab, a reload, a bookmark), "Back" is a plain link to `/`.
+- Home's list, and the search query with what was below the box, are kept in memory for the life of the page (USE-193, USE-249). Never in the address, never in storage. A reload of home starts fresh, as before.
 - If the item's status changed while it was open, its row shows the new status on return.
-- A thumbnail that cannot be loaded (the session ended, the account's image limit, a missing file) falls back to its placeholder. It never shows a broken image. Since USE-130 a thumbnail's address does not run out: the browser keeps the picture for a day and asks again after that.
+- A thumbnail that cannot be loaded (the session ended, the account's image limit, a missing file) falls back to its placeholder. It never shows a broken image, not even before the page's script runs (USE-148). Since USE-130 a thumbnail's address does not run out: the browser keeps the picture for a day and asks again after that.
 - The browser tab title is the fixed text "Saved item", in the app's usual title pattern. It never contains the item's title, so saved content does not go into browser history.
 
 ### Layout
@@ -1724,7 +2571,7 @@ USE-50 (built, not yet checked on the owner's phone) adds the edited line and "E
 
 Only for pending and failed items. 20px below the header. No box and no fill.
 
-**Pending.** Not rendered. Spinner icon and the status words in `label` size, weight 500, colour `pending`. 8px below, a paragraph in `body-sm`, `muted`. 4px below, the text button "Check now" (`accent`). The page does not update by itself. "Check now" asks again; while it asks it reads "Checking…" and is disabled. The page also asks again when its tab comes back to the front. When the item has become ready the page shows it; when it has not, nothing changes.
+**Pending.** Not rendered. Spinner icon and the status words in `label` size, weight 500, colour `pending`. 8px below, a paragraph in `body-sm`, `muted`. 4px below, the text button "Check now" (`accent`). The page does not update by itself. "Check now" asks again; while it asks it reads "Checking…" and is a **Busy button** ([Components](#components)), keeping focus. The page also asks again when its tab comes back to the front. When the item has become ready the page shows it; when it has not, nothing changes.
 
 **Failed.** Since USE-207: a 16px info icon and the status words in `label` size, weight 500, colour `foreground`, with the icon top-aligned to the first line. 8px below, a paragraph in `body-sm`, `muted`, which says that the item is saved, why it wasn't read, and what is missing. Then "Try again", under [Trying again](#trying-again-separate-issue), only when another try could work (built in USE-33; in USE-21 the block was these two lines). Why it failed is shown only in the fixed words of [A link whose page can't be read (USE-207)](#a-link-whose-page-cant-be-read-use-207): never a status number, a code or anything the site sent.
 
@@ -1733,7 +2580,7 @@ Only for pending and failed items. 20px below the header. No box and no fill.
 Not built in USE-21. Everything about retry is here, so the item page above stands without it.
 
 - 16px below the failed paragraph, an outlined button "Try again", 48px tall, as wide as its label. Stitch: Item - Link, failed.
-- Pressing it: the button reads "Starting…" and is disabled. When the retry has started, or the item turns out to be pending already, the block becomes the pending block and "Reading this page…" (or image, note) is announced.
+- Pressing it: the button reads "Starting…" and is a **Busy button** ([Components](#components)), keeping focus. When the retry has started, or the item turns out to be pending already, the block becomes the pending block and "Reading this page…" (or image, note) is announced.
 - The button shows only when another try could work: for the values `unreachable` and none of [USE-207](#a-link-whose-page-cant-be-read-use-207), and never for an item marked "don't analyze". It is a hint only: the database decides, so a race or a page left open from before can still be answered `not_retryable`.
 
 | Answer | What shows |
@@ -1793,10 +2640,78 @@ For image items, in every status.
 
 - **The picture.** Full column width, 6px radius, the whole picture uncropped (`contain`) on a `sunken` box. The box takes the picture's own shape, at most 70% of the screen height and at least 120px tall. Alt text: "Saved image".
 - **While it loads.** The `sunken` box at 4:3 with a 24px image icon in `muted`, centred. No spinner. The box takes the picture's shape when it arrives.
-- **If it does not load.** The page asks the picture's address once, by itself, why it did not load, and shows the picture that answer brings, if any (USE-130). If that also fails: the placeholder box stays; 8px below, error icon and a message in `label` size, `danger`; then the text button "Try again", which asks the same way. While it asks, "Try again" stays where it is, marked busy (`aria-disabled`, `muted`), and keeps focus. When the picture then loads, focus moves to "View full size"; for any other answer it stays on "Try again", except for the day's limit, whose line takes it (section 7).
+- **If it does not load.** The page asks the picture's address once, by itself, why it did not load, and shows the picture that answer brings, if any (USE-130). If that also fails: the placeholder box stays; 8px below, error icon and a message in `label` size, `danger`; then the text button "Try again", which asks the same way. While it asks, the message's words go but its space stays, so "Try again" stays exactly where it is, marked busy (`aria-disabled`, `muted`), with focus on it. The answer then shows in that space and is announced. After the press, focus goes as follows. When the picture loads, it moves to "View full size". When the answer says the person is signed out, "Try again" goes, the signed-out message and "Sign in again" show, and focus moves to "Sign in again". For the day's limit (section 7) and the image allowance (USE-166), the line takes focus. Any other answer leaves it on "Try again". See [Retry states (USE-148)](#retry-states-use-148).
 - **While the page is open.** A picture already on screen stays. Since USE-130 its address does not run out, so nothing is asked again.
 - **"View full size."** A text button in `accent`, 4px below the picture, shown once the picture has loaded. It opens the picture over the whole screen in a dialog; it never opens a new tab and the picture's link is never shown as text. Not rendered.
 - **The full-size view.** `background` fill edge to edge. A 56px top row with a 44px close button on the right (cross icon, name "Close"). Below it the picture at its own pixel size, in an area that scrolls both ways, starting at the top left. A picture narrower than the screen is centred. Pinch zoom stays available. Escape and the close button close it, and focus returns to "View full size". While it is open the page behind does not scroll, and closing it leaves the page where it was. It uses the picture already loaded. Leaving the page closes it, without moving the page shown next, and it stays closed when the page is shown again (USE-149).
+
+#### Retry states (USE-148)
+
+*Designer, 22 December 2026* (the comment "Design: picture retry states (USE-148)" on USE-148), from the design re-review of USE-130 (comment 4c9820b8 on USE-130), against main at `31289a7`. Built in USE-148.
+
+* **No new words.** Every word here is already in the app.
+* **No Stitch screen.** None of these states is drawn in Stitch, and none adds anything to see.
+* **Checked by the designer:** the picture's states at 320px with 200% text, light and dark, in a throwaway mock built from this file's tokens, and the thumbnail cover in Chromium. Neither is in the repository.
+
+**1. While the page asks, nothing moves.**
+
+| Part | Spec |
+|---|---|
+| The message | Its words go, but its space stays, at the height it had. Nothing in that space is shown or read |
+| "Try again" | Stays exactly where it is, marked busy (`aria-disabled`, `muted`), with focus on it. A second press sends nothing |
+| How long | From the press until the answer shows, including drawing a picture that came back |
+| The answer | Shows in that space, in its own words and style. It is announced from the alert region, even when its words are the same as before. If it takes more or fewer lines than the message before it, what is below moves then, once |
+
+* **The words go** so that a press is seen to do something by more than colour. Until now, "Try again" turning `muted` was the only sign apart from the jump.
+* **The space stays** so that "Try again", and everything below it, doesn't jump up under the finger. Until now it moved up by the message's height and 8px: 28px for "Couldn't show this image." at 320px, and 86px with 200% text.
+* **A repeated answer is announced again,** because it is put in afresh, not left in place. Someone using a screen reader then hears that the press was answered.
+
+**2. Signed out after a press: only "Sign in again".**
+
+* The message becomes the item page's signed-out message, "You've been signed out. Sign in again to continue.", with the text link "Sign in again" below it, as for the page's other controls ([Other states](#other-states)).
+* "Try again" goes. No press can work until the person signs in.
+* Focus moves to "Sign in again". When the page asked by itself, without a press, focus stays where it was.
+
+**3. Where focus goes after a press.**
+
+| Answer | "Try again" | Focus |
+|---|---|---|
+| The picture | Goes. "View full size" shows | "View full size" |
+| Signed out | Goes. "Sign in again" shows | "Sign in again" |
+| The day's image limit (Limits, section 7), or the image allowance (USE-166) | Goes | The line (`tabindex="-1"`) |
+| The minute's limit, a missing picture, or no answer | Stays | "Try again" |
+
+A picture whose file won't open still turns the whole page into "This item can't be read" (USE-140), as today.
+
+**4. A thumbnail that failed before the script runs** shows the plain `sunken` box, never the browser's broken-image icon. The rule is under [Thumbnail placeholder](#components).
+
+| Variant | A failed thumbnail before the script runs | Verdict |
+|---|---|---|
+| A | A plain `sunken` cover over the whole picture: the box with no icon, until the script removes the picture | **Taken.** It hides whatever the browser draws for a failed picture, so it doesn't depend on how that looks |
+| B | A cover over only the browser's 16px icon and its 1px border, so the kind icon shows through | Not taken. In today's Chromium it looked exactly like the placeholder, but it depends on where the browser draws its icon. If that changes, part of the broken icon shows again |
+| C | No picture in the page the server draws: the script adds the thumbnails | Not taken. Every picture would wait for the script, even one that loads |
+
+**5. Checks**
+
+* **320px with 200% text, light and dark,** in the mock:
+  * While the page asks, "Try again" stays where it was: 382px from the top, as before the press. With the message removed, as built now, it moved up to 296px.
+  * The kept space is empty to a screen reader too. Chromium's accessibility tree had no text there when the message was only `visibility: hidden`.
+  * "Couldn't show this image." takes two lines. The signed-out message takes three, and "Sign in again" below it is at least 44px tall, with the 2px `accent` focus ring.
+  * Nothing scrolls sideways.
+* **The thumbnail cover in Chromium,** at 1×, 2× and 3×, with 100% and 200% text, light and dark, compared pixel by pixel:
+  * A failed picture matched the plain `sunken` box, apart from a few anti-aliased pixels in the rounded corners. In the dark theme they make, at most, a faint grey dot at each corner.
+  * A picture still loading, with the cover rule, matched the placeholder with its icon exactly.
+  * A loaded picture showed as before.
+  * Not checked: Safari, and a real phone.
+* **Contrast,** light then dark: the message in `danger`, 6.9 and 9.1 to 1; the busy "Try again" in `muted`, 5.6 and 6.9 to 1; "Sign in again" in `accent`, 7.0 and 9.4 to 1.
+
+**6. Do not approximate**
+
+* "Try again" never moves while the page asks.
+* The answer is always announced, even when it repeats the last one.
+* No "Try again" beside "Sign in again".
+* No broken-image icon and no grey border on a thumbnail, at any moment.
+* The cover never shows while a picture is loading or once it has loaded.
 
 ### Text sections
 
@@ -1811,7 +2726,7 @@ For image items, in every status.
 
 Every block of saved text sets its own reading direction from its content, and long unbroken strings break instead of widening the page. All of it can be selected and copied.
 
-**Long text.** The note and the read text are each collapsed when longer than 1,200 characters: the first 1,200, cut back to the last space when one is near, then "…". 8px below, an outlined button "Show all", 48px tall, as wide as its label. Pressed, the section shows everything in the page itself, with no inner scroll area, and the button, now at the end of the text, reads "Show less". "Show less" collapses the section and scrolls its label back into view. The page arrives with the first 1,200 characters of the read text only, and "Show all" fetches the rest: the button reads "Loading…" and is disabled until it arrives. If that fails, the button returns as "Show all" and an error line shows 8px below it (error icon, `label` size, `danger`); the collapsed text stays. If the reply says signed out, the signed-out message and "Sign in again" show there instead. Once fetched, the text is kept for the visit, so "Show less" and "Show all" again do not fetch.
+**Long text.** The note and the read text are each collapsed when longer than 1,200 characters: the first 1,200, cut back to the last space when one is near, then "…". 8px below, an outlined button "Show all", 48px tall, as wide as its label. Pressed, the section shows everything in the page itself, with no inner scroll area, and the button, now at the end of the text, reads "Show less". "Show less" collapses the section and scrolls its label back into view. The page arrives with the first 1,200 characters of the read text only, and "Show all" fetches the rest: the button reads "Loading…" and is a **Busy button** ([Components](#components)) until it arrives, keeping focus. If that fails, the button returns as "Show all" and an error line shows 8px below it (error icon, `label` size, `danger`); the collapsed text stays. If the reply says signed out, the signed-out message and "Sign in again" show there instead. Once fetched, the text is kept for the visit, so "Show less" and "Show all" again do not fetch.
 
 **Not analyzed.** In place of summary, tags and read text: one paragraph in `body-sm`, `muted`, after a hairline. No label and no icon; the metadata line already carries the icon and the words.
 
@@ -1819,11 +2734,11 @@ Every block of saved text sets its own reading direction from its content, and l
 
 | State | What shows |
 |---|---|
-| Loading | Top bar with "Back". Below: `sunken` bars for the title (70% wide, 22px tall) and metadata (40%, 10px), then two bars (100% and 60%, 14px). No animation |
+| Loading | Top bar with "Back". Below: `sunken` bars for the title (70% wide, 22px tall) and metadata (40%, 10px), then two bars (100% and 60%, 14px). No animation. After a tap on a row on home or in search, the title takes the title bar's place (USE-313, [A5's first frame](#a5-screen-by-screen)) |
 | Could not load | Top bar with "Back". Heading in `heading`, paragraph in `body-sm` `muted`, outlined "Try again". Same layout as home's |
 | Not found | The app's existing "Page not found" screen, word for word, with one reply for every id and the top bar given under [Top bar per page](#top-bar-per-page). Used for an item that was deleted, an id that never existed, an id that is not well formed, and another account's item. Nothing tells these apart: no kind, no title, no different wording, no different top bar |
 | Signed out on arrival | The usual move to sign-in |
-| Signed out while pressing something | Under the control that was pressed: error icon and the message in `label` size, `danger`, then the text button "Sign in again", as on home |
+| Signed out while pressing something | Under the control that was pressed: error icon and the message in `label` size, `danger`, then the text button "Sign in again", as on home. The picture's "Try again" is the one exception: the signed-out message and "Sign in again" take the place of the picture's message, "Try again" goes, and focus moves to "Sign in again" ([Retry states (USE-148)](#retry-states-use-148)) |
 | Tab out of date | Home's notice, taking the place of everything below the top bar |
 
 ### Copy
@@ -1959,9 +2874,9 @@ The item page is built to this section. These are the places where the build dif
 - **The address line shows the address as the browser reads it**, taken from the same parse as the host line and the button: the host in lower case and in its `xn--` form, and characters such as quotes in their percent-encoded form. An address that cannot be opened (one with a space in it, for example) is shown exactly as saved. "Copy link" copies what the line shows, so the address shown, the one opened and the one copied are always the same.
 - **No "Try again" on a failed item.** [Trying again](#trying-again-separate-issue) was not built in USE-21. It is built since USE-33; see "Built in USE-33" there.
 - **"Check now" that gets no answer** shows, under the button, the error icon and "Couldn't check. Check your connection and try again." in `danger`. This line was written by the team. "Still reading" and "Ready" are announced to screen readers and not shown.
-- **The picture box is 4:3 until the picture arrives**, then takes the picture's shape, because the picture's size is not stored. A picture that cannot be shown keeps the 4:3 box with the placeholder icon, "Couldn't show this image." and a text button "Try again".
+- **The picture box is 4:3 until the picture arrives**, then takes the picture's shape, because the picture's size is not stored. A picture that cannot be shown keeps the 4:3 box with the placeholder icon, "Couldn't show this image." and a text button "Try again". When the answer says the person is signed out, the signed-out message and "Sign in again" show instead, with no "Try again" (USE-148).
 - **The page asks once without a press why a picture did not load** (USE-130: a picture's failure carries no reason), so the account's limits, a session that ended and a missing picture each show their designed state; a picture that loads now is drawn from that same answer's bytes (a `blob:` address), so it is not downloaded, or counted, twice. After that only "Try again" asks.
-- **Returning to a search.** Results are home rows and open their item. Going back shows the same query in the box, the same results, the scroll position and focus on the row that was opened, and a result whose item became ready while it was open shows that. Nothing new holds the query: home is the page Next.js keeps while an item is open, and the search is state inside it. It is never in the address or in storage, and nothing is sent on return. A search still in flight when a row is pressed is given up; on return the box holds the text and the rows that were on screen, and Enter searches again.
+- **Returning to a search.** Results are home rows and open their item. Going back shows the same query in the box, the same results, the scroll position and focus on the row that was opened, and a result whose item became ready while it was open shows that. Nothing new holds the query: home is the page Next.js keeps while an item is open, and the search is state inside it. It is never in the address or in storage, and nothing is sent on return. A search still in flight when a row is pressed is given up; on return the box holds the text and the rows that were on screen, and Enter searches again. A refusal that answers it meanwhile still shows, as the error block for that text (USE-116). Since USE-249 the same holds once the router has let home go: the search is held in the page's memory with home's rows, and Back shows it at once, at its place, with nothing sent ([Home made again with a search (USE-249)](#home-made-again-with-a-search-use-249)).
 - **Wordmark on an item page.** It opens home as a new history step, with the search cleared and at the top of the list, as the wordmark on home does. "Back" and the browser's back button keep the search. Home is the page Next.js keeps while an item is open, so the press is noted in memory and home clears its search when it shows. Going back past the item afterwards shows "Recent", not the old search, because the search was cleared. The search box is not on the item page and "/" does nothing there.
 - **Home on return.** The rows, the loaded pages, the scroll position and focus come back as designed, and a row whose item became ready while it was open shows that. Thumbnails on home are not asked for again on return; since USE-130 they come from the browser's cache.
 - **Not found.** The screen is the one in [Built in USE-18](#built-in-use-18), with the wordmark alone in the top bar. The tab title stays "Saved item · Tuckaway".
@@ -1975,16 +2890,16 @@ One search box at the top of home. While it holds a query, the results take the 
 ### Decisions
 
 - **Where the box lives.** On home, 12px below the top bar, inside the same 16px margins as the list, on phone and desktop alike. It is not in the top bar on desktop: the top bar already holds Save and "Settings", and a box that changes place between widths has to be found twice. It is not sticky; it scrolls away with the page.
-- **Searching happens while typing.** A search starts 400 ms after the last keystroke once the box holds at least two characters, and the earlier request is cancelled. Enter, or the search key on a phone keyboard, searches at once with one character or more. A query equal to the one already answered is not sent again.
+- **Searching happens while typing.** A search starts 400 ms after the last keystroke once the box holds at least two characters. A newer search gives the earlier one up. Its request isn't cut off, so a refusal in its reply for search's limits still holds (USE-116), but only an answer to the text now in the box is shown. Enter, or the search key on a phone keyboard, searches at once with one character or more. A query equal to the one already answered is not sent again.
 - **Results replace the list in place.** The section label and the rows change; nothing else on the screen moves. Clearing the box brings the "Recent" list back exactly as it was, with every page already loaded, without fetching it again.
 - **Why a row matched is said in words, on its own quiet line, only when the row does not already show it.** No highlighted words, no excerpt, no icon, no colour.
-- **The query is never stored and never in the address.** It lives in memory for the current stay on home, and across one step to an item and back (see [When rows become links](#when-rows-become-links-use-21)). Reload, sign-out, an account change, the wordmark, or leaving home any other way drops it.
+- **The query is never stored and never in the address.** It lives in the page's memory, for one account, and comes back with home on a step back or forward through history, whether the router kept home or let it go (see [When rows become links](#when-rows-become-links-use-21) and [Home made again with a search (USE-249)](#home-made-again-with-a-search-use-249)). A reload, a sign-out, an account change, "This tab is out of date" or the wordmark drops it, and so does clearing the box. Once the router has let home go, a link to home, such as Settings' "Back", shows the box empty.
 
 ### Layout
 
 Top to bottom on home, when the library has items: top bar; search box 12px below; section label 16px below the box; rows; then "Show more" (recent list) or the best-50 line (results); the Save button as on home.
 
-Search adds nothing to the top bar and does not move the Save button. On a phone the Save button floats over results as it does over the list, and the same 96px bottom padding applies.
+Search adds nothing to the top bar and does not move the Save button. On a phone the Save button floats over results as it does over the list, and the same 6rem bottom padding and focus rule apply (USE-184).
 
 ### Search box
 
@@ -1994,7 +2909,7 @@ Replaces the earlier **Search box** entry in Components.
 |---|---|
 | Field | A text field: at least 3.25rem tall (52px), `surface` fill, 1px `border-strong` border, 6px radius, `body` text (16px), colour `foreground` |
 | Magnifier | 20px icon, colour `muted`, 16px from the left edge, 12px before the text. Decorative, hidden from screen readers. It never changes into a spinner |
-| Placeholder | "Search everything you've saved" in `muted` |
+| Placeholder | "Search everything you've saved" in `body-sm` (15px) and `muted`, a size below the typed text (USE-185). From 320px wide at the default text size it shows whole, with 6px to spare. When it doesn't fit, as at 200% text on a narrow phone, it ends in an ellipsis ("Search ever…") and never wraps: the field has `text-overflow: ellipsis`. While the box has focus, the browser draws no ellipsis, so a placeholder that doesn't fit whole isn't shown until the box loses focus. A container query on the box hides it at any text size when the box is narrower than 13.5rem plus 68px: the placeholder's width in `body-sm`, the box's 66px of padding and border, and 2px to spare. A typed query wider than the box also ends in "…" while the box isn't focused. The magnifier and the text keep their places |
 | Clear button | Shown whenever the box holds any character. A 20px cross icon in `muted` inside a 44 by 44px button, 4px from the right edge, vertically centred. Accessible name "Clear search". The field's text stops 48px from the right edge while it shows |
 | Focus | The field's border becomes 2px `accent`. The clear button shows the usual 2px `accent` outline with 2px offset |
 | Name | A visually hidden label "Search everything you've saved". The placeholder is not the label |
@@ -2034,7 +2949,7 @@ The section label is the same element and style as "Recent": an `h2` in `caps`, 
 
 **No matches.** 32px below the box, left aligned: heading in `heading` (Newsreader 22px, an `h2`); 12px below, a paragraph in `body-sm`, `muted`; 12px below, a second paragraph in the same style; 8px below, a text button "Clear search" (`accent`, standalone, not underlined, at least 44px tall). No illustration and no icon. The query is not repeated in the text; it is in the box directly above.
 
-**Error.** Same position and type as no matches: heading; 12px below, a paragraph in `body-sm`, `muted`; 20px below, an outlined button "Try again", 44px tall, as wide as its label; 4px below, the text button "Clear search". The heading is `foreground`, not `danger`: the block replaces the content and is not a field error. Previous results are removed, because they do not answer what is in the box. "Try again" sends the same query; while it is in flight the button is disabled. Typing a different query also searches again. Every failure other than signed out shows this block, including no connection and a reply the app cannot read.
+**Error.** Same position and type as no matches: heading; 12px below, a paragraph in `body-sm`, `muted`; 20px below, an outlined button "Try again", 44px tall, as wide as its label; 4px below, the text button "Clear search". The heading is `foreground`, not `danger`: the block replaces the content and is not a field error. Previous results are removed, because they do not answer what is in the box. "Try again" sends the same query. It shows no busy label and isn't a **Busy button**: its press puts focus in the box first ([Keyboard and focus](#keyboard-and-focus)), and it is then `disabled` while the query is in flight, so focus can't land on a button that is about to go. Typing a different query also searches again. Every failure other than signed out shows this block, including no connection and a reply the app cannot read.
 
 **Signed out.** Not rendered. Follows the home signed-out pattern. 32px below the box: error icon and the message in `label` size, colour `danger`; directly below with no gap, the text button "Sign in again" (`accent`, `label` size, weight 500, at least 44px tall, left aligned, not underlined, a link to `/sign-in`). Previous results are removed. The query stays in the box; it is not carried through sign-in.
 
@@ -2133,7 +3048,7 @@ Not rendered. From 768px the box, label and rows sit in the same 640px centred c
 ### When rows become links (USE-21)
 
 - A result row opens its item like any home row. The whole row is the hit area, including the thumbnail and the reason line. The link's name is the kind and the title. The reason line is row text read after the metadata and is not part of the name, the same as the status on home.
-- Leaving for an item and coming back must return to the same results at the same scroll position, so the query and its results are then kept in memory across that one step. Still never in the address and never in storage.
+- Leaving for an item and coming back must return to the same results at the same scroll position, so the query and its results are then kept in memory across that one step. Still never in the address and never in storage. Since USE-249 they are kept for the life of the page, so this holds after any number of pages in between ([Home made again with a search (USE-249)](#home-made-again-with-a-search-use-249)).
 - Rows left on screen during "Searching…" stay usable; each is a real item.
 
 ### Do not approximate
@@ -2216,7 +3131,7 @@ There is no Save button, no search box and no list. The page never moves on its 
 | Not saved, offline | error, "Not saved", `danger`. Stitch: Share - Not saved, offline | This wasn't saved | Your phone is offline. Connect to the internet, then tap Try again. | What was shared | Primary "Try again", outlined "Go to your items" |
 | Not saved, no answer | error, "Not saved", `danger` | This wasn't saved | Tuckaway couldn't be reached. Check your connection and try again. | What was shared | Primary "Try again", outlined "Go to your items" |
 | Not saved, server error (5xx) | error, "Not saved", `danger` | This wasn't saved | Something went wrong on our side. Try again. | What was shared | Primary "Try again", outlined "Go to your items" |
-| Not saved, refused for now (409, or a 429 without a code that [Limits](#limits-use-100-use-101-use-102-use-116) covers) | error, "Not saved", `danger` | This wasn't saved | Tuckaway couldn't save it just now. Try again. | What was shared | Primary "Try again", outlined "Go to your items" |
+| Not saved, refused for now (409, or a 429 without a code that [Limits](#limits-use-100-use-101-use-102-use-116-use-189) covers) | error, "Not saved", `danger` | This wasn't saved | Tuckaway couldn't save it just now. Try again. | What was shared | Primary "Try again", outlined "Go to your items" |
 | Not saved, refused (other 4xx) | error, "Not saved", `danger` | This can't be saved | Tuckaway refused it, and trying again won't help. | What was shared | Outlined "Go to your items" only |
 | Too large, image | error, "Not saved", `danger` | This image is too large | Nothing was saved. Images can be up to 4 MB after they are made smaller, and this one can't be made small enough on this phone. | What was shared | Outlined "Go to your items" only |
 | Too long, text | error, "Not saved", `danger` | This is too long to save | Nothing was saved. A note can be up to 10,000 characters and a link up to 2,048. | What was shared (first 6 lines) | Outlined "Go to your items" only |
@@ -2387,7 +3302,7 @@ Stitch: Settings - Privacy and install (switch on), and Home - Add sheet, don't 
 | 2 | Save from other apps | USE-22 |
 | 3 | Import | USE-24, see [Screenshot import](#screenshot-import-use-24) |
 | 4 | Export | USE-46, see [Export](#export-use-46) |
-| 5 | Limits | USE-102 (space USE-101, reading notice USE-100), see [Limits](#limits-use-100-use-101-use-102-use-116) |
+| 5 | Limits | USE-102 (space USE-101, reading notice USE-100), see [Limits](#limits-use-100-use-101-use-102-use-116-use-189) |
 | 6 | Capture tokens | USE-17 |
 | 7 | Sign-in | USE-49, see [Authenticator app second step](#authenticator-app-second-step-use-49) |
 | 8 | Account | USE-17 |
@@ -2736,7 +3651,7 @@ One line each, in the file row's line 2.
 | `too_large` | Too large, or this device couldn't open it | No | Can't be imported |
 | `failed` (no usable answer) | Connection lost while uploading | Yes | Couldn't upload |
 | `server` (5xx) | Something went wrong on our side | Yes | Couldn't upload |
-| `refused` (409, a 429 without a code that [Limits](#limits-use-100-use-101-use-102-use-116) covers, and other refusals that can pass later) | Couldn't be saved | Yes | Couldn't upload |
+| `refused` (409, a 429 without a code that [Limits](#limits-use-100-use-101-use-102-use-116-use-189) covers, and other refusals that can pass later) | Couldn't be saved | Yes | Couldn't upload |
 | `rejected` (400 and other refusals that the same request would get again) | Couldn't be saved | No | Can't be imported |
 
 `signed_out` and `account_changed` are not per file: they pause or stop the whole import (table above).
@@ -2855,7 +3770,7 @@ Every design question above is decided. The AI spending ceiling (USE-38) is buil
 
 ## AI spending ceiling (USE-38)
 
-Each day the AI spending of each account stops at its own ceiling. Since USE-100 all accounts also share a daily AI limit for the whole app (decided by the owner on 9 December 2026); see [Limits](#limits-use-100-use-101-use-102-use-116). At the ceiling nothing is lost: saves still work at once, and items wait to be read until the next day (00:00 UTC). Separately, when the Tuckaway's AI account runs out of credit, reading pauses for everyone until credit is added. The architect's plan is in USE-38 ("Agent notes: architect's plan"). This section covers what the owner sees.
+Each day the AI spending of each account stops at its own ceiling. Since USE-100 all accounts also share a daily AI limit for the whole app (decided by the owner on 9 December 2026); see [Limits](#limits-use-100-use-101-use-102-use-116-use-189). At the ceiling nothing is lost: saves still work at once, and items wait to be read until the next day (00:00 UTC). Separately, when the Tuckaway's AI account runs out of credit, reading pauses for everyone until credit is added. The architect's plan is in USE-38 ("Agent notes: architect's plan"). This section covers what the owner sees.
 
 Stitch: Home - Reading paused, daily limit, and Import - Reading paused. Both phone width, light theme. The other states are in the tables below, in words.
 
@@ -2873,7 +3788,7 @@ Variants considered for home:
 | Variant | What shows | Verdict |
 |---|---|---|
 | A. Notice under the search box | Two lines above "Recent" | **Taken** (designer's recommendation). Visible without scrolling, says why every pending row waits, leaves search where it is |
-| B. In each pending row | "Waiting until 01:00 tomorrow" in place of "Reading this page…" | Not taken. The same sentence repeated on every pending row, with no room for the amount, and nothing on rows below the fold |
+| B. In each pending row | "Waiting until 1:00 tomorrow" in place of "Reading this page…" | Not taken. The same sentence repeated on every pending row, with no room for the amount, and nothing on rows below the fold |
 | C. Banner above the search box | A full-width line under the top bar | Not taken. Moves the search box, as variant C of USE-24 would have |
 
 ### When the notice shows
@@ -2890,10 +3805,10 @@ The server reads the account's verdict with the user's own session (`ai_budget_f
 | `"off"` | The daily limit is set to 0, so reading never starts | Off, below |
 | `"credit"` | The Tuckaway's AI account has run out of credit | Credit, below |
 | `"imports"` (USE-56) | This account's use today has reached 80% of its limit, and is under 100%: imported images wait, everything else is still read | Imports, shown only while imported images wait. See [Big imports leave room for new saves (USE-56)](#big-imports-leave-room-for-new-saves-use-56) |
-| `"app"` (USE-100) | Everyone's use together has reached the app's daily limit | [Limits](#limits-use-100-use-101-use-102-use-116), section 5 |
-| `"app_imports"` (USE-100) | Everyone's use together has reached 80% of the app's daily limit: imported images wait | [Limits](#limits-use-100-use-101-use-102-use-116), section 5, shown only while imported images wait |
+| `"app"` (USE-100) | Everyone's use together has reached the app's daily limit | [Limits](#limits-use-100-use-101-use-102-use-116-use-189), section 5 |
+| `"app_imports"` (USE-100) | Everyone's use together has reached 80% of the app's daily limit: imported images wait | [Limits](#limits-use-100-use-101-use-102-use-116-use-189), section 5, shown only while imported images wait |
 
-**Two additions to the plan's contract.** `"off"`: the server sends it when the per-user ceiling is 0. With `"off"`, `resumesAt` is null. Without it, a ceiling of 0 would show "paused until 01:00 tomorrow" every day, for ever. `"credit"` (the owner's decision of 6 December 2026): the AI provider said the account cannot pay; `resumesAt` is null, since no time lifts it. The order is off, credit, app, user, app_imports, imports (USE-56, USE-100).
+**Two additions to the plan's contract.** `"off"`: the server sends it when the per-user ceiling is 0. With `"off"`, `resumesAt` is null. Without it, a ceiling of 0 would show "paused until 1:00 tomorrow" every day, for ever. `"credit"` (the owner's decision of 6 December 2026): the AI provider said the account cannot pay; `resumesAt` is null, since no time lifts it. The order is off, credit, app, user, app_imports, imports (USE-56, USE-100).
 
 Not shown: while home is loading (skeleton), in the empty state (there is nothing pending, and nothing to search), in "Couldn't load your items", and in "This tab is out of date". While the search box holds a query, the notice stays where it is, so nothing jumps under the person's thumb as they type.
 
@@ -2920,13 +3835,13 @@ Contrast: `pending` on `background` 6.7 to 1 light, 9.3 dark; `muted` 5.6 and 6.
 
 | Case | Line 1 | Line 2 |
 |---|---|---|
-| User | Reading is paused until 01:00 tomorrow at the latest | Today's AI use: $0.30 of your $0.30 daily limit. The pause can end sooner if this Tuckaway's limit is raised. What you save is kept and read after that, with nothing for you to do. |
+| User | Reading is paused until 1:00 tomorrow at the latest | Today's AI use: $0.30 of your $0.30 daily limit. The pause can end sooner if this Tuckaway's limit is raised. What you save is kept and read after that, with nothing for you to do. |
 | Off | Reading is turned off | This Tuckaway's daily AI limit is $0, so new items aren't described. They're kept, and you can find them by their link and your note. |
 | Credit | Reading is paused: this Tuckaway's AI credit has run out. | What you save is kept and read once credit is added. |
 
-**The time.** `resumesAt` is an instant (the next 00:00 UTC). It is shown in the browser's own time zone and clock style: `Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" })`. So "01:00" in London in summer is "1:00 AM" with a US English browser, and "19:00 today" in New York. The day word is "today" when `resumesAt` falls on the browser's current calendar day and "tomorrow" when it falls on the next. It is never further away, so there is no third case. The word "midnight" is never used: it is midnight only in UTC. Since USE-69 the time is followed by "at the latest". Midnight UTC is the latest the pause can last. The pause ends sooner if this Tuckaway's limit is raised or its AI prices are lowered, at the next worker run after the new settings are live. Reading then starts at the first worker run, which comes every 15 minutes, or sooner when a save starts a run. The words never give a time when reading starts again, and never say "not before".
+**The time.** `resumesAt` is an instant (the next 00:00 UTC). It is shown in the browser's own time zone and clock style: `Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" })`. So "1:00" in London in summer is "1:00 AM" with a US English browser, and "20:00 today" in New York. The day word is "today" when `resumesAt` falls on the browser's current calendar day and "tomorrow" when it falls on the next. It is never further away, so there is no third case. The word "midnight" is never used: it is midnight only where the clock matches UTC. Since USE-69 the time is followed by "at the latest". Midnight UTC is the latest the pause can last. The pause ends sooner if this Tuckaway's limit is raised or its AI prices are lowered, at the next worker run after the new settings are live. Reading then starts at the first worker run, which comes every 15 minutes, or sooner when a save starts a run. The words never give a time when reading starts again, and never say "not before".
 
-**Before the browser's clock is known.** Home's first render on the server does not know the browser's time zone (home's relative times have the same limit). The server renders line 1 as "Reading is paused", and the browser adds " until 01:00 tomorrow at the latest" when it takes over. The server never renders "at the latest" on its own. The credit case has no time, so the server renders it whole. The line grows at its end, so the notice rarely changes height. Never render the time in UTC.
+**Before the browser's clock is known.** Home's first render on the server does not know the browser's time zone (home's relative times have the same limit). The server renders line 1 as "Reading is paused", and the browser adds " until 1:00 tomorrow at the latest" when it takes over. The server never renders "at the latest" on its own. The credit case has no time, so the server renders it whole. The line grows at its end, so the notice rarely changes height. Never render the time in UTC.
 
 **The amounts.** US dollars, written "$" then the number, never "US$" or a currency word. Two decimals ("$0.30", "$1.00"). When the ceiling is not a whole number of cents, such as 0.005, use as many decimals as the ceiling needs, up to 4, for both amounts. The limit is shown exactly as set: the setting takes at most four decimal places, and a finer one is refused as a wrong setting (USE-81). Round today's use **down** (decided by the owner on 8 December 2026, USE-80): one token under $0.30 shows "$0.29 of your $0.30", and one token under a limit of 0.3001 shows "$0.3000 of your $0.3001". So while the limit is not reached, today's use is always shown below the limit, and once it is reached, at or above it. Spending can pass the ceiling a little (threat 110); show it as it is: "$0.32 of your $0.30 daily limit". Do not clamp it.
 
@@ -2949,7 +3864,7 @@ Stitch: Import - Reading paused (Finished, all saved, analyzed batch, user case)
 
 | Case | Line 1 | Line 2 |
 |---|---|---|
-| User | Reading is paused until 01:00 tomorrow at the latest | Today's AI use: $0.30 of your $0.30 daily limit. The pause can end sooner if this Tuckaway's limit is raised. The 292 waiting are read after that by themselves. You can close this screen. |
+| User | Reading is paused until 1:00 tomorrow at the latest | Today's AI use: $0.30 of your $0.30 daily limit. The pause can end sooner if this Tuckaway's limit is raised. The 292 waiting are read after that by themselves. You can close this screen. |
 | Off | Reading is turned off | This Tuckaway's daily AI limit is $0, so the 292 waiting won't be described. They're in your list. |
 | Credit | Reading is paused: this Tuckaway's AI credit has run out. | What you save is kept and read once credit is added. |
 
@@ -2959,7 +3874,7 @@ Stitch: Import - Reading paused (Finished, all saved, analyzed batch, user case)
 - The Waiting count keeps its clock icon. Nothing turns `danger`: waiting is not a failure.
 - Since USE-56, the user case ends its second sentence with the estimate when there is one ("… are read after that by themselves, which may take about 2 days."), and `"imports"` has its own case. See [7. Reading block, imports paused](#7-reading-block-imports-paused).
 
-**Start page.** The note about earlier imports reads, while paused, with the pause-circle icon in `pending` in place of the spinner: "292 imported images are waiting. Reading is paused until 01:00 tomorrow at the latest." (credit: "292 imported images are waiting. Reading is paused: this Tuckaway's AI credit has run out.") Off: "292 imported images are waiting. Reading is turned off.", with the crossed eye, icon and words both in `muted`, as the off case on home is not amber (the owner's decision of 6 December 2026).
+**Start page.** The note about earlier imports reads, while paused, with the pause-circle icon in `pending` in place of the spinner: "292 imported images are waiting. Reading is paused until 1:00 tomorrow at the latest." (credit: "292 imported images are waiting. Reading is paused: this Tuckaway's AI credit has run out.") Off: "292 imported images are waiting. Reading is turned off.", with the crossed eye, icon and words both in `muted`, as the off case on home is not amber (the owner's decision of 6 December 2026).
 
 **Running.** No change. Uploads go on at the ceiling, and the page has no verdict until the first check after the uploads end.
 
@@ -2969,7 +3884,7 @@ Stitch: Import - Reading paused (Finished, all saved, analyzed batch, user case)
 
 | Moment | Region | Text |
 |---|---|---|
-| A check first reports a pause in this visit | status, once | Reading paused until 01:00 tomorrow at the latest. (or "Reading is paused: this Tuckaway's AI credit has run out." or "Reading is turned off.") |
+| A check first reports a pause in this visit | status, once | Reading paused until 1:00 tomorrow at the latest. (or "Reading is paused: this Tuckaway's AI credit has run out." or "Reading is turned off.") |
 | A later check reports reading can go on | none | |
 
 ### Phone, desktop, 320px, 200% text and dark theme
@@ -2986,14 +3901,14 @@ Stitch: Import - Reading paused (Finished, all saved, analyzed batch, user case)
 - Search looks the same at the ceiling as off it.
 - No button, link, close control, fill colour, warning triangle or `danger` colour on the notice. Waiting is not an error.
 - The search box does not move.
-- The AI limits never block or slow saving, and saving never warns about them. The item, daily and space limits do refuse saves: see [Limits](#limits-use-100-use-101-use-102-use-116). "Saved" means what it always meant.
+- The AI limits never block or slow saving, and saving never warns about them. The item, daily and space limits do refuse saves: see [Limits](#limits-use-100-use-101-use-102-use-116-use-189). "Saved" means what it always meant.
 - Spinners stop while paused; the still clock icon stands in.
 - The time is always followed by "at the latest". Never "not before", "from", "at", "by" or any other word that gives a time when reading starts again.
 - No button, link or hint that tells the person to raise the limit. Only whoever runs this Tuckaway can raise it, and no screen has a control for it.
 
 ### Not designed in this issue
 
-- **The item page** of a pending item while paused: designed in [Limits](#limits-use-100-use-101-use-102-use-116), section 5.
+- **The item page** of a pending item while paused: designed in [Limits](#limits-use-100-use-101-use-102-use-116-use-189), section 5.
 - **A wrong budget setting** (the plan's `ai_config` path). Items wait with no notice, as under USE-37 today. A deployer sees it in the logs.
 - **Showing today's use when not paused**, for example in settings. Not asked for.
 - **Warning before a large import** that it will take several days at the ceiling, and pausing imports early (at 80% of the ceiling) so that new saves are still read: designed and built in USE-56, see [Big imports leave room for new saves (USE-56)](#big-imports-leave-room-for-new-saves-use-56).
@@ -3116,7 +4031,7 @@ Under `"imports"`, while any image waits, the line under the counts is replaced 
 
 | Element | Text |
 |---|---|
-| Line 1 (`label`, `pending`, after the 20px pause-circle in `pending`) | Reading imported images is paused until 01:00 tomorrow at the latest |
+| Line 1 (`label`, `pending`, after the 20px pause-circle in `pending`) | Reading imported images is paused until 1:00 tomorrow at the latest |
 | Line 2 (`meta`, `muted`) | Imported images are read up to 80% of your daily AI limit, so what you save is still read. Today's AI use: $0.24 of your $0.30. The pause can end sooner if this Tuckaway's limit is raised. The 292 waiting are read after that by themselves, which may take about 2 days. You can close this screen. |
 
 - One waiting: "The 1 waiting is read after that by itself, which may take about a day."
@@ -3133,16 +4048,16 @@ Under `"imports"`, with the pause-circle in `pending` in place of the spinner, a
 
 | Waiting | Text |
 |---|---|
-| 292 | 292 imported images are waiting. Reading them is paused until 01:00 tomorrow at the latest. |
-| 1 | 1 imported image is waiting. Reading it is paused until 01:00 tomorrow at the latest. |
+| 292 | 292 imported images are waiting. Reading them is paused until 1:00 tomorrow at the latest. |
+| 1 | 1 imported image is waiting. Reading it is paused until 1:00 tomorrow at the latest. |
 
-On the server's render it reads "292 imported images are waiting. Reading them is paused." and the browser adds " until 01:00 tomorrow at the latest" before the full stop. Under `"user"`, `"off"` and `"credit"`, and with no pause, the note is unchanged.
+On the server's render it reads "292 imported images are waiting. Reading them is paused." and the browser adds " until 1:00 tomorrow at the latest" before the full stop. Under `"user"`, `"off"` and `"credit"`, and with no pause, the note is unchanged.
 
 ### 9. Announcements
 
 | Moment | Region | Text |
 |---|---|---|
-| A check first reports a pause in this visit, and it is `"imports"` | status, once | Reading imported images paused until 01:00 tomorrow at the latest. |
+| A check first reports a pause in this visit, and it is `"imports"` | status, once | Reading imported images paused until 1:00 tomorrow at the latest. |
 | The pause lifts, or later becomes another kind | none | |
 
 - One pause announcement per visit, whatever its kind, as in USE-38. After the `"imports"` one, a later `"user"` changes the notice on screen and says nothing.
@@ -3157,7 +4072,7 @@ Shown when `paused` is `"imports"` and imported images wait, so the import row i
 
 | Element | Text |
 |---|---|
-| Line 1 | Reading imported images is paused until 01:00 tomorrow at the latest |
+| Line 1 | Reading imported images is paused until 1:00 tomorrow at the latest |
 | Line 2 | Imported images are read up to 80% of your daily AI limit, so what you save is still read. Today's AI use: $0.24 of your $0.30. The pause can end sooner if this Tuckaway's limit is raised. They're read after that, with nothing for you to do. |
 
 - The time, the server's render and the amounts are as in state 7 above.
@@ -3181,7 +4096,7 @@ Shown when `paused` is `"imports"` and imported images wait, so the import row i
 | "may take about 2 days", "may take several days" | An estimate, said as one. It names no date and no end time, so an estimate that is off, a limit or price changed during the day, or other saves using the room cannot turn it into a broken promise. It is worked out again on every view and check |
 | "Imported images are read up to 80% of your daily AI limit" | The rule itself. "Up to": imports get what other saves leave under 80%, which can be nothing |
 | "what you save is still read", "what you save meanwhile is still read" | Other saves keep the whole limit. While the `"imports"` notice shows, today's use is under 100%; at 100% the `"user"` notice replaces it |
-| "paused until 01:00 tomorrow at the latest" | 01:00 is the end of the limit's day (00:00 UTC) in the browser's time. Today's use cannot go down before then, so under the current limit and prices the pause cannot last longer. It can end sooner if the limit is raised or a price is lowered, at the next worker run after that (USE-69). Home doesn't check again by itself, so "at the latest" keeps the line true when it is read after the pause has ended. It says when the pause ends at the latest. It never says when reading starts, which is at the first worker run after the pause, or when reading ends |
+| "paused until 1:00 tomorrow at the latest" | 1:00 is the end of the limit's day (00:00 UTC) in the browser's time. Today's use cannot go down before then, so under the current limit and prices the pause cannot last longer. It can end sooner if the limit is raised or a price is lowered, at the next worker run after that (USE-69). Home doesn't check again by itself, so "at the latest" keeps the line true when it is read after the pause has ended. It says when the pause ends at the latest. It never says when reading starts, which is at the first worker run after the pause, or when reading ends |
 | "The pause can end sooner if this Tuckaway's limit is raised" | "Can", not "will": a raise that still leaves today's use at the limit ends nothing. "This Tuckaway's limit", because whoever runs the deployment sets it, and no screen has a control for it. Lower prices can end the pause too. They are not named, because the notice never talks about prices |
 | "are read after that by themselves", "They're read after that, with nothing for you to do" | After the pause, with no action from anyone. No time and no pace is promised |
 | "It goes on by itself after the upload" | Reading runs in the background whether the page is open or not |
@@ -3379,7 +4294,7 @@ None of these says the item was deleted: the same answer is given for an id used
 ### Phone, desktop, 320px, 200% text and dark theme
 
 - **Phone.** "Delete item" is reached by scrolling to the end of the page; with long text collapsed at 1,200 characters, the page stays a few screens long. The confirmation's buttons are in the lower half of the screen, in thumb reach.
-- **Desktop.** From 768px the page is the 640px column; "Delete item" stays as wide as its label. The confirmation is the 480px dialog, 12px radius, 24px padding, buttons full width inside it, appearing at once with a 1px `border` on all sides, as the other dialogs are built.
+- **Desktop.** From 768px the page is the 640px column; "Delete item" stays as wide as its label. The confirmation is the 480px dialog, 12px radius, 24px padding, buttons full width inside it, fading in as it rises 8px (moment 4), with a 1px `border` on all sides, as the other dialogs are built.
 - **320px.** The title in the sheet wraps to two lines then ends with an ellipsis; long words break. Nothing scrolls sideways.
 - **200% text.** The button and every line of the sheet grow; icons keep their size and align with the first line. When the sheet is taller than the screen less 24px, the whole sheet scrolls inside its frame, header row included, as every other sheet does, and focus on "Cancel" scrolls it into view. Buttons never clip their labels.
 - **Dark theme.** Tokens only. Stitch: Item - Delete confirm, pending, dark (the first dark render in the project). The danger button is `#F2A69E` with a `#1A1714` label, 9.1 to 1. "Delete item" is `#F2A69E` on `#1A1714`, 9.1 to 1. Its border `#8C8275` is 4.7 to 1.
@@ -3663,7 +4578,7 @@ Where the build follows the assumptions above in a form the design left open. Th
   After a wrong or busy app code the email code field is emptied, since that code can't be used again, and focus goes to the app code field. After a badly shaped app code, focus goes there too.
 * **A6: the marks.** The done line is a short-lived cookie set by the server function's reply. The unconfirmed line is the same cookie with another value, set by the page's own script after its session check; no address can set either.
 * **A7: backups (built in USE-47).** While the deployment keeps backups, that is while `BACKUP_B2_BUCKET` and `BACKUP_AGE_RECIPIENT` are both set (`backupsKept()`, `src/lib/backups-kept.ts`, read by the page on the server), view 1 changes in two places. With no backups, neither changes.
-  * **The opening paragraph** ends at "It can't be undone." and leaves out ", and nobody can bring it back": restoring a backup made before the deletion would bring the account back (threat 142). The loading view shows the same paragraph, from the same settings (`pageParagraph()`, `src/lib/account/delete-state.ts`).
+  * **The opening paragraph** ends at "It can't be undone." and leaves out ", and nobody can bring it back": a restore can still bring back an account deleted after the last backup run before it, or after the snapshot named to undo a mass deletion (threat 142). The loading view shows the same paragraph, from the same settings (`pageParagraph()`, `src/lib/account/delete-state.ts`).
   * **The backups line** shows, last in the list: the clock icon and "Copies in backups are deleted as the backups expire, within 35 days." (`BACKUPS_LINE`), so `{N}` is 35 (decision 155).
 
   **The words are approved.** They are the designer's text for USE-47 (comment 266042b8), which keeps the backups line as the architect's plan had it. The owner approved it word for word on 20 December 2026 (question 159, comment 7abee168), with the privacy policy's version (B), which says the backups are running, from the day the first backup succeeds. (A), which says they are being set up, was approved on 18 December 2026 and published that day (USE-176, tuckaway-site#7). On the public page the line comes with (B) (section 5).
@@ -4340,9 +5255,9 @@ Stitch: Sign in - Code, 10 digits, wait 30 minutes. Same place and style as befo
 
 | Moment | Label | State |
 |---|---|---|
-| Waiting (USE-119) | Send a new code in {m}:{ss}: whole minutes, then the seconds as two digits. Shows "Send a new code in 1:00" right after a request, then "0:59" … "0:01" | Disabled, `muted` label |
+| Waiting (USE-119) | Send a new code in {m}:{ss}: whole minutes, then the seconds as two digits. Shows "Send a new code in 1:00" right after a request, then "0:59" … "0:01" | Marked `aria-disabled`, never `disabled`: it keeps focus and a press sends nothing. `muted` label |
 | Wait over | Send a new code | Usable, `accent` label |
-| While sending | Sending… | As before |
+| While sending | Sending… | A **Busy button** ([Components](#components)), as while waiting |
 
 - **Seconds, as m:ss.** Whole minutes, then the seconds as two digits, in tabular figures (`tabular-nums`) so the button's width does not jitter each second. Never rounded up to minutes, and never "seconds" in words. A label that said "1 minute" for all 60 seconds would claim more time than is left for 59 of them, and one that never changes looks stuck while the person waits for an email. USE-31 counted in minutes because seconds ticking for an hour is noise on a calm screen; that does not apply to a 60-second wait. m:ss is USE-12's form, stays short at 320px with 200% text, and works for any wait up to a code's 10 minutes. The page already ticks every 500 ms; the changing label is not announced.
 - **The wait is 60 seconds (`RESEND_WAIT_SECONDS`, 3,600 in USE-31), the same as the service's interval,** counted from when this page received the reply to its request. The service saves a new code's time before it replies, so the wait never ends before the service's interval for a code this request sent. After the wait a press can still send nothing, if another code was sent in the meantime; the step then says the same paragraph. If the interval changes, the wait changes with it.
@@ -4431,7 +5346,7 @@ HTML:
 <p>If you didn't ask for it, you can ignore this email. Nobody can sign in without this code.</p>
 ```
 
-- The code is the 10 digits, whole, on a line of its own: no spaces, no link, no image. No colour is set anywhere, so the mail app's own text colour works in its light and dark modes. `word-break: break-all` lets the code wrap only when it is wider than the screen, as at 200% text in a mail app; copying it still gives one run of digits.
+- The code is the 10 digits, whole, on a line of its own: no spaces, no link, no image. No colour is set anywhere, so the mail app's own text colour works in its light and dark modes. `word-break: break-all` lets the code wrap only when it is wider than the screen, as at 200% text in a mail app. A copy is the 10 digits and the 9 invisible separators between them, which the code field ignores, as the owner accepted on USE-170.
 - **Since USE-170** the code is printed one digit at a time, with an invisible zero-width non-joiner (`&zwnj;`) between each two, because Gmail on the web took the 10 digits for a phone number and made them a link. The look is unchanged: one run of 10 digits, no grouping, every gap today's 0.12em, the same font, size, weight and baseline, and no colour, background or box. A copy holds the digits and the invisible separators, which the code field drops. Nothing hidden is added near the code.
 - **The warning sits directly under the code (USE-165),** where the reader is looking when someone asks for the code, and where it shows next to the code in a notification or the inbox preview. A normal paragraph, the size of the rest of the email; only its first sentence is bold, with `<strong>`, so it stands out without colour. No icon, box, capitals or "Warning:" label, no digits and no web address. "Even if they say they're from Tuckaway" holds because Tuckaway never asks anyone for their code (the owner's confirmation on USE-165). Its words, straight apostrophes included, are the owner's approved text.
 - "Expires 10 minutes after it was sent" (60 in USE-31), not "in 10 minutes": the email may be read later than it was sent, and the service counts from the sending.
@@ -4546,7 +5461,7 @@ Copy in the tables is exact. `{n}` is a number written in digits, `{date}` a dat
 - **What happens is said before a key exists.** The first view of the turn-on sheet says that other devices will be signed out and that capture tokens keep working, before any setup key is made. The owner can back out, or follow "See your capture tokens", with nothing left to clean up.
 - **On a phone the setup leads with "Add to authenticator app"; on a computer, with the QR code.** A phone cannot scan its own screen. The variants are under [2b](#2b-add-tuckaway-to-your-authenticator-app).
 - **A sign-in more than 10 minutes old is renewed before setup starts.** Decision 77 refuses the last step of a setup more than 15 minutes after the email sign-in. Asking at 10 leaves at least 5 minutes to finish, so a setup rarely fails at its last step. The screens give no number for this; they say "a recent sign-in".
-- **No backup codes.** The screens say so where it matters, point whoever runs this Tuckaway to the README, and suggest keeping the key on a second device or in a password manager (decision 83).
+- **No backup codes.** The screens say so where it matters, and suggest keeping the key on a second device or in a password manager (decision 83). Since USE-221, "Lost your authenticator app?" tells the person how to ask whoever runs this Tuckaway, by email from the account's own address, instead of pointing to the README.
 - **The app code field is USE-31's code field with 6 digits.** Busy is a notice, never an error. A request that failed shows an error line above the button and leaves the field unmarked. After either, the words ask for "the newest code from your app": the code changes every 30 seconds, so "try the same code again" would be wrong here.
 - **No wording names anyone else.** Where something may not have been the owner's doing, the words leave the judgement to the reader: "If you didn't expect this", "If you didn't do this".
 
@@ -4686,7 +5601,7 @@ Computer, top to bottom: header row; 12px; paragraph; the unfinished-setup line 
 | Account changed | Home's out-of-date notice replaces everything; its paragraph gains "The authenticator app wasn't turned on." |
 
 - **Shown once.** The key and the QR code exist only in this sheet. On 2b and 2c a tap on the scrim and Escape do nothing. The close button gives the setup up: the unfinished setup is removed, the sheet closes, focus returns to "Turn on", and the section shows "Setup cancelled. Nothing changed." A new setup makes a new key.
-- **Switching apps is not leaving.** Opening the authenticator app, by the link or by hand, and coming back finds the sheet as it was: the same view, the same key, the same QR code and whatever was typed. Nothing acts on the page becoming hidden. Only leaving the page inside the app (Next.js hides it, as with the token sheet) or a reload gives the setup up; the key is dropped, and the QR code's `blob:` address is revoked. If the phone reloads the app while it is in the background, the setup is gone, and the next "Turn on" shows the unfinished-setup line.
+- **Switching apps is not leaving.** Opening the authenticator app, by the link or by hand, and coming back finds the sheet as it was: the same view, the same key, the same QR code and whatever was typed. Nothing acts on the page becoming hidden. Only leaving the page inside the app (Next.js hides it, as with the token sheet) or a reload gives the setup up; the key is dropped, and the QR code's `blob:` address is revoked. Closing the sheet gives the setup up too. The sheet then slides away still showing the key and the QR code, for 180ms (100ms with reduced motion), and takes no taps or focus while it does. They are gone once it has slid away, and at once if the page is left or hidden, or "Turn on" starts a new setup. The code's `blob:` address is revoked by the end of the slide. If the phone reloads the app while it is in the background, the setup is gone, and the next "Turn on" shows the unfinished-setup line.
 - **The link** is an `otpauth://` address, the same one the QR code holds, issued by the sign-in service. It opens whichever app on the phone handles such addresses, which offers to add Tuckaway. If no app does, nothing happens, so the fallback line sits right under it. The address is in the link's `href` and nowhere else: never in Tuckaway's own address bar, a log, storage or an announcement. The link's accessible name is its visible label.
 - **The QR code** is the image the sign-in service draws, shown only as an `img` whose `src` is a `blob:` address, never as markup.
 - **"Copy setup key"** copies the key without the spaces between its groups. The result line works as the token's does: success is said politely and failure as an alert, and if the browser gives no answer within 3 seconds the failure shows. The button keeps its label and can be pressed again.
@@ -4774,7 +5689,7 @@ Header row; 12px; paragraph, `body-sm` `foreground`; 12px; two lines as in 2a (1
 | A failure after the other devices were asked to sign out (`failed_after_signout`) | Error area: "Couldn't turn off the authenticator app: it's still on. Your other devices may have been signed out. Try again with the newest code from your app." |
 | No usable answer | The page asks for the state once. Still on: "Couldn't turn off the authenticator app: it's still on. Your other devices may have been signed out. Check your connection, then try the newest code from your app." Now off: as Done. Still not known: "Couldn't reach Tuckaway, so it isn't known whether the authenticator app was turned off. When you're back online, reload this page to see." |
 
-- **Each error is said as an alert,** in the same words. Not 6 digits, wrong, wrong again, busy, signed out, account changed and already off are unchanged: the code is checked before anything changes.
+- **Each error is said as an alert,** in the same words, except account changed, which is read from the out-of-date notice's heading ([Components](#components)). Not 6 digits, wrong, wrong again, busy, signed out, account changed and already off are unchanged: the code is checked before anything changes.
 - **When it works,** "Turned off. Your other devices are signed out. Each one needs only a new code from your email to get back in. You can delete the Tuckaway entry from your authenticator app." is said politely, once.
 - **A primary button, not a danger button:** it can be undone by turning the authenticator app on again. The code is what keeps it from happening by accident.
 - **Focus goes to the field** when the sheet opens. The dialog is named by its heading and described by its paragraph and its two lines, in order.
@@ -4846,18 +5761,34 @@ USE-31's code field, with 6 digits.
 
 ### 5. A lost phone
 
-There are no backup codes. The way back is the README's "If you lose your authenticator app", which whoever runs this Tuckaway follows in the Supabase dashboard (architect's plan, section 7). The app's part is one disclosure, with the same words on the app-code step and in Settings while the authenticator app is on. Stitch: Sign in - App code, lost authenticator app open.
+There are no backup codes. The way back is the README's "If you lose your authenticator app", which whoever runs this Tuckaway follows in the Supabase dashboard (architect's plan, section 7), once the request has passed the README's "Requests about an account" (USE-118). The app's part is one disclosure, with the same words on the app-code step and in Settings while the authenticator app is on. Since USE-221 it tells the person whom to email, from which address, and what happens next. It no longer sends anyone to the README, which is written for whoever runs this Tuckaway, not for the people who use it. Stitch: Sign in - App code, lost authenticator app open, which shows the panel's earlier words; the table below is the text.
+
+The words await the owner's approval, word for word, on USE-221. The sentence in braces in paragraph 4 ships only if the owner approves the 3-day wait (USE-118's question 1), as the one in braces in email 2 does.
 
 | Element | Text |
 |---|---|
 | Disclosure | Lost your authenticator app? |
 | Panel, paragraph 1 | If you also added Tuckaway to another device or a password manager, use the code from there. |
-| Panel, paragraph 2 | If not, whoever runs this Tuckaway can remove the authenticator app from your account. The README explains how, under "If you lose your authenticator app". Then a code from your email is enough to sign in. There are no backup codes. |
+| Panel, paragraph 2, with a contact address | If not, email {contact address} from the address your account uses, and ask for the authenticator app to be removed. There are no backup codes. |
+| Panel, paragraph 2, with no contact address | If not, email whoever runs this Tuckaway from the address your account uses, and ask for the authenticator app to be removed. There are no backup codes. |
+| Panel, paragraph 3 | You'll then get a new email at that address asking you to confirm, with a reference to keep in your reply. |
+| Panel, paragraph 4 | Within 7 days of your reply, the authenticator app is removed from your account.{ This takes at least 3 days.} You'll get an email when it's done. Then a code from your email is enough to sign in. |
+| Panel, paragraph 5 | No one from Tuckaway will ask you for a sign-in code, so don't send one. |
+| Subject of the email the address starts | Remove the authenticator app from my Tuckaway account |
 
-- The panel sits 8px below the disclosure, left aligned with its text, in `body-sm` `muted`, with 12px between the paragraphs. It is closed by default.
-- **The README's heading must read "If you lose your authenticator app"** word for word, because the panel quotes it.
-- No link to the README: the app does not know where its code is kept.
-- No account detail in the panel.
+- The panel sits 8px below the disclosure, left aligned with its text, in `body-sm` `muted`, with 12px between the paragraphs. It is closed by default. It now has five paragraphs.
+- **The contact address** is this deployment's own, from a server setting that the developer adds in USE-221. It is read on the server, as the policy links are, and passed to both places. It is never written in the code. Only one plain address counts: anything else, including a blank, a list, or extra text, counts as unset.
+- **With an address,** paragraph 2 shows it in full, exactly as set, as a text link inside the sentence. The link is `mailto:` that address with the subject above, and nothing else. It is `accent`, underlined 2px below the text (`underline-offset-2`), has the focus ring, and has `translate="no"`. It is the panel's only control. The address is the link's visible text, so on a computer with no email app the person can still select and copy it.
+- **A long address wraps; it never scrolls sideways.** The link has a break point (`<wbr>`) after the "@" and before each dot after it, and `overflow-wrap: anywhere` for any part longer than a line. A copied address has nothing added to it.
+- **With no address** (a local stack, or a deployment that hasn't set one), paragraph 2 says "whoever runs this Tuckaway" in its place. There is no link, no empty space and no address of any kind. The other paragraphs don't change.
+- **The words follow "Requests about an account" and its emails 2 and 4b** (USE-118). The request must come from the account's own address. The answer is a new email to that address, with a reference to keep in the reply. There is a wait only if the owner approved it, and the app is removed within 7 days of the reply. Changing one of these means changing the other.
+- No link to the README, and no quote of its headings.
+- No account detail in the panel: it says "the address your account uses", never the address itself.
+- **Focus.** While the panel is open, the address is the next stop after the disclosure, and then the page goes on as before. A closed panel holds no stop.
+- **Measured** in Chrome with the app's styles:
+  - **390px, light, with the sentence in braces:** the open panel is 386px tall, and the address fits on one line.
+  - **320px with 200% text, dark:** the panel is about 2,170px tall with the sentence in braces, and about 2,120px without it, with or without an address. The address takes three lines, "hello@", "usetuckaway" and ".com", and nothing scrolls sideways.
+- **Contrast.** The link is `accent` on `background`: 7.0 to 1 in light, 9.4 in dark. The text around it is `muted`: 5.6 and 6.9. The underline marks the link, so colour is not the only sign.
 
 ### 6. Sign out everywhere and the ended line
 
@@ -4912,7 +5843,7 @@ No other new components. The sheets are the Sheet, the fields are the Text field
 
 ### 9. Focus and announcements
 
-- **The section.** Tab order: the token list, then "See your capture tokens" in a done line, then "Turn on" or "Turn off", then "Lost your authenticator app?", then the Account section. After a sheet closes with nothing changed, focus returns to the button that opened it. After a change, focus goes to the done line, because the button is now the other one.
+- **The section.** Tab order: the token list, then "See your capture tokens" in a done line, then "Turn on" or "Turn off", then "Lost your authenticator app?" and, while its panel is open, the contact address in it, then the Account section. After a sheet closes with nothing changed, focus returns to the button that opened it. After a change, focus goes to the done line, because the button is now the other one.
 - **The sheets** are dialogs: focus moves in, stays in, and comes back out. 2a and 2d are alert dialogs described by their paragraph and lines. The turn-off sheet is described by its paragraph and its two lines. 2b and 2c are described by their paragraph only, never by the key, the QR code or anything that holds them.
 - **Where focus goes when a view appears:** 2a, "Cancel"; 2b, its heading; 2c, the field; 2d, its heading; the turn-off sheet, the field; the app-code page, the field on load and the heading when a view replaces the form.
 - **Said politely, once, from a status region:** "Getting your setup key…"; "Copied. Paste it into your authenticator app."; each done line; "The authenticator app is already on." and "The authenticator app is already off." The sheet's own region comes after the sheet's content. It says "Getting your setup key…" only from "Continue", "Try again" or "Start again" until the key or an error appears, and "Copied…" only while 2b shows; it is empty on every other view and after every change of view.
@@ -4922,7 +5853,7 @@ No other new components. The sheets are the Sheet, the fields are the Text field
 ### 10. Phone, desktop, dark theme, 320px and 200% text
 
 - **Phone.** The section is near the end of settings, in thumb reach. The sheets keep their buttons at the bottom. The keyboard comes up for the field in 2c and the turn-off sheet, and the sheet scrolls so that the field and the primary button stay in view.
-- **Desktop.** Settings in the 640px column, with "Turn on" and "Turn off" as wide as their labels. The sheets are the 480px dialog: 12px radius, 24px padding, a 1px `border` on all sides, appearing at once, with buttons full width inside it. Stitch: Settings - Add to authenticator app, desktop. The app-code step is in the sign-in page's 400px column.
+- **Desktop.** Settings in the 640px column, with "Turn on" and "Turn off" as wide as their labels. The sheets are the 480px dialog: 12px radius, 24px padding, a 1px `border` on all sides, fading in as it rises 8px (moment 4), with buttons full width inside it. Stitch: Settings - Add to authenticator app, desktop. The app-code step is in the sign-in page's 400px column.
 - **Dark theme.** Tokens only. The QR plate stays white: it is the one light square in the sheet, and scanners need it. Stitch: Sign in - App code, service busy, dark, where the busy notice is `pending` `#E0B565` on `#1A1714`, 9.3 to 1.
 - **320px and 200% text.** Every paragraph, line and done line wraps, and icons stay 16px, aligned with the first line. Buttons grow and never clip their labels. The key box wraps between groups only: four groups a line at 390px and three at 320px; at 200% text, two from 390px and one at 320px. The sheets' headings: a word too long for the line breaks only at a syllable, with a visible hyphen, at most once, with at least 4 letters on each side, never without a hyphen (`hyphens: auto; hyphenate-limit-chars: 8 4 4; overflow-wrap: break-word`), and the close button keeps 44px and its 12px gap in px; at 320px with 200% text that gives "Add / Tuckaway / to your / authenti- / cator app" and "Turn on / the / authenti- / cator app?". The QR plate keeps 216px, which fits at 320px. The app code field shows its 6 digits whole at 200%. On the app-code page, "Use a different account" drops below the address when the two do not fit on one line. A sheet taller than the screen less 24px scrolls inside its frame, header row included.
 
@@ -4946,7 +5877,7 @@ No other new components. The sheets are the Sheet, the fields are the Text field
 - "Turned on." and "Turned off." both say other devices are signed out.
 - Every failure in a sheet that changed nothing says "Nothing changed", and only once the page knows it. A turn-off that may have signed the other devices out says so instead (decision 96).
 - Busy is never red and never marks the field. After busy or a failed request, "the newest code from your app", never "the same code".
-- The "Lost your authenticator app?" panel word for word, and the README heading it quotes. No backup codes anywhere.
+- The "Lost your authenticator app?" panel word for word, with paragraph 4's sentence in braces only if the owner approved the wait. The contact address is shown exactly as set, or as "whoever runs this Tuckaway" when none is set; never an empty or broken link. No backup codes anywhere.
 - The ended line's "If you didn't expect this".
 
 ### 13. Where the words go
@@ -4959,9 +5890,10 @@ No other new components. The sheets are the Sheet, the fields are the Text field
 | The token line | `tokenLine` in `src/lib/auth/sign-out-everywhere.ts`, reused, not copied |
 | "Sign out everywhere": the paragraphs and the new line | `src/app/(app)/settings/sign-out-everywhere.tsx` and `src/lib/auth/sign-out-everywhere.ts` |
 | The ended line | `src/app/sign-in/sign-in-notice.tsx` |
-| "The authenticator app wasn't turned on." and "The authenticator app wasn't turned off." | `StaleNotice` in `src/app/(app)/item-list.tsx`, beside its other two sentences |
+| "The authenticator app wasn't turned on." and "The authenticator app wasn't turned off." | `StaleNotice` in `src/app/(app)/stale-notice.tsx`, beside its other sentences |
 | The two notice emails | `supabase/templates/`, subjects in `supabase/config.toml` |
-| "If you lose your authenticator app" | The README heading |
+| "Lost your authenticator app?" and its panel | `LOST_APP_SUMMARY` and the panel's words in `src/lib/auth/second-step-state.ts`, shown by `src/app/sign-in/app-code/lost-app.tsx` in both places |
+| The contact address in the panel | The deployment setting added in USE-221, never the code |
 
 ### For the architect and developer (USE-49)
 
@@ -4974,7 +5906,7 @@ No other new components. The sheets are the Sheet, the fields are the Text field
 7. **No `visibilitychange` handler** may drop the key, close the sheet or reload the app-code page.
 8. **Clipboard.** "Copy setup key" puts the key on the clipboard. Android's keyboard can keep it in its clipboard history for about an hour, and Android 13 and later show it briefly in a preview. A copied capture token behaves the same. For threat 156's residuals.
 9. **The "again" lines** count wrong codes in the page, not on the server.
-10. **The README** needs the heading "If you lose your authenticator app", word for word.
+10. **The README** keeps the heading "If you lose your authenticator app", because whoever runs this Tuckaway follows the steps under it. Since USE-221 the panel no longer quotes it.
 
 ### Awaiting decisions (USE-49)
 
@@ -5340,7 +6272,7 @@ Everything works without a pointer.
 ### 8. Phone, desktop, dark theme, 320px and 200% text
 
 - **Phone.** "Edit title and tags" is near the top of the page; "Save" and "Cancel" are at the bottom of the sheet, in thumb reach. With the keyboard up, the sheet scrolls inside its frame and keeps the focused field in view. With many tags (up to 40 after a later description) the sheet is taller than the screen less 24px: a 24px strip of the dimmed page shows above it, and it scrolls inside its frame, header row included. Stitch: Item - Edit title and tags, more than 20 tags, drawn scrolled to its end.
-- **Desktop.** From 768px the page is in its 640px column, and the sheet is the 480px dialog: 12px radius, 24px padding, a 1px `border` on all sides, appearing at once, buttons full width inside it. "Add" sits beside the add field. Not rendered (the Stitch generation timed out; see the housekeeping list under [Stitch project](#stitch-project)).
+- **Desktop.** From 768px the page is in its 640px column, and the sheet is the 480px dialog: 12px radius, 24px padding, a 1px `border` on all sides, fading in as it rises 8px (moment 4), buttons full width inside it. "Add" sits beside the add field. Not rendered (the Stitch generation timed out; see the housekeeping list under [Stitch project](#stitch-project)).
 - **Dark theme.** Tokens only. Stitch: Item - Edit title and tags, couldn't save, dark.
 - **320px.** The title field wraps the whole title. Tags wrap, and a 40-character tag breaks across lines with its cross after its last line. "Add" stays beside the field at the default text size. Nothing scrolls sideways.
 - **200% text.** "Edit title and tags" wraps, its icon aligned with the first line. The title field grows to five lines, then scrolls inside. "Add" drops below the add field, which would be narrower than 10rem. The crosses stay 44px targets with 16px icons. A sheet taller than the screen less 24px scrolls inside its frame, header row included.
@@ -5389,7 +6321,7 @@ No other new components. The sheet is the Sheet; the add field is the Text field
 | The failed and not-analyzed paragraphs | `src/lib/items/detail-view.ts`, beside `FAILED_PARAGRAPH` and `NOT_ANALYZED_PARAGRAPH` |
 | The checks behind the messages | `src/lib/items/corrections.ts`, the plan's shared rules |
 | "your tags" | `src/lib/search/reason.ts` |
-| "This item wasn't changed." | `StaleNotice` in `src/app/(app)/item-list.tsx`, beside its other sentences |
+| "This item wasn't changed." | `StaleNotice` in `src/app/(app)/stale-notice.tsx`, beside its other sentences |
 | The pencil icon | `src/components/icons.tsx` |
 
 ### For the architect and developer (USE-50)
@@ -5697,7 +6629,7 @@ Each account can hold 500 items, add 50 new items a day and use 25 MB for images
 
 The designer's spec is the comment "Design: words for the cap states" on USE-100 (9 December 2026). Each pull request adds its own part here: B (USE-102) sections 1, 2, 4 and 6; C (USE-101) section 3 and the space row; D (USE-100) section 5; E (USE-116) sections 7, 8 and 9.
 
-**Built in USE-102:** sections 0, 1, 2 and 6 (the items and new-items-today rows and line 1), and section 4 for the item and daily limits: the fit notes, the planned cut, and the end states for `daily_limit` and `item_limit`. Section 3 and the space parts of sections 4 and 6 followed in USE-101 (below), and sections 7 and 8 in USE-116 (below). The add sheet, the share page and the import page read the numbers from the 429's `limit` and `resetsAt`, or from `my_limits()`; none is written in the code. The times use the browser's own clock style, as USE-38's do, so "01:00 tomorrow" below reads "1:00 AM tomorrow" in a 12-hour locale.
+**Built in USE-102:** sections 0, 1, 2 and 6 (the items and new-items-today rows and line 1), and section 4 for the item and daily limits: the fit notes, the planned cut, and the end states for `daily_limit` and `item_limit`. Section 3 and the space parts of sections 4 and 6 followed in USE-101 (below), and sections 7 and 8 in USE-116 (below). The add sheet, the share page and the import page read the numbers from the 429's `limit` and `resetsAt`, or from `my_limits()`; none is written in the code. The times use the browser's own clock style, as USE-38's do, so "1:00 tomorrow" below reads "1:00 AM tomorrow" in a 12-hour locale.
 
 **Built in USE-101:** section 3, and the space parts of sections 4 and 6: the "space for images is full" fit note, the space note before starting with `TYPICAL_IMPORT_BYTES` (150 KiB, measured on 9 December 2026, see `src/lib/limits/limits.ts`), the `storage_full` end state, the "Space for images" row and line 2 in Settings. The add sheet, the share page and the import read the space from the 429's `limitBytes`, or from `my_limits()`; a refusal without it leaves "(25 MB)" and "Images can use up to 25 MB" out rather than guess. The image's bytes go to the app, which stores them (decision 116: no upload links), so the app answers `storage_full` in the one reply, also when another upload took the room at the same moment; nothing is uploaded again.
 
@@ -5707,7 +6639,7 @@ The designer's spec is the comment "Design: words for the cap states" on USE-100
 
 * **Numbers come from the server and are never written into code.** Examples use the decided values: 500 items, 50 new items a day, 25 MB, $1.00 for the whole app. The numbers are read from `my_limits()`. The 429 body for `daily_limit` and `item_limit` also carries `limit`, and for `storage_full` it carries `limitBytes`, so that a refusal can name its number without a second read. They are the account's own numbers. The token path's fixed `message` has no number.
 * **Counts** are written as elsewhere, with grouping (`1,000`). Strings take the singular for a count of 1, as USE-82 does.
-* **`{time}`** is the reset time from `resetsAt`, or from `Retry-After` for `slow_down`. It is written as "01:00 tomorrow" or "19:00 today", in the browser's own time zone and clock style, with "today" or "tomorrow" taken from the browser's calendar. These are USE-38's rules: never "midnight", never UTC. Saving, requests and the daily count reopen exactly at that moment, so these strings say "**from** {time}". Only the AI pauses keep "until {time} at the latest", because a raised limit can end them sooner. Where the server renders first (Settings, the notices), the server leaves out the clause that holds the time, and the browser adds it.
+* **`{time}`** is the reset time from `resetsAt`, or from `Retry-After` for `slow_down`. It is written as "1:00 tomorrow" or "19:00 today", in the browser's own time zone and clock style, with "today" or "tomorrow" taken from the browser's calendar. Midnight is written the same way: in London in winter, a British English browser shows "0:00 tomorrow" and a US English one "12:00 AM tomorrow". These are USE-38's rules: never "midnight", never UTC. Saving, requests and the daily count reopen exactly at that moment, so these strings say "**from** {time}". Only the AI pauses keep "until {time} at the latest", because a raised limit can end them sooner. Where the server renders first (Settings, the notices), the server leaves out the clause that holds the time, and the browser adds it.
 * **Sizes.** Bytes ÷ 1,048,576, because the owner decided that 25 MB is 25 × 1024 × 1024 bytes. The limit is written as a whole number ("25 MB"). Space used has one decimal place and is **rounded down** ("3.2 MB"). An amount above 0 but below 0.1 MB is written "under 0.1 MB", so space in use never looks like nothing. At the start of Settings' "Space for images" value it takes a capital: "Under 0.1 MB of 25 MB", as the image allowance's row does (the designer, 17 December 2026, reviewing USE-166). Exactly 0 bytes is written "0 MB", with no decimal place ("Space for images · 0 MB of 25 MB"; the designer, 9 December 2026, answering USE-101). An account over its limit shows its real amount, not clamped ("31.4 MB of 25 MB"). A no-break space goes between the number and "MB".
 * **Icons and colour.** Every state has a word and an icon. Colour never carries it alone.
   * **A wait with a known end:** the daily limit, the AI pauses, and the request limit for the day. These use the pause-circle in `pending`, as the weekly export limit does.
@@ -5719,8 +6651,8 @@ The designer's spec is the comment "Design: words for the cap states" on USE-100
 
 | Where | Exact words | Icon, colour | Follows | Assistive tech |
 | -- | -- | -- | -- | -- |
-| Add sheet, error slot above Save | Couldn't save: you've reached the daily limit of 50 new items. You can save again from 01:00 tomorrow. | pause-circle `pending`, text `label` `foreground` | `limit`, `resetsAt` | Read through the sheet's alert region, once |
-| Share page, a new state | Status "Not saved". Heading **Today's saving limit is reached**. Paragraph: Nothing was saved. You can save 50 new items a day. Share it again from 01:00 tomorrow. Block: What was shared. Button: outlined "Go to your items" only | pause-circle `pending` | `limit`, `resetsAt` | Alert, once, with the heading and the paragraph. Focus goes to the `h1` (the share page's rule) |
+| Add sheet, error slot above Save | Couldn't save: you've reached the daily limit of 50 new items. You can save again from 1:00 tomorrow. | pause-circle `pending`, text `label` `foreground` | `limit`, `resetsAt` | Read through the sheet's alert region, once |
+| Share page, a new state | Status "Not saved". Heading **Today's saving limit is reached**. Paragraph: Nothing was saved. You can save 50 new items a day. Share it again from 1:00 tomorrow. Block: What was shared. Button: outlined "Go to your items" only | pause-circle `pending` | `limit`, `resetsAt` | Alert, once, with the heading and the paragraph. Focus goes to the `h1` (the share page's rule) |
 | Token reply `message` | This account has reached its daily limit of new items. Try again after the time in resetsAt. | | | |
 | Import | Section 4 | | | |
 
@@ -5771,13 +6703,13 @@ The refusal means "this file would pass the limit", not "you are at 25 MB". So t
 | Case | Exact words | Icon | Button |
 | -- | -- | -- | -- |
 | Fits ≥ U | No note | | Import 400 images (unchanged) |
-| 0 < fits < U, the daily limit named, some saved today | Only 38 of these fit today. Your account takes 50 new items a day, and 12 are saved already. The first 38 are imported now; the rest can be imported from 01:00 tomorrow. | pause-circle `pending` | **Import 38 images** |
-| The same, none saved today | Only 50 of these fit today. Your account takes 50 new items a day. The first 50 are imported now; the rest can be imported from 01:00 tomorrow. | pause-circle `pending` | Import 50 images |
-| 0 < fits < U, the import cap named, nothing saved today (USE-189) | Only 40 of these fit today. Your account takes 50 new items a day. Imports stop at 40 of them, so the last 10 are kept for everything else you save later today. The first 40 are imported now; the rest can be imported from 01:00 tomorrow. | pause-circle `pending` | Import 40 images |
-| The same, some saved today | Only 28 of these fit today. Your account takes 50 new items a day, and 12 are saved already. Imports stop at 40 of them, so the last 10 are kept for everything else you save later today. The first 28 are imported now; the rest can be imported from 01:00 tomorrow. | pause-circle `pending` | Import 28 images |
+| 0 < fits < U, the daily limit named, some saved today | Only 38 of these fit today. Your account takes 50 new items a day, and 12 are saved already. The first 38 are imported now; the rest can be imported from 1:00 tomorrow. | pause-circle `pending` | **Import 38 images** |
+| The same, none saved today | Only 50 of these fit today. Your account takes 50 new items a day. The first 50 are imported now; the rest can be imported from 1:00 tomorrow. | pause-circle `pending` | Import 50 images |
+| 0 < fits < U, the import cap named, nothing saved today (USE-189) | Only 40 of these fit today. Your account takes 50 new items a day. Imports stop at 40 of them, so the last 10 are kept for everything else you save later today. The first 40 are imported now; the rest can be imported from 1:00 tomorrow. | pause-circle `pending` | Import 40 images |
+| The same, some saved today | Only 28 of these fit today. Your account takes 50 new items a day, and 12 are saved already. Imports stop at 40 of them, so the last 10 are kept for everything else you save later today. The first 28 are imported now; the rest can be imported from 1:00 tomorrow. | pause-circle `pending` | Import 28 images |
 | 0 < fits < U, the item limit named | Only 20 of these fit. Your library holds up to 500 items and has 480. The first 20 are imported now. To import the rest, delete items you don't need. | info `muted` | Import 20 images |
-| Fits = 0, the daily limit | None of these fit today. Your account takes 50 new items a day, and they're all saved already. Choose these again from 01:00 tomorrow. | pause-circle `pending`, text `label` `foreground` | No Import button. "Choose again" is the only action, as for "None usable" |
-| Fits = 0, the import cap: the cap ≤ saved < the day (USE-189) | None of these fit today. Your account takes 50 new items a day, and 43 are saved already. Imports stop at 40 of them, so the 7 left are kept for everything else you save later today. Choose these again from 01:00 tomorrow. | pause-circle `pending`, text `label` `foreground` | the same |
+| Fits = 0, the daily limit | None of these fit today. Your account takes 50 new items a day, and they're all saved already. Choose these again from 1:00 tomorrow. | pause-circle `pending`, text `label` `foreground` | No Import button. "Choose again" is the only action, as for "None usable" |
+| Fits = 0, the import cap: the cap ≤ saved < the day (USE-189) | None of these fit today. Your account takes 50 new items a day, and 43 are saved already. Imports stop at 40 of them, so the 7 left are kept for everything else you save later today. Choose these again from 1:00 tomorrow. | pause-circle `pending`, text `label` `foreground` | the same |
 | Fits = 0, the item limit | None of these fit. Your library has reached its limit of 500 items. Delete items you don't need, then choose these again. | info, `label` `foreground` | the same |
 | Fits = 0, the space for images is full | None of these fit. Your space for images is full: 25 MB. Delete images you don't need, then choose these again. | info, `label` `foreground` | the same |
 | Space left < the images to import × `TYPICAL_IMPORT_BYTES` | Your space for images has 3.2 MB of 25 MB left, which may not hold all of these. If it fills, the import stops and says so. | info `muted` | unchanged |
@@ -5796,19 +6728,19 @@ The refusal means "this file would pass the limit", not "you are at 25 MB". So t
 
 | Cause | Status line | Heading | Paragraph | Announced |
 | -- | -- | -- | -- | -- |
-| `daily_limit`, planned or part-way | pause-circle, **Done for today**, `pending` | 38 of 400 imported | Today's limit of 50 new items is reached. The other 362 can be imported from 01:00 tomorrow: open Import and choose the same images. The ones already saved are skipped. | status: "Import done for today. 38 of 400 imported." |
-| `import_cap`, planned or part-way (USE-189) | pause-circle, **Done for today**, `pending` | 40 of 400 imported | Imports stop at 40 of the day's 50 new items, so the last 10 are kept for everything else you save later today. The other 360 can be imported from 01:00 tomorrow: open Import and choose the same images. The ones already saved are skipped. | status: "Import done for today. 40 of 400 imported." |
+| `daily_limit`, planned or part-way | pause-circle, **Done for today**, `pending` | 38 of 400 imported | Today's limit of 50 new items is reached. The other 362 can be imported from 1:00 tomorrow: open Import and choose the same images. The ones already saved are skipped. | status: "Import done for today. 38 of 400 imported." |
+| `import_cap`, planned or part-way (USE-189) | pause-circle, **Done for today**, `pending` | 40 of 400 imported | Imports stop at 40 of the day's 50 new items, so the last 10 are kept for everything else you save later today. The other 360 can be imported from 1:00 tomorrow: open Import and choose the same images. The ones already saved are skipped. | status: "Import done for today. 40 of 400 imported." |
 | `item_limit` | stop icon, **Stopped**, `foreground` | 20 of 400 imported | Your library has reached its limit of 500 items, so the other 380 weren't imported. To import them, delete items you don't need, then open Import and choose the same images. The ones already saved are skipped. | alert: "Import stopped. 20 of 400 imported. Your library is full." |
 | `storage_full` | stop icon, **Stopped**, `foreground` | 120 of 400 imported | There isn't enough space left for images, so the other 280 weren't imported. To import them, delete images you don't need, then open Import and choose the same images. The ones already saved are skipped. | alert: "Import stopped. 120 of 400 imported. No space left for images." |
-| `slow_down` for the day | pause-circle, **Done for today**, `pending` | 143 of 400 imported | Tuckaway has had too many requests from your account today, so the other 257 weren't imported. They can be imported from 01:00 tomorrow: open Import and choose the same images. The ones already saved are skipped. | status: "Import done for today. 143 of 400 imported." |
+| `slow_down` for the day | pause-circle, **Done for today**, `pending` | 143 of 400 imported | Tuckaway has had too many requests from your account today, so the other 257 weren't imported. They can be imported from 1:00 tomorrow: open Import and choose the same images. The ones already saved are skipped. | status: "Import done for today. 143 of 400 imported." |
 
 * Focus goes to the `h1`.
 * When nothing was saved, the USE-91 rule applies. The heading is "Nothing was imported", and the paragraph names "the 400 images" instead of "the other 400", and leaves out "The ones already saved are skipped."
 * With one left: "The other 1 can be imported…" and "the other 1 wasn't imported. To import it, …". "Choose the same images" stays plural (USE-88).
 * "Your last import didn't finish", "Continue your last import" and Settings' "Your last import didn't finish: 38 of 400 saved." are unchanged. They already carry the import on.
-* **`import_cap` (USE-189).** A part-way refusal by the cap comes when another tab's or device's import, or other saves, used the cap first. With nothing saved: "Nothing was imported", and "Imports stop at 40 of the day's 50 new items, so the last 10 are kept for everything else you save later today. The 400 images can be imported from 01:00 tomorrow: open Import and choose the same images." When a number is missing, or the refusal's cap isn't the one planned with, the first sentence is "Imports leave room in the day for everything else you save." The library guard applies: without it the first sentence ends at "…of the day's 50 new items." When the day itself is full, the `daily_limit` row shows, unchanged.
+* **`import_cap` (USE-189).** A part-way refusal by the cap comes when another tab's or device's import, or other saves, used the cap first. With nothing saved: "Nothing was imported", and "Imports stop at 40 of the day's 50 new items, so the last 10 are kept for everything else you save later today. The 400 images can be imported from 1:00 tomorrow: open Import and choose the same images." When a number is missing, or the refusal's cap isn't the one planned with, the first sentence is "Imports leave room in the day for everything else you save." The library guard applies: without it the first sentence ends at "…of the day's 50 new items." When the day itself is full, the `daily_limit` row shows, unchanged.
 
-**Every image imported, and imports done for today (USE-189).** When the images to import were exactly what imports had left today (U = cap left, and less than the saves left today, when the import started), every one was saved, and the library still has room after it, Finished "All saved" keeps its status line (check-circle, **Done**), its heading ("40 screenshots imported") and its announcement ("Import finished. 40 of 40 imported."), and gains a paragraph 12px below the heading, `body-sm` `muted`: "Imports are done for today: they stop at 40 of the day's 50 new items, so the last 10 are kept for everything else you save later today. You can import more from 01:00 tomorrow." "Import more" isn't offered, because nothing more fits today; primary **Go to your items** is the one button, and drops the device's record, as now. The page works this out from what it planned when the import started, kept with the batch in memory only; when it can't tell, or that time has passed, Finished is as before. With failures, Finished is unchanged and "Try 9 again" stays; if the cap is reached meanwhile, the retry ends in the `import_cap` row above. The library guard applies.
+**Every image imported, and imports done for today (USE-189).** When the images to import were exactly what imports had left today (U = cap left, and less than the saves left today, when the import started), every one was saved, and the library still has room after it, Finished "All saved" keeps its status line (check-circle, **Done**), its heading ("40 screenshots imported") and its announcement ("Import finished. 40 of 40 imported."), and gains a paragraph 12px below the heading, `body-sm` `muted`: "Imports are done for today: they stop at 40 of the day's 50 new items, so the last 10 are kept for everything else you save later today. You can import more from 1:00 tomorrow." "Import more" isn't offered, because nothing more fits today; primary **Go to your items** is the one button, and drops the device's record, as now. The page works this out from what it planned when the import started, kept with the batch in memory only; when it can't tell, or that time has passed, Finished is as before. With failures, Finished is unchanged and "Try 9 again" stays; if the cap is reached meanwhile, the retry ends in the `import_cap` row above. The library guard applies.
 
 ### 5. Whole-app AI ceiling: reading paused for everyone
 
@@ -5823,19 +6755,19 @@ The ranking becomes **off, credit, app, user, app_imports, imports**. Neither ne
 
 | | Line 1 | What it tells the person |
 | -- | -- | -- |
-| user (today) | Reading is paused until 01:00 tomorrow at the latest | Their own use and their own limit, with amounts |
-| **app** | Reading is paused for everyone until 01:00 tomorrow at the latest | A limit everyone shares. No amounts. Their own limit is not the cause |
+| user (today) | Reading is paused until 1:00 tomorrow at the latest | Their own use and their own limit, with amounts |
+| **app** | Reading is paused for everyone until 1:00 tomorrow at the latest | A limit everyone shares. No amounts. Their own limit is not the cause |
 | credit (owner's words, unchanged) | Reading is paused: this Tuckaway's AI credit has run out. | No time. It lifts only when someone adds credit |
 
 **`"app"`.** The notice layout of USE-38: a 20px pause-circle in `pending`, line 1 in `label` `pending`, line 2 in `meta` `muted`.
 
 | Place | Line 1 | Line 2 |
 | -- | -- | -- |
-| Home, under the search box | Reading is paused for everyone until 01:00 tomorrow at the latest | Everyone using this Tuckaway shares one daily AI limit, and it has been reached. The pause can end sooner if that limit is raised. What you save is kept and read after that, with nothing for you to do. |
+| Home, under the search box | Reading is paused for everyone until 1:00 tomorrow at the latest | Everyone using this Tuckaway shares one daily AI limit, and it has been reached. The pause can end sooner if that limit is raised. What you save is kept and read after that, with nothing for you to do. |
 | Item page, pending item: it replaces the paragraph "The summary and tags will show here…". 8px below the status line, and "Check now" stays below it | the same | Everyone using this Tuckaway shares one daily AI limit, and it has been reached. The pause can end sooner if that limit is raised. This item is read after that, with nothing for you to do. |
 | Settings, in the Limits section (section 6) | the same | the same as home |
 | Import, the Reading block | the same | Everyone using this Tuckaway shares one daily AI limit, and it has been reached. The pause can end sooner if that limit is raised. The 292 waiting are read after that by themselves, which may take about 2 days. You can close this screen. |
-| Import, the Start note | 292 imported images are waiting. Reading is paused for everyone until 01:00 tomorrow at the latest. | |
+| Import, the Start note | 292 imported images are waiting. Reading is paused for everyone until 1:00 tomorrow at the latest. | |
 
 **On home** the notice shows whether or not anything is waiting, as the credit notice does, because search also turns to keywords. It is not shown while loading, in the empty state, in the error state or in the out-of-date state. The same rule applies in Settings.
 
@@ -5843,7 +6775,7 @@ The ranking becomes **off, credit, app, user, app_imports, imports**. Neither ne
 * For one image: "The 1 waiting is read after that by itself, which may take about a day." and "1 imported image is waiting. Reading is paused for everyone…".
 * When there is no estimate, ", which may take about 2 days" is left out.
 
-**What the server renders first.** Line 1 stops at "Reading is paused for everyone". The browser adds " until 01:00 tomorrow at the latest".
+**What the server renders first.** Line 1 stops at "Reading is paused for everyone". The browser adds " until 1:00 tomorrow at the latest".
 
 **Spinners and search.** Every pending row and the import row show the still clock. Search answers by keyword, with no sign that it did.
 
@@ -5851,13 +6783,13 @@ The ranking becomes **off, credit, app, user, app_imports, imports**. Neither ne
 
 | Place | Line 1 | Line 2 |
 | -- | -- | -- |
-| Home | Reading imported images is paused for everyone until 01:00 tomorrow at the latest | When this Tuckaway's shared daily AI limit is nearly reached, imported images wait so that what everyone saves is still read. The pause can end sooner if that limit is raised. They're read after that, with nothing for you to do. |
+| Home | Reading imported images is paused for everyone until 1:00 tomorrow at the latest | When this Tuckaway's shared daily AI limit is nearly reached, imported images wait so that what everyone saves is still read. The pause can end sooner if that limit is raised. They're read after that, with nothing for you to do. |
 | Import, the Reading block | the same | The first sentence and the second as on home, then: The 292 waiting are read after that by themselves, which may take about 2 days. You can close this screen. |
-| Import, the Start note | 292 imported images are waiting. Reading them is paused for everyone until 01:00 tomorrow at the latest. | |
+| Import, the Start note | 292 imported images are waiting. Reading them is paused for everyone until 1:00 tomorrow at the latest. | |
 
 **Assistive tech.**
 * The notices are not live regions. They are read in page order: on home after the search box, and on the item page after the status line.
-* The import page announces once a visit, through its status region: "Reading paused for everyone until 01:00 tomorrow at the latest." (for `app_imports`: "Reading imported images paused for everyone until 01:00 tomorrow at the latest.").
+* The import page announces once a visit, through its status region: "Reading paused for everyone until 1:00 tomorrow at the latest." (for `app_imports`: "Reading imported images paused for everyone until 1:00 tomorrow at the latest.").
 
 **The item page for the other pauses.** The item page uses the same slot for `user`, `credit` and `off`. It takes home's words, with the last sentence changed for the item:
 * user: "… This item is read after that, with nothing for you to do."
@@ -5878,7 +6810,7 @@ The `app` case is required by USE-100. If the others are left out, those pauses 
 | Row | New items today · 12 of 50 | `items_today`, `items_per_day` |
 | Row | Space for images · 3.2 MB of 25 MB | `files_bytes`, `files_bytes_max` |
 | At or over a limit, the value | Full: 500 of 500 · Reached: 50 of 50 · Full: 25.0 MB of 25 MB | The same numbers. A word, not a colour |
-| Line 1, `meta` `muted`, 12px below the rows | New items today counts everything saved, imported or added with a token, including items deleted since. The count starts again at 01:00 tomorrow. | `resets_at`. The server renders it up to "since." |
+| Line 1, `meta` `muted`, 12px below the rows | New items today counts everything saved, imported or added with a token, including items deleted since. The count starts again at 1:00 tomorrow. | `resets_at`. The server renders it up to "since." |
 | Line 2, 8px below | Space for images counts images still uploading or not yet saved. Links and notes don't use it. Deleting an image frees its space at once. | |
 | The reading notice, 16px below | Section 5, for `off`, `credit`, `app` and `user` (not the import kinds) | `ai_budget_for_me` |
 | Couldn't load | Couldn't load your limits. Check your connection and try again. Then an outlined "Try again" | |
@@ -5900,27 +6832,27 @@ The `app` case is required by USE-100. If the others are left out, those pauses 
 **The words for one minute and for the day.**
 
 * **Minute:** "Too many requests at once. Wait a minute, then try again."
-* **Day:** "You've reached today's limit for {searching | loading items | loading images | exporting | images}. It works again from 01:00 tomorrow." ("loading images" and "images" since USE-130: the image limit, under the item page's picture and in an export stopped while it downloads images.)
+* **Day:** "You've reached today's limit for {searching | loading items | loading images | exporting | images}. It works again from 1:00 tomorrow." ("loading images" and "images" since USE-130: the image limit, under the item page's picture and in an export stopped while it downloads images.)
 
 | Kind | Place | One minute | For the day |
 | -- | -- | -- | -- |
-| Search | The error block | Heading **Too many searches**. Paragraph "Wait a minute, then try again." "Try again" and "Clear search" as today. Announced: "Too many searches" | Heading **Too many searches today**. Paragraph "Search works again from 01:00 tomorrow." "Clear search" only. Announced: "Too many searches today" |
+| Search | The error block | Heading **Too many searches**. Paragraph "Wait a minute, then try again." "Try again" and "Clear search" as today. Announced: "Too many searches" | Heading **Too many searches today**. Paragraph "Search works again from 1:00 tomorrow." "Clear search" only. Announced: "Too many searches today" |
 | Item data | Home's "Show more", "Check now" and "Show all". Home shown again (USE-154) is counted too, and says nothing: it stays as it was left | The minute sentence, in that place's existing slot and style, with its button. "Check now" gets the line under the button | The day sentence with "loading items". No button |
 | Images (USE-130) | The picture's "Try again" on the item page | The minute sentence under the picture, with "Try again" | The day sentence with "loading images". No button. A thumbnail on home or in search shows its placeholder |
-| Export | Counting | "Couldn't count what you've saved. Too many requests at once. Wait a minute, then try again." and "Try again" | "Couldn't count what you've saved. You've reached today's limit for exporting. It works again from 01:00 tomorrow." No button |
-| Export | Building | It waits by itself. A note under the counts (clock icon `muted`): "Too many requests at once. The export carries on by itself in a minute." Status, once: "Export waiting a minute." | Status pause-circle, "Stopped", `pending`. Heading **Export stopped for today**. Paragraph "Parts 1 and 2 are saved. You've reached today's limit for exporting. Start the export again from 01:00 tomorrow; it begins from part 1." (when the image limit stopped a download, USE-130: "…today's limit for images…") (nothing saved: "Nothing was saved. You've reached today's limit for exporting. Start the export again from 01:00 tomorrow.") Primary "Done". Alert: "Export stopped. Parts 1 and 2 are saved." (nothing saved: "Export stopped. Nothing was saved.") Focus goes to the `h1` |
-| Capture | Add sheet | "Couldn't save: too many requests at once. Wait a minute, then try again." (the error slot as today) | "Couldn't save: too many requests from your account today. You can save again from 01:00 tomorrow." (pause-circle `pending`) |
-| Capture | Share page | It stays in "Saving" and waits by itself. Paragraph: "Too many requests at once. This saves by itself in a minute." Status, once: "Waiting a minute, then saving." | Status pause-circle, "Not saved", `pending`. Heading "This wasn't saved". Paragraph "Tuckaway has had too many requests from your account today. Share it again from 01:00 tomorrow." Outlined "Go to your items" only |
+| Export | Counting | "Couldn't count what you've saved. Too many requests at once. Wait a minute, then try again." and "Try again" | "Couldn't count what you've saved. You've reached today's limit for exporting. It works again from 1:00 tomorrow." No button |
+| Export | Building | It waits by itself. A note under the counts (clock icon `muted`): "Too many requests at once. The export carries on by itself in a minute." Status, once: "Export waiting a minute." | Status pause-circle, "Stopped", `pending`. Heading **Export stopped for today**. Paragraph "Parts 1 and 2 are saved. You've reached today's limit for exporting. Start the export again from 1:00 tomorrow; it begins from part 1." (when the image limit stopped a download, USE-130: "…today's limit for images…") (nothing saved: "Nothing was saved. You've reached today's limit for exporting. Start the export again from 1:00 tomorrow.") Primary "Done". Alert: "Export stopped. Parts 1 and 2 are saved." (nothing saved: "Export stopped. Nothing was saved.") Focus goes to the `h1` |
+| Capture | Add sheet | "Couldn't save: too many requests at once. Wait a minute, then try again." (the error slot as today) | "Couldn't save: too many requests from your account today. You can save again from 1:00 tomorrow." (pause-circle `pending`) |
+| Capture | Share page | It stays in "Saving" and waits by itself. Paragraph: "Too many requests at once. This saves by itself in a minute." Status, once: "Waiting a minute, then saving." | Status pause-circle, "Not saved", `pending`. Heading "This wasn't saved". Paragraph "Tuckaway has had too many requests from your account today. Share it again from 1:00 tomorrow." Outlined "Go to your items" only |
 | Capture | Import | It waits by itself. A note under the counts (clock icon `muted`): "Too many requests at once. The import carries on by itself in a minute." Status, once: "Import waiting a minute." | Section 4, the end states |
 | All | Token reply | Too many requests. Try again after the number of seconds in Retry-After. | The same |
 
 The search and export kinds count every request, not only embeds. The search embed cap (200 a day) is separate and silent: past it, search answers by keyword with no sign, as today.
 
-**Waiting by itself.** A `slow_down` is waited out by itself only for a minute (`Retry-After` of 60 seconds or less), and only in the import, the share page and the export. Everywhere else the person is asked to try again, and for the day nothing waits.
+**Waiting by itself.** A `slow_down` is waited out by itself only for a minute (`Retry-After` of 60 seconds or less), and only in the import, the share page and the export. Everywhere else the person is asked to try again, and for the day nothing waits. Since USE-194 the import's requests are turned away at four fifths of the minute (48 of 60), so that other saves keep room. It waits with the same note and status.
 
 ### 8. Stopped account (USE-116)
 
-**Where:** sign-in, at the point where the sign-in service gives its "banned" answer (after the code, or after Google). It goes in the step's error slot.
+**Where:** sign-in, at the point where the sign-in service gives its "banned" answer (after the code, or after Google). It goes in the step's error slot. Since USE-265 also on the sign-in page when the app signs out a session of a stopped account: the same line, in the same place, as after Google.
 
 **Words:** "This account can't sign in. If you think this is a mistake, ask whoever runs this Tuckaway."
 
@@ -6354,6 +7286,72 @@ A fourth row after "Space for images". It uses the same summary-row component, i
 
 - The allowance (300 MB), the free 304, export finishing without the pictures, and the clean copy waiting: the owner, 17 December 2026 (comment aa6072de).
 - The words, the placeholder, no home warning, the unchanged add sheet and token reply: the designer, 17 December 2026. Owner points 1 (no home warning) and 2 ("a month", not "billing month") are open to the owner.
+
+## Small copies of saved images (USE-115)
+
+*Designer, 19 December 2026, overnight* (the comment 147361bc on USE-115), against main at `5b2ae7f`. **Decided overnight; the owner may revisit.** This covers only what the home list and search results show for an image item. Where the small copy is made is the architect's plan.
+
+**No Stitch render.** Every state reuses parts already built: the [Thumbnail placeholder](#components) (`Thumbnail` in `src/app/(app)/item-row.tsx`) and the image row. A render would only repeat "Home - Loaded", whose failed rows show the placeholder. USE-136 and USE-166 had no render for the same reason.
+
+### What changes on screen
+
+One thing: **an image row with no small copy shows the placeholder and asks for nothing.** Today it loads the full file. Everything else looks as it does now; it just loads less.
+
+### The image row's thumbnail, on home and in search results
+
+| State | Shows | Notes |
+| -- | -- | -- |
+| The small copy is loading, or not yet near the screen | The placeholder: a 56px square, 6px radius, `sunken` fill, with the 20px image icon in `muted`, centred | Unchanged from today. The copy draws over the placeholder when it arrives: no fade, no spinner, no shimmer. `loading="lazy"` as today |
+| The small copy is shown | The small copy, filling the 56px square, cropped from the centre (`object-cover`) | It looks as today. A copy about 400px on its longest side is sharp on a 3× screen (168 device pixels needed) for shapes up to about 2.4 to 1. Phone screenshots, at about 2.2 to 1, are sharp. A longer panorama is a little soft in the crop, which is fine at 56px |
+| No small copy yet | The placeholder with the image icon. **Nothing is asked for, and never the full file** | An image saved before this change, until it gets a copy, and a capture-token save until its copy is made. Once the copy exists, it shows from the next load of home or search. No live update, no words, no "processing" mark |
+| A small copy that can't be shown | The placeholder with the image icon, as for any picture that fails to load | A copy that won't decrypt, isn't in the account's own folder, is missing, or is refused. Never another account's picture, never the browser's broken-image icon. The row's words don't change (next section) |
+| The image allowance is reached (USE-166) | As USE-166 says: where there is a small copy to ask for, the pause-circle in `muted`; where there is none, the image icon ("nothing on hold") | Small copies count toward the allowance (architect note 1) |
+
+**Unchanged:**
+
+* Rows and pages:
+  * A just-saved row: it uses the device's own preview, and nothing is fetched.
+  * The share page's row.
+  * Link rows: the link icon.
+  * Note rows: no thumbnail.
+  * The item page: the full picture, as in USE-130.
+  * Export: the originals only. Small copies are not exported.
+* Accessibility:
+  * `alt=""` on the picture and `aria-hidden` on the icons.
+  * Row names stay the same, and nothing is announced.
+* Themes and text size:
+  * The dark theme: tokens only, `#2E2924` with `#A99F92`, 5.5 to 1.
+  * 200% text: thumbnails stay 56px.
+
+### "This item can't be read" and a small copy
+
+The issue says a small copy copied from another account's folder, or one that won't decrypt, "shows the 'This item can't be read' state, never the other account's image". In the list, that means **the state's right side: the placeholder, never a picture.**
+
+The row's words become "This item can't be shown" only when the app knows the item itself can't be read:
+
+* from its saved text ([USE-136](#this-item-cant-be-read-use-136)), or
+* after its page found that the original picture won't open (USE-140, part 7). The row then shows what the page found, as it does now.
+
+A small copy alone never turns the row, for two reasons:
+
+* An `<img>` can't tell the list why a picture didn't load.
+* The original may be fine, and then the item page shows it in full. Turning the row would tell someone their item is lost when it isn't.
+
+If the architect's plan lets the server learn that a small copy won't open, the row may show the full USE-136 state from its next load, with no new words or layout. The item page never uses the small copy, so it decides from the original, as it does today.
+
+### Notes for the architect (USE-115)
+
+1. **Allowance units.** USE-166 counts each image the route sends in 256 KiB units. A small copy is tens of KB, so counting each as 256 KiB would use the allowance several times faster than its real size and give back much of what this issue saves. Count small copies by their bytes, or by a smaller unit, if possible. No words change either way: "about" already covers the rounding.
+2. **Space for images (USE-101).** Small copies count. The row's words ("Space for images · 3.2 MB of 25 MB") don't change.
+3. **No fallback to the original** in the list or search, for any failure. That includes a copy that would pass the space limit. The list has only two outcomes: the copy, or the placeholder.
+4. **No copy, no address.** A row's `thumbUrl` is null when there is no small copy, so the browser asks for nothing. The row already draws the placeholder for null.
+
+### Do not approximate (USE-115)
+
+* Never load the full file in the list or in search results, not even as a fallback.
+* Never the broken-image icon, and never another account's picture.
+* No new words, spinner or badge on the thumbnail.
+* A failed small copy never turns the row into "This item can't be shown" by itself.
 
 ## Policy links (USE-169)
 
@@ -7318,20 +8316,21 @@ The architect's plan (04b915ca) took the states the designer sent on 21 and 22 D
 
 - Text contrast is at least 4.5 to 1 for every pair in the colour table, in both themes.
 - Field and outlined button borders are at least 3 to 1 against the page.
-- Every control is at least 44px tall and wide. The smallest are the 44px text buttons and the close button. Text links inside a sentence, such as "Don't analyze new items" in the guide's AI note and "Settings" in a privacy line, are the one exception (WCAG 2.5.8 exempts inline links). Each is underlined, has the visible focus ring, and is the only control on its line.
+- Every control is at least 44px tall and wide (48px once USE-296's sizes are built: [A7. Accessibility](#a7-accessibility)). The smallest are the 44px text buttons and the close button. Text links inside a sentence, such as "Don't analyze new items" in the guide's AI note, "Settings" in a privacy line and the contact address in "Lost your authenticator app?", are the one exception (WCAG 2.5.8 exempts inline links). Each is underlined, has the visible focus ring, and is the only control on its line.
 - At 200% text size: fields, buttons and rows grow taller and thumbnails keep their size. "Try again" drops below the text when the row is narrower than 320px. Buttons never clip their label, and a field never clips the height of its text.
+- A list never shows a picture from a file that won't open and never falls back to a larger file. A thumbnail alone never turns a row into "This item can't be shown" (USE-115).
 - Screen readers: each row reads kind, title, status, then time; a failed row reads its site, when it was saved, then its status, as a not-analyzed row does (USE-207). The countdown button announces only when it becomes available. Errors are announced when they appear.
 - Deleting an account asks for a new code from the person's email, says what goes and when before it asks, offers the export first, and says in every failure that nothing was deleted (USE-105).
-- The disabled "Send a new code" label uses `muted`, not a lighter grey.
+- The waiting "Send a new code" label uses `muted`, not a lighter grey.
 - A field in error still shows focus: the `danger` border stays and the `accent` outline is added.
-- A button that shows a busy label, such as "Loading…" or "Checking…", keeps keyboard focus while busy and after. It is marked `aria-disabled`, never `disabled`.
+- A button that shows a busy label, such as "Loading…" or "Checking…", is a **Busy button** ([Components](#components)). It is marked `aria-disabled`, never `disabled`, from the press until the answer. Focus and a screen reader stay on it through the wait, and a second press sends nothing. After the answer, focus goes where the screen's design says.
 - A link that leaves the app says so in its name: where it goes and that it opens a new tab.
 - A first screen that says what is sent to an AI provider says it before the ways to save, and is built without storing whether it was seen.
 - A box that records agreement is never ticked for the person, and its links are outside its label.
 - A step that cannot create accounts says so to everyone, the same way, whatever address is typed.
 - Two buttons with the same visible label on one page ("Show all", "Try again") have different accessible names.
 - An accessible name that includes saved data is made of text nodes, visible or visually hidden, never of an attribute.
-- Words that are not controls, such as tags, are never styled as controls.
+- Words that are not controls, such as tags, are never styled as controls. po111 chose tag chips for USE-321 ([A3. Components](#a3-components), "Tag chip"). When USE-321 lands, this line becomes: "Tags are words, not controls: no accent colour, no border, no hover or pressed state, not in the tab order, and nothing happens on a tap."
 - Search announces each settled result once through a polite status region: the number of matches, "No matches", or the failure. It never announces while typing and never reads the query back.
 - Content that is being replaced stays readable at full contrast until its replacement arrives; waiting is said in words ("Searching…"), not by dimming.
 - A secret shown on screen, such as a capture token, is never placed in a live region or a description, so it is not read out unasked.
@@ -7365,6 +8364,14 @@ The architect's plan (04b915ca) took the states the designer sent on 21 and 22 D
 - Something the app found rather than the owner, such as the address a link led to, says when and how it was found and never claims to be checked. A button that leaves the app for it names the host it opens, in words on the button, whenever two such buttons share a page.
 - A control that sends to an AI provider something the owner kept from it says so in words above it, before it is pressed. Every refusal starts "Not started.", so the owner knows nothing was sent.
 - A third-party check that most people never see takes no space and says nothing until it is needed. When it shows, it sits just before the one button it gates, is named in our words ("Security check"), and never disables that button (USE-103).
+- Look A's rules ([A7. Accessibility](#a7-accessibility)), each applying once its build issue is built:
+  - A press shows in colour, at least 4.5 to 1 for the text on its fill in both themes. With reduced motion it is colour only: nothing shrinks (USE-309).
+  - Pictures, site tiles and the switch keep their size in px at every text size (USE-323, USE-311). Everything with words grows.
+  - Movement never moves focus or waits: every sheet's focus moves at the start of its opening and its closing, and the leaving sheet takes no taps and no focus. With "reduce motion" on, every sheet and its scrim fade over 100ms with no slide, and the switch changes at once (USE-311, USE-332).
+  - The top bar's action moves to a line of its own, still on the right, when it doesn't fit beside the logo mark and the wordmark (USE-315), as it does beside the wordmark today.
+  - Two buttons side by side stack, full width, when either one's widest label doesn't fit its half on one line (USE-321's "Open link" and "Copy link").
+  - The logo mark and the gear are decoration: TalkBack skips them, the home link is read as "Tuckaway, home", and the button as "Settings" (USE-315). The share page's circle and check are decoration too, and "Saved." is announced as today (USE-325). A site tile is decoration too, and its letter is at least 4.5 to 1 (USE-323).
+  - The item page's first frame (USE-313) is announced once, by its heading or by the tab's title (A5's "TalkBack and focus"); the title is outside the busy part, the title takes no focus, and when the server's answer changes the title's words, nothing is announced. TalkBack's cursor on that title is treated as on today's loading state.
 - An invitation to do something outside the app says, before each of its links, what that step takes and who will see what (USE-174). Its steps come in order, each with its own link. Only the last step's link and "No thanks" end it, for good on every device, and after the last link every step stays on screen until home is next loaded.
 - A busy sign-in service never looks like being signed out: no sign-in page, no "Sign in again", no padlock, no `danger`, and no request for a new code. Busy is said in words: by the busy page's heading, or by a line with the clock icon in the place where something didn't happen. What was on screen or typed stays, and "Sign out" still works (USE-162).
 
@@ -7372,6 +8379,7 @@ The architect's plan (04b915ca) took the states the designer sent on 21 and 22 D
 
 Differences between the renders and this specification. Build to the specification.
 
+- The renders of USE-296's direction A, Quiet Paper, refined, have their own list under [A11. In Stitch](#a11-in-stitch).
 - Background renders as `#FCF9F4`; it is `#FAF7F2`.
 - Pending status text renders red-brown; it is `pending`.
 - Error text renders a brighter red; it is `danger`.
@@ -7420,6 +8428,7 @@ Differences between the renders and this specification. Build to the specificati
   - "Settings - Sign-in, authenticator app on, just turned on" draws a check circle before "On since 7 Dec 2026"; it is the padlock.
   - "Settings - Turn off authenticator app" draws the focused field with a blue ring; a focused field has the 2px `accent` border.
   - "Sign in - App code, service busy, dark" draws a dark line inside the focus ring of "Sign in"; the focus style is the 2px `accent` outline, 2px outside, alone.
+  - "Sign in - App code, lost authenticator app open" shows the panel's words from before USE-221: two paragraphs that point to the README. The panel now has five paragraphs, and their text is under [5. A lost phone](#5-a-lost-phone). The layout is unchanged.
   - "Settings - Add to authenticator app, QR first (variant, not taken)": build nothing from it for phones.
 
 - The USE-56 renders, all six checked by eye. Each was made as a variant of an existing screen, so the background renders `#FCF9F4` as everywhere.
@@ -7458,12 +8467,24 @@ Three looks were shown on the same home screen before Quiet Paper was taken.
 | Workbench | A precise index: dense rows, monospaced metadata | Geist, Geist Mono | 8px | `#2F4FD8` | Reads like a developer tool. About 30% less height per item, which can be borrowed later as a compact list |
 | Soft Shelf | Rounded tiles on a tinted background | Geist | 16px | `#B4471F` | Lowest density, least contrast headroom, looks like many card-based apps |
 
+In USE-296 (24 and 25 December 2026), three refinements were each drawn on nine screens, in light and dark. The owner chose A on 25 December 2026.
+
+| Direction | Idea | What it changes | Why not |
+|---|---|---|---|
+| A. Quiet Paper, refined | Today's notebook, finished | Softer shapes, sentence-case labels, date groups, site tiles, tag chips, the logo in the top bar, and motion | Chosen. See [Quiet Paper, refined (USE-296)](#quiet-paper-refined-use-296) |
+| B. Label shelf | Each item a paper slip on a shelf, with a small kind label | A warmer page with slips, a second clay colour, Literata for titles, 72px pictures, a 64px Save pill | The biggest change: a new font, a second colour, kind labels on every row, and a taller Save button that means measuring the keep-clear checks again. It takes 60% more height than A for the same items. Its rounded slips on a tinted page come close to Soft Shelf, set aside above |
+| C. Ink index | An index printed in light ink, designed dark first | A cool near-black palette with a white light theme, Atkinson Hyperlegible Next for the app's words, 4px corners, pictures only for images | It replaces the warm palette the owner chose, adds a font, and links lose their pictures |
+| Today's look, with only the motion changes | – | Motion only | It leaves the rough spots that the study's part 1 found: the plain look, 12px capitals, grey boxes, mixed shapes and no logo |
+
 ## Not designed yet
 
+- Dragging a sheet to close it: the owner chose not now (USE-308, comment d255da5c; [A10. Open points](#a10-open-points), point 7).
+- Kind labels on rows, a third font, a new palette and larger pictures: USE-296's B and C, not taken. Any of them can still be added to A as an issue of its own.
 - Sign-up with Google, invite codes and a waiting list (out of scope in USE-106).
 - An undo or grace period for a deleted account, and deleting accounts in bulk (out of scope in USE-105).
 - Importing an export back in, scheduled exports, and an export of only some items (out of scope in USE-46).
 - Showing on an item that its stored file couldn't be cleaned and still holds whatever details it had. Since USE-58 the owner learns of such files only in the export, as counts.
+- The item page showing an image's small copy while the full picture loads (USE-115).
 - Importing by drag and drop on desktop, and importing anything other than JPEG, PNG and WebP images.
 - Passkeys, Google sign-in, text-message codes, and a "remember this device" choice for the authenticator app (out of scope in USE-49).
 - Settings other than "Don't analyze new items", the install section, capture tokens, the authenticator app and sign out. The "delete what this token added" flow and removing a revoked token for good; only the place for the first is reserved.
@@ -7473,4 +8494,4 @@ Three looks were shown on the same home screen before Quiet Paper was taken.
 - Search filters, dates, history and suggestions.
 - A way back to the Play test invitation once it's closed or followed, keeping it out of the Play app, and any invitation on iPhone (USE-174).
 - The offline state and live updates when an item becomes ready.
-- Desktop renders other than "Export - Ready, one part, desktop", and dark renders other than "Item - Delete confirm, pending, dark" and "Export - Building part 2 of 5, dark". Both are specified in words above. Home is built for both and has been looked at in a browser; neither has a Stitch render to compare with.
+- Desktop renders other than "Export - Ready, one part, desktop", and dark renders other than "Item - Delete confirm, pending, dark" and "Export - Building part 2 of 5, dark". Both are specified in words above. Home is built for both and has been looked at in a browser; neither has a Stitch render to compare with. Look A's boards (A11) draw most screens in dark too, and home and search on a computer.

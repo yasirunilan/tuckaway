@@ -6,9 +6,9 @@ import type { ImportBacklog } from "@/lib/import/backlog";
 import { parseDataBudget, type DataBudget } from "@/lib/limits/data-budget";
 import { readSlowDown, type SlowDown } from "@/lib/limits/slow-down";
 
-import { safeImageRoute } from "./image-url";
+import { safeSmallImageRoute } from "./image-url";
 import { readsOn, type ListState } from "./list-state";
-import type { ItemsPage, ListItem } from "./summary";
+import { UNREADABLE_TITLE, withinTitleLength, type ItemsPage, type ListItem } from "./summary";
 
 // "Show more", and home shown again (USE-154), from the browser. The reply is
 // checked field by field before it reaches the list, so the list only ever
@@ -29,15 +29,20 @@ export function toItem(value: unknown): ListItem | null {
   if (typeof item.status !== "string" || !STATUSES.includes(item.status)) return null;
   const row = { id: item.id, kind: item.kind as ListItem["kind"], status: item.status as ListItem["status"], notAnalyzed: item.notAnalyzed === true, createdAt: item.createdAt };
   // A row whose content can't be read (USE-136) keeps nothing of its
-  // content, whatever else the reply holds: no title, site or picture.
-  if (item.unreadable === true) return { ...row, title: "", site: null, thumbUrl: null, unreadable: true };
+  // content, whatever else the reply holds: no title, site or picture. Its
+  // heading is the fixed words.
+  if (item.unreadable === true) return { ...row, title: "", site: null, thumbUrl: null, unreadable: true, heading: UNREADABLE_TITLE };
   return {
     ...row,
     title: item.title,
     site: typeof item.site === "string" ? item.site : null,
-    // A picture is loaded only from its own item's image route.
-    thumbUrl: safeImageRoute(item.thumbUrl, item.id),
+    // A picture is loaded only from its own item's small copy (USE-115):
+    // never the original, which only the item page shows.
+    thumbUrl: safeSmallImageRoute(item.thumbUrl, item.id),
     unreadable: false,
+    // Words within the row's own bound, or none: the item page's first frame
+    // then draws the title bar (USE-313).
+    heading: typeof item.heading === "string" && item.heading.trim() !== "" && withinTitleLength(item.heading) ? item.heading : null,
   };
 }
 
@@ -91,8 +96,11 @@ const MOST_PAGES = 5;
 /**
  * What is saved now, for home shown again with `held` (USE-154): the first
  * page, and those after it only as far as they are needed to join it to the
- * rows held (`readsOn`), one after the other, as one long page. All of it or
- * none: with one missing, home stays as it was left.
+ * rows held, one after the other, as one long page. It reads on when
+ * `readsOn` says so: more than a page was saved meanwhile, or the first
+ * page's imported images say one has been read since the rows held were
+ * (decision 214). Otherwise one request. All of it or none: with one
+ * missing, home stays as it was left.
  */
 export async function fetchAgain(fetcher: Fetcher, owner: string, held: ListState): Promise<MoreResult> {
   let read = await fetchFirst(fetcher, owner);

@@ -378,6 +378,8 @@ describe.each([
     ["error=access_denied", "cancelled"],
     ["error=server_error&error_code=signup_disabled", "no_account"],
     ["error=server_error&error_code=unexpected_failure", "failed"],
+    // A Google return the database refused because its account had gone (USE-242): the service sends its OAuth error, with no error_code.
+    ["error=server_error", "failed"],
     ["error_code=bad_oauth_state", "failed"],
     [`error=x&code=${CODE}`, "failed"],
   ])("maps %s to the fixed notice %s, without asking Supabase", async (query, notice) => {

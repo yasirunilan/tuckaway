@@ -7,6 +7,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, inject, it, vi } from
 import type { AiAdapter } from "@/lib/ai/adapter";
 import { FAR_CEILINGS } from "@/lib/ai/budget-testing";
 import { isInOwnFolder } from "@/lib/storage-path";
+import { WEBP_SAMPLE } from "@/lib/worker/enrichers/image-samples";
 import { createWorkerLogger } from "@/lib/worker/log";
 import { ORPHAN_LIMITS, runOrphanLane, type OrphanCaps } from "@/lib/worker/orphans";
 import { createQueue, type OrphanQueue } from "@/lib/worker/queue";
@@ -14,8 +15,8 @@ import { runWorker } from "@/lib/worker/run";
 
 import { A, B, FILE, REFUSED_PATHS } from "../storage-path-cases";
 import { cookieHeader, signIn, withJar, type SessionUser } from "./app-session";
-import { admin, anon, createAccount, createUserWithData, deleteAccount, parkQueuedJobs, PNG, type TestUser } from "./helpers";
-import { SEALED_LABEL, sealImage } from "./sealed-files";
+import { admin, anon, createAccount, createUserWithData, deleteAccount, parkQueuedJobs, PNG, signInWithCode, type TestUser } from "./helpers";
+import { SEALED_LABEL, sealImage, sealSmallImage } from "./sealed-files";
 
 // The sweep of uploaded files that never became items (USE-28), and the
 // confirm deadline that makes it safe, against the local database and file
@@ -515,6 +516,32 @@ describe("the folders of deleted accounts", () => {
     return data as string[];
   };
   const isAccount = async (id: string) => (await sql`select 1 from auth.users where id = ${id}`).length === 1;
+
+  // USE-115: a small copy its item records is in use while the item is there,
+  // and is swept with a deleted account's folder like its original.
+  it("names a deleted account whose folder holds an item's original and small copy, and not while the item records them (USE-115)", async () => {
+    const email = `orphans-small-${randomUUID()}@example.test`;
+    const id = await createAccount(email);
+    others.push(id);
+    deleted.push(id);
+    const client = await signInWithCode(email);
+    const itemId = randomUUID();
+    const path = `${id}/${itemId}.png`;
+    const small = `${id}/${itemId}.small.webp`;
+    expect((await admin.storage.from("items").upload(path, await sealImage(id, itemId, PNG), { contentType: SEALED_LABEL })).error).toBeNull();
+    expect((await admin.from("items").insert({ id: itemId, user_id: id, kind: "image", status: "ready", file_path: path, skip_ai: true })).error).toBeNull();
+    expect((await client.storage.from("items").upload(small, await sealSmallImage(id, itemId, WEBP_SAMPLE), { contentType: SEALED_LABEL })).error).toBeNull();
+    expect((await client.rpc("attach_small_image", { p_item_id: itemId, p_extension: "webp" })).data).toBe("attached");
+    // Older than anything a shared stack holds, so the limit cannot cut the account off.
+    await age(path, "1000 days");
+    await age(small, "1000 days");
+    expect(await listed(id)).toEqual([]);
+    expect(await owners()).not.toContain(id);
+
+    await deleteAccount(id, { keepFiles: true });
+    expect(await listed(id)).toEqual([path, small]);
+    expect(await owners()).toContain(id);
+  });
 
   it("sweeps a deleted account's folder: its item's file and its old upload go, and a young upload goes once it is 24 hours old", async () => {
     const d = await createUserWithData("orphans-deleted");

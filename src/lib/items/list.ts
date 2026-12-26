@@ -4,9 +4,9 @@ import { z } from "zod";
 import { KeyStoreError } from "@/lib/keys/session";
 
 import { encodeCursor, isUuid, toCursorTime, type Cursor } from "./cursor";
-import { imageUrlOf } from "./image-url";
+import { smallImageUrlOf } from "./image-url";
 import { isUnreadable, openFields, readKeyOnce, type ReadKey } from "./sealed-read";
-import { toListItem, unreadableListItem, type ItemsPage, type ListItem } from "./summary";
+import { pageTitle, toListItem, unreadableListItem, type ItemsPage, type ListItem } from "./summary";
 
 export const PAGE_SIZE = 30;
 // The home list is one indexed read. A database that has not answered by now
@@ -56,6 +56,8 @@ const rowSchema = z.object({
   skip_ai: z.boolean(),
   created_at: z.string().refine((value) => toCursorTime(value) !== null),
   file_path: z.string().nullable(),
+  // The picture's small copy (USE-115): the only picture a row asks for.
+  small_file_path: z.string().nullable(),
   item_content: z.union([content, z.array(content)]).nullable(),
 });
 
@@ -85,8 +87,9 @@ async function listRow(row: Row, userId: string, key: ReadKey, writeLine: (line:
   );
   const source = { id: row.id, kind: row.kind, status: row.status, skipAi: row.skip_ai, createdAt: row.created_at };
   if (isUnreadable(opened)) return unreadableListItem(source);
-  // A picture's address is the app's own image route; storage is not asked
-  // here. The file path itself never leaves the server.
+  // A picture's address is its small copy's on the app's own image route
+  // (USE-115), or none, never the original's; storage is not asked here.
+  // Neither file path ever leaves the server.
   return toListItem(
     {
       ...source,
@@ -94,8 +97,10 @@ async function listRow(row: Row, userId: string, key: ReadKey, writeLine: (line:
       note: opened.note,
       // The owner's title when they gave one (USE-50).
       title: opened.ownerTitle ?? opened.title,
+      // The item page's, for its heading (USE-313).
+      pageTitle: pageTitle(opened.ownerTitle, opened.title, row.skip_ai),
     },
-    imageUrlOf(userId, row),
+    smallImageUrlOf(userId, row),
   );
 }
 
@@ -114,7 +119,7 @@ export async function listItems(
 ): Promise<ItemsPage> {
   let query = supabase
     .from("items")
-    .select("id, kind, status, source_url_sealed, user_note_sealed, skip_ai, created_at, file_path, item_content(title_sealed, owner_title_sealed)")
+    .select("id, kind, status, source_url_sealed, user_note_sealed, skip_ai, created_at, file_path, small_file_path, item_content(title_sealed, owner_title_sealed)")
     .eq("user_id", userId)
     // Imported images waiting to be read are folded into home's one import
     // row (USE-24), so hundreds of them do not push everything else down.

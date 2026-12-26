@@ -3,7 +3,7 @@
 import { notFound, useRouter } from "next/navigation";
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from "react";
 
-import { Button, FOCUS, TEXT_LINK } from "@/components/button";
+import { Button, FOCUS, PRESS, PRESS_FILLED, TEXT_LINK } from "@/components/button";
 import { ClockIcon, CloseIcon, ErrorIcon, ExternalLinkIcon, EyeOffIcon, ImageIcon, InfoIcon, LinkIcon, NoteIcon, PauseCircleIcon, SpinnerIcon } from "@/components/icons";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { pausedNow } from "@/lib/budget/notice";
@@ -25,22 +25,26 @@ import {
   shortAddress,
   UNREADABLE_PARAGRAPH,
 } from "@/lib/items/detail-view";
-import { noteDeleted, noteSeen, openedFromList } from "@/lib/items/opened";
+import { dropHandOff, noteDeleted, noteSeen, openedFromList } from "@/lib/items/opened";
 import { offersTryAgain } from "@/lib/items/read-failure";
 import { displayTitle, rowView, toListItem, UNREADABLE_TITLE, unreadableListItem, type ItemSource } from "@/lib/items/summary";
 import type { DataBudget } from "@/lib/limits/data-budget";
 import { allowanceTime, beforePressLine, itemImageLine, readingNotice, readingPausedSaid } from "@/lib/limits/data-budget-words";
 import { itemDataText, pictureText, type SlowDown } from "@/lib/limits/slow-down";
+import { sendSmallCopy } from "@/lib/save/client";
+import { smallCopyOfShown } from "@/lib/save/shrink";
 
 import { useBlobAddress } from "../../blob-address";
 import { PausedNotice, usePauseClock } from "../../budget-notice";
 import { useDialogClosed } from "../../dialog-closed";
-import { StaleNotice } from "../../item-list";
 import { MetaPart, useDeleted } from "../../item-row";
+import { BACK_CHANGE } from "../../page-change-types";
 import { useSave } from "../../save-provider";
 import { SlowDownLine } from "../../slow-down-line";
+import { StaleNotice } from "../../stale-notice";
 import { DeleteItem } from "./delete-item";
 import { EditTitleAndTags } from "./edit-sheet";
+import { ItemHeading } from "./heading";
 
 // The item page. Everything saved is untrusted, whoever wrote it: a person, a
 // fetched page or a model (threats 17 and 19). The rules, which the render
@@ -93,13 +97,21 @@ function orFailed<T>(result: T | Slowed): T | "failed" {
   return isSlowed(result) ? "failed" : result;
 }
 
-/** Under the control that was pressed, when the reply says the session is gone. */
-function SignedOut() {
+/**
+ * Under the control that was pressed, when the reply says the session is
+ * gone. `takeFocus`: it replaces the button that was just pressed, so focus
+ * moves to "Sign in again" rather than being lost with the button.
+ */
+function SignedOut({ takeFocus = false }: { takeFocus?: boolean }) {
+  const link = useRef<HTMLAnchorElement>(null);
+  useEffect(() => {
+    if (takeFocus) link.current?.focus();
+  }, [takeFocus]);
   return (
     <>
       <ErrorLine>You&apos;ve been signed out. Sign in again to continue.</ErrorLine>
       {/* A plain link, so the sign-in page loads as a new document. */}
-      <a href={SIGN_IN_PATH} className={TEXT_LINK}>
+      <a ref={link} href={SIGN_IN_PATH} className={TEXT_LINK}>
         Sign in again
       </a>
     </>
@@ -140,7 +152,7 @@ function noteRow(owner: string, item: ItemDetail) {
   // An item that can't be read shows the same fixed state in its row (USE-136).
   const row = item.unreadable ? unreadableListItem(source) : toListItem(source);
   const titleFrom = item.unreadable ? "kind" : displayTitle(source).from;
-  noteSeen(owner, item.id, { status: row.status, title: row.title, titleFrom, site: row.site, notAnalyzed: row.notAnalyzed, unreadable: row.unreadable });
+  noteSeen(owner, item.id, { status: row.status, title: row.title, titleFrom, site: row.site, notAnalyzed: row.notAnalyzed, unreadable: row.unreadable, heading: row.heading });
 }
 
 type ItemScreenProps = {
@@ -186,13 +198,14 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
 
   // Deleted, or already gone. Came from home or search in this visit: one
   // step back, exactly as "Back" does. Opened directly: home takes this
-  // entry's place, so the browser's Back does not land on the deleted address.
+  // entry's place, so the browser's Back does not land on the deleted address,
+  // and it looks like a step back (BACK_CHANGE).
   function leaveDeleted() {
     setLeaving(true);
     const back = openedFromList(window.location.pathname);
     noteDeleted(owner, item.id, back ? "announce" : "focus");
     if (back) router.back();
-    else router.replace("/");
+    else router.replace("/", { transitionTypes: BACK_CHANGE });
   }
   // When an answer removes the control that had focus, where focus goes. A new
   // object each time, so asking twice for the same place still moves it.
@@ -205,6 +218,8 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
 
   // The list, if the person came from it, shows this item as it is now.
   useEffect(() => noteRow(owner, item), [owner, item]);
+  // The page is drawn: what its row handed over for the first frame is used up (USE-313).
+  useEffect(() => dropHandOff(initial.id), [initial.id]);
 
   // A reply that turns the open item into one that can't be shown (USE-136),
   // after "Check now", "Try again", "Analyze this", a save or the page's own
@@ -342,7 +357,9 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
           serverNow={serverNow}
         />
       ) : null}
-      {item.image ? <Picture id={item.id} owner={owner} initialUrl={item.image.url} settle={settle} onUnreadable={pictureCantBeRead} /> : null}
+      {item.image ? (
+        <Picture id={item.id} owner={owner} initialUrl={item.image.url} needsSmall={item.image.small === false} settle={settle} onUnreadable={pictureCantBeRead} />
+      ) : null}
       {item.kind === "link" && item.url ? <LinkBlock address={item.url} finalUrl={item.finalUrl} /> : null}
       {item.note ? (
         <section className={BLOCK}>
@@ -419,10 +436,7 @@ function Header({ item, focus }: { item: ItemDetail; focus: FocusRequest }) {
   return (
     <header>
       {/* Focusable from script only, for when the item becomes ready under a control that had focus. */}
-      <h1 ref={title} tabIndex={-1} className="font-serif text-heading font-medium wrap-anywhere outline-none">
-        <span className="sr-only">{KIND_WORD[item.kind]}: </span>
-        <bdi>{detailTitle(item)}</bdi>
-      </h1>
+      <ItemHeading ref={title} kind={item.kind} words={detailTitle(item)} focusable />
       <p className="mt-2 overflow-hidden text-meta text-muted">
         <span className="-ml-4 flex flex-wrap items-center">
           <MetaPart>
@@ -475,10 +489,7 @@ function UnreadableHeader({ item, ref }: { item: ItemDetail; ref: Ref<HTMLHeadin
   return (
     <header>
       {/* Focusable from script only, for when a reply turns the open item into this state. */}
-      <h1 ref={ref} tabIndex={-1} className="font-serif text-heading font-medium outline-none">
-        <span className="sr-only">{KIND_WORD[item.kind]}: </span>
-        {UNREADABLE_TITLE}
-      </h1>
+      <ItemHeading ref={ref} kind={item.kind} words={UNREADABLE_TITLE} unreadable focusable />
       <p className="mt-2 overflow-hidden text-meta text-muted">
         <span className="-ml-4 flex flex-wrap items-center">
           <MetaPart>
@@ -1210,7 +1221,7 @@ function AddressPart({ address, part, announce }: { address: string; part: Addre
         {short === null ? null : (
           <>
             {" "}
-            <button type="button" onClick={() => setFull((now) => !now)} aria-expanded={full} className={`inline-flex min-h-11 items-center text-label font-medium text-accent underline ${FOCUS}`}>
+            <button type="button" onClick={() => setFull((now) => !now)} aria-expanded={full} className={`inline-flex min-h-11 items-center rounded-control text-label font-medium text-accent underline ${PRESS} ${FOCUS}`}>
               {full ? "Show less" : "Show full address"}
               {showFullName ? <span className="sr-only">{showFullName}</span> : null}
             </button>
@@ -1230,8 +1241,8 @@ function AddressPart({ address, part, announce }: { address: string; part: Addre
           referrerPolicy="no-referrer"
           className={
             final
-              ? `mt-4 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-control border border-border-strong px-4 text-center text-body-sm font-medium text-accent md:w-auto md:min-w-48 ${FOCUS}`
-              : `mt-4 inline-flex min-h-[3.25rem] w-full items-center justify-center gap-2 rounded-control bg-accent px-4 text-center text-body font-medium text-on-accent hover:bg-accent-hover active:bg-accent-hover md:w-auto md:min-w-48 ${FOCUS}`
+              ? `mt-4 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-control border border-border-strong px-4 text-center text-body-sm font-medium text-accent md:w-auto md:min-w-48 ${PRESS} ${FOCUS}`
+              : `mt-4 inline-flex min-h-[3.25rem] w-full items-center justify-center gap-2 rounded-control bg-accent px-4 text-center text-body font-medium text-on-accent hover:bg-accent-hover md:w-auto md:min-w-48 ${PRESS_FILLED} ${FOCUS}`
           }
         >
           {part === "only" ? (
@@ -1289,7 +1300,9 @@ function AddressPart({ address, part, announce }: { address: string; part: Addre
  */
 function AllowanceLine({ takeFocus, children }: { takeFocus: boolean; children: string }) {
   const line = useRef<HTMLParagraphElement>(null);
-  useEffect(() => {
+  // A layout effect, as in SlowDownLine: focus moves in the same task as the
+  // change that took "Try again" away, before anything is painted (USE-240).
+  useLayoutEffect(() => {
     if (takeFocus) line.current?.focus();
   }, [takeFocus]);
   return (
@@ -1304,6 +1317,8 @@ type PictureProps = {
   id: string;
   owner: string;
   initialUrl: string | null;
+  /** The picture has no small copy for the home list yet (USE-115): this page makes one once it is shown. */
+  needsSmall: boolean;
   settle: Settle;
   /** The route said the picture's file won't open (USE-140): the page turns into "This item can't be read". */
   onUnreadable: () => void;
@@ -1322,7 +1337,7 @@ type PictureProps = {
  * the router hid the page, while the picture and "View full size" still used
  * it (fix round 2).
  */
-function Picture({ id, owner, initialUrl, settle, onUnreadable }: PictureProps) {
+function Picture({ id, owner, initialUrl, needsSmall, settle, onUnreadable }: PictureProps) {
   // The route's address, as the page arrived with it.
   const [route] = useState(initialUrl);
   // The bytes a check brought: only ever a JPEG, PNG or WebP (`checkImage`).
@@ -1340,8 +1355,15 @@ function Picture({ id, owner, initialUrl, settle, onUnreadable }: PictureProps) 
   // when it starts again, when that answer came, and whether a press asked.
   const [overAllowance, setOverAllowance] = useState<{ resetsAt: string; at: number; pressed: boolean } | null>(null);
   // "Try again" has been offered. From then on it stays in place, marked
-  // busy while the page asks, so focus never drops to the page (fix round 1).
+  // busy while the page asks, so focus never drops to the page (fix round 1),
+  // until the answer says the person is signed out (USE-148).
   const [offered, setOffered] = useState(!initialUrl);
+  // The answer being waited for was asked for by a press, under the line
+  // shown then: the minute's limit, or (null) that the picture couldn't be
+  // shown. Until the answer shows, that line keeps its space, so "Try again"
+  // doesn't move under the finger, and "Sign in again" then takes the focus
+  // of the button it removes (USE-148). Null for the check made by itself.
+  const [pressedUnder, setPressedUnder] = useState<{ slowDown: SlowDown | null } | null>(null);
   const [full, setFull] = useState(false);
   // One check is made without a press; after that, only "Try again" asks.
   const askedAlone = useRef(false);
@@ -1351,9 +1373,11 @@ function Picture({ id, owner, initialUrl, settle, onUnreadable }: PictureProps) 
   const dialog = useRef<HTMLDialogElement>(null);
   // Whether the page is shown: false while the router keeps it, hidden.
   const pageShown = useRef(false);
+  // The small copy has been tried on this page (USE-115).
+  const smallTried = useRef(false);
 
-  // A failure offers "Try again". Signed out does not, but a button already
-  // offered stays, with focus on it, beside the signed-out line.
+  // A failure offers "Try again". Signed out takes it away, since no press
+  // can work until the person signs in (USE-148).
   function fail(next: "failed" | "signed_out") {
     setPhase(next);
     if (next === "failed") setOffered(true);
@@ -1366,6 +1390,10 @@ function Picture({ id, owner, initialUrl, settle, onUnreadable }: PictureProps) 
   async function retry(pressed = false): Promise<void> {
     if (asking.current || (pressed && phase === "loading")) return;
     asking.current = true;
+    // A press only comes from the failed state, whose line is the minute's
+    // limit or "Couldn't show this image.": the day's limit, the image
+    // allowance and signed out offer no button.
+    setPressedUnder(pressed ? { slowDown: slowed?.slowDown ?? null } : null);
     // No <img> while the route is asked, so the picture is not requested twice.
     setPhase("checking");
     const result = await checkImage(browserFetch, id, owner);
@@ -1414,11 +1442,26 @@ function Picture({ id, owner, initialUrl, settle, onUnreadable }: PictureProps) 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(() => {
+  // A layout effect: the drawn picture takes "Try again" away, and focus moves
+  // in that same task, before anything is painted (USE-240).
+  useLayoutEffect(() => {
     if (phase !== "shown" || !focusView.current) return;
     focusView.current = false;
     viewButton.current?.focus();
   }, [phase]);
+
+  // A picture saved without a small copy (by a capture token, before
+  // USE-115, or when its copy failed) gets one here, drawn from the picture
+  // on screen, so nothing is downloaded twice. Only once it is shown: never
+  // while it has failed, is held at the allowance or the session has ended.
+  // Once per page, and every answer is ignored: the list shows its
+  // placeholder until a copy is stored.
+  useEffect(() => {
+    const element = image.current;
+    if (phase !== "shown" || !needsSmall || smallTried.current || !element) return;
+    smallTried.current = true;
+    void smallCopyOfShown(element).then((copy) => (copy ? sendSmallCopy(browserFetch, id, copy, owner) : undefined));
+  }, [phase, needsSmall, id, owner]);
 
   function viewFull() {
     // The same address as the picture on screen, so the browser has it already.
@@ -1468,6 +1511,8 @@ function Picture({ id, owner, initialUrl, settle, onUnreadable }: PictureProps) 
 
   const shown = phase === "shown";
   const busy = phase === "checking" || phase === "loading";
+  // From the press until its answer shows, a picture that came back included.
+  const kept = busy ? pressedUnder : null;
   // Nothing a person can do ends the hold sooner, so no "Try again" (USE-166).
   const held = phase === "failed" ? overAllowance : null;
   return (
@@ -1506,6 +1551,15 @@ function Picture({ id, owner, initialUrl, settle, onUnreadable }: PictureProps) 
       ) : null}
       {/* Always present, so a screen reader announces a problem when it appears. */}
       <div role="alert" className="mt-2 empty:hidden">
+        {kept ? (
+          // While a press is answered the line's words go but its space
+          // stays, so "Try again" doesn't move (USE-148). Nothing here is
+          // shown or read, and the answer is put in afresh, so it is
+          // announced even when its words are the same.
+          <div aria-hidden="true" className="invisible">
+            {kept.slowDown ? <SlowDownLine slowDown={kept.slowDown}>{pictureText(kept.slowDown)}</SlowDownLine> : <ErrorLine>Couldn&apos;t show this image.</ErrorLine>}
+          </div>
+        ) : null}
         {phase === "failed" && slowed ? (
           <SlowDownLine slowDown={slowed.slowDown} takeFocus={slowed.pressed}>
             {pictureText(slowed.slowDown)}
@@ -1513,10 +1567,10 @@ function Picture({ id, owner, initialUrl, settle, onUnreadable }: PictureProps) 
         ) : null}
         {held ? <AllowanceLine takeFocus={held.pressed}>{itemImageLine(allowanceTime(held.resetsAt, held.at))}</AllowanceLine> : null}
         {phase === "failed" && !slowed && !held ? <ErrorLine>Couldn&apos;t show this image.</ErrorLine> : null}
-        {phase === "signed_out" ? <SignedOut /> : null}
+        {phase === "signed_out" ? <SignedOut takeFocus={pressedUnder !== null} /> : null}
       </div>
-      {/* Turned away for the day (USE-116): no button until it works again. */}
-      {offered && !shown && !held && !(phase === "failed" && slowed?.slowDown.forTheDay) ? (
+      {/* Turned away for the day (USE-116): no button until it works again. Signed out: none until the person signs in. */}
+      {offered && !shown && !held && phase !== "signed_out" && !(phase === "failed" && slowed?.slowDown.forTheDay) ? (
         <Button variant="text" onClick={() => void retry(true)} aria-disabled={busy || undefined} className={BUSY}>
           Try again<span className="sr-only"> to show the image</span>
         </Button>
@@ -1531,7 +1585,7 @@ function Picture({ id, owner, initialUrl, settle, onUnreadable }: PictureProps) 
         className="fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none flex-col bg-background text-foreground open:flex"
       >
         <div className="flex min-h-14 shrink-0 items-center justify-end px-4">
-          <button type="button" onClick={() => setFull(false)} aria-label="Close" className={`-mr-2 flex size-11 items-center justify-center rounded-control text-muted ${FOCUS}`}>
+          <button type="button" onClick={() => setFull(false)} aria-label="Close" className={`-mr-2 flex size-11 items-center justify-center rounded-control text-muted ${PRESS} ${FOCUS}`}>
             <CloseIcon size={20} />
           </button>
         </div>

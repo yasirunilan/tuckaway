@@ -52,7 +52,7 @@ describe("the sign-in page's line", () => {
   });
 
   it("has no link and no button: it is text only", () => {
-    for (const notice of ["everywhere", "ended", "deleted", "maybe_deleted", "no_account", "cancelled", "failed"] as const) expect(draw(notice)).not.toMatch(/<(a|button|form)\b/);
+    for (const notice of ["everywhere", "ended", "deleted", "maybe_deleted", "no_account", "cancelled", "failed", "stopped"] as const) expect(draw(notice)).not.toMatch(/<(a|button|form)\b/);
   });
 });
 
@@ -95,6 +95,17 @@ describe("the sign-in page's line after Google", () => {
     expect(html).toContain(renderToStaticMarkup(createElement(ErrorIcon, { className: "mt-0.5" })));
   });
 
+  // USE-116, docs/DESIGN.md "Limits", section 8. Since USE-265 also the line
+  // when the app signs out a session of a stopped account (the ended marker's
+  // stopped value).
+  it("stopped: the error icon and line 1 in danger, line 2 muted", () => {
+    const html = draw("stopped");
+    expect(html).toContain('<div class="mt-6 flex items-start gap-2 text-danger">');
+    expect(html).toContain('<p class="text-label font-medium">This account can&#x27;t sign in.</p>');
+    expect(html).toContain('<p class="text-meta text-muted">If you think this is a mistake, ask whoever runs this Tuckaway.</p>');
+    expect(html).toContain(renderToStaticMarkup(createElement(ErrorIcon, { className: "mt-0.5" })));
+  });
+
   // USE-106: as the email code step says it, and no error.
   it("no room: an info icon, both lines, not in danger, text only", () => {
     const html = draw("no_room");
@@ -108,7 +119,7 @@ describe("the sign-in page's line after Google", () => {
   });
 
   it("hides every icon from screen readers", () => {
-    for (const notice of ["no_account", "cancelled", "failed", "no_room"] as const) {
+    for (const notice of ["no_account", "cancelled", "failed", "no_room", "stopped"] as const) {
       for (const svg of draw(notice).match(/<svg[^>]*>/g) ?? []) expect(svg).toContain('aria-hidden="true"');
     }
   });

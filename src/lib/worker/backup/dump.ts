@@ -1,5 +1,7 @@
 import postgres from "postgres";
 
+import { EXPECTED_TRIGGERS, type TriggerRow } from "./triggers";
+
 // The backup's one way into the database (USE-47): the read-only role
 // tuckaway_backup, through Supabase's session pooler. The only module that
 // reads BACKUP_DATABASE_URL (dump.test.ts fails if another one names it).
@@ -8,7 +10,11 @@ import postgres from "postgres";
 // account's rows, its sign-in rows through backup.auth_user and its two
 // neighbours, its stored files through backup.files, and the fingerprints.
 // The one statement that is not tied to an account, backup.accounts(),
-// returns ids and times only.
+// returns ids and times only. It is read with `select *`, naming no column,
+// so the run takes the list from before USE-178's migration as well as the
+// one after it (accountStates): the app is deployed before the owner pushes
+// the migration. The trigger check (USE-246) reads no account, only the
+// catalog's rows for the app's own triggers on Supabase's tables.
 //
 // Each account is read in one repeatable-read, read-only transaction with
 // row_security off: the fingerprints, then the rows of the objects whose
@@ -145,7 +151,33 @@ export function readDatabaseSetting(env: Record<string, string | undefined>, onV
   return { status: "ok", host: url.hostname, port, database, username, password, ca: caText === "" ? null : caText.replace(/\r\n/g, "\n") };
 }
 
-export type AccountState = { userId: string; departed: boolean; checkedAt: number | null };
+/**
+ * One row of the account list. `deletedAt` is when one of the account's
+ * items was last deleted (USE-178): null when none was, for a departed
+ * account, and for every account while the database still has the list from
+ * before USE-178's migration.
+ */
+export type AccountState = { userId: string; departed: boolean; checkedAt: number | null; deletedAt: number | null };
+
+/** A time from the account list: null or left out as null, a date as its milliseconds. */
+function timeOf(value: unknown): number | null {
+  if (value === undefined || value === null) return null;
+  if (value instanceof Date && !Number.isNaN(value.getTime())) return value.getTime();
+  throw new DumpError("db");
+}
+
+/**
+ * The account list's rows, from either shape of backup.accounts(): the one
+ * before USE-178's migration has no deleted_at, and then every account's
+ * `deletedAt` is null, so the run's due rule is exactly the one before it. A
+ * row with an id that is not one, or without its flag, is `db`.
+ */
+export function accountStates(rows: readonly Record<string, unknown>[]): AccountState[] {
+  return rows.map((row) => {
+    if (typeof row.user_id !== "string" || !UUID.test(row.user_id) || typeof row.departed !== "boolean") throw new DumpError("db");
+    return { userId: row.user_id, departed: row.departed, checkedAt: timeOf(row.checked_at), deletedAt: timeOf(row.deleted_at) };
+  });
+}
 
 export type FileRow = { itemId: string; path: string; size: number; fingerprint: Buffer };
 
@@ -174,14 +206,35 @@ export type AccountRead = {
 // and it answers `deadline`. The connection is then gone for good: the run is
 // stopping. With none, the role's own 120-second limit applies.
 export type BackupDatabase = {
-  /** Every live account with when a run last finished it, and every departed one. */
+  /** Every live account with when a run last finished it and when one of its items was last deleted, and every departed one. */
   accounts(withinMs?: number): Promise<AccountState[]>;
   /** The newest migration applied, for the snapshot. */
   newestMigration(withinMs?: number): Promise<string>;
   /** One account, in one transaction: the fingerprints, then the rows `pick` asks for. */
   readAccount(userId: string, pick: (found: { account: Buffer; items: Map<string, Buffer> }) => Pick, withinMs?: number): Promise<AccountRead>;
+  /**
+   * The listed triggers on the sign-in service's and storage's tables, as
+   * the catalog holds them (USE-246). Cut off at `withinMs`, it answers
+   * `deadline` and leaves the connection open, for the rest of the run.
+   */
+  triggers(withinMs?: number): Promise<TriggerRow[]>;
   close(): Promise<void>;
 };
+
+/**
+ * The trigger check's one statement. Its only parameter is the list's names.
+ * It joins the catalog by name and never turns a name into a table
+ * (`'auth.users'::regclass` needs a right on the schema), so it needs no
+ * right on `auth` or `storage`: Postgres lets every role read these rows.
+ * Run with an empty search path, `pg_get_triggerdef` names every table and
+ * function in full.
+ */
+export const TRIGGERS_STATEMENT = `select n.nspname as schema, c.relname as table, t.tgname as name,
+       pg_catalog.pg_get_triggerdef(t.oid) as definition, t.tgenabled::text as enabled
+  from pg_catalog.pg_trigger t
+  join pg_catalog.pg_class c on c.oid = t.tgrelid
+  join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+ where n.nspname in ('auth', 'storage') and not t.tgisinternal and t.tgname = any ($1::text[])`;
 
 /** The role's own limit on a statement (its `statement_timeout`), which a read given less time lowers. */
 const STATEMENT_LIMIT_MS = 120_000;
@@ -265,8 +318,14 @@ export function openBackupDatabase(setting: Extract<DatabaseSetting, { status: "
     debug: false,
   });
 
-  /** `read`, in a read-only transaction whose statements stop at `withinMs`, and cut off there itself. A refused login is `auth`, a cut-off `deadline`, any other failure `db`. */
-  async function bounded<T>(withinMs: number | undefined, read: () => Promise<T>): Promise<T> {
+  /**
+   * `read`, in a read-only transaction whose statements stop at `withinMs`,
+   * and cut off there itself. A refused login is `auth`, a cut-off
+   * `deadline`, any other failure `db`. A cut-off ends the connection, as the
+   * run is stopping, unless `keep`: the trigger check's own limit is not the
+   * run's, and its statement stops at the same time on the server.
+   */
+  async function bounded<T>(withinMs: number | undefined, read: () => Promise<T>, { keep = false } = {}): Promise<T> {
     if (withinMs !== undefined && withinMs <= 0) throw new DumpError("deadline");
     let timer: ReturnType<typeof setTimeout> | undefined;
     let cutOff = false;
@@ -277,7 +336,7 @@ export function openBackupDatabase(setting: Extract<DatabaseSetting, { status: "
             timer = setTimeout(() => {
               cutOff = true;
               // Ends the statement too, rather than leave it running for the role's 120 seconds.
-              sql.end({ timeout: 0 }).catch(() => {});
+              if (!keep) sql.end({ timeout: 0 }).catch(() => {});
               reject(new DumpError("deadline"));
             }, withinMs);
           });
@@ -300,12 +359,11 @@ export function openBackupDatabase(setting: Extract<DatabaseSetting, { status: "
       return bounded(withinMs, () =>
         sql.begin("read only", async (tx) => {
           await settle(tx, withinMs);
-          const rows = await tx<{ user_id: string; departed: boolean; checked_at: Date | null }[]>`
-            select user_id, departed, checked_at from backup.accounts()`;
-          return rows.map((row) => {
-            if (!UUID.test(row.user_id)) throw new DumpError("db");
-            return { userId: row.user_id, departed: row.departed, checkedAt: row.checked_at ? row.checked_at.getTime() : null };
-          });
+          // Every column, so the list from before USE-178's migration is read too.
+          // Unprepared: a run reads the list twice on one connection, and
+          // Postgres refuses a prepared statement whose columns changed (0A000),
+          // so a run going on at the owner's push would fail its second read.
+          return accountStates(await tx<Record<string, unknown>[]>`select * from backup.accounts()`.simple());
         }),
       );
     },
@@ -393,6 +451,25 @@ export function openBackupDatabase(setting: Extract<DatabaseSetting, { status: "
           }
           return { ...read, bytes };
         }),
+      );
+    },
+
+    async triggers(withinMs) {
+      const names = EXPECTED_TRIGGERS.map((trigger) => trigger.name);
+      return bounded(
+        withinMs,
+        () =>
+          sql.begin("read only", async (tx) => {
+            await settle(tx, withinMs);
+            await tx`set local search_path = ''`;
+            const rows = await tx.unsafe<TriggerRow[]>(TRIGGERS_STATEMENT, [names]);
+            return rows.map((row) => {
+              const fields = [row.schema, row.table, row.name, row.definition, row.enabled];
+              if (!fields.every((field) => typeof field === "string")) throw new DumpError("db");
+              return { schema: row.schema, table: row.table, name: row.name, definition: row.definition, enabled: row.enabled };
+            });
+          }),
+        { keep: true },
       );
     },
 

@@ -4,6 +4,8 @@ import {
   ACCOUNT_DELETED_COOKIE,
   ACCOUNT_DELETED_COOKIE_OPTIONS,
   deletedMarker,
+  ENDED_MARKER_VALUES,
+  endedMarker,
   hasEndedMarker,
   SESSION_ENDED_COOKIE,
   SESSION_ENDED_COOKIE_OPTIONS,
@@ -66,6 +68,32 @@ describe("the sign-in page's notice", () => {
     }
   });
 
+  // USE-265: the proxy's second value, for a session of a stopped account.
+  it("is the stopped line for the marker's stopped value, in the ended line's place", () => {
+    expect(ENDED_MARKER_VALUES).toEqual({ ended: "1", stopped: "stopped" });
+    expect(signInNotice("", `${SESSION_ENDED_COOKIE}=stopped`)).toBe("stopped");
+    expect(signInNotice("", `theme=dark; ${SESSION_ENDED_COOKIE}=stopped; other=x`)).toBe("stopped");
+    expect(endedMarker(`${SESSION_ENDED_COOKIE}=stopped`)).toBe("stopped");
+    expect(hasEndedMarker(`${SESSION_ENDED_COOKIE}=stopped`)).toBe(true);
+    // Its first value is still the ended line.
+    expect(endedMarker(`${SESSION_ENDED_COOKIE}=1`)).toBe("ended");
+    expect(signInNotice("", `${SESSION_ENDED_COOKIE}=1`)).toBe("ended");
+    // A Google notice, the deleted marker and the done line still win, as they do over the ended line.
+    expect(signInNotice("?google=failed", `${SESSION_ENDED_COOKIE}=stopped`)).toBe("failed");
+    expect(signInNotice("", `${SESSION_ENDED_COOKIE}=stopped; ${ACCOUNT_DELETED_COOKIE}=1`)).toBe("deleted");
+    expect(signInNotice("?signed_out=everywhere", `${SESSION_ENDED_COOKIE}=stopped`)).toBe("everywhere");
+  });
+
+  it("gives no line, and is no marker, for any other value", () => {
+    for (const value of ["Stopped", "STOPPED", "stopped1", "stop", "ended", "2", "true", "%73topped", '"stopped"']) {
+      const cookie = `${SESSION_ENDED_COOKIE}=${value}`;
+      expect(endedMarker(cookie), cookie).toBeNull();
+      expect(hasEndedMarker(cookie), cookie).toBe(false);
+      expect(signInNotice("", cookie), cookie).toBeNull();
+    }
+    for (const cookie of [`x${SESSION_ENDED_COOKIE}=stopped`, `${SESSION_ENDED_COOKIE}x=stopped`]) expect(endedMarker(cookie), cookie).toBeNull();
+  });
+
   it("removes only its own parameters from the address", () => {
     expect(withoutNoticeParam("?signed_out=everywhere")).toBe("");
     expect(withoutNoticeParam("?next=%2Fsettings&signed_out=everywhere")).toBe("?next=%2Fsettings");
@@ -119,7 +147,9 @@ describe("the marker's name in each mode", () => {
   it("in production, does not take a planted unprefixed or encoded name for the marker", async () => {
     const { hasEndedMarker, signInNotice } = await markerIn("production");
     expect(hasEndedMarker("__Host-tuckaway-session-ended=1")).toBe(true);
-    for (const cookie of ["tuckaway-session-ended=1", "%5F%5FHost-tuckaway-session-ended=1", "__host-tuckaway-session-ended=1", "x__Host-tuckaway-session-ended=1"]) {
+    // USE-265: the same for its stopped value.
+    expect(signInNotice("", "__Host-tuckaway-session-ended=stopped")).toBe("stopped");
+    for (const cookie of ["tuckaway-session-ended=1", "%5F%5FHost-tuckaway-session-ended=1", "__host-tuckaway-session-ended=1", "x__Host-tuckaway-session-ended=1", "tuckaway-session-ended=stopped", "__host-tuckaway-session-ended=stopped"]) {
       expect(hasEndedMarker(cookie), cookie).toBe(false);
       expect(signInNotice("", cookie), cookie).toBeNull();
     }
@@ -195,6 +225,24 @@ describe("takeSignInNotice", () => {
     expect(doc.cookie).toBe(`${ACCOUNT_DELETED_COOKIE}=unconfirmed; Path=/; Max-Age=600; SameSite=Lax`);
   });
 
+  // USE-265: the stopped value is the ended marker too, so this device's
+  // import records go, and the cookie is deleted the same way.
+  it("takes the stopped marker once: the stopped line, the ended marker reported, and the cookie deleted", async () => {
+    const { replaced, doc } = page("?next=%2Fsettings", `${SESSION_ENDED_COOKIE}=stopped`);
+    const { signInNoticeOnce, takeSignInNotice } = await import("./ended-marker");
+    expect(signInNoticeOnce()).toBe("stopped");
+    expect(takeSignInNotice()).toEqual({ notice: "stopped", ended: true });
+    expect(doc.cookie).toBe(`${SESSION_ENDED_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax`);
+    expect(replaced).toEqual([]);
+    expect(signInNoticeOnce()).toBe("stopped");
+  });
+
+  it("reports no ended marker, and no line, for a marker of any other value", async () => {
+    page("", `${SESSION_ENDED_COOKIE}=other`);
+    const { takeSignInNotice } = await import("./ended-marker");
+    expect(takeSignInNotice()).toEqual({ notice: null, ended: false });
+  });
+
   it("reports no ended marker when there is none", async () => {
     page("?google=cancelled", "");
     const { takeSignInNotice } = await import("./ended-marker");
@@ -214,6 +262,13 @@ describe("takeSignInNotice", () => {
     const { doc } = page("", "__Host-tuckaway-session-ended=1", protocol);
     const { takeSignInNotice } = await markerIn("production");
     expect(takeSignInNotice().notice).toBe("ended");
+    expect(doc.cookie).toBe("__Host-tuckaway-session-ended=; Path=/; Max-Age=0; SameSite=Lax; Secure");
+  });
+
+  it("in production, deletes the __Host- marker's stopped value the same way", async () => {
+    const { doc } = page("", "__Host-tuckaway-session-ended=stopped");
+    const { takeSignInNotice } = await markerIn("production");
+    expect(takeSignInNotice()).toEqual({ notice: "stopped", ended: true });
     expect(doc.cookie).toBe("__Host-tuckaway-session-ended=; Path=/; Max-Age=0; SameSite=Lax; Secure");
   });
 

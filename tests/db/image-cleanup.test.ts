@@ -12,7 +12,7 @@ import { probeInput } from "@/lib/ai/probe";
 import { newWrappedCandidate, openAccountKey, sealFile } from "@/lib/crypto";
 import { cleanOne } from "@/lib/worker/cleanup";
 import { enrichImage } from "@/lib/worker/enrichers/image";
-import { checkImage, cleanStoredImage } from "@/lib/worker/enrichers/image-bytes";
+import { checkImage, cleanStoredImage } from "@/lib/images/image-bytes";
 import { cameraJpeg, cameraPng, cameraWebp, fakeProfile, iccSegments, JPEG_HEADER_BYTES, JPEG_SAMPLE, makeAnimatedPng, makeAnimatedWebp, NOT_IMAGES, pngChunk, redrawnWebp, webpChunk } from "@/lib/worker/enrichers/image-samples";
 import { enrichNote } from "@/lib/worker/enrichers/note";
 import { createWorkerLogger } from "@/lib/worker/log";

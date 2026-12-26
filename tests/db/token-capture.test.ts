@@ -9,7 +9,10 @@ import { NextRequest } from "next/server";
 import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, inject, it, vi } from "vitest";
 
+import { JPEG_SAMPLE, WEBP_LOSSLESS_SAMPLE } from "@/lib/worker/enrichers/image-samples";
+
 import { cookieHeader, PAGE_HEADERS, signIn, withJar, type SessionUser } from "./app-session";
+import { differentImages, expectOneStored, holdUploads, mixedImages } from "./held-uploads";
 import { admin, anon, createUserWithData, deleteUser, parkQueuedJobs, PNG, type TestUser } from "./helpers";
 import { openedItemRow } from "./opened";
 import { SEALED_SHAPE, tokenSaveArgs } from "./queue-helpers";
@@ -36,6 +39,8 @@ const sql = postgres(local.dbUrl, { max: 1, onnotice: () => {} });
 const { proxy } = await import("@/proxy");
 const { POST: captureRoute } = await import("@/app/api/capture/route");
 const { POST: uploadRoute } = await import("@/app/api/capture/upload/route");
+const { handleUpload } = await import("@/lib/capture/handlers");
+const { captureDeps } = await import("@/lib/capture/deps");
 const { createToken, revokeToken } = await import("@/lib/tokens/manage");
 const { generateToken } = await import("@/lib/tokens/format");
 
@@ -44,6 +49,8 @@ const SITE = `https://${HOST}`;
 const ROUTES = { "/api/capture": captureRoute, "/api/capture/upload": uploadRoute } as const;
 const UNAUTHORIZED = '401 {"error":"unauthorized","message":"Sign in first."}';
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
+/** A real image of each type the upload takes. */
+const IMAGES: Readonly<Record<string, Uint8Array>> = { "image/png": PNG, "image/jpeg": JPEG_SAMPLE, "image/webp": WEBP_LOSSLESS_SAMPLE };
 
 type Issued = { id: string; token: string };
 
@@ -73,6 +80,8 @@ type SendOptions = {
   session?: SessionUser;
   headers?: Record<string, string | null>;
   skipProxy?: boolean;
+  /** Called in place of the route handler, behind the same proxy. */
+  via?: (request: NextRequest) => Promise<Response>;
 };
 
 /** One request the way the app receives it: through the proxy, then the route handler. */
@@ -93,7 +102,7 @@ async function send(routePath: keyof typeof ROUTES, body: unknown, options: Send
     const gate = await proxy(request);
     if (gate.headers.get("x-middleware-next") !== "1") return gate;
   }
-  return withJar(options.session?.jar, () => ROUTES[routePath](request));
+  return withJar(options.session?.jar, () => (options.via ?? ROUTES[routePath])(request));
 }
 
 const capture = (body: unknown, options?: SendOptions) => send("/api/capture", body, options);
@@ -116,6 +125,9 @@ const reserve = (description: Record<string, unknown>, options: SendOptions = {}
     headers: { "content-type": String(contentType), ...options.headers },
   });
 };
+/** One image to the upload route at `id`, as a phone sends it with `token`. */
+const sendImage = (token: string, id: string, contentType: string, bytes: Uint8Array, via?: SendOptions["via"]) =>
+  send("/api/capture/upload", null, { token, query: `?id=${id}`, raw: bytes as BodyInit, headers: { "content-type": contentType }, via });
 const show = async (response: Response) => `${response.status} ${await response.text()}`;
 
 type ItemRow = {
@@ -300,6 +312,82 @@ describe("saving with a token", () => {
     // B's id names a file in A's folder, never in B's.
     expect((await reserve({ contentType: "image/png", size: PNG.byteLength, id: b.imageItemId }, { token: tokenA.token })).status).toBe(201);
     expect(await filesOf(b)).toEqual([b.filePath]);
+  });
+
+  // USE-131, as a phone sends them: each upload held after the route's own
+  // look for the file until all six have looked, so storage decides every
+  // time (held-uploads.ts).
+  it("stores one file when six uploads of one new id all get past the route's look: one 201, five upload_exists, none overwritten", async () => {
+    const id = randomUUID();
+    const images = differentImages(6);
+    const held = holdUploads(captureDeps, images.length);
+    const replies = await Promise.all(
+      images.map((bytes) =>
+        send("/api/capture/upload", null, {
+          token: tokenA.token,
+          query: `?id=${id}`,
+          raw: bytes as BodyInit,
+          headers: { "content-type": "image/png" },
+          via: (request) => held.handle(request, handleUpload),
+        }),
+      ),
+    );
+    held.expectStorageDecided();
+    await expectOneStored(a.id, id, images, replies);
+  });
+
+  // Threat 18, since USE-140: the upload checks the image itself before it
+  // is sealed, for a token's request as for a session's (capture.test.ts).
+  it.each([
+    ["HTML", "image/png", Buffer.from("<html><script>alert(1)</script>")],
+    ["an SVG", "image/png", Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>')],
+    ["a text file", "image/jpeg", Buffer.from("made-up notes, saved as a text file and renamed to end in .jpg")],
+    ["a PNG", "image/jpeg", PNG],
+    ["a JPEG", "image/webp", Buffer.from(JPEG_SAMPLE)],
+  ])("looks inside the file: %s sent as %s is refused with 415, and nothing is stored (USE-131)", async (_name, contentType, bytes) => {
+    const id = randomUUID();
+    const upload = (body: Uint8Array) => send("/api/capture/upload", null, { token: tokenA.token, query: `?id=${id}`, raw: body as BodyInit, headers: { "content-type": contentType } });
+    const refused = await upload(bytes);
+    expect(refused.status).toBe(415);
+    expect((await refused.json()).error).toBe("unsupported_file_type");
+    expect(await filesOf(a)).toEqual([a.filePath]);
+    // A real image of that type, at the same id, is stored.
+    expect((await upload(IMAGES[contentType])).status).toBe(201);
+    expect((await filesOf(a)).filter((file) => file.startsWith(`${a.id}/${id}.`))).toHaveLength(1);
+  });
+
+  // USE-217: one id holds one file, whatever type it is sent as.
+  it("stores one file for an id sent as PNG, then JPEG, then WebP: 201, then 409 upload_exists twice, and the PNG's confirm saves it", async () => {
+    const id = randomUUID();
+    const replies: Response[] = [];
+    for (const contentType of ["image/png", "image/jpeg", "image/webp"]) replies.push(await sendImage(tokenA.token, id, contentType, IMAGES[contentType]));
+    expect(replies.map((reply) => reply.status)).toEqual([201, 409, 409]);
+    for (const reply of replies.slice(1)) expect((await reply.json()).error).toBe("upload_exists");
+    expect((await filesOf(a)).filter((file) => file.startsWith(`${a.id}/${id}.`))).toEqual([`${a.id}/${id}.png`]);
+    const kept = await admin.storage.from("items").download(`${a.id}/${id}.png`);
+    expect((await openStoredImage(a.id, id, Buffer.from(await kept.data!.arrayBuffer()))).equals(PNG)).toBe(true);
+    expect((await capture({ kind: "image", id, contentType: "image/png" }, { token: tokenA.token })).status).toBe(201);
+    expect(await itemById(id)).toMatchObject({ user_id: a.id, kind: "image", file_path: `${a.id}/${id}.png`, capture_token_id: tokenA.id });
+  });
+
+  // USE-217, line 2, as a phone sends them: types in turn, held after the
+  // route's look under all three names (held-uploads.ts), or sent as they are.
+  describe.each([6, 12, 20])("%i uploads of one new id at the same moment, as JPEG, PNG and WebP in turn (USE-217)", (count) => {
+    it("store one file when all get past the route's look: one 201, every other upload_exists, none overwritten", async () => {
+      const id = randomUUID();
+      const images = mixedImages(count);
+      const held = holdUploads(captureDeps, count);
+      const replies = await Promise.all(images.map(({ contentType, bytes }) => sendImage(tokenA.token, id, contentType, bytes, (request) => held.handle(request, handleUpload))));
+      held.expectStorageDecided();
+      await expectOneStored(a.id, id, images, replies);
+    });
+
+    it("store one file when sent to the route as it is", async () => {
+      const id = randomUUID();
+      const images = mixedImages(count);
+      const replies = await Promise.all(images.map(({ contentType, bytes }) => sendImage(tokenA.token, id, contentType, bytes)));
+      await expectOneStored(a.id, id, images, replies);
+    });
   });
 
   it("refuses to confirm an upload that is missing or is not what was announced", async () => {
@@ -839,6 +927,23 @@ describe("a deleted item's id (USE-45)", () => {
     expect((await reserve({ contentType: "image/png", size: 68, id: randomUUID() }, { token: tokenA.token })).status).toBe(201);
   });
 
+  // USE-217: the deleted id is refused before the route looks for any of
+  // its three names, whichever type the upload is declared as.
+  it.each(["image/jpeg", "image/png", "image/webp"])("is answered id_conflict as %s too, by token and by session, and no file appears", async (contentType) => {
+    const id = await deletedNote(a);
+    const filesBefore = await filesOf(a);
+    const byToken = await sendImage(tokenA.token, id, contentType, IMAGES[contentType]);
+    expect([byToken.status, (await byToken.json()).error]).toEqual([409, "id_conflict"]);
+    const bySession = await send("/api/capture/upload", null, {
+      session: a,
+      query: `?id=${id}`,
+      raw: IMAGES[contentType] as BodyInit,
+      headers: { "content-type": contentType, "x-tuckaway-account": a.id },
+    });
+    expect([bySession.status, (await bySession.json()).error]).toEqual([409, "id_conflict"]);
+    expect(await filesOf(a)).toEqual(filesBefore);
+  });
+
   it("is answered conflict at the token ceiling, not over_limit", async () => {
     const id = await deletedNote(a);
     process.env.CAPTURE_TOKEN_DAILY_CAP = String(await capturesToday(a));
@@ -948,6 +1053,23 @@ describe("cross-account", () => {
       expect(await filesOf(b)).toEqual([b.filePath]);
     }
     expect(await snapshot(b)).toBe(before);
+  });
+
+  // USE-217: the look and storage's trigger read only the token owner's
+  // folder, so another account's file of the same id refuses nothing.
+  it("stores B's upload of an id whatever A stored under it, as any type: answered as an unused id is", async () => {
+    for (const contentType of ["image/jpeg", "image/png", "image/webp"]) {
+      const id = randomUUID();
+      expect((await sendImage(tokenA.token, id, "image/png", PNG)).status).toBe(201);
+      const before = await snapshot(a);
+      const sameId = await sendImage(tokenB.token, id, contentType, IMAGES[contentType]);
+      const unused = await sendImage(tokenB.token, randomUUID(), contentType, IMAGES[contentType]);
+      expect([sameId.status, unused.status], contentType).toEqual([201, 201]);
+      expect(await sameId.json()).toEqual({ id, status: "uploaded" });
+      expect(Object.keys(await unused.json()).sort()).toEqual(["id", "status"]);
+      expect((await filesOf(b)).filter((file) => file.startsWith(`${b.id}/${id}.`))).toHaveLength(1);
+      expect(await snapshot(a)).toBe(before);
+    }
   });
 
   it("acts as the token's owner, and only that, when another user's session cookie comes with it", async () => {

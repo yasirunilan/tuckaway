@@ -551,8 +551,20 @@ describe("verifyAppCode", () => {
     expect(await verify({ code: APP_CODE })).toEqual({ answer: "ended" });
     mocks.rpc.mockResolvedValueOnce({ data: null, error: { code: "session_ended" } });
     expect(await verify({ code: APP_CODE })).toEqual({ answer: "ended" });
+    mocks.rpc.mockResolvedValueOnce({ data: "ended", error: null });
+    expect(await verify({ code: APP_CODE })).toEqual({ answer: "ended" });
     mocks.challengeAndVerify.mockResolvedValueOnce({ data: null, error: authError(403, "session_not_found") });
     expect(await verify({ code: APP_CODE })).toEqual({ answer: "ended" });
+  });
+
+  // USE-265: a stopped account's session is over as well, and checks no code; sign-in then shows why.
+  it("answers ended, and checks nothing, when the database says the account is stopped", async () => {
+    mocks.rpc.mockResolvedValueOnce({ data: "stopped", error: null });
+    expect(await verify({ code: APP_CODE })).toEqual({ answer: "ended" });
+    mocks.rpc.mockResolvedValueOnce({ data: null, error: { code: "account_stopped" } });
+    expect(await verify({ code: APP_CODE })).toEqual({ answer: "ended" });
+    expect(mocks.listFactors).not.toHaveBeenCalled();
+    expect(mocks.challengeAndVerify).not.toHaveBeenCalled();
   });
 
   it("goes on to next when the sign-in is already complete, or the account no longer has an authenticator app", async () => {

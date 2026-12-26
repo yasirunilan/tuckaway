@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 
-import { Button, FOCUS, TEXT_LINK } from "@/components/button";
+import { Button, FOCUS, PRESS, PRESS_FILLED, TEXT_LINK } from "@/components/button";
 import { ClockIcon, CloseIcon, ErrorIcon, InfoIcon, PauseCircleIcon, PlusIcon } from "@/components/icons";
 import { Switch } from "@/components/switch";
 import { TextArea } from "@/components/text-field";
@@ -21,6 +21,7 @@ import { EMPTY_DRAFT, sheetSkipAi, sheetSkipAiNote, skipAiSetting, wireSkipAi, t
 import { usePauseClock } from "./budget-notice";
 import { useDialogClosed } from "./dialog-closed";
 import { useSave } from "./save-provider";
+import { focusStaleNotice } from "./stale-notice";
 
 // Why a save did not happen, in words. Only "no usable answer" blames the
 // connection, and only a refusal that another try can get past says to try
@@ -38,7 +39,9 @@ const UNUSABLE_IMAGE = "That file can't be saved as an image. Choose a different
 // never has to refuse a note for its length.
 const MAX_NOTE_LENGTH = 10_000;
 
-const SAVE_BUTTON = `items-center gap-2 rounded-control bg-accent font-medium text-on-accent hover:bg-accent-hover active:bg-accent-hover ${FOCUS}`;
+const SAVE_BUTTON = `items-center gap-2 rounded-control bg-accent font-medium text-on-accent hover:bg-accent-hover ${PRESS_FILLED} ${FOCUS}`;
+/** A busy button keeps focus: it is marked aria-disabled, never disabled. */
+const BUSY = "aria-disabled:bg-disabled aria-disabled:text-muted";
 /** The two Save buttons on the page, the floating one and the top bar's: one of them is shown at any width. */
 const saveButtons = new Set<HTMLElement>();
 function saveButton(element: HTMLElement | null) {
@@ -47,6 +50,39 @@ function saveButton(element: HTMLElement | null) {
   return () => {
     saveButtons.delete(element);
   };
+}
+
+/**
+ * Set on the root while the floating Save button is drawn. Below 768px the
+ * page then keeps room for the button at the bottom, so a control that takes
+ * focus is scrolled clear of it (USE-184; see globals.css). Set by the
+ * button's ref: React lets go of it while the router keeps home hidden, and
+ * there is no button while the tab is out of date, so no room is kept then.
+ */
+const FLOATING_SAVE = "data-floating-save";
+// Counted, so that one button's clean-up never takes the room from another's.
+let floatingSaves = 0;
+
+function floatingSaveButton(element: HTMLElement | null) {
+  const forget = saveButton(element);
+  if (!element) return forget;
+  const root = element.ownerDocument.documentElement;
+  floatingSaves += 1;
+  root.setAttribute(FLOATING_SAVE, "");
+  return () => {
+    forget?.();
+    floatingSaves -= 1;
+    if (floatingSaves === 0) root.removeAttribute(FLOATING_SAVE);
+  };
+}
+
+/**
+ * Whether the page keeps room for the floating Save button now: the button
+ * is drawn, and the screen is narrower than 48rem, as in globals.css. From
+ * 48rem the button is hidden and there is no room (USE-258).
+ */
+export function floatingSaveRoomKept(): boolean {
+  return document.documentElement.hasAttribute(FLOATING_SAVE) && window.matchMedia("(width < 48rem)").matches;
 }
 
 /** The Save button on screen now: the floating one on a phone, the top bar's on desktop. */
@@ -97,6 +133,13 @@ export function AddControl() {
   // What had focus when the sheet opened: the Save button that was pressed.
   const opener = useRef<HTMLElement | null>(null);
   const [busy, setBusy] = useState(false);
+  // What the sheet showed while it was last open. It slides down after it
+  // has closed (USE-311), and leaves as it was: a save's "Saving…" and an
+  // error line stay until it has gone, so the sheet doesn't change or shrink
+  // on its way out. Taken during the render, like `noted` in the form.
+  const [leaving, setLeaving] = useState({ error: sheet.error, busy });
+  if (sheet.open && (leaving.error !== sheet.error || leaving.busy !== busy)) setLeaving({ error: sheet.error, busy });
+  const shown = sheet.open ? { error: sheet.error, busy } : leaving;
   const setting = skipAiSetting(sheet);
   // The state knows the dialog is closed: true while it is, false from each
   // showModal(). Kept here and not read from the state, which a second event
@@ -124,6 +167,9 @@ export function AddControl() {
       const now = document.activeElement;
       const lost = now === null || now === document.body || element.contains(now);
       if (!back || !lost) return;
+      // Closed over the out-of-date notice: what opened the sheet went with
+      // the screen, and the notice is read from its heading (USE-248).
+      if (focusStaleNotice()) return;
       if (back.isConnected) back.focus();
       // The control that opened the sheet is gone, as the guide's "Save
       // something" goes once the first item is saved (USE-107): the Save
@@ -184,7 +230,7 @@ export function AddControl() {
       // The row is there before the upload starts, and the sheet is gone.
       dispatch({ type: "add", key, item: toListItem({ ...row, kind: "image", status: "uploading" }, image.previewUrl), announce: "Uploading…" });
       dispatch({ type: "close_if", key });
-      const result = await saveImage((input, init) => fetch(input, init), { id, blob: image.blob, contentType: image.contentType, note: draft.text, skipAi }, sheet.owner);
+      const result = await saveImage((input, init) => fetch(input, init), { id, blob: image.blob, contentType: image.contentType, note: draft.text, skipAi, small: image.small }, sheet.owner);
       if (result.outcome === "saved") {
         const done = settled(result.skipAi);
         dispatch({ type: "update", key, id, change: { status: done.status, notAnalyzed: done.skipAi }, announce: "Saved." });
@@ -215,7 +261,7 @@ export function AddControl() {
       {sheet.stale ? null : (
         <button
           type="button"
-          ref={saveButton}
+          ref={floatingSaveButton}
           onClick={() => dispatch({ type: "open" })}
           className={`fixed right-4 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-10 inline-flex min-h-14 px-5 text-body md:hidden ${SAVE_BUTTON}`}
         >
@@ -246,9 +292,9 @@ export function AddControl() {
         onClick={(event) => {
           if (event.target === event.currentTarget) close();
         }}
-        className="fixed inset-0 m-0 mt-auto max-h-[calc(100dvh-3rem)] w-full max-w-none overflow-y-auto rounded-t-sheet border-t border-border bg-background text-foreground backdrop:bg-scrim max-md:motion-safe:open:animate-sheet-up md:m-auto md:w-[480px] md:rounded-sheet md:border"
+        className="sheet-motion fixed inset-0 m-0 mt-auto max-h-[calc(100dvh-3rem)] w-full max-w-none overflow-y-auto rounded-t-sheet border-t border-border bg-background text-foreground backdrop:bg-scrim md:m-auto md:w-[480px] md:rounded-sheet md:border"
       >
-        <AddForm key={sheet.key} initial={sheet.draft} setting={setting} error={sheet.error} busy={busy} onSubmit={(draft) => void submit(draft, sheet.key)}
+        <AddForm key={sheet.key} initial={sheet.draft} setting={setting} error={shown.error} busy={shown.busy} onSubmit={(draft) => void submit(draft, sheet.key)}
           onDraft={(draft) => {
             current.current = draft;
           }}
@@ -286,7 +332,21 @@ function AddForm({ initial, setting, error, busy, onSubmit, onDraft, onClose }: 
   const [imageError, setImageError] = useState<string | null>(null);
   const [reading, setReading] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
+  const chooseButton = useRef<HTMLButtonElement>(null);
+  const removeButton = useRef<HTMLButtonElement>(null);
+  // The image button that takes focus when the other one goes, set only if
+  // focus was on the one that goes: focus moved on meanwhile stays where it
+  // is (USE-240). Moved in a layout effect, so in the same task as the change
+  // that removes the old button, before anything is painted.
+  const focusNext = useRef<"remove" | "choose" | null>(null);
   const { previews } = useSave();
+
+  useLayoutEffect(() => {
+    const next = focusNext.current;
+    focusNext.current = null;
+    if (next === "remove") removeButton.current?.focus();
+    if (next === "choose") chooseButton.current?.focus();
+  }, [image]);
 
   const typed = classifyText(text);
   // A limit (USE-102, USE-101) is not an error in `danger`: it has its own icon and the server's numbers.
@@ -328,12 +388,14 @@ function AddForm({ initial, setting, error, busy, onSubmit, onDraft, onClose }: 
     }
     const previewUrl = URL.createObjectURL(shrunk.blob);
     previews.track(previewUrl);
+    if (chooseButton.current !== null && document.activeElement === chooseButton.current) focusNext.current = "remove";
     setImage({ ...shrunk, previewUrl });
     setAttemptId(null);
   }
 
   function removeImage() {
     if (image) previews.release(image.previewUrl);
+    if (removeButton.current !== null && document.activeElement === removeButton.current) focusNext.current = "choose";
     setImage(null);
     setAttemptId(null);
   }
@@ -352,7 +414,7 @@ function AddForm({ initial, setting, error, busy, onSubmit, onDraft, onClose }: 
         <h2 id="save-heading" className="font-serif text-heading font-medium">
           Save something
         </h2>
-        <button type="button" onClick={onClose} aria-label="Close" className={`-mr-2 flex size-11 items-center justify-center rounded-control text-muted ${FOCUS}`}>
+        <button type="button" onClick={onClose} aria-label="Close" className={`-mr-2 flex size-11 items-center justify-center rounded-control text-muted ${PRESS} ${FOCUS}`}>
           <CloseIcon size={20} />
         </button>
       </div>
@@ -384,7 +446,15 @@ function AddForm({ initial, setting, error, busy, onSubmit, onDraft, onClose }: 
               <p className="text-body-sm">1 image chosen</p>
               <p className="text-meta text-muted">Made smaller and location removed before upload.</p>
             </div>
-            <Button variant="text" onClick={removeImage} disabled={busy}>
+            <Button
+              ref={removeButton}
+              variant="text"
+              onClick={() => {
+                if (!busy) removeImage();
+              }}
+              aria-disabled={busy || undefined}
+              className="aria-disabled:text-muted"
+            >
               Remove
             </Button>
           </div>
@@ -404,7 +474,16 @@ function AddForm({ initial, setting, error, busy, onSubmit, onDraft, onClose }: 
                 void choose(file);
               }}
             />
-            <Button variant="outlined" onClick={() => picker.current?.click()} disabled={busy || reading}>
+            {/* Only marked, never disabled, while the sheet saves or a chosen image is made smaller, so it keeps focus. */}
+            <Button
+              ref={chooseButton}
+              variant="outlined"
+              onClick={() => {
+                if (!busy && !reading) picker.current?.click();
+              }}
+              aria-disabled={busy || reading || undefined}
+              className="aria-disabled:text-muted"
+            >
               Choose an image
             </Button>
           </>
@@ -424,7 +503,7 @@ function AddForm({ initial, setting, error, busy, onSubmit, onDraft, onClose }: 
             setSkipAiChoice(checked);
             setAttemptId(null);
           }}
-          disabled={busy}
+          locked={busy}
         />
       </div>
 
@@ -465,7 +544,15 @@ function AddForm({ initial, setting, error, busy, onSubmit, onDraft, onClose }: 
         ) : null}
       </div>
 
-      <Button type="submit" variant="primary" disabled={busy || reading || (typed.kind === "empty" && !image)} className="mt-4">
+      {/* Saving, it is only marked busy, so it keeps focus; `submit` ignores every press meanwhile. Disabled
+          only for a reason that isn't a wait for the save: nothing to save, or a chosen image still being read. */}
+      <Button
+        type="submit"
+        variant="primary"
+        disabled={reading || (typed.kind === "empty" && !image)}
+        aria-disabled={busy || undefined}
+        className={`mt-4 ${BUSY}`}
+      >
         {busy ? "Saving…" : "Save"}
       </Button>
     </form>

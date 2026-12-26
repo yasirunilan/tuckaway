@@ -106,7 +106,8 @@ export function contentSecurityPolicy({ nonce, storageOrigin: storage, developme
     ["script-src", script],
     ["style-src", style],
     // blob: is the add sheet's preview and the row shown while a picture
-    // uploads, the second step's QR code, and an item page's picture drawn
+    // uploads, the share page's preview of a shared picture (on its saved
+    // row too), the second step's QR code, and an item page's picture drawn
     // from the bytes of its own check (USE-130). Development's badge draws a
     // data: image; production has none.
     // A saved picture comes from the app's own image route (USE-130), so
@@ -144,7 +145,12 @@ export const COMPANION_HEADERS: readonly { key: string; value: string }[] = [
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "X-Frame-Options", value: "DENY" },
   { key: "Referrer-Policy", value: "same-origin" },
-  { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(), payment=(), usb=(), browsing-topics=()" },
+  // Only names Chrome recognises: for any other it logs an error on every
+  // page (USE-205). So not `browsing-topics`: Google has removed the Topics
+  // API from Chrome, and Chrome 159 no longer knows the name. A Chrome that
+  // still has the API (151 does) leaves it to the browser's own setting; no
+  // script of the app's own calls it.
+  { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(), payment=(), usb=()" },
 ];
 
 /**
