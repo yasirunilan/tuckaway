@@ -181,3 +181,13 @@ describe("a search turned away for the account's request limits (USE-116)", () =
     expect(await fetchSearch(replying(429, { error: "too_many" }), QUERY, ALICE, never)).toBeNull();
   });
 });
+
+// USE-162: the proxy's busy answer has words of its own; a plain 503 is still "didn't work".
+describe("a search while Tuckaway is busy", () => {
+  it("is busy, never not having worked, and never signed out", async () => {
+    const busy = async () => Response.json({ error: "session_busy", message: "m" }, { status: 503, headers: { "retry-after": "60" } });
+    expect(await fetchSearch(busy, QUERY, ALICE, never)).toBe("session_busy");
+    expect(await fetchSearch(replying(503, { error: "server_error" }), QUERY, ALICE, never)).toBeNull();
+    expect(await fetchSearch(async () => new Response("Service Unavailable", { status: 503 }), QUERY, ALICE, never)).toBeNull();
+  });
+});

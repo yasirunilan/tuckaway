@@ -16,6 +16,11 @@
 //   (USE-265), and set the same cookie with the value `stopped`. The line is
 //   the one a stopped account sees after Google, and the marker clears this
 //   device's import records as "ended" does. The value only picks the line.
+// - The same cookie's value `out`, "signed out": this browser pressed "Sign
+//   out" and the sign-out route's reply set it (USE-162). It asks for no line:
+//   the sign-in page only clears this device's import records on it, as
+//   Settings does before it leaves, in case the page unloaded first. Only that
+//   route's reply to a post from the app's own page sets it (threat 185).
 // - "deleted": this browser deleted its account (USE-105) and the server
 //   confirmed it. The server function that deleted it sets a short-lived
 //   cookie on its reply, so a link anyone can make never shows "Your account
@@ -34,10 +39,12 @@ import { GOOGLE_NOTICE_PARAM, googleNoticeOf, type GoogleNotice } from "./google
 export const SESSION_ENDED_COOKIE = hostCookieName("tuckaway-session-ended", SECURE_COOKIES);
 /** Ten minutes: long enough for the redirect to sign-in, short enough not to greet a later visit. */
 export const SESSION_ENDED_COOKIE_OPTIONS = { path: "/", maxAge: 600, sameSite: "lax", httpOnly: false, secure: SECURE_COOKIES } as const;
-/** The ended marker's two values: the session ended, or its account is stopped (USE-265). Set by the proxy alone. */
+/** The ended marker's two values that ask for a line: the session ended, or its account is stopped (USE-265). Set by the proxy alone. */
 export const ENDED_MARKER_VALUES = { ended: "1", stopped: "stopped" } as const;
 /** Why the proxy signed this device out: which of the ended marker's values it sets. */
 export type EndedReason = keyof typeof ENDED_MARKER_VALUES;
+/** Every value of the marker: the proxy's two, and the sign-out route's (USE-162), which asks for no line. */
+export const SESSION_ENDED_VALUES = { ...ENDED_MARKER_VALUES, signed_out: "out" } as const;
 
 export const ACCOUNT_DELETED_COOKIE = hostCookieName("tuckaway-account-deleted", SECURE_COOKIES);
 /** As the ended marker: ten minutes, and readable by the sign-in page's script, which removes it. */
@@ -68,9 +75,14 @@ export function endedMarker(cookie: string): EndedReason | null {
   return null;
 }
 
-/** Whether `cookie` (a `document.cookie` string) holds the ended marker, with either of its values. */
+/** Whether `cookie` (a `document.cookie` string) holds the ended marker with either of the proxy's two values. */
 export function hasEndedMarker(cookie: string): boolean {
   return endedMarker(cookie) !== null;
+}
+
+/** Whether `cookie` (a `document.cookie` string) holds the sign-out marker (USE-162). */
+export function hasSignOutMarker(cookie: string): boolean {
+  return cookie.split(";").some((part) => part.trim() === `${SESSION_ENDED_COOKIE}=${SESSION_ENDED_VALUES.signed_out}`);
 }
 
 /** Which deleted line `cookie` (a `document.cookie` string) asks for, if any. */
@@ -133,10 +145,12 @@ export function markMaybeDeleted(): void {
   document.cookie = `${ACCOUNT_DELETED_COOKIE}=${ACCOUNT_DELETED_VALUES.maybe_deleted}; Path=/; Max-Age=${ACCOUNT_DELETED_COOKIE_OPTIONS.maxAge}; SameSite=Lax${SECURE_COOKIES ? "; Secure" : ""}`;
 }
 
-let read: { notice: SignInNotice; ended: boolean } | null = null;
+type Taken = { notice: SignInNotice; ended: boolean; signedOut: boolean };
 
-function readOnce(): { notice: SignInNotice; ended: boolean } {
-  read ??= { notice: signInNotice(window.location.search, document.cookie), ended: hasEndedMarker(document.cookie) };
+let read: Taken | null = null;
+
+function readOnce(): Taken {
+  read ??= { notice: signInNotice(window.location.search, document.cookie), ended: hasEndedMarker(document.cookie), signedOut: hasSignOutMarker(document.cookie) };
   return read;
 }
 
@@ -156,11 +170,12 @@ export function signInNoticeOnce(): SignInNotice {
  *
  * `ended` says whether the ended marker was there, whichever line is shown:
  * a Google notice wins the line, but the device's session was still ended
- * from elsewhere, and session-signal.tsx acts on that.
+ * from elsewhere, and session-signal.tsx acts on that. `signedOut` says
+ * whether the sign-out marker was there (USE-162), which shows no line.
  */
-export function takeSignInNotice(): { notice: SignInNotice; ended: boolean } {
+export function takeSignInNotice(): Taken {
   const found = readOnce();
-  if (hasEndedMarker(document.cookie)) document.cookie = endedMarkerDeletion();
+  if (hasEndedMarker(document.cookie) || hasSignOutMarker(document.cookie)) document.cookie = endedMarkerDeletion();
   if (deletedMarker(document.cookie) !== null) document.cookie = deletedMarkerDeletion();
   const search = withoutNoticeParam(window.location.search);
   if (search !== null) window.history.replaceState(window.history.state, "", `${window.location.pathname}${search}${window.location.hash}`);
