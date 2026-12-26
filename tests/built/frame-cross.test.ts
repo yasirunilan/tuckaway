@@ -42,6 +42,11 @@ async function titledNotes(owner: { id: string }, title: (n: number) => string, 
     if (titled.error) throw new Error(`title ${n}: ${titled.error.message}`);
     ids.push(item.id);
   }
+  // The insert makes an analysed item wait, whatever it names: the client
+  // never chooses the status. Finished here, as the worker would finish them,
+  // so home has no waiting row to ask about (USE-336).
+  const ready = await admin.from("items").update({ status: "ready" }).eq("user_id", owner.id);
+  if (ready.error) throw new Error(`ready: ${ready.error.message}`);
 }
 
 beforeAll(async () => {

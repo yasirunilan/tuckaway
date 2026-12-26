@@ -97,6 +97,7 @@ export default defineConfig({
             REQUEST_LIMIT_ITEM: "9999999/9999999",
             REQUEST_LIMIT_CAPTURE: "9999999/9999999",
             REQUEST_LIMIT_IMAGE: "9999999/9999999",
+            REQUEST_LIMIT_STATUS: "9999999/9999999",
           },
         },
       },

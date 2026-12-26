@@ -4,6 +4,19 @@ import { useEffect } from "react";
 
 import { checkSession, checkWhileVisible, SESSION_CHANGED, SESSION_CHANNEL, sessionVerifier } from "@/lib/auth/session-watch";
 
+// The checks of the watches on this page, for `checkSessionNow`.
+const checks = new Set<() => void>();
+
+/**
+ * Asks each watch on the page to check the session now, as when the tab
+ * comes back to the front. Home's asks about its waiting rows call it when an
+ * answer finds no session (USE-336), so a signed-out page goes to sign-in at
+ * once, as it does when a check finds the session ended.
+ */
+export function checkSessionNow(): void {
+  for (const check of checks) check();
+}
+
 /**
  * Keeps a page that shows one account's items from outliving that account's
  * session. `owner` is the account the page was drawn for.
@@ -28,6 +41,8 @@ export function SessionWatch({ owner }: { owner: string }) {
       () => window.location.reload(),
     );
     const verify = () => verifier.verify();
+    const checkNow = () => void verify();
+    checks.add(checkNow);
 
     const onVisible = () => {
       if (document.visibilityState === "visible") void verify();
@@ -55,6 +70,7 @@ export function SessionWatch({ owner }: { owner: string }) {
     channel?.postMessage(SESSION_CHANGED);
 
     return () => {
+      checks.delete(checkNow);
       stopChecking();
       verifier.stop();
       channel?.close();
