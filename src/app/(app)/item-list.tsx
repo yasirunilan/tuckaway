@@ -591,7 +591,7 @@ function MoreLine({ answer, takeFocus = false }: { answer: Exclude<ListState["mo
   if (answer === "session_busy") {
     // Tuckaway is busy (USE-162): a notice, never red, and the button stays where focus is.
     return (
-      <p className="flex items-start gap-2 text-label text-pending">
+      <p data-fade-in className="flex items-start gap-2 text-label text-pending">
         <ClockIcon className="mt-0.5" />
         <span>Couldn&apos;t load more. {BUSY_MORE_TEXT}</span>
       </p>

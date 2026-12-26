@@ -516,7 +516,7 @@ function AddForm({ initial, setting, error, busy, onSubmit, onDraft, onClose }: 
           </p>
         ) : null}
         {busyLine ? (
-          <p className="flex items-start gap-2 text-label text-pending">
+          <p data-fade-in className="flex items-start gap-2 text-label text-pending">
             <ClockIcon className="mt-0.5" />
             {/* The draft lives only in this page's memory, so the words say so: "screen" on a phone, "tab" from 768px. */}
             <span>

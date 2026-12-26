@@ -421,6 +421,8 @@ describe("the add sheet, closed by the browser and on a home left and shown agai
     // The Notice style: the pending colour, never the danger one.
     expect(line.querySelector("p")?.className).toContain("text-pending");
     expect(line.innerHTML).not.toContain("text-danger");
+    // A notice, so it fades in as it appears, as the error line beside it does (look A's moment 14).
+    expect(line.querySelector("p")?.hasAttribute("data-fade-in")).toBe(true);
     expect(sent).toHaveLength(1);
 
     await user.click(sheet().querySelector<HTMLButtonElement>('button[type="submit"]')!);
