@@ -54,7 +54,8 @@ beforeAll(async () => {
   app = await startBuiltApp({ CONTENT_KEY: process.env.CONTENT_KEY!, CONTENT_KEY_CHECK: process.env.CONTENT_KEY_CHECK!, SUPABASE_SECRET_KEY: local.serviceRoleKey });
   user = await signIn(await createUserWithData("row-delete"), { secure: true });
   await parkQueuedJobs(user);
-  chrome = await launchChrome();
+  // A computer with a mouse, where hover applies, on CI's computer too (USE-309). The phone tabs emulate touch over it.
+  chrome = await launchChrome({ mouse: true });
   tab = await chrome.newTab();
   await tab.setCookies(app.base, user.jar);
 }, 90_000);
