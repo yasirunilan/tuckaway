@@ -46,12 +46,19 @@ const READING_PAUSES: readonly BudgetStatus["paused"][] = ["user", "off", "credi
 /** Whether `budget` holds home's waiting rows back. */
 export const holdsRows = (budget: BudgetStatus | null | undefined): boolean => budget != null && READING_PAUSES.includes(budget.paused);
 
-/** A row home draws as waiting, that the server has stored. */
+/**
+ * A row home draws as waiting, that the server has stored. `createdAt`
+ * orders it as the list does, and never ages it: for a row saved in this
+ * visit it is the device's clock.
+ */
 export type WaitingRow = { id: string; kind: ItemKind; createdAt: string };
+
+/** A waiting row with its save time on the server's clock (`savedAt`, in ms), once a status answer has named it. */
+export type PacedRow = WaitingRow & { savedAt?: number };
 
 /**
  * What the pace rests on. Times are the device's, from `Date.now()`, except
- * the rows' save times and a pause's end, which are the server's.
+ * the rows' `savedAt` and a pause's end, which are the server's.
  */
 export type PaceState = {
   /** When the last answer came that counts as an ask: a status answer, a page of the list, or a save. */
@@ -92,7 +99,7 @@ function resumesOnDevice(state: PaceState): number | null {
  * null for none: nothing waits. Not whether home may ask: the loop asks only
  * while home is shown, on screen, and nothing has stopped it.
  */
-export function nextAsk(state: PaceState, rows: readonly WaitingRow[]): number | null {
+export function nextAsk(state: PaceState, rows: readonly PacedRow[]): number | null {
   if (rows.length === 0) return null;
   let due: number;
   if (state.failures > 0) {
@@ -104,7 +111,7 @@ export function nextAsk(state: PaceState, rows: readonly WaitingRow[]): number |
     const resumes = resumesOnDevice(state);
     if (resumes !== null && state.pause.resumesAt !== state.resumeAsked) due = Math.min(due, Math.max(resumes, state.answeredAt + LIVE_PACE.pausedGapMs));
   } else {
-    due = state.answeredAt + (young(state, rows) ? LIVE_PACE.fastMs : LIVE_PACE.slowMs);
+    due = state.answeredAt + (young(state, askedRows(rows)) ? LIVE_PACE.fastMs : LIVE_PACE.slowMs);
   }
   return Math.max(due, floor(state));
 }
@@ -114,15 +121,23 @@ export function floor(state: PaceState): number {
   return Math.max(state.statusAt === null ? -Infinity : state.statusAt + LIVE_PACE.fastMs, state.notBefore ?? -Infinity);
 }
 
-/** Whether the newest of `rows` was saved less than `youngMs` before the last answer, by the server's clock. Before the first status answer the clock isn't known, and a row counts as young. */
-function young(state: PaceState, rows: readonly WaitingRow[]): boolean {
+/**
+ * Whether the newest of the asked `rows` was saved less than `youngMs` before
+ * the last answer: the answer's time less the row's `savedAt`, both the
+ * server's. A row no status answer has named yet counts as young, as every
+ * row does before the first: its save's answer has just come, and the
+ * device's clock can't say when it was saved. Only the rows an ask names,
+ * which its answer then times: one past the newest 25 would stay unnamed.
+ */
+function young(state: PaceState, rows: readonly PacedRow[]): boolean {
   if (state.offset === null) return true;
-  const newest = Math.max(...rows.map((row) => Date.parse(row.createdAt)));
+  if (rows.some((row) => row.savedAt === undefined)) return true;
+  const newest = Math.max(...rows.map((row) => row.savedAt!));
   return state.answeredAt + state.offset - newest < LIVE_PACE.youngMs;
 }
 
 /** The rows the next ask names: the newest `mostIds`, by save time, then id, as the list orders them. */
-export function askedRows(rows: readonly WaitingRow[]): WaitingRow[] {
+export function askedRows<Row extends WaitingRow>(rows: readonly Row[]): Row[] {
   return [...rows]
     .sort((a, b) => (a.createdAt === b.createdAt ? (a.id < b.id ? 1 : -1) : Date.parse(a.createdAt) < Date.parse(b.createdAt) ? 1 : -1))
     .slice(0, LIVE_PACE.mostIds);
@@ -291,6 +306,8 @@ export type LiveHandlers = {
 export class WaitingRowsWatch {
   private state: PaceState;
   private rows: WaitingRow[] = [];
+  /** Each waiting row's save time on the server's clock, from the last status answer that named it. */
+  private readonly savedAt = new Map<string, number>();
   /** Ids an answer left out: deleted, or not this account's. Never asked about again. */
   private readonly gone = new Set<string>();
   /** For the one ask after home is shown again: only the rows its first page didn't cover. */
@@ -336,6 +353,8 @@ export class WaitingRowsWatch {
     const known = new Set(before.map((row) => row.id));
     const fresh = rows.some((row) => !known.has(row.id) && !this.gone.has(row.id));
     this.rows = rows.filter((row) => !this.gone.has(row.id));
+    const waiting = new Set(this.rows.map((row) => row.id));
+    for (const id of this.savedAt.keys()) if (!waiting.has(id)) this.savedAt.delete(id);
     if (fresh) {
       this.arrivedAt = this.deps.now();
       this.arrived(before);
@@ -418,9 +437,9 @@ export class WaitingRowsWatch {
    */
   private arrived(before: readonly WaitingRow[]): void {
     const at = this.deps.now();
-    const due = nextAsk(this.state, before);
+    const due = nextAsk(this.state, this.paced(before));
     const fromNow = { ...this.state, answeredAt: at };
-    const then = nextAsk(fromNow, this.rows);
+    const then = nextAsk(fromNow, this.paced(this.rows));
     if (due === null || due <= at || (then !== null && then < due)) this.state = fromNow;
   }
 
@@ -437,7 +456,7 @@ export class WaitingRowsWatch {
   private plan(): void {
     this.cancel();
     if (!this.active() || this.asking) return;
-    let due = nextAsk(this.state, this.rowsToAsk());
+    let due = nextAsk(this.state, this.paced(this.rowsToAsk()));
     if (due === null) {
       this.soon = null;
       this.only = null;
@@ -448,6 +467,14 @@ export class WaitingRowsWatch {
       due = Math.min(due, soonest);
     }
     this.timer = this.deps.setTimer(() => void this.ask(), Math.max(0, due - this.deps.now()));
+  }
+
+  /** `rows` with the save times the status answers gave them. */
+  private paced(rows: readonly WaitingRow[]): PacedRow[] {
+    return rows.map((row) => {
+      const savedAt = this.savedAt.get(row.id);
+      return savedAt === undefined ? row : { ...row, savedAt };
+    });
   }
 
   private rowsToAsk(): WaitingRow[] {
@@ -506,6 +533,7 @@ export class WaitingRowsWatch {
 
     const answered = new Map(answer.items.map((row) => [row.id, row]));
     for (const row of asked) if (!answered.has(row.id)) this.gone.add(row.id);
+    for (const row of answer.items) this.savedAt.set(row.id, Date.parse(row.savedAt));
     // A ceiling that couldn't be read leaves the pause as it was.
     const pause = answer.budget == null ? this.state.pause : holdsRows(answer.budget) ? { resumesAt: answer.budget.resumesAt } : null;
     this.state = { ...timed, offset: answer.now - at, failures: 0, notBefore: null, pause };

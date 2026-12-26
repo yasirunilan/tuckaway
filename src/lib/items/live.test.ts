@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import type { BudgetStatus } from "@/lib/budget/status";
 
-import { askedRows, askStatus, finishedLine, floor, LIVE_PACE, nextAsk, resetLiveHalt, startPace, WaitingRowsWatch, type LiveHandlers, type PaceState, type WaitingRow } from "./live";
+import { askedRows, askStatus, finishedLine, floor, LIVE_PACE, nextAsk, resetLiveHalt, startPace, WaitingRowsWatch, type LiveHandlers, type PacedRow, type PaceState, type WaitingRow } from "./live";
 import type { SeenRow } from "./opened";
 import { MAX_TITLE_LENGTH, UNREADABLE_TITLE } from "./summary";
 
@@ -12,9 +12,25 @@ const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")
 /** Midnight UTC, the start of a day. */
 const T0 = Date.parse("2026-12-25T00:00:00.000Z");
 const iso = (ms: number) => new Date(ms).toISOString().replace("Z", "000Z");
-const row = (n: number, savedAt: number, kind: WaitingRow["kind"] = "note"): WaitingRow => ({ id: id(n), kind, createdAt: iso(savedAt) });
+/** The made-up server's save time for each row the tests draw, which its status answers give. */
+const serverSaves = new Map<string, number>();
+/** A row from one of the list's pages: home draws it with the server's save time. */
+const row = (n: number, savedAt: number, kind: WaitingRow["kind"] = "note"): WaitingRow => {
+  serverSaves.set(id(n), savedAt);
+  return { id: id(n), kind, createdAt: iso(savedAt) };
+};
+/** A row saved in this visit: home draws it with the device's time of the save, `deviceAt`, and the server stored it at `serverAt`. */
+const savedHere = (n: number, deviceAt: number, serverAt: number): WaitingRow => {
+  serverSaves.set(id(n), serverAt);
+  return { id: id(n), kind: "note", createdAt: iso(deviceAt) };
+};
+/** A row as the pace sees it once a status answer has given its save time. */
+const paced = (n: number, savedAt: number, createdAt = savedAt): PacedRow => ({ id: id(n), kind: "note", createdAt: iso(createdAt), savedAt });
 
-afterEach(() => resetLiveHalt());
+afterEach(() => {
+  resetLiveHalt();
+  serverSaves.clear();
+});
 
 describe("the pace (USE-336)", () => {
   const at = (change: Partial<PaceState> = {}): PaceState => ({ ...startPace(T0), ...change });
@@ -32,9 +48,28 @@ describe("the pace (USE-336)", () => {
     const offset = -300_000;
     const server = T0 + offset;
     const answered = at({ statusAt: T0, offset });
-    expect(nextAsk(answered, [row(1, server - (10 * 60_000 + 11_999)), row(2, server - 3_600_000)])).toBe(T0 + 10_000);
-    expect(nextAsk(answered, [row(1, server - (10 * 60_000 + 12_000))])).toBe(T0 + 14 * 60_000);
+    expect(nextAsk(answered, [paced(1, server - (10 * 60_000 + 11_999)), paced(2, server - 3_600_000)])).toBe(T0 + 10_000);
+    expect(nextAsk(answered, [paced(1, server - (10 * 60_000 + 12_000))])).toBe(T0 + 14 * 60_000);
     expect(LIVE_PACE).toMatchObject({ fastMs: 10_000, youngMs: 612_000, slowMs: 840_000, mostIds: 25 });
+  });
+
+  it("ages a row by the save time a status answer gave it, never by the time home drew it with, which may be the device's", () => {
+    const answered = at({ statusAt: T0, offset: 0 });
+    // Drawn an hour ago by a device whose clock is behind, saved 5 s ago.
+    expect(nextAsk(answered, [paced(1, T0 - 5_000, T0 - 3_600_000)])).toBe(T0 + 10_000);
+    // Drawn just now by a device whose clock is ahead, saved an hour ago.
+    expect(nextAsk(answered, [paced(1, T0 - 3_600_000, T0 + 900_000)])).toBe(T0 + 14 * 60_000);
+  });
+
+  it("counts a row no status answer has named yet as young, whenever home drew it as saved", () => {
+    const answered = at({ statusAt: T0, offset: 0 });
+    expect(nextAsk(answered, [row(1, T0 - 3_600_000), paced(2, T0 - 3_600_000)])).toBe(T0 + 10_000);
+  });
+
+  it("ages only the rows the next ask names: one past the newest 25, never named, doesn't keep the pace fast", () => {
+    const answered = at({ statusAt: T0, offset: 0 });
+    const named = Array.from({ length: 25 }, (_, n) => paced(n + 2, T0 - 3_600_000, T0 - 3_600_000 + n));
+    expect(nextAsk(answered, [row(1, T0 - 7_200_000), ...named])).toBe(T0 + 14 * 60_000);
   });
 
   it("asks 16, 32, then 60 s after asks that failed one after another", () => {
@@ -179,12 +214,12 @@ describe("askStatus (USE-336)", () => {
 
 type Answer = (ids: string[], at: number) => { status: number; body: unknown; headers?: Record<string, string> };
 
-/** An answer where each of `finished` is ready, and every other row still waits. */
+/** An answer where each of `finished` is ready, and every other row still waits, each with the server's save time for it. */
 const answering =
   (finished: (one: string) => boolean = () => false, extra: Record<string, unknown> = {}): Answer =>
   (ids, at) => ({
     status: 200,
-    body: { items: ids.map((one) => (finished(one) ? { id: one, status: "ready", savedAt: iso(T0), row: READY } : { id: one, status: "pending", savedAt: iso(T0) })), now: new Date(at).toISOString(), owner: OWNER, ...extra },
+    body: { items: ids.map((one) => ({ id: one, savedAt: iso(serverSaves.get(one) ?? T0), ...(finished(one) ? { status: "ready", row: READY } : { status: "pending" }) })), now: new Date(at).toISOString(), owner: OWNER, ...extra },
   });
 
 /**
@@ -713,4 +748,51 @@ describe("the pace's limits, on a made-up clock (USE-336, lines 4 and 5)", () =>
     await w.run(end + 13 * 60_000);
     expect(w.arrivals.at(-1)!.at).toBe(end);
   }, 30_000);
+});
+
+describe("on a device whose clock is off (USE-336, lines 1 and 5)", () => {
+  // `offset` is the server's clock less the device's. A row saved in this
+  // visit is drawn with the device's time of its save; a row from a page,
+  // with the server's.
+  const cases = [
+    ["15 minutes slow", 900_000],
+    ["15 minutes fast", -900_000],
+  ] as const;
+  const drawn = (kind: "saved here" | "from a page", offset: number) => (kind === "saved here" ? savedHere(1, T0, T0 + offset) : row(1, T0 + offset));
+
+  describe.each(cases)("%s", (_, offset) => {
+    it.each(["saved here", "from a page"] as const)("a row %s that the worker finishes 30 s after its save turns within 12 s of it", async (kind) => {
+      const w = world({ offset, answer: (ids, at) => answering(() => at >= T0 + 30_000)(ids, at + offset) });
+      const watch = w.make();
+      watch.show();
+      watch.setRows([drawn(kind, offset)]);
+      await w.run(T0 + 60_000);
+      expect(w.heard.finished).toEqual([["01:note:ready"]]);
+      expect(w.arrivals.at(-1)!.at).toBeLessThanOrEqual(T0 + 42_000);
+    });
+
+    it.each(["saved here", "from a page"] as const)("a row %s that never finishes, left on screen, asks 61 times in its first 10:12 and 164 in the day", async (kind) => {
+      const w = world({ offset });
+      const watch = w.make();
+      watch.show();
+      watch.setRows([drawn(kind, offset)]);
+      await w.run(T0 + 86_400_000 - 1);
+      const times = w.arrivals.map((one) => one.at);
+      expect(times.filter((at) => at < T0 + 612_000).length).toBe(61);
+      expect(times.length).toBe(164);
+    }, 30_000);
+  });
+
+  it("a second row saved in this visit, after the first answer, still has the fast pace on a device 15 minutes slow", async () => {
+    const offset = 900_000;
+    const w = world({ offset, answer: (ids, at) => answering((one) => one === id(2) && at >= T0 + 3_600_000 + 30_000)(ids, at + offset) });
+    const watch = w.make();
+    watch.show();
+    watch.setRows([savedHere(1, T0 - 3_600_000, T0 - 3_600_000 + offset)]);
+    await w.run(T0 + 3_600_000);
+    watch.setRows([savedHere(2, T0 + 3_600_000, T0 + 3_600_000 + offset), savedHere(1, T0 - 3_600_000, T0 - 3_600_000 + offset)]);
+    await w.run(T0 + 3_600_000 + 60_000);
+    expect(w.heard.finished).toEqual([["02:note:ready"]]);
+    expect(w.arrivals.at(-1)!.at).toBeLessThanOrEqual(T0 + 3_600_000 + 42_000);
+  });
 });
