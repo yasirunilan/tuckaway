@@ -1492,6 +1492,24 @@ describe("one floor for the document: home's loop and the item page's (USE-172's
     ]);
   });
 
+  // QA's case on #294 (qa113): the same hold, the other way round.
+  it("a refusal the item page's loop gets holds home's until its Retry-After", async () => {
+    let refused = true;
+    const w = world({ answer: (ids, at) => (refused ? ((refused = false), refusal(60)) : answering()(ids, at)) });
+    const page = w.makeItem(2, T0);
+    page.show();
+    await w.run(T0 + 15_000);
+    page.hide();
+    const home = w.make();
+    home.show();
+    home.setRows([row(1, T0)]);
+    await w.run(T0 + 75_000);
+    expect(w.arrivals.map((one) => [one.at - T0, one.ids])).toEqual([
+      [10_000, [id(2)]],
+      [70_000, [id(1)]],
+    ]);
+  });
+
   it.each([
     ["403", () => ({ status: 403, body: { error: "forbidden_origin" } })],
     ["503 not_ready", () => ({ status: 503, body: { error: "not_ready" } })],
