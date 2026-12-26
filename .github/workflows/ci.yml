@@ -131,8 +131,9 @@ jobs:
     runs-on: ubuntu-latest
     # Under 40% of the limit. On 26 December 2026 lint, the type check and the
     # unit and page tests took 4 to 6 minutes of a job's time, and the build
-    # under one more. The job usually takes about 5 and a half minutes (runs
-    # 51924703553 and 51930111021, 26 December 2026).
+    # under one more. The job usually takes about 5 minutes: from 4:16 to 5:44
+    # in this split's five runs of 26 December 2026 (51919925607, 51922821301,
+    # 51924703553, 51930111021 and 51933331524).
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
