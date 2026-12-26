@@ -24,6 +24,7 @@ import {
   usualPlaces,
   writeProfilePreferences,
 } from "./built/chrome";
+import { launchFromHelper } from "./chrome-from-helper";
 
 // Which Chrome the page check runs, and how (USE-167). It never runs one
 // with the person's own profile or with a debugging port, and it fails rather
@@ -336,6 +337,14 @@ if (how === "answer" || how === "answer-then-exit") {
     expect(readdirSync(temp)).toEqual([]);
   });
 
+  it("names the test file in its line when a helper in another file asked for Chrome", async () => {
+    plan("hang", "answer");
+    const chrome = await launchFromHelper({ startMs: START_MS });
+    expect(starts()).toHaveLength(2);
+    expect(warnings()).toEqual([`tests/chrome.test.ts: Chrome gave no answer within ${START_MS / 1000} seconds of its start, so it was stopped; starting it once more, with a new profile.`]);
+    await chrome.close();
+  });
+
   it("fails when the second start gives no answer either, with what each start wrote to stderr, and starts no third", async () => {
     plan("hang", "hang", "answer");
     await expect(launchChrome({ startMs: START_MS })).rejects.toMatchObject({
@@ -393,7 +402,7 @@ describe("the file that asked for Chrome", () => {
     at freshChrome (/repo/tests/built/page-change.test.ts:90:18)
     at /repo/tests/built/page-change.test.ts:337:11
     at file:///repo/node_modules/@vitest/runner/dist/index.js:1:1`;
-    expect(askedFrom(stack, here, "/repo")).toBe("tests/built/page-change.test.ts");
+    expect(askedFrom(stack, undefined, here, "/repo")).toBe("tests/built/page-change.test.ts");
   });
 
   it("is read from a file URL, from a frame with no function name, past a package's frames", () => {
@@ -403,11 +412,19 @@ describe("the file that asked for Chrome", () => {
     at file:///repo/node_modules/@vitest/runner/dist/index.js:1:1
     at node:internal/process/task_queues:105:5
     at file:///repo/scripts/live-policy.mjs:190:19`;
-    expect(askedFrom(stack, here, "/repo")).toBe("scripts/live-policy.mjs");
+    expect(askedFrom(stack, undefined, here, "/repo")).toBe("scripts/live-policy.mjs");
+  });
+
+  it("is the test file vitest is running, when there is one, even with a helper's frames first and none of the test file's", () => {
+    const stack = `Error
+    at launchChrome (/repo/tests/built/chrome.ts:526:18)
+    at /repo/tests/built/added-above-clear-page.ts:212:20
+    at file:///repo/node_modules/@vitest/runner/dist/index.js:1:1`;
+    expect(askedFrom(stack, "/repo/tests/built/added-above-holds.test.ts", here, "/repo")).toBe("tests/built/added-above-holds.test.ts");
   });
 
   it("says so when no file on the stack asked", () => {
-    expect(askedFrom("Error\n    at launchChrome (/repo/tests/built/chrome.ts:526:18)", here, "/repo")).toBe("(a file not on the stack)");
+    expect(askedFrom("Error\n    at launchChrome (/repo/tests/built/chrome.ts:526:18)", undefined, here, "/repo")).toBe("(a file not on the stack)");
   });
 });
 

@@ -495,11 +495,16 @@ export type LaunchOptions = {
 };
 
 /**
- * The file that asked for Chrome, relative to the working folder: the first
- * file on `stack` that is neither this one nor a package's. The retry's line
- * names it, so a run's output says which test file's Chrome was started again.
+ * The file that asked for Chrome, relative to the working folder: the test
+ * file vitest is running (`running`), or outside vitest, as when a script
+ * starts Chrome, the first file on `stack` that is neither this one nor a
+ * package's. The retry's line names it, so a run's output says which test
+ * file's Chrome was started again. The stack alone isn't enough in a test: a
+ * helper in another file may ask, from a hook it set up, with no frame of the
+ * test file on the stack (tests/built/added-above-clear-page.ts).
  */
-export function askedFrom(stack: string, here = fileURLToPath(import.meta.url), from = process.cwd()): string {
+export function askedFrom(stack: string, running?: string, here = fileURLToPath(import.meta.url), from = process.cwd()): string {
+  if (running) return path.relative(from, running);
   for (const line of stack.split("\n").slice(1)) {
     const found = /(?:^at |\()((?:file:\/\/)?\/[^()\s]+):\d+:\d+\)?$/.exec(line.trim());
     if (!found) continue;
@@ -508,6 +513,22 @@ export function askedFrom(stack: string, here = fileURLToPath(import.meta.url), 
     return path.relative(from, file);
   }
   return "(a file not on the stack)";
+}
+
+/**
+ * The test file vitest is running, from vitest's own `expect.getState()`, or
+ * nothing outside a vitest worker. Imported only there, since a script that
+ * starts Chrome runs without vitest.
+ */
+async function runningTestFile(): Promise<string | undefined> {
+  if (!process.env.VITEST) return undefined;
+  try {
+    const { expect } = await import("vitest");
+    return expect.getState().testPath;
+  } catch {
+    // A program a test started, which has the test's environment but no vitest of its own.
+    return undefined;
+  }
 }
 
 /**
@@ -525,7 +546,8 @@ export function askedFrom(stack: string, here = fileURLToPath(import.meta.url), 
  */
 export async function launchChrome(options: LaunchOptions = {}): Promise<Chrome> {
   // Read now, while the caller is still on the stack.
-  const caller = askedFrom(new Error().stack ?? "");
+  const stack = new Error().stack ?? "";
+  const caller = askedFrom(stack, await runningTestFile());
   const program = findChrome();
   // Checked before the profile folder is made, so a refusal leaves nothing behind.
   chromeArguments(path.resolve(tmpdir()), options.hosts);
