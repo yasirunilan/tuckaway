@@ -59,8 +59,9 @@ export const DEFAULT_REQUEST_LIMITS: Readonly<Record<RequestKind, RequestLimit>>
   // which also has the export's downloads share it; to change it, set it here
   // and in the docs that name it.
   image: { perMinute: 200, perDay: 400 },
-  // Home's asks about its waiting rows (USE-336), a kind of their own so
-  // they never use up the item page's requests. 6 a minute is the issue's
+  // Home's asks about its waiting rows (USE-336), and since USE-172 the item
+  // page's about its waiting item, a kind of their own so they never use up
+  // the item page's requests. 6 a minute is the issue's
   // line 5; the day covers 50 saves that each wait up to 2 minutes, or one
   // row that never finishes, on screen all day (at most about 163 asks).
   // Recommended to the owner on 25 December 2026 (USE-336, question 5); to

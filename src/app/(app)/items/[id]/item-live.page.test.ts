@@ -432,7 +432,7 @@ describe("the item page's waiting item changes by itself (USE-172's PR (b))", ()
     const network = server();
     draw(detail());
     const texts = heard();
-    network.world.statusReply = () => sessionBusyResponse(60);
+    network.world.statusReply = () => sessionBusyResponse();
     await wait(10_000);
     expect(network.statusAsks()).toHaveLength(1);
     expect(texts).toEqual([]);

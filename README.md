@@ -880,7 +880,7 @@ While a new key is set as `CONTENT_KEY_NEXT`, every new account's key is wrapped
 | `SEARCH_DAILY_EMBED_CAP` | `200` queries a day | `1000` |
 | `EXPORT_WEEKLY_IMAGE_CAP` | `100` images in 7 days | `4000` |
 | `WORKER_GLOBAL_CONCURRENCY`, `WORKER_PER_USER_CONCURRENCY` | Blank (4 and 2) | The same |
-| `REQUEST_LIMIT_SEARCH`, `REQUEST_LIMIT_EXPORT`, `REQUEST_LIMIT_ITEM`, `REQUEST_LIMIT_CAPTURE`, `REQUEST_LIMIT_IMAGE`, `REQUEST_LIMIT_STATUS` | Blank (`30/300`, `30/200`, `60/1000`, `60/300`, for images `200/400` units of 256 KiB, and for home's asks about its waiting rows `6/600`, a minute and a UTC day; USE-116, USE-130 and USE-336; search's 30 a minute was recommended on 10 December 2026 and standing, since the owner did not object (USE-116); the image numbers are the owner's decision of 10 December 2026) | None: there were no request limits |
+| `REQUEST_LIMIT_SEARCH`, `REQUEST_LIMIT_EXPORT`, `REQUEST_LIMIT_ITEM`, `REQUEST_LIMIT_CAPTURE`, `REQUEST_LIMIT_IMAGE`, `REQUEST_LIMIT_STATUS` | Blank (`30/300`, `30/200`, `60/1000`, `60/300`, for images `200/400` units of 256 KiB, and for home's and the item page's asks about waiting items `6/600`, a minute and a UTC day; USE-116, USE-130, USE-336 and USE-172; search's 30 a minute was recommended on 10 December 2026 and standing, since the owner did not object (USE-116); the image numbers are the owner's decision of 10 December 2026) | None: there were no request limits |
 
 Leave these settings blank on Vercel, or set them to the values above. A value set on Vercel wins over the default, so after upgrading from a version before USE-117, delete any of the four that still holds the old number, then redeploy.
 
@@ -1064,7 +1064,7 @@ Every account, the owner's included, has a limit a minute and a limit a UTC day 
 | The item page's data | "Show more" on home, home shown again after another page, an item, its whole text | `REQUEST_LIMIT_ITEM` | 60 / 1,000 |
 | Capture | `POST /api/capture` and `POST /api/capture/upload`, from the app's pages and from capture tokens together | `REQUEST_LIMIT_CAPTURE` | 60 / 300; an import keeps to 48 of each minute (below) |
 | Images | every picture the app shows or exports, `GET /api/items/<id>/image`, counted in **units of 256 KiB**: one more for each 256 KiB a file has started, so a 0.3 MB screenshot is 2 units and a small copy in the list or search (USE-115) 1, though in the allowance and the egress estimate a small copy counts its real size, and one unit for each request that gets as far as the count (see below) | `REQUEST_LIMIT_IMAGE` | 200 / 400 units (the owner's decision of 10 December 2026, USE-130). A day above 400 is not counted beyond 400 in the egress estimate. Raising it needs a migration raising `private.capacity_image_units_per_day()` too. |
-| Home's waiting rows | `GET /api/items/status`, which home asks while it is on screen and a row waits to be read, so that the row fills in by itself (USE-336) | `REQUEST_LIMIT_STATUS` | 6 / 600 (the product owner's numbers of 25 December 2026) |
+| Home's waiting rows | `GET /api/items/status`, which home asks while it is on screen and a row waits to be read, so that the row fills in by itself (USE-336), and an item page while its item waits (USE-172) | `REQUEST_LIMIT_STATUS` | 6 / 600 (the product owner's numbers of 25 December 2026) |
 
 Home shown again by Back is one request. It reads up to five pages, one after the other, only when more than a page was saved meanwhile, when imported images have been read since home's rows were, or when home can't tell whether they have (USE-190).
 
