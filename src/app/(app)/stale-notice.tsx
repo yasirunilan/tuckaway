@@ -69,7 +69,7 @@ export function StaleNotice({
   }, []);
 
   return (
-    <section className="px-6 pt-[120px] md:px-0" role={alert ? "alert" : undefined}>
+    <section data-fade-in className="px-6 pt-[120px] md:px-0" role={alert ? "alert" : undefined}>
       {/* Focused without an outline, as every heading that takes focus. */}
       <h2 ref={heading} {...{ [HEADING]: "" }} tabIndex={-1} aria-describedby={paragraph} className="font-serif text-heading font-medium outline-none">
         This tab is out of date

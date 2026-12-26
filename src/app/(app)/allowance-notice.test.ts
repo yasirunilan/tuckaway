@@ -119,7 +119,7 @@ describe("home's image allowance notice", () => {
     expect(allowance).toBeLessThan(ai);
     expect(ai).toBeLessThan(html.indexOf(">Recent<"));
     // The first has no bottom margin of its own: the second's top margin is the 16px.
-    const outer = (at: number) => html.slice(html.lastIndexOf('<div class="flex items-start gap-2', at), at);
+    const outer = (at: number) => html.slice(html.lastIndexOf('<div data-fade-in="true" class="flex items-start gap-2', at), at);
     expect(outer(allowance)).toContain('gap-2 mt-4 px-4 md:px-3"');
     expect(outer(ai)).toContain("gap-2 mt-4 mb-5 px-4");
   });

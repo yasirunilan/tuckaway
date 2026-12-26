@@ -424,7 +424,7 @@ function SearchView({ owner, search, slow, now, timeZone, onClear, onRetry }: Se
           </>
         ) : (
           <>
-            <p className="flex items-start gap-2 text-label text-danger">
+            <p data-fade-in className="flex items-start gap-2 text-label text-danger">
               <ErrorIcon className="mt-0.5" />
               <span>You&apos;ve been signed out. Sign in again to search.</span>
             </p>

@@ -60,7 +60,7 @@ function SecurityCheckSlot({ check, className }: { check: SecurityCheck; classNa
       {/* Always present, so the waiting line is announced once when it appears. */}
       <div role="status">
         {waiting && showing ? (
-          <p className="mt-2 flex items-start gap-2 text-label text-foreground">
+          <p data-fade-in className="mt-2 flex items-start gap-2 text-label text-foreground">
             <InfoIcon className="mt-0.5" />
             <span>{CHECK_WAITING_MESSAGE}</span>
           </p>

@@ -295,6 +295,8 @@ type SwipeRowProps = {
   link: boolean;
   /** The row's own layout. */
   className: string;
+  /** Given the row's element as it is put in and taken away: its arrival tint (USE-312). */
+  attach?: (row: HTMLLIElement | null) => void;
   children: ReactNode;
 };
 
@@ -315,18 +317,23 @@ export function DeleteSpace() {
  * everything else in it, when it is drawn in a list that deletes. Elsewhere
  * (the share screen) it is the row it always was.
  */
-export function SwipeRow({ item, link, className, children }: SwipeRowProps) {
+export function SwipeRow({ item, link, className, attach, children }: SwipeRowProps) {
   const rows = useContext(RowsContext);
   if (!link)
     return (
-      <li className={className}>
+      <li ref={attach} className={className}>
         {children}
         <DeleteSpace />
       </li>
     );
-  if (!rows) return <li className={`${className} ${ROW_LINK} ${ROW_PRESS}`}>{children}</li>;
+  if (!rows)
+    return (
+      <li ref={attach} className={`${className} ${ROW_LINK} ${ROW_PRESS}`}>
+        {children}
+      </li>
+    );
   return (
-    <LiveRow rows={rows} item={item} className={className}>
+    <LiveRow rows={rows} item={item} className={className} attach={attach}>
       {children}
     </LiveRow>
   );
@@ -344,8 +351,16 @@ type Tracked = {
   onShownDelete: boolean;
 };
 
-function LiveRow({ rows, item, className, children }: { rows: Rows; item: ListItem; className: string; children: ReactNode }) {
+function LiveRow({ rows, item, className, attach, children }: { rows: Rows; item: ListItem; className: string; attach?: (row: HTMLLIElement | null) => void; children: ReactNode }) {
   const row = useRef<HTMLLIElement>(null);
+  // The one element is the row's own and the arrival tint's.
+  const putIn = useCallback(
+    (element: HTMLLIElement | null) => {
+      row.current = element;
+      attach?.(element);
+    },
+    [attach],
+  );
   const button = useRef<HTMLButtonElement>(null);
   const tracked = useRef<Tracked | null>(null);
   // Until then, a click from a touch does not reach the row's link.
@@ -464,7 +479,7 @@ function LiveRow({ rows, item, className, children }: { rows: Rows; item: ListIt
 
   return (
     <li
-      ref={row}
+      ref={putIn}
       data-swipe-row=""
       // Read by the floating Save button, which is not shown while any part of a Delete is.
       data-row-open={open || shown ? "" : undefined}

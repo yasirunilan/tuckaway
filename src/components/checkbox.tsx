@@ -44,7 +44,7 @@ export function Checkbox({ id, label, error, className, ...props }: CheckboxProp
       {/* Always present, so a screen reader announces the error when it appears. */}
       <div id={errorId} role={error ? "alert" : undefined} className="empty:hidden">
         {error ? (
-          <p className="mt-2 flex items-start gap-2 text-label text-danger">
+          <p data-fade-in className="mt-2 flex items-start gap-2 text-label text-danger">
             <ErrorIcon className="mt-0.5" />
             <span>{error}</span>
           </p>

@@ -54,7 +54,7 @@ const PRIVACY = "Changes you make here are never sent to an AI provider.";
 
 function ErrorLine({ children }: { children: ReactNode }) {
   return (
-    <p className="flex items-start gap-2 text-label text-danger">
+    <p data-fade-in className="flex items-start gap-2 text-label text-danger">
       <ErrorIcon className="mt-0.5" />
       <span>{children}</span>
     </p>
