@@ -74,6 +74,9 @@ export function toDetail(value: unknown): ItemDetail | null {
   if (typeof item.titleChanged !== "boolean" || typeof item.tagsChanged !== "boolean") return null;
   if (!textOrNull(item.title) || !textOrNull(item.url) || !textOrNull(item.finalUrl) || !textOrNull(item.note) || !textOrNull(item.summary) || !textOrNull(item.tokenLabel)) return null;
   if (!Array.isArray(item.tags) || !item.tags.every((tag) => typeof tag === "string")) return null;
+  // A server before USE-209 sends none: the page then shows the address.
+  const sharedTitle = item.sharedTitle === undefined ? null : item.sharedTitle;
+  if (!textOrNull(sharedTitle)) return null;
 
   let text: ItemDetail["text"] = null;
   if (item.text !== null) {
@@ -105,6 +108,7 @@ export function toDetail(value: unknown): ItemDetail | null {
       createdAt: item.createdAt,
       skipAi: item.skipAi,
       title: null,
+      sharedTitle: null,
       titleChanged: false,
       tagsChanged: false,
       url: null,
@@ -126,6 +130,7 @@ export function toDetail(value: unknown): ItemDetail | null {
     createdAt: item.createdAt,
     skipAi: item.skipAi,
     title: item.title,
+    sharedTitle: item.kind === "link" ? sharedTitle : null,
     titleChanged: item.titleChanged,
     tagsChanged: item.tagsChanged,
     url: item.url,

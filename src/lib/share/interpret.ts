@@ -1,4 +1,5 @@
 import { MAX_NOTE_LENGTH, MAX_URL_LENGTH } from "@/lib/capture/schema";
+import { cleanSharedTitle } from "@/lib/items/shared-title";
 import { safeHttpUrl } from "@/lib/items/url";
 
 import type { ShareProblem } from "./inbox";
@@ -6,16 +7,23 @@ import type { ShareProblem } from "./inbox";
 // What a share becomes: one link, one note, one image, or a refusal with its
 // reason. The rules are docs/DESIGN.md, "What gets saved".
 //
-// Awaiting the owner's decision: words shared beside a link (often the page
-// title, or "Shared from …") are dropped, as the designer recommends. The
-// architect's plan would keep them as the note. Changing that is one branch
-// in `linkIn` below.
+// Words shared beside a link (often "Shared from …", or the page title again)
+// are dropped: they are never saved as the person's note (the owner, 6
+// December 2026). The one exception is the `title` field, which Chrome fills
+// with the page's title: a link keeps it, cleaned, to show while its page
+// can't be read (USE-209, decision 190; the owner, 20 December 2026). The
+// share page sends it only when the share was saved without asking.
 
 export type ShareFields = { title: string; text: string; url: string; problem: ShareProblem | null; hasFile: boolean };
 
 export type Refusal = ShareProblem | "empty";
 
-export type Interpretation = { kind: "link"; url: string } | { kind: "note"; note: string } | { kind: "image" } | { kind: "refused"; reason: Refusal };
+/** `sharedTitle`: the share's `title` field, cleaned for this link, or null when it keeps none (src/lib/items/shared-title.ts). */
+export type Interpretation =
+  | { kind: "link"; url: string; sharedTitle: string | null }
+  | { kind: "note"; note: string }
+  | { kind: "image" }
+  | { kind: "refused"; reason: Refusal };
 
 // An http(s) address as it appears in running text: up to the next space or
 // angle bracket. Punctuation that ends a sentence is not part of it.
@@ -50,7 +58,8 @@ export function interpretShare(fields: ShareFields): Interpretation {
   if (fields.hasFile) return { kind: "image" };
 
   const url = linkIn(fields);
-  if (url) return { kind: "link", url };
+  // Only the title field: words in `text` are never kept, not even as a title.
+  if (url) return { kind: "link", url, sharedTitle: cleanSharedTitle(fields.title, url) };
 
   // Anything else is a note, whole, as the add sheet saves it: the text, or
   // what came in the address field when that was not a web address, or the title.

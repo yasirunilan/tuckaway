@@ -9,6 +9,7 @@ import { imageUrlOf } from "./image-url";
 import { BACKEND_TIMEOUT_MS, ItemsBackendError } from "./list";
 import { toReadFailure, type ReadFailure } from "./read-failure";
 import { isUnreadable, openFields, type ReadKey, type Unreadable } from "./sealed-read";
+import { showsSharedTitle } from "./shared-title";
 import { pageTitle, type ItemKind } from "./summary";
 import { finalAddress } from "./url";
 
@@ -43,7 +44,7 @@ const contentSchema = z.object({
 // row is read through the caller's own session like the item, so row-level
 // security decides that it exists; the item can only name its owner's token.
 const COLUMNS =
-  "id, kind, status, read_failure, source_url_sealed, final_url_sealed, user_note_sealed, skip_ai, created_at, file_path, small_file_path, " +
+  "id, kind, status, read_failure, source_url_sealed, final_url_sealed, user_note_sealed, shared_title_sealed, skip_ai, created_at, file_path, small_file_path, " +
   "item_content(title_sealed, summary_sealed, tags_sealed, extracted_text_sealed, owner_title_sealed, owner_tags_added_sealed, owner_tags_removed_sealed, updated_at, owner_changed_at), " +
   "capture_tokens(label)";
 
@@ -64,6 +65,8 @@ const rowSchema = z.object({
   // Where the link led when it was last read (USE-57).
   final_url_sealed: z.string().nullish(),
   user_note_sealed: z.string().nullish(),
+  // The title a sharing app sent with a link (USE-209), opened only while the page shows it.
+  shared_title_sealed: z.string().nullish(),
   skip_ai: z.boolean(),
   created_at: z.string().refine((value) => toCursorTime(value) !== null),
   file_path: z.string().nullable(),
@@ -111,6 +114,12 @@ export type ReadableItem = {
   /** Where the link led when it was last read (USE-57). Absent only in items made up by unit tests. */
   final_url?: string | null;
   user_note: string | null;
+  /**
+   * A link's title as its sharing app sent it (USE-209), opened only while
+   * the page shows it (`showsSharedTitle`), and null at any other time.
+   * Absent only in items made up by unit tests.
+   */
+  shared_title?: string | null;
   skip_ai: boolean;
   created_at: string;
   file_path: string | null;
@@ -121,6 +130,7 @@ export type ReadableItem = {
   source_url_sealed?: never;
   final_url_sealed?: never;
   user_note_sealed?: never;
+  shared_title_sealed?: never;
 };
 
 export type ItemDetail = {
@@ -139,6 +149,14 @@ export type ItemDetail = {
   skipAi: boolean;
   /** The owner's title, else the description's, or null. The page picks what to show when there is none. */
   title: string | null;
+  /**
+   * Link items only: the title the sharing app sent (USE-209), while the page
+   * shows it in place of the address: the page couldn't be read, and there
+   * is no title of the owner's or the description's. Otherwise null. Plain
+   * text, and never the description's: a correction's words are made from
+   * `title` alone.
+   */
+  sharedTitle: string | null;
   /** The owner has set the title (USE-50). */
   titleChanged: boolean;
   /** The owner has added or removed tags (USE-50). Which tags are whose is never sent. */
@@ -279,7 +297,8 @@ export function contentStamps(row: StoredItem): { updatedAt: string | null; owne
  * show opened (src/lib/items/sealed-read.ts), or `{ unreadable }`.
  * The fields: a link's address and final address, the note, the owner's
  * title and tags, and, unless the item is marked "don't analyze", the AI's
- * title, summary, tags and read text. The type is not shown, and is not
+ * title, summary, tags and read text. A link's shared title is opened only
+ * while the page shows it (USE-209). The type is not shown, and is not
  * read. A key that can't be read throws `ItemsBackendError`, like any
  * failed read.
  */
@@ -287,6 +306,13 @@ export async function openItem(row: StoredItem, key: ReadKey, writeLine: (line: 
   const content = storedContent(row);
   const link = row.kind === "link";
   const described = !row.skip_ai;
+  // From what is stored, whatever "don't analyze" hides, as search decides.
+  const sharedTitleShown = showsSharedTitle({
+    kind: row.kind,
+    readFailure: row.read_failure,
+    titleSealed: content?.title_sealed,
+    ownerTitleSealed: content?.owner_title_sealed,
+  });
   let opened;
   try {
     opened = await openFields(
@@ -295,6 +321,7 @@ export async function openItem(row: StoredItem, key: ReadKey, writeLine: (line: 
         sourceUrl: { field: "items.source_url", sealed: link ? row.source_url_sealed : null },
         finalUrl: { field: "items.final_url", sealed: link ? row.final_url_sealed : null },
         note: { field: "items.user_note", sealed: row.user_note_sealed },
+        sharedTitle: { field: "items.shared_title", sealed: sharedTitleShown ? row.shared_title_sealed : null },
         ownerTitle: { field: "item_content.owner_title", sealed: content?.owner_title_sealed },
         ownerTagsAdded: { field: "item_content.owner_tags_added", sealed: content?.owner_tags_added_sealed },
         ownerTagsRemoved: { field: "item_content.owner_tags_removed", sealed: content?.owner_tags_removed_sealed },
@@ -319,6 +346,7 @@ export async function openItem(row: StoredItem, key: ReadKey, writeLine: (line: 
     source_url: opened.sourceUrl,
     final_url: opened.finalUrl,
     user_note: opened.note,
+    shared_title: opened.sharedTitle,
     skip_ai: row.skip_ai,
     created_at: row.created_at,
     file_path: row.file_path,
@@ -356,6 +384,7 @@ export function unreadableItemDetail(row: StoredItem): ItemDetail {
     createdAt: toCursorTime(row.created_at) ?? "",
     skipAi: row.skip_ai,
     title: null,
+    sharedTitle: null,
     titleChanged: false,
     tagsChanged: false,
     url: null,
@@ -397,6 +426,7 @@ export function toItemDetail(row: ReadableItem, userId: string | null = null): I
     createdAt: toCursorTime(row.created_at) ?? "",
     skipAi: row.skip_ai,
     title: pageTitle(owner?.owner_title, owner?.title, row.skip_ai),
+    sharedTitle: row.kind === "link" ? filled(row.shared_title) : null,
     titleChanged: owner?.owner_title != null,
     tagsChanged: owner?.owner_tags_added != null || owner?.owner_tags_removed != null,
     url: row.kind === "link" ? filled(row.source_url) : null,

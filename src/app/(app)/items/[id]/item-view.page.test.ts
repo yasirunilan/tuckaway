@@ -45,6 +45,7 @@ function detail(change: Partial<ItemDetail> = {}): ItemDetail {
     createdAt: "2026-11-12T14:05:09.000000Z",
     skipAi: false,
     title: "A made-up note",
+    sharedTitle: null,
     titleChanged: false,
     tagsChanged: false,
     url: null,
@@ -1925,6 +1926,30 @@ describe("an image while the image allowance is reached", () => {
       await network.answer(reply({ result: "queued", owner: OWNER }));
       expect(status.textContent).toBe("Reading this note…");
     });
+  });
+});
+
+// USE-209: a link whose page couldn't be read shows the title its sharing app
+// sent, as text, in place of the host, and tells the list it is a title.
+describe("a link titled by its sharing app", () => {
+  afterEach(() => resetOpened());
+  const LINK = { kind: "link", status: "failed", readFailure: "gone", title: null, url: "https://www.example.com/a", note: null } satisfies Partial<ItemDetail>;
+
+  it("is headed by that title as plain text, and the list is told it is a title", () => {
+    heldFetch();
+    draw(detail({ ...LINK, sharedTitle: "<b>Storm</b> lantern repair" }));
+    const heading = screen.getByRole("heading", { level: 1 });
+    expect(heading.textContent).toBe("Link: <b>Storm</b> lantern repair");
+    expect(heading.querySelector("b")).toBeNull();
+    // The heading it hands the next tap (USE-313) is the page's own, the shared title too.
+    expect(seenFor(OWNER).get(ID)).toMatchObject({ title: "<b>Storm</b> lantern repair", titleFrom: "title", site: "example.com", heading: "<b>Storm</b> lantern repair" });
+  });
+
+  it("is headed by the host, as before, when there is none", () => {
+    heldFetch();
+    draw(detail({ ...LINK, sharedTitle: null }));
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Link: www.example.com");
+    expect(seenFor(OWNER).get(ID)).toMatchObject({ title: "www.example.com/a", titleFrom: "link", heading: "www.example.com" });
   });
 });
 

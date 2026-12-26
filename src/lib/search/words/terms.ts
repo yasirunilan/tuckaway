@@ -63,11 +63,28 @@ function firstTerms(terms: Iterable<Term>, most: number): Term[] {
   return [...kept.values()];
 }
 
-/** `items.own_words`: the words of a link's two addresses, then of the owner's note. */
-export function ownTerms({ note, sourceUrl, finalUrl }: { note: string | null; sourceUrl: string | null; finalUrl: string | null }): Term[] {
+/**
+ * `items.own_words`: the words of a link's two addresses, then of the title
+ * a sharing app sent with it (USE-209), under the title field, then of the
+ * owner's note. The shared title is already at most 200 characters
+ * (src/lib/items/shared-title.ts). Its words find the item only while it
+ * shows that title: `search_sealed_items` compares them for no other item.
+ */
+export function ownTerms({
+  note,
+  sourceUrl,
+  finalUrl,
+  sharedTitle = null,
+}: {
+  note: string | null;
+  sourceUrl: string | null;
+  finalUrl: string | null;
+  sharedTitle?: string | null;
+}): Term[] {
   const link = [...toLexemes(linkWords(cutAddress(sourceUrl), cutAddress(finalUrl))).keys()];
   const fields = [
     { field: "link" as const, stems: link },
+    { field: "title" as const, stems: pieceLexemes(sharedTitle ?? "") },
     { field: "note" as const, stems: pieceLexemes(note ?? "", NOTE_CHARS) },
   ];
   return firstTerms(allTerms(fields), OWN_TERMS);

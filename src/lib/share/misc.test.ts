@@ -105,7 +105,7 @@ describe("the sign-in page on the way to a share", () => {
 describe("the saved row", () => {
   it("is pending, titled by the address without https://, until the server says it is not analyzed", () => {
     const at = "2026-12-06T10:00:00.000Z";
-    expect(savedRow({ kind: "link", url: "https://example.com/a" }, ID, at, null, null)).toEqual({
+    expect(savedRow({ kind: "link", url: "https://example.com/a", sharedTitle: null }, ID, at, null, null)).toEqual({
       id: ID,
       kind: "link",
       status: "pending",
@@ -119,5 +119,11 @@ describe("the saved row", () => {
     });
     expect(savedRow({ kind: "note", note: "n" }, ID, at, true, null)).toMatchObject({ status: "ready", notAnalyzed: true, title: "n" });
     expect(savedRow({ kind: "image" }, ID, at, false, "blob:x")).toMatchObject({ status: "pending", thumbUrl: "blob:x", title: "Image" });
+  });
+
+  it("shows a link's address, not the title its sharing app sent, while it waits to be read (USE-209)", () => {
+    const at = "2026-12-06T10:00:00.000Z";
+    expect(savedRow({ kind: "link", url: "https://example.com/a", sharedTitle: "A page" }, ID, at, null, null)).toMatchObject({ status: "pending", title: "example.com/a" });
+    expect(savedRow({ kind: "link", url: "https://example.com/a", sharedTitle: "A page" }, ID, at, true, null)).toMatchObject({ status: "ready", title: "example.com/a" });
   });
 });

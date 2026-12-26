@@ -8,6 +8,7 @@ import { toItemDetail, unreadableItemDetail, type ReadableItem, type StoredItem 
 import { itemKey, keysTable, OTHER, sealRow, USER } from "./detail-testing";
 import { detailTitle } from "./detail-view";
 import { listItems } from "./list";
+import { showsSharedTitle } from "./shared-title";
 import { MAX_TITLE_LENGTH, UNREADABLE_TITLE, type ItemKind } from "./summary";
 
 // The heading a row hands the item page at a tap (USE-313) is the heading
@@ -24,6 +25,9 @@ type Case = {
   ownerTitle?: string | null;
   aiTitle?: string | null;
   skipAi?: boolean;
+  /** `items.read_failure` (USE-207), and the title a sharing app sent (USE-209). */
+  readFailure?: string | null;
+  sharedTitle?: string | null;
   /** What both rows hand over: the page's own heading, or null. */
   heading: string | null;
 };
@@ -51,9 +55,19 @@ const CASES: [string, Case][] = [
   ["the host, never the reading words, while a link waits", { kind: "link", status: "pending", url: "https://example.com/a", heading: "example.com" }],
   ["the kind's word for an untitled note, never its words", { kind: "note", note: "the note's own private words", heading: "Note" }],
   ["the kind's word for an untitled image", { kind: "image", heading: "Image" }],
+  // USE-209: a link's shared title is its heading exactly when its row shows it.
+  ["a link's shared title while its page can't be read", { kind: "link", status: "failed", readFailure: "gone", url: "https://example.com/a", sharedTitle: "Sent by the app", heading: "Sent by the app" }],
+  ["the AI's title over a shared title", { kind: "link", status: "failed", readFailure: "gone", url: "https://example.com/a", aiTitle: "From the page", sharedTitle: "Sent by the app", heading: "From the page" }],
+  ["the host, never a shared title, while a link waits to be read", { kind: "link", status: "pending", url: "https://example.com/a", sharedTitle: "Sent by the app", heading: "example.com" }],
 ];
 
-function opened(id: string, item: Case) {
+/**
+ * The row as stored, opened. For the page, `asPageOpensIt` leaves out the
+ * shared title unless the page's read opens it (`loadItem`, by the same
+ * rule); the list and search apply the rule themselves.
+ */
+function opened(id: string, item: Case, asPageOpensIt = false) {
+  const shown = !asPageOpensIt || showsSharedTitle({ kind: item.kind, readFailure: item.readFailure, titleSealed: item.aiTitle, ownerTitleSealed: item.ownerTitle });
   return {
     id,
     kind: item.kind,
@@ -64,6 +78,8 @@ function opened(id: string, item: Case) {
     created_at: "2026-12-05T09:00:00.000000+00:00",
     file_path: item.kind === "image" ? `${USER}/${id}.webp` : null,
     small_file_path: null,
+    read_failure: item.readFailure ?? null,
+    shared_title: item.kind === "link" && shown ? (item.sharedTitle ?? null) : null,
     item_content: { title: item.aiTitle ?? null, owner_title: item.ownerTitle ?? null, summary: null, tags: null, extracted_text: null },
   };
 }
@@ -97,7 +113,7 @@ async function searchHeading(row: Record<string, unknown>): Promise<string | nul
 describe("the heading a row hands the item page (USE-313)", () => {
   it.each(CASES)("is the page's own heading: %s", async (_what, item) => {
     const id = crypto.randomUUID();
-    const page = detailTitle(toItemDetail(opened(id, item) as ReadableItem));
+    const page = detailTitle(toItemDetail(opened(id, item, true) as ReadableItem));
     if (item.heading === null) expect(Array.from(page).length).toBeGreaterThan(MAX_TITLE_LENGTH);
     else expect(page).toBe(item.heading);
 

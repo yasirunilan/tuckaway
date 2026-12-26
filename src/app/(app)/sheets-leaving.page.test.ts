@@ -103,6 +103,7 @@ function item(change: Partial<ItemDetail> = {}): ItemDetail {
     tagsChanged: false,
     url: "https://www.example.com/page",
     finalUrl: null,
+    sharedTitle: null,
     note: null,
     summary: null,
     tags: ["recipes"],

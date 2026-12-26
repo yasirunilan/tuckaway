@@ -61,6 +61,12 @@ export type ItemSource = {
   /** The title the row shows: the owner's, else the one from enrichment, written by a model or taken from a page. */
   title: string | null;
   /**
+   * A link's title as the sharing app sent it (USE-209), only while the row
+   * shows it (`showsSharedTitle` in src/lib/items/shared-title.ts): the
+   * caller opens it then and at no other time. Left out, the row has none.
+   */
+  sharedTitle?: string | null;
+  /**
    * The title the item page shows (`pageTitle`), when the caller holds the
    * owner's and the AI's apart: it leaves out the AI's for an item marked
    * "don't analyze". Left out, it is `title`.
@@ -80,7 +86,11 @@ function oneLine(text: string): string {
   return `${characters.slice(0, MAX_TITLE_LENGTH).join("").trimEnd()}…`;
 }
 
-/** Where a row's title text came from: the enrichment title, the saved address, the note's opening words, or the kind's name. */
+/**
+ * Where a row's title text came from: a title (the enrichment's or the
+ * owner's, or a link's shared title), the saved address, the note's opening
+ * words, or the kind's name.
+ */
 export type TitleSource = "title" | "link" | "note" | "kind";
 
 /** The title a row shows and where it came from. Search uses the second to avoid saying what the title already shows. */
@@ -88,6 +98,9 @@ export function displayTitle(source: ItemSource): { text: string; from: TitleSou
   const title = oneLine(source.title ?? "");
   if (title) return { text: title, from: "title" };
   if (source.kind === "link") {
+    // Its words are searched as a title's, so a match in it is "in the title" too.
+    const shared = oneLine(source.sharedTitle ?? "");
+    if (shared) return { text: shared, from: "title" };
     const link = oneLine((source.sourceUrl ?? "").replace(/^https:\/\//i, ""));
     if (link) return { text: link, from: "link" };
   }
@@ -110,16 +123,21 @@ export function pageTitle(ownerTitle: string | null | undefined, aiTitle: string
 }
 
 /**
- * The item page's heading: its title (`pageTitle`), or the host of a link,
- * or the kind's own word. Never the note or the address. For an item that
- * can't be read, the fixed words (USE-136). The host is as the link block
- * writes it: whole, with `www.` and the port.
+ * The item page's heading: its title (`pageTitle`), or a link's shared
+ * title while the page shows it (USE-209), or the host of a link, or the
+ * kind's own word. Never the note or the address. For an item that can't be
+ * read, the fixed words (USE-136). The host is as the link block writes it:
+ * whole, with `www.` and the port.
  */
-export function itemHeading(item: { kind: ItemKind; title: string | null; url: string | null; unreadable?: boolean }): string {
+export function itemHeading(item: { kind: ItemKind; title: string | null; url: string | null; sharedTitle?: string | null; unreadable?: boolean }): string {
   if (item.unreadable) return UNREADABLE_TITLE;
   const title = item.title?.trim();
   if (title) return title;
-  if (item.kind === "link") return safeHttpUrl(item.url)?.host ?? KIND_LABEL.link;
+  if (item.kind === "link") {
+    const shared = item.sharedTitle?.trim();
+    if (shared) return shared;
+    return safeHttpUrl(item.url)?.host ?? KIND_LABEL.link;
+  }
   return KIND_LABEL[item.kind];
 }
 
@@ -148,7 +166,7 @@ export function toListItem(source: ItemSource, thumbUrl: string | null = null): 
     createdAt: source.createdAt,
     thumbUrl: source.kind === "note" ? null : thumbUrl,
     unreadable: false,
-    heading: pageHeading({ kind: source.kind, title, url: source.kind === "link" ? source.sourceUrl : null }),
+    heading: pageHeading({ kind: source.kind, title, url: source.kind === "link" ? source.sourceUrl : null, sharedTitle: source.kind === "link" ? source.sharedTitle : null }),
   };
 }
 

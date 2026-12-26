@@ -139,8 +139,9 @@ export type ItemsPage = { items: ExportRow[]; nextCursor: string | null };
 
 /**
  * One row as the export writes it, each field it writes opened
- * (src/lib/items/sealed-read.ts): a link's address and final address, the
- * note; the AI's five fields when the item is described and not marked
+ * (src/lib/items/sealed-read.ts): a link's address, final address and
+ * shared title, whether the app shows it or not (USE-209), the note; the
+ * AI's five fields when the item is described and not marked
  * "don't analyze"; the owner's three when the owner changed something, the
  * removed tags not for "don't analyze". A row that can't be read is written
  * as such, never left out.
@@ -155,6 +156,7 @@ async function exportRow(row: StoredExportRow, key: ReadKey, writeLine: (line: s
     {
       sourceUrl: { field: "items.source_url", sealed: link ? row.source_url_sealed : null },
       finalUrl: { field: "items.final_url", sealed: link ? row.final_url_sealed : null },
+      sharedTitle: { field: "items.shared_title", sealed: link ? row.shared_title_sealed : null },
       note: { field: "items.user_note", sealed: row.user_note_sealed },
       title: { field: "item_content.title", sealed: ai ? stored?.title_sealed : null },
       summary: { field: "item_content.summary", sealed: ai ? stored?.summary_sealed : null },
@@ -176,6 +178,7 @@ async function exportRow(row: StoredExportRow, key: ReadKey, writeLine: (line: s
     source_url: opened.sourceUrl,
     final_url: opened.finalUrl,
     user_note: opened.note,
+    shared_title: opened.sharedTitle,
     skip_ai: row.skip_ai,
     created_at: row.created_at,
     updated_at: row.updated_at,

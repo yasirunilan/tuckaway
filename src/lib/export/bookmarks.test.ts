@@ -14,6 +14,7 @@ function link(change: Partial<ExportRecord> = {}, description: Partial<NonNullab
     updatedAt: "2026-12-06T00:00:00.000000Z",
     url: "https://example.com/a",
     finalUrl: null,
+    sharedTitle: null,
     note: null,
     analyze: true,
     unreadable: false,

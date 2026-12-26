@@ -44,7 +44,7 @@ const storedContentSchema = z.object({
 
 /** The columns the items endpoint reads. Named, so a new column is never exported by accident. */
 export const EXPORT_COLUMNS =
-  "id, kind, status, source_url_sealed, final_url_sealed, user_note_sealed, skip_ai, created_at, updated_at, " +
+  "id, kind, status, source_url_sealed, final_url_sealed, user_note_sealed, shared_title_sealed, skip_ai, created_at, updated_at, " +
   "item_content(model, updated_at, owner_changed_at, " +
   "title_sealed, summary_sealed, item_type_sealed, tags_sealed, extracted_text_sealed, owner_title_sealed, owner_tags_added_sealed, owner_tags_removed_sealed)";
 
@@ -64,6 +64,7 @@ export const exportRowSchema = z.object({
   source_url_sealed: z.string().nullish(),
   final_url_sealed: z.string().nullish(),
   user_note_sealed: z.string().nullish(),
+  shared_title_sealed: z.string().nullish(),
   item_content: z.union([storedContentSchema, z.array(storedContentSchema).max(1)]).nullable(),
 });
 
@@ -77,6 +78,8 @@ export type ReadableExportRow = {
   source_url: string | null;
   final_url: string | null;
   user_note: string | null;
+  /** A link's title as its sharing app sent it (USE-209). Absent only in rows made up by unit tests. */
+  shared_title?: string | null;
   skip_ai: boolean;
   created_at: string;
   updated_at: string;
@@ -132,14 +135,20 @@ export type ExportRow = {
   url: string | null;
   /** Links only: the address the link led to when it was last read, when that differs from `url`; otherwise null (USE-57). */
   finalUrl: string | null;
+  /**
+   * Links only: the title the sharing app sent, as the link keeps it,
+   * whether or not the app shows it now (USE-209); otherwise null. Not
+   * written by you, nor by the page: any app can send any title.
+   */
+  sharedTitle: string | null;
   note: string | null;
   /** False when the item was saved with "Don't analyze". */
   analyze: boolean;
   /**
    * True when the item's saved content can't be read (USE-136): it is listed
    * with its id, kind, status, dates and `analyze`, and `url`, `finalUrl`,
-   * `note`, `description` and `edited` are null. An image item's picture is
-   * still in the export.
+   * `sharedTitle`, `note`, `description` and `edited` are null. An image
+   * item's picture is still in the export.
    */
   unreadable: boolean;
   description: Description | null;
@@ -179,6 +188,7 @@ export function unreadableExportRow(row: Pick<StoredExportRow, "id" | "kind" | "
     updatedAt: isoTime(row.updated_at),
     url: null,
     finalUrl: null,
+    sharedTitle: null,
     note: null,
     analyze: !row.skip_ai,
     unreadable: true,
@@ -207,6 +217,7 @@ export function toExportRow(row: ReadableExportRow): ExportRow {
     url: row.kind === "link" ? filled(row.source_url) : null,
     // Found by the fetcher, not written by a model: exported whatever "don't analyze" says.
     finalUrl: row.kind === "link" ? finalAddress(row.source_url, row.final_url) : null,
+    sharedTitle: row.kind === "link" ? filled(row.shared_title) : null,
     note: filled(row.user_note),
     analyze: !row.skip_ai,
     unreadable: false,
@@ -242,6 +253,7 @@ export const exportRowReply = z.strictObject({
   updatedAt: z.string(),
   url: z.string().nullable(),
   finalUrl: z.string().nullable(),
+  sharedTitle: z.string().nullable(),
   note: z.string().nullable(),
   analyze: z.boolean(),
   unreadable: z.boolean(),
@@ -276,6 +288,7 @@ export function toExportRecord(row: ExportRow, image: ImagePlace | null): Export
     updatedAt: row.updatedAt,
     url: row.url,
     finalUrl: row.finalUrl,
+    sharedTitle: row.sharedTitle,
     note: row.note,
     analyze: row.analyze,
     unreadable: row.unreadable,

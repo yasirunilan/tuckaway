@@ -1,5 +1,6 @@
 import { SEALED_FILE_LABEL, sealFile, sealText, type AccountKey } from "@/lib/crypto";
 import { fitsInSpace } from "@/lib/limits/limits";
+import { cleanSharedTitle } from "@/lib/items/shared-title";
 import { ownWords } from "@/lib/search/fingerprints";
 import { TOKENIZER_VERSION } from "@/lib/search/words";
 
@@ -49,6 +50,12 @@ export function uploadPaths(userId: string, id: string): string[] {
  * to this item, and the words that find them as fingerprints (USE-137), so
  * every way of saving stores them so. `parseCapture` is the only check on
  * what they say: the database can't read them.
+ *
+ * A link shared from another app may come with the title that app sent
+ * (USE-209). It is cleaned here again, whatever the page did, because any
+ * signed-in client can send one: what is kept is a plain title, and a title
+ * that cleans to nothing, or to the address, is dropped and the link saved
+ * without it.
  */
 export async function captureItem(
   ctx: CaptureContext,
@@ -59,11 +66,12 @@ export async function captureItem(
   const id = input.id ?? newId();
   const note = input.note ?? null;
   const sourceUrl = input.kind === "link" ? input.url : null;
+  const sharedTitle = input.kind === "link" && input.sharedTitle !== undefined ? cleanSharedTitle(input.sharedTitle, input.url) : null;
   const row: NewItem = {
     id,
     kind: input.kind,
     // An image with no note has no words of its own, which is a list of none.
-    own_words: ownWords(key, { note, sourceUrl, finalUrl: null }),
+    own_words: ownWords(key, { note, sourceUrl, finalUrl: null, sharedTitle }),
     words_version: TOKENIZER_VERSION,
   };
   // Left out when the request leaves it out, so that the database follows the
@@ -71,6 +79,7 @@ export async function captureItem(
   if (input.skipAi !== undefined) row.skip_ai = input.skipAi;
   if (note !== null) row.user_note_sealed = sealText(key, "items.user_note", id, note);
   if (sourceUrl !== null) row.source_url_sealed = sealText(key, "items.source_url", id, sourceUrl);
+  if (sharedTitle !== null) row.shared_title_sealed = sealText(key, "items.shared_title", id, sharedTitle);
 
   if (input.kind === "image") {
     // The file must already be in storage, at the one path this caller and

@@ -134,6 +134,18 @@ describe("the home list, rendered", () => {
     expect(html).toContain(escaped(text));
   });
 
+  // USE-209, threat 273: the title another app sent with a link whose page
+  // couldn't be read is drawn where a title is, as text, beside the site.
+  it.each(HOSTILE)("shows a hostile shared title as text, beside the site: %s", (text) => {
+    const item = toListItem(source({ status: "failed", sourceUrl: "https://www.example.org/x", sharedTitle: text }));
+    expect(item).toMatchObject({ title: text, site: "example.org" });
+    const html = render([item]);
+    expectOnlyOwnMarkup(html);
+    expectOnlyItemLinks(html, [item.id]);
+    expect(html).toContain(escaped(text));
+    expect(html).toContain("example.org");
+  });
+
   it.each(HOSTILE)("shows a hostile note as text: %s", (text) => {
     const item = toListItem(source({ kind: "note", sourceUrl: null, note: text }));
     const html = render([item]);
@@ -399,6 +411,15 @@ describe("search on home", () => {
     expect(html).toContain('<p role="status" class="sr-only"></p>');
     expect(html).not.toMatch(/keyword|semantic|embedding|model|\bAI\b/i);
     expectOnlyOwnMarkup(html);
+  });
+
+  it.each(HOSTILE)("shows a hostile shared title in a result as text, with no reason line (USE-209): %s", (text) => {
+    const item: SearchItem = { ...toListItem(source({ status: "failed", sharedTitle: text })), titleFrom: "title", match: { in: ["title"], meaning: false } };
+    const html = show(settled({ items: [item], more: false }));
+    expectOnlyOwnMarkup(html);
+    expect(html).toContain(escaped(text));
+    // The title on screen is the match: nothing says where it was found.
+    expect(html).not.toMatch(/Found in|Similar in meaning/);
   });
 
   it("shows no box when nothing is saved", () => {
