@@ -626,7 +626,7 @@ The screens are in Stitch ([A11](#a11-in-stitch)). Where a screen and this secti
 * **The title** is the loaded page's title, in the same place, style and accessible name: the `h1` in `heading`, `foreground`, 24px below the top bar, with the hidden kind word before it ("Link: ", "Note: ", "Image: "). It wraps whole and long words break. It is never cut to two lines as on the row, and never `muted`, even for a waiting item.
 * **Its words** are those the loaded page's heading would show, worked out from the row this tab drew for the same account and item, as [Header](#header)'s "Title when the item has none" says:
   * the item's own title, the AI's or the owner's, whole;
-  * a link with no title: its host, written as the link block writes it, never the address the row showed;
+  * a link with no title: the title its sharing app sent where [Decisions (USE-207)](#decisions-use-207) allows it (USE-209), otherwise its host, written as the link block writes it, never the address the row showed;
   * a note with no title: "Note", never the note's words; an image with no title: "Image";
   * an item that can't be read: "This item can't be shown" (USE-136).
   * A waiting row's "Reading this page…" is its status line, not its title, and doesn't come early.
@@ -4186,7 +4186,7 @@ Contents, top to bottom:
 | Element | Measurement and style |
 |---|---|
 | Header row | Heading on the left, close button on the right |
-| Item title | 12px below. `title` (Newsreader 17px, weight 500), `foreground`, at most two lines then an ellipsis. The same title as the page's `h1`, with the same fallbacks (the host for a link, "Note", "Image"). A text node only, with its own reading direction |
+| Item title | 12px below. `title` (Newsreader 17px, weight 500), `foreground`, at most two lines then an ellipsis. The same title as the page's `h1`, with the same fallbacks (for a link, the title its sharing app sent where [Decisions (USE-207)](#decisions-use-207) allows it, else the host; "Note"; "Image"). A text node only, with its own reading direction |
 | Paragraph | 8px below. `body-sm`, `muted`. By kind, below |
 | Pending line | Only while the item is pending. 8px below. 16px clock icon (never spinning), `meta`, `muted` |
 | Provider line | Only for an item not marked "don't analyze". 8px below. 16px info icon, `meta`, `muted`. See [Decisions](#decisions-use-45) |
@@ -5988,7 +5988,7 @@ Stitch: Item - Link, ready, edited; Item - Link, not analyzed, your title and ta
 
 | Part | Spec |
 |---|---|
-| Title, metadata line, token line | Unchanged. The title is the owner's when they set one, else the AI's, else the host or the kind word, as today. For an item marked "don't analyze", never the AI's |
+| Title, metadata line, token line | Unchanged. The title is the owner's when they set one, else the AI's, else, for a link, the title its sharing app sent where [Decisions (USE-207)](#decisions-use-207) allows it (USE-209), else the host or the kind word, as today. For an item marked "don't analyze", never the AI's |
 | Edited line | Only when the owner has changed the title or the tags (`titleChanged`, `tagsChanged`). 4px below the line above it. `meta`, `muted`, no icon. A text node in a `p` |
 | "Edit title and tags" | In every status of a loaded item. 4px below the header's last line. A text button: a 16px outline pencil icon, 6px gap, then the words in `label` size, weight 500, `accent`. At least 44px tall, as wide as its content, left aligned with the title, not underlined. Hover and pressed: `accent-hover`. Focus: the usual 2px `accent` outline with 2px offset. Its accessible name is its visible words |
 
