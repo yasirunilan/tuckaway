@@ -11,7 +11,7 @@ import type { TestSpecification } from "vitest/node";
 
 import config, { TimeShards } from "../vitest.config.mjs";
 import { runOrder, splitFiles, weighFiles } from "./built-shards.mjs";
-import { builtSeconds } from "./built-times.mjs";
+import { builtFirst, builtSeconds } from "./built-times.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
@@ -19,7 +19,7 @@ type Weighed = { id: string; weight: number };
 const weightOf = (files: Weighed[], ids: string[]) => ids.reduce((total, id) => total + (files.find((file) => file.id === id)?.weight ?? 0), 0);
 
 /** Every part of `count`, as the jobs would each ask for theirs. */
-const parts = (files: Weighed[], count: number) => Array.from({ length: count }, (_, at) => splitFiles(files, at + 1, count));
+const parts = (files: Weighed[], count: number, first?: string[]) => Array.from({ length: count }, (_, at) => splitFiles(files, at + 1, count, first));
 
 describe("splitFiles", () => {
   const files = [
@@ -55,9 +55,37 @@ describe("splitFiles", () => {
   it("keeps no two parts further apart than the heaviest file", () => {
     const many = Array.from({ length: 60 }, (_, n) => ({ id: `t${n}`, weight: ((n * 7919) % 997) + 1 }));
     for (const count of [2, 3, 5]) {
-      const totals = parts(many, count).map((part) => weightOf(many, part));
-      expect(Math.max(...totals) - Math.min(...totals), `${count} parts`).toBeLessThanOrEqual(Math.max(...many.map((file) => file.weight)));
+      // With no more files named first than there are parts.
+      for (const first of [[], ["t1"], ["t7", "t1"]]) {
+        const totals = parts(many, count, first).map((part) => weightOf(many, part));
+        expect(Math.max(...totals) - Math.min(...totals), `${count} parts, ${first.length} named first`).toBeLessThanOrEqual(Math.max(...many.map((file) => file.weight)));
+      }
     }
+  });
+
+  it("opens the parts with the files named first, in the list's order, one to each part in turn, and shares out the rest after", () => {
+    // f (100) | d (300), then a (900) to f's part (1000), b (500) to d's (800), c (400) to d's (1200), e (300) to f's.
+    expect(parts(files, 2, ["f", "d"])).toEqual([
+      ["f", "a", "e"],
+      ["d", "b", "c"],
+    ]);
+    expect(parts(files, 2, ["d", "f"])).toEqual([
+      ["d", "b", "c"],
+      ["f", "a", "e"],
+    ]);
+    for (const count of [2, 3]) expect(parts([...files].reverse(), count, ["f", "d"])).toEqual(parts(files, count, ["f", "d"]));
+    // More named than there are parts: they go round the parts again.
+    expect(parts(files, 2, ["f", "e", "d"]).map((part) => part.slice(0, 2))).toEqual([
+      ["f", "d"],
+      ["e", "a"],
+    ]);
+    // A name given twice opens only one part.
+    expect(parts(files, 2, ["f", "f", "d"])).toEqual(parts(files, 2, ["f", "d"]));
+  });
+
+  it("splits as if a name in the files named first weren't there, when no file has it", () => {
+    expect(parts(files, 2, ["gone"])).toEqual(parts(files, 2));
+    expect(parts(files, 2, ["gone", "f", "d"])).toEqual(parts(files, 2, ["f", "d"]));
   });
 
   it.each([
@@ -81,6 +109,19 @@ describe("runOrder", () => {
     expect(runOrder(files)).toEqual(["c", "a", "b", "d"]);
     expect(runOrder([...files].reverse())).toEqual(["c", "a", "b", "d"]);
     expect(files.map((file) => file.id)).toEqual(["b", "c", "a", "d"]);
+  });
+
+  it("runs the files named first before the rest, in the list's order, and ignores a name no file has", () => {
+    const files = [
+      { id: "b", weight: 5 },
+      { id: "c", weight: 90 },
+      { id: "a", weight: 5 },
+      { id: "d", weight: 0 },
+    ];
+    expect(runOrder(files, ["d", "b"])).toEqual(["d", "b", "c", "a"]);
+    expect(runOrder([...files].reverse(), ["d", "b"])).toEqual(["d", "b", "c", "a"]);
+    expect(runOrder(files, ["b", "d"])).toEqual(["b", "d", "c", "a"]);
+    expect(runOrder(files, ["gone"])).toEqual(runOrder(files));
   });
 });
 
@@ -167,7 +208,7 @@ describe("the built-app tests' parts", () => {
     const [one, two] = [first, second].map((part) => weightOf(files, part.map((spec) => path.relative(root, spec.moduleId))));
     expect(Math.abs(one - two)).toBeLessThanOrEqual(Math.max(...files.map((file) => file.weight)));
     // The split, not vitest's own by a hash of the names.
-    expect(first.map((spec) => path.relative(root, spec.moduleId)).toSorted()).toEqual(splitFiles(files, 1, 2).toSorted());
+    expect(first.map((spec) => path.relative(root, spec.moduleId)).toSorted()).toEqual(splitFiles(files, 1, 2, builtFirst).toSorted());
   });
 
   // Each job works out the split on its own, from the files its own vitest
@@ -184,7 +225,7 @@ describe("the built-app tests' parts", () => {
     }
   });
 
-  it("runs each part slowest first, by the recorded times, whatever order its vitest lists the files in", async () => {
+  it("runs each part's file from builtFirst first and then the rest slowest first, by the recorded times, whatever order its vitest lists the files in", async () => {
     for (const index of [1, 2]) {
       const part = (await shardOf(index, 2)).map((spec) => spec.moduleId);
       const expected = runOrder(
@@ -192,6 +233,7 @@ describe("the built-app tests' parts", () => {
           part.map((id) => path.relative(root, id)),
           builtSeconds,
         ),
+        builtFirst,
       );
       for (const given of [part, [...part].reverse()]) {
         const ordered = await orderOf(toOrder(given), { index, count: 2 });
@@ -200,6 +242,21 @@ describe("the built-app tests' parts", () => {
     }
   });
 
+  /** Whether a built-app test file starts the built app and Chrome. */
+  const startsChrome = (file: string) => {
+    const text = readFileSync(path.join(root, file), "utf8");
+    return /\bstartBuiltApp\(/.test(text) && /\blaunchChrome\(/.test(text);
+  };
+  /** Part `index` of 2, in the order its job runs it, from the files its vitest finds. */
+  const runOf = async (index: number, given = specs) => (await orderOf(toOrder((await shardOf(index, 2, given)).map((spec) => spec.moduleId)), { index, count: 2 })).map(nameOf);
+  // The file each job starts with. A job's first file meets a runner whose
+  // stack has only just started, so it must have no limit under a second on
+  // real time (USE-345). page-change.test.ts holds each change still while
+  // it reads it, as it has done first in every run on main. page-policy.test.ts
+  // waits for each page and for a late violation, seconds each, and times
+  // nothing. A change to this list is a change to what each job starts with.
+  const OPENING = ["tests/built/page-change.test.ts", "tests/built/page-policy.test.ts"];
+
   // frame-touch.test.ts times a tap in milliseconds. When it ran first in its
   // job, before the app had served anything, a tap took 65.7 ms of its 50
   // (run 51922821301). In one job it had always run after page-change.test.ts.
@@ -207,21 +264,26 @@ describe("the built-app tests' parts", () => {
     const name = "tests/built/frame-touch.test.ts";
     expect(names).toContain(name);
     const index = (await shardOf(1, 2)).some((spec) => nameOf(spec) === name) ? 1 : 2;
-    const ordered = (await orderOf(toOrder((await shardOf(index, 2)).map((spec) => spec.moduleId)), { index, count: 2 })).map(nameOf);
+    const ordered = await runOf(index);
     const before = ordered.slice(0, Math.max(ordered.indexOf(name), 0));
     expect(before.length, `frame-touch.test.ts runs first in part ${index}`).toBeGreaterThan(0);
-    const startsChrome = (file: string) => {
-      const text = readFileSync(path.join(root, file), "utf8");
-      return /\bstartBuiltApp\(/.test(text) && /\blaunchChrome\(/.test(text);
-    };
     expect(before.filter(startsChrome), `the files before frame-touch.test.ts in part ${index}`).not.toEqual([]);
+  });
+
+  it("starts job 1 with page-change.test.ts and job 2 with page-policy.test.ts, each of which starts the built app and Chrome", async () => {
+    expect(builtFirst).toEqual(OPENING);
+    for (const name of OPENING) {
+      expect(names, `${name} is not a built-app test file`).toContain(name);
+      expect(startsChrome(name), `${name} does not start the built app and Chrome`).toBe(true);
+    }
+    expect([(await runOf(1))[0], (await runOf(2))[0]]).toEqual(OPENING);
   });
 
   it("prints a part's order, so its job's log shows each file's place, and prints nothing when no part is named", async () => {
     const part = (await shardOf(2, 2)).map((spec) => spec.moduleId);
     const ordered = await orderOf(toOrder(part), { index: 2, count: 2 });
     expect(printed).toBe(
-      `Part 2 of 2 runs ${ordered.length} files in this order, slowest first by tests/built-times.mjs:\n` + ordered.map((spec, at) => `  ${at + 1}. ${nameOf(spec)}\n`).join(""),
+      `Part 2 of 2 runs ${ordered.length} files in this order, its file from builtFirst and then the rest slowest first, by tests/built-times.mjs:\n` + ordered.map((spec, at) => `  ${at + 1}. ${nameOf(spec)}\n`).join(""),
     );
     await orderOf(toOrder(ids));
     expect(printed).toBe("");
@@ -243,6 +305,7 @@ describe("the built-app tests' parts", () => {
           ids.slice(3, 9).map((id) => path.relative(root, id)),
           builtSeconds,
         ),
+        builtFirst,
       ),
     );
   });
@@ -254,10 +317,12 @@ describe("the built-app tests' parts", () => {
     const parts = [await shardOf(1, 2, given), await shardOf(2, 2, given)];
     expect(parts.flat().map((spec) => spec.moduleId).toSorted()).toEqual([...ids, ...untimed].toSorted());
     for (const id of untimed) expect(parts.filter((part) => part.some((spec) => spec.moduleId === id)), id).toHaveLength(1);
+    expect([(await runOf(1, given))[0], (await runOf(2, given))[0]]).toEqual(OPENING);
   });
 
   // As if each recorded file in turn were deleted and its entry left in the
-  // table: the jobs split what is left as they would with no entry for it.
+  // table, and in builtFirst if it is there: the jobs split what is left as
+  // they would with no entry for it in either.
   it("splits the files the same way when the table still has an entry for a file that is gone", async () => {
     const untimed = path.join(folder, "not-timed-yet.test.ts");
     const recorded = ids.filter((id) => Object.hasOwn(builtSeconds, path.relative(root, id)));
@@ -274,8 +339,13 @@ describe("the built-app tests' parts", () => {
           ),
           index,
           2,
+          builtFirst.filter((name) => name !== path.relative(root, gone)),
         );
         expect(part.map(nameOf).toSorted(), path.relative(root, gone)).toEqual(expected.toSorted());
+      }
+      // Each job still starts with its own file, unless that file is the one gone.
+      if (!OPENING.includes(path.relative(root, gone))) {
+        expect([(await runOf(1, left.map(specOf)))[0], (await runOf(2, left.map(specOf)))[0]], path.relative(root, gone)).toEqual(OPENING);
       }
     }
   });

@@ -46,3 +46,15 @@ export const builtSeconds = {
   "tests/built/static-files.test.ts": 0,
   "tests/built/try-again-clear.test.ts": 34,
 };
+
+// The files that open the parts (tests/built-shards.mjs): the first opens
+// part 1 and the second part 2, before the rest of each part runs slowest
+// first. A job's first file meets a runner whose local stack has only just
+// started, and a check timed in milliseconds can miss then:
+// frame-touch.test.ts, first in its job in run 51922821301, took 65.7 ms of
+// a tap's 50. Each file here starts the built app and Chrome and has no
+// limit under a second on real time: page-change.test.ts holds each change
+// still while it reads it, and page-policy.test.ts waits seconds, not
+// milliseconds. tests/built-shards.test.ts names them too.
+/** @type {string[]} */
+export const builtFirst = ["tests/built/page-change.test.ts", "tests/built/page-policy.test.ts"];
