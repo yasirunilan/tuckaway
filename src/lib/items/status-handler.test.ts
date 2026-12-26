@@ -321,6 +321,9 @@ describe("readRows (USE-336)", () => {
     ["an image", storedRow(n, { kind: "image", file_path: `${A}/${id(n)}.webp`, small_file_path: `${A}/${id(n)}-small.webp` }), "kind"],
     ["not analyzed", storedRow(n, { skip_ai: true, source_url_sealed: seal("items.source_url", id(n), "https://example.com/made-up") }), "link"],
     ["failed", storedRow(n, { status: "failed", source_url_sealed: seal("items.source_url", id(n), "https://example.com/made-up") }), "link"],
+    // USE-209: a link its page couldn't be read for shows the title its sharing app sent, as a title; once read, it doesn't.
+    ["failed, titled by its sharing app", storedRow(n, { status: "failed", read_failure: "gone", source_url_sealed: seal("items.source_url", id(n), "https://example.com/made-up"), shared_title_sealed: seal("items.shared_title", id(n), "A made-up shared title") }), "title"],
+    ["read, with a title its sharing app sent", storedRow(n, { source_url_sealed: seal("items.source_url", id(n), "https://example.com/made-up"), shared_title_sealed: seal("items.shared_title", id(n), "A made-up shared title") }), "link"],
     ["can't be shown", storedRow(n, { source_url_sealed: seal("items.source_url", id(8), "https://example.com/another-item") }), "kind"],
   ])("gives a finished %s row exactly as the list draws it, and only what a row shows", async (_what, row, titleFrom) => {
     const lines: string[] = [];
@@ -340,6 +343,14 @@ describe("readRows (USE-336)", () => {
     expect(text).not.toContain(SENTINEL);
     // A row that can't be opened writes the list's own content line, once.
     expect(lines).toHaveLength(drawn.unreadable ? 1 : 0);
+  });
+
+  it("gives a link its page couldn't be read for the title its sharing app sent, and one that was read its address (USE-209)", async () => {
+    const shared = { source_url_sealed: seal("items.source_url", id(n), "https://example.com/made-up"), shared_title_sealed: seal("items.shared_title", id(n), "A made-up shared title") };
+    const [failed] = await readRows(client([storedRow(n, { status: "failed", read_failure: "gone", ...shared })]).supabase, A, [id(n)]);
+    expect(failed.row).toMatchObject({ status: "failed", title: "A made-up shared title", titleFrom: "title", heading: "A made-up shared title" });
+    const [read] = await readRows(client([storedRow(n, shared)]).supabase, A, [id(n)]);
+    expect(read.row).toMatchObject({ status: "ready", title: "example.com/made-up", titleFrom: "link", heading: "example.com" });
   });
 
   it.each([

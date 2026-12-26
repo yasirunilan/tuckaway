@@ -10,7 +10,7 @@ import { createCaptureLogger } from "@/lib/capture/log";
 import { openTokenContext } from "@/lib/capture/token-context";
 import { readItemsPage } from "@/lib/export/read";
 import { loadItem, openItem, toItemDetail } from "@/lib/items/detail";
-import { listItems } from "@/lib/items/list";
+import { listItems, readRows } from "@/lib/items/list";
 import { isUnreadable, readKeyOnce } from "@/lib/items/sealed-read";
 import { queryWords } from "@/lib/search/fingerprints";
 import { searchItems } from "@/lib/search/search";
@@ -117,6 +117,9 @@ async function homeRow(user: Account, id: string) {
   return page.items.find((row) => row.id === id);
 }
 
+/** What home's ask about its waiting rows (USE-336) answers for `id`. */
+const asked = async (user: Account, id: string) => readRows(user.client, user.id, [id], (line) => lines.push(line));
+
 async function pageOf(user: Account, id: string) {
   const row = await loadItem(user.client, user.id, id);
   if (!row) return null;
@@ -159,6 +162,8 @@ describe("a link saved in the app with the title its sharing app sent", () => {
     await markUnreadable(id);
     lines = [];
     expect(await homeRow(a, id)).toMatchObject({ title: TITLE, site: "orchard.example", status: "failed" });
+    // Home's ask about a waiting row turns it into the same row.
+    expect(await asked(a, id)).toMatchObject([{ id, status: "failed", row: { title: TITLE, titleFrom: "title", site: "orchard.example", heading: TITLE } }]);
     expect(await pageOf(a, id)).toMatchObject({ title: null, sharedTitle: TITLE, url: URL_, readFailure: "gone" });
     const found = (await search(a, WORD)).filter((row) => row.id === id);
     expect(found).toMatchObject([{ id, title: TITLE, titleFrom: "title", match: { in: ["title"] } }]);
@@ -176,6 +181,8 @@ describe("a link saved in the app with the title its sharing app sent", () => {
     expect((await search(b, WORD)).map((row) => row.id)).toEqual([own]);
     expect(await pageOf(b, id)).toBeNull();
     expect(await homeRow(b, id)).toBeUndefined();
+    expect(await asked(b, id)).toEqual([]);
+    expect(await asked(b, own)).toMatchObject([{ id: own, row: { title: TITLE } }]);
     const { data, error } = await b.client.from("items").select("id, shared_title_sealed").eq("id", id);
     expect([error, data]).toEqual([null, []]);
     // Nor given to an item of A's by B.
