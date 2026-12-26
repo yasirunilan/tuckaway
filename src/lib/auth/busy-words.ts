@@ -46,3 +46,57 @@ export const BUSY_EXPORT_STATUS = "Export waiting: Tuckaway is busy.";
 export const BUSY_TRY_AGAIN = "Try again";
 /** The busy page's quiet button: a form post that signs out. */
 export const BUSY_SIGN_OUT = "Sign out";
+
+// Every other place (USE-226), word for word from docs/DESIGN.md, "Tuckaway
+// is busy in the other places (USE-226)": B16 to B36, for the owner's
+// approval. Each line is that place's own lead, as built, then B6's sentences,
+// reused, so the busy sentences cannot drift apart.
+
+const then = (lead: string) => `${lead} ${BUSY_MORE_TEXT}`;
+
+/** B16: Settings, loading the capture tokens. */
+export const BUSY_TOKENS_TEXT = then("Couldn't load your tokens.");
+/** B17: Settings, the token sheet's "Create". */
+export const BUSY_TOKEN_CREATE_TEXT = then("Couldn't create the token.");
+/** B18: Settings, revoking a token. */
+export const BUSY_TOKEN_REVOKE_TEXT = then("Couldn't revoke the token. It is still active.");
+/** B19: Settings, the limits. */
+export const BUSY_LIMITS_TEXT = then("Couldn't load your limits.");
+/** B20: Settings, loading "Don't analyze new items". */
+export const BUSY_SETTING_LOAD_TEXT = then("Couldn't load this setting.");
+/** B21: Settings, changing "Don't analyze new items", by the state the switch still has. */
+export const BUSY_SETTING_CHANGE_TEXT = {
+  on: then("Couldn't change this setting. It is still on."),
+  off: then("Couldn't change this setting. It is still off."),
+} as const;
+/** B22: Settings, reading whether the authenticator app is on. */
+export const BUSY_SECOND_STEP_TEXT = then("Couldn't check whether the authenticator app is on.");
+/** B23: Settings, getting a setup key. */
+export const BUSY_SETUP_KEY_TEXT = then("Couldn't get a setup key. Nothing changed.");
+/** B24: Settings, "Sign out everywhere". It stops at "Nothing changed.": busy makes no promise about the session. */
+export const BUSY_SIGN_OUT_EVERYWHERE_TEXT = then("Couldn't sign out everywhere. Nothing changed.");
+/** B25: the item page's "Check now". */
+export const BUSY_CHECK_NOW_TEXT = then("Couldn't check.");
+/** B26: the item page's two controls that send to AI: "Try again" on an item that couldn't be read, and "Analyze this". */
+export const BUSY_NOT_STARTED_TEXT = then("Not started.");
+/** B27: the item page's "Show all". */
+export const BUSY_SHOW_ALL_TEXT = then("Couldn't load the rest.");
+/** B28: the item page's picture. */
+export const BUSY_PICTURE_TEXT = then("Couldn't show this image.");
+/** B29: the item page's edit sheet, "Save". */
+export const BUSY_EDIT_TEXT = then("Couldn't save your changes.");
+/** B30: the item page's "Delete", in the confirmation. */
+export const BUSY_DELETE_ITEM_TEXT = then("Couldn't delete this item. It is still saved.");
+/** B31: home's Play test invitation, after "No thanks". Nothing to press, so no "Wait a minute". */
+export const BUSY_INVITATION_TEXT = "Invitation closed for now, but that couldn't be saved. Tuckaway is busy right now. It may show again next time.";
+/** B32: delete account, "Email me a code" and "Send a new code". */
+export const BUSY_SEND_CODE_TEXT = then("Couldn't send a code. Nothing was deleted.");
+/** B33: delete account, "Delete account" with both codes, in the app code's notice. Neither code was checked. */
+export const BUSY_BOTH_CODES_TEXT =
+  "Sign-in is busy right now, so your codes weren't checked. Your account wasn't deleted. Wait a few minutes, then enter the same email code and the code your app shows now. If the email code has expired by then, choose “Send a new code”.";
+/** B34: the import's "Import". */
+export const BUSY_IMPORT_START_TEXT = then("Couldn't start the import.");
+/** B35: the import, reading the setting for new items. */
+export const BUSY_IMPORT_SETTING_TEXT = then("Couldn't load your setting for new items.");
+/** B36: the export, counting before it starts. */
+export const BUSY_EXPORT_COUNT_TEXT = then("Couldn't count what you've saved.");

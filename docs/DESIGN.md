@@ -32,6 +32,8 @@ Designed on 22 December 2026 and built in USE-162's pull request 1, with the wor
 
 Designed on 22 December 2026, with the words awaiting the owner's approval on USE-221: "Lost your authenticator app?" no longer sends anyone to the README. It tells the person to email this Tuckaway's contact address from their account's own address, and what happens next, as the README's "Requests about an account" says (USE-118). See [5. A lost phone](#5-a-lost-phone).
 
+Designed on 22 December 2026 and built in USE-226, with the words the owner approved word for word on 22 December 2026: while Tuckaway is busy, Settings, the item page, the Play test invitation, account deletion, the export's count, starting an import and reading its setting say so in their own places, and thumbnails load again once it isn't (USE-226), see [Tuckaway is busy in the other places (USE-226)](#tuckaway-is-busy-in-the-other-places-use-226).
+
 ## How to use this file
 
 - Designs are made in Google Stitch. Stitch output is a reference for layout and style only.
@@ -169,6 +171,8 @@ Screens, all at mobile width and light theme unless marked otherwise:
 | Home - Show more, Tuckaway is busy | `7e3015201c0d4d2da74b7d2b24248d92` | USE-162 |
 | Search - Tuckaway is busy | `73580e4b13c1451cac8cb314c43ee332` | USE-162 |
 | Home - Add sheet, Tuckaway is busy | `3ba42fda84df4144922b6ad02af6f77a` | USE-162 |
+| Settings - Sign out everywhere, Tuckaway is busy | `5d79db9083924632b4fd9ba4e904dedf` | USE-226 |
+| Item - Image, Tuckaway is busy | `c999411b0c744dbd836385e1f15357eb` | USE-226 |
 | Home - Made again, back at the place (C) (USE-193) | `44072a2b7fb6421dae0441202c0bd841` | USE-193 (the row opened, at its place, with focus) |
 | Home - Made again, back from Settings (USE-193) | `0b2a8a0abc3b48f28218bf3bf3a7c8b2` | USE-193 (back from Settings: the top of home, focus on "Settings") |
 
@@ -8218,29 +8222,7 @@ The plan makes "Sign out" a plain form post to a new route, `/api/sign-out` (1h)
 
 ### Later (USE-226)
 
-Proposed for the places USE-226 covers, which keep their own words in USE-162. These are not built now. They come back for the owner's approval with USE-226. They follow section 2: the place's own lead, then "Tuckaway is busy right now. Wait a minute, then try again." ("…" below).
-
-| Place | Line |
-|---|---|
-| Item page, "Check now" | Couldn't check. … |
-| Item page, "Show all" | Couldn't load the rest. … |
-| Item page, the picture's "Try again" | Couldn't show this image. … |
-| Item page, "Try again" to read it again, and "Analyze this" | Not started. … Both send to an AI provider, where every refusal starts "Not started." ([Analyze this (USE-61)](#analyze-this-use-61)) |
-| Item page, the edit sheet's "Save" | Couldn't save your changes. … |
-| Item page, deleting it (the confirmation's error area) | Couldn't delete this item. It is still saved. … |
-| Settings, capture tokens: loading the list, creating one, revoking one | Couldn't load your tokens. … / Couldn't create the token. … / Couldn't revoke the token. It is still active. … |
-| Settings, limits | Couldn't load your limits. … |
-| Settings, "Don't analyze new items" | Couldn't load this setting. … / Couldn't change this setting. It is still off. … (or "It is still on.") |
-| Settings, authenticator app: reading whether it is on, and getting a setup key | Couldn't check whether the authenticator app is on. … / Couldn't get a setup key. Nothing changed. … |
-| Settings, "Sign out everywhere" | Couldn't sign out everywhere. Nothing changed. … Its other failures go on "you're still signed in on every device". The busy one stops at "Nothing changed.", because busy can't promise the session (the plan, 1g) |
-| Delete account, sending the code | Couldn't send a code. Nothing was deleted. … |
-| Import, starting it, and reading the setting for new items | Couldn't start the import. … / Couldn't load your setting for new items. … |
-| Export, counting | Couldn't count what you've saved. … |
-
-* **A lead that says what is still true must stay true,** such as "It is still saved." or "Nothing changed." The plan answers busy before anything runs, which keeps them true.
-* **Steps where the person is already entering a code** keep their existing busy notices word for word. These are the authenticator app's "Turn on" and "Turn off" ([USE-49](#authenticator-app-second-step-use-49)), and deleting the account with the email code ([USE-105](#delete-your-account-use-105)). The codes stay in their fields.
-  * One new notice is needed for deleting an account that has the authenticator app on. The existing two-code notice says the email code has been used, which is not true when busy comes before either code is checked: "Sign-in is busy right now, so your codes weren't checked. Your account wasn't deleted. Wait a few minutes, then enter the same email code and the code your app shows now."
-  * Focus then goes to the app code field with its text selected.
+The busy words for Settings, the item page, the Play test invitation, account deletion, the export's count, starting an import, the import's setting for new items, and pictures are in [Tuckaway is busy in the other places (USE-226)](#tuckaway-is-busy-in-the-other-places-use-226).
 
 ### Words for the owner's approval (USE-162)
 
@@ -8417,6 +8399,188 @@ On screen, through all of these:
 * Home never adds, removes or reorders a row by itself.
 * Focus stays on the row's link through every change, and the page moves only by USE-297's rule.
 * The announcement's words exactly as approved, one line per answer that finishes rows, never anything from an item.
+
+## Tuckaway is busy in the other places (USE-226)
+
+*Designer, 22 December 2026* (the comment "Design: busy in the other places" on USE-226). Built in USE-226, with the words B16 to B36 word for word. This section follows [Tuckaway is busy (USE-162)](#tuckaway-is-busy-use-162) and arch194's plan (comment 04b915ca on USE-162, 1f and 1g). It replaces that section's proposal in [Later (USE-226)](#later-use-226). The designer checked wrapping at 320px with 200% text, in light and dark, in a throwaway mock built from this file's tokens. The mock is not in the repository.
+
+USE-162 tells people that Tuckaway is busy on the busy page, in search, in "Show more", in the add sheet, on the share page, in a running import and while the export builds. USE-226 does the same in every other place, which until now shows its own failure words:
+* Settings: capture tokens, limits, "Don't analyze new items", the authenticator app and "Sign out everywhere";
+* the item page's actions and its picture;
+* the Play test invitation;
+* account deletion, with its code steps;
+* the export's count before it starts;
+* starting an import, and reading its setting for new items;
+* thumbnails on home and in search.
+
+### Decisions (USE-226)
+
+* **Each place keeps its screen, its slot, its control and its lead.** The line is the place's own lead, then B6's busy sentences: "Tuckaway is busy right now. Wait a minute, then try again." The lead is the built one word for word, such as "Couldn't load your tokens." or "Couldn't delete this item. It is still saved." Only what follows the lead changes.
+* **A lead that says what is still true stays true** ("It is still saved.", "It is still active.", "Nothing changed.", "Nothing was deleted."). Busy is answered before anything runs (the plan, 1c and 1d), so these hold.
+* **Busy is never `danger`.** The line takes the Notice look (the clock and `pending`), even in slots whose errors are red. This is USE-162's rule.
+* **Steps where a code is typed keep their notices word for word.** That covers turning the authenticator app on or off in Settings, and deleting the account with the email code. Their notices say "Sign-in is busy right now, so your code wasn't checked…". That is true, because busy is answered before any code is checked, used or spent (the plan, 1f; threat 150). One new notice is needed, for deleting an account with both codes (B33), because the existing one says the email code has been used.
+* **The two controls that send to an AI provider start "Not started."** These are "Try again" on an item that couldn't be read, and "Analyze this". Nothing was sent, and every refusal of theirs starts that way ([Analyze this (USE-61)](#analyze-this-use-61)).
+* **"Sign out everywhere" stops at "Nothing changed."** Its other failures go on "you're still signed in on every device". That is a promise about the session, which busy can't make (the plan, 1g): the session may have ended elsewhere. "Couldn't sign out everywhere. Nothing changed." still tells someone with a lost phone what matters: nothing was signed out, so they must try again. This is des206's proposal in USE-162.
+* **The Play test invitation keeps "It may show again next time."** It has no "Wait a minute, then try again", because there is nothing to press.
+* **Thumbnails try once more when the busy spell ends,** and never on a timer. The item page's picture says so in words and has its "Try again".
+* **Nothing is cleared, and the end is quiet.** What was typed or chosen stays. The next press that works carries on as if nothing had happened, with no message (USE-162, section 7).
+
+### 1. The line
+
+| Part | Spec |
+|---|---|
+| Look | USE-162's Notice look (section 2 there): a 16px clock icon, top-aligned with the first line, an 8px gap, then the words in `label` size, weight 400. Icon and words are both `pending`. Never `danger` or the error icon |
+| Words | The place's lead, then B6's sentences. Each place's full line is in section 2 |
+| Where | The slot where that place's failure goes today |
+| Announced | Once, from that slot's alert region, as its failure is today |
+| Focus | Where that place's failure puts it today. Each section of this file already says where |
+| The control | Stays where it is, enabled, with the label it has after any failure. A press sends the same request again |
+| What stays | Everything on screen: what was typed in a sheet, chosen images, a switch's held state, the code in a code field |
+| Cleared | When that place's failure is: at the press in most places, and by the next answer for B16 and B22 |
+
+### 2. The places
+
+| # | Place | Slot | Line |
+|---|---|---|---|
+| B16 | Settings, capture tokens, loading the list | In place of the list, with "Try again" | Couldn't load your tokens. Tuckaway is busy right now. Wait a minute, then try again. |
+| B17 | Settings, the token sheet, "Create" | The sheet's error area. The label typed stays | Couldn't create the token. Tuckaway is busy right now. Wait a minute, then try again. |
+| B18 | Settings, revoking a token | The confirmation's error area | Couldn't revoke the token. It is still active. Tuckaway is busy right now. Wait a minute, then try again. |
+| B19 | Settings, limits | In place of the limits, with "Try again" | Couldn't load your limits. Tuckaway is busy right now. Wait a minute, then try again. |
+| B20 | Settings, "Don't analyze new items", loading it | In place of the switch, with "Try again" | Couldn't load this setting. Tuckaway is busy right now. Wait a minute, then try again. |
+| B21 | Settings, "Don't analyze new items", changing it | Under the switch, which shows the state it still has | Couldn't change this setting. It is still on. Tuckaway is busy right now. Wait a minute, then try again. (Or "It is still off.") |
+| B22 | Settings, the authenticator app, reading whether it is on | In place of the section's status and button, with "Try again" | Couldn't check whether the authenticator app is on. Tuckaway is busy right now. Wait a minute, then try again. |
+| B23 | Settings, the authenticator app, getting a setup key | The setup sheet's error area | Couldn't get a setup key. Nothing changed. Tuckaway is busy right now. Wait a minute, then try again. |
+| None | Settings, the authenticator app, "Turn on" or "Turn off" with a code | The code field's notice, as today | Unchanged: "Sign-in is busy right now, so your code wasn't checked. Wait a minute, then try the newest code from your app." |
+| B24 | Settings, "Sign out everywhere" | The confirmation's error area. Stitch: Settings - Sign out everywhere, Tuckaway is busy | Couldn't sign out everywhere. Nothing changed. Tuckaway is busy right now. Wait a minute, then try again. |
+| B25 | Item page, "Check now" | Under the button | Couldn't check. Tuckaway is busy right now. Wait a minute, then try again. |
+| B26 | Item page, "Try again" on an item that couldn't be read, and "Analyze this" | Under the button. Stitch: Item - Image, Tuckaway is busy | Not started. Tuckaway is busy right now. Wait a minute, then try again. |
+| B27 | Item page, "Show all" | Under the button | Couldn't load the rest. Tuckaway is busy right now. Wait a minute, then try again. |
+| B28 | Item page, the picture | Under the picture's placeholder, with "Try again" (section 4). Stitch: Item - Image, Tuckaway is busy | Couldn't show this image. Tuckaway is busy right now. Wait a minute, then try again. |
+| B29 | Item page, the edit sheet's "Save" | The sheet's error area. The title and tags typed stay | Couldn't save your changes. Tuckaway is busy right now. Wait a minute, then try again. |
+| B30 | Item page, "Delete" in the confirmation | The confirmation's error area | Couldn't delete this item. It is still saved. Tuckaway is busy right now. Wait a minute, then try again. |
+| B31 | Home, the Play test invitation, after "No thanks" | In place of the done line, as its failure line is today. It takes focus as that line does | Invitation closed for now, but that couldn't be saved. Tuckaway is busy right now. It may show again next time. |
+| B32 | Delete account, "Email me a code" and "Send a new code" | The page's error area | Couldn't send a code. Nothing was deleted. Tuckaway is busy right now. Wait a minute, then try again. |
+| None | Delete account, "Delete account" with the email code | The code field's notice, as today | Unchanged: USE-105's busy notice, with the last sentence USE-122 adds ("Sign-in is busy right now, so your code wasn't checked. Your account wasn't deleted. …") |
+| B33 | Delete account, "Delete account" with both codes | The app code field's notice (section 3) | Sign-in is busy right now, so your codes weren't checked. Your account wasn't deleted. Wait a few minutes, then enter the same email code and the code your app shows now. If the email code has expired by then, choose “Send a new code”. |
+| B34 | Import, "Import" | Under the chosen images. They stay chosen | Couldn't start the import. Tuckaway is busy right now. Wait a minute, then try again. |
+| B35 | Import, reading the setting for new items | In place of the choice, with "Try again" | Couldn't load your setting for new items. Tuckaway is busy right now. Wait a minute, then try again. |
+| B36 | Export, counting before it starts | In place of the counting line, with "Try again" | Couldn't count what you've saved. Tuckaway is busy right now. Wait a minute, then try again. |
+
+* **"Become a tester"** in the Play test invitation says nothing when its record fails, as today ([Play test invitation (USE-174)](#play-test-invitation-use-174), section 4). Busy changes nothing there.
+* **The import's limits,** read again when images are chosen, keep what the page had when the read fails, as today. Nothing is shown.
+* **A place that USE-162's pull request lists and this table doesn't** gets the same pattern: its lead, then B6's sentences. Its words come back to the designer and the owner before merge (Done when 5).
+
+### 3. Deleting the account while busy
+
+* **With the email code only:** the code field's notice, word for word as today, with USE-122's last sentence. Focus goes to "Delete account", as today. The code stays in the field.
+* **With both codes:** B33, in the app code field's notice (clock icon, `pending`; the field isn't marked wrong). It is des206's proposal in USE-162, with the last sentence USE-122 adds to the email-code notice. Neither code was checked, so:
+  * the email code stays in its field, which isn't emptied. Today's two-code notice empties it, because that code has been used;
+  * focus goes to the app code field, with its text selected, as after any app code answer. The next thing to type is the code the app shows after the wait.
+* **The page knows for certain that it was busy** (arch194's answer, 22 December 2026). While busy, the proxy answers the delete action with `503`, `text/plain` and "session_busy", before any of the app runs. The action call then fails with that message, so nothing was checked or deleted. The page shows the busy words above and doesn't ask the session check.
+* **"Couldn't reach Tuckaway, so it isn't known whether your account was deleted…"** isn't shown for a busy answer. It stays, word for word, for one rare case: the action's reply was lost, and the session check that follows meets busy. Then it really isn't known.
+
+### 4. Pictures
+
+* **Thumbnails, on home and in search.** A thumbnail that fails shows its placeholder, as today. No words, because a row isn't the place for them.
+  * A failed picture doesn't say why it failed, so every thumbnail that fails is marked (arch194's answer, 22 December 2026). Each one tries once more at the page's first answer that isn't busy to a request sent after it failed. That answer can come from anything on the page: a search, "Show more", home shown again, or the tab's session check.
+  * An answer is busy when it carries `X-Tuckaway-Busy: 1`. Any other answer, whatever its status, means the spell is over. A request that gets no answer, as when offline, changes nothing.
+  * A thumbnail that fails its second try keeps its placeholder until a later busy spell ends, so nothing loops. A thumbnail that failed for another reason, such as a missing file, gets that one extra try.
+  * The second try draws the image again, still loaded lazily, so only rows near the screen load at once.
+  * It never tries on a timer or while busy, and no thumbnail asks the session check: each check while busy uses up the allowance the proxy is waiting for.
+* **The item page's picture.** Its placeholder stays, with the image icon. B28 shows under it, and "Try again" (named "Try again to show the image") below that, as for its other failures. A press loads the picture once busy is over, without reloading the page. It never tries by itself.
+  * With USE-148's retry states ([Retry states (USE-148)](#retry-states-use-148)), a press under B28 keeps that line's space while the page asks, as a press under the picture's other lines does. Busy after a press is answered as the minute's limit is: B28 takes the message's space, "Try again" stays, and focus stays on it.
+* **"View full size"** shows only once the picture has loaded, so it never meets busy.
+
+### 5. Phone, 320px, 200% text, desktop and dark
+
+* **320px, 200% text,** measured in the built pages (des207's review of PR #208): nothing scrolls sideways. Each line wraps beside its 16px clock, which stays top-aligned with the first line. The page's side margins and the clock's gap are set in rem, so at 200% they double, and the words get a 224px column. Each place's failure line wraps the same way.
+  * B25 to B27 and B34: five lines each;
+  * B16, B17, B19, B20, B28 to B30 and B36: six;
+  * B18, B21, B31, B32 and B35: seven;
+  * B22, B23 and B24: eight;
+  * B33: seventeen, about as long as today's two-code notice in the same place.
+* **At the default text size,** at 320px: two lines for B25 to B27, three for most, four for B22, and seven for B33.
+* **Desktop.** Each line sits where its place's failures sit on desktop. Sheets become their 480px dialogs, as today.
+* **Dark.** Tokens only: `pending` `#E0B565` on `#1A1714`, 9.3 to 1.
+
+### 6. Accessibility
+
+* **Contrast:** `pending` on `background`, 6.7 to 1 light and 9.3 dark. On a sheet, which uses `background` too, the same.
+* **Not by colour alone:** the clock icon and the words "Tuckaway is busy" (or "Sign-in is busy" in a code field) say what it is.
+* **Announced once** from the place's alert region. Nothing is announced when the spell ends or when thumbnails come back.
+* **Targets** don't change: every control keeps its size.
+* **Focus** goes where the place's failure puts it today, and keeps its 2px `accent` ring.
+
+### 7. Do not approximate
+
+* **The lead word for word,** then B6's sentences word for word. No other wording of "busy".
+* **Never `danger` or the error icon** for busy, in any slot.
+* **The code steps' notices unchanged,** except B33 for both codes on the delete page.
+* **No "You're still signed in"** and nothing else about the session. B24 stops at "Nothing changed."
+* **No retry on a timer** anywhere in these places. A failed thumbnail tries once more, at the first answer that isn't busy, never during a spell.
+* **Nothing cleared:** sheets stay open with their text, chosen images stay chosen, codes stay in their fields (B33 keeps the email code).
+* **Busy only for `session_busy`.** A plain `503` or any other failure keeps today's words (Done when 4).
+
+### 8. For the developer (USE-226)
+
+1. **Build to the plan's follow-up** (04b915ca, 1f): `explainFailure` and the remaining fetch helpers learn `session_busy`, and each place in section 2 shows its line.
+2. **One module holds the words,** with USE-162's. The busy sentences are B6's string, reused, not copied.
+3. **The Notice look is one component** for these lines, as USE-162 builds for "Show more" and the add sheet.
+4. **B33 is the delete page's only new notice.** Its answer is in the app code's place, as a notice, and leaves out `emailCodeUsed`, so the email code isn't emptied.
+5. **The thumbnails' second try** (arch194's answer, 22 December 2026). One small client module reads every answer the page already gets: with `X-Tuckaway-Busy: 1` it is busy, any other answer ends the spell, and a request that throws changes nothing. Mark each thumbnail that fails. At the first answer that isn't busy to a request sent after the failure, clear the mark so the row draws its `<img>` again, still `loading="lazy"`. Busy answers are `no-store`, so the browser asks for the same address again; a built test confirms it. No session check per thumbnail.
+6. **Server actions tell busy for certain** (arch194's answer). While busy, the proxy answers a server action called by script with `503`, `text/plain` and "session_busy". Next 16.5.3's action client then rejects the call with `Error("session_busy")`.
+   * A new helper beside `SESSION_BUSY` in `src/lib/auth/session-busy.ts`, `isSessionBusyError(error)`, is tested first in `runDeleteAccount`'s catch. Busy shows the busy words, without the session check.
+   * Any other error asks the session check, as today. If that check meets busy, `UNKNOWN_TEXT` shows unchanged.
+   * The same helper fits the other server actions that get busy words, such as the code steps.
+   * Tests: a unit test where the call rejects with `Error("session_busy")` (the busy words, and the check is never asked); a unit test where it rejects otherwise and the check answers busy (`UNKNOWN_TEXT`); and a built test where, while busy, the delete action gets `503` `text/plain` "session_busy" and the page shows the busy words. The built test pins Next's behaviour, so an upgrade that changes it fails.
+
+### Stitch (USE-226)
+
+* Settings - Sign out everywhere, Tuckaway is busy (`5d79db9083924632b4fd9ba4e904dedf`): B24 in the confirmation.
+* Item - Image, Tuckaway is busy (`c999411b0c744dbd836385e1f15357eb`): B28 under the picture's placeholder with "Try again", and B26 under "Analyze this".
+
+Both draw the background as `#FCF9F4`. Build to the tokens instead: `#FAF7F2`.
+
+### Words for the owner's approval (USE-226)
+
+The leads, "Not started." and the code steps' notices are existing words. B6's sentences are USE-162's. These are the full new lines, numbered after USE-162's B1 to B14. B15 is not used: it was USE-162's withdrawn "Sign out" failure line. The owner approved every line in the table, word for word, on 22 December 2026 (comment 038f3bb2 on USE-226). They are built in `src/lib/auth/busy-words.ts`.
+
+| # | Where | Words |
+|---|---|---|
+| B16 | Settings, loading capture tokens | Couldn't load your tokens. Tuckaway is busy right now. Wait a minute, then try again. |
+| B17 | Settings, creating a token | Couldn't create the token. Tuckaway is busy right now. Wait a minute, then try again. |
+| B18 | Settings, revoking a token | Couldn't revoke the token. It is still active. Tuckaway is busy right now. Wait a minute, then try again. |
+| B19 | Settings, limits | Couldn't load your limits. Tuckaway is busy right now. Wait a minute, then try again. |
+| B20 | Settings, loading "Don't analyze new items" | Couldn't load this setting. Tuckaway is busy right now. Wait a minute, then try again. |
+| B21 | Settings, changing "Don't analyze new items" | Couldn't change this setting. It is still on. Tuckaway is busy right now. Wait a minute, then try again. (Or "It is still off.") |
+| B22 | Settings, reading whether the authenticator app is on | Couldn't check whether the authenticator app is on. Tuckaway is busy right now. Wait a minute, then try again. |
+| B23 | Settings, getting a setup key | Couldn't get a setup key. Nothing changed. Tuckaway is busy right now. Wait a minute, then try again. |
+| B24 | Settings, "Sign out everywhere" | Couldn't sign out everywhere. Nothing changed. Tuckaway is busy right now. Wait a minute, then try again. |
+| B25 | Item page, "Check now" | Couldn't check. Tuckaway is busy right now. Wait a minute, then try again. |
+| B26 | Item page, "Try again" to read it again, and "Analyze this" | Not started. Tuckaway is busy right now. Wait a minute, then try again. |
+| B27 | Item page, "Show all" | Couldn't load the rest. Tuckaway is busy right now. Wait a minute, then try again. |
+| B28 | Item page, the picture | Couldn't show this image. Tuckaway is busy right now. Wait a minute, then try again. |
+| B29 | Item page, the edit sheet's "Save" | Couldn't save your changes. Tuckaway is busy right now. Wait a minute, then try again. |
+| B30 | Item page, deleting it | Couldn't delete this item. It is still saved. Tuckaway is busy right now. Wait a minute, then try again. |
+| B31 | Home, the Play test invitation after "No thanks" | Invitation closed for now, but that couldn't be saved. Tuckaway is busy right now. It may show again next time. |
+| B32 | Delete account, sending a code | Couldn't send a code. Nothing was deleted. Tuckaway is busy right now. Wait a minute, then try again. |
+| B33 | Delete account, with both codes | Sign-in is busy right now, so your codes weren't checked. Your account wasn't deleted. Wait a few minutes, then enter the same email code and the code your app shows now. If the email code has expired by then, choose “Send a new code”. |
+| B34 | Import, starting it | Couldn't start the import. Tuckaway is busy right now. Wait a minute, then try again. |
+| B35 | Import, reading the setting for new items | Couldn't load your setting for new items. Tuckaway is busy right now. Wait a minute, then try again. |
+| B36 | Export, counting before it starts | Couldn't count what you've saved. Tuckaway is busy right now. Wait a minute, then try again. |
+
+If the owner chooses USE-162's W2, nothing here changes: W2 changes only the busy page.
+
+### Decisions to confirm (USE-226)
+
+* **The designer's, which the owner may change:**
+  * each place's lead, then B6's sentences;
+  * B24 stopping at "Nothing changed.";
+  * no "Wait a minute, then try again" in B31;
+  * "Wait a few minutes" in B33, as in the delete page's other code notices;
+  * the thumbnails' one more try, for every thumbnail that fails (arch194's version: it also covers a spell in which only pictures were asked for).
+* **The architect's, which the design follows:** "Not started." for the two AI controls, and the code steps' notices word for word (the plan, 1f).
+* **The owner's:** B16 to B36, word for word. Decided on 22 December 2026 (038f3bb2).
 
 ## Accessibility checks
 

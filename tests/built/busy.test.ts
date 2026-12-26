@@ -1,14 +1,18 @@
+import { randomInt, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { request } from "node:http";
+import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import { combineChunks, createChunks, isChunkLike, stringFromBase64URL, stringToBase64URL } from "@supabase/ssr";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 
+import { BUSY_TEXT, SIGNED_IN_JUST_NOW_TEXT } from "@/lib/account/delete-state";
 import { BUSY_PAGE_POLICY } from "@/lib/auth/busy-page";
 import { sessionCookieOptions } from "@/lib/supabase/cookie-options";
 
 import { signIn, type Jar, type SessionUser } from "../db/app-session";
-import { createUserWithData, deleteUser } from "../db/helpers";
+import { admin, createUserWithData, deleteUser } from "../db/helpers";
 import { launchChrome, type Chrome } from "./chrome";
 import { startBuiltApp, type BuiltApp, type SignInGate } from "./start-app";
 
@@ -21,6 +25,10 @@ import { startBuiltApp, type BuiltApp, type SignInGate } from "./start-app";
 // while it ran and answered each one as the check expects, so a check can't
 // pass on an app that never refreshed. Nothing is spent at the service, so
 // the files after this one find it as it was.
+//
+// USE-226 adds what the pages do with the busy answers: Next.js's part in
+// telling a server action's busy answer for certain, and the browser's part
+// in a thumbnail's one more try.
 
 const local = inject("supabase");
 const SESSION = sessionCookieOptions(true).name!;
@@ -102,6 +110,20 @@ async function gateAnswered<T>(answer: string, step: () => Promise<T>): Promise<
 }
 
 const PAGE = { "sec-fetch-site": "same-origin", "sec-fetch-mode": "navigate", "sec-fetch-dest": "document" };
+
+type ServerFunction = { exportedName?: string; filename?: string };
+
+/** A server function's id in the build, which the page that uses it posts. */
+function actionId(name: string, filename: string): string {
+  const manifest = JSON.parse(readFileSync(path.join(process.cwd(), ".next/server/server-reference-manifest.json"), "utf8")) as { node?: Record<string, ServerFunction> };
+  const id = Object.entries(manifest.node ?? {}).find(([, entry]) => entry.exportedName === name && entry.filename === filename)?.[0];
+  if (!id) throw new Error(`no server function ${name} in ${filename}`);
+  return id;
+}
+
+/** An expression for the first button named `name`, exactly. */
+const buttonNamed = (name: string) => `[...document.querySelectorAll("button")].find((button) => button.textContent === ${JSON.stringify(name)})`;
+const shows = (text: string) => `document.body.innerText.includes(${JSON.stringify(text)})`;
 
 let busyUser: SessionUser;
 let jar: Jar;
@@ -200,6 +222,92 @@ describe("while the sign-in service turns refreshes away", () => {
     expect(header(reply, "x-tuckaway-busy")).toEqual(["1"]);
     expect(header(reply, "set-cookie")).toEqual([]);
   });
+
+  // USE-226: Next.js's action client rejects a call answered 400 or more with
+  // a body that is exactly `text/plain` with an Error whose message is that
+  // body, and the pages tell busy from it for certain (isSessionBusyError).
+  it("answers a server action with 503 and the plain text session_busy", async () => {
+    const reply = await whileBusy("/delete-account", {
+      method: "POST",
+      headers: { origin: BASE, "sec-fetch-site": "same-origin", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", accept: "text/x-component", "next-action": actionId("deleteAccount", "src/lib/auth/actions.ts") },
+    });
+    expect(reply.status).toBe(503);
+    expect(header(reply, "content-type")).toEqual(["text/plain"]);
+    expect(reply.body).toBe("session_busy");
+    expect(header(reply, "retry-after")).toEqual(["60"]);
+    expect(header(reply, "cache-control")).toEqual(["private, no-store"]);
+    expect(header(reply, "x-tuckaway-busy")).toEqual(["1"]);
+    expect(header(reply, "set-cookie")).toEqual([]);
+  });
+
+  it("shows the delete page's busy words, word for word, when deleting is answered busy: the code kept and nothing deleted", async () => {
+    let chrome: Chrome | undefined;
+    const user = await signIn(await createUserWithData("built-busy-delete"), { secure: true });
+    // Made up here; it is never checked while busy.
+    const code = Array.from({ length: 10 }, () => String(randomInt(10))).join("");
+    try {
+      chrome = await launchChrome();
+      const tab = await chrome.newTab();
+      // The session's hour has not run out, so nothing is refreshed until the cookies say it has.
+      await tab.setCookies(BASE, user.jar);
+      await tab.open(`${BASE}/delete-account`);
+      // The browser asks for the code. Within a minute of this test's own
+      // sign-in the page counts down first, as it would for anyone.
+      for (let asked = 0; asked < 2; asked += 1) {
+        await tab.run(`${buttonNamed("Email me a code")}.click()`);
+        await tab.waitFor(`document.getElementById("delete-code") !== null || ${shows(SIGNED_IN_JUST_NOW_TEXT)}`, "The page neither asked for a code nor counted down");
+        if ((await tab.run(`document.getElementById("delete-code") !== null`)) === true) break;
+        const label = String(await tab.run(`[...document.querySelectorAll("button")].find((button) => button.textContent.startsWith("Email me a code in")).textContent`));
+        const [minutes, seconds] = label.slice("Email me a code in ".length).split(":").map(Number);
+        await sleep((minutes * 60 + seconds + 1) * 1000);
+      }
+      await tab.run(`(() => { const field = document.getElementById("delete-code"); field.focus(); field.select(); })()`);
+      await tab.send("Input.insertText", { text: code });
+      await tab.waitFor(`document.getElementById("delete-code").value === ${JSON.stringify(code)}`, "The code was not typed");
+      // The session's hour is up as far as the proxy can tell.
+      await tab.setCookies(BASE, await expired(user.jar));
+      await gateAnswered("429", async () => {
+        await tab.run(`${buttonNamed("Delete account")}.click()`);
+        await tab.waitFor(`${buttonNamed("Delete account")} !== undefined && ${shows(BUSY_TEXT)}`, "Deleting was not answered busy");
+      });
+      expect(await tab.run(`document.getElementById("delete-code").value`)).toBe(code);
+      expect((await admin.auth.admin.getUserById(user.id)).data.user?.id).toBe(user.id);
+    } finally {
+      await chrome?.close();
+      await deleteUser(user);
+    }
+  }, 180_000);
+
+  // USE-226: a thumbnail that failed draws its picture again when a busy spell
+  // ends, at the same address. Busy answers are no-store, so the browser
+  // keeps none, and the server is asked again.
+  it("lets a picture asked for while busy be asked for again at the same address, from the server, once busy is over", async () => {
+    let chrome: Chrome | undefined;
+    const user = await signIn(await createUserWithData("built-busy-picture"), { secure: true });
+    try {
+      chrome = await launchChrome();
+      const tab = await chrome.newTab();
+      // No such item: once busy is over the route answers 404, which tells the server's answer from a kept one.
+      const picture = `/api/items/${randomUUID()}/image`;
+      const draw = `new Promise((resolve) => { const image = new Image(); image.onload = () => resolve("drawn"); image.onerror = () => resolve("failed"); image.src = ${JSON.stringify(picture)}; })`;
+      const statuses = `performance.getEntriesByName(new URL(${JSON.stringify(picture)}, location.href).href).map((entry) => entry.responseStatus)`;
+      await tab.setCookies(BASE, user.jar);
+      await tab.open(`${BASE}/settings`);
+      await tab.setCookies(BASE, await expired(user.jar));
+      expect(await gateAnswered("429", () => tab.run(draw))).toBe("failed");
+      // Busy is over: the same session's refresh goes through.
+      app.gate.open();
+      try {
+        expect(await gateAnswered("200", () => tab.run(draw))).toBe("failed");
+      } finally {
+        app.gate.refuse();
+      }
+      expect(await tab.run(statuses)).toEqual([503, 404]);
+    } finally {
+      await chrome?.close();
+      await deleteUser(user);
+    }
+  }, 120_000);
 
   it("lets a link clicked in the app end in a full load of the busy page", async () => {
     let chrome: Chrome | undefined;

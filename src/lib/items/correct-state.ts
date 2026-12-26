@@ -13,7 +13,8 @@ import type { ItemDetail } from "./detail";
 export { TAGS_MAX };
 
 export type TagMessage = TagProblem | { kind: "full"; count: number };
-export type SaveProblem = "failed" | "server_error" | "refused" | "signed_out";
+/** `session_busy`: Tuckaway is busy (USE-226), so nothing was saved. */
+export type SaveProblem = "failed" | "server_error" | "refused" | "session_busy" | "signed_out";
 export type FocusTarget = "heading" | "title" | "add" | "cross" | "save";
 
 export type EditSheet = {

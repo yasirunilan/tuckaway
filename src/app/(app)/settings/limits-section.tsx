@@ -3,6 +3,7 @@
 import { useState } from "react";
 
 import { Button } from "@/components/button";
+import { BUSY_LIMITS_TEXT } from "@/lib/auth/busy-words";
 import { getMyLimits } from "@/lib/limits/actions";
 import type { DataBudget } from "@/lib/limits/data-budget";
 import { ALLOWANCE_LABEL, allowanceLine, allowanceTime, allowanceValue } from "@/lib/limits/data-budget-words";
@@ -14,6 +15,7 @@ import type { BudgetStatus } from "@/lib/budget/status";
 
 import { AllowanceNotice } from "../allowance-notice";
 import { usePauseClock } from "../budget-notice";
+import { BusyLine } from "../busy-line";
 import { useSave } from "../save-provider";
 import { ErrorLine, SignedOut } from "./messages";
 import { SettingsReadingNotice } from "./reading-notice";
@@ -32,7 +34,7 @@ import { SettingsReadingNotice } from "./reading-notice";
 
 const fetcher = (input: string, init: RequestInit) => fetch(input, init);
 
-type Load = { busy: boolean; error: "signed_out" | "failed" | null };
+type Load = { busy: boolean; error: "signed_out" | "session_busy" | "failed" | null };
 
 export function LimitsSection({
   owner,
@@ -66,7 +68,7 @@ export function LimitsSection({
     }
     // Another account's session: the whole screen goes, and nothing from the reply is kept.
     if (result.error === "account_changed") return tell({ type: "account_changed" });
-    setLoad({ busy: false, error: result.error === "signed_out" ? "signed_out" : "failed" });
+    setLoad({ busy: false, error: result.error === "signed_out" || result.error === "session_busy" ? result.error : "failed" });
   }
 
   return (
@@ -89,7 +91,9 @@ export function LimitsSection({
         </>
       ) : (
         <div className="mt-4 px-4 md:px-0">
-          <div role="alert">{load.error === "signed_out" ? <SignedOut /> : <ErrorLine>{LIMITS_UNREADABLE}</ErrorLine>}</div>
+          <div role="alert">
+            {load.error === "signed_out" ? <SignedOut /> : load.error === "session_busy" ? <BusyLine>{BUSY_LIMITS_TEXT}</BusyLine> : <ErrorLine>{LIMITS_UNREADABLE}</ErrorLine>}
+          </div>
           {load.error === "signed_out" ? null : (
             <Button variant="outlined" onClick={() => void reload()} aria-disabled={load.busy || undefined} className="mt-3 w-auto! px-5 aria-disabled:text-muted">
               {load.busy ? "Loading…" : "Try again"}

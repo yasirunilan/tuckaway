@@ -4,6 +4,8 @@ import { Activity, createElement, type ActivityProps, type ComponentProps, type 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { resetInvitationMemory } from "@/lib/android/play-test-client";
+import { BUSY_INVITATION_TEXT } from "@/lib/auth/busy-words";
+import { sessionBusyResponse } from "@/lib/auth/session-busy";
 import { clearDeletedNotice, resetOpened } from "@/lib/items/opened";
 import { toListItem, type ItemsPage, type ListItem } from "@/lib/items/summary";
 
@@ -241,6 +243,8 @@ describe("the invitation to the Play test", () => {
     ["a limit", status(429, { error: "slow_down", retryAfter: 30 }, { "retry-after": "30" })],
     ["the invitation turned off meanwhile", status(404)],
     ["a 200 that is not a record", () => Response.json({ closed: false })],
+    // USE-226: "Become a tester" says nothing when its record fails, busy or not.
+    ["the busy answer", () => sessionBusyResponse()],
   ])("after the Play link, %s changes nothing on screen", async (_what, answer) => {
     const network = server(...(answer ? [answer] : []));
     render(home());
@@ -326,6 +330,36 @@ describe("the invitation to the Play test", () => {
     await network.answer();
     expect(screen.getByText(words)).toBeTruthy();
     expect(document.activeElement).toBe(box);
+  });
+
+  // USE-226, B31: busy is never red. It takes the done line's place and focus, as the failure line does.
+  it("No thanks then the busy answer: B31 takes the done line's place and focus, with the clock in `pending`", async () => {
+    const network = server(() => sessionBusyResponse());
+    render(home());
+    fireEvent.click(noThanks()!);
+    await settle();
+    const done = screen.getByText(CLOSED).closest("p")!;
+    expect(document.activeElement).toBe(done);
+    await network.answer();
+    expect(screen.queryByText(CLOSED)).toBeNull();
+    expect(screen.queryByText(FAILED)).toBeNull();
+    const line = screen.getByText(BUSY_INVITATION_TEXT).closest("p")!;
+    expect(document.activeElement).toBe(line);
+    expect(line).not.toBe(done);
+    expect(line.className).toContain("text-pending");
+    expect(line.className).not.toContain("text-danger");
+    expect(line.hasAttribute("data-fade-in")).toBe(true);
+    expect(line.querySelector("svg path")?.getAttribute("d")).toBe("M10 6v4l2.5 1.5");
+  });
+
+  it("No thanks then a plain 503: today's failure line", async () => {
+    const network = server(status(503, { error: "unavailable" }));
+    render(home());
+    fireEvent.click(noThanks()!);
+    await settle();
+    await network.answer();
+    expect(screen.getByText(FAILED)).toBeTruthy();
+    expect(screen.queryByText(BUSY_INVITATION_TEXT)).toBeNull();
   });
 
   it("No thanks then the invitation turned off meanwhile: the done line stays, with no failure", async () => {
