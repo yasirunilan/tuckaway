@@ -131,10 +131,13 @@ jobs:
     # so one run reports every problem.
     if: ${{ !cancelled() && needs.secrets.outputs.code != 'false' && needs.secrets.outputs.database != 'false' }}
     runs-on: ubuntu-latest
-    # The job's usual time is under 40% of its limit, so that a slow runner
-    # and the tests of the coming weeks fit, and a hang still stops the run
-    # (CONTRIBUTING.md, "What CI runs").
-    timeout-minutes: 25
+    # 45 minutes, the most that scripts/ci-plan.test.ts allows. On 26 December
+    # 2026 the job took 20 to 25 minutes on a pull request, most of it
+    # pnpm test:built, and two runs were cancelled at the old 25-minute limit
+    # with no test failed. 25 minutes is 56% of 45: under the 60% at which
+    # CONTRIBUTING.md ("What CI runs") says to raise a limit or split a job,
+    # but not under its 40%. USE-345 splits the job to bring it back under.
+    timeout-minutes: 45
     steps: &checks
       # First, so that nothing in this job holds one of the ports yet. Docker
       # binds the local stack's ports (supabase/config.toml) as it starts, in
@@ -275,8 +278,8 @@ jobs:
     needs: secrets
     if: ${{ !cancelled() && needs.secrets.outputs.code != 'false' && needs.secrets.outputs.database != 'false' }}
     runs-on: ubuntu-latest
-    # Under 40% of the limit again, as for `checks`. test:db grows fastest: it
-    # took about 8 minutes on 22 December 2026 and about 11 on 24 December.
+    # Under 40% of the limit. test:db took about 8 minutes on 22 December 2026
+    # and about 11 on 24 December, and the job 9 to 15 on 25 and 26 December.
     timeout-minutes: 40
     steps:
       - name: Reserve the local stack's ports
