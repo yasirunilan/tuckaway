@@ -189,7 +189,14 @@ The product owner split A into the build issues USE-309 to USE-324 (comment e824
 
 **How to read this section.**
 * It is the target for those build issues. Each part names the issue that builds it ([A9. Build issues](#a9-build-issues)).
-* Until a part is built, the rest of this file describes what is built, and stays true. Built so far: the add sheet's movement and the switch's (USE-311), and moments 2 and 3, a press that shows at once, and S5 (USE-309).
+* Until a part is built, the rest of this file describes what is built, and stays true. Built so far:
+  * moments 2 and 3, a press that shows at once, and S5 (USE-309);
+  * moment 1, S1 and S4: pages fade in, with no white flash in dark (USE-310);
+  * the add sheet's movement and the switch's (USE-311);
+  * moments 6, 8, 9 and 14, and S2: rows, pictures and notices fade in (USE-312);
+  * S3: a tapped item opens at once with its title (USE-313);
+  * moments 4 and 5 for every other sheet (USE-332);
+  * moment 15: a waiting row on home fills in by itself (USE-336).
 * When a part lands, its build issue moves the values from here into the sections they belong to, such as [Components](#components) or [Home (USE-18)](#home-use-18). It then marks the part here "Built in USE-nnn".
 * Where this section and another disagree about a part that isn't built yet, this section is the plan and the other is the app.
 
@@ -286,20 +293,21 @@ Rows and dividers stay square. A part that this file gives its own radius keeps 
 | Fields; primary and danger buttons | 3.25rem | 3.25rem, 10px corners |
 | Outlined and outlined danger buttons | 48px | **3.25rem** |
 | Outlined button inside a row | 44px | **3rem** |
-| Text buttons, including the top bar's actions | At least 44px | At least **3rem** tall and **48px** wide |
+| Text buttons, including the top bar's actions | At least 44px | At least **3rem** tall and **48px** wide. The pressed fill reaches **8px** past the label and icon on each side, without moving them |
 | Icon buttons: the sheet's and the full-size view's close, search's clear, the edit sheet's tag crosses | 44px square | **48px** square |
 | Item row (USE-323) | 14px top and bottom padding, 56px picture | **16px** padding, **64px** picture |
 | Switch row | At least 56px | Unchanged |
 
 **Nothing tappable is under 48px**, except a link inside a sentence, as today (WCAG 2.5.8 exempts inline links). Heights in rem grow with the text size, as today. Icons, pictures, tiles, the logo mark and the switch stay in px.
 
-**Motion.** The three tokens and two curves of USE-296's part 4, and the saved row's own length. Each build issue adds the ones it uses.
+**Motion.** The lengths and two curves of USE-296's part 4, with the sheet's length as two tokens, one for opening and one for closing, and the saved row's own length. Each build issue adds the ones it uses.
 
 | Token | Value | Use |
 |---|---|---|
 | `motion-fast` | 100ms | Presses, colour changes, messages fading in, rows replacing loading bars, and every reduced-motion fade |
 | `motion-base` | 180ms | A page arriving, pictures, the switch, a swiped row settling |
-| `motion-sheet` | 240ms in, 180ms out | Sheets and the desktop dialog |
+| `motion-sheet-in` | 240ms | A sheet or the desktop dialog opening |
+| `motion-sheet-out` | 180ms | A sheet or the desktop dialog closing |
 | `motion-saved` | 600ms | A row's tint when it has just arrived (moment 6). The one change longer than 240ms, and it moves nothing |
 | `ease-arrive` | `cubic-bezier(0.2, 0, 0, 1)` | Things arriving: fast start, gentle stop |
 | `ease-leave` | `cubic-bezier(0.3, 0, 1, 1)` | Things leaving: gentle start, fast exit. Leaving is always shorter than arriving |
@@ -461,7 +469,8 @@ Rows and dividers stay square. A part that this file gives its own radius keeps 
 **Buttons** (USE-320; presses built in USE-309).
 * Primary, outlined, danger and outlined danger buttons have 10px corners (was 6px).
 * Heights are as in A2: 3.25rem for each of these, 3rem for an outlined button inside a row, and at least 3rem for a text button.
-* The pressed state is moment 3 in A6. Hover, disabled and busy stay as they are. Built in USE-309: **Press** under [Components](#components).
+* A text button's pressed fill reaches 8px past its label and icon on each side, without moving them.
+* The pressed state is moment 3 in A6. Hover keeps its colours and fades in and out over 100ms, as a press does, except on "Continue with Google". Disabled and busy stay as they are. Built in USE-309: **Press** under [Components](#components).
 * "Continue with Google" grows with the outlined button to 3.25rem. It keeps its 4px corners, which are Google's rectangular shape ([Continue with Google (USE-119)](#continue-with-google-use-119)).
 * **Two buttons side by side stack when they don't fit.** The only pair A adds is on the item page (A5).
 
@@ -1056,8 +1065,9 @@ When the wordmark and the action do not fit on one line, as on a 320px screen at
 
 **Press** (look A, moments 2 and 3, built in USE-309). A tap shows at once, so even a quick one is seen. Nothing waits for it: the tap opens, saves or starts its action as it always has, and focus goes where it always went.
 * **A row that is a link,** an item row or home's import row, fills with `sunken` as soon as it is pressed. The fill fades out over 100ms `ease-leave` after release. Nothing on the row moves.
-* **Every button, and every link drawn as one,** takes its pressed fill and shrinks to 98% over 100ms `ease-arrive`, and comes back on release. A primary button, the Save button among them, turns `accent-hover`. A danger button takes its hover colour. An outlined, outlined danger, text or icon button, such as a sheet's close button, gets the `sunken` fill. A text button's fill has the 6px radius and is the size of the button, so it sits close to its label and icon. USE-320 gives it 8px of room on each side, without moving the label.
+* **Every button, and every link drawn as one,** takes its pressed fill and shrinks to 98% over 100ms `ease-arrive`, and comes back on release. A primary button, the Save button among them, turns `accent-hover`. A danger button takes its hover colour. An outlined, outlined danger, text or icon button, such as a sheet's close button, gets the `sunken` fill. A text button's fill has the 6px radius and is the size of the button, so it sits close to its label and icon. USE-320 makes it reach 8px past its label and icon on each side, without moving them.
 * **"Continue with Google"** keeps Google's own pressed overlay ([Continue with Google (USE-119)](#continue-with-google-use-119)) and only shrinks.
+* **Hover, with a mouse,** on a row or a button keeps the colours it had. Its fill fades in and out over the same 100ms and curve as the press: `ease-leave` on a row, `ease-arrive` on a button. As the pointer crosses a list, the fill passes from row to row without a jump. "Continue with Google" is the one exception: its overlay is Google's own and shows at once, as before. A press still shows as moments 2 and 3 say. A phone has no hover. (Designer's decision, after USE-309.)
 * **With reduced motion,** a press changes colour only. Nothing shrinks.
 * **A disabled or busy button** shows no press, as before.
 * **Contrast** on every pressed fill is in A2's table: `on-accent` on `accent-hover` is 9.45 to 1 light and 10.06 dark, and every text colour on `sunken` is at least 5.08.
@@ -1081,7 +1091,7 @@ When the wordmark and the action do not fit on one line, as on a 320px screen at
 
 **Item row.** Flat row, 16px side padding, 14px top and bottom padding, at least 64px tall, 1px `border` hairline between rows. Title on the first line in `title`, at most two lines, then an ellipsis. Metadata line below in `meta`: kind icon, then text parts separated by " · ". When the metadata line wraps, no line starts or ends with the " · " separator. A 56px thumbnail with 6px radius sits on the right, 12px from the text, when the item has one or is waiting for one. In search results a row can carry one more line under the metadata, the reason it matched, in `meta` and `muted`. See [Search](#search-use-20).
 
-Every row is a link to its item. The link is the title, and its hit area is stretched over the whole row, so the row itself is the target. The title is not underlined. Hover with a mouse and pressed: the row fills with `sunken`. Pressed, the fill shows at once and fades out over 100ms after release (**Press**, above). Keyboard focus: the 2px `accent` outline drawn just inside the row's edges. There is no chevron. A screen reader hears the kind and the title as the link's name, then the metadata and the status. The row of an image that is still uploading is not a link. Text in a row cannot be selected by dragging: the row is one link, so a drag on it drags the link, and on a phone it scrolls. Nothing is added to change that either way. To copy a title, a note or an address, open the item: everything there can be selected, and "Copy link" copies the address. Search result rows behave the same. (Designer's decision, USE-32.)
+Every row is a link to its item. The link is the title, and its hit area is stretched over the whole row, so the row itself is the target. The title is not underlined. Hover with a mouse and pressed: the row fills with `sunken`. With a mouse, the fill fades in and out over 100ms. Pressed, the fill shows at once and fades out over 100ms after release (**Press**, above). Keyboard focus: the 2px `accent` outline drawn just inside the row's edges. There is no chevron. A screen reader hears the kind and the title as the link's name, then the metadata and the status. The row of an image that is still uploading is not a link. Text in a row cannot be selected by dragging: the row is one link, so a drag on it drags the link, and on a phone it scrolls. Nothing is added to change that either way. To copy a title, a note or an address, open the item: everything there can be selected, and "Copy link" copies the address. Search result rows behave the same. (Designer's decision, USE-32.)
 
 | Kind | Title | Metadata when ready | Right side |
 |---|---|---|---|
@@ -1859,7 +1869,7 @@ The Save button opens a sheet. Focus goes to the text field.
 - From 768px wide, the list is a single column 640px wide, centred, with 24px side margins.
 - The Save button moves into the top bar, to the left of "Settings" with an 8px gap, 44px tall. The top bar's content lines up with the column.
 - The add control is a dialog, 480px wide, centred, 12px radius on all corners, 24px padding, over the same scrim. Same contents and order.
-- Rows are links and gain a `sunken` background on hover. From 768px a row has 12px side padding inside the column, so the fill and the focus outline never touch the text. The section label has the same 12px padding so it lines up with the titles.
+- Rows are links and gain a `sunken` background on hover, which fades in and out over 100ms (**Press** under [Components](#components)). From 768px a row has 12px side padding inside the column, so the fill and the focus outline never touch the text. The section label has the same 12px padding so it lines up with the titles.
 
 ### Do not approximate
 
