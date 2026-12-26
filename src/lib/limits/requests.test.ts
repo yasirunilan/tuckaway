@@ -20,6 +20,7 @@ import {
   REQUEST_KINDS,
   REQUEST_LIMIT_SETTINGS,
   RequestCountError,
+  RequestKindUnknownError,
   requestLimitOrReport,
   slowDownResponse,
   takeImageFile,
@@ -48,6 +49,8 @@ describe("the deployment's request limits (USE-116)", () => {
       capture: { perMinute: 60, perDay: 300 },
       // USE-130: in 256 KiB units. The owner's decision of 10 December 2026.
       image: { perMinute: 200, perDay: 400 },
+      // USE-336: home's asks about its waiting rows, 6 a minute (line 5).
+      status: { perMinute: 6, perDay: 600 },
     });
     expect(REQUEST_LIMIT_SETTINGS).toEqual({
       search: "REQUEST_LIMIT_SEARCH",
@@ -55,6 +58,7 @@ describe("the deployment's request limits (USE-116)", () => {
       item: "REQUEST_LIMIT_ITEM",
       capture: "REQUEST_LIMIT_CAPTURE",
       image: "REQUEST_LIMIT_IMAGE",
+      status: "REQUEST_LIMIT_STATUS",
     });
   });
 
@@ -162,6 +166,22 @@ describe("takeRequest", () => {
     const failure = await takeRequest(client(answer), "capture", { perMinute: 1, perDay: 1 }).catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(RequestCountError);
     expect(String((failure as Error).message)).not.toContain(SENTINEL);
+  });
+
+  // USE-336: the status endpoint answers 503 not_ready on a database without its migration.
+  it("tells a kind the database does not know (22023) apart, still as a failed count, carrying nothing from the answer", async () => {
+    const failure = await takeRequest(client({ data: null, error: { code: "22023", message: SENTINEL } }), "status", { perMinute: 1, perDay: 1 }).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(RequestKindUnknownError);
+    expect(failure).toBeInstanceOf(RequestCountError);
+    expect(String((failure as Error).message)).not.toContain(SENTINEL);
+    // Any other code is a plain failed count.
+    const other = await takeRequest(client({ data: null, error: { code: "22003", message: SENTINEL } }), "status", { perMinute: 1, perDay: 1 }).catch((error: unknown) => error);
+    expect(other).toBeInstanceOf(RequestCountError);
+    expect(other).not.toBeInstanceOf(RequestKindUnknownError);
+    // The image counts take no kind: their 22023 is a refused argument, a plain failed count.
+    const units = await takeImageRequest(client({ data: null, error: { code: "22023", message: SENTINEL } }), { rate: 1, sent: 0 }, { perMinute: 1, perDay: 1 }).catch((error: unknown) => error);
+    expect(units).toBeInstanceOf(RequestCountError);
+    expect(units).not.toBeInstanceOf(RequestKindUnknownError);
   });
 
   it("fails when the call itself throws", async () => {

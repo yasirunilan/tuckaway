@@ -6,7 +6,8 @@ export const REGION_HOLD_MS = 1500;
 export const REGION_GAP_MS = 50;
 
 /**
- * One live region of the import and export pages. Each text stays at least
+ * One live region of the import and export pages, and of home (USE-336).
+ * Each text stays at least
  * 1.5 s before the next replaces it, so none is lost; the region is emptied
  * first so the same words twice in a row are read twice. `clear` empties the
  * queue and the region.
@@ -17,15 +18,21 @@ export const REGION_GAP_MS = 50;
  * is still waiting is said once the page is shown again (USE-149). A text
  * leaves the queue only when it is written into the region, so one cut off
  * by hiding is said on coming back.
+ *
+ * While `held`, as while a sheet is open over the page, which makes the rest
+ * of it inert, a text waits too. Once it is no longer held the queue goes on
+ * after `REGION_HOLD_MS`, so what the sheet said as it closed, such as
+ * "Saved.", is heard first (USE-336).
  */
-export function useRegion(): [string, (text: string) => void, () => void] {
+export function useRegion(held = false): [string, (text: string) => void, () => void] {
   const [text, setText] = useState("");
   const queue = useRef<string[]>([]);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const shown = useRef(false);
+  const holding = useRef(held);
 
   const next = useCallback(function next() {
-    if (queue.current.length === 0) {
+    if (queue.current.length === 0 || holding.current) {
       timer.current = null;
       return;
     }
@@ -46,10 +53,16 @@ export function useRegion(): [string, (text: string) => void, () => void] {
     };
   }, [next]);
 
+  useEffect(() => {
+    holding.current = held;
+    if (held || !shown.current || timer.current || queue.current.length === 0) return;
+    timer.current = setTimeout(next, REGION_HOLD_MS);
+  }, [held, next]);
+
   const say = useCallback(
     (value: string) => {
       queue.current.push(value);
-      if (shown.current && !timer.current) next();
+      if (shown.current && !timer.current && !holding.current) next();
     },
     [next],
   );
