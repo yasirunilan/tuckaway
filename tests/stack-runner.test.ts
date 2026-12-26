@@ -61,13 +61,16 @@ describe("the projects that run against the stack", () => {
  * work on the stack when it starts. Returns what its reporter heard of each
  * run, and what it wrote to stdout.
  */
-async function check(mode: "run" | "watch"): Promise<{ runs: ReportedRun[]; stdout: string }> {
+async function check(mode: "run" | "watch", more: Record<string, string> = {}): Promise<{ runs: ReportedRun[]; stdout: string }> {
   const folder = mkdtempSync(path.join(tmpdir(), "tuckaway-runner-check-"));
   try {
     writeFileSync(path.join(folder, OTHER_WORK), "");
     // This file's own vitest leaves word for its workers in the environment.
     const env: NodeJS.ProcessEnv = { ...process.env, STACK_RUNNER_CHECK: folder };
     for (const key of Object.keys(env)) if (key.startsWith("VITEST")) delete env[key];
+    // Only CI's built-app jobs name a part; a run here names one only when asked.
+    delete env.BUILT_PART;
+    Object.assign(env, more);
     const { stdout } = await promisify(execFile)(process.execPath, ["tests/stack-runner-check/run.mjs", mode], {
       cwd: ROOT,
       env,
@@ -107,6 +110,17 @@ describe("a run with the stack runner, in a vitest of its own", () => {
     expect(runs).toHaveLength(1);
     expectStopped(runs[0]);
     expect(stdout).toContain(`tests/stack-runner-check/2-alone.test.ts ${NOTE}\n`);
+    expect(stdout).not.toContain(" starts, in part ");
+  }, 120_000);
+
+  // CI's built-app jobs name their part in BUILT_PART, and their logs show
+  // when each file starts, beside the order the sequencer printed (USE-345):
+  // GitHub stamps each line with its time.
+  it("says when each file starts, in a run that names a part in BUILT_PART", async () => {
+    const { runs, stdout } = await check("run", { BUILT_PART: "1/1" });
+    expectStopped(runs[0]);
+    const starts = [...stdout.matchAll(/^(tests\/stack-runner-check\/[\w-]+\.test\.ts) starts, in part 1\/1$/gm)];
+    expect(starts.map(([, file]) => file)).toEqual(["1-stops.test.ts", "2-alone.test.ts", "3-shared.test.ts"].map((file) => `tests/stack-runner-check/${file}`));
   }, 120_000);
 
   it("in watch mode, starts each re-run without the stop an earlier run recorded", async () => {
