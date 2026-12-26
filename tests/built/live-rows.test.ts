@@ -15,8 +15,10 @@ import { startBuiltApp, type BuiltApp } from "./start-app";
 // - while the tab is hidden it asks nothing, and shown again it asks at once,
 //   and the row finished meanwhile turns;
 // - from A's page, an ask that names B's rows answers none of them, and one
-//   whose header names B is refused with 409; after B signs in in a second
-//   tab, A's tab shows that it is out of date and never draws B's rows.
+//   whose header names B is refused with 409; once the browser is signed in
+//   as B in A's own tab, with no signal to it, A's next ask about its waiting
+//   row is refused with 409, the page is taken down without a reload and asks
+//   no more, and nothing of B's is drawn.
 // The worker's part is played by the test: it writes the row's state and
 // sealed title as the worker writes them. No model is called. Each case has a
 // Chrome of its own, so none runs near a minute in one (headless Chrome can
@@ -93,7 +95,7 @@ async function home(): Promise<ChromeTab> {
     window.fetch = (input, init) => {
       const address = String(input);
       if (!address.startsWith("/api/items/status")) return real(input, init);
-      const ask = { at: Date.now(), ids: new URL(address, location.href).searchParams.getAll("id"), status: null };
+      const ask = { at: Date.now(), ids: new URL(address, location.href).searchParams.getAll("id"), account: new Headers(init?.headers).get("x-tuckaway-account"), status: null };
       window.asks.push(ask);
       return real(input, init).then((reply) => ((ask.status = reply.status), reply));
     };
@@ -129,7 +131,7 @@ async function finish(owner: { id: string }, id: string, title: string) {
   if (done.error) throw new Error(`ready: ${done.error.message}`);
 }
 
-const asks = (tab: ChromeTab) => tab.run(`window.asks`) as Promise<{ at: number; ids: string[]; status: number | null }[]>;
+const asks = (tab: ChromeTab) => tab.run(`window.asks`) as Promise<{ at: number; ids: string[]; account: string | null; status: number | null }[]>;
 
 describe("a note saved from home, finished by the worker", () => {
   it("turns ready without a reload within 12 seconds of its save, after at most two asks about it alone, and none before it", async () => {
@@ -200,17 +202,23 @@ describe("another account's rows (threat 53)", () => {
   // signal comes (none comes without BroadcastChannel, or to a suspended tab),
   // A's page is still A's: here the browser's session becomes B's with no
   // signal and with A's tab never hidden, and A's next ask is what finds it.
-  it("once the browser is signed in as B with no signal to A's tab, A's next ask shows the tab is out of date, and nothing of B's is drawn", async () => {
+  it("once the browser is signed in as B with no signal to A's tab, A's next ask is refused, the page is taken down without a reload and asks no more, and nothing of B's is drawn", async () => {
     const tab = await home();
     // Anything of B's drawn in A's tab, from now on.
     await tab.run(`(() => {
       window.sawB = false;
-      window.sameDocument = true;
       new MutationObserver(() => { if (document.body.textContent.includes(${JSON.stringify(B_NAME)})) window.sawB = true; }).observe(document.body, { childList: true, characterData: true, subtree: true });
       return true;
     })()`);
-    await saveNote(tab, THIRD);
-    // B's session cookies, and none of A's that B's doesn't replace, as B's sign-in leaves the browser.
+    // The note stays waiting: its job is parked, and nothing finishes it.
+    const { id } = await saveNote(tab, THIRD);
+    // A's own rows, before: the note and the rows A had.
+    const shown = () => tab.run(`(() => { ${PARTS} return { note: !!rowSaying(${JSON.stringify(THIRD)}), had: document.body.innerText.includes("live-rows-a title"), rows: document.querySelectorAll('main li a[href^="/items/"]').length }; })()`) as Promise<{ note: boolean; had: boolean; rows: number }>;
+    const before = await shown();
+    expect(before.note).toBe(true);
+    expect(before.had).toBe(true);
+    expect(before.rows).toBeGreaterThan(1);
+    // As B's sign-in leaves the browser: B's session cookies, and none of A's that B's don't replace. The tab stays in front, and no page is loaded.
     await tab.setCookies(app.base, b.jar);
     for (const name of a.jar.keys()) if (!b.jar.has(name)) await tab.send("Network.deleteCookies", { name, url: `${app.base}/` });
     const switched = Date.now();
@@ -218,17 +226,22 @@ describe("another account's rows (threat 53)", () => {
       await tab.waitFor(`document.body.textContent.includes("This tab is out of date")`, "A's tab out of date");
     } catch (error) {
       // What A's tab shows instead, and what its asks were answered, without any row's words.
-      const shown = await tab.run(`JSON.stringify({ at: location.pathname, sameDocument: window.sameDocument === true, visibility: document.visibilityState, headings: [...document.querySelectorAll("h1, h2")].map((h) => h.textContent.slice(0, 60)), asks: (window.asks ?? []).map((ask) => ({ at: ask.at, status: ask.status })) })`);
-      throw new Error(`${(error as Error).message} A's tab: ${String(shown)}`);
+      const state = await tab.run(`JSON.stringify({ at: location.pathname, sameDocument: window.sameDocument === true, visibility: document.visibilityState, headings: [...document.querySelectorAll("h1, h2")].map((h) => h.textContent.slice(0, 60)), asks: (window.asks ?? []).map((ask) => ({ at: ask.at, status: ask.status })) })`);
+      throw new Error(`${(error as Error).message} A's tab: ${String(state)}`);
     }
-    // Found by an ask, in the same document: no reload drew it.
-    expect(await tab.run(`window.sameDocument === true`)).toBe(true);
-    const refused = (await asks(tab)).filter((ask) => ask.at >= switched);
-    expect(refused.map((ask) => ask.status)).toEqual([409]);
-    // A few more seconds, for anything that would still draw or ask.
-    await wait(3000);
+    // Taken down: none of A's rows is left, the note's or the ones A had.
+    expect(await shown()).toEqual({ note: false, had: false, rows: 0 });
+    // Longer than the fast pace, with the note still waiting, for any ask that would still come. A connection
+    // that comes back restarts the asks after a failure; the tab hears no session signal from it.
+    await wait(6000);
+    await tab.run(`(window.dispatchEvent(new Event("online")), true)`);
+    await wait(7000);
+    // One ask after the switch: the page's own, about its waiting note, for A, refused.
+    const after = (await asks(tab)).filter((ask) => ask.at >= switched);
+    expect(after).toEqual([{ at: after[0]?.at, ids: [id], account: a.id, status: 409 }]);
+    // In the same document: no reload drew any of this.
+    expect(await tab.run(`window.sameDocument === true`), "no reload").toBe(true);
     expect(await tab.run(`window.sawB`)).toBe(false);
     expect(await tab.run(`document.body.textContent.includes(${JSON.stringify(B_NAME)})`)).toBe(false);
-    expect((await asks(tab)).filter((ask) => ask.at >= switched)).toHaveLength(1);
   }, 60_000);
 });
