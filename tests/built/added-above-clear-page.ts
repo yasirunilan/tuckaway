@@ -180,7 +180,7 @@ export const rowsClearOfSave = (tab: ChromeTab, clearance: number) =>
 
 /** Whether the row still saving is wholly on screen, with its top below the top of the screen. */
 export const savingRowOnScreen = (tab: ChromeTab) =>
-  tab.run(`(() => { ${PARTS} const box = savingRow().getBoundingClientRect(); return box.top >= 0 && box.bottom <= innerHeight; })()`) as Promise<boolean>;
+  tab.run(`(() => { ${PARTS} const rect = savingRow().getBoundingClientRect(); return rect.top >= 0 && rect.bottom <= innerHeight; })()`) as Promise<boolean>;
 
 /**
  * Answers the held save with a server error and waits until its row reads
