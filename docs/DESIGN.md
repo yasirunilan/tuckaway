@@ -32,7 +32,7 @@ Designed on 22 December 2026 and built in USE-162's pull request 1, with the wor
 
 Designed on 22 December 2026, with the words awaiting the owner's approval on USE-221: "Lost your authenticator app?" no longer sends anyone to the README. It tells the person to email this Tuckaway's contact address from their account's own address, and what happens next, as the README's "Requests about an account" says (USE-118). See [5. A lost phone](#5-a-lost-phone).
 
-Designed on 22 December 2026, not built, with the words awaiting the owner's approval: while Tuckaway is busy, Settings, the item page, the Play test invitation, account deletion, the export's count, starting an import and reading its setting say so in their own places, and thumbnails load again once it isn't (USE-226), see [Tuckaway is busy in the other places (USE-226)](#tuckaway-is-busy-in-the-other-places-use-226).
+Designed on 22 December 2026 and built in USE-226, with the words the owner approved word for word on 22 December 2026: while Tuckaway is busy, Settings, the item page, the Play test invitation, account deletion, the export's count, starting an import and reading its setting say so in their own places, and thumbnails load again once it isn't (USE-226), see [Tuckaway is busy in the other places (USE-226)](#tuckaway-is-busy-in-the-other-places-use-226).
 
 ## How to use this file
 
@@ -8402,7 +8402,7 @@ On screen, through all of these:
 
 ## Tuckaway is busy in the other places (USE-226)
 
-*Designer, 22 December 2026* (the comment "Design: busy in the other places" on USE-226). Built in USE-226. The words, B16 to B36, need the owner's approval word for word. This section follows [Tuckaway is busy (USE-162)](#tuckaway-is-busy-use-162) and arch194's plan (comment 04b915ca on USE-162, 1f and 1g). It replaces that section's proposal in [Later (USE-226)](#later-use-226). The designer checked wrapping at 320px with 200% text, in light and dark, in a throwaway mock built from this file's tokens. The mock is not in the repository.
+*Designer, 22 December 2026* (the comment "Design: busy in the other places" on USE-226). Built in USE-226, with the words B16 to B36 word for word. This section follows [Tuckaway is busy (USE-162)](#tuckaway-is-busy-use-162) and arch194's plan (comment 04b915ca on USE-162, 1f and 1g). It replaces that section's proposal in [Later (USE-226)](#later-use-226). The designer checked wrapping at 320px with 200% text, in light and dark, in a throwaway mock built from this file's tokens. The mock is not in the repository.
 
 USE-162 tells people that Tuckaway is busy on the busy page, in search, in "Show more", in the add sheet, on the share page, in a running import and while the export builds. USE-226 does the same in every other place, which until now shows its own failure words:
 * Settings: capture tokens, limits, "Don't analyze new items", the authenticator app and "Sign out everywhere";
@@ -8488,7 +8488,7 @@ USE-162 tells people that Tuckaway is busy on the busy page, in search, in "Show
   * The second try draws the image again, still loaded lazily, so only rows near the screen load at once.
   * It never tries on a timer or while busy, and no thumbnail asks the session check: each check while busy uses up the allowance the proxy is waiting for.
 * **The item page's picture.** Its placeholder stays, with the image icon. B28 shows under it, and "Try again" (named "Try again to show the image") below that, as for its other failures. A press loads the picture once busy is over, without reloading the page. It never tries by itself.
-  * With USE-148's retry states (designed, not merged), busy after a press is answered as the minute's limit is: B28 takes the message's space, "Try again" stays, and focus stays on it.
+  * With USE-148's retry states ([Retry states (USE-148)](#retry-states-use-148)), a press under B28 keeps that line's space while the page asks, as a press under the picture's other lines does. Busy after a press is answered as the minute's limit is: B28 takes the message's space, "Try again" stays, and focus stays on it.
 * **"View full size"** shows only once the picture has loaded, so it never meets busy.
 
 ### 5. Phone, 320px, 200% text, desktop and dark
@@ -8543,7 +8543,7 @@ Both draw the background as `#FCF9F4`. Build to the tokens instead: `#FAF7F2`.
 
 ### Words for the owner's approval (USE-226)
 
-The leads, "Not started." and the code steps' notices are existing words. B6's sentences are USE-162's. These are the full new lines, numbered after USE-162's B1 to B14. B15 is not used: it was USE-162's withdrawn "Sign out" failure line.
+The leads, "Not started." and the code steps' notices are existing words. B6's sentences are USE-162's. These are the full new lines, numbered after USE-162's B1 to B14. B15 is not used: it was USE-162's withdrawn "Sign out" failure line. The owner approved every line in the table, word for word, on 22 December 2026 (comment 038f3bb2 on USE-226). They are built in `src/lib/auth/busy-words.ts`.
 
 | # | Where | Words |
 |---|---|---|
@@ -8580,7 +8580,7 @@ If the owner chooses USE-162's W2, nothing here changes: W2 changes only the bus
   * "Wait a few minutes" in B33, as in the delete page's other code notices;
   * the thumbnails' one more try, for every thumbnail that fails (arch194's version: it also covers a spell in which only pictures were asked for).
 * **The architect's, which the design follows:** "Not started." for the two AI controls, and the code steps' notices word for word (the plan, 1f).
-* **The owner's:** B16 to B36, word for word.
+* **The owner's:** B16 to B36, word for word. Decided on 22 December 2026 (038f3bb2).
 
 ## Accessibility checks
 
