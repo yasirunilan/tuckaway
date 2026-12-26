@@ -2,6 +2,7 @@ import { act, fireEvent, render } from "@testing-library/react";
 import { Activity, createElement, Profiler, useEffect, useLayoutEffect, useReducer, useRef, useState, type ActivityProps, type ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { BUSY_DELETE_ITEM_TEXT, BUSY_SIGN_OUT_EVERYWHERE_TEXT } from "@/lib/auth/busy-words";
 import { initialSecondStepScreen, secondStepReducer, type SecondStepAction, type Setup } from "@/lib/auth/second-step-screen";
 import type { ItemDetail } from "@/lib/items/detail";
 import { deleteItem } from "@/lib/items/detail-client";
@@ -63,8 +64,11 @@ const slid = () => act(async () => slidOut(dialog()));
 /** Time passes. */
 const wait = (ms: number) => act(async () => void vi.advanceTimersByTime(ms));
 
-/** Closed: what it drew at the close is drawn while it slides, inert, and nothing after. */
-async function keepsUntilGone(close: () => void | Promise<void>, expected: RegExp) {
+/**
+ * Closed: what it drew at the close is drawn while it slides, inert, and
+ * nothing after. `whileSliding` checks more of the sheet mid-slide.
+ */
+async function keepsUntilGone(close: () => void | Promise<void>, expected: RegExp, whileSliding = noop) {
   const before = drawn();
   expect(before).toMatch(expected);
   expect(dialog().inert).toBe(false);
@@ -73,10 +77,18 @@ async function keepsUntilGone(close: () => void | Promise<void>, expected: RegEx
   expect(sliding(dialog())).toBe(true);
   expect(drawn()).toBe(before);
   expect(dialog().inert).toBe(true);
+  whileSliding();
   await slid();
   expect(dialog().textContent).toBe("");
   expect(dialog().inert).toBe(false);
 }
+
+/** Text to match as it is written. */
+const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+// The clock's hands, which the error icon doesn't have (USE-226's busy line).
+const CLOCK_HANDS = "M10 6v4l2.5 1.5";
+/** The icon of the line in the sheet's alert region. */
+const alertIcon = () => dialog().querySelector('[role="alert"] p svg path')?.getAttribute("d");
 
 function item(change: Partial<ItemDetail> = {}): ItemDetail {
   return {
@@ -137,6 +149,14 @@ describe("each sheet, closed, keeps what it showed until it has slid out (USE-33
     await keepsUntilGone(() => press("Cancel"), /^Delete this item\?A made-up title.*Couldn't delete this item\. It is still saved\. Check your connection and try again\.DeleteCancel$/);
   });
 
+  // USE-349: a sheet closed while Tuckaway is busy leaves as it was, its busy
+  // line kept with its clock, never the error line (USE-226).
+  it("the delete confirmation, with its busy line and its clock", async () => {
+    render(createElement(DeleteItem, { item: item(), owner: OWNER, onDeleted: noop, onAccountChanged: noop, initial: { open: true, problem: "session_busy" } }));
+    expect(alertIcon()).toBe(CLOCK_HANDS);
+    await keepsUntilGone(() => press("Cancel"), new RegExp(`^Delete this item\\?A made-up title.*${literal(BUSY_DELETE_ITEM_TEXT)}DeleteCancel$`), () => expect(alertIcon()).toBe(CLOCK_HANDS));
+  });
+
   it("the second step, with its setup key, whose QR code's address is let go at the close", async () => {
     const key = ["JBSW", "Y3DP", "EHPK", "3PXP", "MFRG", "GZDF", "MZTW", "Q2LK"].join("");
     const setup: Setup = { factorId: "5f0c6c3e-1d2b-4a5c-9e8f-7a6b5c4d3e2f", key, qrUrl: "blob:http://tuckaway.test/0b9f3c1e-2a4d-4c5e-8f6a-7b8c9d0e1f2a", link: `otpauth://totp/Tuckaway:you?issuer=Tuckaway&secret=${key}`, replacedUnfinished: false };
@@ -161,6 +181,12 @@ describe("each sheet, closed, keeps what it showed until it has slid out (USE-33
   it("sign out everywhere, with its problem line", async () => {
     render(createElement(SignOutEverywhere, { owner: OWNER, activeTokens: 2, importOnDevice: true, authenticator: "on", onAccountChanged: noop, onSeeTokens: noop, initial: { open: true, problem: "offline" } }));
     await keepsUntilGone(() => press("Cancel"), /^Sign out everywhere\?.*Your 2 active capture tokens keep working\..*Check your connection and try again\./);
+  });
+
+  it("sign out everywhere, with its busy line and its clock", async () => {
+    render(createElement(SignOutEverywhere, { owner: OWNER, activeTokens: 2, importOnDevice: true, authenticator: "on", onAccountChanged: noop, onSeeTokens: noop, initial: { open: true, problem: "session_busy" } }));
+    expect(alertIcon()).toBe(CLOCK_HANDS);
+    await keepsUntilGone(() => press("Cancel"), new RegExp(`^Sign out everywhere\\?.*Your 2 active capture tokens keep working\\..*${literal(BUSY_SIGN_OUT_EVERYWHERE_TEXT)}Sign out everywhereCancel$`), () => expect(alertIcon()).toBe(CLOCK_HANDS));
   });
 
   describe("the capture token sheets", () => {
