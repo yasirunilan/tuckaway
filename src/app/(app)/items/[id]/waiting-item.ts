@@ -62,7 +62,7 @@ const LONGEST_TIMER_MS = 2 ** 31 - 1;
  * reckons it, the device's clock and the offset the watch last measured, so
  * a device clock that is off doesn't end a pause early or late. It moves
  * every 30 seconds, and at the moment a timed pause in `budget` ends, so the
- * notice goes then without waiting for an ask (des207's condition,
+ * notice is taken away then, without waiting for an ask (des207's condition,
  * 651b6ca2). The server's time for the first render.
  */
 export function useItemClock(watch: WaitingItemWatch, serverNow: number, budget: BudgetStatus | null): { now: number; inBrowser: boolean } {

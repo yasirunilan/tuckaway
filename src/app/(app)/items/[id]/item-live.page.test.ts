@@ -222,7 +222,7 @@ describe("the item page's waiting item changes by itself (USE-172's PR (b))", ()
     expect(document.querySelector('article > p[role="status"]')!.textContent).toBe("Ready");
   });
 
-  it("says Not analyzed for an item the setting stopped while it waited", async () => {
+  it("says Not analyzed for an item the setting held back as it waited", async () => {
     const network = server();
     draw(detail());
     network.world.finished = "ready";
