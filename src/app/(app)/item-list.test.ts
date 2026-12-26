@@ -170,10 +170,10 @@ describe("the home list, rendered", () => {
     expectOnlyOwnMarkup(html);
   });
 
-  it("makes no link of a row whose id is not a UUID, or of an image still uploading", () => {
+  it("makes no link of a row whose id is not a UUID, or of a row still saving (USE-172)", () => {
     const odd = { ...toListItem(source({ title: "odd" })), id: "../../sign-out" };
-    const uploading = { ...toListItem(source({ kind: "image", sourceUrl: null })), status: "uploading" } as ListItem;
-    const html = render([odd, uploading]);
+    const saving: ListItem = { ...toListItem(source({ kind: "image", sourceUrl: null })), status: "saving" };
+    const html = render([odd, saving]);
     expectOnlyItemLinks(html, []);
     expect(html).toContain("<bdi>odd</bdi>");
   });
@@ -307,17 +307,17 @@ describe("the could-not-load screen", () => {
     expect(html).toContain("Couldn&#x27;t load your items");
     expect(html).toContain("Try again");
     expect(html).not.toContain("<ul");
-    expect(html).not.toContain("Saved in this visit");
+    expect(html).not.toContain("Added in this visit");
     // On its own, the block sits where the empty state does, with 6rem below
     // "Try again", so the floating Save button never covers it (USE-184).
     expect(html).toContain('<section class="px-6 pt-[120px] pb-24 md:px-0 md:pb-0" role="alert">');
   });
 
-  it("lists what is saved while it shows, so a save is not silent", () => {
+  it("lists what is added while it shows, under Added in this visit, so a save is not silent (USE-172)", () => {
     const saved = toListItem(source({ kind: "note", sourceUrl: null, note: "saved-during-outage", skipAi: true }));
     const html = renderLoadError(ALICE, { ...INITIAL_SAVE_STATE, owner: ALICE, added: [saved] });
     expect(html).toContain("Couldn&#x27;t load your items");
-    expect(html).toContain("Saved in this visit");
+    expect(html).toContain("Added in this visit");
     expect(html).toContain("<bdi>saved-during-outage</bdi>");
     // The saved rows come first, then the error block 40px below the last row.
     expect(html.indexOf("saved-during-outage")).toBeLessThan(html.indexOf("Couldn&#x27;t load your items"));
@@ -329,7 +329,7 @@ describe("the could-not-load screen", () => {
     const saved = toListItem(source({ kind: "note", sourceUrl: null, note: "alice-private-note" }));
     const html = renderLoadError(BOB, { ...INITIAL_SAVE_STATE, owner: ALICE, added: [saved] });
     expect(html).not.toContain("alice");
-    expect(html).not.toContain("Saved in this visit");
+    expect(html).not.toContain("Added in this visit");
   });
 });
 
@@ -461,8 +461,8 @@ describe("search on home", () => {
     expect(stale).not.toContain("<a");
   });
 
-  it("gives a result that is still uploading no link", () => {
-    const html = show(settled({ items: [found({ status: "uploading" })], more: false }));
+  it("gives a result that is still saving no link", () => {
+    const html = show(settled({ items: [found({ status: "saving" })], more: false }));
     expectOnlyItemLinks(html, []);
   });
 

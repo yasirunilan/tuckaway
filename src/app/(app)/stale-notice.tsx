@@ -3,6 +3,10 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/button";
+import { isLastSheet } from "@/lib/save/state";
+
+import { ReloadOrHome } from "./reload-or-home";
+import { useSave } from "./save-provider";
 
 /** Marks the notice's heading, so the add sheet can find it as it closes. */
 const HEADING = "data-stale-heading";
@@ -23,7 +27,10 @@ export function focusStaleNotice(): boolean {
  * Shown in place of every item once the server has said that the session
  * belongs to another account than this page was drawn for. Nothing held for
  * either account is drawn beside it. The button loads the page again, as a
- * new document, for whoever is signed in now.
+ * new document, for whoever is signed in now, but never while something
+ * added in this visit could be lost unseen (USE-172, "Copy first"): on home
+ * it shows only once nothing more can come back in the sheet, and on any
+ * other page it opens home instead while something can.
  *
  * Where focus goes is one rule on every screen that shows it (USE-248,
  * docs/DESIGN.md "Out-of-date notice"). Focus that went with the screen, or
@@ -35,12 +42,15 @@ export function focusStaleNotice(): boolean {
  * focus as it closes.
  */
 export function StaleNotice({
+  home = false,
   notDeleted = false,
   notChanged = false,
   notSignedOut = false,
   authenticator = null,
   accountNotDeleted = false,
 }: {
+  /** Drawn on home, under the sheet that brings back what isn't saved. */
+  home?: boolean;
   notDeleted?: boolean;
   /** When saving a correction was what found out (USE-50). */
   notChanged?: boolean;
@@ -86,9 +96,22 @@ export function StaleNotice({
         {authenticator === "not_turned_off" ? " The authenticator app wasn't turned off." : null}
         {accountNotDeleted ? " No account was deleted." : null}
       </p>
-      <Button variant="outlined" onClick={() => window.location.reload()} className="mt-6">
-        Reload
-      </Button>
+      {home ? <HomeReload /> : <ReloadOrHome variant="outlined" className="mt-6" />}
     </section>
+  );
+}
+
+/**
+ * Home's "Reload", which only shows once nothing added in this visit can
+ * come back in the sheet: while a save is still on its way, the notice shows
+ * without it. Nothing is said when it appears.
+ */
+function HomeReload() {
+  const { state } = useSave();
+  if (!isLastSheet(state)) return null;
+  return (
+    <Button variant="outlined" onClick={() => window.location.reload()} className="mt-6">
+      Reload
+    </Button>
   );
 }

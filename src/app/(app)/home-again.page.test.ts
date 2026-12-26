@@ -9,7 +9,7 @@ import { keptHome } from "@/lib/items/kept-home";
 import { noteDeleted, noteDrawn, noteOpened, noteSeen, resetOpened } from "@/lib/items/opened";
 import { toListItem, type ItemsPage, type ListItem } from "@/lib/items/summary";
 import type { SlowDown } from "@/lib/limits/slow-down";
-import { INITIAL_SAVE_STATE } from "@/lib/save/state";
+import { EMPTY_DRAFT, INITIAL_SAVE_STATE } from "@/lib/save/state";
 import { askForList } from "@/lib/search/home-action";
 import { forgetRefusals, noteRefusal } from "@/lib/search/refusal";
 import { SEARCH_PAUSE_MS, SEARCHING_LABEL, SEARCHING_LABEL_MS, startSearch, type SearchState } from "@/lib/search/state";
@@ -26,6 +26,10 @@ import { SettingsLink } from "./top-bar-actions";
 // anything, so home asks by itself; a link to home brings what the server
 // drew for it. Either way home shows what is saved now, and the person's
 // place stays. What the router does is checked by hand, in headless Chrome.
+
+// Opening the sheet warms the save's function with a request of its own
+// (USE-172), which these tests leave out.
+vi.mock("@/lib/save/warm", () => ({ warmSave: () => {} }));
 
 // A plain link keeps its address and attributes, and a press calls its
 // onNavigate, as a Link's does when the router is about to take it.
@@ -1198,7 +1202,18 @@ describe("home shown again with an item saved in this visit", () => {
     let save: (row: ListItem) => void = () => {};
     function Saver() {
       const { dispatch } = useSave();
-      save = (row) => dispatch({ type: "add", key: 0, item: row, announce: "Saved." });
+      // Its row shows at the tap, and is saved when the server says so (USE-172).
+      save = (row) => {
+        dispatch({
+          type: "start",
+          key: 0,
+          item: { ...row, status: "saving" },
+          draft: { ...EMPTY_DRAFT, id: row.id, text: "x" },
+          sending: { kind: "text", input: { kind: "note", id: row.id, note: "x" } },
+          quiet: false,
+        });
+        dispatch({ type: "saved", id: row.id, skipAi: false });
+      };
       return null;
     }
     const initial = { ...INITIAL_SAVE_STATE, owner: OWNER };
@@ -1218,17 +1233,17 @@ describe("home shown again with an item saved in this visit", () => {
     expect(network.asked).toHaveLength(1);
   });
 
-  it("still shows first one that the server has not sent yet, and an image still uploading", async () => {
+  it("still shows first one that the server has not sent yet, and a row still saving", async () => {
     const newest = item(30, { status: "pending", title: "Saved just now" });
-    const uploading = item(3, { kind: "image", status: "uploading", title: "Image" });
-    const { drawn } = visit([newest, uploading]);
+    const saving = item(3, { kind: "image", status: "saving", title: "Image" });
+    const { drawn } = visit([newest, saving]);
     server();
     const view = render(drawn("visible", OLD));
     view.rerender(drawn("visible", NEW));
     await settle();
-    expect(titles().map((title) => title?.replace(/ ?(Uploading…|·).*/, ""))).toEqual(["Saved just now", "Item 9", "Item 8"]);
+    expect(titles().map((title) => title?.replace(/ ?(Saving…|·).*/, ""))).toEqual(["Saved just now", "Item 9", "Item 8"]);
     expect(document.querySelectorAll("main li")).toHaveLength(4);
-    expect(screen.getByText("Uploading…")).toBeTruthy();
+    expect(screen.getByText("Saving…")).toBeTruthy();
   });
 });
 

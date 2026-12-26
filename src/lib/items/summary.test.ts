@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { MAX_TITLE_LENGTH, rowView, toListItem, type ItemSource } from "./summary";
+import { isStored, MAX_TITLE_LENGTH, rowView, toListItem, type ItemSource, type ItemStatus } from "./summary";
 
 const base: ItemSource = {
   id: "00000000-0000-4000-8000-000000000001",
@@ -63,6 +63,8 @@ describe("toListItem", () => {
   });
 });
 
+const KIND = { link: "Link", image: "Image", note: "Note" } as const;
+
 describe("rowView", () => {
   it("has no status line for a ready item and names its source", () => {
     expect(rowView({ kind: "link", status: "ready", site: "example.com" })).toEqual({ kindLabel: "Link", status: null, source: "example.com", titleMuted: false });
@@ -91,7 +93,30 @@ describe("rowView", () => {
     expect(rowView({ kind: "image", status: "failed", site: null }).source).toBe("Image");
   });
 
-  it("shows an image on its way as uploading", () => {
-    expect(rowView({ kind: "image", status: "uploading", site: null }).status).toEqual({ tone: "pending", text: "Uploading…" });
+  // USE-172: every kind's row shows at the tap.
+  it.each([
+    ["link", "example.com", "example.com"],
+    ["link", null, "Link"],
+    ["image", null, "Image"],
+    ["note", null, "Note"],
+  ] as const)("shows a %s on its way as saving, after its source (%s)", (kind, site, source) => {
+    expect(rowView({ kind, status: "saving", site })).toEqual({ kindLabel: KIND[kind], status: { tone: "saving", text: "Saving…" }, source, titleMuted: true });
+  });
+
+  it("keeps the source of a row being read, which then says it is saved (USE-172's R1)", () => {
+    expect(rowView({ kind: "link", status: "pending", site: "fieldnotes.example" })).toEqual({
+      kindLabel: "Link",
+      status: { tone: "pending", text: "Reading this page…" },
+      source: "fieldnotes.example",
+      titleMuted: true,
+    });
+  });
+
+  it("marks a save that failed as not saved, with a quiet title", () => {
+    expect(rowView({ kind: "note", status: "not_saved", site: null })).toEqual({ kindLabel: "Note", status: { tone: "not_saved", text: "Not saved" }, source: "Note", titleMuted: true });
+  });
+
+  it("knows which statuses the server never has", () => {
+    expect(["saving", "not_saved", "pending", "ready", "failed"].filter((status) => !isStored(status as ItemStatus))).toEqual(["saving", "not_saved"]);
   });
 });

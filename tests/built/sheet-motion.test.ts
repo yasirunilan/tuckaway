@@ -13,8 +13,8 @@ import { startBuiltApp, type BuiltApp } from "./start-app";
 //   Focus is in the field from the start, and the field takes typing while
 //   the sheet is still on its way. Closing, focus is back on Save at once, and
 //   the leaving sheet lets a tap through to the page;
-// - Save sends the save at the tap, and the new row is in the list before
-//   the sheet has gone;
+// - Save sends the save at the tap, and the new row is in the list, saving,
+//   before the sheet has gone, which leaves as it was at the tap (USE-172);
 // - closing part way up, or opening again part way down, turns the movement
 //   round at once, from where the sheet is;
 // - from 768px the dialog fades in rising 8px and fades out sinking 8px;
@@ -189,11 +189,13 @@ describe("the add sheet on a phone (USE-311)", () => {
     });
   });
 
-  it("Save sends the save at the tap, and the new row is in the list before the sheet has gone, which leaves still reading Saving…", async () => {
+  it("Save sends the save at the tap, and the new row is in the list, saving, before the sheet has gone, which leaves as it was at the tap", async () => {
     const tab = await home();
     await open(tab);
     await inPage(tab, `finish(); return true;`);
     await tab.send("Input.insertText", { text: NOTE });
+    // Typing turns Save from its empty look to filled over 100ms, still under way at this speed.
+    await inPage(tab, `finish(); return true;`);
     const tapped = await inPage<{ sent: string[] }>(
       tab,
       `window.sent = [];
@@ -203,8 +205,9 @@ describe("the add sheet on a phone (USE-311)", () => {
        window.atClose = null;
        new MutationObserver(() => {
          if (sheet().open || window.atClose) return;
-         const rows = [...document.querySelectorAll('main li a[href^="/items/"]')].map((link) => link.textContent);
-         window.atClose = { ...state(), row: rows.some((text) => text.includes(${JSON.stringify(NOTE)})), button: sheet().querySelector('button[type="submit"]').textContent };
+         // The row has no link until it is saved (USE-172).
+         const rows = [...document.querySelectorAll("main li")].map((row) => row.textContent);
+         window.atClose = { ...state(), row: rows.some((text) => text.includes(${JSON.stringify(NOTE)}) && text.includes("Saving…")), button: sheet().querySelector('button[type="submit"]').textContent };
        }).observe(sheet(), { attributes: true, attributeFilter: ["open"] });
        sheet().querySelector('button[type="submit"]').click();
        return { sent: [...window.sent] };`,
@@ -212,9 +215,19 @@ describe("the add sheet on a phone (USE-311)", () => {
     expect(tapped.sent).toEqual(["POST /api/capture"]);
     await tab.waitFor(`window.atClose !== null`, "the sheet closed after the save");
     const atClose = (await tab.run(`window.atClose`)) as State & { row: boolean; button: string };
-    expect(atClose).toEqual({ open: false, drawn: true, focus: "save", translate: "0px 0%", moving: CLOSING_ON_A_PHONE, row: true, button: "Saving…" });
-    // Nothing draws the sheet again on its way down.
-    expect(await inPage<string>(tab, `hold(sheet(), 90); return sheet().querySelector('button[type="submit"]').textContent;`)).toBe("Saving…");
+    // The sheet closed at the tap, so it never read "Saving…": the row does.
+    expect(atClose).toEqual({ open: false, drawn: true, focus: "save", translate: "0px 0%", moving: CLOSING_ON_A_PHONE, row: true, button: "Save" });
+    // Nothing draws the sheet again on its way down, the save's answer included.
+    await inPage(tab, `hold(sheet(), 90); return true;`);
+    await tab.waitFor(
+      `[...document.querySelectorAll('main li a[href^="/items/"]')].some((link) => link.textContent.includes(${JSON.stringify(NOTE)}))`,
+      "the row saved, while the sheet is on its way down",
+    );
+    expect(await inPage<{ drawn: boolean; button: string; field: string }>(tab, `return { drawn: sheet().checkVisibility(), button: sheet().querySelector('button[type="submit"]').textContent, field: field().value };`)).toEqual({
+      drawn: true,
+      button: "Save",
+      field: NOTE,
+    });
   });
 
   it("closing part way up, and opening again part way down, turn the movement round at once from where the sheet is", async () => {
