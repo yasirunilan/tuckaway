@@ -683,6 +683,43 @@ describe("the loop (USE-336)", () => {
     expect(w.arrivals.map((one) => one.at - T0)).toEqual([10_000, 850_000, 1_690_000]);
   });
 
+  it("after a refusal for the day, asks at the next UTC day, though its back-off step has long passed", async () => {
+    let n = 0;
+    // A failure, then a refusal until midnight, then usable answers.
+    const w = world({ answer: (ids, at) => (n++ === 0 ? { status: 500, body: {} } : n === 2 ? refusal((T0 + DAY - at) / 1000) : answering()(ids, at)) });
+    const watch = w.make();
+    watch.show();
+    watch.setRows([row(1, T0)]);
+    await w.run(T0 + DAY + 1000);
+    expect(w.arrivals.map((one) => one.at - T0)).toEqual([10_000, 26_000, DAY]);
+  });
+
+  it("after a refusal for the minute, waits at least its Retry-After, past its back-off step", async () => {
+    let n = 0;
+    const w = world({ answer: () => (n++ === 0 ? "offline" : refusal(45)) });
+    const watch = w.make();
+    watch.show();
+    watch.setRows([row(1, T0)]);
+    await w.run(T0 + 75_000);
+    // Refused at 0:26 for 45 s: 1:11, past the second step's 0:58.
+    expect(w.arrivals.map((one) => one.at - T0)).toEqual([10_000, 26_000, 71_000]);
+  });
+
+  it("after a refusal, the connection's return brings no second ask forward in the same run", async () => {
+    let n = 0;
+    const w = world({ answer: () => (n++ === 0 ? "offline" : refusal(1)) });
+    const watch = w.make();
+    watch.show();
+    watch.setRows([row(1, T0)]);
+    await w.run(T0 + 12_000);
+    watch.online();
+    await w.run(T0 + 25_000);
+    watch.online();
+    await w.run(T0 + 60_000);
+    // Brought forward to 0:20 and refused; then the second step's 32 s, not the second return.
+    expect(w.arrivals.map((one) => one.at - T0)).toEqual([10_000, 20_000, 52_000]);
+  });
+
   it("keeps a run of failures going through refusals over the limit, so they can't keep the back-off short", async () => {
     let n = 0;
     const w = world({ answer: () => (n++ % 2 === 0 ? { status: 500, body: {} } : { status: 429, body: { error: "slow_down", retryAfter: 1 }, headers: { "retry-after": "1" } }) });
