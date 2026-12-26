@@ -71,6 +71,26 @@ describe("a share's save", () => {
     expect(calls.at(-1)?.url).toBe("/api/capture");
   });
 
+  // USE-172: a share's page is often left at once; the save goes on.
+  it.each<[string, Saveable]>([
+    ["a link", { kind: "link", url: "https://example.com/", sharedTitle: null }],
+    ["a link with its shared title", { kind: "link", url: "https://example.com/", sharedTitle: "A made-up title" }],
+    ["a note", { kind: "note", note: "n" }],
+  ])("of %s goes with keepalive, so it can finish if the page closes", async (_what, what) => {
+    const sent: RequestInit[] = [];
+    const fetcher: Fetcher = async (_url, init) => (sent.push(init), saved());
+    expect(await saveShare({ what, id: ID, owner: OWNER, withTitle: true, fetcher, image: ready })).toEqual({ outcome: "saved", skipAi: null });
+    expect(sent.map((init) => init.keepalive)).toEqual([true]);
+  });
+
+  it("of an image goes without keepalive, for its upload and its confirm", async () => {
+    const sent: RequestInit[] = [];
+    const replies = [uploaded(), saved()];
+    const fetcher: Fetcher = async (_url, init) => (sent.push(init), replies.shift()!);
+    expect(await saveShare({ what: { kind: "image" }, id: ID, owner: OWNER, withTitle: true, fetcher, image: ready })).toEqual({ outcome: "saved", skipAi: null });
+    expect(sent.map((init) => init.keepalive ?? false)).toEqual([false, false]);
+  });
+
   // Moved here from misc.test.ts with the reading itself, which is now the save client's.
   it.each([
     [{ id: ID, status: "saved", skipAi: true }, true],

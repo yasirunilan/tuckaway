@@ -9,6 +9,7 @@ import {
   limitEnd,
   limitMb,
   limitRows,
+  rowLimitText,
   shareLimitView,
   sheetLimitText,
   SPACE_LINE,
@@ -27,6 +28,8 @@ const LIMITS: MyLimits = { items: 312, itemsMax: 500, itemsToday: 12, itemsPerDa
 const DAILY = { outcome: "daily_limit", limit: 50, resetsAt: RESETS } as const;
 const ITEMS = { outcome: "item_limit", limit: 500 } as const;
 
+// USE-172: the add sheet says these only when it came back to copy first,
+// and its own save from there is refused.
 describe("the add sheet", () => {
   it("says today's limit, with when saving opens again, and a wait icon", () => {
     expect(sheetLimitText(DAILY, NOW, ZONE)).toEqual({ icon: "pause", text: "Couldn't save: you've reached the daily limit of 50 new items. You can save again from 1:00 AM tomorrow." });
@@ -39,6 +42,27 @@ describe("the add sheet", () => {
   it("leaves a number out rather than guess it", () => {
     expect(sheetLimitText({ ...DAILY, limit: null }, NOW, ZONE).text).toBe("Couldn't save: you've reached the daily limit of new items. You can save again from 1:00 AM tomorrow.");
     expect(sheetLimitText({ ...ITEMS, limit: null }, NOW, ZONE).text).toBe("Couldn't save: your library has reached its limit of items. Delete items you don't need to make room.");
+  });
+});
+
+// USE-172: the add sheet closes at the tap, so a limit shows on the row that
+// stays "Not saved": the sheet's words without "Couldn't save:".
+describe("a row on home that isn't saved", () => {
+  it("says today's limit, with when saving opens again, and a wait icon", () => {
+    expect(rowLimitText(DAILY, NOW, ZONE)).toEqual({ icon: "pause", text: "You've reached the daily limit of 50 new items. You can save again from 1:00 AM tomorrow." });
+  });
+
+  it("says the library is full, with the way to make room, and the info icon", () => {
+    expect(rowLimitText(ITEMS, NOW, ZONE)).toEqual({ icon: "info", text: "Your library has reached its limit of 500 items. Delete items you don't need to make room." });
+  });
+
+  it("leaves a number out rather than guess it", () => {
+    expect(rowLimitText({ ...DAILY, limit: null }, NOW, ZONE).text).toBe("You've reached the daily limit of new items. You can save again from 1:00 AM tomorrow.");
+    expect(rowLimitText({ ...ITEMS, limit: null }, NOW, ZONE).text).toBe("Your library has reached its limit of items. Delete items you don't need to make room.");
+  });
+
+  it("says when saving opens again from the time it is shown, so a row kept past midnight reads today", () => {
+    expect(rowLimitText(DAILY, Date.parse(RESETS) - 1000, ZONE).text).toBe("You've reached the daily limit of 50 new items. You can save again from 1:00 AM today.");
   });
 });
 
@@ -315,8 +339,9 @@ describe("the import cap (USE-189)", () => {
     });
   });
 
-  it("the add sheet and the share page, which never send an import, never call it the library's limit", () => {
+  it("the add sheet, home and the share page, which never send an import, never call it the library's limit", () => {
     expect(sheetLimitText(CAP, NOW, ZONE)).toEqual({ icon: "pause", text: "Couldn't save: you've reached the daily limit of new items. You can save again from 1:00 AM tomorrow." });
+    expect(rowLimitText(CAP, NOW, ZONE)).toEqual({ icon: "pause", text: "You've reached the daily limit of new items. You can save again from 1:00 AM tomorrow." });
     expect(shareLimitView(CAP, NOW, ZONE)).toEqual({ icon: "pause", heading: "Today's saving limit is reached", paragraph: "Nothing was saved. Share it again from 1:00 AM tomorrow." });
   });
 
@@ -392,6 +417,14 @@ describe("the space for images (USE-101)", () => {
     expect(sheetLimitText({ outcome: "storage_full", limitBytes: null }, NOW, ZONE).text).toBe(
       "Couldn't save this image: there isn't enough space left for images. Delete images you don't need to make room.",
     );
+  });
+
+  it("a row on home: an image refused for space, with the info icon (USE-172)", () => {
+    const view = rowLimitText(FULL, NOW, ZONE);
+    expect({ ...view, text: plain(view.text) }).toEqual({ icon: "info", text: "There isn't enough space left for images (25 MB). Delete images you don't need to make room." });
+    // The size and its unit never break across two lines.
+    expect(view.text).toContain("25\u00a0MB");
+    expect(rowLimitText({ outcome: "storage_full", limitBytes: null }, NOW, ZONE).text).toBe("There isn't enough space left for images. Delete images you don't need to make room.");
   });
 
   it("the share page", () => {

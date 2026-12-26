@@ -135,6 +135,10 @@ describe("the share page's preview, left and shown again", () => {
     await act(async () => saving.answers[0]({ outcome: "saved", skipAi: false }));
     await until(() => screen.queryByRole("heading", { level: 1, name: "Saved to Tuckaway" }) !== null);
     expect(picture()?.getAttribute("src")).toBe(made[0]);
+    // Home's row once saved (USE-172, R1): saved, then still being read.
+    const row = document.querySelector("ul li")?.textContent ?? "";
+    expect(row).toContain("Saved just now");
+    expect(row).toContain("Reading this image…");
 
     await leaveAndComeBack(view);
     expect(picture()?.getAttribute("src")).toBe(made[1]);

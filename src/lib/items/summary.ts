@@ -4,8 +4,16 @@ import { safeHttpUrl, siteName } from "./url";
 // text, the summary and the file path stay on the server.
 
 export type ItemKind = "link" | "image" | "note";
-/** `uploading` exists only in the browser, for an image that is on its way. */
-export type ItemStatus = "uploading" | "pending" | "ready" | "failed";
+/**
+ * `saving` and `not_saved` exist only in the browser, for a row added in this
+ * visit that the server hasn't stored: on its way, or failed (USE-172).
+ */
+export type ItemStatus = "saving" | "not_saved" | "pending" | "ready" | "failed";
+
+/** Whether a row with this status is one the server has. Never one that exists only in the browser. */
+export function isStored(status: ItemStatus): boolean {
+  return status !== "saving" && status !== "not_saved";
+}
 
 export type ListItem = {
   id: string;
@@ -202,24 +210,30 @@ export type RowView = {
   kindLabel: string;
   /**
    * The status in words. Null for a ready item: its line is the normal
-   * metadata. `pending`: in place of the source, in the waiting colour.
+   * metadata. Each follows the source, and the time when it has one:
+   * `saving`: on its way, in the waiting colour, with no time, since nothing
+   * is saved yet (USE-172). `pending`: saved and waiting to be read, at the
+   * end of a saved item's line, in the waiting colour (USE-172's R1).
    * `calm`: a failed item, which is saved, so its line is a saved item's with
    * this as a quiet note at the end, never in `danger` (USE-207).
+   * `not_saved`: a save that failed, drawn as a row of its own (USE-172).
    */
-  status: { tone: "pending" | "calm"; text: string } | null;
-  /** The first metadata part of a ready or failed item: the site, or the kind. */
+  status: { tone: "saving" | "pending" | "calm" | "not_saved"; text: string } | null;
+  /** The first metadata part of every row: the site, or the kind. */
   source: string;
-  /** A waiting item's title is quieter, since it may still change. */
+  /** A title that may still change, or of an item not saved, is quieter. */
   titleMuted: boolean;
 };
 
-/** The words of one row, from docs/DESIGN.md "Item status". Fixed strings only. */
+/** The words of one row, from docs/DESIGN.md "Item status" and "Saving feels instant (USE-172)". Fixed strings only. */
 export function rowView(item: Pick<ListItem, "kind" | "status" | "site">): RowView {
   const kindLabel = KIND_LABEL[item.kind];
   const source = item.kind === "link" ? (item.site ?? kindLabel) : kindLabel;
   switch (item.status) {
-    case "uploading":
-      return { kindLabel, source, titleMuted: true, status: { tone: "pending", text: "Uploading…" } };
+    case "saving":
+      return { kindLabel, source, titleMuted: true, status: { tone: "saving", text: "Saving…" } };
+    case "not_saved":
+      return { kindLabel, source, titleMuted: true, status: { tone: "not_saved", text: "Not saved" } };
     case "pending":
       return { kindLabel, source, titleMuted: true, status: { tone: "pending", text: READING[item.kind] } };
     case "failed":

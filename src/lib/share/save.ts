@@ -45,7 +45,10 @@ export async function saveShare({ what, id, owner, withTitle, fetcher, image }: 
     const { blob, contentType, small } = prepared.image;
     return saveImage(fetcher, { id, blob, contentType, note: "", small }, owner);
   }
-  if (what.kind === "note") return saveText(fetcher, { kind: "note", id, note: what.note }, owner);
+  // A share's page is often left at once, for the app the share came from:
+  // keepalive lets the save finish if the page closes first (USE-172). An
+  // upload never goes with it.
+  if (what.kind === "note") return saveText(fetcher, { kind: "note", id, note: what.note }, owner, { keepalive: true });
   const sharedTitle = withTitle ? what.sharedTitle : null;
-  return saveText(fetcher, { kind: "link", id, url: what.url, ...(sharedTitle !== null ? { sharedTitle } : {}) }, owner);
+  return saveText(fetcher, { kind: "link", id, url: what.url, ...(sharedTitle !== null ? { sharedTitle } : {}) }, owner, { keepalive: true });
 }

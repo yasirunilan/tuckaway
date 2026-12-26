@@ -49,17 +49,55 @@ const smallImagePath = (id: string) => `/api/items/${encodeURIComponent(id)}/sma
 const REQUEST_TIMEOUT_MS = 15_000;
 // A phone on a slow connection sending a few hundred kilobytes.
 const UPLOAD_TIMEOUT_MS = 90_000;
+/**
+ * Browsers refuse a `keepalive` request once the bodies of all those in
+ * flight from the page pass 64 KiB. A longest note can take about twice
+ * that as JSON, so a body this size or over goes without.
+ */
+export const KEEPALIVE_BODY_LIMIT = 60 * 1024;
+
+export type TextSendOptions = {
+  /**
+   * Let the save finish if the page closes while it is on its way (USE-172).
+   * For a save sent from a page only: never from the share worker, which
+   * outlives the page anyway. It applies only to a body under
+   * `KEEPALIVE_BODY_LIMIT`, and a request the browser refuses is sent again
+   * at once without it. The server checks it like any other save.
+   */
+  keepalive?: boolean;
+};
 
 /**
  * `owner` is the account the page was drawn for. It goes with every request
  * to the app, so the server can refuse a save made from a page whose session
  * has since become another account's. Null while the page does not know yet.
- * `extra`: more headers, such as the import's mark.
+ * `extra`: more headers, such as the import's mark. `options`: see `TextSendOptions`.
  */
-function post(fetcher: Fetcher, path: string, body: unknown, owner: string | null, extra: Record<string, string> = {}): Promise<Response> {
+async function post(
+  fetcher: Fetcher,
+  path: string,
+  body: unknown,
+  owner: string | null,
+  extra: Record<string, string> = {},
+  options: TextSendOptions = {},
+): Promise<Response> {
   const headers: Record<string, string> = { "content-type": "application/json", ...extra };
   if (owner) headers[PAGE_ACCOUNT_HEADER] = owner;
-  return fetcher(path, { method: "POST", headers, body: JSON.stringify(body), signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+  const json = JSON.stringify(body);
+  const send = (keepalive: boolean) =>
+    fetcher(path, { method: "POST", headers, body: json, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS), ...(keepalive ? { keepalive: true } : {}) });
+  if (!options.keepalive || new TextEncoder().encode(json).length >= KEEPALIVE_BODY_LIMIT) return send(false);
+  try {
+    return await send(true);
+  } catch (error) {
+    // A browser that refuses a keepalive request, for its size or because
+    // others in flight use up the allowance, fails it as a network error. So
+    // does a connection that dropped, and then the second try fails the same
+    // way. A timeout is not one of these: the request may have arrived. The
+    // same id makes the second try harmless either way.
+    if (!(error instanceof TypeError)) throw error;
+    return send(false);
+  }
 }
 
 /**
@@ -184,13 +222,13 @@ function withSkipAi(body: Record<string, unknown>, skipAi: boolean | undefined):
 }
 
 /** Save a link or a note. Never throws. */
-export async function saveText(fetcher: Fetcher, input: TextSave, owner: string | null = null): Promise<SaveResult> {
+export async function saveText(fetcher: Fetcher, input: TextSave, owner: string | null = null, options: TextSendOptions = {}): Promise<SaveResult> {
   try {
     const body =
       input.kind === "link"
         ? { kind: "link", id: input.id, url: input.url, ...(input.sharedTitle !== undefined ? { sharedTitle: input.sharedTitle } : {}) }
         : { kind: "note", id: input.id, note: input.note };
-    return await resultOf(await post(fetcher, CAPTURE_PATH, withSkipAi(body, input.skipAi), owner));
+    return await resultOf(await post(fetcher, CAPTURE_PATH, withSkipAi(body, input.skipAi), owner, {}, options));
   } catch {
     return { outcome: "failed" };
   }

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { failureOf, saveImage, saveText, sendSmallCopy, type Fetcher, type ImageSave, type SaveResult } from "./client";
+import { failureOf, KEEPALIVE_BODY_LIMIT, saveImage, saveText, sendSmallCopy, type Fetcher, type ImageSave, type SaveResult } from "./client";
 import { fitWithin } from "./shrink";
 
 const ID = "3f2b8c1e-5d4a-4b6f-9a7e-0c1d2e3f4a5b";
@@ -168,6 +168,59 @@ describe("saveText", () => {
     // The id is taken: an unchanged retry sends the same id and is refused again.
     expect(await outcome(saveText(fakeFetch([json(409, { error: "id_conflict" })]).fetcher, { kind: "note", id: ID, note: "n", skipAi: false }, OWNER))).toBe("rejected");
     expect(await outcome(saveText(fakeFetch([new Response("<html>", { status: 409 })]).fetcher, { kind: "note", id: ID, note: "n", skipAi: false }, OWNER))).toBe("refused");
+  });
+
+  // USE-172: a text save sent from a page can finish after the page closes.
+  describe("with keepalive", () => {
+    /** Records whether each request asked for keepalive, and its body's size. */
+    function keptFetch(replies: (Response | Error)[]) {
+      const sent: { keepalive: boolean; bytes: number; signal: AbortSignal | null | undefined }[] = [];
+      const fetcher: Fetcher = async (_url, init) => {
+        sent.push({ keepalive: init.keepalive === true, bytes: new TextEncoder().encode(init.body as string).length, signal: init.signal });
+        const reply = replies.shift();
+        if (!reply) throw new Error("no reply left");
+        if (reply instanceof Error) throw reply;
+        return reply;
+      };
+      return { fetcher, sent };
+    }
+
+    it("asks for it only when told to, so the share worker's saves go as they did", async () => {
+      const { fetcher, sent } = keptFetch([json(201, {}), json(201, {})]);
+      expect(await outcome(saveText(fetcher, { kind: "note", id: ID, note: "n" }, OWNER, { keepalive: true }))).toBe("saved");
+      expect(await outcome(saveText(fetcher, { kind: "note", id: ID, note: "n" }, OWNER))).toBe("saved");
+      expect(sent.map((request) => request.keepalive)).toEqual([true, false]);
+    });
+
+    it("leaves it off a body too large for the browser to keep: a long note", async () => {
+      const { fetcher, sent } = keptFetch([json(201, {}), json(201, {})]);
+      // Each of these takes six bytes as JSON: the body passes the limit.
+      await saveText(fetcher, { kind: "note", id: ID, note: "\u0001".repeat(10_240) }, OWNER, { keepalive: true });
+      await saveText(fetcher, { kind: "note", id: ID, note: "a".repeat(1_000) }, OWNER, { keepalive: true });
+      expect(sent[0]).toMatchObject({ keepalive: false });
+      expect(sent[0].bytes).toBeGreaterThanOrEqual(KEEPALIVE_BODY_LIMIT);
+      expect(sent[1]).toMatchObject({ keepalive: true });
+    });
+
+    it("sends the same save again at once without it when the browser refuses it", async () => {
+      const { fetcher, sent } = keptFetch([new TypeError("Failed to fetch"), json(200, { skipAi: false })]);
+      expect(await saveText(fetcher, { kind: "link", id: ID, url: "https://example.com/a" }, OWNER, { keepalive: true })).toEqual({ outcome: "saved", skipAi: false });
+      expect(sent.map((request) => request.keepalive)).toEqual([true, false]);
+      // Each request has its own 15 seconds.
+      expect(sent[0].signal).not.toBe(sent[1].signal);
+    });
+
+    it("is failed when the second try finds no connection either", async () => {
+      const { fetcher, sent } = keptFetch([new TypeError("Failed to fetch"), new TypeError("Failed to fetch")]);
+      expect(await outcome(saveText(fetcher, { kind: "note", id: ID, note: "n" }, OWNER, { keepalive: true }))).toBe("failed");
+      expect(sent).toHaveLength(2);
+    });
+
+    it("does not send again after a timeout, which may have arrived", async () => {
+      const { fetcher, sent } = keptFetch([new DOMException("The operation timed out.", "TimeoutError")]);
+      expect(await outcome(saveText(fetcher, { kind: "note", id: ID, note: "n" }, OWNER, { keepalive: true }))).toBe("failed");
+      expect(sent).toHaveLength(1);
+    });
   });
 });
 

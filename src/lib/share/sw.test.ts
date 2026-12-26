@@ -5,6 +5,8 @@ import vm from "node:vm";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { WARM_EVERY_MS, WARM_PATHS } from "@/lib/save/warm";
+
 import { FakeCacheStorage, ORIGIN } from "./fake-caches";
 import { INBOX_PREFIX, MAX_AGE_MS, MAX_ENTRIES, MAX_FIELD_LENGTH, SHARE_CACHE } from "./inbox";
 
@@ -16,12 +18,21 @@ const SOURCE = readFileSync(path.join(process.cwd(), "public", "sw.js"), "utf8")
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 type Listener = (event: unknown) => void;
-type Worker = { storage: FakeCacheStorage; listeners: Map<string, Listener>; fetch: ReturnType<typeof vi.fn>; skipWaiting: ReturnType<typeof vi.fn>; claim: ReturnType<typeof vi.fn> };
+type Worker = {
+  storage: FakeCacheStorage;
+  listeners: Map<string, Listener>;
+  fetch: ReturnType<typeof vi.fn>;
+  skipWaiting: ReturnType<typeof vi.fn>;
+  claim: ReturnType<typeof vi.fn>;
+  /** What fetch events asked to be kept running for, by `waitUntil`. */
+  kept: Promise<unknown>[];
+};
 
 function loadWorker(): Worker {
   const storage = new FakeCacheStorage();
   const listeners = new Map<string, Listener>();
-  const fetch = vi.fn();
+  // The network: the warm-ups' 204 unless a test says otherwise.
+  const fetch = vi.fn(async () => new Response(null, { status: 204 }));
   const skipWaiting = vi.fn();
   const claim = vi.fn(async () => {});
   const self = {
@@ -33,7 +44,7 @@ function loadWorker(): Worker {
     addEventListener: (type: string, listener: Listener) => listeners.set(type, listener),
   };
   vm.runInNewContext(SOURCE, { self, caches: storage, fetch, Response, URL, Date, console }, { filename: "sw.js" });
-  return { storage, listeners, fetch, skipWaiting, claim };
+  return { storage, listeners, fetch, skipWaiting, claim, kept: [] };
 }
 
 /** A navigation as the browser hands it to the worker. Request cannot be built with mode "navigate". */
@@ -45,7 +56,7 @@ function navigation(url: string, method: "GET" | "POST", body?: FormData, mode =
 /** Dispatches a fetch event; returns the reply the worker gave, or null when it let the request through. */
 async function dispatch(worker: Worker, request: unknown): Promise<Response | null> {
   let reply: Promise<Response> | null = null;
-  worker.listeners.get("fetch")!({ request, respondWith: (value: Promise<Response>) => (reply = value) });
+  worker.listeners.get("fetch")!({ request, respondWith: (value: Promise<Response>) => (reply = value), waitUntil: (value: Promise<unknown>) => worker.kept.push(value) });
   return reply ? await reply : null;
 }
 
@@ -91,7 +102,8 @@ describe("a share", () => {
     const { id, meta, file } = await share(worker, { title: "A page", text: "https://example.com/a", url: "" });
     expect(meta).toEqual({ id, receivedAt: NOW, title: "A page", text: "https://example.com/a", url: "", problem: null, fileType: null, fileSize: null, fileCount: 0 });
     expect(file).toBeUndefined();
-    expect(worker.fetch).not.toHaveBeenCalled();
+    // Only the warm-up, which carries nothing from the share (below).
+    expect(worker.fetch.mock.calls.map(([url]) => url)).toEqual([`${ORIGIN}/api/capture`]);
   });
 
   it("keeps one picture as it came, for the page to make smaller", async () => {
@@ -142,6 +154,80 @@ describe("a share", () => {
     const id = new URL(reply!.headers.get("location")!).searchParams.get("id");
     const meta = await (await (await worker.storage.open(SHARE_CACHE)).match(`${INBOX_PREFIX}${id}/meta`))!.json();
     expect(meta.problem).toBe("unreadable");
+  });
+});
+
+// USE-172, decision 209: a share starts the function that will save it.
+describe("the warm-ups at a share", () => {
+  const WARM_UP = { method: "GET", credentials: "omit", cache: "no-store", priority: "low" };
+  const PICTURE = () => new File([new Uint8Array([1, 2, 3])], "shot.png", { type: "image/png" });
+  const warmed = () => worker.fetch.mock.calls.map(([url]) => url);
+
+  it("warms the save's path with a GET that carries no cookie and nothing from the share, whoever sent it", async () => {
+    await share(worker, { title: "A made-up title", text: "https://example.com/made-up", url: "https://example.com/made-up" });
+    expect(worker.fetch.mock.calls).toEqual([[`${ORIGIN}/api/capture`, WARM_UP]]);
+    // No body, no headers and no address of the share's own.
+    const [, init] = worker.fetch.mock.calls[0] as unknown as [string, RequestInit];
+    expect(Object.keys(init).sort()).toEqual(["cache", "credentials", "method", "priority"]);
+  });
+
+  it("warms the upload's path too when it keeps a picture", async () => {
+    await share(worker, { file: PICTURE() });
+    expect(worker.fetch.mock.calls).toEqual([
+      [`${ORIGIN}/api/capture`, WARM_UP],
+      [`${ORIGIN}/api/capture/upload`, WARM_UP],
+    ]);
+  });
+
+  it.each([
+    ["a picture it refuses", { file: new File(["a"], "a.gif", { type: "image/gif" }) }],
+    ["two pictures", { file: [PICTURE(), PICTURE()] }],
+  ])("warms only the save's path for %s", async (_what, fields) => {
+    await share(worker, fields as Record<string, Blob | Blob[]>);
+    expect(warmed()).toEqual([`${ORIGIN}/api/capture`]);
+  });
+
+  it("keeps the worker running until each warm-up is answered", async () => {
+    let answer: (reply: Response) => void = () => {};
+    worker.fetch.mockImplementation(() => new Promise<Response>((resolve) => (answer = resolve)));
+    await share(worker, { text: "a made-up note" });
+    expect(worker.kept).toHaveLength(1);
+    let done = false;
+    void Promise.all(worker.kept).then(() => (done = true));
+    await Promise.resolve();
+    expect(done).toBe(false);
+    answer(new Response(null, { status: 204 }));
+    await Promise.all(worker.kept);
+    expect(done).toBe(true);
+  });
+
+  it("warms each path at most once a minute while the worker runs, and again after a minute or a restart", async () => {
+    await share(worker, { file: PICTURE() });
+    vi.setSystemTime(NOW + WARM_EVERY_MS - 1);
+    await share(worker, { file: PICTURE() });
+    expect(warmed()).toHaveLength(2);
+    vi.setSystemTime(NOW + WARM_EVERY_MS);
+    await share(worker, { text: "a made-up note" });
+    expect(warmed()).toEqual([`${ORIGIN}/api/capture`, `${ORIGIN}/api/capture/upload`, `${ORIGIN}/api/capture`]);
+    // A worker that stopped and started again has forgotten.
+    const restarted = (worker = loadWorker());
+    await share(restarted, { text: "a made-up note" });
+    expect(restarted.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("counts a clock set back as a minute gone by", async () => {
+    await share(worker, { text: "a" });
+    vi.setSystemTime(NOW - 1000);
+    await share(worker, { text: "b" });
+    expect(warmed()).toHaveLength(2);
+  });
+
+  it("keeps the share and sends the window on when a warm-up fails", async () => {
+    worker.fetch.mockRejectedValue(new TypeError("Failed to fetch"));
+    const { meta, file } = await share(worker, { file: PICTURE(), text: "shot.png" });
+    expect(meta).toMatchObject({ problem: null, fileType: "image/png", text: "shot.png" });
+    expect(file).toBeDefined();
+    await expect(Promise.all(worker.kept)).resolves.toBeDefined();
   });
 });
 
@@ -269,6 +355,12 @@ describe("the worker and the page agree", () => {
 
   it("on the ten minutes", () => {
     expect(MAX_AGE_MS).toBe(10 * 60 * 1000);
+  });
+
+  it("on the warm-ups' paths and minute", () => {
+    expect(SOURCE).toContain(`const WARM_PATHS = { capture: ${JSON.stringify(WARM_PATHS.capture)}, upload: ${JSON.stringify(WARM_PATHS.upload)} };`);
+    expect(SOURCE).toContain("const WARM_EVERY_MS = 60_000;");
+    expect(WARM_EVERY_MS).toBe(60_000);
   });
 
   it("imports nothing and reads no cookie", () => {
