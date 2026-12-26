@@ -225,12 +225,13 @@ const COUNT_FRAMES = `(() => {
 })()`;
 
 // "At once" at the tap (USE-313): nothing waits between the tap and the row's
-// heading, so the heading is in the page before the tap's fourth frame has
+// heading, so the heading is in the page before the tap's fifth frame has
 // begun. It was 50 ms by the clock, which a busy runner went past with nothing
 // waiting: 65.7 and 50.1 ms on CI (USE-350). A slower computer lets one more
 // frame begin while React builds the page: with Chrome's CPU slowed 4 times,
-// every tap had 2 frames; slowed 6 times, 23 taps of 40 had 3.
-const HEADING_FRAMES = 3;
+// every tap had 2 frames; slowed 6 times, 23 taps of 40 had 3. The fourth is
+// room for a runner slower than that; a 200 ms timer lets 13 go by.
+const HEADING_FRAMES = 4;
 // Work that holds a frame back lets no frames go by, so no frame between the
 // tap and the heading lasts this long. The longest with the CPU slowed 6
 // times was 41 ms; 200 ms of work in the first frame's render made one of 203
@@ -376,7 +377,7 @@ it("asks for the empty frame once, in 2 requests, for 20 touches that scroll or 
   expect(await tab.run("window.__frame.csp")).toEqual([]);
 }, 60_000);
 
-it("draws the tapped row's heading by the tap's fourth frame with the frame kept, and the answer keeps it in place, announced once", async () => {
+it("draws the tapped row's heading by the tap's fifth frame with the frame kept, and the answer keeps it in place, announced once", async () => {
   const tab = await phoneHome(owner);
   const href = await rowTitled(tab, TITLE(3));
   await touch(tab, href, "scroll");
