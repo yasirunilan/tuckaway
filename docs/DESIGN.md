@@ -8221,7 +8221,7 @@ The plan is arch110's comment 9aeccb59 on USE-172 (22 December 2026). It builds 
 * Every state is words with an icon; colour never carries it alone. "Saved" is always in words.
 * Text contrast as the colour table: `pending` 6.7, `danger` 6.9, `muted` 5.6 to 1 in light.
 * Every button is at least 44px tall, with the visible focus style.
-* Live changes (on the item page from PR (b)) don't move focus or scroll, and announce only on the item page (section 5). Home's are built in USE-336 and follow its sections 2 and 3: focus stays, one line is said per answer that finishes rows, and on a phone the page moves only by USE-297's rule. The one exception is a hold that ends while home is shown (PR (c), not built yet): line 1 is said once, and focus moves only if it was in the row that went (section 6).
+* Live changes (on the item page from PR (b)) don't move scroll, and don't move focus unless it was on "Check now", which goes. They announce only on the item page (section 5). Home's are built in USE-336 and follow its sections 2 and 3: focus stays, one line is said per answer that finishes rows, and on a phone the page moves only by USE-297's rule. The one exception is a hold that ends while home is shown (PR (c), not built yet): line 1 is said once, and focus moves only if it was in the row that went (section 6).
 * Announcements hold fixed words only.
 
 ### 13. Do not approximate
@@ -8247,7 +8247,7 @@ Sections 1 to 3, section 6 but for what PR (c) brings, and section 7's row, with
 Sections 4 and 5 for the item page, with the words word for word: the paragraph, the three pause notices, and the page changing by itself at home's pace (arch207's refresh 2bc35931). Where the build settles something those sections leave open:
 
 * **The page's clock is the server's.** The page reckons the server's time from when the server read the page and from each answer, so a device clock that is off ends a pause neither early nor late. A pause with a known time ends at that time, also between the clock's 30-second steps.
-* **Coming back to the tab** reads the item at once and says nothing, as built. Only a change the page finds by itself, or a press, is said.
+* **Coming back to the tab** reads the item at once, as built, and a change it finds is said once, as a change the page finds by itself (section 5).
 * **Shown again by Back or Forward,** the page asks at once, and no sooner than 10 seconds after the last answer in the tab.
 
 ### Decisions (USE-172)

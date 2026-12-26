@@ -707,12 +707,13 @@ export function afterRetryFound(item: Pick<ItemDetail, "kind" | "status" | "skip
  * A pending item changes by itself while the page is on screen: the page asks
  * about it at home's pace, and reads it once an answer finds it finished
  * (USE-172's PR (b)). "Check now" asks again, and so does the tab coming back
- * to the front. A press says what it found; a change by itself says the new
- * state once, politely, the failed words too where there is no "Try again",
- * since nothing moves focus to it. The tab coming back says nothing, as
- * before. When the answer removes "Check now" while it has focus, focus goes
- * to what replaced it, as after a press: the title when ready, "Try again"
- * when failed, the status line when failed without it.
+ * to the front. A press says what it found. A change by itself, found by the
+ * page's own ask or by its read when the tab comes back, says the new state
+ * once, politely, the failed words too where there is no "Try again", since
+ * nothing moves focus to it; an item still waiting says nothing (design
+ * review 52bc9cff). When the answer removes "Check now" while it has focus,
+ * focus goes to what replaced it, as after a press: the title when ready,
+ * "Try again" when failed, the status line when failed without it.
  */
 function PendingBlock({ item, owner, onItem, say, settle, moveFocus, focus, budget = null, onBudget, allowance = null, serverNow = 0, watch }: PendingProps) {
   const [checking, setChecking] = useState(false);
@@ -769,11 +770,13 @@ function PendingBlock({ item, owner, onItem, say, settle, moveFocus, focus, budg
     const failed = result.status === "failed" ? afterFailedFound(result) : null;
     if (pressed && failed?.say) say(failed.say);
     const hadFocus = pressed || document.activeElement === checkNow.current;
-    // A change by itself says the new state once. With focus on "Check now",
-    // which goes, it is said and focus moves as after a press; without, the
-    // failed words are said too, since nothing moves focus to them.
-    if (why === "live" && result.status === "ready") say(result.skipAi ? "Not analyzed" : "Ready");
-    if (why === "live" && failed) {
+    // A change by itself, found by the page's ask or when the tab comes back,
+    // says the new state once. With focus on "Check now", which goes, it is
+    // said and focus moves as after a press; without, the failed words are
+    // said too, since nothing moves focus to them.
+    const byItself = why === "live" || why === "shown";
+    if (byItself && result.status === "ready") say(result.skipAi ? "Not analyzed" : "Ready");
+    if (byItself && failed) {
       const words = hadFocus ? failed.say : failedWords(result.kind);
       if (words) say(words);
     }

@@ -512,6 +512,65 @@ describe("the item page's waiting item changes by itself (USE-172's PR (b))", ()
     expect(network.statusAsks()).toHaveLength(1);
   });
 
+  // Design review 52bc9cff, finding 1: coming back to the tab is the page
+  // changing by itself too, and the usual way back on a phone, so what its
+  // read finds is said once, as for the page's own ask.
+  describe("coming back to the tab after the item finished", () => {
+    async function comeBack(found: ItemDetail, focusOn: "delete" | "check") {
+      const network = server();
+      draw(detail());
+      const texts = heard();
+      act(() => (focusOn === "check" ? checkNow()! : deleteButton()).focus());
+      const focused = document.activeElement;
+      setVisibility("hidden");
+      network.world.item = found;
+      await wait(60_000);
+      setVisibility("visible");
+      await wait(0);
+      expect(network.asked.map((one) => one.path)).toEqual([`/api/items/${ID}`]);
+      return { texts, focused };
+    }
+
+    it("says Ready once, politely, and leaves focus where it was", async () => {
+      const { texts, focused } = await comeBack(READY, "delete");
+      expect(screen.getByText("A made-up summary.")).toBeTruthy();
+      expect(texts).toEqual(["Ready"]);
+      expect(document.activeElement).toBe(focused);
+    });
+
+    it("says Not analyzed for an item the setting held back", async () => {
+      const { texts } = await comeBack(detail({ status: "ready", skipAi: true }), "delete");
+      expect(texts).toEqual(["Not analyzed"]);
+    });
+
+    it("with focus on \"Check now\", says Ready and moves focus to the title", async () => {
+      const { texts } = await comeBack(READY, "check");
+      expect(texts).toEqual(["Ready"]);
+      expect(document.activeElement).toBe(title());
+    });
+
+    it.each([
+      ["with \"Try again\"", detail({ status: "failed", readFailure: "unreachable" })],
+      ["for good", detail({ status: "failed", readFailure: "gone" })],
+    ])("says the failed words once for an item that failed %s, and leaves focus where it was", async (_what, found) => {
+      const { texts, focused } = await comeBack(found, "delete");
+      expect(texts).toEqual(["Note couldn't be read"]);
+      expect(document.activeElement).toBe(focused);
+    });
+
+    it("with focus on \"Check now\" and an item that failed for good, moves focus to the status line and says nothing", async () => {
+      const { texts } = await comeBack(detail({ status: "failed", readFailure: "gone" }), "check");
+      expect(document.activeElement?.textContent).toContain("Note couldn't be read");
+      expect(texts).toEqual([]);
+    });
+
+    it("says nothing for an item still waiting", async () => {
+      const { texts } = await comeBack(detail(), "delete");
+      expect(checkNow()).not.toBeNull();
+      expect(texts).toEqual([]);
+    });
+  });
+
   it("starts the pace again from \"Check now\"", async () => {
     const network = server();
     network.world.item = detail();
