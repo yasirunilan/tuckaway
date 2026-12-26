@@ -49,6 +49,12 @@ describe("the export page's calls to the app", () => {
     expect(await fetchItems(items.fetcher, OWNER, PLAN.asOf, null)).toEqual({ ok: false, error: "account_changed" });
     const links = answering(() => Response.json({ links: [], owner: OTHER }));
     expect(await fetchLinks(links.fetcher, OWNER, [ITEM])).toEqual({ ok: false, error: "account_changed" });
+
+    // USE-162: busy at any step, with its wait.
+    const busy = () => answering(() => Response.json({ error: "session_busy", message: "m" }, { status: 503, headers: { "retry-after": "45" } })).fetcher;
+    expect(await fetchPlan(busy(), OWNER)).toEqual({ ok: false, error: "session_busy", retryAfter: 45 });
+    expect(await fetchItems(busy(), OWNER, PLAN.asOf, null)).toEqual({ ok: false, error: "session_busy", retryAfter: 45 });
+    expect(await fetchLinks(busy(), OWNER, [ITEM])).toEqual({ ok: false, error: "session_busy", retryAfter: 45 });
   });
 
   it("carry the plan's image allowance (USE-166) only when it is well formed", async () => {
@@ -111,7 +117,7 @@ describe("downloading one image through the image route (USE-130)", () => {
   it("is fetched same-origin with the session, no referrer beyond the app and no cache, and keeps the bytes, their CRC and their type", async () => {
     const { fetcher, seen } = answering(() => file(PNG));
     const got = await downloadImage(fetcher, link, stored(PNG.length));
-    if (typeof got === "string" || "slowDown" in got || "dataBudget" in got) throw new Error(JSON.stringify(got));
+    if (typeof got === "string" || "slowDown" in got || "dataBudget" in got || "sessionBusy" in got) throw new Error(JSON.stringify(got));
     expect(seen[0].input).toBe(ROUTE);
     expect(seen[0].init).toMatchObject({ method: "GET", credentials: "same-origin", referrerPolicy: "same-origin", cache: "no-store" });
     expect(got.crc).toBe(crc32(PNG));
@@ -147,6 +153,13 @@ describe("downloading one image through the image route (USE-130)", () => {
     expect(await downloadImage(slowed(5000).fetcher, link, stored(PNG.length))).toMatchObject({ slowDown: { retryAfter: 5000, forTheDay: true } });
   });
 
+  // USE-162: the busy answer, told apart from a plain 503, which is still a failure.
+  it("brings back the busy answer's wait, and takes a plain 503 as failed", async () => {
+    const busy = answering(() => Response.json({ error: "session_busy", message: "m" }, { status: 503, headers: { "retry-after": "60" } }));
+    expect(await downloadImage(busy.fetcher, link, stored(PNG.length))).toEqual({ sessionBusy: { retryAfter: 60 } });
+    expect(await downloadImage(answering(() => new Response("Service Unavailable", { status: 503 })).fetcher, link, stored(PNG.length))).toBe("failed");
+  });
+
   it("brings back when the image allowance starts again (USE-166), and never takes it for a slow-down", async () => {
     const reached = answering(() =>
       Response.json({ error: "data_budget", message: "m", resetsAt: "2027-01-24T00:00:00Z" }, { status: 429, headers: { "retry-after": "86400" } }),
@@ -173,7 +186,7 @@ describe("an exported image is its clean copy (USE-58)", () => {
   ])("%s still in storage with its details leaves without them, with the CRC, size and extension of the clean bytes", async (_name, make, extension) => {
     const original = make();
     const got = await downloadImage(answering(() => file(original)).fetcher, link, stored(original.length));
-    if (typeof got === "string" || "slowDown" in got || "dataBudget" in got) throw new Error(JSON.stringify(got));
+    if (typeof got === "string" || "slowDown" in got || "dataBudget" in got || "sessionBusy" in got) throw new Error(JSON.stringify(got));
     const kept = new Uint8Array(await got.blob.arrayBuffer());
     expect(Buffer.from(kept).toString("latin1")).not.toContain(MARKER);
     expect(Buffer.from(kept).equals(Buffer.from(cleanOf(original)))).toBe(true);
@@ -185,7 +198,7 @@ describe("an exported image is its clean copy (USE-58)", () => {
     const original = cameraJpeg({ marker: MARKER });
     const cleaned = cleanOf(original);
     const got = await downloadImage(answering(() => file(cleaned)).fetcher, link, stored(original.length));
-    if (typeof got === "string" || "slowDown" in got || "dataBudget" in got) throw new Error(JSON.stringify(got));
+    if (typeof got === "string" || "slowDown" in got || "dataBudget" in got || "sessionBusy" in got) throw new Error(JSON.stringify(got));
     expect(Buffer.from(await got.blob.arrayBuffer()).equals(Buffer.from(cleaned))).toBe(true);
   });
 
@@ -204,7 +217,7 @@ describe("an exported image is its clean copy (USE-58)", () => {
       const cleaned = cleanOf(original);
       expect(cleaned.length).toBe(original.length + 1);
       const got = await downloadImage(answering(() => file(cleaned)).fetcher, link, stored(original.length));
-      if (typeof got === "string" || "slowDown" in got || "dataBudget" in got) throw new Error(JSON.stringify(got));
+      if (typeof got === "string" || "slowDown" in got || "dataBudget" in got || "sessionBusy" in got) throw new Error(JSON.stringify(got));
       expect(Buffer.from(await got.blob.arrayBuffer()).equals(Buffer.from(cleaned))).toBe(true);
       expect(got).toMatchObject({ crc: crc32(cleaned), bytes: original.length + 1, sniffed: { extension: "webp" } });
     });

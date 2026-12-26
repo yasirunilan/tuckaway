@@ -1,4 +1,5 @@
 import { PAGE_ACCOUNT_HEADER } from "@/lib/auth/page-account";
+import { readSessionBusy } from "@/lib/auth/session-busy";
 import { IMPORT_REQUEST_HEADER } from "@/lib/capture/import-request";
 import { isLimitRefusal, parseLimitRefusal, type LimitRefusal } from "@/lib/limits/limits";
 import { readSlowDown, type SlowDown } from "@/lib/limits/slow-down";
@@ -92,19 +93,33 @@ export type SaveOutcome = "saved" | "signed_out" | "account_changed" | "rejected
  */
 export type SlowRefusal = { outcome: "slow_down"; slowDown: SlowDown };
 
+/**
+ * Tuckaway is busy (USE-162): the session could not be refreshed, and is kept.
+ * Nothing was stored. The add sheet keeps the draft for the person to press
+ * Save again; the share page and the import wait `retryAfter` seconds and
+ * send the same save again. Never "signed out", and never "server".
+ */
+export type BusyRefusal = { outcome: "session_busy"; retryAfter: number };
+
 export type Saved = { outcome: "saved"; skipAi: boolean | null; imageWaitsUntil?: string };
 
-export type SaveResult = Saved | { outcome: Exclude<SaveOutcome, "saved"> } | LimitRefusal | SlowRefusal;
+export type SaveResult = Saved | { outcome: Exclude<SaveOutcome, "saved"> } | LimitRefusal | SlowRefusal | BusyRefusal;
 
 /**
  * Why a save did not happen, as a screen keeps it: the outcome's name, or the
  * limit that was reached with its numbers (USE-102). A limit is never retried
  * by itself, and never called "refused for now".
  */
-export type SaveFailure = Exclude<SaveOutcome, "saved"> | LimitRefusal | SlowRefusal;
+export type SaveFailure = Exclude<SaveOutcome, "saved"> | LimitRefusal | SlowRefusal | BusyRefusal;
 
 export function failureOf(result: Exclude<SaveResult, { outcome: "saved" }>): SaveFailure {
-  return isLimitRefusal(result) || result.outcome === "slow_down" ? result : result.outcome;
+  return isLimitRefusal(result) || result.outcome === "slow_down" || result.outcome === "session_busy" ? result : result.outcome;
+}
+
+/** The busy answer (USE-162), or null for any other reply: a plain 503 stays "server". */
+async function busyOf(response: Response): Promise<BusyRefusal | null> {
+  const busy = await readSessionBusy(response);
+  return busy ? { outcome: "session_busy", retryAfter: busy.retryAfter } : null;
 }
 
 /** A 429 for the account's request limits, or null for any other reply. */
@@ -157,6 +172,8 @@ async function limitOf(response: Response): Promise<LimitRefusal | null> {
 async function resultOf(response: Response): Promise<SaveResult> {
   if (response.status === 201 || response.status === 200) return savedOf(response);
   if (response.status === 429) return (await slowedOf(response)) ?? (await limitOf(response)) ?? { outcome: "refused" };
+  const busy = await busyOf(response);
+  if (busy) return busy;
   return { outcome: refusalOf(response.status, response.status === 409 ? await errorCode(response) : undefined) };
 }
 
@@ -223,6 +240,9 @@ export async function saveImage(fetcher: Fetcher, input: ImageSave, owner: strin
         const limit = (await slowedOf(uploaded)) ?? (await limitOf(uploaded));
         if (limit) return limit;
       }
+      // Tuckaway is busy (USE-162): nothing was stored, and the same upload can be sent again.
+      const busy = await busyOf(uploaded);
+      if (busy) return busy;
       // 409 with `upload_exists`: an earlier try already stored the file and
       // only the last step was lost. Anything else is the end of this attempt.
       const code = uploaded.status === 409 ? await errorCode(uploaded) : undefined;

@@ -6,6 +6,8 @@ import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 
 import { PICTURE_FADE } from "@/components/motion";
+import { BUSY_PICTURE_TEXT } from "@/lib/auth/busy-words";
+import { sessionBusyResponse } from "@/lib/auth/session-busy";
 import type { BudgetStatus } from "@/lib/budget/status";
 import type { ItemDetail } from "@/lib/items/detail";
 import { PENDING_PARAGRAPH } from "@/lib/items/detail-view";
@@ -506,6 +508,20 @@ describe('"Show all" on text with more to load', () => {
       expectKept("Too many requests at once. Wait a minute, then try again.");
       await act(async () => void document.querySelector("img")!.dispatchEvent(new Event("load")));
       expect(pictureLine().children).toHaveLength(0);
+    });
+
+    // USE-226, docs/DESIGN.md "Tuckaway is busy in the other places",
+    // section 4: busy after a press is answered as the minute's limit is.
+    // B28 is longer than "Couldn't show this image.", so it is what is kept.
+    it("keeps B28 when that was the line pressed under, and a busy answer again shows in its place with focus on Try again", async () => {
+      const { user, network, button } = await failThenPress(sessionBusyResponse);
+      await user.keyboard("{Enter}");
+      expectKept(BUSY_PICTURE_TEXT);
+      await network.answer(sessionBusyResponse());
+      expect(pictureLine().children).toHaveLength(1);
+      expect(pictureLine().querySelector(".invisible")).toBeNull();
+      expect(pictureLine().textContent).toBe(BUSY_PICTURE_TEXT);
+      expect(document.activeElement).toBe(button);
     });
 
     it("puts a different answer in the kept line's place", async () => {

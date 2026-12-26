@@ -80,6 +80,13 @@ export type Batch = {
    * send again. The import carries on by itself; the screen says so.
    */
   waiting: number;
+  /**
+   * Tuckaway is busy (USE-162): a lane is waiting to send the same file again,
+   * and the screen says why. It stays set across the waits and goes when the
+   * import moves again (a file saved or failed, or the import stopped), so the
+   * wait is said once.
+   */
+  busy: boolean;
   /** The limit that holds the `held` files back, named when the files sent before them are done. */
   plannedStop: LimitRefusal | null;
   /**
@@ -106,6 +113,8 @@ export type BatchAction =
   | { type: "limit"; index: number; stop: ImportStop }
   /** A lane starts, or ends, waiting out a minute of too many requests (USE-116). */
   | { type: "wait" | "waited" }
+  /** A lane waits because Tuckaway is busy (USE-162), to send the same file again. */
+  | { type: "busy" }
   | { type: "pause" | "resume" | "offline" | "online" | "signed_out" | "account_changed" | "cancel" | "retry" | "analysis_stopped" };
 
 /** After this many files in a row lose their connection, the import pauses instead of failing the rest. */
@@ -141,6 +150,7 @@ export function newBatch(
     nextFailedOrder: 0,
     limit: null,
     waiting: 0,
+    busy: false,
     plannedStop: plan?.stop ?? null,
     day,
   };
@@ -170,7 +180,15 @@ function requeueInFlight(entries: Entry[]): Entry[] {
 const STOPPED: readonly Phase[] = ["account_changed"];
 const IN_PROGRESS: readonly Phase[] = ["running", "paused", "offline"];
 
+// What leaves the busy note where it is: a lane sending or waiting is not the import moving again.
+const KEEPS_BUSY: readonly BatchAction["type"][] = ["busy", "wait", "waited", "preparing", "uploading", "requeue"];
+
 export function batchReducer(batch: Batch, action: BatchAction): Batch {
+  const next = reduce(batch, action);
+  return next.busy && !KEEPS_BUSY.includes(action.type) ? { ...next, busy: false } : next;
+}
+
+function reduce(batch: Batch, action: BatchAction): Batch {
   // Another account's tab: nothing more is recorded for this one.
   if (STOPPED.includes(batch.phase)) return batch;
 
@@ -226,6 +244,8 @@ export function batchReducer(batch: Batch, action: BatchAction): Batch {
       if (!IN_PROGRESS.includes(batch.phase)) return { ...batch, entries };
       return { ...batch, entries, phase: "limited", limit: action.stop, streak: [] };
     }
+    case "busy":
+      return batch.phase === "running" && !batch.busy ? { ...batch, busy: true } : batch;
     case "wait":
       return { ...batch, waiting: batch.waiting + 1 };
     case "waited":

@@ -13,8 +13,11 @@ export type ListState = {
   owner: string;
   loaded: ListItem[];
   nextCursor: string | null;
-  /** `SlowDown`: "Show more" was turned away for the account's request limits (USE-116). */
-  more: "idle" | "loading" | "failed" | "signed_out" | SlowDown;
+  /**
+   * `SlowDown`: "Show more" was turned away for the account's request limits (USE-116).
+   * `session_busy`: Tuckaway was busy (USE-162); "Try again" asks for the same page.
+   */
+  more: "idle" | "loading" | "failed" | "signed_out" | "session_busy" | SlowDown;
   /**
    * The imported images that waited when the rows within Back's reach were
    * last read (decision 214): null for none, undefined when that is not

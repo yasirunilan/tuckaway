@@ -32,13 +32,15 @@ export type Section =
   | { kind: "on"; since: string | null }
   | { kind: "off" }
   /** Could not be read. Never drawn as off. */
-  | { kind: "unknown"; busy: boolean; signedOut: boolean };
+  /** `sessionBusy`: the read was answered busy (USE-226). */
+  | { kind: "unknown"; busy: boolean; signedOut: boolean; sessionBusy?: true };
 
 export type DoneLine = "turned_on" | "turned_off" | "cancelled";
 
 /** Why there is no setup key on 2b: no usable answer, a failure on the server, or the session is gone. */
 /** `review_account`: the shared review account, which can't have one (USE-110). */
-export type KeyProblem = "offline" | "server_error" | "signed_out" | "review_account";
+/** `session_busy`: Tuckaway is busy (USE-226), so no setup was started. */
+export type KeyProblem = "offline" | "server_error" | "session_busy" | "signed_out" | "review_account";
 /** What the code field says: not 6 digits, a wrong code, or busy (a notice, not an error). */
 export type CodeField = "format" | "wrong" | "busy";
 /**
@@ -148,7 +150,7 @@ export type SecondStepAction =
   | { type: "reload_start" }
   /** What the section's "Try again" found: the state, or why not. */
   | { type: "reloaded"; status: SecondStepStatus }
-  | { type: "reload_failed"; signedOut: boolean }
+  | { type: "reload_failed"; signedOut: boolean; sessionBusy?: true }
   /**
    * The page is no longer on screen: Next.js keeps a page the person has
    * left, hidden, and can show it again. Whatever the sheet held is given up,
@@ -361,7 +363,7 @@ export function secondStepReducer(now: SecondStepScreen, action: SecondStepActio
       return { ...now, section: sectionFrom(action.status) };
     case "reload_failed":
       if (now.section.kind !== "unknown") return now;
-      return { ...now, section: { kind: "unknown", busy: false, signedOut: action.signedOut } };
+      return { ...now, section: { kind: "unknown", busy: false, signedOut: action.signedOut, ...(action.sessionBusy ? { sessionBusy: true } : {}) } };
     case "hidden":
       // Focus is not moved: nothing on a hidden page can take it.
       return sheet.step === "closed" && now.pending === null ? now : { ...now, sheet: { step: "closed" }, pending: null };

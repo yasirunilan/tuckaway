@@ -4,10 +4,12 @@ import { useEffect, useReducer, useRef } from "react";
 
 import { Button } from "@/components/button";
 import { Switch } from "@/components/switch";
+import { BUSY_SETTING_CHANGE_TEXT, BUSY_SETTING_LOAD_TEXT } from "@/lib/auth/busy-words";
 import { getSkipAiByDefault, setSkipAiByDefault } from "@/lib/settings/manage";
 import { changeFailedMessage, initialSkipAiSection, shownSkipAi, skipAiReducer, type SkipAiSection } from "@/lib/settings/screen";
 import { callServer } from "@/lib/tokens/call";
 
+import { BusyLine } from "../busy-line";
 import { useSave } from "../save-provider";
 import { ErrorLine, SignedOut } from "./messages";
 
@@ -91,7 +93,7 @@ export function NewItems({ owner, initial, searchSendsQueries, headingClassName,
       return;
     }
     if (changed(result.error)) return;
-    act({ type: "change_failed", error: result.error === "signed_out" ? "signed_out" : "failed" });
+    act({ type: "change_failed", error: result.error === "signed_out" || result.error === "session_busy" ? result.error : "failed" });
   }
 
   async function reload() {
@@ -106,7 +108,7 @@ export function NewItems({ owner, initial, searchSendsQueries, headingClassName,
       return;
     }
     if (changed(result.error)) return;
-    act({ type: "load_failed", error: result.error === "signed_out" ? "signed_out" : "failed" });
+    act({ type: "load_failed", error: result.error === "signed_out" || result.error === "session_busy" ? result.error : "failed" });
   }
 
   return (
@@ -117,7 +119,15 @@ export function NewItems({ owner, initial, searchSendsQueries, headingClassName,
           <SettingRowLoading />
         ) : (
           <div className="mt-4 px-4 md:px-0">
-            <div role="alert">{section.load.error === "signed_out" ? <SignedOut /> : <ErrorLine>Couldn&apos;t load this setting. Check your connection and try again.</ErrorLine>}</div>
+            <div role="alert">
+              {section.load.error === "signed_out" ? (
+                <SignedOut />
+              ) : section.load.error === "session_busy" ? (
+                <BusyLine>{BUSY_SETTING_LOAD_TEXT}</BusyLine>
+              ) : (
+                <ErrorLine>Couldn&apos;t load this setting. Check your connection and try again.</ErrorLine>
+              )}
+            </div>
             {section.load.error === "signed_out" ? null : (
               <Button variant="outlined" onClick={() => void reload()} className="mt-3 w-auto!">
                 Try again
@@ -141,7 +151,13 @@ export function NewItems({ owner, initial, searchSendsQueries, headingClassName,
           />
           {/* Always present, so a failure is announced when it appears. */}
           <div role="alert" className="mt-2 empty:hidden">
-            {section.error === "signed_out" ? <SignedOut /> : section.error === "failed" && section.held !== null ? <ErrorLine>{changeFailedMessage(section.held)}</ErrorLine> : null}
+            {section.error === "signed_out" ? (
+              <SignedOut />
+            ) : section.error === "session_busy" && section.held !== null ? (
+              <BusyLine>{BUSY_SETTING_CHANGE_TEXT[section.held ? "on" : "off"]}</BusyLine>
+            ) : section.error === "failed" && section.held !== null ? (
+              <ErrorLine>{changeFailedMessage(section.held)}</ErrorLine>
+            ) : null}
           </div>
         </div>
       )}

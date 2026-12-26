@@ -72,9 +72,11 @@ afterAll(async () => {
   if (user) await deleteUser(user);
 });
 
+// The project's own hook limit, which leaves room for a second start after
+// one that gave no answer in 15 seconds (USE-340).
 beforeEach(async () => {
   chrome = await launchChrome();
-}, 30_000);
+}, 60_000);
 
 afterEach(async () => {
   await chrome?.close();
