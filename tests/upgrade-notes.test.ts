@@ -1588,8 +1588,10 @@ describe("the README's upgrade note for USE-301", () => {
 
 // USE-209's migration adds the column the new app reads, so it is pushed
 // first, from the pull request's branch, then merged, as USE-207's was. Its
-// number is the newest, after USE-262's, which the hosted project already has,
-// so its push lists it alone, and the note says to push it only then.
+// number is the newest, just after USE-262's, so until the notes below are
+// done its push lists their migrations before its own, as USE-262's note has
+// them, with USE-242's grant check before the push and USE-262's hold while
+// the backup tells of a sign-in service release the team hasn't read.
 describe("the README's upgrade note for USE-209", () => {
   const heading = SHARED_TITLE_HEADING;
   const migration = SHARED_TITLE;
@@ -1601,21 +1603,28 @@ describe("the README's upgrade note for USE-209", () => {
     expect(notes.slice(0, 2)).toEqual([heading, "### USE-262: stopping an account completes on its first run"]);
   });
 
-  it("names its own migration and USE-262's, the one before, and nothing lies between them", () => {
+  it("names its own migration, and USE-262's, USE-222's, USE-301's and USE-242's, the four before, which this checkout holds just before it", () => {
     const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])];
-    expect(named).toEqual([migration, STOP_IN_ORDER]);
-    expect(nextToEachOther(STOP_IN_ORDER, migration)).toEqual([STOP_IN_ORDER, migration]);
+    expect(named).toEqual([migration, STOP_IN_ORDER, REMOVE_AUTHENTICATOR, PLAIN_ADDRESS, FLOW_STATE_GUARD]);
+    expect(nextToEachOther(FLOW_STATE_GUARD, migration)).toEqual([FLOW_STATE_GUARD, PLAIN_ADDRESS, REMOVE_AUTHENTICATOR, STOP_IN_ORDER, migration]);
   });
 
-  it("pushes first, from its branch, only once every note below is done, so that the push lists its own alone, and never merges first", () => {
+  it("pushes first, from its branch, lists the four migrations before its own while their notes aren't done, each note's later steps after, and never merges first", () => {
     expect(text).toContain("**Push first, from the pull request's branch, then merge**");
     expect(shellBlocks(note)[0]).toEqual(["git fetch origin && git switch --detach origin/use-209-shared-title && pnpm install && pnpm exec supabase db push --remote", "git switch main && pnpm install"]);
     expect(text).toContain(
-      `lists the migrations to apply: \`${migration}\` alone. Push it only once every note below is done, the USE-262 note's \`${STOP_IN_ORDER}\` last, so that it is the only one listed. Then answer yes.`,
+      `lists the migrations to apply: \`${migration}\`, with the USE-262 note's \`${STOP_IN_ORDER}\` before it if that note below isn't done yet, the USE-222 note's \`${REMOVE_AUTHENTICATOR}\` before both if that note isn't done yet either, the USE-301 note's \`${PLAIN_ADDRESS}\` before all three if that note isn't done yet either, and the USE-242 note's \`${FLOW_STATE_GUARD}\` before all four if that note isn't done yet either. They can all go in this one push. Then answer yes, and for each of those that was in the list, do its note's steps after the push too: step 3 of USE-262's, step 3 of USE-222's, step 3 of USE-301's, and steps 4 and 5 of USE-242's.`,
     );
     expect(text).toContain("If it lists any other migration, answer no.");
     expect(text).toContain("never merge first.");
     expect(text).toContain("**Until this pull request merges, push nothing from `main`.**");
+  });
+
+  it("runs USE-242's grant check first, and holds the push while the backup tells of a sign-in service release the team hasn't read, as USE-262's note does", () => {
+    expect(text).toContain("from the repository's folder on your computer. If the USE-242 note below isn't done yet, run its step 2 check first.");
+    expect(text).toContain(
+      'If the USE-262 note below isn\'t done yet and the backup\'s check sent its `signInVersion` emails within the last day, as "The sign-in service\'s version" describes, don\'t push: tell the team, which reads the new release first. Otherwise run the first line, then the second',
+    );
   });
 
   it("tells the owner to run nothing the CLI suggests when the branch lacks a migration the hosted project has", () => {
