@@ -8,9 +8,10 @@
 // its time: the second largest test file there took 7 seconds, and one of
 // the smallest 49. So each file goes, slowest first, to the part with the
 // fewest seconds so far, by the times CI last recorded
-// (tests/built-times.mjs). In run 51922821301 at 3e5c84a5 the two jobs took
-// 10.2 and 11.5 minutes, with 504 and 572 seconds of tests. CONTRIBUTING.md,
-// "How the built-app tests are split", says when to update the times.
+// (tests/built-times.mjs), and each job runs its part slowest first. Job 1
+// usually takes about 11 minutes and job 2 about 12 (runs 51922821301 and
+// 51924703553, 26 December 2026). CONTRIBUTING.md, "How the built-app tests
+// are split", says when to update the times.
 // tests/built-shards.test.ts holds the rule to what it says.
 
 /**
@@ -28,15 +29,33 @@ export function splitFiles(files, index, count) {
   }
   const totals = Array.from({ length: count }, () => 0);
   const kept = [];
-  // Heaviest first, and files of the same weight by name, so that every
-  // machine splits the same files the same way.
-  const order = [...files].sort((a, b) => b.weight - a.weight || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  for (const file of order) {
+  for (const file of [...files].sort(heaviestFirst)) {
     const part = totals.indexOf(Math.min(...totals));
     totals[part] += file.weight;
     if (part === index - 1) kept.push(file.id);
   }
   return kept;
+}
+
+/**
+ * The order a job runs its part's files in: heaviest first, as vitest runs
+ * files longest first when it has their times from an earlier run. In CI it
+ * has none, and runs the largest first instead.
+ * @param {{ id: string; weight: number }[]} files
+ * @returns {string[]}
+ */
+export function runOrder(files) {
+  return [...files].sort(heaviestFirst).map((file) => file.id);
+}
+
+/**
+ * Heaviest first, and files of the same weight by name, so that every machine
+ * splits and orders the same files the same way.
+ * @param {{ id: string; weight: number }} a
+ * @param {{ id: string; weight: number }} b
+ */
+function heaviestFirst(a, b) {
+  return b.weight - a.weight || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
 
 /**

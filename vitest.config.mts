@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { configDefaults, defineConfig } from "vitest/config";
 import { BaseSequencer, type TestSpecification } from "vitest/node";
 
-import { splitFiles, weighFiles } from "./tests/built-shards.mjs";
+import { runOrder, splitFiles, weighFiles } from "./tests/built-shards.mjs";
 import { builtSeconds } from "./tests/built-times.mjs";
 import { FAR_ZONES, farZoneTests, literalGlob } from "./tests/far-zones.mjs";
 
@@ -60,7 +60,8 @@ const root = fileURLToPath(new URL(".", import.meta.url));
 /**
  * Vitest's own order, and for `--shard=<index>/<count>` a split by each
  * file's recorded time (tests/built-shards.mjs), which CI's built-app jobs
- * use (USE-345). No other run names a part, so this changes nothing else.
+ * use (USE-345), with each part run slowest first. No other run names a
+ * part, so this changes nothing else.
  */
 export class TimeShards extends BaseSequencer {
   async shard(files: TestSpecification[]) {
@@ -68,6 +69,36 @@ export class TimeShards extends BaseSequencer {
     const ids = files.map((spec) => path.relative(root, spec.moduleId));
     const kept = new Set(splitFiles(weighFiles(ids, builtSeconds), index, count));
     return files.filter((spec) => kept.has(path.relative(root, spec.moduleId)));
+  }
+
+  // A part runs its slowest file first, so that no file meets an app that
+  // has served nothing yet unless it is the slowest of its part. With no
+  // record of earlier runs, vitest would run the largest first: that put
+  // frame-touch.test.ts first in its job, and a tap it times took 65.7 ms of
+  // its 50 (run 51922821301). In one job it had always run after
+  // page-change.test.ts.
+  async sort(files: TestSpecification[]) {
+    const sorted = await super.sort(files);
+    if (!this.ctx.config.shard) return sorted;
+    // vitest runs one project's files after another's, in that order.
+    const projects: TestSpecification[][] = [];
+    for (const spec of sorted) {
+      const last = projects.at(-1);
+      if (last?.[0]?.project === spec.project) last.push(spec);
+      else projects.push([spec]);
+    }
+    const ordered = projects.flatMap((specs) => {
+      const byName = new Map(specs.map((spec) => [path.relative(root, spec.moduleId), spec]));
+      return runOrder(weighFiles([...byName.keys()], builtSeconds)).flatMap((name) => byName.get(name) ?? []);
+    });
+    // The job's log then shows each file's place, and tests/stack-runner.ts
+    // when each starts. Straight to stdout, so every reporter shows it.
+    const { index, count } = this.ctx.config.shard;
+    process.stdout.write(
+      `Part ${index} of ${count} runs ${ordered.length} files in this order, slowest first by tests/built-times.mjs:\n` +
+        ordered.map((spec, at) => `  ${at + 1}. ${path.relative(root, spec.moduleId)}\n`).join(""),
+    );
+    return ordered;
   }
 }
 
