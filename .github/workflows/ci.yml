@@ -131,7 +131,7 @@ jobs:
     runs-on: ubuntu-latest
     # Under 40% of the limit. On 26 December 2026 lint, the type check and the
     # unit and page tests took 4 to 6 minutes of a job's time, and the build
-    # under one more.
+    # under one more. In run 51922821301 at 3e5c84a5 the job took 5.4 minutes.
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -158,14 +158,15 @@ jobs:
         if: needs.secrets.outputs.database == 'false'
 
   # USE-345: the built-app tests, in two jobs beside the code checks and the
-  # database tests, each with half of the test files. In one job with the code
-  # checks they took it to 20 to 27 minutes of its 45 on 26 December 2026, and
-  # pnpm test:built alone took 17.5 to 20 of them, so one job of their own
-  # would still have been over 40% of the most a job may have. Each job starts
-  # a local Supabase of its own, builds the app against it and runs its part:
-  # `--shard` splits the files by size (tests/built-shards.mjs), which put 587
-  # and 581 seconds of that day's tests in the two parts. They run whenever
-  # `database-tests` runs, and none of the three waits for another.
+  # database tests, each with its part of the test files. In one job with the
+  # code checks they took it to 20 to 27 minutes of its 45 on 26 December
+  # 2026, and pnpm test:built alone took 17.5 to 20 of them, so one job of
+  # their own would still have been over 40% of the most a job may have. Each
+  # job starts a local Supabase of its own, builds the app against it and runs
+  # its part: `--shard` splits the files by their recorded times
+  # (tests/built-shards.mjs, CONTRIBUTING.md's "How the built-app tests are
+  # split"). They run whenever `database-tests` runs, and none of the three
+  # waits for another.
   #
   # The two jobs run the same steps. One install and one build serve the job's
   # tests, and the local stack starts in the background while it installs.
@@ -174,7 +175,8 @@ jobs:
     needs: secrets
     if: ${{ !cancelled() && needs.secrets.outputs.code != 'false' && needs.secrets.outputs.database != 'false' }}
     runs-on: ubuntu-latest
-    # Under 40% of the limit: about 12 minutes each, by the times above.
+    # Under 40% of the limit: in run 51922821301 at 3e5c84a5 the two jobs
+    # took 10.2 and 11.5 minutes, with 504 and 572 seconds of tests.
     timeout-minutes: 40
     env:
       BUILT_PART: 1/2

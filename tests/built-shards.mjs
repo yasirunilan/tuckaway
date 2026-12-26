@@ -8,8 +8,9 @@
 // its time: the second largest test file there took 7 seconds, and one of
 // the smallest 49. So each file goes, slowest first, to the part with the
 // fewest seconds so far, by the times CI last recorded
-// (tests/built-times.mjs). On the files and times of that run that is 575
-// against 575.
+// (tests/built-times.mjs). In run 51922821301 at 3e5c84a5 the two jobs took
+// 10.2 and 11.5 minutes, with 504 and 572 seconds of tests. CONTRIBUTING.md,
+// "How the built-app tests are split", says when to update the times.
 // tests/built-shards.test.ts holds the rule to what it says.
 
 /**

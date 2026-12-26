@@ -101,11 +101,13 @@ describe("the built-app tests' parts", () => {
     .filter((name) => name.endsWith(".test.ts"))
     .map((name) => path.join(folder, name));
   /** What vitest hands the sequencer: one specification for each file. */
-  const specs = ids.map((moduleId) => ({ moduleId }) as TestSpecification);
+  const specOf = (moduleId: string) => ({ moduleId }) as TestSpecification;
+  const specs = ids.map(specOf);
+  const nameOf = (spec: TestSpecification) => path.relative(root, spec.moduleId);
   // `root` as vitest resolves it, so a sequencer that falls back on vitest's
   // own split runs that split here instead of failing on a missing setting.
-  const shardOf = (index: number, count: number) =>
-    new TimeShards({ config: { root: path.resolve(root), shard: { index, count } } } as ConstructorParameters<typeof TimeShards>[0]).shard(specs);
+  const shardOf = (index: number, count: number, given = specs) =>
+    new TimeShards({ config: { root: path.resolve(root), shard: { index, count } } } as ConstructorParameters<typeof TimeShards>[0]).shard(given);
 
   it("is the sequencer vitest is given, for every run", () => {
     expect(config.test?.sequence?.sequencer).toBe(TimeShards);
@@ -133,5 +135,52 @@ describe("the built-app tests' parts", () => {
     expect(Math.abs(one - two)).toBeLessThanOrEqual(Math.max(...files.map((file) => file.weight)));
     // The split, not vitest's own by a hash of the names.
     expect(first.map((spec) => path.relative(root, spec.moduleId)).toSorted()).toEqual(splitFiles(files, 1, 2).toSorted());
+  });
+
+  // Each job works out the split on its own, from the files its own vitest
+  // finds, so the parts only fit together if every job splits them alike.
+  it("gives each job its part of the same split, whatever order its vitest lists the files in", async () => {
+    const backwards = (spec: TestSpecification) => [...spec.moduleId].reverse().join("");
+    const orders = [specs, [...specs].reverse(), [...specs].sort((a, b) => (backwards(a) < backwards(b) ? -1 : 1))];
+    for (const one of orders) {
+      for (const two of orders) {
+        const parts = [await shardOf(1, 2, one), await shardOf(2, 2, two)];
+        expect(parts.flat().map((spec) => spec.moduleId).toSorted()).toEqual(ids.toSorted());
+        expect(parts[0]?.map(nameOf).toSorted()).toEqual((await shardOf(1, 2)).map(nameOf).toSorted());
+      }
+    }
+  });
+
+  it("runs a built-app file with no recorded time in exactly one part", async () => {
+    const untimed = [path.join(folder, "not-timed-yet.test.ts"), path.join(folder, "nor-this.test.ts")];
+    for (const id of untimed) expect(Object.hasOwn(builtSeconds, path.relative(root, id))).toBe(false);
+    const given = [...specs, ...untimed.map(specOf)];
+    const parts = [await shardOf(1, 2, given), await shardOf(2, 2, given)];
+    expect(parts.flat().map((spec) => spec.moduleId).toSorted()).toEqual([...ids, ...untimed].toSorted());
+    for (const id of untimed) expect(parts.filter((part) => part.some((spec) => spec.moduleId === id)), id).toHaveLength(1);
+  });
+
+  // As if each recorded file in turn were deleted and its entry left in the
+  // table: the jobs split what is left as they would with no entry for it.
+  it("splits the files the same way when the table still has an entry for a file that is gone", async () => {
+    const untimed = path.join(folder, "not-timed-yet.test.ts");
+    const recorded = ids.filter((id) => Object.hasOwn(builtSeconds, path.relative(root, id)));
+    expect(recorded.length).toBeGreaterThan(1);
+    for (const gone of recorded) {
+      const left = [...ids.filter((id) => id !== gone), untimed];
+      const without = Object.fromEntries(Object.entries(builtSeconds).filter(([name]) => name !== path.relative(root, gone)));
+      for (const index of [1, 2]) {
+        const part = await shardOf(index, 2, left.map(specOf));
+        const expected = splitFiles(
+          weighFiles(
+            left.map((id) => path.relative(root, id)),
+            without,
+          ),
+          index,
+          2,
+        );
+        expect(part.map(nameOf).toSorted(), path.relative(root, gone)).toEqual(expected.toSorted());
+      }
+    }
   });
 });
