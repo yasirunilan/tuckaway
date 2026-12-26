@@ -1,10 +1,12 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { madeUpContentKey } from "../../scripts/content-key.mjs";
+import { GATE_SETTING } from "./sign-in-gate.mjs";
 
 // Starts the built app (`pnpm build` first) on a free port. global-setup.ts
 // starts the one every file in this folder shares; a file that needs the
@@ -15,10 +17,26 @@ import { madeUpContentKey } from "../../scripts/content-key.mjs";
 // still renders. A file that asks for it also gets the server's stdout in the
 // same file, unshown: the app's console.log lines go there. The file is
 // removed when the server is stopped.
+//
+// A file that asks for it gets a server with the sign-in gate in its own
+// process (sign-in-gate.mjs): the server's session refreshes are turned away,
+// or fail to connect, while the test says so (USE-162).
 
 const ROOT = process.cwd();
 
 export type BuiltApp = { base: string; log: string; stop: () => void };
+
+/** What a test does with the sign-in gate in its server. */
+export type SignInGate = {
+  /** Every refresh from here on is answered as the sign-in service turns one away. */
+  refuse: () => void;
+  /** Every refresh from here on fails as if the service could not be reached. */
+  unreachable: () => void;
+  /** Refreshes go on to the local service again. */
+  open: () => void;
+  /** One entry per refresh the server has sent so far: "429", "unreachable" or the service's status. */
+  calls: () => string[];
+};
 
 const NO_SECURITY_CHECK = { TURNSTILE_SITE_KEY: "", TURNSTILE_SECRET_KEY: "", BOT_CHECK: "" };
 
@@ -59,17 +77,31 @@ async function waitFor(url: string, child: ChildProcess) {
  * A test that wants the check sets them in `env`.
  *
  * `stdout: true` also keeps the server's stdout in the log file.
+ *
+ * `signInGate: true` loads the sign-in gate into the server, open at first,
+ * and gives the test its controls.
  */
-export async function startBuiltApp(env: Record<string, string> = {}, options: { stdout?: boolean } = {}): Promise<BuiltApp> {
+export function startBuiltApp(env: Record<string, string>, options: { stdout?: boolean; signInGate: true }): Promise<BuiltApp & { gate: SignInGate }>;
+export function startBuiltApp(env?: Record<string, string>, options?: { stdout?: boolean }): Promise<BuiltApp>;
+export async function startBuiltApp(env: Record<string, string> = {}, options: { stdout?: boolean; signInGate?: boolean } = {}): Promise<BuiltApp & { gate?: SignInGate }> {
   const port = await freePort();
   const logDir = mkdtempSync(path.join(tmpdir(), "tuckaway-built-"));
   const log = path.join(logDir, "server.log");
   appendFileSync(log, "");
   const made = madeUpContentKey();
-  const child = spawn(process.execPath, [path.join(ROOT, "node_modules", "next", "dist", "bin", "next"), "start", "-p", String(port), "-H", "127.0.0.1"], {
+  const gateDir = path.join(logDir, "gate");
+  const gated: string[] = [];
+  const gateEnv: Record<string, string> = {};
+  if (options.signInGate) {
+    mkdirSync(gateDir);
+    // Before Next.js's own code, so the gate is the fetch Next.js wraps.
+    gated.push("--import", pathToFileURL(path.join(ROOT, "tests", "built", "sign-in-gate.mjs")).href);
+    gateEnv[GATE_SETTING] = gateDir;
+  }
+  const child = spawn(process.execPath, [...gated, path.join(ROOT, "node_modules", "next", "dist", "bin", "next"), "start", "-p", String(port), "-H", "127.0.0.1"], {
     cwd: ROOT,
     // No next main key (USE-142) unless `env` sets one, whatever .env.local holds.
-    env: { ...process.env, CONTENT_KEY: made.key, CONTENT_KEY_CHECK: made.check, CONTENT_KEY_NEXT: "", CONTENT_KEY_NEXT_CHECK: "", ...NO_SECURITY_CHECK, ...env, NODE_ENV: "production" },
+    env: { ...process.env, CONTENT_KEY: made.key, CONTENT_KEY_CHECK: made.check, CONTENT_KEY_NEXT: "", CONTENT_KEY_NEXT_CHECK: "", ...NO_SECURITY_CHECK, ...env, ...gateEnv, NODE_ENV: "production" },
     stdio: ["ignore", options.stdout ? "pipe" : "ignore", "pipe"],
   });
   child.stderr?.on("data", (chunk: Buffer) => {
@@ -84,9 +116,21 @@ export async function startBuiltApp(env: Record<string, string> = {}, options: {
   const base = `http://127.0.0.1:${port}`;
   try {
     await waitFor(`${base}/sign-in`, child);
+    if (options.signInGate && !existsSync(path.join(gateDir, "loaded"))) throw new Error("The sign-in gate did not load in the server");
   } catch (error) {
     stop();
     throw error;
   }
-  return { base, log, stop };
+  if (!options.signInGate) return { base, log, stop };
+  const mode = path.join(gateDir, "mode");
+  const gate: SignInGate = {
+    refuse: () => writeFileSync(mode, "refuse"),
+    unreachable: () => writeFileSync(mode, "unreachable"),
+    open: () => rmSync(mode, { force: true }),
+    calls: () => {
+      const calls = path.join(gateDir, "calls");
+      return existsSync(calls) ? readFileSync(calls, "utf8").split("\n").filter(Boolean) : [];
+    },
+  };
+  return { base, log, stop, gate };
 }

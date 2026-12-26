@@ -19,8 +19,12 @@ export const BACKUP_RUN_PATH = "/api/backup/run";
  *   refuses its data (threat 124).
  * - `email_code`: a session that has given only the email code, on an account
  *   with an authenticator app. It reaches the app-code step and nothing else.
+ * - `session_busy`: a session whose access token has run out and could not be
+ *   refreshed, because the sign-in service turned the refresh away for its
+ *   allowance (threat 253) or gave no answer (threat 124). It is kept, not
+ *   ended: the proxy answers "busy" in place of the page or endpoint (USE-162).
  */
-export type SessionKind = "none" | "complete" | "email_code";
+export type SessionKind = "none" | "complete" | "email_code" | "session_busy";
 
 /**
  * Paths a signed-out visitor may open. Everything else needs a session.
@@ -61,6 +65,14 @@ export const GOOGLE_CALLBACK_PATH = "/sign-in/google/callback";
  * function checks its caller itself (src/lib/auth/sign-up-flow.ts).
  */
 export const SIGN_UP_PATH = "/sign-in/create";
+/**
+ * "Sign out" (USE-162): a plain form post from Settings and from the busy
+ * page. Public, so it is passed on with the session's cookies as they are for
+ * every session, busy and half-finished ones included: it reads the session
+ * itself, never refreshes it, and accepts only a post from the app's own page
+ * (src/lib/auth/sign-out.ts).
+ */
+export const SIGN_OUT_PATH = "/api/sign-out";
 export const PUBLIC_PATHS: readonly string[] = [
   SIGN_IN_PATH,
   SIGN_UP_PATH,
@@ -77,7 +89,16 @@ export const PUBLIC_PATHS: readonly string[] = [
   // on a POST from the app's own page that carries the picture marker
   // (src/lib/security/picture-cache.ts).
   CLEAR_CACHE_PATH,
+  SIGN_OUT_PATH,
 ];
+
+/**
+ * Public paths passed on while busy, with the session's cookies taken off the
+ * request: none needs a session. The worker and backup triggers check the
+ * worker's secret, the share target's fallback reads nothing, and the picture
+ * cache's clear reads no session.
+ */
+const PASSED_WHILE_BUSY: readonly string[] = [WORKER_RUN_PATH, BACKUP_RUN_PATH, SHARE_TARGET_PATH, CLEAR_CACHE_PATH];
 
 /**
  * The body of every 401 from an endpoint, whether the proxy or the endpoint's
@@ -96,11 +117,19 @@ export const NOT_FOUND_BODY = { error: "not_found", message: "There is nothing a
 /** Where the proxy sends a page address it will not pass on: no route has it, so the signed-in area's not-found page answers. */
 export const NOT_FOUND_PATH = "/not-found";
 
+/**
+ * `busy`: the session is kept and the proxy answers in the place of what was
+ * asked for (USE-162). `page`: the busy page, or for a server action called by
+ * script its plain-text answer. `api`: the busy 503. `capture`: passed on when
+ * the request carries a capture token, which needs no session; otherwise the
+ * busy 503.
+ */
 export type RouteDecision =
   | { action: "continue" }
   | { action: "redirect"; to: string }
   | { action: "unauthorized" }
-  | { action: "not_found"; api: boolean };
+  | { action: "not_found"; api: boolean }
+  | { action: "busy"; kind: "page" | "api" | "capture" };
 
 const ORIGIN = "http://tuckaway.invalid";
 const MAX_PATH_LENGTH = 2048;
@@ -237,6 +266,7 @@ function nextOf(search: string): string {
  * else; the proxy passes it on to a public path without its cookies.
  */
 export function decideRoute(pathname: string, session: SessionKind, search = ""): RouteDecision {
+  if (session === "session_busy") return busyDecision(pathname);
   const page = !isApiPath(pathname) && withoutTrailingSlash(pathname);
   if (page === APP_CODE_PATH) {
     if (session === "email_code") return { action: "continue" };
@@ -260,4 +290,20 @@ export function decideRoute(pathname: string, session: SessionKind, search = "")
 
   const next = safeNextPath(pathname + search);
   return { action: "redirect", to: session === "email_code" ? appCodePathFor(next) : signInPathFor(next) };
+}
+
+/**
+ * The gate while busy (USE-162). Nothing goes to sign-in and nothing ends: a
+ * page address, the sign-in pages and both Google steps included, gets the
+ * busy page, and an endpoint the busy 503. Sign out and the public paths that
+ * need no session are passed on, and an address no route has gets what it
+ * gets today.
+ */
+function busyDecision(pathname: string): RouteDecision {
+  const api = isApiPath(pathname);
+  if (!isDecodablePath(pathname) || isFrameworkPage(pathname)) return { action: "not_found", api };
+  const path = api ? pathname : withoutTrailingSlash(pathname);
+  if (path === SIGN_OUT_PATH || PASSED_WHILE_BUSY.includes(path)) return { action: "continue" };
+  if (path === CAPTURE_PATH || path === CAPTURE_UPLOAD_PATH) return { action: "busy", kind: "capture" };
+  return { action: "busy", kind: api ? "api" : "page" };
 }

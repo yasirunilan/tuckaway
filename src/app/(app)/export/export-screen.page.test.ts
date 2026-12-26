@@ -2,6 +2,9 @@ import { act, render, screen } from "@testing-library/react";
 import { Activity, createElement, type ActivityProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { BUSY_EXPORT_STATUS, BUSY_EXPORT_TEXT } from "@/lib/auth/busy-words";
+import { EXPORT_WAITING_STATUS, EXPORT_WAITING_TEXT } from "@/lib/limits/slow-down";
+
 import { SaveProvider } from "../save-provider";
 import { ExportScreen } from "./export-screen";
 
@@ -300,5 +303,52 @@ describe("the export page, shown again, of the build it dropped", () => {
     act(() => void window.dispatchEvent(new Event("online")));
     await until(() => texts.includes("Export resumed."));
     expect(texts).toContain("Export resumed.");
+  });
+});
+
+// USE-162: the export's own note while busy, said once, and the same request
+// sent again by itself after each wait. Never the minute's words.
+describe("the export page while Tuckaway is busy", () => {
+  const one = { ...plan, items: 1 };
+  let busyAnswers = 2;
+
+  beforeEach(() => {
+    busyAnswers = 2;
+    vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/export") return Response.json(one);
+      if (url.startsWith("/api/export/items")) {
+        if (busyAnswers-- > 0) return Response.json({ error: "session_busy", message: "m" }, { status: 503, headers: { "retry-after": "60" } });
+        return new Promise<Response>(() => {});
+      }
+      throw new Error(`unexpected request ${url}`);
+    });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("shows its note, says so once, and asks again after each wait", async () => {
+    render(page("visible"));
+    await until(() => screen.queryByRole("button", { name: "Start export" }) !== null);
+    await settle(2000);
+    const texts = heard(region());
+    act(() => screen.getByRole("button", { name: "Start export" }).click());
+    await until(() => screen.queryByText(BUSY_EXPORT_TEXT) !== null);
+    expect(screen.getByText(BUSY_EXPORT_TEXT)).toBeTruthy();
+    // Never the minute's words, which would give the wrong reason (the plan, 1f).
+    expect(screen.queryByText(EXPORT_WAITING_TEXT)).toBeNull();
+    const asked = () => vi.mocked(fetch).mock.calls.filter(([input]) => String(input).startsWith("/api/export/items")).length;
+    expect(asked()).toBe(1);
+    await settle(60_000);
+    expect(asked()).toBe(2);
+    await settle(60_000);
+    expect(asked()).toBe(3);
+    // Still waiting on the third answer: the note stays, and was said once.
+    expect(screen.getByText(BUSY_EXPORT_TEXT)).toBeTruthy();
+    expect(screen.queryByText(EXPORT_WAITING_TEXT)).toBeNull();
+    expect(texts.filter((text) => text === BUSY_EXPORT_STATUS)).toHaveLength(1);
+    expect(texts).not.toContain(EXPORT_WAITING_STATUS);
   });
 });
