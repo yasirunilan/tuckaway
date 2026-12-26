@@ -21,9 +21,10 @@ import { loadItem, openItem, toItemDetail, unreadableItemDetail, type ItemDetail
 import type { ItemDetailDeps } from "./detail-handlers";
 import type { ItemsDeps } from "./handlers";
 import type { ImageDeps } from "./image-handler";
-import { ItemsBackendError, listItems } from "./list";
+import { ItemsBackendError, listItems, readRows } from "./list";
 import { isUnreadable, readKeyOnce } from "./sealed-read";
 import { attachSmallWithSession, storeSmallWithSession, type SmallImageDeps } from "./small-image-handler";
+import type { StatusDeps } from "./status-handler";
 import type { ItemsPage } from "./summary";
 
 /** What the items route runs with in the app. The user's own client, never the service key. */
@@ -38,6 +39,18 @@ export const itemsDeps: ItemsDeps = {
   budget: (supabase, pace) => readOwnBudgetStatus(supabase, Date.now(), pace),
   dataBudget: (supabase) => readDataBudget(supabase),
   importBacklog: readImportBacklog,
+  // A read that failed because the session ended answers "signed out", not 500.
+  sessionEnded: cookieSessionEnded,
+};
+
+/** What home's ask about its waiting rows runs with in the app (USE-336). The user's own client, never the service key. */
+export const itemStatusDeps: StatusDeps = {
+  authenticate: itemsDeps.authenticate,
+  takeRequest: takeSessionRequest,
+  rows: (supabase, userId, ids) => readRows(supabase, userId, ids),
+  budget: (supabase) => readOwnBudgetStatus(supabase, Date.now()),
+  log: (line) => console.log(line),
+  now: () => Date.now(),
   // A read that failed because the session ended answers "signed out", not 500.
   sessionEnded: cookieSessionEnded,
 };

@@ -28,6 +28,17 @@ export type Draft = {
 /** Why a save did not happen. The sheet turns each into its own words. */
 export type SaveError = SaveFailure;
 
+// How many saves this document has made. A row a save adds carries its
+// number (`ListItem.savedHere`), which orders it among this visit's saves
+// where the device's clock, its only time, can't.
+let savesMade = 0;
+
+/** The next save's number in this document, counting from 1. */
+export function nextSaveNumber(): number {
+  savesMade += 1;
+  return savesMade;
+}
+
 // The switch is untouched in every new draft: a choice is never carried from one save to the next.
 export const EMPTY_DRAFT: Draft = { id: null, text: "", image: null, skipAiChoice: null };
 

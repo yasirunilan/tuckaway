@@ -498,6 +498,30 @@ describe("what the item page saw", () => {
     stop();
   });
 
+  // USE-336, arch194's case: an item finished, was sent back to wait in
+  // another tab, and finished the same way again. The first page read in
+  // between drew it waiting; the same state noted fresh is drawn over it.
+  it("notes a fresh state even when it equals the one noted, so it is laid over a row a first page drew since", () => {
+    const heard = vi.fn();
+    const stop = watchSeen(heard);
+    noteSeen(ALICE, ID, ready);
+    const first = seenFor(ALICE).get(ID);
+    // The first page read in between: its waiting row is newer than what was seen.
+    const older = seenBefore(new Map(), seenFor(ALICE), [row(ID)]);
+    expect(withSeen([row(ID)], seenFor(ALICE), older)[0].status).toBe("pending");
+    // Not fresh: kept as it was, so the waiting row stays.
+    noteSeen(ALICE, ID, { ...ready });
+    expect(seenFor(ALICE).get(ID)).toBe(first);
+    expect(withSeen([row(ID)], seenFor(ALICE), older)[0].status).toBe("pending");
+    expect(heard).toHaveBeenCalledTimes(1);
+    // Fresh: a new state, drawn over the waiting row, and watchers hear it.
+    noteSeen(ALICE, ID, { ...ready }, { fresh: true });
+    expect(seenFor(ALICE).get(ID)).not.toBe(first);
+    expect(withSeen([row(ID)], seenFor(ALICE), older)[0]).toMatchObject({ status: "ready", title: "Now it has a title" });
+    expect(heard).toHaveBeenCalledTimes(2);
+    stop();
+  });
+
   it("lays the fixed state over a row whose item the page found can't be read, and tells watchers (USE-136)", () => {
     const heard = vi.fn();
     const stop = watchSeen(heard);

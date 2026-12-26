@@ -7,9 +7,9 @@ import { SMALL_IMAGE_STORED_MAX_BYTES, SMALL_IMAGE_STORED_MIN_BYTES } from "@/li
 
 import { dataBudgetResponse } from "./data-budget";
 
-// Each account's requests per minute and per UTC day, of five kinds (USE-116
-// and USE-130, threats 94 and 207): search, export, the item page's data,
-// capture with upload, and images. They guard the hosting plan's monthly
+// Each account's requests per minute and per UTC day, of six kinds (USE-116,
+// USE-130 and USE-336, threats 94 and 207): search, export, the item page's
+// data, capture with upload, images, and home's asks about its waiting rows. They guard the hosting plan's monthly
 // function allowance and transfer, which every account shares, and the
 // database behind it. The count is kept in the database (`take_request`,
 // `take_image_units`, `take_image_file`, `take_small_image_file`,
@@ -29,7 +29,7 @@ import { dataBudgetResponse } from "./data-budget";
 // changes only that answer to themselves. The clients' side, and the words,
 // are in ./slow-down.ts.
 
-export const REQUEST_KINDS = ["search", "export", "item", "capture", "image"] as const;
+export const REQUEST_KINDS = ["search", "export", "item", "capture", "image", "status"] as const;
 export type RequestKind = (typeof REQUEST_KINDS)[number];
 /** The kinds counted one request at a time, through `take_request`. Images are counted in units, through `take_image_units`. */
 export type CountedKind = Exclude<RequestKind, "image">;
@@ -40,7 +40,8 @@ export type RequestLimit = { perMinute: number; perDay: number };
  * The owner's numbers of 9 December 2026 (USE-100, question 3), except
  * search a minute, and images (USE-130). One account at the first four
  * limits makes at most about 54,000 requests a month, about 5% of the Hobby
- * plan's million: the days bind, not the minutes. Images add at most 12,000.
+ * plan's million: the days bind, not the minutes. Images add at most 12,000,
+ * and home's asks about its waiting rows (USE-336) at most 18,000.
  */
 export const DEFAULT_REQUEST_LIMITS: Readonly<Record<RequestKind, RequestLimit>> = {
   // 30 a minute, not the owner's 20: a slow typist's search runs after each
@@ -58,6 +59,13 @@ export const DEFAULT_REQUEST_LIMITS: Readonly<Record<RequestKind, RequestLimit>>
   // which also has the export's downloads share it; to change it, set it here
   // and in the docs that name it.
   image: { perMinute: 200, perDay: 400 },
+  // Home's asks about its waiting rows (USE-336), a kind of their own so
+  // they never use up the item page's requests. 6 a minute is the issue's
+  // line 5; the day covers 50 saves that each wait up to 2 minutes, or one
+  // row that never finishes, on screen all day (at most about 163 asks).
+  // Recommended to the owner on 25 December 2026 (USE-336, question 5); to
+  // change it, set it here and in the docs that name it.
+  status: { perMinute: 6, perDay: 600 },
 };
 
 export const REQUEST_LIMIT_SETTINGS: Readonly<Record<RequestKind, string>> = {
@@ -66,6 +74,7 @@ export const REQUEST_LIMIT_SETTINGS: Readonly<Record<RequestKind, string>> = {
   item: "REQUEST_LIMIT_ITEM",
   capture: "REQUEST_LIMIT_CAPTURE",
   image: "REQUEST_LIMIT_IMAGE",
+  status: "REQUEST_LIMIT_STATUS",
 };
 
 // Two whole numbers from 1 to 9,999,999, per minute then per day, with a
@@ -158,6 +167,23 @@ export class RequestCountError extends Error {
   }
 }
 
+/**
+ * The database does not know the kind (22023): its migration is not applied
+ * yet. Only `status` (USE-336) can meet this, on a database the app was
+ * pushed ahead of; its endpoint then answers 503 `not_ready`. Every other
+ * caller treats it as the `RequestCountError` it is. The database's message
+ * is not read.
+ */
+export class RequestKindUnknownError extends RequestCountError {
+  constructor() {
+    super();
+    this.name = "RequestKindUnknownError";
+  }
+}
+
+/** The database's code for an argument it refuses: from `take_request`, a kind it does not know, since the limits are checked here first. */
+const UNKNOWN_KIND = "22023";
+
 /** The count is one small write. One that has not answered by now will not in time. */
 export const REQUEST_COUNT_TIMEOUT_MS = 5000;
 
@@ -174,16 +200,22 @@ export function verdictOfWait(seconds: number): RequestVerdict {
  * Count one request of `kind` for the signed-in account, with its own client:
  * `take_request` answers for `auth.uid()` only. Throws `RequestCountError`
  * when the database gives no usable answer; the endpoint then fails rather
- * than going on uncounted.
+ * than going on uncounted. It is a `RequestKindUnknownError` when the
+ * database doesn't know the kind yet.
  */
 export async function takeRequest(supabase: SupabaseClient, kind: CountedKind, limit: RequestLimit, timeoutMs: number = REQUEST_COUNT_TIMEOUT_MS): Promise<RequestVerdict> {
-  return verdictOf(() => supabase.rpc("take_request", { p_kind: kind, p_per_minute: limit.perMinute, p_per_day: limit.perDay }).abortSignal(AbortSignal.timeout(timeoutMs)));
+  return verdictOf(() => supabase.rpc("take_request", { p_kind: kind, p_per_minute: limit.perMinute, p_per_day: limit.perDay }).abortSignal(AbortSignal.timeout(timeoutMs)), true);
 }
 
 const SIGNED_OUT: { outcome: "signed_out" } = { outcome: "signed_out" };
 
-/** The answer's one row, or `SIGNED_OUT` itself. Throws `RequestCountError` when there is no usable answer. */
-async function answerOf(ask: () => PromiseLike<{ data: unknown; error: unknown }>): Promise<unknown> {
+/**
+ * The answer's one row, or `SIGNED_OUT` itself. Throws `RequestCountError`
+ * when there is no usable answer, and `RequestKindUnknownError` when
+ * `kindCounted` (`take_request`, which takes a kind) and the database does
+ * not know it.
+ */
+async function answerOf(ask: () => PromiseLike<{ data: unknown; error: unknown }>, kindCounted = false): Promise<unknown> {
   let answer: { data: unknown; error: unknown };
   try {
     answer = await ask();
@@ -192,14 +224,15 @@ async function answerOf(ask: () => PromiseLike<{ data: unknown; error: unknown }
   }
   if (answer.error) {
     if (isSessionRefused(answer.error)) return SIGNED_OUT;
+    if (kindCounted && (answer.error as { code?: unknown }).code === UNKNOWN_KIND) throw new RequestKindUnknownError();
     throw new RequestCountError();
   }
   return Array.isArray(answer.data) ? answer.data[0] : answer.data;
 }
 
 /** The verdict in a count's answer. Throws `RequestCountError` when there is no usable one. */
-async function verdictOf(ask: () => PromiseLike<{ data: unknown; error: unknown }>): Promise<RequestVerdict> {
-  const answer = await answerOf(ask);
+async function verdictOf(ask: () => PromiseLike<{ data: unknown; error: unknown }>, kindCounted = false): Promise<RequestVerdict> {
+  const answer = await answerOf(ask, kindCounted);
   if (answer === SIGNED_OUT) return SIGNED_OUT;
   const row = takeRow.safeParse(answer);
   if (!row.success || row.data.allowed !== (row.data.retry_after_seconds === 0)) throw new RequestCountError();

@@ -227,6 +227,54 @@ describe("take_request: one signed-in account's count", () => {
   });
 });
 
+// Home's asks about its waiting rows (USE-336): their own kind, at the
+// deployment's default of 6 a minute and 600 a day.
+describe("take_request: the status kind (USE-336)", () => {
+  it("counts the signed-in account's asks only: A's asks never change B's row", async () => {
+    for (let n = 0; n < 3; n++) expect((await take(a, "status", 6, 600)).data).toEqual({ allowed: true, retry_after_seconds: 0 });
+    expect((await take(b, "status", 6, 600)).data).toEqual({ allowed: true, retry_after_seconds: 0 });
+    expect(await counts(a)).toEqual([{ kind: "status", minute_count: 3, day_count: 3 }]);
+    expect(await counts(b)).toEqual([{ kind: "status", minute_count: 1, day_count: 1 }]);
+  });
+
+  it("refuses the 7th in a minute with a wait of at most 60 s, and leaves the item kind whole", async () => {
+    const answers = [];
+    for (let n = 0; n < 7; n++) answers.push((await take(a, "status", 6, 600)).data);
+    expect(answers.slice(0, 6).every((answer) => answer.allowed)).toBe(true);
+    expect(answers[6].allowed).toBe(false);
+    expect(answers[6].retry_after_seconds).toBeGreaterThanOrEqual(1);
+    expect(answers[6].retry_after_seconds).toBeLessThanOrEqual(60);
+    expect((await take(a, "item", 120, 1000)).data.allowed).toBe(true);
+    expect(await counts(a)).toEqual([
+      { kind: "item", minute_count: 1, day_count: 1 },
+      { kind: "status", minute_count: 7, day_count: 7 },
+    ]);
+  });
+
+  it("refuses the day's 601st until the next UTC midnight", async () => {
+    // The day's 600 already taken, in earlier minutes.
+    await sql`insert into private.request_counts (user_id, kind, minute_start, minute_count, day, day_count)
+      values (${a.id}, 'status', now() - interval '5 minutes', 6, (now() at time zone 'utc')::date, 600)`;
+    const refused = (await take(a, "status", 6, 600)).data;
+    expect(refused.allowed).toBe(false);
+    const expected = untilUtcMidnight();
+    expect(refused.retry_after_seconds).toBeGreaterThanOrEqual(expected - 5);
+    expect(refused.retry_after_seconds).toBeLessThanOrEqual(expected + 1);
+    // The 600th itself was let in: one fewer taken, and it goes through.
+    await sql`update private.request_counts set day_count = 599, minute_count = 0 where user_id = ${a.id} and kind = 'status'`;
+    expect((await take(a, "status", 6, 600)).data.allowed).toBe(true);
+  });
+
+  it("still refuses an unknown kind with 22023, and still refuses review through take_request", async () => {
+    for (const kind of ["statuses", "Status", "review"]) {
+      const { data, error } = await take(a, kind, 6, 600);
+      expect(error?.code, kind).toBe("22023");
+      expect(data).toBeNull();
+    }
+    expect(await counts(a)).toEqual([]);
+  });
+});
+
 describe("the count's table and functions", () => {
   it("gives no API role and not the service role any privilege on request_counts, which has row-level security on", async () => {
     const [row] = await sql`
