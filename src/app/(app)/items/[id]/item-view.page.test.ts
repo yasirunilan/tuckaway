@@ -1267,6 +1267,19 @@ describe("a picture whose file can't be read", () => {
     expect(seenFor(OWNER).get(ID)?.unreadable).toBe(true);
   });
 
+  it("stays in that state when the router brings a new answer, readable, as at a tap on its row (USE-201)", async () => {
+    const network = heldFetch();
+    const page = (initial: ItemDetail) => createElement(SaveProvider, null, createElement(ItemScreen, { owner: OWNER, initial }));
+    const view = render(page(detail({ ...IMAGE, status: "ready", title: "A made-up picture" })));
+    await network.answer(unreadable());
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Image: This item can't be shown");
+    // The server's read of the item can't know the file won't open either.
+    view.rerender(page(detail({ ...IMAGE, status: "ready", title: "A made-up picture" })));
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Image: This item can't be shown");
+    expect(document.body.textContent).not.toContain("A made-up picture");
+    expect(seenFor(OWNER).get(ID)?.unreadable).toBe(true);
+  });
+
   it("is only the picture's failure when the route says not found: the item is still shown", async () => {
     const network = heldFetch();
     draw(detail({ ...IMAGE, status: "ready", title: "A made-up picture" }));
@@ -1606,6 +1619,98 @@ describe("a reply that lands while the page is hidden", () => {
   });
 });
 
+// USE-201 (docs/DESIGN.md, S3): the router keeps this page when it is left,
+// and a tap on its row shows it again as it was, with the server's new answer
+// once it is in. The answer wins, in place, as A5's "A different title" says.
+// Forward shows it with the same answer.
+describe("a new answer for the page the router keeps", () => {
+  const page = (mode: "visible" | "hidden", initial: ItemDetail) =>
+    createElement(Activity, { mode } as ActivityProps, createElement(SaveProvider, null, createElement(ItemScreen, { owner: OWNER, initial })));
+  const nothingSaid = () => {
+    for (const region of document.querySelectorAll('[role="status"], [role="alert"]')) expect(region.textContent).toBe("");
+  };
+
+  beforeEach(() => resetOpened());
+
+  it("with a title changed elsewhere: the same heading takes the new title, nothing is said, focus stays, and the list is told", () => {
+    heldFetch();
+    const initial = detail({ status: "ready" });
+    const view = render(page("visible", initial));
+    const heading = screen.getByRole("heading", { level: 1 });
+    const edit = screen.getByRole("button", { name: "Edit title and tags" });
+    edit.focus();
+    view.rerender(page("hidden", initial));
+    view.rerender(page("visible", detail({ status: "ready", title: "A made-up title from another device", titleChanged: true })));
+    expect(screen.getByRole("heading", { level: 1 })).toBe(heading);
+    expect(heading.textContent).toBe("Note: A made-up title from another device");
+    expect(document.activeElement).toBe(edit);
+    nothingSaid();
+    expect(seenFor(OWNER).get(ID)?.title).toBe("A made-up title from another device");
+  });
+
+  it("with the item read meanwhile: the page shows it ready, in place, with nothing said", () => {
+    heldFetch();
+    const initial = detail({ status: "pending" });
+    const view = render(page("visible", initial));
+    expect(screen.getByRole("button", { name: "Check now" })).toBeTruthy();
+    const heading = screen.getByRole("heading", { level: 1 });
+    view.rerender(page("hidden", initial));
+    view.rerender(page("visible", detail({ status: "ready", summary: "A made-up summary" })));
+    expect(screen.queryByRole("button", { name: "Check now" })).toBeNull();
+    expect(screen.getByText("A made-up summary")).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 1 })).toBe(heading);
+    nothingSaid();
+    expect(seenFor(OWNER).get(ID)?.status).toBe("ready");
+  });
+
+  it("read by the server before a check this page heard back from after it was shown again: the answer doesn't turn the ready item back to waiting", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const network = heldFetch();
+    const initial = detail({ status: "pending" });
+    const view = render(page("visible", initial));
+    view.rerender(page("hidden", initial));
+    view.rerender(page("visible", initial));
+    await user.click(screen.getByRole("button", { name: "Check now" }));
+    await network.answer(reply({ owner: OWNER, item: detail({ status: "ready", summary: "A made-up summary" }) }));
+    expect(screen.getByText("A made-up summary")).toBeTruthy();
+    view.rerender(page("visible", detail({ status: "pending" })));
+    expect(screen.getByText("A made-up summary")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Check now" })).toBeNull();
+    expect(seenFor(OWNER).get(ID)?.status).toBe("ready");
+  });
+
+  it("after a reply that landed while the page was hidden: the answer to the next showing is taken", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const network = heldFetch();
+    const initial = detail({ status: "pending" });
+    const view = render(page("visible", initial));
+    await user.click(screen.getByRole("button", { name: "Check now" }));
+    view.rerender(page("hidden", initial));
+    await network.answer(reply({ owner: OWNER, item: detail({ status: "pending" }) }));
+    view.rerender(page("visible", initial));
+    view.rerender(page("visible", detail({ status: "ready", summary: "A made-up summary" })));
+    expect(screen.getByText("A made-up summary")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Check now" })).toBeNull();
+  });
+
+  it("with the same answer, as by Forward: what the page took since stays", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const network = heldFetch();
+    const initial = detail({ status: "ready" });
+    const view = render(page("visible", initial));
+    await user.click(screen.getByRole("button", { name: "Edit title and tags" }));
+    const title = screen.getByLabelText("Title");
+    await user.clear(title);
+    await user.type(title, "A made-up new title");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await network.answer(reply({ result: "saved", owner: OWNER, item: detail({ status: "ready", title: "A made-up new title", titleChanged: true }) }));
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Note: A made-up new title");
+    view.rerender(page("hidden", initial));
+    view.rerender(page("visible", initial));
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Note: A made-up new title");
+  });
+});
+
 // USE-187, found by QA on PR #163: Back pressed while "Saving…" or
 // "Deleting…" shows. The router hides this page, and each sheet's clean-up
 // closes its dialog. Chrome sends that close's `close` event later, as a task
@@ -1689,7 +1794,9 @@ describe("a sheet at work when the page is left", () => {
       expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Note: A made-up new title");
     });
 
-    it("Edit title and tags: leaves no dialog open when the save then fails", async () => {
+    // Shown again, the failure is shown in its sheet, which opens by itself
+    // (USE-201): late-answers.page.test.ts has the rest of that rule.
+    it("Edit title and tags: leaves no dialog open while the page is hidden when the save then fails, and opens it with the failure once the page is shown", async () => {
       const network = heldFetch();
       const view = render(page("visible", strict));
       await saveNewTitle();
@@ -1702,7 +1809,7 @@ describe("a sheet at work when the page is left", () => {
       expect(openDialogs()).toEqual([]);
 
       await go(view, "visible");
-      expect(openDialogs()).toEqual([]);
+      expect(openDialogs()).toHaveLength(1);
       expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Note: A made-up note");
     });
 

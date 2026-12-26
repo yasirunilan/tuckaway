@@ -27,6 +27,7 @@ import { shrinkImage } from "@/lib/save/shrink";
 
 import { PausedNotice, usePauseClock } from "../budget-notice";
 import { useRegion } from "../live-region";
+import { usePageShown } from "../page-shown";
 import { ReloadOrHome } from "../reload-or-home";
 import { useSave } from "../save-provider";
 import { allowanceHold, AllowanceNotice, AnalyzeNote, BUTTON_WIDTH, BUTTONS, Confirm, Counts, FailureList, Heading, Note, Page, ProgressBar, SECTION_LABEL, StartNoteLine, StatusLine, StoppedNote } from "./parts";
@@ -215,6 +216,8 @@ type Props = {
 
 export function BatchView({ owner, started, gate, onImportMore, onOver, onGone, onPhase, budget: firstBudget = null, dataBudget: firstDataBudget = null, serverNow = 0 }: Props) {
   const router = useRouter();
+  // "Go to your items" goes home only from the page it was pressed on, if it is still shown when the record has gone (USE-201).
+  const shown = usePageShown();
   // The shared state of saves made on home: another account puts the whole tab out of date (USE-172).
   const { dispatch: tell } = useSave();
   const [store] = useState(() => createImportStore(started.batch));
@@ -763,7 +766,10 @@ export function BatchView({ owner, started, gate, onImportMore, onOver, onGone, 
 
   function finish(to: "home" | "more") {
     if (to === "home") onOver();
-    void dropRecord().then(() => (to === "home" ? router.push("/") : onImportMore()));
+    void dropRecord().then(() => {
+      if (to === "more") onImportMore();
+      else if (shown()) router.push("/");
+    });
   }
 
   const lists = failureLists(batch.entries);

@@ -7,16 +7,16 @@ import { isStored, type ItemKind, type ListItem, type TitleSource } from "./summ
 // and nowhere else: never in the address, never in storage. A reload, a
 // sign-in or a sign-out loads a new document and starts it empty.
 //
-// It holds six things. Which row was opened, so that "Back" can go one step
+// It holds seven things. Which row was opened, so that "Back" can go one step
 // back in history, and home keeps the row when it reads its list on the Back
 // from it (USE-161). The words that row's item page will show as its
 // heading, for that page's first frame at the tap (USE-313). Which control
 // on home led away from it, so that a step back through history puts focus
 // on it again (USE-188). What the item page last saw of an item, so that a
 // row whose item became ready while it was open says so on return. Which
-// items the item page deleted (USE-45). And when the newest page home has
-// drawn was read (USE-154). The last three are kept per account and handed
-// only to the account they were noted for.
+// items the item page deleted (USE-45), and which it found gone (USE-201).
+// And when the newest page home has drawn was read (USE-154). The last four
+// are kept per account and handed only to the account they were noted for.
 
 export const itemPath = (id: string): string | null => (isUuid(id) ? `/items/${id}` : null);
 
@@ -320,6 +320,27 @@ export function clearDeletedNotice(): void {
   changed();
 }
 
+// Items the item page found gone, deleted elsewhere, by an answer that said
+// so: a save, "Check now" or any other (USE-201). Per account and ids only,
+// read by the item page alone, so its page shows "Page not found" when it is
+// drawn again, whether the router shows the kept one or draws it afresh.
+// Home is not told: it reads its first page again when it is shown, and no
+// "Item deleted." line goes with it.
+let gone: Deleted | null = null;
+const idsOf = (noted: Deleted | null, owner: string): ReadonlySet<string> => (noted?.owner === owner ? noted.ids : NO_IDS);
+
+/** The item page found `owner`'s item gone. Anything noted for another account is dropped first. */
+export function noteGone(owner: string, id: string): void {
+  if (!isUuid(id) || idsOf(gone, owner).has(id)) return;
+  gone = { owner, ids: new Set([...idsOf(gone, owner), id]) };
+  changed();
+}
+
+/** The ids of `owner`'s items found gone in this visit. Never another account's. */
+export function goneFor(owner: string): ReadonlySet<string> {
+  return idsOf(gone, owner);
+}
+
 /** The rows without those deleted in this visit. */
 export function withoutDeleted<Row extends { id: string }>(rows: Row[], ids: ReadonlySet<string>): Row[] {
   return ids.size === 0 ? rows : rows.filter((row) => !ids.has(row.id));
@@ -358,4 +379,5 @@ export function resetOpened(): void {
   drawn = null;
   deleted = null;
   notice = null;
+  gone = null;
 }

@@ -124,16 +124,19 @@ function focusInPlaceOf(href: string, rows: readonly { id: string }[]) {
  * control that has focus, such as a row that folds into the import row, the
  * focus moves at once, as it does when that control is gone on the way back,
  * and never falls to the page itself. `answers` counts the answers taken.
- * Nothing else that takes a control away moves the focus: after "Show more"
- * goes with its last page, the next Tab carries on from where it was.
+ * So does a delete that an item page left hidden finished while home is
+ * shown, taking away the row that had focus (USE-201). Nothing else that
+ * takes a control away moves the focus: after "Show more" goes with its last
+ * page, the next Tab carries on from where it was.
  *
  * An empty library shows a skeleton until its answer is in (`skeleton`), so
  * a link in its guide is not on screen yet: focus waits on home's heading,
  * and goes to that link once the guide is back, unless the person has moved
  * it meanwhile. If the answer brings rows instead, it stays on the heading.
  */
-export function useReturnFocus(rows: readonly ListItem[] = [], answers = 0, skeleton = false) {
-  const drawn = useRef({ rows, answers, skeleton });
+export function useReturnFocus(owner: string, rows: readonly ListItem[] = [], answers = 0, skeleton = false) {
+  const deleted = useDeleted(owner);
+  const drawn = useRef({ rows, answers, skeleton, deleted });
   // What has focus on home, outside the add sheet. Only home is on screen while this listens.
   const focused = useRef<Element | null>(null);
   // The control to go back to once the skeleton is gone.
@@ -141,7 +144,7 @@ export function useReturnFocus(rows: readonly ListItem[] = [], answers = 0, skel
 
   useLayoutEffect(() => {
     const before = drawn.current;
-    drawn.current = { rows, answers, skeleton };
+    drawn.current = { rows, answers, skeleton, deleted };
     const href = awaited.current;
     if (href !== null && !skeleton) {
       awaited.current = null;
@@ -149,7 +152,7 @@ export function useReturnFocus(rows: readonly ListItem[] = [], answers = 0, skel
       return;
     }
     const lost = focused.current;
-    if (answers === before.answers || !lost || lost.isConnected) return;
+    if ((answers === before.answers && deleted === before.deleted) || !lost || lost.isConnected) return;
     focused.current = null;
     // Focus has moved on already, as the person pressed something.
     if (document.activeElement !== null && document.activeElement !== document.body) return;

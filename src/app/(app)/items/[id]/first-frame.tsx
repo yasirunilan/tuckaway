@@ -31,6 +31,8 @@ export function ItemFirstFrame() {
 
 /** The value `ItemArrival` stands for its first frame with. */
 const FIRST = Symbol("the first frame");
+/** What `ItemArrival` has drawn before it has drawn the item. */
+const NOTHING = Symbol("nothing drawn yet");
 
 /**
  * The item, inside the page's boundary (USE-313). After a tap with the frame
@@ -43,12 +45,26 @@ const FIRST = Symbol("the first frame");
  * the same first frame, and the item then waits for that hold, as before.
  * With nothing handed over, the item is drawn as before: the boundary's
  * fallback, then the item.
+ *
+ * Once the item is drawn, the page has had its first frame, and a page the
+ * router keeps is shown again as it was (USE-201; S3). A tap on its row after
+ * Back shows the kept page with the server's new answer, still on its way,
+ * and React draws a hidden page shown with a new value as if it were new,
+ * with the value for a first drawing. That value is the item as last drawn,
+ * so the kept page is whole at the tap, as by Forward, with any sheet or save
+ * still out in it, and its answer updates it in place once it is in. Without
+ * it, the answer would suspend and the boundary's fallback would hide the
+ * kept page until 300ms after it first showed.
  */
 export function ItemArrival({ children }: { children: ReactNode }) {
   const given = useHandOff();
-  // The first frame first, then the item when it has arrived; until then
-  // the first frame stays, and the boundary's fallback is never drawn.
-  const shown = useDeferredValue<ReactNode | typeof FIRST>(children, given ? FIRST : undefined);
+  const [drawn, setDrawn] = useState<ReactNode | typeof NOTHING>(NOTHING);
+  const before = drawn !== NOTHING ? drawn : given !== null ? FIRST : undefined;
+  // What was there before first, then the item when it has arrived; until
+  // then what was there stays, and the boundary's fallback is never drawn.
+  const shown = useDeferredValue<ReactNode | typeof FIRST>(children, before);
+  // Set as the item is drawn, so a drawing that is thrown away leaves it as it was.
+  if (shown !== FIRST && shown !== drawn) setDrawn(shown);
   if (shown === FIRST) return given ? <FrameDrawing given={given} /> : children;
   return shown;
 }

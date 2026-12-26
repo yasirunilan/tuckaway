@@ -27,7 +27,7 @@ import {
   shortAddress,
   UNREADABLE_PARAGRAPH,
 } from "@/lib/items/detail-view";
-import { dropHandOff, noteDeleted, noteSeen, openedFromList } from "@/lib/items/opened";
+import { dropHandOff, goneFor, noteDeleted, noteGone, noteSeen, openedFromList, watchSeen } from "@/lib/items/opened";
 import { offersTryAgain } from "@/lib/items/read-failure";
 import { displayTitle, rowView, toListItem, UNREADABLE_TITLE, unreadableListItem, type ItemSource } from "@/lib/items/summary";
 import type { DataBudget } from "@/lib/limits/data-budget";
@@ -42,6 +42,7 @@ import { BusyLine } from "../../busy-line";
 import { useDialogClosed } from "../../dialog-closed";
 import { MetaPart, useDeleted } from "../../item-row";
 import { BACK_CHANGE } from "../../page-change-types";
+import { usePageShown } from "../../page-shown";
 import { RowsArrive } from "../../rows-arrive";
 import { useSave } from "../../save-provider";
 import { SlowDownLine } from "../../slow-down-line";
@@ -207,12 +208,29 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
   const deleted = useDeleted(owner).has(initial.id);
   const [leaving, setLeaving] = useState(false);
   useLayoutEffect(() => () => setLeaving(false), []);
+  // Found gone by an answer, here or while hidden (USE-201): noted in the
+  // document's memory, which outlives this page when the router draws it
+  // afresh, as after "Page not found" and Forward.
+  const goneHere = useSyncExternalStore(
+    watchSeen,
+    () => goneFor(owner).has(initial.id),
+    () => false,
+  );
+  // An answer acts only on this page, and navigates or speaks only while it is shown (USE-201).
+  const shown = usePageShown();
 
   // Deleted, or already gone. Came from home or search in this visit: one
   // step back, exactly as "Back" does. Opened directly: home takes this
   // entry's place, so the browser's Back does not land on the deleted address,
-  // and it looks like a step back (BACK_CHANGE).
+  // and it looks like a step back (BACK_CHANGE). Deleted while this page is
+  // hidden, the owner stays where they went: home leaves the row out and says
+  // "Item deleted.", read out and never focused, and this page, shown again,
+  // says "Page not found" (USE-201).
   function leaveDeleted() {
+    if (!shown()) {
+      noteDeleted(owner, item.id, "announce");
+      return;
+    }
     setLeaving(true);
     const back = openedFromList(window.location.pathname);
     noteDeleted(owner, item.id, back ? "announce" : "focus");
@@ -261,12 +279,26 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
     setItem((before) => kept(before));
   };
 
+  // Replies taken, and how many there were when the page was last shown
+  // (USE-201). A tap on its row asks for the server's answer as the kept
+  // page is shown again, and the server may have read the item before a save
+  // or a check that this page has heard back from since. So the answer never
+  // undoes a reply that landed while it was on its way: never "Title saved."
+  // over the title from before, nor a ready item turned back to waiting.
+  // Answers carry no time of their own to order them by.
+  const replies = useRef(0);
+  const repliesWhenShown = useRef(0);
+  useLayoutEffect(() => {
+    repliesWhenShown.current = replies.current;
+  }, []);
+
   // An item from a reply. The list is told as it lands, not only once it is
   // drawn: a page the router has hidden runs no effects, and Back pressed
   // the moment Save is leaves before the reply comes (USE-154).
   const showItem = (reply: ItemDetail) => {
     const next = kept(reply);
     noteRow(owner, next);
+    replies.current += 1;
     setItem(next);
   };
   // After a correction, a reply that carries no address for the picture
@@ -274,8 +306,21 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
   const takeItem = (reply: ItemDetail) => {
     const next = kept(reply);
     noteRow(owner, next);
+    replies.current += 1;
     setItem((before) => (next.image && next.image.url === null && before.image ? { ...next, image: before.image } : next));
   };
+
+  // The server's answer. The router keeps this page when it is left, and a
+  // tap on its row shows it again as it was, with a new answer on its way
+  // (USE-201; S3): once in, the answer wins over what the page showed at the
+  // tap, in place, as A5's "A different title" says, but not over a reply
+  // taken since (above). Nothing is said and focus stays. Forward brings the
+  // same answer, which changes nothing.
+  const [answer, setAnswer] = useState(initial);
+  if (answer !== initial) {
+    setAnswer(initial);
+    setItem((before) => (replies.current === repliesWhenShown.current ? kept(initial) : before));
+  }
 
   const settle: Settle = (refusal) => {
     if (refusal === "account_changed") {
@@ -284,6 +329,7 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
       return null;
     }
     if (refusal === "not_found") {
+      noteGone(owner, item.id);
       setGone(true);
       return null;
     }
@@ -291,7 +337,7 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
   };
 
   // The item is not there any more: the same screen as for any other missing item.
-  if (gone || (deleted && !leaving)) notFound();
+  if (gone || goneHere || (deleted && !leaving)) notFound();
   if (state.stale) return <StaleNotice notDeleted={deleteRefused} notChanged={correctRefused} />;
 
   const onAccountChangedOnDelete = () => {
@@ -329,14 +375,18 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
         owner={owner}
         onSaved={(saved, words) => {
           takeItem(saved);
-          say(words);
+          // Saved while the page is hidden: shown, and nothing is said later.
+          if (shown()) say(words);
         }}
         onItem={takeItem}
         onAccountChanged={() => {
           setCorrectRefused(true);
           dispatch({ type: "account_changed" });
         }}
-        onGone={() => setGone(true)}
+        onGone={() => {
+          noteGone(owner, item.id);
+          setGone(true);
+        }}
       />
       <p role="status" className="sr-only">
         {announcement}

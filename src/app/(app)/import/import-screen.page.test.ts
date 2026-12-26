@@ -46,6 +46,8 @@ vi.mock("@/lib/save/client", async (original) => ({
 const records = vi.hoisted(() => new Map<string, unknown>());
 // Reads the test lets finish later, as IndexedDB may take its time.
 const reading = vi.hoisted(() => ({ hold: false, waiting: [] as (() => void)[] }));
+// Removals the test lets finish later, as when the page is left before IndexedDB has answered.
+const dropping = vi.hoisted(() => ({ hold: false, waiting: [] as (() => void)[] }));
 vi.mock("@/lib/import/manifest", async (original) => {
   const real = await original<typeof import("@/lib/import/manifest")>();
   const store = {
@@ -54,7 +56,10 @@ vi.mock("@/lib/import/manifest", async (original) => {
       return [...records.values()];
     },
     put: async (record: { importId: string }) => void records.set(record.importId, record),
-    delete: async (importId: string) => void records.delete(importId),
+    delete: async (importId: string) => {
+      if (dropping.hold) await new Promise<void>((resolve) => dropping.waiting.push(resolve));
+      records.delete(importId);
+    },
     clear: async () => records.clear(),
   };
   // The module's own clears call its own `browserRecordStore`, not this one:
@@ -174,6 +179,8 @@ beforeEach(() => {
   router.push.mockClear();
   reading.hold = false;
   reading.waiting = [];
+  dropping.hold = false;
+  dropping.waiting = [];
   // A "Sign out" marker left by a test would stop every later test's import.
   localStorage.removeItem(SIGNED_OUT_KEY);
 });
@@ -387,6 +394,59 @@ describe("the import page, shown again once it no longer holds the person's plac
     await leaveAndComeBack(view);
     expect(heading()).toBe("Import screenshots");
     expect(button("Choose images")).toBeTruthy();
+  });
+});
+
+// USE-201: "Done" goes home once this device's record of the import has
+// gone. Left by then, the page doesn't move the person off the page they
+// went to.
+describe("Done, on a page left before the device's record has gone", () => {
+  /** Done pressed, then Back to home before the record has gone; then it has. */
+  async function leaveBeforeDropped(view: ReturnType<typeof render>, user: User) {
+    dropping.hold = true;
+    await user.click(button("Done"));
+    await settle();
+    expect(dropping.waiting).toHaveLength(1);
+    window.history.replaceState(null, "", "/settings");
+    view.rerender(page("hidden"));
+    await settle();
+    await act(async () => dropping.waiting.shift()!());
+    await settle();
+  }
+
+  afterEach(() => {
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("on the summary of an import that finished: home is not opened, and the record has gone", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    window.history.replaceState(null, "", "/import");
+    serverStarts();
+    prepare.answer = async () => ({ ok: false, cause: "unsupported_type" });
+    const view = render(page("visible"));
+    await settle();
+    await user.upload(picker(), shots());
+    await settle();
+    await user.click(button("Import 3 images"));
+    await settle();
+    expect(heading()).toBe("Nothing was imported");
+    await leaveBeforeDropped(view, user);
+    expect(router.push).not.toHaveBeenCalled();
+    expect(records.size).toBe(0);
+  });
+
+  it("on 'This image is imported already': home is not opened, and the record has gone", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    window.history.replaceState(null, "", "/import");
+    recordOfShots();
+    const view = render(page("visible"));
+    await settle();
+    await user.upload(picker(), shots().slice(0, 1));
+    await settle();
+    expect(heading()).toBe("This image is imported already");
+    await leaveBeforeDropped(view, user);
+    expect(router.push).not.toHaveBeenCalled();
+    expect(records.size).toBe(0);
   });
 });
 
