@@ -123,6 +123,10 @@ export function TokenSheet({ ref, sheet, tokens, act, isHidden, onCreate, onRevo
       onClose={(event) => {
         // Closed because the page was left: it stays closed.
         if (isHidden()) return;
+        // A close event comes at the next frame. One from a close before,
+        // arriving once the sheet has been opened again, is about that close:
+        // the sheet stays open (USE-332).
+        if (event.currentTarget.open) return;
         // The browser closed it anyway. A step that may not be closed comes back.
         if (sheet.step !== "closed" && !closable(sheet)) event.currentTarget.showModal();
         else if (sheet.step !== "closed") act({ type: "close" });

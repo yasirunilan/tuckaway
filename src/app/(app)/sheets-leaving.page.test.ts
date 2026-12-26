@@ -513,3 +513,83 @@ describe("a secret shown once, as its sheet slides out (USE-332; threats 57 and 
     });
   });
 });
+
+describe("a close event from the close before, arriving once the sheet is open again, leaves it open (USE-332)", () => {
+  // Chrome sends a dialog's `close` at the next frame, so the one from a close
+  // can arrive after the sheet, still sliding out, has been opened again.
+  const outside = (name: RegExp) => {
+    const button = [...document.querySelectorAll("button")].find((element) => !dialog().contains(element) && name.test(element.textContent ?? ""));
+    if (!button) throw new Error(`No ${name} outside the sheet.`);
+    return button;
+  };
+  async function staysOpen(reopen: () => void, close: () => void) {
+    await act(async () => close());
+    expect(dialog().open).toBe(false);
+    expect(sliding(dialog())).toBe(true);
+    await act(async () => reopen());
+    expect(dialog().open).toBe(true);
+    const shown = drawn();
+    await act(async () => void dialog().dispatchEvent(new Event("close")));
+    expect(dialog().open).toBe(true);
+    expect(dialog().inert).toBe(false);
+    expect(drawn()).toBe(shown);
+  }
+
+  it("the edit sheet", async () => {
+    render(createElement(EditTitleAndTags, { item: item(), owner: OWNER, onSaved: noop, onItem: noop, onAccountChanged: noop, onGone: noop }));
+    const opener = outside(/^Edit title and tags$/);
+    fireEvent.click(opener);
+    await staysOpen(() => fireEvent.click(opener), () => press("Cancel"));
+  });
+
+  it("the delete confirmation", async () => {
+    render(createElement(DeleteItem, { item: item(), owner: OWNER, onDeleted: noop, onAccountChanged: noop }));
+    const opener = outside(/^Delete item$/);
+    fireEvent.click(opener);
+    await staysOpen(() => fireEvent.click(opener), () => press("Cancel"));
+  });
+
+  it("sign out everywhere", async () => {
+    render(createElement(SignOutEverywhere, { owner: OWNER, activeTokens: 2, importOnDevice: true, authenticator: "on", onAccountChanged: noop, onSeeTokens: noop }));
+    const opener = outside(/^Sign out everywhere$/);
+    fireEvent.click(opener);
+    await staysOpen(() => fireEvent.click(opener), () => press("Cancel"));
+  });
+
+  it("the second step", async () => {
+    function Section() {
+      const [screen, act] = useReducer(secondStepReducer, initialSecondStepScreen({ on: false, since: null }));
+      return createElement(SecondStep, { owner: OWNER, screen, act, signedInAt: null, activeTokens: 0, importOnDevice: false, timeZone: "UTC", headingClassName: "", onAccountChanged: noop, onSeeTokens: noop, phone: false, contactEmail: null });
+    }
+    render(createElement(Section));
+    const opener = outside(/^Turn on/);
+    fireEvent.click(opener);
+    await staysOpen(() => fireEvent.click(opener), () => press("Cancel"));
+  });
+
+  it("a capture token sheet", async () => {
+    const PHONE: TokenSummary = { id: "00000000-0000-4000-8000-000000000001", label: "Made-up phone", createdAt: "2026-11-28T09:00:00Z", lastUsedAt: null, revokedAt: null };
+    const REVOKE: TokenSheetValue = { step: "revoke", id: PHONE.id, error: null, busy: false };
+    /** The settings screen's part: it opens and closes the dialog with the step. Its own button opens the revoke step. */
+    function Screen() {
+      const [sheet, setSheet] = useState<TokenSheetValue>({ step: "closed" });
+      const ref = useRef<HTMLDialogElement>(null);
+      const open = sheet.step !== "closed";
+      useEffect(() => {
+        const element = ref.current;
+        if (open && !element?.open) element?.showModal();
+        else if (!open && element?.open) element.close();
+      }, [open]);
+      return createElement(
+        "div",
+        null,
+        createElement("button", { type: "button", onClick: () => setSheet(REVOKE) }, "Revoke Made-up phone"),
+        createElement(TokenSheet, { ref, sheet, tokens: [PHONE], act: () => setSheet({ step: "closed" }), isHidden: () => false, onCreate: noop, onRevoke: noop }),
+      );
+    }
+    render(createElement(Screen));
+    const opener = outside(/^Revoke Made-up phone$/);
+    fireEvent.click(opener);
+    await staysOpen(() => fireEvent.click(opener), () => press("Cancel"));
+  });
+});

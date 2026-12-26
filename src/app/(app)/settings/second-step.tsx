@@ -468,6 +468,10 @@ export function SecondStep({ owner, screen, act, signedInAt, activeTokens, impor
         onClose={(event) => {
           // Closed because the page was left: it stays closed.
           if (hidden.current) return;
+          // A close event comes at the next frame. One from a close before,
+          // arriving once the sheet has been opened again, is about that close:
+          // the sheet stays open (USE-332).
+          if (event.currentTarget.open) return;
           // The browser closed it anyway. A view that may not be closed this way comes back.
           if (sheet.step !== "closed" && !closable(sheet)) event.currentTarget.showModal();
           else if (sheet.step !== "closed") act({ type: "close" });

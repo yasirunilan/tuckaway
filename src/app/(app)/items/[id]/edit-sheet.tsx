@@ -228,6 +228,10 @@ export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChange
           // runs no effects, so opened again it would stay modal over the
           // page shown next, and nothing there could be used (USE-187).
           if (hidden.current) return;
+          // A close event comes at the next frame. One from a close before,
+          // arriving once the sheet has been opened again, is about that close:
+          // the sheet stays open (USE-332).
+          if (event.currentTarget.open) return;
           // The browser closed it while it may not be closed: it comes back.
           if (open && working.current) event.currentTarget.showModal();
           else if (open) close();
