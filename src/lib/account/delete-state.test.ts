@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { BUSY_BOTH_CODES_TEXT, BUSY_SEND_CODE_TEXT } from "@/lib/auth/busy-words";
 import { PAGE_ACCOUNT_HEADER, SESSION_CHECK_PATH } from "@/lib/auth/page-account";
+import { sessionBusyActionResponse, sessionBusyResponse } from "@/lib/auth/session-busy";
 import { CODE_FORMAT_MESSAGE } from "@/lib/auth/sign-in-state";
 
 import {
@@ -157,13 +159,23 @@ describe("Email me a code", () => {
     expect(sent).toHaveLength(1);
   });
 
+  // USE-226: B32. A plain 503 from the session check keeps today's server error.
+  it("sends nothing, and says Tuckaway is busy, when the session check meets busy", async () => {
+    const { fetcher, sent } = service(async () => sessionBusyResponse(), status(200));
+    expect(await sendDeleteCode(EMAIL, OWNER, { fetcher })).toEqual({ sent: false, problem: "session_busy" });
+    expect(sent).toHaveLength(1);
+    expect(SEND_PROBLEM_TEXT.session_busy).toBe(BUSY_SEND_CODE_TEXT);
+    const plain = service(status(503, { error: "unavailable" }), status(200));
+    expect(await sendDeleteCode(EMAIL, OWNER, { fetcher: plain.fetcher })).toEqual({ sent: false, problem: "server_error" });
+  });
+
   it("every problem it can show says nothing was deleted", () => {
     for (const text of Object.values(SEND_PROBLEM_TEXT)) expect(text).toMatch(/nothing was deleted/i);
   });
 });
 
 describe("Delete account", () => {
-  function deps(call: () => Promise<DeleteAccountResult>, check: SessionCheck = "live") {
+  function deps(call: () => Promise<DeleteAccountResult>, check: SessionCheck = "live", withAppCode = false) {
     const events: string[] = [];
     const run: RunDeleteDeps = {
       call,
@@ -171,6 +183,7 @@ describe("Delete account", () => {
         events.push("check");
         return check;
       },
+      withAppCode,
       markSignedOut: () => void events.push("markSignedOut"),
       clearImportRecords: async () => void events.push("clearImportRecords"),
       markMaybeDeleted: () => void events.push("markMaybeDeleted"),
@@ -231,15 +244,45 @@ describe("Delete account", () => {
       expect(await runDeleteAccount(run)).toBe("account_changed");
     });
 
-    it.each(["failed", "offline"] as const)("%s: it isn't known, and the page says so", async (check) => {
+    // USE-226: a check that meets busy can't say either, so it isn't known (arch194's answer).
+    it.each(["failed", "offline", "session_busy"] as const)("%s: it isn't known, and the page says so", async (check) => {
       const { run, events } = deps(lost, check);
       expect(await runDeleteAccount(run)).toEqual({ place: "area", text: UNKNOWN_TEXT });
       expect(events).toEqual(["check"]);
     });
   });
 
+  // USE-226: the proxy's busy answer to the action, which Next.js's action
+  // client rejects with an Error whose message is its body. Nothing ran.
+  describe("on the busy answer, nothing is asked or cleared", () => {
+    const busy = async (): Promise<DeleteAccountResult> => {
+      throw new Error(await sessionBusyActionResponse().text());
+    };
+
+    it("with the email code: the code field's busy notice, word for word, without asking the session check", async () => {
+      const { run, events } = deps(busy, "signed_out");
+      expect(await runDeleteAccount(run)).toEqual({ place: "code", kind: "notice", text: BUSY_TEXT });
+      expect(events).toEqual([]);
+    });
+
+    it("with both codes: B33 in the app code's place, and the email code is not marked used", async () => {
+      const { run, events } = deps(busy, "signed_out", true);
+      expect(await runDeleteAccount(run)).toEqual({ place: "app_code", kind: "notice", text: BUSY_BOTH_CODES_TEXT });
+      expect(events).toEqual([]);
+    });
+
+    it("a plain 503 is no usable answer, as before: the session is asked", async () => {
+      const plain = async (): Promise<DeleteAccountResult> => {
+        throw new Error("An unexpected response was received from the server.");
+      };
+      const { run, events } = deps(plain, "live", true);
+      expect(await runDeleteAccount(run)).toEqual({ place: "area", text: OFFLINE_TEXT });
+      expect(events).toEqual(["check"]);
+    });
+  });
+
   it("every failure says the account wasn't deleted, or that it isn't known", () => {
-    for (const text of [WRONG_CODE_TEXT, BUSY_TEXT, SERVER_ERROR_TEXT, SIGNED_OUT_TEXT, OFFLINE_TEXT, APP_CODE_WRONG_TEXT, APP_CODE_BUSY_TEXT, SIGNED_IN_JUST_NOW_TEXT, REVIEW_ACCOUNT_TEXT]) {
+    for (const text of [WRONG_CODE_TEXT, BUSY_TEXT, SERVER_ERROR_TEXT, SIGNED_OUT_TEXT, OFFLINE_TEXT, APP_CODE_WRONG_TEXT, APP_CODE_BUSY_TEXT, SIGNED_IN_JUST_NOW_TEXT, REVIEW_ACCOUNT_TEXT, BUSY_BOTH_CODES_TEXT]) {
       expect(text).toMatch(/your account wasn't deleted\.|nothing was deleted\./i);
     }
     expect(UNKNOWN_TEXT).toContain("it isn't known whether your account was deleted");

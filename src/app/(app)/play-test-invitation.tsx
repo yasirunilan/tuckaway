@@ -6,9 +6,11 @@ import { Button, TEXT_LINK } from "@/components/button";
 import { CheckCircleIcon, ErrorIcon, ExternalLinkIcon, PhoneIcon } from "@/components/icons";
 import type { PlayTestLinks } from "@/lib/android/play-test";
 import { invitationDone, noteInvitationDone, sendPlayTestClose } from "@/lib/android/play-test-client";
+import { BUSY_INVITATION_TEXT } from "@/lib/auth/busy-words";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { watchDoneLinesGo } from "@/lib/items/opened";
 
+import { BusyLine } from "./busy-line";
 import { useSave } from "./save-provider";
 import { ACTION } from "./ways-to-save";
 
@@ -42,8 +44,8 @@ type Phase =
    * the record sent by "Become a tester" has come to so far.
    */
   | { kind: "open"; groupOpened: boolean; play: "unconfirmed" | "closed" | "signed_out" }
-  /** After "No thanks": one line in its place. */
-  | { kind: "line"; line: "closed" | "failed" | "signed_out" }
+  /** After "No thanks": one line in its place. `session_busy`: Tuckaway was busy (USE-226). */
+  | { kind: "line"; line: "closed" | "failed" | "session_busy" | "signed_out" }
   | { kind: "gone" };
 
 const OPEN: Phase = { kind: "open", groupOpened: false, play: "unconfirmed" };
@@ -115,7 +117,7 @@ export function PlayTestInvitation({ owner, links, current, afterNotice }: Props
       // "No thanks" has already drawn its line. Only a failure changes it,
       // and only while it is still there. A 404 means the invitation was
       // turned off meanwhile, so the line stays true.
-      if (answer === "failed" || answer === "signed_out") {
+      if (answer === "failed" || answer === "signed_out" || answer === "session_busy") {
         // The answer can come up to 10 seconds later: focus follows only if
         // the done line still has it, never pulled back from where the
         // person has moved on to.
@@ -153,6 +155,14 @@ export function PlayTestInvitation({ owner, links, current, afterNotice }: Props
     }
     // Keyed, so that a failure draws a new element rather than new words in
     // the one that has focus: focusing that again would not be announced.
+    if (phase.line === "session_busy") {
+      // Busy is never red (USE-226): the clock and `pending`, in the failure line's place, taking focus as it does.
+      return (
+        <BusyLine key="session_busy" ref={line} tabIndex={-1} className={place}>
+          {BUSY_INVITATION_TEXT}
+        </BusyLine>
+      );
+    }
     return phase.line === "closed" ? (
       <p key="closed" ref={line} tabIndex={-1} data-fade-in className={`flex items-start gap-2 text-label font-medium text-foreground outline-none ${place}`}>
         <CheckCircleIcon className="mt-0.5" />

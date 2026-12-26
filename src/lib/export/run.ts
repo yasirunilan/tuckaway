@@ -80,13 +80,18 @@ type Running = { plan: ExportPlan; withImages: boolean; part: number; sent: Sent
 export type ExportState =
   | { phase: "counting" }
   /** `slow_down`: the plan was turned away for the account's request limits (USE-116). */
-  | { phase: "count_failed"; reason: "server" | "network" }
+  /** `session_busy`: Tuckaway is busy (USE-226). Counting never tries again by itself: "Try again" does. */
+  | { phase: "count_failed"; reason: "server" | "network" | "session_busy" }
   | { phase: "count_failed"; reason: "slow_down"; slowDown: SlowDown }
   | { phase: "empty" }
   | { phase: "too_large" }
   | { phase: "ready"; plan: ExportPlan }
-  /** `waiting`: waiting out a minute of too many requests (USE-116); it carries on by itself. */
-  | (Running & { phase: "building"; gathered: number | null; counts: PartCounts; offline: boolean; waiting?: boolean })
+  /**
+   * `waiting`: waiting out a minute of too many requests (USE-116); it carries on by itself.
+   * `busy`: Tuckaway is busy (USE-162) and it sends the same request again by itself. It stays set
+   * across those waits and goes when the export moves again, so the wait is said once.
+   */
+  | (Running & { phase: "building"; gathered: number | null; counts: PartCounts; offline: boolean; waiting?: boolean; busy?: boolean })
   /** `failedIds`: could not be downloaded, and can be tried again. `notCleanIds`: cannot be cleaned, and never are. */
   | (Running & { phase: "part_ready"; file: HeldFile; counts: PartCounts; failedIds: string[]; notCleanIds: string[] })
   | (Running & { phase: "part_saved"; file: HeldFile })
@@ -207,7 +212,19 @@ export function createExportRun(deps: RunDeps): ExportRun {
     for (let attempt = 0; ; ) {
       const result = await work();
       if (signal.aborted) throw new Stop("aborted");
-      if (result.ok) return result.value;
+      if (result.ok) {
+        // The export moves again: the busy note goes (USE-162).
+        if (state.phase === "building" && state.busy) set({ ...state, busy: false });
+        return result.value;
+      }
+      if (result.error === "session_busy") {
+        // Tuckaway is busy (USE-162): wait and send the same request again,
+        // as for a minute's slow-down, spending no try. Never the minute's words.
+        if (state.phase === "building" && !state.busy) set({ ...state, busy: true });
+        await deps.sleep(result.retryAfter * 1000, signal);
+        if (signal.aborted) throw new Stop("aborted");
+        continue;
+      }
       if (result.error === "slow_down") {
         // Too many requests (USE-116). For the day nothing waits; for a
         // minute the build waits it out, says so, and spends no try.
@@ -263,7 +280,8 @@ export function createExportRun(deps: RunDeps): ExportRun {
   function bump(change: Partial<PartCounts>) {
     if (state.phase !== "building") return;
     const now = state.counts;
-    set({ ...state, counts: { ...now, images: now.images + (change.images ?? 0), bytes: now.bytes + (change.bytes ?? 0), failed: now.failed + (change.failed ?? 0) } });
+    // Moving again: the busy note goes (USE-162).
+    set({ ...state, busy: false, counts: { ...now, images: now.images + (change.images ?? 0), bytes: now.bytes + (change.bytes ?? 0), failed: now.failed + (change.failed ?? 0) } });
   }
 
   /**
@@ -303,7 +321,14 @@ export function createExportRun(deps: RunDeps): ExportRun {
               budget = got.dataBudget.resetsAt;
               return;
             }
-            if (typeof got === "object" && "slowDown" in got) {
+            if (typeof got === "object" && "sessionBusy" in got) {
+              // Tuckaway is busy (USE-162): as a minute's slow-down, the image
+              // is tried again with the rest, spending no try.
+              deferred.push(image);
+              if (state.phase === "building" && !state.busy) set({ ...state, busy: true });
+              await deps.sleep(got.sessionBusy.retryAfter * 1000, signal);
+              if (signal.aborted) throw new Stop("aborted");
+            } else if (typeof got === "object" && "slowDown" in got) {
               // Too many image requests. For a minute the build waits it out
               // and spends no try; for the day it stops, as for every other call.
               deferred.push(image);
@@ -509,7 +534,7 @@ export function createExportRun(deps: RunDeps): ExportRun {
         if (result.error === "account_changed") return set({ phase: "account_changed" });
         if (result.error === "too_large") return set({ phase: "too_large" });
         if (result.error === "slow_down") return set({ phase: "count_failed", reason: "slow_down", slowDown: result.slowDown });
-        return set({ phase: "count_failed", reason: result.error === "network" ? "network" : "server" });
+        return set({ phase: "count_failed", reason: result.error === "network" || result.error === "session_busy" ? result.error : "server" });
       }
       set(result.value.items === 0 ? { phase: "empty" } : { phase: "ready", plan: result.value });
     });

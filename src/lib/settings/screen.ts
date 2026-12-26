@@ -6,7 +6,8 @@
 // and the row says "Saving…"; when the server refuses or does not answer, the
 // switch goes back and the message says which way the setting still is.
 
-export type SettingError = "failed" | "signed_out";
+/** `session_busy`: Tuckaway is busy (USE-226), so nothing was read or changed. */
+export type SettingError = "session_busy" | "failed" | "signed_out";
 
 export type SkipAiSection = {
   /** What the server holds, or null when it could not be read. */

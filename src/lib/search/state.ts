@@ -1,3 +1,4 @@
+import { BUSY_HEADING } from "@/lib/auth/busy-words";
 import type { SlowDown } from "@/lib/limits/slow-down";
 
 import { cleanQuery } from "./query";
@@ -24,8 +25,11 @@ export type SearchView =
   | { kind: "recent" }
   | { kind: "results"; query: string; items: SearchItem[]; more: boolean }
   | { kind: "none"; query: string }
-  /** It did not work. `slowDown`: it was turned away for the account's request limits (USE-116). */
-  | { kind: "error"; query: string; slowDown?: SlowDown }
+  /**
+   * It did not work. `slowDown`: it was turned away for the account's request limits (USE-116).
+   * `busy`: Tuckaway is busy (USE-162); "Try again" sends the same query, and nothing is held back.
+   */
+  | { kind: "error"; query: string; slowDown?: SlowDown; busy?: true }
   | { kind: "signed_out"; query: string };
 
 export type SearchState = {
@@ -62,7 +66,7 @@ export type SearchState = {
 };
 
 /** What a finished request hands over: rows, or why there are none to show. */
-export type SearchOutcome = SearchPage | "signed_out" | { slowDown: SlowDown } | null;
+export type SearchOutcome = SearchPage | "signed_out" | "session_busy" | { slowDown: SlowDown } | null;
 
 export type SearchAction =
   | { type: "type"; text: string }
@@ -112,6 +116,7 @@ function viewQuery(view: SearchView): string | null {
 function settled(query: string, outcome: SearchOutcome): { view: SearchView; say: string } {
   if (outcome === "signed_out") return { view: { kind: "signed_out", query }, say: "You've been signed out" };
   if (outcome === null) return { view: { kind: "error", query }, say: "Search didn't work" };
+  if (outcome === "session_busy") return { view: { kind: "error", query, busy: true }, say: BUSY_HEADING };
   if ("slowDown" in outcome) {
     return { view: { kind: "error", query, slowDown: outcome.slowDown }, say: outcome.slowDown.forTheDay ? "Too many searches today" : "Too many searches" };
   }

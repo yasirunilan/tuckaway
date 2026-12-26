@@ -198,6 +198,16 @@ describe("when a search settles", () => {
     expect(queryToSearch(run(failed, { type: "type", text: "pricing guide" }))).toBe("pricing guide");
   });
 
+  // USE-162: its own heading and paragraph, with Try again, and nothing sent by itself.
+  it("shows busy as an error with its own words, and tries again only on a press", () => {
+    const busy = answered("pricing", "session_busy");
+    expect(busy.view).toEqual({ kind: "error", query: "pricing", busy: true });
+    expect(busy.announcement).toBe("Tuckaway is busy");
+    expect(queryToSearch(busy)).toBeNull();
+    expect(queryToRetry(busy)).toBe("pricing");
+    expect(run(busy, { type: "start", query: "pricing" }, settle("pricing", page(1))).view.kind).toBe("results");
+  });
+
   it("keeps the error on screen while it is tried again", () => {
     const retrying = run(answered("pricing", null), { type: "start", query: "pricing" });
     expect(retrying.view).toEqual({ kind: "error", query: "pricing" });
