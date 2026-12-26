@@ -153,6 +153,10 @@ describe("the item page's first frame, after a tap on a row", () => {
     expect(busy[0].querySelector('[role="status"]')?.textContent).toBe("Loading this item…");
     const bars = busy[0].querySelectorAll('[aria-hidden="true"] .bg-sunken');
     expect(bars).toHaveLength(3);
+    // Moment 9's band (USE-312) crosses each of the three bars, and never the heading.
+    for (const bar of bars) expect(bar.classList).toContain("loading-bar");
+    expect(main().querySelectorAll(".loading-bar")).toHaveLength(3);
+    expect(h1.closest(".loading-bar")).toBeNull();
     // Never the note's words, the address or "Reading this page…".
     expect(main().textContent).not.toMatch(/the note's own words|https:|Reading this/);
     // Drawn as the boundary's content: its fallback never showed.

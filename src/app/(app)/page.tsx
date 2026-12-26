@@ -11,6 +11,7 @@ import { ItemList, LoadError } from "./item-list";
 import { HomeHeading } from "./item-row";
 import { ListSkeleton } from "./list-skeleton";
 import { PageChange } from "./page-change";
+import { RowsArrive } from "./rows-arrive";
 import { SessionWatch } from "./session-watch";
 import { HomeTopBar } from "./top-bar";
 
@@ -34,7 +35,10 @@ function HomeMain() {
             for the item page's empty frame (USE-313). */}
         <ItemFrameAsk>
           <Suspense fallback={<ListSkeleton />}>
-            <SavedItems />
+            {/* The list, the guide or the error replaces the loading rows with a fade (look A, moment 9). */}
+            <RowsArrive>
+              <SavedItems />
+            </RowsArrive>
           </Suspense>
         </ItemFrameAsk>
         {/* Outside the boundary, so Save works while the list is still loading.

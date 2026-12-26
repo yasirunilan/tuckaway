@@ -225,7 +225,7 @@ function AnswerLine({ answer }: { answer: RefusedAnswer }) {
   const look = { notice: "text-pending", info: "text-foreground", refusal: "text-danger" }[answer.kind];
   const Icon = { notice: ClockIcon, info: InfoIcon, refusal: ErrorIcon }[answer.kind];
   return (
-    <p className={`mt-2 flex items-start gap-2 text-label ${look}`}>
+    <p data-fade-in className={`mt-2 flex items-start gap-2 text-label ${look}`}>
       <Icon className="mt-0.5" />
       <span className="min-w-0 wrap-break-word">{answer.text}</span>
     </p>
