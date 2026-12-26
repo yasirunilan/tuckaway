@@ -66,10 +66,13 @@ describe("the pace (USE-336)", () => {
     expect(nextAsk(answered, [row(1, T0 - 3_600_000), paced(2, T0 - 3_600_000)])).toBe(T0 + 10_000);
   });
 
-  it("ages only the rows the next ask names: one past the newest 25, never named, doesn't keep the pace fast", () => {
+  it("beside 25 old rows already named, an old row no answer has named yet is named in the next ask, which is fast, and the pace is slow once it is dated", () => {
     const answered = at({ statusAt: T0, offset: 0 });
     const named = Array.from({ length: 25 }, (_, n) => paced(n + 2, T0 - 3_600_000, T0 - 3_600_000 + n));
-    expect(nextAsk(answered, [row(1, T0 - 7_200_000), ...named])).toBe(T0 + 14 * 60_000);
+    const unnamed = [row(1, T0 - 7_200_000), ...named];
+    expect(nextAsk(answered, unnamed)).toBe(T0 + 10_000);
+    expect(askedRows(unnamed).map((one) => one.id)).toContain(id(1));
+    expect(nextAsk(answered, [paced(1, T0 - 7_200_000), ...named])).toBe(T0 + 14 * 60_000);
   });
 
   it("asks 16, 32, then 60 s after asks that failed one after another", () => {
@@ -102,13 +105,29 @@ describe("the pace (USE-336)", () => {
     expect(floor(at())).toBe(-Infinity);
   });
 
-  it("names the newest 25 rows, by save time then id, as the list orders them", () => {
+  it("before any answer has named them, names the newest 25 rows by the time home drew them with, then id", () => {
     const rows = Array.from({ length: 30 }, (_, n) => row(n + 1, T0 + Math.floor(n / 2) * 1000));
     const asked = askedRows(rows);
     expect(asked).toHaveLength(25);
     expect(asked.slice(0, 3).map((one) => one.id)).toEqual([id(30), id(29), id(28)]);
     expect(asked.map((one) => one.id)).not.toContain(id(1));
     expect(asked.map((one) => one.id)).not.toContain(id(5));
+  });
+
+  it("names the newest 25 by the save times the answers gave, never by the times home drew them with, which may be the device's", () => {
+    // Drawn in the opposite order to the server's: row 30 drawn newest, saved first.
+    const rows = Array.from({ length: 30 }, (_, n) => paced(n + 1, T0 - n * 1000, T0 + n * 1000));
+    const asked = askedRows(rows);
+    expect(asked.map((one) => one.id)).toEqual(Array.from({ length: 25 }, (_, n) => id(n + 1)));
+  });
+
+  it("names first a row no answer has named yet, such as one just saved on a device whose clock is behind", () => {
+    const named = Array.from({ length: 30 }, (_, n) => paced(n + 1, T0 - n * 1000));
+    // Saved after every one of them, drawn 15 minutes before them by the device's clock.
+    const asked = askedRows([...named, savedHere(31, T0 - 900_000, T0 + 1000)]);
+    expect(asked).toHaveLength(25);
+    expect(asked[0].id).toBe(id(31));
+    expect(asked.slice(1).map((one) => one.id)).toEqual(Array.from({ length: 24 }, (_, n) => id(n + 1)));
   });
 });
 
@@ -781,6 +800,29 @@ describe("on a device whose clock is off (USE-336, lines 1 and 5)", () => {
       expect(times.filter((at) => at < T0 + 612_000).length).toBe(61);
       expect(times.length).toBe(164);
     }, 30_000);
+  });
+
+  it("with 30 rows waiting that were saved elsewhere in the last 15 minutes, a row saved in this visit on a device 15 minutes slow is named in the next ask and turns within 12 s once finished", async () => {
+    const offset = 900_000;
+    const savedAt = T0 + 60_000;
+    const w = world({ offset, answer: (ids, at) => answering((one) => one === id(31) && at >= savedAt + 30_000)(ids, at + offset) });
+    const watch = w.make();
+    watch.show();
+    // Saved by another device 1 to 5 minutes before this save, by the server's clock: drawn after it by this device's.
+    const elsewhere = Array.from({ length: 30 }, (_, n) => row(n + 1, savedAt + offset - 60_000 - n * 8_000));
+    watch.setRows(elsewhere);
+    await w.run(savedAt);
+    const here = savedHere(31, savedAt, savedAt + offset);
+    watch.setRows([...elsewhere, here]);
+    const before = w.arrivals.length;
+    await w.run(savedAt + 60_000);
+    expect(w.arrivals[before].ids).toContain(id(31));
+    expect(w.heard.finished).toEqual([["31:note:ready"]]);
+    const found = w.arrivals.find((one) => one.at >= savedAt + 30_000)!;
+    expect(found.at).toBeLessThanOrEqual(savedAt + 42_000);
+    // Each ask names 25, and no minute holds more than 6.
+    for (const one of w.arrivals) expect(one.ids).toHaveLength(25);
+    expect(busiest(w.arrivals.map((one) => one.at))).toBeLessThanOrEqual(6);
   });
 
   it("a second row saved in this visit, after the first answer, still has the fast pace on a device 15 minutes slow", async () => {

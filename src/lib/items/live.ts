@@ -111,7 +111,7 @@ export function nextAsk(state: PaceState, rows: readonly PacedRow[]): number | n
     const resumes = resumesOnDevice(state);
     if (resumes !== null && state.pause.resumesAt !== state.resumeAsked) due = Math.min(due, Math.max(resumes, state.answeredAt + LIVE_PACE.pausedGapMs));
   } else {
-    due = state.answeredAt + (young(state, askedRows(rows)) ? LIVE_PACE.fastMs : LIVE_PACE.slowMs);
+    due = state.answeredAt + (young(state, rows) ? LIVE_PACE.fastMs : LIVE_PACE.slowMs);
   }
   return Math.max(due, floor(state));
 }
@@ -122,12 +122,12 @@ export function floor(state: PaceState): number {
 }
 
 /**
- * Whether the newest of the asked `rows` was saved less than `youngMs` before
- * the last answer: the answer's time less the row's `savedAt`, both the
- * server's. A row no status answer has named yet counts as young, as every
- * row does before the first: its save's answer has just come, and the
- * device's clock can't say when it was saved. Only the rows an ask names,
- * which its answer then times: one past the newest 25 would stay unnamed.
+ * Whether the newest of `rows` was saved less than `youngMs` before the last
+ * answer: the answer's time less the row's `savedAt`, both the server's. A
+ * row no status answer has named yet counts as young, as every row does
+ * before the first: its save's answer has just come, and the device's clock
+ * can't say when it was saved. The next ask names it first (`askedRows`), so
+ * its answer then dates it.
  */
 function young(state: PaceState, rows: readonly PacedRow[]): boolean {
   if (state.offset === null) return true;
@@ -136,10 +136,23 @@ function young(state: PaceState, rows: readonly PacedRow[]): boolean {
   return state.answeredAt + state.offset - newest < LIVE_PACE.youngMs;
 }
 
-/** The rows the next ask names: the newest `mostIds`, by save time, then id, as the list orders them. */
-export function askedRows<Row extends WaitingRow>(rows: readonly Row[]): Row[] {
+/**
+ * The rows the next ask names: the newest `mostIds` by the server's save
+ * time, then id. A row no answer has named yet comes first, as the newest:
+ * the device may have dated it, so its own time can't place it, and the
+ * answer then gives it the server's. Those rows are placed among themselves
+ * by the time home drew them with.
+ */
+export function askedRows<Row extends PacedRow>(rows: readonly Row[]): Row[] {
+  const newer = (a: Row, b: Row) => {
+    const [x, y] = [a.savedAt ?? Infinity, b.savedAt ?? Infinity];
+    if (x !== y) return x > y;
+    const [drawnA, drawnB] = [Date.parse(a.createdAt), Date.parse(b.createdAt)];
+    if (drawnA !== drawnB) return drawnA > drawnB;
+    return a.id > b.id;
+  };
   return [...rows]
-    .sort((a, b) => (a.createdAt === b.createdAt ? (a.id < b.id ? 1 : -1) : Date.parse(a.createdAt) < Date.parse(b.createdAt) ? 1 : -1))
+    .sort((a, b) => (a.id === b.id ? 0 : newer(a, b) ? -1 : 1))
     .slice(0, LIVE_PACE.mostIds);
 }
 
@@ -486,7 +499,7 @@ export class WaitingRowsWatch {
   private async ask(): Promise<void> {
     this.timer = null;
     if (!this.active() || this.asking) return;
-    const rows = askedRows(this.rowsToAsk());
+    const rows = askedRows(this.paced(this.rowsToAsk()));
     if (rows.length === 0) return;
     this.soon = null;
     this.only = null;
