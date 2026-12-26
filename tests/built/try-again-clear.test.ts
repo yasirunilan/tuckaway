@@ -150,14 +150,14 @@ async function centreOfMore(tab: ChromeTab): Promise<{ x: number; y: number }> {
 
 /**
  * "Show more" placed 8px under the Save button's top, focus put on the last
- * row without scrolling, then Tab, which scrolls it clear by the room alone
- * (USE-184), then Enter.
+ * row's Delete, the last control in it (USE-214), without scrolling, then
+ * Tab, which scrolls it clear by the room alone (USE-184), then Enter.
  */
 async function pressAfterTab(tab: ChromeTab) {
   await tab.run(`(() => { ${PARTS}
     scrollTo(0);
     scrollTo(scrollY + more().getBoundingClientRect().bottom - (save().getBoundingClientRect().top + 8));
-    links().at(-1).focus({ preventScroll: true });
+    links().at(-1).closest("li").querySelector("[data-row-delete]").focus({ preventScroll: true });
     return true;
   })()`);
   await pressKey(tab, "Tab");

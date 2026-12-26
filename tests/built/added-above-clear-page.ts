@@ -67,10 +67,16 @@ export async function settle(tab: ChromeTab) {
 
 const pause = (tab: ChromeTab, ms: number) => tab.run(`new Promise((done) => setTimeout(() => done(true), ${ms}))`);
 
-/** Tab, as a keyboard presses it. */
+/**
+ * Tab, as a keyboard presses it, to the next control that is not a row's
+ * Delete. Each row's Delete comes after its link (USE-214), and these tests
+ * count rows and "Show more", so Tab is pressed once more past a Delete.
+ */
 export async function pressTab(tab: ChromeTab) {
-  await tab.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
-  await tab.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+  do {
+    await tab.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+    await tab.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+  } while ((await tab.run(`document.activeElement?.hasAttribute("data-row-delete") === true`)) === true);
 }
 
 /** Enter, as a keyboard presses it, and the page settled. */

@@ -90,7 +90,11 @@ function home() {
 
 const titles = () => [...document.querySelectorAll("main li p > a")].map((link) => link.textContent?.replace("Note: ", ""));
 const rowLink = (n: number) => document.querySelector<HTMLAnchorElement>(`main li a[href="/items/${item(n).id}"]`)!;
-const button = () => document.querySelector<HTMLButtonElement>("main section button")!;
+// The list's own button, Show more or Try again: never a row's Delete (USE-214).
+const LIST_BUTTON = "main section button:not([data-row-delete])";
+const button = () => document.querySelector<HTMLButtonElement>(LIST_BUTTON)!;
+/** Row `n`'s Delete, which comes after its link in the focus order (USE-214). */
+const rowDelete = (n: number) => rowLink(n).closest("li")!.querySelector<HTMLButtonElement>("[data-row-delete]")!;
 const alert = () => screen.getByRole("alert");
 /** The alert's lines that are drawn: everything in it that is not kept unseen. */
 const shownLines = () => [...alert().querySelectorAll("p")].filter((line) => !line.closest(".invisible"));
@@ -179,7 +183,7 @@ describe("home's Show more, while it loads", () => {
     await network.answer();
     expect(titles()).toEqual(["Item 9", "Item 8", "Item 7", "Item 6"]);
     expect(document.querySelector('main [role="alert"]')).toBeNull();
-    expect(document.querySelector("main section button")).toBeNull();
+    expect(document.querySelector(LIST_BUTTON)).toBeNull();
   });
 
   it("after the minute's line, keeps the line's space until the answer, and a page then shows above with the line gone", async () => {
@@ -221,7 +225,7 @@ describe("home's Show more, while it loads", () => {
     expect(day[0].textContent).toMatch(/^You've reached today's limit for loading items\./);
     expect(document.activeElement).toBe(day[0]);
     expect(alert().querySelector(".invisible")).toBeNull();
-    expect(document.querySelector("main section button")).toBeNull();
+    expect(document.querySelector(LIST_BUTTON)).toBeNull();
   });
 });
 
@@ -285,10 +289,10 @@ describe("home's Show more, when its answer takes it away", () => {
   ])("leaves focus where it was moved while it loaded, when the answer is %s", async (_name, answer) => {
     const { network, user, more } = await pressed(answer);
     await user.tab({ shift: true });
-    expect(document.activeElement).toBe(rowLink(7));
+    expect(document.activeElement).toBe(rowDelete(7));
     const focused = await focusWhenGone(more, network.release);
-    expect(focused).toBe(rowLink(7));
-    expect(document.activeElement).toBe(rowLink(7));
+    expect(focused).toBe(rowDelete(7));
+    expect(document.activeElement).toBe(rowDelete(7));
   });
 });
 
@@ -390,11 +394,11 @@ describe("home's Show more, when a line above Try again would push it under the 
   it("leaves the page as it is when focus moved elsewhere while the answer was awaited (as in USE-254)", async () => {
     const { network, user } = await pressed(ON_SCREEN(), FAILED);
     await user.tab({ shift: true });
-    expect(document.activeElement).toBe(rowLink(7));
+    expect(document.activeElement).toBe(rowDelete(7));
     await network.answer();
     expect(shownLines().map((line) => line.textContent)).toEqual(["Couldn't load more."]);
     expect(moves).toEqual([]);
-    expect(document.activeElement).toBe(rowLink(7));
+    expect(document.activeElement).toBe(rowDelete(7));
   });
 
   it.each([

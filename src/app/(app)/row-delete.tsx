@@ -192,7 +192,12 @@ export function RowDeletes({ owner, backups, onAccountChanged, children }: RowDe
     return () => {
       state.open = null;
       state.sheet = false;
-      setOpened({ id: null, sliding: null });
+      // Nothing is set when nothing changes. As the list gives way to the
+      // out-of-date notice, an update here would make React draw again at
+      // once, and run the page's waiting effects in the same task: the add
+      // sheet coming back would take focus before the notice's heading has
+      // had it (USE-248).
+      setOpened((now) => (now.id === null && now.sliding === null ? now : { id: null, sliding: null }));
       setSheet(null);
     };
   }, []);
