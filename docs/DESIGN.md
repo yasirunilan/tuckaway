@@ -8004,8 +8004,8 @@ It builds on USE-172's design for live refresh. That is section 5, "Changing by 
 What follows is the plan's, as it stands at 18:44 UTC:
 
 * **It stops asking** when no row waits, when home is hidden, when the page is out of date, on an answer that finds the person signed out or is refused for the account (401 or 403), and while the database isn't upgraded yet.
-* **It waits, then asks again,** when a minute's or a day's limit is reached, until the time the answer gives (line 5). After an ask that fails, it waits 16, 32, then 60 seconds, or asks at once when the connection returns. It slows down after 10 minutes, and while reading is paused it asks at most 5 times an hour (line 4).
-* **It asks again at once** when the tab comes to the front, when home is shown again, when the connection returns, when a new save is answered, and when a pause's known end passes.
+* **It waits, then asks again,** when a minute's or a day's limit is reached, until the time the answer gives (line 5). After an ask that fails, it waits 16, 32, then 60 seconds, then 14 minutes for each failure after that, and never less than it would wait after an answer. When the connection returns after a failure, it asks at once, but only once until an answer comes, and only while it still asks every 10 seconds. It slows down after 10 minutes, and while reading is paused it asks at most 5 times an hour (line 4).
+* **It asks again at once** when the tab comes to the front, when home is shown again, when the connection returns as above, when a new save is answered, and when a pause's known end passes.
 
 On screen, through all of these:
 

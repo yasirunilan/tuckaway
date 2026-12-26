@@ -76,9 +76,20 @@ describe("the pace (USE-336)", () => {
     expect(nextAsk(answered, [paced(1, T0 - 7_200_000), ...named])).toBe(T0 + 14 * 60_000);
   });
 
-  it("asks 16, 32, then 60 s after asks that failed one after another", () => {
+  it("asks 16, 32, 60 s, then 14 minutes after asks that failed one after another, while the pace is fast", () => {
     const rows = [row(1, T0)];
-    expect([1, 2, 3, 4, 9].map((failures) => nextAsk(at({ failures }), rows)! - T0)).toEqual([16_000, 32_000, 60_000, 60_000, 60_000]);
+    expect([1, 2, 3, 4, 9].map((failures) => nextAsk(at({ failures }), rows)! - T0)).toEqual([16_000, 32_000, 60_000, 840_000, 840_000]);
+  });
+
+  it("after a failed ask, waits the longer of its back-off step and the pace a usable answer would set", () => {
+    const old = [paced(1, T0 - 3_600_000)];
+    // The slow pace: 14 minutes, whatever the step.
+    expect(nextAsk(at({ statusAt: T0, offset: 0, failures: 1 }), old)! - T0).toBe(840_000);
+    // Paused: the paused rules, here the pause's known end 13:30 after the answer.
+    const ends = new Date(T0 + 13.5 * 60_000).toISOString();
+    expect(nextAsk(at({ statusAt: T0, offset: 0, failures: 1, pause: { resumesAt: ends } }), [paced(1, T0)])! - T0).toBe(13.5 * 60_000);
+    // Young and not paused: the step.
+    expect(nextAsk(at({ statusAt: T0, offset: 0, failures: 2 }), [paced(1, T0)])! - T0).toBe(32_000);
   });
 
   it("asks at the slow pace while reading is paused, young rows or not, and once at the pause's known end or 13 minutes after the last answer, whichever is later", () => {
@@ -246,7 +257,8 @@ describe("askStatus (USE-336)", () => {
 
 // --- The loop, on a made-up clock --------------------------------------------
 
-type Answer = (ids: string[], at: number) => { status: number; body: unknown; headers?: Record<string, string> };
+/** The server's answer, or "offline": no answer reaches the page. */
+type Answer = (ids: string[], at: number) => { status: number; body: unknown; headers?: Record<string, string> } | "offline";
 
 /** An answer where each of `finished` is ready, and every other row still waits, each with the server's save time for it. */
 const answering =
@@ -285,6 +297,7 @@ function world(options: { answer?: Answer; up?: () => number; down?: () => numbe
     arrivals.push({ at, ids });
     const reply = answer(ids, at);
     await later(options.down?.() ?? 0);
+    if (reply === "offline") throw new TypeError("Failed to fetch");
     return Response.json(reply.body, { status: reply.status, headers: reply.headers });
   };
   const heard = { finished: [] as string[][], budgets: [] as BudgetStatus[], changed: 0, signedOut: 0 };
@@ -641,6 +654,45 @@ describe("the loop (USE-336)", () => {
     expect(w.arrivals).toHaveLength(2);
   });
 
+  it("brings only one ask forward for the connection's return in a run of failures", async () => {
+    const w = world({ answer: () => "offline" });
+    const watch = w.make();
+    watch.show();
+    watch.setRows([row(1, T0)]);
+    await w.run(T0 + 12_000);
+    watch.online();
+    await w.run(T0 + 25_000);
+    watch.online();
+    await w.run(T0 + 60_000);
+    // 10 s; at its floor, 10 s after the failure; then the second failure's 32 s, not the second return.
+    expect(w.arrivals.map((one) => one.at - T0)).toEqual([10_000, 20_000, 52_000]);
+  });
+
+  it("brings no ask forward for the connection's return while the pace is slow", async () => {
+    let failing = false;
+    const w = world({ answer: (ids, at) => (failing ? { status: 500, body: {} } : answering()(ids, at)) });
+    const watch = w.make();
+    watch.show();
+    watch.setRows([row(1, T0 - 3_600_000)]);
+    await w.run(T0 + 10_000);
+    failing = true;
+    await w.run(T0 + 860_000);
+    watch.online();
+    await w.run(T0 + 2_000_000);
+    // A usable answer at 0:10, a failure at 14:10, and the next 14 minutes after it.
+    expect(w.arrivals.map((one) => one.at - T0)).toEqual([10_000, 850_000, 1_690_000]);
+  });
+
+  it("keeps a run of failures going through refusals over the limit, so they can't keep the back-off short", async () => {
+    let n = 0;
+    const w = world({ answer: () => (n++ % 2 === 0 ? { status: 500, body: {} } : { status: 429, body: { error: "slow_down", retryAfter: 1 }, headers: { "retry-after": "1" } }) });
+    const watch = w.make();
+    watch.show();
+    watch.setRows([row(1, T0)]);
+    await w.run(T0 + 2_000_000);
+    expect(w.arrivals.map((one) => one.at - T0)).toEqual([10_000, 26_000, 58_000, 118_000, 958_000, 1_798_000]);
+  });
+
   it("hands home the ceiling an answer carries, and asks at the slow pace while it pauses reading", async () => {
     const w = world({ answer: answering(() => false, { budget: PAUSED }) });
     const watch = w.make();
@@ -709,6 +761,37 @@ describe("the loop (USE-336)", () => {
   });
 });
 
+/** A refusal over the limit, for `seconds`. */
+const refusal = (seconds: number) => ({ status: 429, body: { error: "slow_down", retryAfter: seconds }, headers: { "retry-after": String(seconds) } });
+
+/**
+ * Each answer drawn at random from every kind the page may get: usable (with
+ * `usable`'s chance, and `extra` in it), one the page can't read, a server
+ * error, no network, or a refusal over the minute's limit.
+ */
+function anyAnswer(random: () => number, usable: number, extra: (at: number) => Record<string, unknown> = () => ({})): Answer {
+  return (ids, at) => {
+    const pick = random();
+    if (pick < usable) return answering(() => false, extra(at))(ids, at);
+    const rest = (pick - usable) / (1 - usable);
+    if (rest < 0.25) return { status: 200, body: { items: "not a list", now: new Date(at).toISOString(), owner: OWNER } };
+    if (rest < 0.5) return { status: 500, body: { error: "server_error" } };
+    if (rest < 0.75) return "offline";
+    return refusal(1 + Math.floor(random() * 60));
+  };
+}
+
+const DAY = 86_400_000;
+
+/** The connection comes back now and then, from every second to every two minutes, all day: `online` each time. */
+async function connectionComesBack(w: ReturnType<typeof world>, watch: WaitingRowsWatch, random: () => number, until = T0 + DAY - 1) {
+  for (let at = T0 + 1000; at < until; at += 1000 + Math.floor(random() * 120_000)) {
+    await w.run(at);
+    watch.online();
+  }
+  await w.run(until);
+}
+
 describe("the pace's limits, on a made-up clock (USE-336, lines 4 and 5)", () => {
   it.each([1, 2, 3, 4, 5, 6, 7, 8])("with random answer times (seed %i), never more than 6 asks reach the server in a minute, and one row that never finishes makes at most 200 in a UTC day", async (seed) => {
     const random = seeded(seed);
@@ -735,6 +818,67 @@ describe("the pace's limits, on a made-up clock (USE-336, lines 4 and 5)", () =>
     expect(busiest(times)).toBeLessThanOrEqual(6);
     expect(times.length).toBeLessThanOrEqual(200);
     for (let n = 1; n < times.length; n++) expect(times[n] - times[n - 1]).toBeGreaterThanOrEqual(10_000);
+  }, 30_000);
+
+  // Test 9's property, for a tab left on screen all day with one row that
+  // never finishes and nothing done in it: whatever the answers, their
+  // delays and the connection's returns.
+  it.each([
+    [1, 0.5],
+    [2, 0.5],
+    [3, 0.2],
+    [4, 0.2],
+    [5, 0],
+    [6, 0],
+  ])("with any mix of answers (seed %i, %s of them usable), any delays and the connection coming back now and then, never more than 6 asks in a minute nor 200 in a UTC day", async (seed, usable) => {
+    const random = seeded(seed);
+    const leg = () => (random() < 0.05 ? 20_000 : Math.floor(random() * 6000));
+    const w = world({ up: leg, down: leg, offset: Math.floor(random() * 120_000) - 60_000, answer: anyAnswer(random, usable) });
+    const watch = w.make();
+    watch.show();
+    watch.setRows([row(1, T0)]);
+    await connectionComesBack(w, watch, random);
+    const times = w.arrivals.map((one) => one.at);
+    expect(busiest(times)).toBeLessThanOrEqual(6);
+    expect(times.length).toBeLessThanOrEqual(200);
+    for (let n = 1; n < times.length; n++) expect(times[n] - times[n - 1]).toBeGreaterThanOrEqual(10_000);
+  }, 60_000);
+
+  it.each([
+    ["usable and failed answers, one after the other", () => {
+      let n = 0;
+      return ((ids, at) => (n++ % 2 === 0 ? answering()(ids, at) : { status: 500, body: {} })) as Answer;
+    }],
+    ["no answer ever usable", () => (() => "offline") as Answer],
+    ["no answer ever usable, failures and refusals one after the other", () => {
+      let n = 0;
+      return (() => (n++ % 2 === 0 ? { status: 503, body: {} } : refusal(1))) as Answer;
+    }],
+  ])("with %s, and the connection back every 5 s, at most 200 asks in a UTC day", async (_what, answers) => {
+    const w = world({ answer: answers() });
+    const watch = w.make();
+    watch.show();
+    watch.setRows([row(1, T0)]);
+    for (let at = T0 + 5000; at < T0 + DAY; at += 5000) {
+      await w.run(at);
+      watch.online();
+    }
+    expect(w.arrivals.length).toBeLessThanOrEqual(200);
+  }, 60_000);
+
+  it.each([1, 2, 3, 4])("while reading is paused, with any mix of answers and the connection coming back now and then, at most 5 asks in any hour (seed %i)", async (seed) => {
+    const random = seeded(seed);
+    const fixed = T0 + Math.floor(random() * 3_600_000);
+    const moving = random() < 0.5;
+    const pausing = (at: number) => ({ budget: { ...PAUSED, resumesAt: new Date(moving ? at + Math.floor(random() * 20 * 60_000) : fixed).toISOString() } });
+    const w = world({ up: () => Math.floor(random() * 3000), down: () => Math.floor(random() * 3000), answer: anyAnswer(random, 0.5, pausing) });
+    const watch = w.make();
+    // Home's own page showed the pause.
+    watch.setBudget(PAUSED);
+    watch.show();
+    watch.setRows([row(1, T0)]);
+    await connectionComesBack(w, watch, random, T0 + 4 * 3_600_000);
+    expect(busiest(w.arrivals.map((one) => one.at), 3_600_000)).toBeLessThanOrEqual(5);
   }, 30_000);
 
   // Every 10 s from 0:10 to 10:20 (62 asks, the last the first past 10:12),

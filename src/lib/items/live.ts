@@ -34,8 +34,13 @@ export const LIVE_PACE = {
   slowMs: 14 * 60_000,
   /** While paused, the ask at the pause's known end comes no sooner than this after the answer before: so no hour holds more than 5 asks (line 4). */
   pausedGapMs: 13 * 60_000,
-  /** After asks that failed one after another: the first, the second, and every one after. */
-  backOffMs: [16_000, 32_000, 60_000],
+  /**
+   * After asks that failed one after another: the first, the second, the
+   * third, and every one after. Never sooner than the pace a usable answer
+   * would set, so a tab whose answers never work stays inside line 5's 200 a
+   * day (po111's ruling of 26 December 2026).
+   */
+  backOffMs: [16_000, 32_000, 60_000, 14 * 60_000],
   /** The most rows one ask names: the newest. */
   mostIds: 25,
 } as const;
@@ -67,8 +72,10 @@ export type PaceState = {
   statusAt: number | null;
   /** The server's clock less the device's, from the last status answer. Null before the first. */
   offset: number | null;
-  /** How many asks in a row have failed. */
+  /** How many asks in a row have failed, a refusal over the limit among them: none gave a usable answer. */
   failures: number;
+  /** In this run of failures, the connection's return has already brought an ask forward. */
+  onlineAsked: boolean;
   /** Not before this, from a refusal's Retry-After. */
   notBefore: number | null;
   /** Reading is paused, by the last word home had, until `resumesAt` (the server's time) if known. */
@@ -82,6 +89,7 @@ export const startPace = (now: number): PaceState => ({
   statusAt: null,
   offset: null,
   failures: 0,
+  onlineAsked: false,
   notBefore: null,
   pause: null,
   resumeAsked: null,
@@ -101,19 +109,26 @@ function resumesOnDevice(state: PaceState): number | null {
  */
 export function nextAsk(state: PaceState, rows: readonly PacedRow[]): number | null {
   if (rows.length === 0) return null;
-  let due: number;
-  if (state.failures > 0) {
-    due = state.answeredAt + LIVE_PACE.backOffMs[Math.min(state.failures, LIVE_PACE.backOffMs.length) - 1];
-  } else if (state.pause) {
-    due = state.answeredAt + LIVE_PACE.slowMs;
-    // Once at the pause's known end, but never sooner than 13 minutes after
-    // the answer before, so a reply that is still paused keeps the hour at 5.
-    const resumes = resumesOnDevice(state);
-    if (resumes !== null && state.pause.resumesAt !== state.resumeAsked) due = Math.min(due, Math.max(resumes, state.answeredAt + LIVE_PACE.pausedGapMs));
-  } else {
-    due = state.answeredAt + (young(state, rows) ? LIVE_PACE.fastMs : LIVE_PACE.slowMs);
-  }
+  let due = paceDue(state, rows);
+  // After a failure, the longer of its back-off step and the pace.
+  if (state.failures > 0) due = Math.max(due, state.answeredAt + LIVE_PACE.backOffMs[Math.min(state.failures, LIVE_PACE.backOffMs.length) - 1]);
   return Math.max(due, floor(state));
+}
+
+/** When the pace a usable answer sets would ask next: fast while the newest row is young, slow after, and the paused rules while paused. */
+function paceDue(state: PaceState, rows: readonly PacedRow[]): number {
+  if (!state.pause) return state.answeredAt + (young(state, rows) ? LIVE_PACE.fastMs : LIVE_PACE.slowMs);
+  const due = state.answeredAt + LIVE_PACE.slowMs;
+  // Once at the pause's known end, but never sooner than 13 minutes after
+  // the answer before, so a reply that is still paused keeps the hour at 5.
+  const resumes = resumesOnDevice(state);
+  if (resumes !== null && state.pause.resumesAt !== state.resumeAsked) return Math.min(due, Math.max(resumes, state.answeredAt + LIVE_PACE.pausedGapMs));
+  return due;
+}
+
+/** Whether the pace for `rows` is the fast one: not paused, and the newest row young. */
+export function fastPace(state: PaceState, rows: readonly PacedRow[]): boolean {
+  return !state.pause && rows.length > 0 && young(state, rows);
 }
 
 /** The soonest any ask may go: `fastMs` after the last status answer, and after a refusal's wait. */
@@ -422,7 +437,7 @@ export class WaitingRowsWatch {
 
   /** Another answer carried the rows' states, such as a "Show more" page: the pace starts again from it. */
   answered(): void {
-    this.state = { ...this.state, answeredAt: this.deps.now(), failures: 0 };
+    this.state = { ...this.state, answeredAt: this.deps.now(), failures: 0, onlineAsked: false };
     this.plan();
   }
 
@@ -435,9 +450,14 @@ export class WaitingRowsWatch {
     this.plan();
   }
 
-  /** The connection came back: after asks that failed, the next goes at once, at its floor. */
+  /**
+   * The connection came back: after asks that failed, while the pace is the
+   * fast one, the next goes at once, at its floor. Once in a run of
+   * failures, so a connection that keeps dropping doesn't set the pace.
+   */
   online(): void {
-    if (this.state.failures === 0) return;
+    if (this.state.failures === 0 || this.state.onlineAsked || !fastPace(this.state, this.paced(this.rowsToAsk()))) return;
+    this.state = { ...this.state, onlineAsked: true };
     this.soon = "floor";
     this.plan();
   }
@@ -540,8 +560,10 @@ export class WaitingRowsWatch {
       return;
     }
     if ("slowDown" in answer) {
-      // For the minute, or for the day: its wait runs to the next UTC day then.
-      this.state = { ...timed, failures: 0, notBefore: at + answer.slowDown.retryAfter * 1000 };
+      // For the minute, or for the day: its wait runs to the next UTC day
+      // then. It says nothing of the rows, so the run of failures goes on:
+      // refusals between failed asks can't keep the back-off short.
+      this.state = { ...timed, failures: this.state.failures + 1, notBefore: at + answer.slowDown.retryAfter * 1000 };
       return;
     }
 
@@ -550,7 +572,7 @@ export class WaitingRowsWatch {
     for (const row of answer.items) this.savedAt.set(row.id, Date.parse(row.savedAt));
     // A ceiling that couldn't be read leaves the pause as it was.
     const pause = answer.budget == null ? this.state.pause : holdsRows(answer.budget) ? { resumesAt: answer.budget.resumesAt } : null;
-    this.state = { ...timed, offset: answer.now - at, failures: 0, notBefore: null, pause };
+    this.state = { ...timed, offset: answer.now - at, failures: 0, onlineAsked: false, notBefore: null, pause };
     if (answer.budget) this.on.onBudget(answer.budget);
     // Hidden meanwhile: nothing is drawn or said, and the rows are asked about again once home is seen.
     if (!this.active()) return;
